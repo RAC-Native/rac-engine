@@ -1,0 +1,16 @@
+# The modules rac2-native-game shares by name with rac1 / rac3 (inventory.sh with rac2 as repo A; docs/inventory.md "rac2").
+platform        src/platform                                    src/platform
+io              src/io                                          src/io
+profiler        src/profiler                                    src/profiler
+behav_trace     src/host/behav_trace.cpp,src/host/behav_trace.h src/host/behav_trace.cpp,src/host/behav_trace.h
+ee              runtime/ee                                      runtime/ee
+vu              runtime/vu                                      runtime/vu
+sif             runtime/sif                                     runtime/sif
+iop             runtime/iop                                     runtime/iop
+ipu             runtime/ipu                                     runtime/ipu
+gs              runtime/gs                                      runtime/gs
+kernel          runtime/kernel                                  runtime/kernel
+devtools        src/_devtools                                   src/_devtools
+formats         src/formats                                     src/formats
+gamecontrollerdb third_party/gamecontrollerdb                   third_party/gamecontrollerdb
+989snd          third_party/989snd                              third_party/989snd

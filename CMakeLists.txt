@@ -1,0 +1,56 @@
+# rac-engine: the shared engine of the native Ratchet & Clank ports (docs/DESIGN.md).
+#
+# A game adds it, after its own compile options and third-party libraries, so the engine's targets inherit the game's flags
+# (the engine adds none of its own: DESIGN.md section 4):
+#
+#   set(RAC_GAME_ID 3)                 # 1 rac1, 2 rac2, 3 rac3, 4 Deadlocked
+#   set(RAC_GAME_NAME rac3)
+#   set(RAC_GAME_APP_NAME rac3-native) # the config / data directory names
+#   set(RAC_GAME_ENV_PREFIX RAC3_)     # every environment variable the engine reads: RAC3_<SUFFIX>
+#   set(RAC_GAME_NAMESPACE rac3)
+#   set(RAC_GAME_ENGINE_API 0)         # the engine API level the game is written against
+#   set(RAC_GAME_TRACE_ID 3)           # (optional) R1BT's game word; default RAC_GAME_ID (rac1 keeps 0)
+#   set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (optional) checked below
+#   set(RAC_KNOB_COROUTINE 0)          # (optional) knobs, integers: each divergence between the games, set to the game's
+#                                      # current behaviour (here 0 ucontext, 1 rac1's asm switch: DESIGN.md section 3)
+#   add_subdirectory(engine)           # the submodule; -DRAC_ENGINE_DIR=<checkout> for local engine work
+#
+# Then link the modules it uses, PRIVATE, by the program and tools only (never by the game's generated units):
+#   target_link_libraries(rac3-native PRIVATE rac::pad)
+cmake_minimum_required(VERSION 3.20)
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    message(FATAL_ERROR "rac-engine is added by a game (add_subdirectory(engine)), not configured on its own: see docs/DESIGN.md section 4.")
+endif()
+
+project(rac-engine VERSION 0.0.0 LANGUAGES CXX)
+
+# Raised on any breaking change to a public header (a removal, a rename, a changed signature); a game declares the level it
+# was written against in RAC_GAME_ENGINE_API, and this level and the one before are accepted (DESIGN.md section 5).
+set(RAC_ENGINE_API 0)
+
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/RacEngine.cmake)
+rac_engine_check_game()
+rac_engine_write_config()
+
+# One directory per module, include as <rac/<module>/...>, target rac::<module>. Dependencies point downwards only.
+# Empty for now: no module has code yet (stage A0 moves `pad` first: DESIGN.md section 8).
+set(RAC_ENGINE_MODULES
+    core      # env lookup with the game's prefix, the description: the one module every other may use
+    platform  # stage A1
+    io        # stage A1
+    audio     # stage A1 (the limiter)
+    pad       # stage A0 (dualsense + rumble)
+    profiler  # stage A2
+    jobs      # stage A2
+    vk        # stage A2
+    verify    # stage A3 (trace format, guard core)
+    ps2       # stage A4 / A5 (the PS2 runtime)
+    facade    # stage B (contracts the games implement)
+    engine    # stage D (shared game code on the description)
+)
+foreach(_rac_m IN LISTS RAC_ENGINE_MODULES)
+    add_subdirectory(src/rac/${_rac_m})
+endforeach()
+
+message(STATUS "rac-engine ${PROJECT_VERSION} (API ${RAC_ENGINE_API}) for ${RAC_GAME_NAME} (game ${RAC_GAME_ID}, env ${RAC_GAME_ENV_PREFIX}*)")

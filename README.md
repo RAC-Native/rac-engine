@@ -1,0 +1,39 @@
+# rac-engine
+
+This is the shared engine for the native Ratchet & Clank ports: rac1-native-game, rac2-native-game, rac3-native-game, and
+later Deadlocked. Each game keeps its own repository and attaches the engine as a git submodule at `engine/`, pinned to a
+commit. A game moves to a newer engine only after its own gate passes.
+
+**Status: first draft.** There is no code here yet. The repository holds the design, the inventory of what the games share,
+the CMake skeleton and the inventory tool.
+
+- [docs/DESIGN.md](docs/DESIGN.md): the layout, how a game plugs in, the build integration, versioning and compatibility, the
+  env-var rule, the staged migration (A to D), the first extraction, how rac1 adopts it, and the risks.
+- [docs/inventory.md](docs/inventory.md): each host module both rac1 (`native/1.0` b5a4274f) and rac3 (`main` 66f6bf6)
+  carry, classed as identical, renames only, parameterised or diverged, with what game knowledge it holds. It also notes
+  where rac2 fits.
+
+## Layout
+
+```
+CMakeLists.txt              added by a game (add_subdirectory(engine)); refuses to configure alone
+cmake/RacEngine.cmake       the game description's checks, rac_game_config.h, rac_engine_add_module()
+src/rac/<module>/           one module per directory, <rac/<module>/...>, target rac::<module> (all empty for now)
+tools/inventory/            inventory.sh: the shared / diverged table between two repos at pinned commits (read only)
+tools/behav_trace/ tools/bridge/   the verification tools, once they move (stage A3)
+tests/                      engine tests that need no game data
+```
+
+## Re-running the inventory
+
+The inventory is read only. It takes each commit with `git archive` and builds nothing:
+
+```sh
+tools/inventory/inventory.sh ~/progetti/rac1-native-game <rac1 commit> ~/progetti/rac3-native-game <rac3 commit> [--files]
+tools/inventory/inventory.sh ~/progetti/rac2-native-game <rac2 commit> ~/progetti/rac3-native-game <rac3 commit> tools/inventory/modules_rac2.txt
+```
+
+## Licence
+
+MIT, as rac1-native-game and rac3-native-game ([LICENSE](LICENSE), copied from them). The holder still needs to be confirmed
+for a repository shared with rac2, whose licence names "rac2-native contributors".
