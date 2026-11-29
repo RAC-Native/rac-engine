@@ -17,7 +17,7 @@ copy records its source commit, and the inventory is re-run at each new pin.
 Each layer, what it holds, and when it reaches the engine:
 
 - **Leaf host libraries**: platform, io, jobs, profiler, the Vulkan context, pad hardware, audio limiter. They reach the engine
-  in stage A, with rac3 consuming them first.
+  in stage A, with rac3 consuming them first, then rac1 and rac2.
 - **Verification**: the R1BT trace format and its reader / verifier, the bridge guard core, `verify_trace.py`, `guard_report.py`.
   These also move in stage A. The recorders and range sets stay per game.
 - **PS2 runtime**: the EE, VU, SIF, IOP and GS interpreters and replicas, and `ee_memory`. These come last in stage A. They are
@@ -228,8 +228,8 @@ above the facades is game-neutral by construction.
 
 - These parts move into `src/rac/engine/`, with the per-game description from section 3: the moby system, the renderer on
   `RenderSnapshot` inputs, the shared engine ports, and the open engine.
-- rac2 (a recompiler with its own formats and the R2BT format) and Deadlocked join through the description and the GC/UYA
-  formats layer.
+- rac2's game code (a recompiler with its own formats and the R2BT format) and Deadlocked join through the description and the
+  GC/UYA formats layer. rac2 already shares the stage-A leaves (section 11).
 - Until rac1's stage 7 exists, the description is only the outline above.
 
 ## 8. First extraction (stage A0): `pad`, the DualSense output and rumble
@@ -330,15 +330,16 @@ zero run-time effect. It proves nothing about the env rule or a moved consumer, 
 - **Ownership and licence.** rac1 and rac3 are MIT with one copyright holder; rac2 is MIT under "rac2-native contributors".
   The engine's holder must suit every game before any code moves.
 
-## 11. Open questions for the user
+## 11. Decisions (2026-11-29)
 
-1. **The remote.** Where the engine lives (for example the RAC-Native GitHub organisation, next to the games) and its
-   submodule URL (a relative `../rac-engine.git`). Stage A0 cannot merge to rac3's main until this is decided.
-2. **The licence holder.** The LICENSE here is rac1's and rac3's, copied verbatim: MIT under one person's name. rac2's names
-   "rac2-native contributors". A shared repository may want one holder for all.
-3. **The name.** `rac-engine` is a working name. The namespace `rac::` and the macro prefix `RAC_` follow it.
-4. **Deadlocked's prefix.** `RAC4_` is proposed. The launcher calls it `deadlocked`.
-5. **Per-game binaries or one binary.** This design builds one engine source once per game (section 3).
-6. **rac2 in stage A?** It shares the leaf ancestry (inventory "rac2"), but it is another codebase with its own trace format.
-7. **The order relative to rac3's M27-M29.** Stage A0 touches no game code and no renderer, so it can run alongside them.
-   The gate's 26 minutes per bump still compete with M27's own gate runs on one machine.
+1. **The remote.** Private `github.com/RAC-Native/rac-engine`, next to the games; submodule URL relative, `../rac-engine.git`.
+   It stays private until a published game needs it. rac1-native-game is public, and a public repository cannot use a
+   private submodule, so the engine becomes public when rac1 adds the submodule.
+2. **The licence.** MIT, "Copyright (c) 2026 Daino Selvatico" (the LICENSE here).
+3. **The name.** `rac-engine`, namespace `rac::`, macro prefix `RAC_`.
+4. **Deadlocked's prefix.** `RAC4_`, reserved.
+5. **Per-game binaries or one binary.** Still open; this design builds one engine source once per game (section 3).
+6. **rac2 in stage A: yes.** rac2 consumes the stage-A leaves (io, pad, jobs, ee_thread, ee_timer, then the unified
+   interpreters) like rac1 and rac3. Each stage-A step is checked on rac2 too, by rac2's own tests and R2BT traces; the
+   verify step (A3) reads R1BT and leaves R2BT to rac2 until the formats are merged. rac2's prefix stays `RAC2_`.
+7. **The order relative to rac3's M27-M29.** The first extraction (A0) comes after rac3's performance work.
