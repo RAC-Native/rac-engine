@@ -11,6 +11,12 @@ First draft, 2026-11-28. It is read only: nothing was built or run. Re-run it at
 | rac3-native-game | `main` | `66f6bf6` | 2026-11-28 | M26 merged |
 | rac2-native-game | `polish` | `fdf0418` | 2026-11-25 | the checked-out branch |
 
+**Re-check for A0 (2026-12-05), `pad_hw` only**, read-only git: rac1 `native/1.0` `7d914d55` (also `5d9d21f9`) and main
+`4b03be95` hold the same four blobs (`dualsense.cpp` 9dee0360, `dualsense.h` 3f32bd13, `rumble.cpp` b24db2a6, `rumble.h`
+27962a15), last changed by `1ef49f0b` (2026-10-30). Against rac3 `124035e`: raw 6 / 12 / 4 / 12 lines (dualsense.h,
+dualsense.cpp, rumble.cpp, rumble.h), renamed 0 / 0 / 0 / 8 (rumble.h's header comment), code 0. The class stays "renames
+only"; the module moved to `src/rac/pad/` (DESIGN.md section 8, "Done"). The other rows are still at the pins above.
+
 ## Method
 
 `inventory.sh <repoA> <commitA> <repoB> <commitB> [modules.txt] [--files]` takes each commit with `git archive`, never the
