@@ -34,7 +34,7 @@ rac_engine_check_game()
 rac_engine_write_config()
 
 # One directory per module, include as <rac/<module>/...>, target rac::<module>. Dependencies point downwards only.
-# Empty for now: no module has code yet (stage A0 moves `pad` first: DESIGN.md section 8).
+# core (env.h) and pad have code since stage A0 (DESIGN.md section 8); the others are still empty.
 set(RAC_ENGINE_MODULES
     core      # env lookup with the game's prefix, the description: the one module every other may use
     platform  # stage A1

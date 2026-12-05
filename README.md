@@ -4,8 +4,10 @@ This is the shared engine for the native Ratchet & Clank ports: rac1-native-game
 later Deadlocked. Each game keeps its own repository and attaches the engine as a git submodule at `engine/`, pinned to a
 commit. A game moves to a newer engine only after its own gate passes.
 
-**Status: first draft.** There is no code here yet. The repository holds the design, the inventory of what the games share,
-the CMake skeleton and the inventory tool.
+**Status: stage A0 (2026-12-05).** The first modules have code: `rac::core` (`RAC_ENV`, header-only) and `rac::pad` (a
+gamepad's rumble and a DualSense's output report), built by rac3-native-game from its submodule `engine/`. Besides them the
+repository holds the design, the inventory of what the games share, the CMake skeleton and the inventory tool.
+- [docs/compat.md](docs/compat.md): for each game, the engine commit its gate last passed on.
 
 - [docs/DESIGN.md](docs/DESIGN.md): the layout, how a game plugs in, the build integration, versioning and compatibility, the
   env-var rule, the staged migration (A to D), the first extraction, how rac1 adopts it, and the risks.
@@ -18,7 +20,7 @@ the CMake skeleton and the inventory tool.
 ```
 CMakeLists.txt              added by a game (add_subdirectory(engine)); refuses to configure alone
 cmake/RacEngine.cmake       the game description's checks, rac_game_config.h, rac_engine_add_module()
-src/rac/<module>/           one module per directory, <rac/<module>/...>, target rac::<module> (all empty for now)
+src/rac/<module>/           one module per directory, <rac/<module>/...>, target rac::<module> (core and pad have code)
 tools/inventory/            inventory.sh: the shared / diverged table between two repos at pinned commits (read only)
 tools/behav_trace/ tools/bridge/   the verification tools, once they move (stage A3)
 tests/                      engine tests that need no game data

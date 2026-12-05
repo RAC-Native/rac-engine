@@ -3,6 +3,10 @@
 This is a shared engine for the native Ratchet & Clank ports: rac1-native-game, rac2-native-game, rac3-native-game, and later
 Deadlocked. The repository starts empty of code. Each game keeps its own repo and attaches to a pinned engine commit.
 
+**Status (2026-12-05): stage A0 done in rac3** (approved by the user on 2026-12-05). `rac::core` (`RAC_ENV`) and `rac::pad`
+(the DualSense report and the rumble) are the first code here; rac3 attaches the engine as `engine/` and builds `rac::pad`
+from it (section 8, "Done"). rac1 and rac2 are not attached yet.
+
 Inputs:
 
 - the inventory of what rac1 and rac3 share ([inventory.md](inventory.md));
@@ -200,7 +204,7 @@ Every step is done in rac3 first. rac1 is only read, from pinned commits.
 
 | step | modules | proof added |
 |---|---|---|
-| A0 | the plumbing (`core`: env, description), `pad` (dualsense + rumble) | section 8 |
+| A0 (done 2026-12-05, rac3) | the plumbing (`core`: env, description), `pad` (dualsense + rumble) | section 8 |
 | A1 | `audio` (limiter), `platform` + `io` together. `platform` needs the coroutine knob and the union of the two APIs: rac1's `memory_reserve`, `write_file_replace`, `set_environment`; rac3's `set_thread_name`. `byte_reader.h` takes rac1's wrap-safe check, with no rac3 user. Then `vk_safety` | gate; `mapped_file` users: the setup's exporters re-run with their outputs compared byte for byte (the gate does not run the setup) |
 | A2 | `profiler` (zones from the game's `.def`), `jobs`, `vk` (knobs for ray tracing; rac3's `get_scissor` / `read_image_region` added) | gate, plus a Vulkan headless tour, since the gate's tours use OpenGL |
 | A3 | `verify`: the R1BT / R1BD format, `verify_trace.py` (rac3's, a superset of rac1's), `guard_report.py`, the guard core with per-game range sets | gate, plus both games' traces read by the engine's tool |
@@ -291,6 +295,23 @@ above the facades is game-neutral by construction.
 
 **The alternative.** A dry run with only `byte_reader.h` has no rac3 user, so it proves the submodule and CMake plumbing with
 zero run-time effect. It proves nothing about the env rule or a moved consumer, so `pad` is the better first step.
+
+**Done (2026-12-05).**
+
+- **The pins re-checked.** rac1 had moved since the inventory (`native/1.0` at `7d914d55`, main at `4b03be95`), but its
+  four files are the same blobs on both branches (and at `5d9d21f9`), last changed by `1ef49f0b` on 2026-10-30. Against
+  rac3 `124035e` they differ in names only: after the inventory's renames, 8 changed comment lines in `rumble.h`
+  (rac3's header text), 0 code lines.
+- **The engine.** `src/rac/core/env.h` (`RAC_ENV`); `rac::core` is header-only with no dependency of its own, so
+  `rac_game_config.h` is found only by engine `.cpp` files (each module links `rac_game_config` PRIVATE). `src/rac/pad/`
+  holds rac3's four files with `rac3::` → `rac::`, the includes as `<rac/pad/...>`, the three `getenv` as
+  `RAC_ENV("DUALSENSE_OUT")`, and game-neutral header comments with the provenance. `rac_engine_add_module` gained
+  `PRIVATE_DEPS` (`pad` takes `rac::core` that way).
+- **rac3** (its branch `wip/a0`): the six items above. Its `tools/setup.py` had neither `--update` nor `--check` (a plain
+  re-run is its update path), so every run now starts with `git submodule update --init --recursive` (skipped without
+  `.git`, as in a release package, where `engine/` must already be there) and a new `--check` reports `engine/` only. The
+  `RAC_ENGINE_DIR` override is a cache path, empty by default; the gate's `engine` row fails when it is set.
+- **The proof** is recorded in rac3's `docs/status.md` (A0) and in [compat.md](compat.md).
 
 ## 9. How rac1 adopts it later
 

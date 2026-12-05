@@ -2,7 +2,9 @@
 #
 #   rac_engine_check_game()      the description's variables are set and sane, the API levels match, the game's options are in
 #   rac_engine_write_config()    rac_game_config.h (build dir) and the INTERFACE target rac_game_config (linked PRIVATE)
-#   rac_engine_add_module(<name> [SOURCES ...] [DEPS ...])   a module's target rac_<name>, alias rac::<name>
+#   rac_engine_add_module(<name> [SOURCES ...] [DEPS ...] [PRIVATE_DEPS ...])   a module's target rac_<name>, alias rac::<name>:
+#                                static with SOURCES, else header-only (INTERFACE); DEPS are PUBLIC (its headers need them),
+#                                PRIVATE_DEPS only its .cpp files (a static library passes them on to the link alone)
 
 function(rac_engine_check_game)
     foreach(v RAC_GAME_ID RAC_GAME_NAME RAC_GAME_APP_NAME RAC_GAME_ENV_PREFIX RAC_GAME_NAMESPACE RAC_GAME_ENGINE_API)
@@ -61,14 +63,17 @@ function(rac_engine_write_config)
 endfunction()
 
 function(rac_engine_add_module name)
-    cmake_parse_arguments(PARSE_ARGV 1 M "" "" "SOURCES;DEPS")
-    set(_src ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src)
+    cmake_parse_arguments(PARSE_ARGV 1 M "" "" "SOURCES;DEPS;PRIVATE_DEPS")
+    get_filename_component(_src ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src ABSOLUTE)  # (engine/src, without the ..)
     if(M_SOURCES)
         add_library(rac_${name} STATIC ${M_SOURCES})
         target_include_directories(rac_${name} PUBLIC ${_src})
         # (the description's values reach the engine's .cpp files only: no PUBLIC definitions, DESIGN.md section 4)
-        target_link_libraries(rac_${name} PRIVATE rac_game_config PUBLIC ${M_DEPS})
+        target_link_libraries(rac_${name} PRIVATE rac_game_config ${M_PRIVATE_DEPS} PUBLIC ${M_DEPS})
     else()
+        if(M_PRIVATE_DEPS)
+            message(FATAL_ERROR "rac-engine: module ${name} has no sources, so no PRIVATE_DEPS (use DEPS).")
+        endif()
         add_library(rac_${name} INTERFACE)
         target_include_directories(rac_${name} INTERFACE ${_src})
         target_link_libraries(rac_${name} INTERFACE ${M_DEPS})
