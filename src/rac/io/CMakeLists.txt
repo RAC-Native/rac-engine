@@ -1,3 +1,4 @@
-# src/rac/io: mapped files and byte readers (stage A1, with platform). Empty for now.
-# byte_reader.h takes rac1's wrap-safe bounds check (rac3 has no user of it); mapped_file.h is the same in all three games.
-# rac_engine_add_module(io DEPS rac::platform)
+# src/rac/io: files and bytes (stage A1, with platform; docs/DESIGN.md section 7). Header-only, namespace rac::io:
+#   rac/io/mapped_file.h   MappedFile, a read-only mapping (platform::map_file); the same code in rac1, rac2 and rac3
+#   rac/io/byte_reader.h   ByteReader, with rac1's wrap-safe bounds check (rac2 and rac3 had the older one and no user)
+rac_engine_add_module(io DEPS rac::platform)

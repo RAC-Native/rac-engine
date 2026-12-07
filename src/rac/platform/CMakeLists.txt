@@ -1,5 +1,34 @@
-# src/rac/platform: the operating system behind one interface (stage A1; docs/inventory.md "platform"). Empty for now.
-# The union of rac1's (asm coroutine, memory_reserve / commit, write_file_replace, set_environment) and rac3's (set_thread_name)
-# platform.h, the coroutine chosen by RAC_KNOB_COROUTINE (0 ucontext: rac3, 1 the asm switch: rac1); the app directory name from
-# RAC_GAME_APP_NAME.
-# rac_engine_add_module(platform SOURCES platform_posix.cpp (or platform_win32.cpp) DEPS rac::core)
+# src/rac/platform: the host's operating system behind one interface (stage A1, docs/DESIGN.md section 7; docs/inventory.md
+# "platform"): rac/platform/platform.h, platform_posix.cpp (Linux, macOS) or platform_win32.cpp; namespace rac::platform.
+# The union of rac1's (native/1.0 c49b96ba) and rac3's (508d412) platform, each divergence a knob the game sets
+# (docs/DESIGN.md section 3; there is no default, a missing knob is an error):
+#   RAC_KNOB_COROUTINE          0 rac3's: ucontext on POSIX, the fiber resumed from the thread that started it on Windows;
+#                               1 rac1's: the hand-written switch on x86-64 / AArch64 (coroutine_*.S, ctx_switch.h; ucontext
+#                               elsewhere, and on Linux <PREFIX>COROUTINE=ucontext to compare), ThreadSanitizer's fiber
+#                               notes, the fiber resumed from any thread on Windows. With 1, RAC_PLATFORM_FORCE_UCONTEXT=ON
+#                               compiles only the ucontext switch (rac1's RAC1_UCONTEXT)
+#   RAC_KNOB_WIN32_THREAD_LIST  0 rac3's: the process's threads listed by a system snapshot at each sample (process_threads);
+#                               1 rac1's: the snapshot kept, taken again on a thread of its own at most every 5 s
+# The folders' name is the description's RAC_GAME_APP_NAME, the environment's prefix its RAC_GAME_ENV_PREFIX (RAC_ENV):
+# PYTHON (Windows), PERF_AFFINITY, PERF_AFFINITY_MAP, AFFINITY_REPORT, AFFINITY_SYSFS (Linux), COROUTINE (knob 1).
+# The Windows program's manifest and resource file name the program: they stay in each game.
+foreach(_k RAC_KNOB_COROUTINE RAC_KNOB_WIN32_THREAD_LIST)
+    if(NOT DEFINED ${_k} OR NOT "${${_k}}" MATCHES "^[01]$")
+        message(FATAL_ERROR "rac-engine: platform needs ${_k} (0 or 1, the game's current behaviour: src/rac/platform/CMakeLists.txt).")
+    endif()
+endforeach()
+if(WIN32)
+    rac_engine_add_module(platform SOURCES platform_win32.cpp PRIVATE_DEPS rac::core DEPS winmm psapi)  # (timeBeginPeriod; GetProcessMemoryInfo)
+else()
+    set(_rac_platform_sources platform_posix.cpp)
+    if(RAC_KNOB_COROUTINE EQUAL 1)
+        # (each .S assembles to nothing on another architecture)
+        enable_language(ASM)
+        list(APPEND _rac_platform_sources coroutine_x86_64.S coroutine_aarch64.S)
+    endif()
+    rac_engine_add_module(platform SOURCES ${_rac_platform_sources} PRIVATE_DEPS rac::core)
+    set(RAC_PLATFORM_FORCE_UCONTEXT OFF CACHE BOOL "RAC_KNOB_COROUTINE 1: the coroutine switches with ucontext, not the hand-written switch (to compare)")
+    if(RAC_KNOB_COROUTINE EQUAL 1 AND RAC_PLATFORM_FORCE_UCONTEXT)
+        target_compile_definitions(rac_platform PRIVATE RAC_CTX_FORCE_UCONTEXT)
+    endif()
+endif()

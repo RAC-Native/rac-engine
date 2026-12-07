@@ -11,8 +11,9 @@
 #   set(RAC_GAME_ENGINE_API 0)         # the engine API level the game is written against
 #   set(RAC_GAME_TRACE_ID 3)           # (optional) R1BT's game word; default RAC_GAME_ID (rac1 keeps 0)
 #   set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (optional) checked below
-#   set(RAC_KNOB_COROUTINE 0)          # (optional) knobs, integers: each divergence between the games, set to the game's
-#                                      # current behaviour (here 0 ucontext, 1 rac1's asm switch: DESIGN.md section 3)
+#   set(RAC_KNOB_COROUTINE 0)          # knobs, integers: each divergence between the games, set to the game's current
+#   set(RAC_KNOB_WIN32_THREAD_LIST 0)  # behaviour (DESIGN.md section 3; a module lists the knobs it needs, and refuses to
+#                                      # configure without them: platform's in src/rac/platform/CMakeLists.txt)
 #   add_subdirectory(engine)           # the submodule; -DRAC_ENGINE_DIR=<checkout> for local engine work
 #
 # Then link the modules it uses, PRIVATE, by the program and tools only (never by the game's generated units):
@@ -34,16 +35,17 @@ rac_engine_check_game()
 rac_engine_write_config()
 
 # One directory per module, include as <rac/<module>/...>, target rac::<module>. Dependencies point downwards only.
-# core (env.h) and pad have code since stage A0 (DESIGN.md section 8); the others are still empty.
+# core (env.h) and pad have code since stage A0 (DESIGN.md section 8); audio, platform, io and vk (vk_safety) since A1; the
+# others are still empty.
 set(RAC_ENGINE_MODULES
     core      # env lookup with the game's prefix, the description: the one module every other may use
-    platform  # stage A1
-    io        # stage A1
+    platform  # stage A1 (the OS: coroutine, files, folders, processes, threads)
+    io        # stage A1 (mapped files, byte reader)
     audio     # stage A1 (the limiter)
     pad       # stage A0 (dualsense + rumble)
     profiler  # stage A2
     jobs      # stage A2
-    vk        # stage A2
+    vk        # stage A1 (vk_safety), A2 (the device context)
     verify    # stage A3 (trace format, guard core)
     ps2       # stage A4 / A5 (the PS2 runtime)
     facade    # stage B (contracts the games implement)
