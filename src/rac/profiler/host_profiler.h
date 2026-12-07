@@ -1,0 +1,252 @@
+// rac/profiler/host_profiler.h — the host's frame profiler (namespace rac::prof): where a host frame's time goes, stage by
+// stage, on the CPU (the main thread's wall time) and on the GPU (timestamp queries around each stage, read back frames later:
+// never a stall), the worker threads' busy time, the threads' CPU time, the process's memory and the GPU's memory. A game's
+// debug menu shows it; <PREFIX>PROFILER_DUMP, <PREFIX>PROFILER_CSV and <PREFIX>PROFILER_TRACE use it without the menu
+// (<PREFIX>: the game's RAC_GAME_ENV_PREFIX). From src/profiler/ of rac3-native-game (1805d9d), after rac1-native-game's; the
+// same code apart from names. (M23 .. M56: rac3-native-game's milestones.)
+//
+// The stages, the workers and the counters are each game's own: the game's file <rac_game/profiler_zones.def>, read through
+// rac/profiler/zones.def (its format and what the engine needs of it are said there).
+//
+// Off (no view, no <PREFIX>PROFILER_*): every zone is one relaxed atomic load, nothing is queried.
+// The zones and frame_mark are for the main (GL) thread, the zones also for the game thread (game_thread_attach: its own stack,
+// its stages' times added to the frame's while the main thread waits for it); Job is for the worker threads.
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace rac::prof {
+
+// The stages of a host frame, in the order they usually run (the game's: rac/profiler/zones.def). A zone inside another counts
+// in its own stage only: each stage's time is its "self" time, so the stages add up to the frame.
+enum Stage : int {
+#define RAC_PROF_STAGE(id, name, wait, gpu, game, r, g, b) id,
+#include <rac/profiler/zones.def>
+    kStageCount
+};
+
+struct StageInfo {
+    const char* name;
+    bool wait;      // the main thread waits there (for another thread, the display or the cap): not its own work
+    bool gpu;       // timed on the GPU too
+    uint32_t color; // ImGui's ABGR
+    bool game = false;  // a part of the game code (kGameCode and its sub-stages): Summary::game_code is their sum
+};
+const StageInfo& stage_info(int s);
+
+// The worker threads whose jobs are timed (their busy wall time and their CPU time, per frame).
+enum Worker : int {
+#define RAC_PROF_WORKER(id, name) id,
+#include <rac/profiler/zones.def>
+    kWorkerCount
+};
+const char* worker_name(int w);
+
+namespace detail {
+extern std::atomic<bool> g_on;
+extern uint32_t g_zone_gen;  // (the frame's zones' generation: a zone left open across frames, the EE coroutine suspended in it, is not closed twice)
+int zone_begin(Stage s);
+void zone_end(int z);
+void job_begin(int w, double* t0, double* c0);
+void job_end(int w, double t0, double c0, int lane);
+}  // namespace detail
+
+// Whether the profiler records this frame.
+inline bool on() { return detail::g_on.load(std::memory_order_relaxed); }
+
+// A stage's zone on the main thread (RAII): CPU wall time, and a GPU timestamp pair when the stage has one.
+struct Zone {
+    int z;
+    uint32_t gen;
+    explicit Zone(Stage s) : z(on() ? detail::zone_begin(s) : -1), gen(detail::g_zone_gen) {}
+    ~Zone() {
+        if (z >= 0 && gen == detail::g_zone_gen) detail::zone_end(z);
+    }
+    Zone(const Zone&) = delete;
+    Zone& operator=(const Zone&) = delete;
+};
+// A worker's job (RAII), on that worker's thread (`lane`: the job pool's worker, rac/jobs; 0 for the others).
+struct Job {
+    int w, lane;
+    double t0 = 0, c0 = 0;
+    explicit Job(Worker k, int lane_ = 0) : w(on() ? static_cast<int>(k) : -1), lane(lane_) {
+        if (w >= 0) detail::job_begin(w, &t0, &c0);
+    }
+    ~Job() {
+        if (w >= 0) detail::job_end(w, t0, c0, lane);
+    }
+    Job(const Job&) = delete;
+    Job& operator=(const Job&) = delete;
+};
+
+// A zone opened and closed by hand (-1: none), where a scope does not fit.
+inline int begin(Stage s) { return on() ? detail::zone_begin(s) : -1; }
+inline void end(int z) {
+    if (z >= 0) detail::zone_end(z);
+}
+
+#define RAC_PROF_CAT2(a, b) a##b
+#define RAC_PROF_CAT(a, b) RAC_PROF_CAT2(a, b)
+#define RAC_PROF_ZONE(stage) ::rac::prof::Zone RAC_PROF_CAT(rac_prof_zone_, __LINE__)(::rac::prof::stage)
+
+// (M41) the frame's Vulkan / GL events counted, by the GPU stage open on the main thread when they happen (none: the frame's
+// first segment); summed between two <PREFIX>PROFILER_DUMP summaries, printed per frame there. Main thread only, recorded frames only.
+enum Counter : int {
+#define RAC_PROF_COUNTER(id, label, format) id,
+#include <rac/profiler/zones.def>
+    kCounterCount
+};
+void count(Counter c, uint64_t n = 1);
+// (M41) the frame's parts (M36's split submit): the GPU's idle between them, its own segment (before the part ends: true;
+// after the next part began: false). Main thread only.
+void split_gap(bool before);
+// (M41) <PREFIX>PROF_DETAIL=1: the finer GPU stages (uploads, copies) timed
+bool detail_on();
+
+// The calling thread's name in the Threads list (the main thread, the workers, the audio's): once per thread, any time.
+void thread_name(const char* name);
+// The calling thread is the game thread (the game's): its zones recorded on a stack of their own. Its jobs run
+// only between the main thread's frame_mark calls (the main thread waits for each before the next frame).
+void game_thread_attach();
+
+// The host frame's start (the main loop's top): the frame before ends there. Reads back the GPU's results of the frames
+// before (when ready), samples the threads and the memory now and then, and decides whether this frame is recorded.
+void frame_mark();
+// The game frames this host frame runs (its first zone's context).
+void frame_steps(int steps);
+
+// The view asks for the profiler this frame (the Profiler tab drawn); `pinned`: the overlay kept on screen.
+void request();
+void set_pinned(bool on);
+bool pinned();
+// Recording held (the numbers kept as they are), or going on.
+void set_frozen(bool on);
+bool frozen();
+
+// ---- What it measured ----
+
+// One host frame, in milliseconds.
+struct FrameRec {
+    uint64_t index = 0;          // the host frame's number
+    double period = 0;           // its start to the next one's
+    double cpu[kStageCount] = {};// the main thread's self time per stage
+    double cpu_other = 0;        // the main thread's time in no stage
+    double gpu[kStageCount] = {};// the GPU's time per stage (self)
+    double gpu_other = 0;        // the GPU's time in no GPU-timed stage: idle, or the few commands outside the stages
+    double gpu_busy = 0;         // the GPU's time in the stages (with its idle waits inside them, see gpu_boundary)
+    double gpu_span = 0;         // the GPU's first to last timestamp of the frame (its idle gaps included)
+    bool gpu_ok = false;         // the GPU's results came back
+    double main_cpu = 0;         // the main thread's CPU time (the system's account: its waits left out)
+    double worker_busy[kWorkerCount] = {}, worker_cpu[kWorkerCount] = {};
+    int steps = 0;               // the game frames it ran
+};
+// The frames recorded, the oldest first (up to history_capacity()).
+int history_size();
+int history_capacity();
+const FrameRec& history_at(int i);  // 0 = the oldest kept
+
+enum class Bound {
+    None,
+    Gpu,
+    MainThread,
+#define RAC_PROF_BOUND(id, stage, worker, text) id,
+#include <rac/profiler/zones.def>
+    GameThread,
+    Cap
+};
+struct Summary {
+    int frames = 0;
+    double fps = 0, period_avg = 0, period_min = 0, period_max = 0, period_p99 = 0, low1_fps = 0;  // low1: the worst 1 % of the frames' mean, as fps
+    double cpu[kStageCount] = {}, cpu_max[kStageCount] = {}, cpu_other = 0;
+    double gpu[kStageCount] = {}, gpu_max[kStageCount] = {}, gpu_other = 0;
+    double gpu_busy = 0, gpu_span = 0;
+    int gpu_frames = 0;
+    double gpu_kernel = -1;  // the GPU's time a frame by the kernel's account (Linux DRM; -1: none): the check on gpu_busy
+    double main_work = 0;   // the main thread's wall time minus its waits
+    double waits = 0;       // the main thread's waits (the stages marked wait)
+    double game_code = 0, host_work = 0;
+    double main_cpu = 0;
+    double worker_busy[kWorkerCount] = {}, worker_cpu[kWorkerCount] = {};
+    double steps = 0;
+    Bound bound = Bound::None;
+    std::string bound_text;
+};
+// The last `frames` frames' statistics.
+Summary summarize(int frames);
+
+// The threads, sampled about twice a second while the profiler is on: CPU % of one core (100 = one core busy).
+struct ThreadRow {
+    uint64_t tid = 0;
+    std::string name;  // ours ("main", "GS chain worker" ...) or the system's
+    bool ours = false;
+    double cpu_pct = 0;
+};
+struct Resources {
+    double sampled_at = 0;            // (steady clock, s; 0 = not yet)
+    std::vector<ThreadRow> threads;   // busiest first
+    double process_cpu_pct = 0;       // of one core
+    int cpus = 1;
+    uint64_t rss = 0, rss_peak = 0, virt = 0;
+    // the GPU: the kernel's account (Linux DRM) and the GL driver's (NVX / ATI meminfo), bytes
+    bool drm = false;
+    std::string drm_driver;
+    uint64_t drm_vram = 0, drm_gtt = 0, dev_vram_total = 0, dev_vram_used = 0, dev_gtt_total = 0, dev_gtt_used = 0;
+    double gpu_busy_pct = -1;         // the kernel's GPU time of this process over the last sample (-1: not given)
+    bool nvx = false, ati = false;
+    uint64_t nvx_total = 0, nvx_dedicated = 0, nvx_available = 0, nvx_evicted = 0;
+    uint64_t ati_tex_free = 0, ati_vbo_free = 0, ati_rb_free = 0;
+    std::string gl_renderer, gl_vendor;  // (the renderer's device and driver: OpenGL's strings, or Vulkan's - api)
+    std::string api = "OpenGL";
+    // (M23) Vulkan (VK_EXT_memory_budget): the device-local heaps' size, the driver's budget for this process and its use of them
+    bool vk_budget = false;
+    uint64_t vk_heap_size = 0, vk_heap_budget = 0, vk_heap_usage = 0;
+};
+const Resources& resources();
+
+// The GL objects counted (a scan of the texture, buffer and renderbuffer names: main thread, a few ms), per owner.
+struct GlOwnerRow {
+    std::string owner;
+    int textures = 0, buffers = 0, renderbuffers = 0;
+    uint64_t tex_bytes = 0, buf_bytes = 0, rb_bytes = 0;
+};
+void gl_scan(std::vector<GlOwnerRow>* out);
+// An allocation's owner for gl_scan (kind: kGlTexture / kGlBuffer / kGlRenderbuffer; any thread with the context: the main).
+enum GlKind : int { kGlTexture, kGlBuffer, kGlRenderbuffer };
+void gl_track(GlKind kind, unsigned name, const char* owner);
+void gl_track_n(GlKind kind, int n, const unsigned* names, const char* owner);
+
+// (M23, rac1's) The GPU side when the game draws with Vulkan (rac::vk sets it when it starts); none: OpenGL's
+// queries. Its timestamps go in the frame's command buffer (a slot's `per_slot` of them a frame, kept until read); gl_scan then
+// counts the renderer's own allocations (images and buffers by use) instead of the GL objects.
+struct GpuApi {
+    const char* name;                                // ("Vulkan")
+    bool (*alloc)(int slots, int per_slot);          // the timestamps' pool (false: none, no GPU timings)
+    void (*slot_reset)(int slot);                    // the slot's timestamps made writable again (before its first write)
+    void (*write)(int slot, int q);                  // a timestamp at this point of the GPU's stream
+    bool (*read)(int slot, int n, uint64_t* ns);     // the slot's n timestamps (ns), false while the last is not there; never waits
+    double (*now_ms)();                              // the GPU's clock now, ms (the trace's calibration; may be null)
+    void (*resources)(Resources* r);                 // the device's names and memory figures
+    void (*scan)(std::vector<GlOwnerRow>* out);      // the allocations, by use
+};
+void set_gpu_api(const GpuApi* api);
+
+
+// ---- Exports ----
+// The last `frames` frames as CSV (a row a frame, the stages' CPU and GPU ms). False when the file cannot be written.
+bool export_csv(const char* path, int frames);
+// A Chrome trace (chrome://tracing, ui.perfetto.dev) of the next `frames` frames: the main thread's zones, the GPU's,
+// the workers' jobs; written when they are done (trace_status says where).
+bool trace_start(const char* path, int frames);
+bool trace_active();
+std::string trace_status();
+
+// The text summary of the last `frames` frames (<PREFIX>PROFILER_DUMP), with the threads and the memory.
+void dump(std::FILE* f, int frames, bool with_gl_scan);
+// At exit: a pending trace written, the CSV closed.
+void shutdown();
+
+}  // namespace rac::prof

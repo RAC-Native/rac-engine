@@ -11,9 +11,12 @@
 #   set(RAC_GAME_ENGINE_API 0)         # the engine API level the game is written against
 #   set(RAC_GAME_TRACE_ID 3)           # (optional) R1BT's game word; default RAC_GAME_ID (rac1 keeps 0)
 #   set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (optional) checked below
+#   set(RAC_GAME_RENDERER_ROW "Options > Graphics > Renderer")   # where its options choose the renderer (vk)
+#   set(RAC_GAME_PROFILER_ZONES <path>/rac_game/profiler_zones.def)  # its profiler's stages (src/rac/profiler/zones.def)
 #   set(RAC_KNOB_COROUTINE 0)          # knobs, integers: each divergence between the games, set to the game's current
 #   set(RAC_KNOB_WIN32_THREAD_LIST 0)  # behaviour (DESIGN.md section 3; a module lists the knobs it needs, and refuses to
-#                                      # configure without them: platform's in src/rac/platform/CMakeLists.txt)
+#   set(RAC_KNOB_JOBS_ONE_CALLER 0)    # configure without them: src/rac/<module>/CMakeLists.txt)
+#   set(RAC_KNOB_VK_RAY_TRACING 0)
 #   add_subdirectory(engine)           # the submodule; -DRAC_ENGINE_DIR=<checkout> for local engine work
 #
 # Then link the modules it uses, PRIVATE, by the program and tools only (never by the game's generated units):
@@ -35,8 +38,9 @@ rac_engine_check_game()
 rac_engine_write_config()
 
 # One directory per module, include as <rac/<module>/...>, target rac::<module>. Dependencies point downwards only.
-# core (env.h) and pad have code since stage A0 (DESIGN.md section 8); audio, platform, io and vk (vk_safety) since A1; the
-# others are still empty.
+# core (env.h) and pad have code since stage A0 (DESIGN.md section 8); audio, platform, io and vk (vk_safety) since A1;
+# profiler, jobs and vk's device context since A2; the others are still empty. The game's own targets used: glad, glfw
+# (profiler), volk, glfw, imgui (vk).
 set(RAC_ENGINE_MODULES
     core      # env lookup with the game's prefix, the description: the one module every other may use
     platform  # stage A1 (the OS: coroutine, files, folders, processes, threads)

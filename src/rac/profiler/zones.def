@@ -1,0 +1,50 @@
+// rac/profiler/zones.def — the game's stages, workers and counters, as X-macros (no include guard: included once per list).
+//
+// The lists themselves are the game's, in its file <rac_game/profiler_zones.def>. This one is what the engine includes: the
+// macros the includer did not define expand to nothing, the game's file is read, and every macro is undefined again, so
+//   #define RAC_PROF_WORKER(id, name) id,
+//   #include <rac/profiler/zones.def>
+// gives the workers' ids.
+//
+// The game's file holds only these lines (and comments), each list in its own order:
+//   RAC_PROF_STAGE(id, name, wait, gpu, game, r, g, b)   a stage of a host frame (enum Stage, StageInfo): wait - the main thread
+//                                            waits there; gpu - timed on the GPU too; game - a part of the game's own code
+//   RAC_PROF_WORKER(id, name)                a worker thread whose jobs are timed (enum Worker)
+//   RAC_PROF_COUNTER(id, label, format)      an event counted by the GPU stage open (enum Counter); the summary's column: its
+//                                            label (9 wide) and a number's printf format (a double, "%9.1f")
+//   RAC_PROF_BOUND(id, stage, worker, text)  a bottleneck of the game's own (Bound::id, between MainThread and GameThread): the
+//                                            main thread's time in `stage` is 15 % of the frame or more; text: a printf format
+//                                            of that time and of `worker`'s busy time, both in ms (%.2f)
+//   RAC_PROF_TRACK(name)                     a Chrome trace's track name, from track 2 on (a worker's jobs are on track 2 + worker +
+//                                            lane; track 9 is the host frames')
+//
+// The ids the engine's own code names, which every game's lists must hold:
+//   stages    kGameThreadWait, kGpuUpload, kGpuSplitGap, kProfiler, kPacing, kPresent
+//   workers   kWorkerGame, kWorkerJobs
+//   counters  kCntBarrier, kCntRenderBegin, kCntCopy, kCntCopyKpx, kCntUpload, kCntUploadKB, kCntSplit
+//
+// Where the file is found. The engine's own .cpp files: the game's CMake variable RAC_GAME_PROFILER_ZONES, its path (it must end
+// in rac_game/profiler_zones.def), through a one-line file beside the build's rac_game_config.h. The game's: a target that
+// includes host_profiler.h has on its include path the directory holding rac_game/. Both read the one file, and neither needs a
+// definition or an include path of the engine's making in a game's target.
+#ifndef RAC_PROF_STAGE
+#define RAC_PROF_STAGE(id, name, wait, gpu, game, r, g, b)
+#endif
+#ifndef RAC_PROF_WORKER
+#define RAC_PROF_WORKER(id, name)
+#endif
+#ifndef RAC_PROF_COUNTER
+#define RAC_PROF_COUNTER(id, label, format)
+#endif
+#ifndef RAC_PROF_BOUND
+#define RAC_PROF_BOUND(id, stage, worker, text)
+#endif
+#ifndef RAC_PROF_TRACK
+#define RAC_PROF_TRACK(name)
+#endif
+#include <rac_game/profiler_zones.def>
+#undef RAC_PROF_STAGE
+#undef RAC_PROF_WORKER
+#undef RAC_PROF_COUNTER
+#undef RAC_PROF_BOUND
+#undef RAC_PROF_TRACK

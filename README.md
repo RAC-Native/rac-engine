@@ -4,9 +4,10 @@ This is the shared engine for the native Ratchet & Clank ports: rac1-native-game
 later Deadlocked. Each game keeps its own repository and attaches the engine as a git submodule at `engine/`, pinned to a
 commit. A game moves to a newer engine only after its own gate passes.
 
-**Status: stage A1 (2026-12-07).** The modules with code: `rac::core` (`RAC_ENV`, header-only) and `rac::pad` (a gamepad's
+**Status: stage A2 (2026-12-07).** The modules with code: `rac::core` (`RAC_ENV`, header-only) and `rac::pad` (a gamepad's
 rumble and a DualSense's output report) since A0; `rac::audio` (the output limiter), `rac::platform` (the operating system),
-`rac::io` (mapped files, a byte reader) and `rac::vk` (the Vulkan safety net) since A1. rac3-native-game builds them from its
+`rac::io` (mapped files, a byte reader) and `rac::vk` (the Vulkan safety net) since A1; `rac::profiler` (the frame profiler),
+`rac::jobs` (the job pool) and `rac::vk`'s device context since A2. rac3-native-game builds them from its
 submodule `engine/`. Besides them the
 repository holds the design, the inventory of what the games share, the CMake skeleton and the inventory tool.
 - [docs/compat.md](docs/compat.md): for each game, the engine commit its gate last passed on.
@@ -23,7 +24,7 @@ repository holds the design, the inventory of what the games share, the CMake sk
 CMakeLists.txt              added by a game (add_subdirectory(engine)); refuses to configure alone
 cmake/RacEngine.cmake       the game description's checks, rac_game_config.h, rac_engine_add_module()
 src/rac/<module>/           one module per directory, <rac/<module>/...>, target rac::<module> (core, pad, audio, platform,
-                            io and vk have code)
+                            io, profiler, jobs and vk have code)
 tools/checks/game_names.py  no game names in the engine's code (comments left out; a game's gate runs it)
 tools/inventory/            inventory.sh: the shared / diverged table between two repos at pinned commits (read only)
 tools/behav_trace/ tools/bridge/   the verification tools, once they move (stage A3)

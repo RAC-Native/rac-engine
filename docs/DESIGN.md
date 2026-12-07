@@ -3,9 +3,10 @@
 This is a shared engine for the native Ratchet & Clank ports: rac1-native-game, rac2-native-game, rac3-native-game, and later
 Deadlocked. The repository starts empty of code. Each game keeps its own repo and attaches to a pinned engine commit.
 
-**Status (2026-12-07): stages A0 and A1 done in rac3** (the stage-A plan approved by the user on 2026-12-05). `rac::core`
+**Status (2026-12-07): stages A0, A1 and A2 done in rac3** (the stage-A plan approved by the user on 2026-12-05). `rac::core`
 (`RAC_ENV`) and `rac::pad` (the DualSense report and the rumble) came in A0 (section 8, "Done"); `rac::audio` (the limiter),
-`rac::platform`, `rac::io` and `rac::vk` (the Vulkan safety net) in A1 (section 7, "A1 done"). rac3 attaches the engine as
+`rac::platform`, `rac::io` and `rac::vk` (the Vulkan safety net) in A1; `rac::profiler`, `rac::jobs` and `rac::vk`'s device
+context in A2 (section 7, "A1 done", "A2 done"). rac3 attaches the engine as
 `engine/` and builds them from it. rac1 and rac2 are not attached yet.
 
 Inputs:
@@ -83,10 +84,15 @@ What the description contains, by stage:
       ThreadSanitizer's fiber notes, the Windows fiber resumed from any thread). Since A1, in `platform`;
     - `RAC_KNOB_WIN32_THREAD_LIST`: 0 a system snapshot at each sample of `process_threads` (rac3), 1 rac1's snapshot kept
       and taken again on a thread of its own at most every 5 s (Windows only). Since A1, in `platform`;
-    - `RAC_KNOB_VK_RAY_TRACING`: 0 off (rac3), 1 read from `RT` (rac1);
+    - `RAC_KNOB_VK_RAY_TRACING`: 0 off (rac3), 1 read from `RT` (rac1). Since A2, in `vk`;
     - `RAC_KNOB_SIF_END_CALLBACK`: 0 printed and skipped (rac1), 1 run (rac3);
-    - `RAC_KNOB_JOBS_ONE_CALLER`: 0 none (rac3), 1 rac1's mutex;
-    - `RAC_GAME_PROFILER_ZONES` (a `.def` X-macro file the game supplies, because the zone and worker enums are per game);
+    - `RAC_KNOB_JOBS_ONE_CALLER`: 0 none (rac3), 1 rac1's mutex. Since A2, in `jobs`;
+    - `RAC_GAME_PROFILER_ZONES` (since A2): the path of the game's `rac_game/profiler_zones.def`, X-macro lists of its
+      profiler's stages, workers, counters, trace tracks and own bottlenecks (`rac/profiler/zones.def` gives the format and the
+      ids the engine's code needs). The public header needs the enums, so the file reaches both sides without a definition or
+      an include path of the engine's making: the game's targets find `<rac_game/profiler_zones.def>` on their own include path
+      (rac3: `src/`), the engine's `.cpp` files through a one-line file CMake writes beside `rac_game_config.h`;
+    - `RAC_GAME_RENDERER_ROW` (since A2): where the game's options choose the renderer, words for the log when the GPU is lost;
     - `RAC_GAME_VU0_MPG_PACKETS` (rac3 already sets these at run time).
 - **Stage B: facade implementations.** For each contract in `src/rac/facade/` (for example `level_data.h`, `collision.h`), the
   game supplies `<rac_game/facade/level_data.h>` on its own include path. The engine header includes it, aliases it as
@@ -155,7 +161,7 @@ What the choice requires:
   - The only planned exception is the stage-A runtime headers that the generated units include (`ee_types.h`, `vu_native.h`
     and others). They move in one gated wave of their own.
   - (A1) A moved header that a target with generated units includes (rac3: `platform.h` from `rac3_game`'s `libmc.cpp`;
-    `mapped_file.h` from the setup's exporters, which compile generated VU units; `platform.h` from `rac3_vk`, which
+    `mapped_file.h` from the setup's exporters, which compile generated VU units; until A2 `platform.h` from `rac3_vk`, which
     compiles the generated shaders) cannot have the engine's include path given to that target: its `flags.make` would
     change and every unit in it compile again. The game's forwarding header then reaches the engine's header by its path
     in the submodule (`#if __has_include(<rac/...>)`, else `"../../engine/src/rac/..."`), and the engine's link reaches
@@ -223,7 +229,7 @@ Every step is done in rac3 first. rac1 is only read, from pinned commits.
 |---|---|---|
 | A0 (done 2026-12-05, rac3) | the plumbing (`core`: env, description), `pad` (dualsense + rumble) | section 8 |
 | A1 (done 2026-12-07, rac3) | `audio` (limiter), `platform` + `io` together. `platform` needs the coroutine knob and the union of the two APIs: rac1's `memory_reserve`, `write_file_replace`, `set_environment`; rac3's `set_thread_name`. `byte_reader.h` takes rac1's wrap-safe check, with no rac3 user. Then `vk_safety` | gate; `mapped_file` users: the setup's exporters re-run with their outputs compared byte for byte (the gate does not run the setup) |
-| A2 | `profiler` (zones from the game's `.def`), `jobs`, `vk` (knobs for ray tracing; rac3's `get_scissor` / `read_image_region` added) | gate, plus a Vulkan headless tour, since the gate's tours use OpenGL |
+| A2 (done 2026-12-07, rac3) | `profiler` (zones from the game's `.def`), `jobs`, `vk` (knobs for ray tracing; rac3's `get_scissor` / `read_image_region` added) | gate, plus a Vulkan headless tour, since the gate's tours use OpenGL |
 | A3 | `verify`: the R1BT / R1BD format, `verify_trace.py` (rac3's, a superset of rac1's), `guard_report.py`, the guard core with per-game range sets | gate, plus both games' traces read by the engine's tool |
 | A4 | the runtime headers the generated units reach (`ee_types.h`, `vu_native*.h`, `vu_xgkick.h`, `vu_interpreter.h`), then `ee_thread`, `ee_timer` | one gated wave with a full rebuild of the 41 units, one heavy process at a time |
 | A5 | the interpreters and replicas (`ee_interpreter`, `vu_interpreter` (rac1's is 3x rac3's), `sif`, `iop`, `gs`, `ee_memory`) | not stage-A-identical: each one changes what a game runs. Oracle batches, `RAC3_VU_SELFCHECK`, gate |
@@ -267,6 +273,27 @@ Every step is done in rac3 first. rac1 is only read, from pinned commits.
   `fiber_posix.cpp` on the hand-written switch that rac1's came from), `set_thread_name` and `set_environment(const char*,
   const char*)` as here, no M39 placement or relaunch. It needs the fiber API added (a third `RAC_KNOB_COROUTINE` value or
   an addition beside the coroutine) before it can take `rac::platform` (compat.md).
+
+**A2 done (2026-12-07, rac3).**
+
+- **The pins re-checked** (read-only git): rac1 `native/1.0` `c49b96ba` and main `4b03be95`, rac3 `1805d9d`; rac3's copy is the
+  base everywhere ([inventory.md](inventory.md)). `jobs` differs by rac1's mutex and rac3's thread placement. `profiler` and
+  `vk_context` moved apart: rac3 grew with M41 to M56 (counters, the split's idle, the split submit, deferred clears, the state
+  cache, the fenced read); rac1 has profiler features of its own and, on `native/1.0` only, the choice of the GPU. What rac1
+  has and the engine does not is listed in [compat.md](compat.md), not written unproven.
+- **The engine** (`a2`): `rac/profiler/host_profiler.{h,cpp}` (`rac::prof`), `rac/profiler/zones.def`; `rac/jobs/job_pool.{h,cpp}`
+  (`rac::jobs`); `rac/vk/vk_context.{h,cpp}` (`rac::vk`, in the target that held `vk_safety`). Every environment variable by
+  `RAC_ENV`, names unchanged. The game's own third-party targets are used (`glad`, `glfw`, `volk`, `imgui`): a module refuses to
+  configure without them, its knobs or its description values.
+- **The shaders stay the game's.** The context took one thing from the game's generated header, whether there are shaders. The
+  game now says so: a build without them calls `vk::init_no_shaders()` (the same log line and `InitFailure::kNoShaders`) instead
+  of `vk::init()`. Both are chosen by a constant, so nothing of `init` changed.
+- **rac3** (`wip/a2`): `src/profiler/host_profiler.h` and `runtime/vk/vk_context.h` forward. `rac3::prof` is an alias; `rac3::vk`
+  is a namespace of rac3's with a using-directive, because the generated shaders open `rac3::vk::shaders` and an alias cannot
+  be reopened. `src/rac_game/profiler_zones.def` holds its lists; `src/jobs/` is gone (nothing in rac3 calls the pool: main's
+  binary already held none of it). `rac3_vk` is the shaders' unit alone, with the flags it had; `rac3_profiler` and `rac3_jobs`
+  are gone.
+- **The proof** is recorded in rac3's `docs/status.md` (A2) and in [compat.md](compat.md).
 
 **Stage B: facades as the compatibility point.** The engine declares the contracts:
 
