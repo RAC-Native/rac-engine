@@ -28,15 +28,17 @@ only"; the module moved to `src/rac/pad/` (DESIGN.md section 8, "Done").
 | `src/io/byte_reader.h` | b1465c74 | 14 | 4 | 4 | rac1's wrap-safe bounds check (2 lines: `bytes > size - offset`); rac3 has no user |
 | `src/io/mapped_file.h` | fd18e9fe | 4 | 0 | 0 | names |
 | `src/io/asset_paths.*` | native/1.0 only | | | | rac1's assets lookup (`RAC1_ASSETS`): not in rac3, stays in rac1 |
-| `src/platform/platform.h` | native/1.0 cd9541c4, main 9e649c7e | | | | rac1 adds `write_file_replace` (inline), `memory_reserve` / `commit` / `discard` / `release`, `set_environment(const char*, const std::string&)`; since the inventory (86c042a6, 2026-11-20, not on main) `can_relaunch_self`, `relaunch_self`, `set_environment(const char*, const char*)`; rac3 adds `set_thread_name` and M39's `ThreadKind` / `place_thread` / `placement_report` |
-| `src/platform/platform_posix.cpp` | native/1.0 49b7553a, main 9aa54199 | | | | the above; rac1's asm coroutine (`ctx_switch.h`, `coroutine_*.S`; `RAC1_COROUTINE=ucontext` to compare) and ThreadSanitizer fiber notes against rac3's ucontext; rac1's macOS branches (`__APPLE__`); rac3's M39 placement (~290 lines, `RAC3_PERF_AFFINITY*`, `RAC3_AFFINITY_*`) |
-| `src/platform/platform_win32.cpp` | native/1.0 170f36b4, main 1448f881 | | | | the API additions above; two behaviours: rac1 resumes the fiber from any thread (`ConvertThreadToFiberEx` at each resume), and lists the threads from a snapshot kept and retaken on a thread of its own every 5 s, rac3 takes a snapshot at each sample |
+| `src/platform/platform.h` | native/1.0 cd9541c4, main 9e649c7e | 85 | 67 | 33 | rac1 adds `write_file_replace` (inline), `memory_reserve` / `commit` / `discard` / `release`, `set_environment(const char*, const std::string&)`; since the inventory (86c042a6, 2026-11-20, not on main) `can_relaunch_self`, `relaunch_self`, `set_environment(const char*, const char*)`; rac3 adds `set_thread_name` and M39's `ThreadKind` / `place_thread` / `placement_report` |
+| `src/platform/platform_posix.cpp` | native/1.0 49b7553a, main 9aa54199 | 555 | 543 | 486 | the above; rac1's asm coroutine (`ctx_switch.h`, `coroutine_*.S`; `RAC1_COROUTINE=ucontext` to compare) and ThreadSanitizer fiber notes against rac3's ucontext; rac1's macOS branches (`__APPLE__`); rac3's M39 placement (~290 lines, `RAC3_PERF_AFFINITY*`, `RAC3_AFFINITY_*`) |
+| `src/platform/platform_win32.cpp` | native/1.0 170f36b4, main 1448f881 | 157 | 147 | 111 | the API additions above; two behaviours: rac1 resumes the fiber from any thread (`ConvertThreadToFiberEx` at each resume), and lists the threads from a snapshot kept and retaken on a thread of its own every 5 s, rac3 takes a snapshot at each sample |
 | `src/platform/gpu_select.h` | native/1.0 only | | | | rac1's GPU row (namespace `rac1`, declarations its game code defines): game code, stays in rac1 |
 | `src/platform/win32/*` | | | | | the program's manifest and resource: they name the program, stay in each game |
 
 Nothing found changes rac3's behaviour once the two Windows behaviours and the coroutine are knobs (`RAC_KNOB_COROUTINE`,
 `RAC_KNOB_WIN32_THREAD_LIST`, rac3 0): every other rac1 difference is an addition rac3 does not call, a macOS branch, or a
-comment. The four modules moved to the engine (DESIGN.md section 7, "A1 done"). The other rows are still at the first pins.
+comment. `inventory.sh` at these pins (native/1.0 against rac3): platform 9 / 5 / 3 files, raw 797, renamed 757, code 630
+(406 / 366 / 292 at the first pins); io 18 / 4 / 4; vk_safety 28 / 2 / 0; audio_limiter 10 / 6 / 2. The four modules moved to
+the engine (DESIGN.md section 7, "A1 done"). The other rows are still at the first pins.
 
 ## Method
 
