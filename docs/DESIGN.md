@@ -3,9 +3,10 @@
 This is a shared engine for the native Ratchet & Clank ports: rac1-native-game, rac2-native-game, rac3-native-game, and later
 Deadlocked. The repository starts empty of code. Each game keeps its own repo and attaches to a pinned engine commit.
 
-**Status (2026-12-05): stage A0 done in rac3** (approved by the user on 2026-12-05). `rac::core` (`RAC_ENV`) and `rac::pad`
-(the DualSense report and the rumble) are the first code here; rac3 attaches the engine as `engine/` and builds `rac::pad`
-from it (section 8, "Done"). rac1 and rac2 are not attached yet.
+**Status (2026-12-07): stages A0 and A1 done in rac3** (the stage-A plan approved by the user on 2026-12-05). `rac::core`
+(`RAC_ENV`) and `rac::pad` (the DualSense report and the rumble) came in A0 (section 8, "Done"); `rac::audio` (the limiter),
+`rac::platform`, `rac::io` and `rac::vk` (the Vulkan safety net) in A1 (section 7, "A1 done"). rac3 attaches the engine as
+`engine/` and builds them from it. rac1 and rac2 are not attached yet.
 
 Inputs:
 
@@ -77,7 +78,11 @@ What the description contains, by stage:
   - `RAC_GAME_ENGINE_API`: the engine API level the game was written against (section 5).
   - **Knobs**: one per divergence the inventory found. Each is an integer, because a bare word evaluates to 0 in `#if`; CMake
     refuses anything else. Each defaults to the game's current behaviour:
-    - `RAC_KNOB_COROUTINE`: 0 ucontext (rac3), 1 the asm switch (rac1);
+    - `RAC_KNOB_COROUTINE`: 0 rac3's coroutine (ucontext; on Windows the fiber resumed from the thread that started it),
+      1 rac1's (the asm switch on x86-64 / AArch64 with ucontext elsewhere and `<PREFIX>COROUTINE=ucontext` to compare,
+      ThreadSanitizer's fiber notes, the Windows fiber resumed from any thread). Since A1, in `platform`;
+    - `RAC_KNOB_WIN32_THREAD_LIST`: 0 a system snapshot at each sample of `process_threads` (rac3), 1 rac1's snapshot kept
+      and taken again on a thread of its own at most every 5 s (Windows only). Since A1, in `platform`;
     - `RAC_KNOB_VK_RAY_TRACING`: 0 off (rac3), 1 read from `RT` (rac1);
     - `RAC_KNOB_SIF_END_CALLBACK`: 0 printed and skipped (rac1), 1 run (rac3);
     - `RAC_KNOB_JOBS_ONE_CALLER`: 0 none (rac3), 1 rac1's mutex;
@@ -103,7 +108,10 @@ What the description contains, by stage:
 **Rules for game differences:**
 
 - No `#if RAC_GAME_ID == n` and no game names in engine logic. Every difference goes through the description: a knob, a table,
-  or a hook. A grep check in the engine's tests enforces this.
+  or a hook. `tools/checks/game_names.py` enforces this (since A1): it strips comments, then refuses `rac<n>` / `RAC<n>` /
+  `Rac<n>` / `R<n>B<X>` words and `RAC_GAME_ID` tests in `src/`, `cmake/` and `CMakeLists.txt` (the description's own
+  `cmake/RacEngine.cmake` excepted). The engine cannot configure alone, so it is a script, not a CTest: rac3's gate runs it
+  in its engine row.
 - Names stay the game's own. The engine uses namespace `rac::<module>`. During migration a game keeps its names through
   forwarding headers at the old paths:
 
@@ -146,6 +154,15 @@ What the choice requires:
     does the same for Vulkan (`rac3_vk` PRIVATE) so the generated units' flags never change.
   - The only planned exception is the stage-A runtime headers that the generated units include (`ee_types.h`, `vu_native.h`
     and others). They move in one gated wave of their own.
+  - (A1) A moved header that a target with generated units includes (rac3: `platform.h` from `rac3_game`'s `libmc.cpp`;
+    `mapped_file.h` from the setup's exporters, which compile generated VU units; `platform.h` from `rac3_vk`, which
+    compiles the generated shaders) cannot have the engine's include path given to that target: its `flags.make` would
+    change and every unit in it compile again. The game's forwarding header then reaches the engine's header by its path
+    in the submodule (`#if __has_include(<rac/...>)`, else `"../../engine/src/rac/..."`), and the engine's link reaches
+    those targets as `$<LINK_ONLY:rac::platform>`. An engine header that such a target can reach includes its engine
+    neighbours by their relative path (`rac/io/mapped_file.h`: `"../platform/platform.h"`), so it needs no include path.
+    The one source of such a target that includes the header compiles again (rac3: `libmc.cpp`); its machine code is
+    compared as every moved object's.
 
 ## 5. Versioning and compatibility
 
@@ -205,11 +222,51 @@ Every step is done in rac3 first. rac1 is only read, from pinned commits.
 | step | modules | proof added |
 |---|---|---|
 | A0 (done 2026-12-05, rac3) | the plumbing (`core`: env, description), `pad` (dualsense + rumble) | section 8 |
-| A1 | `audio` (limiter), `platform` + `io` together. `platform` needs the coroutine knob and the union of the two APIs: rac1's `memory_reserve`, `write_file_replace`, `set_environment`; rac3's `set_thread_name`. `byte_reader.h` takes rac1's wrap-safe check, with no rac3 user. Then `vk_safety` | gate; `mapped_file` users: the setup's exporters re-run with their outputs compared byte for byte (the gate does not run the setup) |
+| A1 (done 2026-12-07, rac3) | `audio` (limiter), `platform` + `io` together. `platform` needs the coroutine knob and the union of the two APIs: rac1's `memory_reserve`, `write_file_replace`, `set_environment`; rac3's `set_thread_name`. `byte_reader.h` takes rac1's wrap-safe check, with no rac3 user. Then `vk_safety` | gate; `mapped_file` users: the setup's exporters re-run with their outputs compared byte for byte (the gate does not run the setup) |
 | A2 | `profiler` (zones from the game's `.def`), `jobs`, `vk` (knobs for ray tracing; rac3's `get_scissor` / `read_image_region` added) | gate, plus a Vulkan headless tour, since the gate's tours use OpenGL |
 | A3 | `verify`: the R1BT / R1BD format, `verify_trace.py` (rac3's, a superset of rac1's), `guard_report.py`, the guard core with per-game range sets | gate, plus both games' traces read by the engine's tool |
 | A4 | the runtime headers the generated units reach (`ee_types.h`, `vu_native*.h`, `vu_xgkick.h`, `vu_interpreter.h`), then `ee_thread`, `ee_timer` | one gated wave with a full rebuild of the 41 units, one heavy process at a time |
 | A5 | the interpreters and replicas (`ee_interpreter`, `vu_interpreter` (rac1's is 3x rac3's), `sif`, `iop`, `gs`, `ee_memory`) | not stage-A-identical: each one changes what a game runs. Oracle batches, `RAC3_VU_SELFCHECK`, gate |
+
+**A1 done (2026-12-07, rac3).**
+
+- **The pins re-checked** (read-only git): rac1 `native/1.0` at `c49b96ba` (2026-12-06) and main `4b03be95`, rac3 `508d412`.
+  `audio_limiter.h`, `vk_safety.{h,cpp}`, `byte_reader.h` and `mapped_file.h` are the same blobs on both rac1 branches and
+  as the inventory found them (limiter: the namespace only; vk_safety: renames and one comment word; `byte_reader.h`: rac1's
+  wrap-safe check, 4 lines; `mapped_file.h`: renames). `platform` moved on both sides since the inventory: rac1 added
+  `can_relaunch_self`, `relaunch_self` and `set_environment(const char*, const char*)` (86c042a6, 2026-11-20, beside its
+  older `set_environment(const char*, const std::string&)`) and `gpu_select.h` (its GPU row: game code, it stays in rac1);
+  rac3 added M39's `place_thread` / `placement_report` (`ThreadKind`, `RAC3_PERF_AFFINITY*`). The Windows file differs in
+  two behaviours (the fiber resumed from any thread; the thread list's cached snapshot): both became knobs. rac1's `io/
+  asset_paths.*` is rac1's assets lookup (`RAC1_ASSETS`): it stays there for now.
+- **The engine** (`a1`): `rac/audio/limiter.h` (`rac::audio::AudioLimiter`, header-only); `rac/platform/` (`rac::platform`,
+  rac3's two files with rac1's additions: `write_file_replace`, `memory_reserve` / `commit` / `discard` / `release`,
+  `can_relaunch_self`, `relaunch_self`, both `set_environment`, the macOS branches, and behind `RAC_KNOB_COROUTINE` 1 rac1's
+  coroutine, `ctx_switch.h` and the two `.S` files; rac1's additions sit after rac3's functions in `platform_posix.cpp`);
+  `rac/io/` (`rac::io::MappedFile`, `rac::io::ByteReader` with rac1's check, header-only); `rac/vk/vk_safety.{h,cpp}`
+  (`rac::vk_safety`; target `rac::vk`, which gets the device context in A2). Every environment variable by `RAC_ENV`
+  (`PERF_AFFINITY`, `PERF_AFFINITY_MAP`, `AFFINITY_REPORT`, `AFFINITY_SYSFS`, `PYTHON`, `COROUTINE`, `VK_MARKERS`,
+  `VK_FAIL`), the folders by `RAC_GAME_APP_NAME`, the placement thread's name by `RAC_GAME_NAME "-place"`, all as literal
+  concatenations (the same `.rodata`). `platform` refuses to configure without its two knobs. The Windows manifest names
+  the program and stays in each game. `THIRD_PARTY_NOTICES.md` records the coroutine switch's rac2-native origin.
+- **rac3** (`wip/a1`): `src/platform/platform.h` and `src/io/mapped_file.h` forward (`rac3::platform` an alias,
+  `rac3::MappedFile` a using-declaration), with the path fallback of section 4 for `rac3_game`, the exporters and
+  `rac3_vk`; `rac3_platform` is an INTERFACE target (`src/`, `$<LINK_ONLY:rac::platform>`); the host libraries that include
+  the headers link the engine's targets PRIVATE. `audio_out.cpp` and `main.cpp` include `<rac/audio/limiter.h>` and
+  `<rac/vk/vk_safety.h>` directly, `host_pad.cpp` `<rac/pad/rumble.h>` (A0's forwarding `rumble.h` is gone). Knobs:
+  `RAC_KNOB_COROUTINE 0`, `RAC_KNOB_WIN32_THREAD_LIST 0`. `tools/setup.py` accepts `--update` (the launcher's name for a
+  plain run); the gate's engine row runs `tools/checks/game_names.py`.
+- **The proof** is recorded in rac3's `docs/status.md` (A1) and in [compat.md](compat.md): the configure changed no
+  `flags.make` of `rac3_game`, the levels, `rac3_vu0l`, the oracle or the exporters; the build compiled 58 objects (host
+  libraries, the program's 15 that include a moved header, the exporters' own 4 sources, `rac_pad`'s `dualsense.cpp` for
+  the description header's new knobs, and the one declared exception, `libmc.cpp`: section 4), all the same machine code
+  as main's once the names are normalised (rac1's additions in `platform_posix.cpp` the only new functions); the setup's exporters' outputs byte-identical; a Vulkan tour with
+  the safety net on and the high-precision mix (the limiter) identical in RAM, trace, shots and WAV; the gate.
+- **rac2** (read only, `polish` 9883cd7): its `io` is rac3's (renames only), so `rac::io` fits it as is (it gains rac1's
+  check). Its `platform` is a third form: a general fiber API (`fiber_host` / `fiber_create` / `fiber_switch`,
+  `fiber_posix.cpp` on the hand-written switch that rac1's came from), `set_thread_name` and `set_environment(const char*,
+  const char*)` as here, no M39 placement or relaunch. It needs the fiber API added (a third `RAC_KNOB_COROUTINE` value or
+  an addition beside the coroutine) before it can take `rac::platform` (compat.md).
 
 **Stage B: facades as the compatibility point.** The engine declares the contracts:
 
@@ -259,8 +316,8 @@ above the facades is game-neutral by construction.
 1. Add the submodule `engine/` at the engine commit that contains `src/rac/pad/`.
    - Its URL in `.gitmodules` must be one that launcher users can clone. A relative `../rac-engine.git` resolves against
      rac3's own origin, so it works once the engine exists next to it (for example under the RAC-Native organisation).
-   - A local path breaks every clone. Until the remote exists, a local `git config submodule.engine.url <path>` override is
-     enough for development, but A0 cannot merge to rac3's main before the remote is decided.
+   - A local path breaks every clone. The remote was decided on 2026-11-29 (section 11: `github.com/RAC-Native/rac-engine`,
+     private), so the URL is the relative `../rac-engine.git`, and A0 merged into rac3's main (`0b30034`).
 2. In `CMakeLists.txt`:
    - set `RAC_GAME_ID 3`, `RAC_GAME_NAME rac3`, `RAC_GAME_APP_NAME rac3-native`, `RAC_GAME_ENV_PREFIX RAC3_`,
      `RAC_GAME_NAMESPACE rac3` and `RAC_GAME_ENGINE_API`;

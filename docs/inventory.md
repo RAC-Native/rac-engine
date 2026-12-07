@@ -15,7 +15,30 @@ First draft, 2026-11-28. It is read only: nothing was built or run. Re-run it at
 `4b03be95` hold the same four blobs (`dualsense.cpp` 9dee0360, `dualsense.h` 3f32bd13, `rumble.cpp` b24db2a6, `rumble.h`
 27962a15), last changed by `1ef49f0b` (2026-10-30). Against rac3 `124035e`: raw 6 / 12 / 4 / 12 lines (dualsense.h,
 dualsense.cpp, rumble.cpp, rumble.h), renamed 0 / 0 / 0 / 8 (rumble.h's header comment), code 0. The class stays "renames
-only"; the module moved to `src/rac/pad/` (DESIGN.md section 8, "Done"). The other rows are still at the pins above.
+only"; the module moved to `src/rac/pad/` (DESIGN.md section 8, "Done").
+
+**Re-check for A1 (2026-12-07): `audio_limiter`, `io`, `vk_safety`, `platform`**, read-only git: rac1 `native/1.0`
+`c49b96ba` (2026-12-06) and main `4b03be95` against rac3 `508d412` (raw / renamed / code lines, as the Method below):
+
+| file | rac1 blob (both branches unless noted) | raw | renamed | code | the differences |
+|---|---|---|---|---|---|
+| `src/host/audio_limiter.h` | 66375bce, last 67d74af2 (2026-11-06) | 10 | 6 | 2 | the namespace (`rac1` / `rac3::host`), the header comment |
+| `src/host/vk_safety.cpp` | b9cf79d1, last 814c718a (2026-11-05) | 10 | 0 | 0 | names |
+| `src/host/vk_safety.h` | 66f3035d | 18 | 2 | 0 | names; "Options > Display" / "Graphics" in a comment |
+| `src/io/byte_reader.h` | b1465c74 | 14 | 4 | 4 | rac1's wrap-safe bounds check (2 lines: `bytes > size - offset`); rac3 has no user |
+| `src/io/mapped_file.h` | fd18e9fe | 4 | 0 | 0 | names |
+| `src/io/asset_paths.*` | native/1.0 only | | | | rac1's assets lookup (`RAC1_ASSETS`): not in rac3, stays in rac1 |
+| `src/platform/platform.h` | native/1.0 cd9541c4, main 9e649c7e | 85 | 67 | 33 | rac1 adds `write_file_replace` (inline), `memory_reserve` / `commit` / `discard` / `release`, `set_environment(const char*, const std::string&)`; since the inventory (86c042a6, 2026-11-20, not on main) `can_relaunch_self`, `relaunch_self`, `set_environment(const char*, const char*)`; rac3 adds `set_thread_name` and M39's `ThreadKind` / `place_thread` / `placement_report` |
+| `src/platform/platform_posix.cpp` | native/1.0 49b7553a, main 9aa54199 | 555 | 543 | 486 | the above; rac1's asm coroutine (`ctx_switch.h`, `coroutine_*.S`; `RAC1_COROUTINE=ucontext` to compare) and ThreadSanitizer fiber notes against rac3's ucontext; rac1's macOS branches (`__APPLE__`); rac3's M39 placement (~290 lines, `RAC3_PERF_AFFINITY*`, `RAC3_AFFINITY_*`) |
+| `src/platform/platform_win32.cpp` | native/1.0 170f36b4, main 1448f881 | 157 | 147 | 111 | the API additions above; two behaviours: rac1 resumes the fiber from any thread (`ConvertThreadToFiberEx` at each resume), and lists the threads from a snapshot kept and retaken on a thread of its own every 5 s, rac3 takes a snapshot at each sample |
+| `src/platform/gpu_select.h` | native/1.0 only | | | | rac1's GPU row (namespace `rac1`, declarations its game code defines): game code, stays in rac1 |
+| `src/platform/win32/*` | | | | | the program's manifest and resource: they name the program, stay in each game |
+
+Nothing found changes rac3's behaviour once the two Windows behaviours and the coroutine are knobs (`RAC_KNOB_COROUTINE`,
+`RAC_KNOB_WIN32_THREAD_LIST`, rac3 0): every other rac1 difference is an addition rac3 does not call, a macOS branch, or a
+comment. `inventory.sh` at these pins (native/1.0 against rac3): platform 9 / 5 / 3 files, raw 797, renamed 757, code 630
+(406 / 366 / 292 at the first pins); io 18 / 4 / 4; vk_safety 28 / 2 / 0; audio_limiter 10 / 6 / 2. The four modules moved to
+the engine (DESIGN.md section 7, "A1 done"). The other rows are still at the first pins.
 
 ## Method
 
@@ -66,15 +89,15 @@ cannot be compared line by line. This matches native-plan.md section 2.
 
 | module | rac1 paths | rac3 paths | files A / B / both | lines A / B | raw | renamed | code | class | game-specific knowledge |
 |---|---|---|---|---|---|---|---|---|---|
-| platform | `src/platform/` | `src/platform/` | 8 / 5 / 3 | 1162 / 872 | 406 | 366 | 292 | diverged (rac1 ⊃ rac3) | none in logic; the app directory name (`rac1-native` / `rac3-native` in `config_dir()` / `data_dir()`), the Win32 manifest. rac1 adds an asm coroutine switch (x86-64, AArch64: `RAC1_COROUTINE`, macros `RAC1_CTX_ASM` / `_UCONTEXT`), `memory_reserve/commit` (the session heap), `write_file_replace`, `set_environment`; rac3 adds `set_thread_name` and runs the game coroutine on ucontext |
-| io | `src/io/` | `src/io/` | 4 / 2 / 2 | 157 / 157 | 18 | 4 | 4 | parameterised | none. `byte_reader.h`: rac1 has the wrap-safe bounds check (2 lines); `mapped_file.h` renames only (uses `platform::map_file` / `unmap_file`). rac1 also has `asset_paths.*` (K1, `RAC1_ASSETS`). rac3 uses `mapped_file.h` in one file (`src/formats/level_container.h`) and `byte_reader.h` nowhere |
+| platform (moved in A1) | `src/platform/` | `src/platform/` | 8 / 5 / 3 | 1162 / 872 | 406 | 366 | 292 | diverged (rac1 ⊃ rac3) | none in logic; the app directory name (`rac1-native` / `rac3-native` in `config_dir()` / `data_dir()`), the Win32 manifest. rac1 adds an asm coroutine switch (x86-64, AArch64: `RAC1_COROUTINE`, macros `RAC1_CTX_ASM` / `_UCONTEXT`), `memory_reserve/commit` (the session heap), `write_file_replace`, `set_environment`; rac3 adds `set_thread_name` and runs the game coroutine on ucontext |
+| io (moved in A1) | `src/io/` | `src/io/` | 4 / 2 / 2 | 157 / 157 | 18 | 4 | 4 | parameterised | none. `byte_reader.h`: rac1 has the wrap-safe bounds check (2 lines); `mapped_file.h` renames only (uses `platform::map_file` / `unmap_file`). rac1 also has `asset_paths.*` (K1, `RAC1_ASSETS`). rac3 uses `mapped_file.h` in one file (`src/formats/level_container.h`) and `byte_reader.h` nowhere |
 | jobs | `src/jobs/` | `src/jobs/` | 2 / 2 / 2 | 218 / 215 | 43 | 21 | 2 | parameterised | none; env `JOBS`, macro `*_JOBS_MXCSR`. rac1 adds a `one_caller` mutex (two callers serialised). Depends on the profiler (zones) |
 | profiler | `src/profiler/` | `src/profiler/` | 3 / 2 / 2 | 1368 / 1222 | 310 | 274 | 204 | diverged | **the zone and worker enums are per game** (rac1: `kGameMobyPass`, `kShadowCascades`, `kRtTrace`...; rac3: `kSinkDrain`, `kMrpTfrag`...; workers chain/scene vs sink); env `PROFILER_CSV/DUMP/TRACE`; macros `*_PROF_ZONE`, `*_PROF_CAT(2)`. rac1 adds `perf_switch.h` |
 | sample_prof | `src/host/sample_prof.*` | `src/_devtools/sample_prof.*` | 2 / 2 / 2 | 138 / 181 | 261 | 261 | 213 | diverged | none (a sampling profiler) |
 | vk_context | `runtime/vk/` | `runtime/vk/` | 2 / 2 / 2 | 2969 / 3008 | 105 | 55 | 49 | parameterised | none. rac3 forces `rt_asked = false` (no ray tracing; rac1 reads `RAC1_RT`), adds `get_scissor` and `read_image_region` (the lens flare's Z read-back); rac1 has one more profiler zone. Env `VK_FAIL`, `VK_NO_PRESENT_WAIT`, `VK_PIPELINE_CACHE`, `VK_VALIDATION`; the dialog text names the options page ("Display" vs "Graphics") |
-| vk_safety | `src/host/vk_safety.*` | same | 2 / 2 / 2 | 179 / 179 | 28 | 2 | 0 | renames only | none; env `VK_MARKERS`, `VK_FAIL`; the page name in a comment |
+| vk_safety (moved in A1) | `src/host/vk_safety.*` | same | 2 / 2 / 2 | 179 / 179 | 28 | 2 | 0 | renames only | none; env `VK_MARKERS`, `VK_FAIL`; the page name in a comment |
 | pad_hw | `src/host/{dualsense,rumble}.*` | same | 4 / 4 / 4 | 862 / 864 | 34 | 8 | 0 | renames only | none; env `DUALSENSE_OUT` (testing). rac3's comment says RAC3 drives no triggers / light bar (`Output::dualsense` false): a use, not a code difference |
-| audio_limiter | `src/host/audio_limiter.h` | same | 1 / 1 / 1 | 88 / 88 | 10 | 6 | 2 | parameterised | none; namespace `rac1` vs `rac3::host` |
+| audio_limiter (moved in A1) | `src/host/audio_limiter.h` | same | 1 / 1 / 1 | 88 / 88 | 10 | 6 | 2 | parameterised | none; namespace `rac1` vs `rac3::host` |
 | audio_out | `src/host/audio_out.cpp` | `src/host/audio_out.{cpp,h}` | 1 / 2 / 1 | 637 / 478 | 703 | 701 | 503 | diverged | the mixer's sources (rac1: movie, its own stash/streams; rac3: the IOP 989snd driver's mirror, 5.1/7.1) |
 | host_input | `src/host/host_input.*` | same | 2 / 2 / 2 | 1083 / 1095 | 94 | 74 | 45 | parameterised | **defaults per game** (mouse look on/off, `MouseMode` Direct vs Stick), rac3 adds `vibration`; the action names; env `CONTROLS_FILE` |
 | ee | `runtime/ee/` | `runtime/ee/` | 9 / 7 / 7 | 1257 / 1158 | 319 | 271 | 200 | diverged; `ee_thread`, `ee_timer` renames only | `ee_interpreter` (68 rac1-only / 54 rac3-only lines): rac1 hard-codes RC1's three VU0 MPG packet addresses (0x100894, 0x100aec, 0x10e4cc), rac3 sets them (`ee_interp_set_vu0_mpg_packets`: already a game-description knob); rac3 sends hardware registers to its `ee_hw`, adds `ee_exec_alu` for the generated code, and does its own mirror mapping; `ps2_fpu.h`: rac1 ⊃ rac3 (66 / 0); rac1 adds `game_thread.*`. Reached by every generated level unit (`ee_interpreter.h`, `ps2_fpu.h`) |

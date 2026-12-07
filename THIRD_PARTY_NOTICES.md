@@ -1,0 +1,8 @@
+# Third-party notices
+
+The engine's own code is MIT, Daino Selvatico ([LICENSE](LICENSE)). These parts come from elsewhere:
+
+- `src/rac/platform/ctx_switch.h`, `coroutine_x86_64.S`, `coroutine_aarch64.S` (the hand-written coroutine switch,
+  `RAC_KNOB_COROUTINE` 1): taken in stage A1 from rac1-native-game (native/1.0 c49b96ba), which adapted them from
+  [rac2-native-game](https://github.com/RAC-Native/rac2-native-game) (`src/platform/`, commit 2af0c6b; MIT,
+  © 2026 rac2-native contributors; that project's `src/platform/` derives from rac1-native-game's).
