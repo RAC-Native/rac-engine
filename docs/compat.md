@@ -18,9 +18,24 @@ Pending removals (an old path kept until every attached game has switched): none
   `RAC_PLATFORM_FORCE_UCONTEXT`; its `RAC1_COROUTINE=ucontext` keeps its name through `RAC_ENV`). It keeps
   `src/platform/gpu_select.h` (its GPU row), `src/io/asset_paths.*` and its Windows manifest; its `MappedFile` /
   `ByteReader` users (namespace `rac1` there) take the `rac::io::` names (a using-declaration in a forwarding header, as rac3's).
+  A2's modules are rac3's copies and lack what follows; each joins the engine, with rac1's gate as its proof, before rac1
+  takes that module:
+  - `rac::jobs` (`RAC_KNOB_JOBS_ONE_CALLER 1`): its workers are placed on cores by rac3's M39 (`platform::place_thread`, on
+    unless `<PREFIX>PERF_AFFINITY=0`); rac1 places none, so that becomes a knob or rac1 measures it and accepts it.
+  - `rac::profiler`: the workers' parts (`Part`, `PartTimer`, `part_name`, the `part:` columns), `frame_hold`, `frame_picture` and
+    the pictures column, the preparation's total, the game frames a host frame, the job workers' own trace tracks and the
+    "job" label; the bottleneck made of two waits (`RAC_PROF_BOUND` takes one stage). Its `.def` must also list what it does
+    not have today: the stages `kGpuUpload` and `kGpuSplitGap`, and the counters (new columns and rows in its outputs).
+    `src/profiler/perf_switch.h` stays in rac1.
+  - `rac::vk` (`RAC_KNOB_VK_RAY_TRACING 1`): the GPU row (`native/1.0` only: `GpuInfo`, `list_gpus`, `set_gpu_choice`, `device_name`, the
+    variable `GPU`, the `[gpu]` log lines) and the `kAcquire` zone around the swapchain image's wait. rac3's M34 to M52 changes
+    come with it (extra device features turned on, one barrier for two images' transitions, the viewport's and scissor's state
+    cache, kept read-back buffers), most switched by a variable: rac1's pictures must be compared with them on. Its host calls
+    `vk::init_no_shaders()` when its build has no shaders (the Metal build has them by design); its generated shaders keep
+    `rac1::vk::shaders` with rac3's using-directive header.
 - **rac2-native-game** (read at polish `9883cd7`, paused: not touched): `rac::io` fits it (its copies are rac3's; it gains
   rac1's wrap-safe check, a behaviour change only for a read past the end). Its `platform` is a third form: a general fiber
   API (`fiber_host`, `fiber_create`, `fiber_switch`; `fiber_posix.cpp` on its hand-written switch) instead of the one
   coroutine, `set_thread_name` and `set_environment(const char*, const char*)` like ours, no M39 placement and no relaunch.
   Before it can take `rac::platform` the fiber API joins the engine (an addition, or a third `RAC_KNOB_COROUTINE` value);
-  its `vk_safety` / limiter: it has neither.
+  its `vk_safety` / limiter: it has neither. Its profiler and Vulkan renderer are its own (not compared for A2).

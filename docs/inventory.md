@@ -40,6 +40,18 @@ comment. `inventory.sh` at these pins (native/1.0 against rac3): platform 9 / 5 
 (406 / 366 / 292 at the first pins); io 18 / 4 / 4; vk_safety 28 / 2 / 0; audio_limiter 10 / 6 / 2. The four modules moved to
 the engine (DESIGN.md section 7, "A1 done"). The other rows are still at the first pins.
 
+**Re-check for A2 (2026-12-07): `jobs`, `profiler`, `vk_context`**, read-only git: rac1 `native/1.0` `c49b96ba` and main `4b03be95`
+against rac3 `1805d9d` (`inventory.sh`, native/1.0 against rac3):
+
+| module | lines rac1 / rac3 | raw | renamed | code | the differences |
+|---|---|---|---|---|---|
+| `jobs` | 218 / 217 | 45 | 23 | 4 | rac1's `one_caller` mutex (`RAC_KNOB_JOBS_ONE_CALLER`); rac3's M39 `place_thread` for the workers. The same blobs on both rac1 branches (last 436e36cb, 2026-10-27). rac3 has no caller of the pool |
+| `profiler` | 1368 / 1329 | 421 | 385 | 296 | the stage, worker and bound lists (per game: the `.def`); rac1 adds the workers' parts (`PartTimer`), `frame_hold`, `frame_picture`, more columns, the job workers' trace tracks, `perf_switch.h`; rac3 adds the counters, the split's idle (`split_gap`), `detail_on`, 2048 timestamps a frame. The same blobs on both rac1 branches (last 2822395e, 2026-11-12) |
+| `vk_context` | 3116 / 3453 | 753 | 703 | 636 | rac1: ray tracing read from `RT` (`RAC_KNOB_VK_RAY_TRACING`), the `kAcquire` zone, and since 86c042a6 (2026-11-20, `native/1.0` only) the GPU row (`list_gpus`, `set_gpu_choice`, `device_name`, `RAC1_GPU`). rac3: M23's `get_scissor` / `read_image_region`, M34 to M52's feature checks, `submit_split`, `push_target_deferred`, the state cache, `transition_pair`, the kept read-back buffers, `FencedRead`, the counters |
+
+The three modules moved to the engine from rac3's copies (DESIGN.md section 7, "A2 done"); the table below is still at the first
+pins for the others.
+
 ## Method
 
 `inventory.sh <repoA> <commitA> <repoB> <commitB> [modules.txt] [--files]` takes each commit with `git archive`, never the
@@ -91,10 +103,10 @@ cannot be compared line by line. This matches native-plan.md section 2.
 |---|---|---|---|---|---|---|---|---|---|
 | platform (moved in A1) | `src/platform/` | `src/platform/` | 8 / 5 / 3 | 1162 / 872 | 406 | 366 | 292 | diverged (rac1 ⊃ rac3) | none in logic; the app directory name (`rac1-native` / `rac3-native` in `config_dir()` / `data_dir()`), the Win32 manifest. rac1 adds an asm coroutine switch (x86-64, AArch64: `RAC1_COROUTINE`, macros `RAC1_CTX_ASM` / `_UCONTEXT`), `memory_reserve/commit` (the session heap), `write_file_replace`, `set_environment`; rac3 adds `set_thread_name` and runs the game coroutine on ucontext |
 | io (moved in A1) | `src/io/` | `src/io/` | 4 / 2 / 2 | 157 / 157 | 18 | 4 | 4 | parameterised | none. `byte_reader.h`: rac1 has the wrap-safe bounds check (2 lines); `mapped_file.h` renames only (uses `platform::map_file` / `unmap_file`). rac1 also has `asset_paths.*` (K1, `RAC1_ASSETS`). rac3 uses `mapped_file.h` in one file (`src/formats/level_container.h`) and `byte_reader.h` nowhere |
-| jobs | `src/jobs/` | `src/jobs/` | 2 / 2 / 2 | 218 / 215 | 43 | 21 | 2 | parameterised | none; env `JOBS`, macro `*_JOBS_MXCSR`. rac1 adds a `one_caller` mutex (two callers serialised). Depends on the profiler (zones) |
-| profiler | `src/profiler/` | `src/profiler/` | 3 / 2 / 2 | 1368 / 1222 | 310 | 274 | 204 | diverged | **the zone and worker enums are per game** (rac1: `kGameMobyPass`, `kShadowCascades`, `kRtTrace`...; rac3: `kSinkDrain`, `kMrpTfrag`...; workers chain/scene vs sink); env `PROFILER_CSV/DUMP/TRACE`; macros `*_PROF_ZONE`, `*_PROF_CAT(2)`. rac1 adds `perf_switch.h` |
+| jobs (moved in A2) | `src/jobs/` | `src/jobs/` | 2 / 2 / 2 | 218 / 215 | 43 | 21 | 2 | parameterised | none; env `JOBS`, macro `*_JOBS_MXCSR`. rac1 adds a `one_caller` mutex (two callers serialised). Depends on the profiler (zones) |
+| profiler (moved in A2) | `src/profiler/` | `src/profiler/` | 3 / 2 / 2 | 1368 / 1222 | 310 | 274 | 204 | diverged | **the zone and worker enums are per game** (rac1: `kGameMobyPass`, `kShadowCascades`, `kRtTrace`...; rac3: `kSinkDrain`, `kMrpTfrag`...; workers chain/scene vs sink); env `PROFILER_CSV/DUMP/TRACE`; macros `*_PROF_ZONE`, `*_PROF_CAT(2)`. rac1 adds `perf_switch.h` |
 | sample_prof | `src/host/sample_prof.*` | `src/_devtools/sample_prof.*` | 2 / 2 / 2 | 138 / 181 | 261 | 261 | 213 | diverged | none (a sampling profiler) |
-| vk_context | `runtime/vk/` | `runtime/vk/` | 2 / 2 / 2 | 2969 / 3008 | 105 | 55 | 49 | parameterised | none. rac3 forces `rt_asked = false` (no ray tracing; rac1 reads `RAC1_RT`), adds `get_scissor` and `read_image_region` (the lens flare's Z read-back); rac1 has one more profiler zone. Env `VK_FAIL`, `VK_NO_PRESENT_WAIT`, `VK_PIPELINE_CACHE`, `VK_VALIDATION`; the dialog text names the options page ("Display" vs "Graphics") |
+| vk_context (moved in A2) | `runtime/vk/` | `runtime/vk/` | 2 / 2 / 2 | 2969 / 3008 | 105 | 55 | 49 | parameterised | none. rac3 forces `rt_asked = false` (no ray tracing; rac1 reads `RAC1_RT`), adds `get_scissor` and `read_image_region` (the lens flare's Z read-back); rac1 has one more profiler zone. Env `VK_FAIL`, `VK_NO_PRESENT_WAIT`, `VK_PIPELINE_CACHE`, `VK_VALIDATION`; the dialog text names the options page ("Display" vs "Graphics") |
 | vk_safety (moved in A1) | `src/host/vk_safety.*` | same | 2 / 2 / 2 | 179 / 179 | 28 | 2 | 0 | renames only | none; env `VK_MARKERS`, `VK_FAIL`; the page name in a comment |
 | pad_hw | `src/host/{dualsense,rumble}.*` | same | 4 / 4 / 4 | 862 / 864 | 34 | 8 | 0 | renames only | none; env `DUALSENSE_OUT` (testing). rac3's comment says RAC3 drives no triggers / light bar (`Output::dualsense` false): a use, not a code difference |
 | audio_limiter (moved in A1) | `src/host/audio_limiter.h` | same | 1 / 1 / 1 | 88 / 88 | 10 | 6 | 2 | parameterised | none; namespace `rac1` vs `rac3::host` |
