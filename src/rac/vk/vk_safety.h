@@ -10,7 +10,7 @@
 // at every start. Only for Vulkan chosen by the row or by auto (the row never chosen, or <PREFIX>RENDERER=auto;
 // <PREFIX>RENDERER=vulkan, a test's choice, neither reads nor writes them); not on macOS (Metal, no OpenGL there); never in a headless run unless <PREFIX>VK_MARKERS=1 (testing).
 // Testing: <PREFIX>VK_FAIL=crash, the game ended at the 120th Vulkan frame as by a crash (<PREFIX>VK_FAIL's other words: the
-// game's vk_context.h). <PREFIX>: the game's RAC_GAME_ENV_PREFIX (RAC1_, RAC3_ ...).
+// device context's, rac/vk/vk_context.h). <PREFIX>: the game's RAC_GAME_ENV_PREFIX (RAC1_, RAC3_ ...).
 // From src/host/vk_safety.{h,cpp} of rac1-native-game native/1.0 c49b96ba (main 4b03be95: the same blobs, last changed
 // 814c718a, 2026-11-05) and of rac3-native-game 508d412: the same code apart from names (the page's name in a comment).
 // Moved here in stage A1 (docs/DESIGN.md section 7).
