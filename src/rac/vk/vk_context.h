@@ -56,6 +56,10 @@ struct RenderTarget {
     VkImageView depth_view = VK_NULL_HANDLE;
     VkFormat depth_format = VK_FORMAT_UNDEFINED;
     VkImageView stencil_view = VK_NULL_HANDLE;
+    // (M58) the images of views made by the drawer itself (a layer's, a level's: not a GpuImage's own view), so that a transition of
+    // the image is known to cover what was drawn through them
+    VkImage color_image = VK_NULL_HANDLE;
+    VkImage depth_image = VK_NULL_HANDLE;
     uint32_t width = 0;
     uint32_t height = 0;
     bool local_read = false;
