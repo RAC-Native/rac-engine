@@ -200,6 +200,7 @@ struct Context {
     bool has_post_storage = false;        // (M50, R8G8B8A8_UNORM + R8_UNORM optimal storage images: <PREFIX>PERF_POST_FAST)
     bool has_draw_indirect_count = false; // (M51, Vulkan 1.2 drawIndirectCount: <PREFIX>PERF_CASTER_OPT)
     bool has_local_read = false;          // (M51, VK_KHR_dynamic_rendering_local_read: <PREFIX>PERF_DATE_LOCAL_READ)
+    bool has_compression_control = false;  // (M57, VK_EXT_image_compression_control: create_image_uncompressed)
     bool has_anisotropy = false;    // (samplerAnisotropy: without it every sampler is isotropic)
     bool device_lost = false;       // (VK_ERROR_DEVICE_LOST seen: said once in the log)
     // (Water Reflections' RT values) the device's acceleration structures and ray queries, turned on when present (with
@@ -885,6 +886,8 @@ bool has_color_write_enable() { return g_ctx.has_color_write_enable; }
 bool has_post_storage() { return g_ctx.has_post_storage; }
 bool has_draw_indirect_count() { return g_ctx.has_draw_indirect_count; }
 bool has_local_read() { return g_ctx.has_local_read; }
+bool has_compression_control() { return g_ctx.has_compression_control; }
+uint32_t vendor_id() { return g_ctx.dev_props.vendorID; }
 // orig: (host)
 bool rt_enabled() { return g_ctx.rt_on && g_ctx.device != VK_NULL_HANDLE; }
 // orig: (host)
@@ -1304,6 +1307,24 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
             cwe_feat.pNext = feat2.pNext;
             feat2.pNext = &cwe_feat;
             g_ctx.has_color_write_enable = true;
+        }
+    }
+    // (M57) VK_EXT_image_compression_control when the device has it: create_image_uncompressed (an image is as before unless asked so)
+    VkPhysicalDeviceImageCompressionControlFeaturesEXT icc_feat{};
+    icc_feat.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_COMPRESSION_CONTROL_FEATURES_EXT;
+    if (has_ext(VK_EXT_IMAGE_COMPRESSION_CONTROL_EXTENSION_NAME)) {
+        VkPhysicalDeviceImageCompressionControlFeaturesEXT q{};
+        q.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_COMPRESSION_CONTROL_FEATURES_EXT;
+        VkPhysicalDeviceFeatures2 q2{};
+        q2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        q2.pNext = &q;
+        vkGetPhysicalDeviceFeatures2(g_ctx.phys_dev, &q2);
+        if (q.imageCompressionControl == VK_TRUE) {
+            enabled_dexts.push_back(VK_EXT_IMAGE_COMPRESSION_CONTROL_EXTENSION_NAME);
+            icc_feat.imageCompressionControl = VK_TRUE;
+            icc_feat.pNext = feat2.pNext;
+            feat2.pNext = &icc_feat;
+            g_ctx.has_compression_control = true;
         }
     }
     feat2.features.samplerAnisotropy = g_ctx.has_anisotropy ? VK_TRUE : VK_FALSE;
@@ -2477,7 +2498,7 @@ struct ImageStats {
     }
 } g_image_stats;
 bool create_image_raw(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect,
-                      GpuImage& out, uint32_t layers, VkImageCreateFlags flags, VkImageViewType view_type, uint32_t mip_levels);
+                      GpuImage& out, uint32_t layers, VkImageCreateFlags flags, VkImageViewType view_type, uint32_t mip_levels, bool uncompressed = false);
 }  // namespace
 
 bool create_image(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect,
@@ -2492,9 +2513,22 @@ bool create_image(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usa
     return ok;
 }
 
+// orig: (none) vk_context.h (M57)
+bool create_image_uncompressed(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect, GpuImage& out) {
+    const bool none = g_ctx.has_compression_control;
+    if (!g_image_stats.on) return create_image_raw(w, h, format, usage, aspect, out, 1, 0, VK_IMAGE_VIEW_TYPE_2D, 1, none);
+    const auto t0 = std::chrono::steady_clock::now();  // (create_image's count)
+    const bool ok = create_image_raw(w, h, format, usage, aspect, out, 1, 0, VK_IMAGE_VIEW_TYPE_2D, 1, none);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    const std::lock_guard<std::mutex> lk(g_image_stats.m);
+    auto& e = g_image_stats.made[reinterpret_cast<uintptr_t>(__builtin_return_address(0))];
+    ++e.first, e.second += ms;
+    return ok;
+}
+
 namespace {
 bool create_image_raw(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect,
-                      GpuImage& out, uint32_t layers, VkImageCreateFlags flags, VkImageViewType view_type, uint32_t mip_levels) {
+                      GpuImage& out, uint32_t layers, VkImageCreateFlags flags, VkImageViewType view_type, uint32_t mip_levels, bool uncompressed) {
     destroy_image(out);
     if (w == 0 || h == 0) return false;
     mip_levels = std::max(1u, mip_levels);
@@ -2512,6 +2546,10 @@ bool create_image_raw(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags
     ici.usage = usage;
     ici.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImageCompressionControlEXT icc{};  // (M57)
+    icc.sType = VK_STRUCTURE_TYPE_IMAGE_COMPRESSION_CONTROL_EXT;
+    icc.flags = VK_IMAGE_COMPRESSION_DISABLED_EXT;
+    if (uncompressed) ici.pNext = &icc;
     if (vkCreateImage(g_ctx.device, &ici, nullptr, &out.image) != VK_SUCCESS) return false;
 
     VkMemoryRequirements mr{};

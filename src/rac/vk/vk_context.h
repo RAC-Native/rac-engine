@@ -154,6 +154,8 @@ bool has_color_write_enable();  // (M44) VK_EXT_color_write_enable enabled (<PRE
 bool has_post_storage();        // (M50) R8G8B8A8_UNORM + R8_UNORM optimal storage images (<PREFIX>PERF_POST_FAST, mrp_lighting.cpp)
 bool has_draw_indirect_count(); // (M51) Vulkan 1.2 drawIndirectCount (<PREFIX>PERF_CASTER_OPT, mrp_world_renderer.cpp)
 bool has_local_read();          // (M51) VK_KHR_dynamic_rendering_local_read (<PREFIX>PERF_DATE_LOCAL_READ, gs_draw.cpp)
+bool has_compression_control(); // (M57) VK_EXT_image_compression_control: create_image_uncompressed makes what it says
+uint32_t vendor_id();           // (M57) the device's PCI vendor (0x1002 AMD, 0x8086 Intel, 0x10de NVIDIA)
 // an Intel GPU of generation 9 (Skylake .. Comet Lake, the UHD 620) or older: its doubles are slow (the tfrags made on the CPU
 // unless <PREFIX>TFRAG_CPU=0; issue #113)
 bool float64_slow();
@@ -229,6 +231,9 @@ RingAlloc alloc_ring(VkDeviceSize size, VkDeviceSize alignment = 256);
 bool create_image(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect,
                   GpuImage& out, uint32_t layers = 1, VkImageCreateFlags flags = 0,
                   VkImageViewType view_type = VK_IMAGE_VIEW_TYPE_2D, uint32_t mip_levels = 1);
+// (M57) create_image's of one layer and one level, without the driver's own compression of it (VK_EXT_image_compression_control: a
+// depth image's tiles, a colour one's blocks); an ordinary image where the device has no such control
+bool create_image_uncompressed(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect, GpuImage& out);
 void destroy_image(GpuImage& img);
 void destroy_image_now(GpuImage& img);
 void transition_image(VkCommandBuffer cb, GpuImage& img, VkImageLayout new_layout);
