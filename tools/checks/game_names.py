@@ -6,16 +6,23 @@
 Every difference between the games goes through the game's description (a knob, a table, a hook), so the engine's code
 names no game: no rac1 / RAC2_ / Rac3 / R1BT-style word, and no `RAC_GAME_ID ==` test. Comments are left out first (the
 provenance lines name the games on purpose: "From src/... of rac1-native-game ..."), and so is the description's own
-CMake side, which checks the games' values (cmake/RacEngine.cmake). Read only; needs nothing but Python 3.
+CMake side, which checks the games' values (cmake/RacEngine.cmake). The shared file formats' own names, R1BT, R1BD and
+R1BGUARD, are let through where those files are written and read (FORMATS_IN), and nowhere else. Read only; needs nothing but
+Python 3.
 """
 import os
 import re
 import sys
 
 ROOT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "..", ".."))
-SCAN = ("src", "cmake", "CMakeLists.txt")
+SCAN = ("src", "cmake", "CMakeLists.txt", os.path.join("tools", "behav_trace"), os.path.join("tools", "bridge"))
 ALLOWED = {os.path.join("cmake", "RacEngine.cmake")}  # (the description's checks name the games' values)
 NAME = re.compile(r"\b(?:rac|RAC|Rac)[0-9]|\bR[0-9]B[A-Z]|RAC_GAME_ID\s*[=!<>]")
+# The names of the verification's file formats: the behaviour trace, its digest and the bridge guard's census start with these
+# words in every game's files (the goldens hold them), so here they name a format, not a game. Exactly these words, and
+# only in the module and the tools that write and read those files.
+FORMATS = re.compile(r"\b(?:R1BT|R1BD|R1BGUARD)\b")
+FORMATS_IN = tuple(os.path.join(*d, "") for d in (("src", "rac", "verify"), ("tools", "behav_trace"), ("tools", "bridge")))
 
 
 def strip_c(text):
@@ -82,7 +89,7 @@ for rel in files():
     else:
         continue
     for no, line in enumerate(code.split("\n"), 1):
-        if NAME.search(line):
+        if NAME.search(FORMATS.sub("", line) if rel.startswith(FORMATS_IN) else line):
             print(f"{rel}:{no}: {line.strip()}")
             hits += 1
 print(f"game_names: {hits} hit(s) in the engine's code" if hits else "game_names: none in the engine's code")

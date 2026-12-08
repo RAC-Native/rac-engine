@@ -39,8 +39,8 @@ rac_engine_write_config()
 
 # One directory per module, include as <rac/<module>/...>, target rac::<module>. Dependencies point downwards only.
 # core (env.h) and pad have code since stage A0 (DESIGN.md section 8); audio, platform, io and vk (vk_safety) since A1;
-# profiler, jobs and vk's device context since A2; the others are still empty. The game's own targets used: glad, glfw
-# (profiler), volk, glfw, imgui (vk).
+# profiler, jobs and vk's device context since A2; verify since A3; the others are still empty. The game's own targets
+# used: glad, glfw (profiler), volk, glfw, imgui (vk).
 set(RAC_ENGINE_MODULES
     core      # env lookup with the game's prefix, the description: the one module every other may use
     platform  # stage A1 (the OS: coroutine, files, folders, processes, threads)
@@ -50,7 +50,7 @@ set(RAC_ENGINE_MODULES
     profiler  # stage A2
     jobs      # stage A2
     vk        # stage A1 (vk_safety), A2 (the device context)
-    verify    # stage A3 (trace format, guard core)
+    verify    # stage A3 (the behaviour trace's file, the bridge guard's core)
     ps2       # stage A4 / A5 (the PS2 runtime)
     facade    # stage B (contracts the games implement)
     engine    # stage D (shared game code on the description)

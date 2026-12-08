@@ -1,0 +1,3 @@
+# (a game imports the tools from here: a compiled copy must not make its engine/ look changed)
+__pycache__/
+*.pyc

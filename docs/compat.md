@@ -10,6 +10,7 @@ row here.
 | rac3-native-game | `999dee2` (a1; code `948bf74`) | `wip/a1` `6d42b30` (status line `32b7850`), merged into main as `f8b0f56` | 2026-12-07 | `gate.sh` PASS, 1046 s: engine (with the game-names check), codegen `110613da225f`, build 0 objects, oracle 15 checks, 14 tours, guard | A1: `rac::platform`, `rac::io`, `rac::audio`, `rac::vk` (vk_safety), knobs `RAC_KNOB_COROUTINE 0`, `RAC_KNOB_WIN32_THREAD_LIST 0`; also all 58 recompiled objects the same machine code as main's (names normalised; rac1's additions the only new functions), the setup's exporters' 7,432 files byte-identical, a Vulkan tour with the safety net and the high-precision mix identical (RAM, trace, shots, WAV) (DESIGN.md section 7, "A1 done") |
 | rac3-native-game | `c465ecc` (a2; code `1749652`) | `wip/a2` `40db1c3` (code `cb45c83`), merged into main as `5a96d8f` | 2026-12-07 | `gate.sh` PASS, 1015 s: engine, codegen `110613da225f`, build 0 objects, oracle 15 checks, 14 tours, guard | A2: `rac::profiler`, `rac::jobs`, `rac::vk`'s device context, knobs `RAC_KNOB_JOBS_ONE_CALLER 0`, `RAC_KNOB_VK_RAY_TRACING 0`; also all 24 recompiled objects the same machine code as main's (names normalised; `init_no_shaders` the only addition), nine main / A2 comparisons identical in RAM, trace and shots (eight on Vulkan, two of them the 20,000-frame tour; one on OpenGL; lone picture differences shown to be main's own), the profiler's outputs, Vulkan's failure paths and validation as main's (rac3's `docs/status.md`, A2) |
 | rac3-native-game | `b5019f1` (m57) | `wip/m57` `d4483a5` (code `5d46d99`, the bump `c7e1cc6`), merged into main as `dd030f3` | 2026-12-08 | `gate.sh` PASS on `5d46d99`, 1011 s: engine, codegen `110613da225f`, build 0 objects, oracle 15 checks, 14 tours, guard (the docs commit after it changes no code) | M57: `vk::create_image_uncompressed`, `has_compression_control`, `vendor_id`. `VK_EXT_image_compression_control` is now turned on at every game's device creation where the device has it; no image changes unless a game calls the new function. rac3 calls it for its depth targets on AMD: on the Radeon 890M (RADV) single 8 x 8 tiles of compressed depth went wrong (rac3's `docs/rendering.md`, M57). A game that draws its 3D through `rac::vk` on such a GPU may have the same fault: not looked at in the others |
+| rac3-native-game | `d581898` (a3; code `b6d4625`) | `wip/a3` `45a7930` (code `33b808c`), merged into main as `52d4d12` | 2026-12-08 | `gate.sh` PASS, 1006 s: engine, codegen `110613da225f`, build 0 objects, oracle 15 checks, 14 tours, guard; and it fails on damaged copies of the goldens, on an empty census report, on a changed `engine/` | A3: `rac::verify`, `tools/behav_trace/verify_trace.py`, `tools/bridge/guard_report.py`, `RAC_GAME_TRACE_ID 3`; also raw traces of four tours byte-identical to main's, the guard's census the same for every function on two levels, its traps and the tools' failing cases as main's, two Vulkan pairs identical (rac3's `docs/status.md`, A3) |
 
 Pending removals (an old path kept until every attached game has switched): none.
 
@@ -35,9 +36,24 @@ Pending removals (an old path kept until every attached game has switched): none
     cache, kept read-back buffers), most switched by a variable: rac1's pictures must be compared with them on. Its host calls
     `vk::init_no_shaders()` when its build has no shaders (the Metal build has them by design); its generated shaders keep
     `rac1::vk::shaders` with rac3's using-directive header.
+  A3's module, `rac::verify`, with `RAC_GAME_TRACE_ID 0` (the default would be 1, and no comparison would notice: its goldens
+  hold 0):
+  - `rac/verify/trace.h` takes its recorder as it is: the frame's fields and the mobys into a `TraceFrame` and `TraceMoby`s, the three sound
+    hooks into `trace_audio`. The file comes out the same (its existing traces, read and written again by the engine's writer, are
+    byte-identical); each frame is flushed, and a log line differs ("R1BT v1 (game 0)").
+  - `verify_trace.py` reads its traces; the summary's line gains "R&C1, ". `guard_report.py`: its thin file gives `main()` its
+    binary and `rac1_bridge_guard_anchor`.
+  - `rac/verify/guard.h` is rac3's guard and lacks what rac1's uses; each joins with rac1's gate as its proof, as a new field of
+    `GuardGame` or a new function: the ranges derived from tables (`name@ table`: its default set has them, and a line the core
+    does not understand turns the guard off), read again when the tables' words are written; the lent words (`bridge_guard_lent`),
+    without which the trap stops on words its native objects hand out; the walk past the accessors by call frame (`cfa`, already
+    passed; speed only); the accessors added by address; the unwinding on macOS and the census written at exit where there is no
+    mapping. The `spr` mode (`SprScope`, `BRIDGE_SPR_*`, the `R1BGSPR1` file, `spr_census.py`) is the collision's own and stays in
+    rac1, which needs the core to let it have an access first.
 - **rac2-native-game** (read at polish `9883cd7`, paused: not touched): `rac::io` fits it (its copies are rac3's; it gains
   rac1's wrap-safe check, a behaviour change only for a read past the end). Its `platform` is a third form: a general fiber
   API (`fiber_host`, `fiber_create`, `fiber_switch`; `fiber_posix.cpp` on its hand-written switch) instead of the one
   coroutine, `set_thread_name` and `set_environment(const char*, const char*)` like ours, no M39 placement and no relaunch.
   Before it can take `rac::platform` the fiber API joins the engine (an addition, or a third `RAC_KNOB_COROUTINE` value);
-  its `vk_safety` / limiter: it has neither. Its profiler and Vulkan renderer are its own (not compared for A2).
+  its `vk_safety` / limiter: it has neither. Its profiler and Vulkan renderer are its own (not compared for A2). Its trace is R2BT, its own
+  format: `rac::verify` is not for it until the formats are merged (DESIGN.md section 11).
