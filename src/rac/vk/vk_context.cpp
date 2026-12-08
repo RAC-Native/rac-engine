@@ -22,6 +22,10 @@
 #include <fstream>
 #include <tuple>
 #include <vector>
+#if defined(__GLIBC__)
+#include <dlfcn.h>
+#include <execinfo.h>
+#endif
 
 namespace rac::vk {
 
@@ -200,6 +204,8 @@ struct Context {
     bool has_post_storage = false;        // (M50, R8G8B8A8_UNORM + R8_UNORM optimal storage images: <PREFIX>PERF_POST_FAST)
     bool has_draw_indirect_count = false; // (M51, Vulkan 1.2 drawIndirectCount: <PREFIX>PERF_CASTER_OPT)
     bool has_local_read = false;          // (M51, VK_KHR_dynamic_rendering_local_read: <PREFIX>PERF_DATE_LOCAL_READ)
+    RenderTarget rendering_rt{};  // (M58) the rendering begun last
+    uint64_t stat_begins = 0, stat_begin_barriers = 0;
     bool has_compression_control = false;  // (M57, VK_EXT_image_compression_control: create_image_uncompressed)
     bool has_anisotropy = false;    // (samplerAnisotropy: without it every sampler is isotropic)
     bool device_lost = false;       // (VK_ERROR_DEVICE_LOST seen: said once in the log)
@@ -442,6 +448,112 @@ void ensure_main_targets(int w, int h) {
                  VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, g_ctx.main_depth);
 }
 
+// (M58, testing: <PREFIX>VK_VALIDATION=2, or 3: plant_hazards too) the validation layer's errors by where they come from: the
+// message's id, the accesses it names (the layer's syncval_message_extra_properties) and the calls that led to it; the first of each printed whole, a line each with
+// how many at the end ("[vk] validation: .."). The calls are addresses in the executable, for addr2line. The layer must not drop the
+// repeats itself (its settings file, VK_LAYER_SETTINGS_PATH: khronos_validation.enable_message_limit = false). A message about a whole
+// submit comes from vkQueueSubmit: the images are named by the call that made them (their size, format, address) to tell those apart.
+struct ValidationSite {
+    uint64_t count = 0;
+    std::string what, calls;
+};
+std::mutex g_val_mutex;
+std::map<std::string, ValidationSite> g_val_sites;
+VkDebugUtilsMessengerEXT g_val_messenger = VK_NULL_HANDLE;
+
+int validation_mode() {
+    static const int m = [] {
+        const char* e = std::getenv(RAC_ENV("VK_VALIDATION"));
+        return e == nullptr ? 0 : std::atoi(e);
+    }();
+    return m;
+}
+// an address as the executable's own (what addr2line takes), or 0 for another module's
+uintptr_t own_address(void* a) {
+#if defined(__GLIBC__)
+    Dl_info here{}, there{};
+    static char anchor;
+    if (dladdr(&anchor, &here) != 0 && dladdr(a, &there) != 0 && here.dli_fbase == there.dli_fbase)
+        return reinterpret_cast<uintptr_t>(a) - reinterpret_cast<uintptr_t>(here.dli_fbase);
+#endif
+    (void)a;
+    return 0;
+}
+VKAPI_ATTR VkBool32 VKAPI_CALL validation_message(VkDebugUtilsMessageSeverityFlagBitsEXT, VkDebugUtilsMessageTypeFlagsEXT,
+                                                  const VkDebugUtilsMessengerCallbackDataEXT* d, void*) {
+    const std::string text = d->pMessage != nullptr ? d->pMessage : "";
+    ValidationSite s;
+    s.what = d->pMessageIdName != nullptr ? d->pMessageIdName : "(no id)";
+    for (const char* key : {"command", "prior_command", "access", "prior_access"}) {  // (" key = value")
+        const std::string k = std::string(key) + " = ";
+        for (size_t p = text.find(k); p != std::string::npos; p = text.find(k, p + 1)) {
+            if (p > 0 && text[p - 1] != '\n' && text[p - 1] != ' ') continue;  // (the end of a longer key)
+            const size_t e = text.find('\n', p);
+            s.what += " " + std::string(key) + "=" + text.substr(p + k.size(), (e == std::string::npos ? text.size() : e) - p - k.size());
+            break;
+        }
+    }
+#if defined(__GLIBC__)
+    void* fr[48];
+    const int n = backtrace(fr, 48);
+    for (int i = 0; i < n; ++i)
+        if (const uintptr_t a = own_address(fr[i]); a != 0) {
+            char b[24];
+            std::snprintf(b, sizeof b, " %#lx", static_cast<unsigned long>(a));
+            s.calls += b;
+        }
+#endif
+    const std::lock_guard<std::mutex> lk(g_val_mutex);
+    ValidationSite& site = g_val_sites[s.what + s.calls];
+    if (site.count++ == 0) {
+        site.what = s.what;
+        site.calls = s.calls;
+        std::fprintf(stderr, "[vk] validation, new: %s\n  calls%s\n", text.c_str(), s.calls.c_str());
+    }
+    return VK_FALSE;
+}
+void validation_start() {
+    if (validation_mode() < 2) return;
+    if (vkCreateDebugUtilsMessengerEXT == nullptr) {
+        std::fprintf(stderr, "[vk] validation: the layer is not there: NOTHING IS VALIDATED\n");
+        return;
+    }
+    VkDebugUtilsMessengerCreateInfoEXT ci{};
+    ci.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
+    ci.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+    ci.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
+    ci.pfnUserCallback = validation_message;
+    vkCreateDebugUtilsMessengerEXT(g_ctx.instance, &ci, nullptr, &g_val_messenger);
+    std::fprintf(stderr, "[vk] validation: the messages by their calls (%s)\n", g_val_messenger != VK_NULL_HANDLE ? "on" : "no messenger");
+}
+void validation_end() {
+    if (g_val_messenger == VK_NULL_HANDLE) return;
+    vkDestroyDebugUtilsMessengerEXT(g_ctx.instance, g_val_messenger, nullptr);
+    g_val_messenger = VK_NULL_HANDLE;
+    const std::lock_guard<std::mutex> lk(g_val_mutex);
+    uint64_t all = 0;
+    for (const auto& [k, s] : g_val_sites) {
+        all += s.count;
+        std::fprintf(stderr, "[vk] validation: %llu x %s calls%s\n", static_cast<unsigned long long>(s.count), s.what.c_str(), s.calls.c_str());
+    }
+    std::fprintf(stderr, "[vk] validation: %llu messages, %zu places; %llu renderings begun, %llu with a barrier for the one before\n", static_cast<unsigned long long>(all),
+                 g_val_sites.size(), static_cast<unsigned long long>(g_ctx.stat_begins), static_cast<unsigned long long>(g_ctx.stat_begin_barriers));
+}
+void validation_name(const GpuImage& img, void* made_by) {
+    if (g_val_messenger == VK_NULL_HANDLE) return;
+    char b[96];
+    std::snprintf(b, sizeof b, "%ux%u format %d by %#lx", img.width, img.height, static_cast<int>(img.format), static_cast<unsigned long>(own_address(made_by)));
+    VkDebugUtilsObjectNameInfoEXT ni{};
+    ni.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT;
+    ni.pObjectName = b;
+    ni.objectType = VK_OBJECT_TYPE_IMAGE;
+    ni.objectHandle = reinterpret_cast<uint64_t>(img.image);
+    vkSetDebugUtilsObjectNameEXT(g_ctx.device, &ni);
+    ni.objectType = VK_OBJECT_TYPE_IMAGE_VIEW;
+    ni.objectHandle = reinterpret_cast<uint64_t>(img.view);
+    vkSetDebugUtilsObjectNameEXT(g_ctx.device, &ni);
+}
+
 void invalidate_dyn_state() {
     ++g_ctx.render_pass_id;
     g_ctx.dyn_vp_valid = false;
@@ -503,11 +615,116 @@ void apply_viewport_and_scissor() {
     apply_scissor();
 }
 
+// (M58) A rendering begun on an attachment another rendering stored, with no barrier between them: its load (or clear) and its writes
+// are not ordered after that store - the order Vulkan keeps is one rendering instance's own. So the attachments stored since a
+// barrier covered them are kept here (a transition of the image takes them out: ALL_COMMANDS, all memory), and a rendering that
+// begins on one has the barrier it needs: attachment writes before, attachment reads and writes after. Nothing for the first rendering of a target after
+// a transition, which most are. <PREFIX>VK_BEGIN_BARRIER=0 (testing): none, as before.
+struct StoredView {
+    VkImageView view;
+    VkImage image;  // (named by the target's drawer for a view that is not its image's own: RenderTarget::color_image, depth_image)
+};
+bool begin_barrier_on() {
+    static const bool on = [] {
+        const char* e = std::getenv(RAC_ENV("VK_BEGIN_BARRIER"));
+        return e == nullptr || std::atoi(e) != 0;
+    }();
+    return on;
+}
+std::vector<StoredView> g_stored;
+void stored_note(VkImageView view, VkImage image) {
+    if (view == VK_NULL_HANDLE) return;
+    for (const StoredView& s : g_stored)
+        if (s.view == view) return;
+    g_stored.push_back({view, image});
+}
+bool stored_take(VkImageView view) {
+    for (size_t i = 0; i < g_stored.size(); ++i)
+        if (g_stored[i].view == view) {
+            g_stored[i] = g_stored.back();
+            g_stored.pop_back();
+            return true;
+        }
+    return false;
+}
+// the image's barrier made in the frame's commands, or between frames in the uploads' (submitted after every frame before): its views out.
+// Also when the image goes (its views' handles may come again)
+void stored_forget(const GpuImage& img) {
+    std::erase_if(g_stored, [&](const StoredView& s) {
+        return s.view == img.view || (img.depth_view != VK_NULL_HANDLE && s.view == img.depth_view) || (s.image != VK_NULL_HANDLE && s.image == img.image);
+    });
+}
+void begin_barrier(const RenderTarget& rt) {
+    ++g_ctx.stat_begins;
+    const bool color = stored_take(rt.color_view);
+    const bool depth = stored_take(rt.depth_view);
+    const bool stencil = rt.stencil_view != rt.depth_view && stored_take(rt.stencil_view);
+    if ((!color && !depth && !stencil) || !begin_barrier_on()) return;
+    VkMemoryBarrier2 mb{};
+    mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+    if (color) {
+        mb.srcStageMask |= VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        mb.srcAccessMask |= VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+        mb.dstAccessMask |= VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+    }
+    if (depth || stencil) {
+        mb.srcStageMask |= VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+        mb.srcAccessMask |= VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        mb.dstAccessMask |= VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    }
+    mb.dstStageMask = mb.srcStageMask;
+    if (color && rt.local_read) {  // (its draws read it as an input attachment, and the first after a begin has no local_read_barrier)
+        mb.dstStageMask |= VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+        mb.dstAccessMask |= VK_ACCESS_2_INPUT_ATTACHMENT_READ_BIT;
+    }
+    VkDependencyInfo dep{};
+    dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    dep.memoryBarrierCount = 1;
+    dep.pMemoryBarriers = &mb;
+    vkCmdPipelineBarrier2(g_ctx.cmd, &dep);
+    prof::count(prof::kCntBarrier);
+    ++g_ctx.stat_begin_barriers;
+}
+
+// (M58, testing: <PREFIX>VK_VALIDATION=3) two hazards on purpose, every 64th frame, on an image and a buffer of their own: a target
+// rendered to twice and a buffer filled twice, nothing between. A run whose validation says nothing of them proves nothing
+GpuImage g_plant_image;
+GpuBuffer g_plant_buffer;
+void plant_hazards() {
+    if (validation_mode() < 3 || g_ctx.frame_num % 64 != 0) return;
+    if (g_plant_image.image == VK_NULL_HANDLE &&
+        !create_image(4, 4, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT, g_plant_image))
+        return;
+    if (g_plant_buffer.buffer == VK_NULL_HANDLE &&
+        !create_buffer(64, VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, g_plant_buffer))
+        return;
+    transition_image(g_ctx.cmd, g_plant_image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    VkRenderingAttachmentInfo att{};
+    att.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    att.imageView = g_plant_image.view;
+    att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo ri{};
+    ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    ri.renderArea = {{0, 0}, {4, 4}};
+    ri.layerCount = 1;
+    ri.colorAttachmentCount = 1;
+    ri.pColorAttachments = &att;
+    for (int i = 0; i < 2; ++i) {
+        vkCmdBeginRendering(g_ctx.cmd, &ri);
+        vkCmdEndRendering(g_ctx.cmd);
+        vkCmdFillBuffer(g_ctx.cmd, g_plant_buffer.buffer, 0, 64, 0u);
+    }
+}
+
 void begin_rendering_internal(const RenderTarget& rt, bool clear_color, const float rgba[4],
                               bool clear_depth, float depth_val, bool clear_stencil, uint32_t stencil_val) {
     if (g_ctx.rendering_active) end_rendering();
     invalidate_dyn_state();
     prof::count(prof::kCntRenderBegin);  // (M41)
+    begin_barrier(rt);  // (M58)
+    g_ctx.rendering_rt = rt;
 
     VkRenderingAttachmentInfo color_att{};
     if (rt.color_view != VK_NULL_HANDLE) {
@@ -1030,6 +1247,7 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
         for (const auto& lp : lps) {
             if (std::strcmp(lp.layerName, "VK_LAYER_KHRONOS_validation") == 0) {
                 layers.push_back("VK_LAYER_KHRONOS_validation");
+                if (validation_mode() >= 2) inst_exts.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);  // (M58: the layer has it)
                 break;
             }
         }
@@ -1048,6 +1266,7 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
         return fail(InitFailure::kNoDriver, "no Vulkan driver (vkCreateInstance failed)");
     }
     volkLoadInstance(g_ctx.instance);
+    validation_start();  // (M58, testing)
 
     if (!headless && window != nullptr) {
         if (glfwCreateWindowSurface(g_ctx.instance, window, nullptr, &g_ctx.surface) != VK_SUCCESS) {
@@ -1468,6 +1687,8 @@ void shutdown() {
         }
         g_ctx.samplers.clear();
 
+        destroy_image_now(g_plant_image);  // (M58, testing)
+        destroy_buffer_now(g_plant_buffer);
         destroy_image_now(g_ctx.white_tex);
         destroy_image_now(g_ctx.white_tex_array);
         destroy_image_now(g_ctx.black_uint_tex);
@@ -1522,6 +1743,7 @@ void shutdown() {
         g_ctx.surface = VK_NULL_HANDLE;
     }
     if (g_ctx.instance != VK_NULL_HANDLE) {
+        validation_end();  // (M58, testing)
         vkDestroyInstance(g_ctx.instance, nullptr);
         g_ctx.instance = VK_NULL_HANDLE;
     }
@@ -1750,6 +1972,7 @@ void render_imgui(ImDrawData* draw_data) {
 void end_frame() {
     if (!g_ctx.active || !g_ctx.in_frame) return;
     end_rendering();
+    plant_hazards();  // (M58, testing)
 
     FrameData& f = g_ctx.frames[g_ctx.frame_idx];
 
@@ -2205,6 +2428,10 @@ void ensure_rendering() {
 void end_rendering() {
     if (g_ctx.rendering_active && g_ctx.cmd != VK_NULL_HANDLE) {
         vkCmdEndRendering(g_ctx.cmd);
+        const RenderTarget& rt = g_ctx.rendering_rt;  // (M58: stored, no barrier yet)
+        stored_note(rt.color_view, rt.color_image);
+        stored_note(rt.depth_view, rt.depth_image);
+        if (rt.stencil_view != rt.depth_view) stored_note(rt.stencil_view, rt.depth_image);
         g_ctx.rendering_active = false;
         invalidate_dyn_state();
     }
@@ -2503,7 +2730,11 @@ bool create_image_raw(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags
 
 bool create_image(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect,
                   GpuImage& out, uint32_t layers, VkImageCreateFlags flags, VkImageViewType view_type, uint32_t mip_levels) {
-    if (!g_image_stats.on) return create_image_raw(w, h, format, usage, aspect, out, layers, flags, view_type, mip_levels);
+    if (!g_image_stats.on) {
+        const bool made = create_image_raw(w, h, format, usage, aspect, out, layers, flags, view_type, mip_levels);
+        if (made) validation_name(out, __builtin_return_address(0));  // (M58, testing)
+        return made;
+    }
     const auto t0 = std::chrono::steady_clock::now();
     const bool ok = create_image_raw(w, h, format, usage, aspect, out, layers, flags, view_type, mip_levels);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -2516,7 +2747,11 @@ bool create_image(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usa
 // orig: (none) vk_context.h (M57)
 bool create_image_uncompressed(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect, GpuImage& out) {
     const bool none = g_ctx.has_compression_control;
-    if (!g_image_stats.on) return create_image_raw(w, h, format, usage, aspect, out, 1, 0, VK_IMAGE_VIEW_TYPE_2D, 1, none);
+    if (!g_image_stats.on) {
+        const bool made = create_image_raw(w, h, format, usage, aspect, out, 1, 0, VK_IMAGE_VIEW_TYPE_2D, 1, none);
+        if (made) validation_name(out, __builtin_return_address(0));  // (M58, testing)
+        return made;
+    }
     const auto t0 = std::chrono::steady_clock::now();  // (create_image's count)
     const bool ok = create_image_raw(w, h, format, usage, aspect, out, 1, 0, VK_IMAGE_VIEW_TYPE_2D, 1, none);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -2610,6 +2845,7 @@ void destroy_image_raw(GpuImage& img) {
     }
     const bool st = g_image_stats.on;
     const auto t0 = st ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    stored_forget(img);  // (M58)
     if (img.view != VK_NULL_HANDLE) vkDestroyImageView(g_ctx.device, img.view, nullptr);
     if (img.depth_view != VK_NULL_HANDLE) vkDestroyImageView(g_ctx.device, img.depth_view, nullptr);
     if (img.image != VK_NULL_HANDLE) vkDestroyImage(g_ctx.device, img.image, nullptr);
@@ -2651,6 +2887,7 @@ void destroy_image(GpuImage& img) {
 void transition_image(VkCommandBuffer cb, GpuImage& img, VkImageLayout new_layout) {
     if (img.image == VK_NULL_HANDLE) return;
     if (cb == g_ctx.cmd && g_ctx.rendering_active) end_rendering();
+    stored_forget(img);  // (M58)
 
     VkImageMemoryBarrier b{};
     b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -2691,6 +2928,8 @@ void transition_pair(VkCommandBuffer cb, GpuImage& a, VkImageLayout la, GpuImage
         return;
     }
     if (cb == g_ctx.cmd && g_ctx.rendering_active) end_rendering();
+    stored_forget(a);  // (M58)
+    stored_forget(b);
     VkImageMemoryBarrier ib[2]{};
     GpuImage* im[2] = {&a, &b};
     const VkImageLayout nl[2] = {la, lb};
