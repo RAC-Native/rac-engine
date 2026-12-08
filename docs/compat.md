@@ -18,6 +18,7 @@ Branches waiting for a game's gate:
 | branch | for | what it changes | checked here |
 |---|---|---|---|
 | `modules` | rac1's first attachment | `RAC_GAME_MODULES`; `rac::vk_safety` a target of its own, which `rac::vk` links | with rac3's description every object byte-identical to `9512332`'s; rac1's five first modules configure and compile (at `9512332` the configure stops: it asks for the profiler's zones) |
+| `verify` (on `modules`, apart from `profiler` and `jobs`) | rac1's bridge guard and trace | `RAC_KNOB_GUARD_FULL` (unset: 0, as before), `RAC_KNOB_TRACE_FLUSH` (unset: 1, as before). rac1's side is ready: `tests/build/rac1/game/bridge/guard.{h,cpp}` | with rac3's description every object byte-identical to `9512332`'s. rac1's guard, in a test program with its own `ee_memory.cpp` and the level map a stand-in: the old one and the engine's with that file gave the same exit code, log and counts by function in 22 runs (census, trap, `spr`, derived ranges, lent words, a full table, wrong values), each at -O1 and -O2. The fast walk past the accessors never took effect there, in either (every such access is unwound): its code is rac1's, not exercised. Compiled for Windows (MinGW, syntax only); macOS not |
 
 Pending removals (an old path kept until every attached game has switched): none.
 
@@ -55,16 +56,13 @@ Pending removals (an old path kept until every attached game has switched): none
   hold 0):
   - `rac/verify/trace.h` takes its recorder as it is: the frame's fields and the mobys into a `TraceFrame` and `TraceMoby`s, the three sound
     hooks into `trace_audio`. The file comes out the same (its existing traces, read and written again by the engine's writer, are
-    byte-identical); each frame is flushed, and a log line differs ("R1BT v1 (game 0)").
+    byte-identical); with `RAC_KNOB_TRACE_FLUSH 0` the log lines too.
   - `verify_trace.py` reads its traces; the summary's line gains "R&C1, ". `guard_report.py`: its thin file gives `main()` its
     binary and `rac1_bridge_guard_anchor`.
-  - `rac/verify/guard.h` is rac3's guard and lacks what rac1's uses; each joins with rac1's gate as its proof, as a new field of
-    `GuardGame` or a new function: the ranges derived from tables (`name@ table`: its default set has them, and a line the core
-    does not understand turns the guard off), read again when the tables' words are written; the lent words (`bridge_guard_lent`),
-    without which the trap stops on words its native objects hand out; the walk past the accessors by call frame (`cfa`, already
-    passed; speed only); the accessors added by address; the unwinding on macOS and the census written at exit where there is no
-    mapping. The `spr` mode (`SprScope`, `BRIDGE_SPR_*`, the `R1BGSPR1` file, `spr_census.py`) is the collision's own and stays in
-    rac1, which needs the core to let it have an access first.
+  - `rac/verify/guard.h`: ready on the branch `verify` (above), with `RAC_KNOB_GUARD_FULL 1` and `RAC_KNOB_TRACE_FLUSH 0` (no flush at
+    each frame, rac1's log lines). rac1 copies `tests/build/rac1/game/bridge/guard.{h,cpp}` (from native/1.0 `dad0add0`'s) over its own;
+    its sets, derived tables, accessors' names and `spr` mode stay there. One text changes: the walk's "off" line says "the slow
+    path" for `ee_ram_ptr_slow`.
 - **rac2-native-game** (read at polish `9883cd7`, paused: not touched): `rac::io` fits it (its copies are rac3's; it gains
   rac1's wrap-safe check, a behaviour change only for a read past the end). Its `platform` is a third form: a general fiber
   API (`fiber_host`, `fiber_create`, `fiber_switch`; `fiber_posix.cpp` on its hand-written switch) instead of the one

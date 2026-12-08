@@ -10,6 +10,11 @@
 #include <mutex>
 #include <vector>
 
+// RAC_KNOB_TRACE_FLUSH: 1 (unset) the header and each frame flushed, 0 neither (src/rac/verify/CMakeLists.txt)
+#if !defined(RAC_KNOB_TRACE_FLUSH)
+#define RAC_KNOB_TRACE_FLUSH 1
+#endif
+
 namespace rac::verify {
 
 namespace {
@@ -45,19 +50,32 @@ bool trace_open() {
     if (path == nullptr || *path == '\0') return false;
     g_file = std::fopen(path, "wb");
     if (g_file == nullptr) {
+#if RAC_KNOB_TRACE_FLUSH
         std::fprintf(stderr, "[behav_trace] %s cannot be written\n", path);
+#else
+        std::fprintf(stderr, "[behav_trace] failed to open '%s' for writing\n", path);
+#endif
         return false;
     }
     g_out.clear();
+#if !RAC_KNOB_TRACE_FLUSH
+    g_out.reserve(64 * 1024);
+#endif
     g_out.insert(g_out.end(), kMagic, kMagic + 4);
     put_u32(kTraceVersion);
     put_u32(0);
     put_u32(kGame);
     std::fwrite(g_out.data(), 1, g_out.size(), g_file);
+#if RAC_KNOB_TRACE_FLUSH
     std::fflush(g_file);
     g_out.reserve(64 * 1024);
+#endif
     g_active = true;
+#if RAC_KNOB_TRACE_FLUSH
     std::printf("[behav_trace] recording %s v%u (game %u) to %s\n", kMagic, kTraceVersion, kGame, path);
+#else
+    std::printf("[behav_trace] recording %s v%u trace to %s\n", kMagic, kTraceVersion, path);
+#endif
     return true;
 }
 
@@ -151,7 +169,9 @@ void trace_frame(const TraceFrame& f, std::vector<TraceMoby>& mobys) {
         put_u16(static_cast<uint16_t>(ev.pb));
     }
     std::fwrite(g_out.data(), 1, g_out.size(), g_file);
+#if RAC_KNOB_TRACE_FLUSH
     std::fflush(g_file);
+#endif
 }
 
 }  // namespace rac::verify
