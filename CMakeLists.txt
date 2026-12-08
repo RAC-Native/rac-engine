@@ -17,6 +17,7 @@
 #   set(RAC_KNOB_WIN32_THREAD_LIST 0)  # behaviour (DESIGN.md section 3; a module lists the knobs it needs, and refuses to
 #   set(RAC_KNOB_JOBS_ONE_CALLER 0)    # configure without them: src/rac/<module>/CMakeLists.txt)
 #   set(RAC_KNOB_VK_RAY_TRACING 0)
+#   set(RAC_GAME_MODULES pad platform) # (optional) the modules it uses, the ones they need added; unset: all of them
 #   add_subdirectory(engine)           # the submodule; -DRAC_ENGINE_DIR=<checkout> for local engine work
 #
 # Then link the modules it uses, PRIVATE, by the program and tools only (never by the game's generated units):
@@ -38,9 +39,9 @@ rac_engine_check_game()
 rac_engine_write_config()
 
 # One directory per module, include as <rac/<module>/...>, target rac::<module>. Dependencies point downwards only.
-# core (env.h) and pad have code since stage A0 (DESIGN.md section 8); audio, platform, io and vk (vk_safety) since A1;
-# profiler, jobs and vk's device context since A2; verify since A3; the others are still empty. The game's own targets
-# used: glad, glfw (profiler), volk, glfw, imgui (vk).
+# core (env.h) and pad have code since stage A0 (DESIGN.md section 8); audio, platform, io and vk_safety since A1;
+# profiler, jobs and vk since A2; verify since A3; the others are still empty. The game's own targets used: glad, glfw
+# (profiler), volk, glfw, imgui (vk).
 set(RAC_ENGINE_MODULES
     core      # env lookup with the game's prefix, the description: the one module every other may use
     platform  # stage A1 (the OS: coroutine, files, folders, processes, threads)
@@ -49,14 +50,28 @@ set(RAC_ENGINE_MODULES
     pad       # stage A0 (dualsense + rumble)
     profiler  # stage A2
     jobs      # stage A2
-    vk        # stage A1 (vk_safety), A2 (the device context)
+    vk_safety # stage A1 (the Vulkan safety net; in src/rac/vk)
+    vk        # stage A2 (the device context)
     verify    # stage A3 (the behaviour trace's file, the bridge guard's core)
     ps2       # stage A4 / A5 (the PS2 runtime)
     facade    # stage B (contracts the games implement)
     engine    # stage D (shared game code on the description)
 )
-foreach(_rac_m IN LISTS RAC_ENGINE_MODULES)
-    add_subdirectory(src/rac/${_rac_m})
+# What a module needs of the others (core: every one's), for a game that chooses its modules. The same as the DEPS and
+# PRIVATE_DEPS of src/rac/<module>/CMakeLists.txt.
+set(RAC_ENGINE_NEEDS_io platform)
+set(RAC_ENGINE_NEEDS_profiler platform)
+set(RAC_ENGINE_NEEDS_jobs profiler)
+set(RAC_ENGINE_NEEDS_vk_safety platform)
+set(RAC_ENGINE_NEEDS_vk profiler vk_safety)
+set(RAC_ENGINE_NEEDS_verify platform)
+rac_engine_choose_modules(RAC_ENGINE_CHOSEN)
+foreach(_rac_m IN LISTS RAC_ENGINE_CHOSEN)
+    if(_rac_m STREQUAL "vk_safety")
+        add_subdirectory(src/rac/vk/safety)
+    else()
+        add_subdirectory(src/rac/${_rac_m})
+    endif()
 endforeach()
 
-message(STATUS "rac-engine ${PROJECT_VERSION} (API ${RAC_ENGINE_API}) for ${RAC_GAME_NAME} (game ${RAC_GAME_ID}, env ${RAC_GAME_ENV_PREFIX}*)")
+message(STATUS "rac-engine ${PROJECT_VERSION} (API ${RAC_ENGINE_API}) for ${RAC_GAME_NAME} (game ${RAC_GAME_ID}, env ${RAC_GAME_ENV_PREFIX}*): ${RAC_ENGINE_CHOSEN}")

@@ -1,6 +1,5 @@
 # src/rac/vk: Vulkan.
-# Stage A1: the renderer's safety net, rac/vk/vk_safety.{h,cpp} (namespace rac::vk_safety; the start and device-lost markers in
-# platform::config_dir(); env VK_MARKERS, VK_FAIL by RAC_ENV): no Vulkan call of its own.
+# Stage A1: the renderer's safety net, rac/vk/vk_safety.{h,cpp}: the module vk_safety (safety/CMakeLists.txt), which rac::vk links.
 # Stage A2: the device context, rac/vk/vk_context.{h,cpp} (namespace rac::vk), from rac3-native-game 1805d9d (what rac1's has beyond it:
 # docs/compat.md). Env (RAC_ENV): VK_FAIL, VK_VALIDATION (1 the layer; testing: 2 its errors by where they come from, 3 and two hazards
 # planted), VK_BEGIN_BARRIER, VK_PIPELINE_CACHE, VK_NO_PRESENT_WAIT, PERF_WORLD_DYN, PERF_VK_STATE_CACHE, PERF_COPY_BARRIERS, PERF_READ_STAGE,
@@ -22,4 +21,4 @@ foreach(_t volk glfw imgui)
         message(FATAL_ERROR "rac-engine: vk needs the game's target ${_t} (made before add_subdirectory(engine)).")
     endif()
 endforeach()
-rac_engine_add_module(vk SOURCES vk_safety.cpp vk_context.cpp PRIVATE_DEPS rac::core rac::profiler glfw imgui DEPS rac::platform volk)
+rac_engine_add_module(vk SOURCES vk_context.cpp PRIVATE_DEPS rac::core rac::profiler glfw imgui DEPS rac::vk_safety rac::platform volk)

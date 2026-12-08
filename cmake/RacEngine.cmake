@@ -2,6 +2,8 @@
 #
 #   rac_engine_check_game()      the description's variables are set and sane, the API levels match, the game's options are in
 #   rac_engine_write_config()    rac_game_config.h (build dir) and the INTERFACE target rac_game_config (linked PRIVATE)
+#   rac_engine_choose_modules(<var>)   the modules to add, in RAC_ENGINE_MODULES' order: RAC_GAME_MODULES and what they need
+#                                (RAC_ENGINE_NEEDS_<module>), or all when the game does not set it
 #   rac_engine_add_module(<name> [SOURCES ...] [DEPS ...] [PRIVATE_DEPS ...])   a module's target rac_<name>, alias rac::<name>:
 #                                static with SOURCES, else header-only (INTERFACE); DEPS are PUBLIC (its headers need them),
 #                                PRIVATE_DEPS only its .cpp files (a static library passes them on to the link alone)
@@ -60,6 +62,32 @@ function(rac_engine_write_config)
     configure_file(${CMAKE_CURRENT_FUNCTION_LIST_DIR}/rac_game_config.h.in ${_dir}/rac_game_config.h @ONLY)
     add_library(rac_game_config INTERFACE)
     target_include_directories(rac_game_config INTERFACE ${_dir})
+endfunction()
+
+function(rac_engine_choose_modules out)
+    if(NOT DEFINED RAC_GAME_MODULES)
+        set(${out} ${RAC_ENGINE_MODULES} PARENT_SCOPE)
+        return()
+    endif()
+    set(_want core)
+    set(_left ${RAC_GAME_MODULES})
+    while(_left)
+        list(POP_FRONT _left _m)
+        if(NOT _m IN_LIST RAC_ENGINE_MODULES)
+            message(FATAL_ERROR "rac-engine: RAC_GAME_MODULES names '${_m}'; the modules are: ${RAC_ENGINE_MODULES}.")
+        endif()
+        if(NOT _m IN_LIST _want)
+            list(APPEND _want ${_m})
+        endif()
+        list(APPEND _left ${RAC_ENGINE_NEEDS_${_m}})
+    endwhile()
+    set(_chosen "")
+    foreach(_m IN LISTS RAC_ENGINE_MODULES)
+        if(_m IN_LIST _want)
+            list(APPEND _chosen ${_m})
+        endif()
+    endforeach()
+    set(${out} ${_chosen} PARENT_SCOPE)
 endfunction()
 
 function(rac_engine_add_module name)

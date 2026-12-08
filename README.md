@@ -30,6 +30,7 @@ tools/inventory/            inventory.sh: the shared / diverged table between tw
 tools/behav_trace/verify_trace.py  compares, digests and sums up the games' behaviour traces (R1BT, R1BD)
 tools/bridge/guard_report.py       names and sums up a bridge guard's census (R1BGUARD), or names a trap's log
 tests/                      engine tests that need no game data
+tests/build/                the modules compiled with a game's description, outside the game
 ```
 
 ## Re-running the inventory

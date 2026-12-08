@@ -13,15 +13,27 @@ row here.
 | rac3-native-game | `d581898` (a3; code `b6d4625`) | `wip/a3` `45a7930` (code `33b808c`), merged into main as `52d4d12` | 2026-12-08 | `gate.sh` PASS, 1006 s: engine, codegen `110613da225f`, build 0 objects, oracle 15 checks, 14 tours, guard; and it fails on damaged copies of the goldens, on an empty census report, on a changed `engine/` | A3: `rac::verify`, `tools/behav_trace/verify_trace.py`, `tools/bridge/guard_report.py`, `RAC_GAME_TRACE_ID 3`; also raw traces of four tours byte-identical to main's, the guard's census the same for every function on two levels, its traps and the tools' failing cases as main's, two Vulkan pairs identical (rac3's `docs/status.md`, A3) |
 | rac3-native-game | `9512332` (m58) | `wip/m58` `4918dbc` (code `1baed4d`, the bump `55d068c`), merged into main as `64a3044` | 2026-12-08 | `gate.sh` PASS on `dc17c1b`, 990 s: engine, codegen `110613da225f`, build 0 objects, oracle 15 checks, 14 tours, guard (the docs commit after it changes no code) | M58: a rendering begun on attachments an earlier one stored, with no transition of their image since, now has a memory barrier: a fix of a real hazard for every game, no picture changed in rac3 and no cost that could be measured there (`<PREFIX>VK_BEGIN_BARRIER=0`: as before). `<PREFIX>VK_VALIDATION=2` and `3` (testing). rac3 also calls `create_image_uncompressed` for its colour targets: compressed colour lost pixels on the Radeon 890M (RADV; rac3's `docs/rendering.md`, M58): not looked at in the others |
 
+Branches waiting for a game's gate:
+
+| branch | for | what it changes | checked here |
+|---|---|---|---|
+| `modules` | rac1's first attachment | `RAC_GAME_MODULES`; `rac::vk_safety` a target of its own, which `rac::vk` links | with rac3's description every object byte-identical to `9512332`'s; rac1's five first modules configure and compile (at `9512332` the configure stops: it asks for the profiler's zones) |
+
 Pending removals (an old path kept until every attached game has switched): none.
 
 ## The games not attached yet (what each needs at its first bump)
 
-- **rac1-native-game** (read at native/1.0 `c49b96ba`, main `4b03be95`): A0's `pad` and A1's modules take its code as is,
+- **rac1-native-game** (read at native/1.0 `c49b96ba`, main `4b03be95`; read again on 2026-12-08: native/1.0 the same, main
+  `0e1a7d28` with nothing of these modules changed): A0's `pad` and A1's modules take its code as is,
   with `RAC_KNOB_COROUTINE 1` and `RAC_KNOB_WIN32_THREAD_LIST 1` (its CMake option `RAC1_UCONTEXT` becomes the engine's
   `RAC_PLATFORM_FORCE_UCONTEXT`; its `RAC1_COROUTINE=ucontext` keeps its name through `RAC_ENV`). It keeps
   `src/platform/gpu_select.h` (its GPU row), `src/io/asset_paths.*` and its Windows manifest; its `MappedFile` /
   `ByteReader` users (namespace `rac1` there) take the `rac::io::` names (a using-declaration in a forwarding header, as rac3's).
+  It names the modules it takes in `RAC_GAME_MODULES` (`pad platform io audio vk_safety` at first), and links `rac::vk_safety`.
+  Where a list below says rac1 would get something new, the rule holds instead (no game changes): it becomes an option, off for
+  rac1. Also found on 2026-12-08: the profiler's CSV columns, its trace's tracks, its Vulkan memory line and its timestamps a frame
+  (256 in rac1, 2048 here); the guard's census when its table fills (rac1 looks at every slot and counts every access, the
+  engine 64 slots and the accesses that got one); on macOS rac1 builds `vk_on_metal.mm` in place of `vk_context.cpp`.
   A2's modules are rac3's copies and lack what follows; each joins the engine, with rac1's gate as its proof, before rac1
   takes that module:
   - `rac::jobs` (`RAC_KNOB_JOBS_ONE_CALLER 1`): its workers are placed on cores by rac3's M39 (`platform::place_thread`, on

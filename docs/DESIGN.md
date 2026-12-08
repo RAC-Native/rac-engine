@@ -76,6 +76,9 @@ What the description contains, by stage:
     keeps its own value, `RAC_GAME_TRACE_ID` (0 in rac1, 3 in rac3).
   - `RAC_GAME_NAME` (`rac3`), `RAC_GAME_APP_NAME` (`rac3-native`: the config and data directory names in `platform`),
     `RAC_GAME_ENV_PREFIX` (`RAC3_`), `RAC_GAME_NAMESPACE` (`rac3`).
+  - `RAC_GAME_MODULES` (optional): the modules the game uses; the engine adds the ones they need and configures no other, so a
+    game sets the knobs and targets of its own modules only. Unset: all of them. `vk_safety` is a module of its own
+    (`src/rac/vk/safety`), so a game can take it without the device context.
   - `RAC_GAME_ENGINE_API`: the engine API level the game was written against (section 5).
   - **Knobs**: one per divergence the inventory found. Each is an integer, because a bare word evaluates to 0 in `#if`; CMake
     refuses anything else. Each defaults to the game's current behaviour:
