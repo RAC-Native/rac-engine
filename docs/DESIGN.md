@@ -90,6 +90,7 @@ What the description contains, by stage:
     - `RAC_KNOB_VK_RAY_TRACING`: 0 off (rac3), 1 read from `RT` (rac1). Since A2, in `vk`;
     - `RAC_KNOB_SIF_END_CALLBACK`: 0 printed and skipped (rac1), 1 run (rac3);
     - `RAC_KNOB_JOBS_ONE_CALLER`: 0 none (rac3), 1 rac1's mutex. Since A2, in `jobs`;
+    - `RAC_KNOB_JOBS_PLACED`: 1 the job workers placed on cores (rac3, and the default when unset), 0 never (rac1). In `jobs`;
     - `RAC_GAME_PROFILER_ZONES` (since A2): the path of the game's `rac_game/profiler_zones.def`, X-macro lists of its
       profiler's stages, workers, counters, trace tracks and own bottlenecks (`rac/profiler/zones.def` gives the format and the
       ids the engine's code needs). The public header needs the enums, so the file reaches both sides without a definition or

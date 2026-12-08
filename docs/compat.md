@@ -19,6 +19,7 @@ Branches waiting for a game's gate:
 |---|---|---|---|
 | `modules` | rac1's first attachment | `RAC_GAME_MODULES`; `rac::vk_safety` a target of its own, which `rac::vk` links | with rac3's description every object byte-identical to `9512332`'s; rac1's five first modules configure and compile (at `9512332` the configure stops: it asks for the profiler's zones) |
 | `profiler` (on `modules`) | rac1's profiler | the game's options in its `.def` (`rac/profiler/zones.def` lists them): what rac1's has beyond rac3's, and what rac3's has beyond rac1's, each on or off. rac1's file is ready: `tests/build/rac1/rac_game/profiler_zones.def` | with rac3's description every object byte-identical to `9512332`'s; with rac1's the object has the same functions and strings as native/1.0 `c49b96ba`'s own, the same code but in `csv_row` and `summarize` (the preparation's sum and the longest wait, now made from the `.def`'s lists); rac1's sources that include the header compile with it (those that need no generated header) |
+| `jobs` (on `profiler`) | rac1's job pool | `RAC_KNOB_JOBS_PLACED` (unset: 1, as before) | with rac3's description every object byte-identical to `9512332`'s; with rac1's the same machine code, function by function, as native/1.0 `c49b96ba`'s own |
 
 Pending removals (an old path kept until every attached game has switched): none.
 
@@ -37,8 +38,8 @@ Pending removals (an old path kept until every attached game has switched): none
   engine 64 slots and the accesses that got one); on macOS rac1 builds `vk_on_metal.mm` in place of `vk_context.cpp`.
   A2's modules are rac3's copies and lack what follows; each joins the engine, with rac1's gate as its proof, before rac1
   takes that module:
-  - `rac::jobs` (`RAC_KNOB_JOBS_ONE_CALLER 1`): its workers are placed on cores by rac3's M39 (`platform::place_thread`, on
-    unless `<PREFIX>PERF_AFFINITY=0`); rac1 places none, so that becomes a knob or rac1 measures it and accepts it.
+  - `rac::jobs`: ready on the branch `jobs` (above), with `RAC_KNOB_JOBS_ONE_CALLER 1` and `RAC_KNOB_JOBS_PLACED 0`. It needs
+    `rac::profiler`: rac1 takes the two together, or the profiler first.
   - `rac::profiler`: ready on the branch `profiler` (above). rac1 copies `tests/build/rac1/rac_game/profiler_zones.def` to its
     `src/rac_game/` and forwards `src/profiler/host_profiler.h` (the alias `rac1::prof`, `RAC1_PROF_ZONE`).
     `src/profiler/perf_switch.h` stays in rac1.

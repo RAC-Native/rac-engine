@@ -92,7 +92,9 @@ struct Pool {
         char name[32];
         std::snprintf(name, sizeof name, "job worker %d", lane + 1);
         prof::thread_name(name);
+#if !defined(RAC_KNOB_JOBS_PLACED) || RAC_KNOB_JOBS_PLACED
         platform::place_thread(platform::ThreadKind::Jobs);  // (M39: its cores, <PREFIX>PERF_AFFINITY)
+#endif
         uint32_t seen = 0;
         std::unique_lock<std::mutex> lk(m);
         for (;;) {
