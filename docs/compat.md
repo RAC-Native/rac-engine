@@ -35,9 +35,24 @@ Pending removals (an old path kept until every attached game has switched): none
     cache, kept read-back buffers), most switched by a variable: rac1's pictures must be compared with them on. Its host calls
     `vk::init_no_shaders()` when its build has no shaders (the Metal build has them by design); its generated shaders keep
     `rac1::vk::shaders` with rac3's using-directive header.
+  A3's module, `rac::verify`, with `RAC_GAME_TRACE_ID 0` (the default would be 1, and no comparison would notice: its goldens
+  hold 0):
+  - `rac/verify/trace.h` takes its recorder as it is: the frame's fields and the mobys into a `TraceFrame` and `TraceMoby`s, the three sound
+    hooks into `trace_audio`. The file comes out the same (its existing traces, read and written again by the engine's writer, are
+    byte-identical); each frame is flushed, and a log line differs ("R1BT v1 (game 0)").
+  - `verify_trace.py` reads its traces; the summary's line gains "R&C1, ". `guard_report.py`: its thin file gives `main()` its
+    binary and `rac1_bridge_guard_anchor`.
+  - `rac/verify/guard.h` is rac3's guard and lacks what rac1's uses; each joins with rac1's gate as its proof, as a new field of
+    `GuardGame` or a new function: the ranges derived from tables (`name@ table`: its default set has them, and a line the core
+    does not understand turns the guard off), read again when the tables' words are written; the lent words (`bridge_guard_lent`),
+    without which the trap stops on words its native objects hand out; the walk past the accessors by call frame (`cfa`, already
+    passed; speed only); the accessors added by address; the unwinding on macOS and the census written at exit where there is no
+    mapping. The `spr` mode (`SprScope`, `BRIDGE_SPR_*`, the `R1BGSPR1` file, `spr_census.py`) is the collision's own and stays in
+    rac1, which needs the core to let it have an access first.
 - **rac2-native-game** (read at polish `9883cd7`, paused: not touched): `rac::io` fits it (its copies are rac3's; it gains
   rac1's wrap-safe check, a behaviour change only for a read past the end). Its `platform` is a third form: a general fiber
   API (`fiber_host`, `fiber_create`, `fiber_switch`; `fiber_posix.cpp` on its hand-written switch) instead of the one
   coroutine, `set_thread_name` and `set_environment(const char*, const char*)` like ours, no M39 placement and no relaunch.
   Before it can take `rac::platform` the fiber API joins the engine (an addition, or a third `RAC_KNOB_COROUTINE` value);
-  its `vk_safety` / limiter: it has neither. Its profiler and Vulkan renderer are its own (not compared for A2).
+  its `vk_safety` / limiter: it has neither. Its profiler and Vulkan renderer are its own (not compared for A2). Its trace is R2BT, its own
+  format: `rac::verify` is not for it until the formats are merged (DESIGN.md section 11).

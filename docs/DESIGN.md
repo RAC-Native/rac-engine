@@ -3,11 +3,11 @@
 This is a shared engine for the native Ratchet & Clank ports: rac1-native-game, rac2-native-game, rac3-native-game, and later
 Deadlocked. The repository starts empty of code. Each game keeps its own repo and attaches to a pinned engine commit.
 
-**Status (2026-12-07): stages A0, A1 and A2 done in rac3** (the stage-A plan approved by the user on 2026-12-05). `rac::core`
+**Status (2026-12-08): stages A0 to A3 done in rac3** (the stage-A plan approved by the user on 2026-12-05). `rac::core`
 (`RAC_ENV`) and `rac::pad` (the DualSense report and the rumble) came in A0 (section 8, "Done"); `rac::audio` (the limiter),
 `rac::platform`, `rac::io` and `rac::vk` (the Vulkan safety net) in A1; `rac::profiler`, `rac::jobs` and `rac::vk`'s device
-context in A2 (section 7, "A1 done", "A2 done"). rac3 attaches the engine as
-`engine/` and builds them from it. rac1 and rac2 are not attached yet.
+context in A2; `rac::verify` (the behaviour trace's file, the bridge guard's core) and its tools in A3 (section 7, "A1 done" to
+"A3 done"). rac3 attaches the engine as `engine/` and builds them from it. rac1 and rac2 are not attached yet.
 
 Inputs:
 
@@ -116,7 +116,8 @@ What the description contains, by stage:
 - No `#if RAC_GAME_ID == n` and no game names in engine logic. Every difference goes through the description: a knob, a table,
   or a hook. `tools/checks/game_names.py` enforces this (since A1): it strips comments, then refuses `rac<n>` / `RAC<n>` /
   `Rac<n>` / `R<n>B<X>` words and `RAC_GAME_ID` tests in `src/`, `cmake/` and `CMakeLists.txt` (the description's own
-  `cmake/RacEngine.cmake` excepted). The engine cannot configure alone, so it is a script, not a CTest: rac3's gate runs it
+  `cmake/RacEngine.cmake` excepted), and since A3 in `tools/behav_trace/` and `tools/bridge/`. There and in `src/rac/verify/` the
+  words `R1BT`, `R1BD` and `R1BGUARD` pass: they are the names of file formats every game writes. The engine cannot configure alone, so it is a script, not a CTest: rac3's gate runs it
   in its engine row.
 - Names stay the game's own. The engine uses namespace `rac::<module>`. During migration a game keeps its names through
   forwarding headers at the old paths:
@@ -230,7 +231,7 @@ Every step is done in rac3 first. rac1 is only read, from pinned commits.
 | A0 (done 2026-12-05, rac3) | the plumbing (`core`: env, description), `pad` (dualsense + rumble) | section 8 |
 | A1 (done 2026-12-07, rac3) | `audio` (limiter), `platform` + `io` together. `platform` needs the coroutine knob and the union of the two APIs: rac1's `memory_reserve`, `write_file_replace`, `set_environment`; rac3's `set_thread_name`. `byte_reader.h` takes rac1's wrap-safe check, with no rac3 user. Then `vk_safety` | gate; `mapped_file` users: the setup's exporters re-run with their outputs compared byte for byte (the gate does not run the setup) |
 | A2 (done 2026-12-07, rac3) | `profiler` (zones from the game's `.def`), `jobs`, `vk` (knobs for ray tracing; rac3's `get_scissor` / `read_image_region` added) | gate, plus a Vulkan headless tour, since the gate's tours use OpenGL |
-| A3 | `verify`: the R1BT / R1BD format, `verify_trace.py` (rac3's, a superset of rac1's), `guard_report.py`, the guard core with per-game range sets | gate, plus both games' traces read by the engine's tool |
+| A3 (done 2026-12-08, rac3) | `verify`: the R1BT / R1BD format, `verify_trace.py` (rac3's, a superset of rac1's), `guard_report.py`, the guard core with per-game range sets | gate, plus both games' traces read by the engine's tool |
 | A4 | the runtime headers the generated units reach (`ee_types.h`, `vu_native*.h`, `vu_xgkick.h`, `vu_interpreter.h`), then `ee_thread`, `ee_timer` | one gated wave with a full rebuild of the 41 units, one heavy process at a time |
 | A5 | the interpreters and replicas (`ee_interpreter`, `vu_interpreter` (rac1's is 3x rac3's), `sif`, `iop`, `gs`, `ee_memory`) | not stage-A-identical: each one changes what a game runs. Oracle batches, `RAC3_VU_SELFCHECK`, gate |
 
@@ -294,6 +295,31 @@ Every step is done in rac3 first. rac1 is only read, from pinned commits.
   binary already held none of it). `rac3_vk` is the shaders' unit alone, with the flags it had; `rac3_profiler` and `rac3_jobs`
   are gone.
 - **The proof** is recorded in rac3's `docs/status.md` (A2) and in [compat.md](compat.md).
+
+**A3 done (2026-12-08, rac3).**
+
+- **The pins re-checked** (read-only git): rac1 `native/1.0` `c49b96ba` (main `4b03be95` has none of these files), rac3 `dd030f3`
+  ([inventory.md](inventory.md)). The R1BT and R1BGUARD formats have not moved since rac3 took them; rac3's copies are the base.
+- **The engine** (`a3`): `rac/verify/trace.{h,cpp}` writes the R1BT file (the layout, the mobys' order, the sounds' queue): a game
+  fills a `TraceFrame` and the mobys once a frame. The header's game word is `RAC_GAME_TRACE_ID`, which **no comparison checks**
+  (neither tool ever did): rac1 must set it to 0. `rac/verify/guard.{h,cpp}` is rac3's guard whole; a game gives it a
+  `GuardGame` (its range sets, its address map and that map's generation, its accessors' names, its anchor function) and calls
+  `guard_access` from its memory's slow path. `tools/behav_trace/verify_trace.py` (R1BD is made and read there only) and
+  `tools/bridge/guard_report.py` are rac3's.
+- **Why the guard moved:** it was expected to need more glue than it shares. It does not: about 420 lines moved and 60 stayed
+  (range sets, accessors, the hook). The hot test, `ee_ram_ptr_slow`'s one pointer, is untouched; with the guard on, the map's
+  generation is now read through a pointer.
+- **`guard_report.py` never depended on how generated functions are named** (the inventory's `lv1_<addr>_tr`): it prints what the
+  symbol table holds. Its two game values, the binary's default path and the anchor's name, are parameters of `main()`.
+  Two tables in the tools still know games (`GAME_NAMES`, the words printed for the game word; `group_of`, rac1's range names for
+  `--static`): their output had to stay the same.
+- **`.gitignore`**: a game imports `verify_trace.py` from its submodule, and Python's `__pycache__` there made `engine/` look changed
+  to the game's gate.
+- **rac3** (`wip/a3`): `src/host/behav_trace.cpp` keeps RAC3's fields and sound commands, `src/game/bridge/guard.{h,cpp}` RAC3's sets,
+  map, accessors and hook (the header with section 4's path fallback). `run_tours.py` and `gate.sh` use the engine's tools; thin files
+  at the old paths keep the documented commands and imports working. The gate's guard row now also wants the census's report
+  not empty: a report tool that is missing passed before.
+- **The proof** is recorded in rac3's `docs/status.md` (A3) and in [compat.md](compat.md).
 
 **Stage B: facades as the compatibility point.** The engine declares the contracts:
 

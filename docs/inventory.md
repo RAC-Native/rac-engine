@@ -52,6 +52,19 @@ against rac3 `1805d9d` (`inventory.sh`, native/1.0 against rac3):
 The three modules moved to the engine from rac3's copies (DESIGN.md section 7, "A2 done"); the table below is still at the first
 pins for the others.
 
+**Re-check for A3 (2026-12-08): `behav_trace`, `bridge_guard`, `tools_trace`, `tools_guard`**, read-only git: rac1 `native/1.0` `c49b96ba`
+against rac3 `dd030f3` (`inventory.sh`). rac1's main `4b03be95` has none of these files.
+
+| module | lines rac1 / rac3 | raw | renamed | code | the differences |
+|---|---|---|---|---|---|
+| `behav_trace` | 361 / 334 | 491 | 471 | 385 | the recorder's fields (per game; rac1's now come from its hero, camera and inventory views). The writer: the same bytes; rac3 flushes each frame and locks the sounds' queue. rac1 last 56439e11 (2026-12-01): the format not touched |
+| `bridge_guard` | 1303 / 517 | 1204 | 1180 | 941 | rac1 beyond rac3: the ranges derived from tables (`name@`), the `spr` mode, the lent words (eefb15e0, 2026-12-01), the walk past the accessors by call frame, the census written at exit without a mapping. The R1BGUARD layout the same. rac1 last 7d914d55 (2026-12-05) |
+| `tools_trace` | 668 / 928 | 660 | 660 | 570 | `verify_trace.py`: rac1's three own lines are its docstring, the summary without the game's name, `--dir` without digests. Unchanged there since 2026-11-11 |
+| `tools_guard` | 178 / 190 | 38 | 24 | 21 | `guard_report.py`: the anchor's name and the binary's path. rac1 also has `spr_census.py`. Unchanged there since 2026-11-14 |
+
+The trace's writer, the guard's core, `verify_trace.py` and `guard_report.py` moved from rac3's copies (DESIGN.md section 7, "A3 done");
+the recorders, the range sets and `run_tours.py` stay per game.
+
 ## Method
 
 `inventory.sh <repoA> <commitA> <repoB> <commitB> [modules.txt] [--files]` takes each commit with `git archive`, never the
@@ -119,10 +132,10 @@ cannot be compared line by line. This matches native-plan.md section 2.
 | ipu | `runtime/ipu/` | `runtime/ipu/` | 2 / 2 / 2 | 717 / 625 | 182 | 154 | 114 | diverged | the movie player stand-in, per game's movie calls |
 | gs | `runtime/gs/` | `runtime/gs/` | 13 / 9 / 4 | 2970 / 5327 | 5829 | 5781 | 4442 | diverged | **OpenGL lives here and in the renderers: no separable GL module in either repo** (rac1: `gs_renderer`, `gs_draw`, `src/game/render/shader_manager`, `gl_draws`; rac3: `gs_draw` (GL + VK), `src/host/gs_display.cpp`). rac3 has the GS replica in the frame on the sink thread (`gs_state`, `gs_store`), rac1 the static geometry cache |
 | kernel | `runtime/kernel/` | `runtime/kernel/` | 15 / 16 / 7 | 1433 / 876 | 1295 | 1239 | 992 | diverged; `ee_types.h`, `load_prof.h` renames only | `ee_memory` (both: the EE image; rac1 adds the session heap, mods; rac3 the guard hooks `ee_guard.h`, watches); rac3's own kernel (`ee_kernel`, `ee_hw`, `ee_callback`), rac1's `bootstrap`, `mods`, `disc` (688 vs 172 lines). `ee_memory.h`, `ee_types.h`, `ee_hw.h` reached by generated units |
-| behav_trace | `src/host/behav_trace.*` | same | 2 / 2 / 2 | 360 / 334 | 490 | 470 | 384 | diverged | **the R1BT v1 format is shared byte for byte** (header word: game 0 in rac1, 3 in rac3); the recorder's field addresses are per game (rac3: player 0x1a4be0, hero 0x1a71a4, moby list `LV(0x1e009c)`, camera `LV(0x1e2a40)`...; rac1: 0x13f350 ...). rac1 exports audio hooks from the header; rac3 hooks the IOP's command stream |
-| bridge_guard | `src/game/bridge/guard.*` | same | 2 / 2 / 2 | 1192 / 517 | 1097 | 1073 | 853 | diverged (rac1 ⊃ rac3 core) | the R1BGUARD census layout is shared; range sets per game (rac3: player, items, rand, mobys, camera; rac1 adds collision and scratchpad scopes, `SprScope`, env `BRIDGE_SPR_*`) |
-| tools_trace | `tools/behav_trace/` | same | 2 / 2 / 2 | 668 / 928 | 660 | 660 | 570 | diverged | `verify_trace.py`: rac3 = rac1 + the digests (R1BD; 3 rac1-only / 133 rac3-only lines), reads both games' traces; `run_tours.py`: the tours (pad scripts, levels, frames) are per game |
-| tools_guard | `tools/bridge/` | same | 2 / 1 / 1 | 178 / 190 | 38 | 24 | 21 | near parameterised | `guard_report.py`: symbol naming of generated functions (`lv1_<addr>_tr` vs rac1's) |
+| behav_trace (the file moved in A3) | `src/host/behav_trace.*` | same | 2 / 2 / 2 | 360 / 334 | 490 | 470 | 384 | diverged | **the R1BT v1 format is shared byte for byte** (header word: game 0 in rac1, 3 in rac3); the recorder's field addresses are per game (rac3: player 0x1a4be0, hero 0x1a71a4, moby list `LV(0x1e009c)`, camera `LV(0x1e2a40)`...; rac1: 0x13f350 ...). rac1 exports audio hooks from the header; rac3 hooks the IOP's command stream |
+| bridge_guard (the core moved in A3) | `src/game/bridge/guard.*` | same | 2 / 2 / 2 | 1192 / 517 | 1097 | 1073 | 853 | diverged (rac1 ⊃ rac3 core) | the R1BGUARD census layout is shared; range sets per game (rac3: player, items, rand, mobys, camera; rac1 adds collision and scratchpad scopes, `SprScope`, env `BRIDGE_SPR_*`) |
+| tools_trace (`verify_trace.py` moved in A3) | `tools/behav_trace/` | same | 2 / 2 / 2 | 668 / 928 | 660 | 660 | 570 | diverged | `verify_trace.py`: rac3 = rac1 + the digests (R1BD; 3 rac1-only / 133 rac3-only lines), reads both games' traces; `run_tours.py`: the tours (pad scripts, levels, frames) are per game |
+| tools_guard (`guard_report.py` moved in A3) | `tools/bridge/` | same | 2 / 1 / 1 | 178 / 190 | 38 | 24 | 21 | near parameterised | `guard_report.py`: the anchor's name, the binary's path (not the generated functions' names, as first written here) |
 | oracle | `tests/oracle/` | `tests/oracle/` | 162 / 9 / 5 | 1546 / 633 | 1237 | 1207 | 1007 | diverged | the harness (`oracle_env`, `ovl_oracle`) is shared in shape; the batches are per game (rac1 ~540, rac3 4) |
 | devtools | `src/_devtools/` | `src/_devtools/` | 11 / 8 / 6 | 3559 / 1836 | 3557 | 3519 | 3178 | diverged | the debug menu's state addresses and tabs per game |
 | settings | `src/game/enhance/` | `src/enhance/` | 58 / 16 / 8 | 4630 / 1334 | 5578 | 5574 | 4161 | diverged | the same preference files and keys (`graphics_options.txt`, `advanced_options.txt`, `console.txt`), rac3's a subset; pages built on each game's GUI widgets (addresses); rac1's `enhance/` also holds the open engine |
