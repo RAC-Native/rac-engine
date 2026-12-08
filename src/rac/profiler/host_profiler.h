@@ -19,6 +19,30 @@
 #include <string>
 #include <vector>
 
+// the game's options (rac/profiler/zones.def says what each is)
+#include <rac/profiler/zones.def>
+#ifndef RAC_PROF_EVENTS
+#define RAC_PROF_EVENTS 1
+#endif
+#ifndef RAC_PROF_QUERIES
+#define RAC_PROF_QUERIES 2048
+#endif
+#ifndef RAC_PROF_PARTS
+#define RAC_PROF_PARTS 0
+#endif
+#ifndef RAC_PROF_FRAME_ACCOUNT
+#define RAC_PROF_FRAME_ACCOUNT 0
+#endif
+#ifndef RAC_PROF_JOB_TRACKS
+#define RAC_PROF_JOB_TRACKS 0
+#endif
+#ifndef RAC_PROF_BOUND_LARGEST
+#define RAC_PROF_BOUND_LARGEST 0
+#endif
+#ifndef RAC_PROF_HEAPS_FIRST
+#define RAC_PROF_HEAPS_FIRST 0
+#endif
+
 namespace rac::prof {
 
 // The stages of a host frame, in the order they usually run (the game's: rac/profiler/zones.def). A zone inside another counts
@@ -46,6 +70,17 @@ enum Worker : int {
 };
 const char* worker_name(int w);
 
+#if RAC_PROF_PARTS
+// Parts of the workers' jobs (their wall time inside the job, any thread; the CSV's "part:" columns and the dump): where a
+// worker's time goes, per kind. A part inside another counts in both.
+enum Part : int {
+#define RAC_PROF_PART(id, name) id,
+#include <rac/profiler/zones.def>
+    kPartCount
+};
+const char* part_name(int p);
+#endif
+
 namespace detail {
 extern std::atomic<bool> g_on;
 extern uint32_t g_zone_gen;  // (the frame's zones' generation: a zone left open across frames, the EE coroutine suspended in it, is not closed twice)
@@ -53,6 +88,10 @@ int zone_begin(Stage s);
 void zone_end(int z);
 void job_begin(int w, double* t0, double* c0);
 void job_end(int w, double t0, double c0, int lane);
+#if RAC_PROF_PARTS
+double part_now();
+void part_add(int p, double ms);
+#endif
 }  // namespace detail
 
 // Whether the profiler records this frame.
@@ -83,6 +122,22 @@ struct Job {
     Job& operator=(const Job&) = delete;
 };
 
+#if RAC_PROF_PARTS
+// A part of a worker's job (RAII, any thread): its wall time added to the frame's part `p`.
+struct PartTimer {
+    int p;
+    double t0 = 0;
+    explicit PartTimer(Part k) : p(on() ? static_cast<int>(k) : -1) {
+        if (p >= 0) t0 = detail::part_now();
+    }
+    ~PartTimer() {
+        if (p >= 0) detail::part_add(p, detail::part_now() - t0);
+    }
+    PartTimer(const PartTimer&) = delete;
+    PartTimer& operator=(const PartTimer&) = delete;
+};
+#endif
+
 // A zone opened and closed by hand (-1: none), where a scope does not fit.
 inline int begin(Stage s) { return on() ? detail::zone_begin(s) : -1; }
 inline void end(int z) {
@@ -93,6 +148,7 @@ inline void end(int z) {
 #define RAC_PROF_CAT(a, b) RAC_PROF_CAT2(a, b)
 #define RAC_PROF_ZONE(stage) ::rac::prof::Zone RAC_PROF_CAT(rac_prof_zone_, __LINE__)(::rac::prof::stage)
 
+#if RAC_PROF_EVENTS
 // (M41) the frame's Vulkan / GL events counted, by the GPU stage open on the main thread when they happen (none: the frame's
 // first segment); summed between two <PREFIX>PROFILER_DUMP summaries, printed per frame there. Main thread only, recorded frames only.
 enum Counter : int {
@@ -106,6 +162,14 @@ void count(Counter c, uint64_t n = 1);
 void split_gap(bool before);
 // (M41) <PREFIX>PROF_DETAIL=1: the finer GPU stages (uploads, copies) timed
 bool detail_on();
+#else
+// (the engine's own events, of which this game's profiler keeps none)
+enum Counter : int { kCntBarrier, kCntRenderBegin, kCntCopy, kCntCopyKpx, kCntUpload, kCntUploadKB, kCntSplit };
+inline void count(Counter, uint64_t = 1) {}
+inline void split_gap(bool) {}
+constexpr bool detail_on() { return false; }
+inline constexpr Stage kGpuUpload = kStageCount;  // (never timed: detail_on)
+#endif
 
 // The calling thread's name in the Threads list (the main thread, the workers, the audio's): once per thread, any time.
 void thread_name(const char* name);
@@ -118,6 +182,14 @@ void game_thread_attach();
 void frame_mark();
 // The game frames this host frame runs (its first zone's context).
 void frame_steps(int steps);
+#if RAC_PROF_FRAME_ACCOUNT
+// This turn of the main loop is not a frame: it ran no game frame and drew nothing (it came before the next game frame was
+// due, and waits for it). Its time goes on in the frame being recorded - the next frame_mark does not end it -, so the
+// frames counted are the frames shown, whether or not the view asked for the profiler in between.
+void frame_hold();
+// A picture presented by this host frame beyond the frame's own (a frame extrapolation's: k pictures a step).
+void frame_picture();
+#endif
 
 // The view asks for the profiler this frame (the Profiler tab drawn); `pinned`: the overlay kept on screen.
 void request();
@@ -142,7 +214,13 @@ struct FrameRec {
     bool gpu_ok = false;         // the GPU's results came back
     double main_cpu = 0;         // the main thread's CPU time (the system's account: its waits left out)
     double worker_busy[kWorkerCount] = {}, worker_cpu[kWorkerCount] = {};
+#if RAC_PROF_PARTS
+    double part[kPartCount] = {};// the workers' parts (Part)
+#endif
     int steps = 0;               // the game frames it ran
+#if RAC_PROF_FRAME_ACCOUNT
+    int pictures = 0;            // the pictures it presented (0: one, the frame's own; a frame extrapolation's: k)
+#endif
 };
 // The frames recorded, the oldest first (up to history_capacity()).
 int history_size();
@@ -170,8 +248,18 @@ struct Summary {
     double waits = 0;       // the main thread's waits (the stages marked wait)
     double game_code = 0, host_work = 0;
     double main_cpu = 0;
+#if RAC_PROF_FRAME_ACCOUNT
+    double prepare_total = 0;  // the preparation's stages (RAC_PROF_PREPARE) summed
+    int steps_hist[4] = {};    // the host frames that ran 0, 1, 2 and 3 or more game frames
+#endif
     double worker_busy[kWorkerCount] = {}, worker_cpu[kWorkerCount] = {};
+#if RAC_PROF_PARTS
+    double part[kPartCount] = {};
+#endif
     double steps = 0;
+#if RAC_PROF_FRAME_ACCOUNT
+    double pictures_fps = 0;  // the pictures presented a second (above fps with a frame extrapolation)
+#endif
     Bound bound = Bound::None;
     std::string bound_text;
 };

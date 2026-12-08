@@ -31,6 +31,15 @@ const char* const kWorkerNames[kWorkerCount] = {
 #define RAC_PROF_WORKER(id, name) name,
 #include <rac/profiler/zones.def>
 };
+#if RAC_PROF_PARTS
+const char* const kPartNames[kPartCount] = {
+#define RAC_PROF_PART(id, name) name,
+#include <rac/profiler/zones.def>
+};
+#endif
+#if RAC_PROF_JOB_TRACKS
+constexpr int kJobTrack = 10;  // (a trace's track of the job pool's worker k: kJobTrack + k)
+#endif
 
 double now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -46,7 +55,7 @@ struct Seg {  // (consecutive segments share their boundary's timestamp)
 };
 
 constexpr int kSlots = 32;     // the frames whose GPU results may be in flight (a hidden or uncapped window runs far ahead of the GPU)
-constexpr int kQueries = 2048;  // the timestamps one frame may take (one a GPU stage boundary; M41: 256 -> 2048, <PREFIX>PROF_DETAIL's)
+constexpr int kQueries = RAC_PROF_QUERIES;  // the timestamps one frame may take (one a GPU stage boundary)
 struct Slot {
     bool pending = false;
     uint64_t frame = 0;
@@ -60,7 +69,7 @@ struct Slot {
 
 struct TraceEv {
     const char* name;
-    int track;  // 0 the main thread, 1 the GPU, 2 + w the workers, 9 the frames
+    int track;  // 0 the main thread, 1 the GPU, 2 + w the workers (RAC_PROF_JOB_TRACKS: the job pool's, kJobTrack + lane), 9 the frames
     double ts, dur;
 };
 
@@ -75,11 +84,18 @@ struct State {
     uint64_t env_trace_from = 0;
     int env_trace_frames = 0;
     bool requested = false, pinned = false, frozen = false;
+#if RAC_PROF_FRAME_ACCOUNT
+    bool hold = false;  // (frame_hold: the next frame_mark is not a frame's end)
+#endif
     bool want_prev = false;
     uint64_t frame_index = 0;
     bool rec = false;
     double t_frame0 = 0, main_cpu0 = 0;
+#if RAC_PROF_FRAME_ACCOUNT
+    int steps = 0, pictures = 0;
+#else
     int steps = 0;
+#endif
     double cpu[kStageCount] = {};
     std::vector<ZoneRec> zones;
     int stack[64] = {};
@@ -108,9 +124,11 @@ struct State {
     bool gl_ext_checked = false;
     // the GPU's results: read back, dropped (not back after kSlots frames), and their age when read (frames)
     uint64_t gpu_read = 0, gpu_dropped = 0, gpu_age_sum = 0;
+#if RAC_PROF_EVENTS
     // (M41) the counters since the last dump, by GPU stage (kStageCount: none open), and the recorded frames they cover
     uint64_t cnt[kStageCount + 1][kCounterCount] = {};
     uint64_t cnt_frames = 0;
+#endif
 };
 State& S() {
     static State s;
@@ -119,6 +137,9 @@ State& S() {
 
 std::mutex g_jobs_mutex;  // (the trace's events from the workers; the thread names)
 std::atomic<int64_t> g_wbusy_us[kWorkerCount], g_wcpu_us[kWorkerCount];
+#if RAC_PROF_PARTS
+std::atomic<int64_t> g_part_ns[kPartCount];
+#endif
 std::atomic<bool> g_trace_on{false};
 std::vector<TraceEv> g_worker_trace;
 std::unordered_map<uint64_t, std::string> g_thread_names;
@@ -133,11 +154,18 @@ bool g_api_ok = false;
 
 // the CSV's first row (the stages' names quoted: some hold commas)
 void csv_header(std::FILE* f) {
+#if RAC_PROF_FRAME_ACCOUNT
+    std::fprintf(f, "frame,period_ms,steps,pictures,main_cpu_ms,cpu_other_ms,gpu_ok,gpu_busy_ms,gpu_span_ms,gpu_other_ms,prepare_total_ms");
+#else
     std::fprintf(f, "frame,period_ms,steps,main_cpu_ms,cpu_other_ms,gpu_ok,gpu_busy_ms,gpu_span_ms,gpu_other_ms");
+#endif
     for (int i = 0; i < kStageCount; ++i) std::fprintf(f, ",\"cpu: %s\"", kStages[i].name);
     for (int i = 0; i < kStageCount; ++i)
         if (kStages[i].gpu) std::fprintf(f, ",\"gpu: %s\"", kStages[i].name);
     for (int w = 0; w < kWorkerCount; ++w) std::fprintf(f, ",\"busy: %s\",\"cpu: %s\"", kWorkerNames[w], kWorkerNames[w]);
+#if RAC_PROF_PARTS
+    for (int p = 0; p < kPartCount; ++p) std::fprintf(f, ",\"part: %s\"", kPartNames[p]);
+#endif
     std::fprintf(f, "\n");
 }
 
@@ -171,13 +199,31 @@ FrameRec* hist_find(State& s, uint64_t index) {
     return nullptr;
 }
 
+#if RAC_PROF_FRAME_ACCOUNT
+// the frame's preparation: its stage with the stages its zone holds (a stage's own time leaves out the stages inside it)
+double prepare_total(const FrameRec& r) {
+    return 0.0
+#define RAC_PROF_PREPARE(stage) + r.cpu[stage]
+#include <rac/profiler/zones.def>
+        ;
+}
+#endif
+
 void csv_row(std::FILE* f, const FrameRec& r) {
+#if RAC_PROF_FRAME_ACCOUNT
+    std::fprintf(f, "%llu,%.4f,%d,%d,%.4f,%.4f,%d,%.4f,%.4f,%.4f,%.4f", static_cast<unsigned long long>(r.index), r.period, r.steps, std::max(1, r.pictures), r.main_cpu, r.cpu_other, r.gpu_ok ? 1 : 0, r.gpu_busy, r.gpu_span,
+                 r.gpu_other, prepare_total(r));
+#else
     std::fprintf(f, "%llu,%.4f,%d,%.4f,%.4f,%d,%.4f,%.4f,%.4f", static_cast<unsigned long long>(r.index), r.period, r.steps, r.main_cpu, r.cpu_other, r.gpu_ok ? 1 : 0, r.gpu_busy, r.gpu_span,
                  r.gpu_other);
+#endif
     for (int i = 0; i < kStageCount; ++i) std::fprintf(f, ",%.4f", r.cpu[i]);
     for (int i = 0; i < kStageCount; ++i)
         if (kStages[i].gpu) std::fprintf(f, ",%.4f", r.gpu[i]);
     for (int w = 0; w < kWorkerCount; ++w) std::fprintf(f, ",%.4f,%.4f", r.worker_busy[w], r.worker_cpu[w]);
+#if RAC_PROF_PARTS
+    for (int p = 0; p < kPartCount; ++p) std::fprintf(f, ",%.4f", r.part[p]);
+#endif
     std::fprintf(f, "\n");
 }
 
@@ -212,7 +258,11 @@ bool slot_read(State& s, Slot& sl, bool drop_if_not_ready) {
         const double d = std::max(0.0, ms(g.q0, g.q1));
         if (g.stage >= 0) {
             gpu[g.stage] += d;
+#if RAC_PROF_EVENTS
             if (g.stage != kGpuSplitGap) busy += d;  // (M41: the GPU idle between a frame's parts is not its work)
+#else
+            busy += d;
+#endif
         }
         if (first < 0) first = g.q0;
         last = g.q1;
@@ -251,6 +301,11 @@ void trace_write(State& s) {
     };
     for (int t = 0; t < static_cast<int>(std::size(tracks)); ++t) std::fprintf(f, "{\"ph\":\"M\",\"pid\":1,\"tid\":%d,\"name\":\"thread_name\",\"args\":{\"name\":\"%s\"}},\n", t, tracks[t]);
     std::fprintf(f, "{\"ph\":\"M\",\"pid\":1,\"tid\":9,\"name\":\"thread_name\",\"args\":{\"name\":\"host frames\"}},\n");
+#if RAC_PROF_JOB_TRACKS
+    std::fprintf(f, "{\"ph\":\"M\",\"pid\":1,\"tid\":%d,\"name\":\"thread_name\",\"args\":{\"name\":\"game thread\"}},\n", 2 + kWorkerGame);
+    for (int k = 0; k < 16; ++k)
+        std::fprintf(f, "{\"ph\":\"M\",\"pid\":1,\"tid\":%d,\"name\":\"thread_name\",\"args\":{\"name\":\"job worker %d\"}},\n", kJobTrack + k, k + 1);
+#endif
     bool first = true;
     for (const TraceEv& e : s.trace) {
         std::fprintf(f, "%s{\"ph\":\"X\",\"pid\":1,\"tid\":%d,\"name\":\"%s\",\"ts\":%.3f,\"dur\":%.3f}", first ? "" : ",\n", e.track, e.name, (e.ts - s.trace_t0) * 1000.0,
@@ -477,11 +532,21 @@ void job_end(int w, double t0, double c0, int lane) {
     g_wcpu_us[w].fetch_add(static_cast<int64_t>((platform::thread_cpu_ms() - c0) * 1000.0), std::memory_order_relaxed);
     if (g_trace_on.load(std::memory_order_relaxed)) {
         std::lock_guard<std::mutex> lk(g_jobs_mutex);
+#if RAC_PROF_JOB_TRACKS
+        g_worker_trace.push_back({w == kWorkerJobs ? "job" : kWorkerNames[w], w == kWorkerJobs ? kJobTrack + lane : 2 + w, t0, t1 - t0});
+#else
         g_worker_trace.push_back({kWorkerNames[w], 2 + w + lane, t0, t1 - t0});
+#endif
     }
 }
+
+#if RAC_PROF_PARTS
+double part_now() { return now_ms(); }
+void part_add(int p, double ms) { g_part_ns[p].fetch_add(static_cast<int64_t>(ms * 1e6), std::memory_order_relaxed); }
+#endif
 }  // namespace detail
 
+#if RAC_PROF_EVENTS
 void count(Counter c, uint64_t n) {
     if (!t_main || !on()) return;
     State& s = S();
@@ -506,9 +571,13 @@ bool detail_on() {
     }();
     return on_;
 }
+#endif
 
 const StageInfo& stage_info(int s) { return kStages[std::clamp(s, 0, kStageCount - 1)]; }
 const char* worker_name(int w) { return kWorkerNames[std::clamp(w, 0, kWorkerCount - 1)]; }
+#if RAC_PROF_PARTS
+const char* part_name(int p) { return kPartNames[std::clamp(p, 0, kPartCount - 1)]; }
+#endif
 
 void game_thread_attach() { t_game = true; }
 
@@ -523,6 +592,10 @@ bool pinned() { return S().pinned; }
 void set_frozen(bool on) { S().frozen = on; }
 bool frozen() { return S().frozen; }
 void frame_steps(int steps) { S().steps = steps; }
+#if RAC_PROF_FRAME_ACCOUNT
+void frame_hold() { S().hold = true; }
+void frame_picture() { ++S().pictures; }
+#endif
 
 void frame_mark() {
     State& s = S();
@@ -531,6 +604,12 @@ void frame_mark() {
         t_main = true;
         thread_name("main (game, GL)");
     }
+#if RAC_PROF_FRAME_ACCOUNT
+    if (s.hold) {  // (the turn before was not a frame: the one being recorded goes on)
+        s.hold = false;
+        return;
+    }
+#endif
     const double now = now_ms();
     // the frame that ends here
     if (s.rec) {
@@ -558,8 +637,16 @@ void frame_mark() {
             r.worker_busy[w] = static_cast<double>(g_wbusy_us[w].exchange(0)) * 1e-3;
             r.worker_cpu[w] = static_cast<double>(g_wcpu_us[w].exchange(0)) * 1e-3;
         }
+#if RAC_PROF_PARTS
+        for (int p = 0; p < kPartCount; ++p) r.part[p] = static_cast<double>(g_part_ns[p].exchange(0)) * 1e-6;
+#endif
         r.steps = s.steps;
+#if RAC_PROF_FRAME_ACCOUNT
+        r.pictures = s.pictures;
+#endif
+#if RAC_PROF_EVENTS
         ++s.cnt_frames;
+#endif
         if (s.trace_frame) s.trace.push_back({"host frame", 9, s.t_frame0, r.period});
         const bool keep = !s.frozen || s.dump_every > 0;
         if (keep) {
@@ -579,6 +666,9 @@ void frame_mark() {
     // <PREFIX>PROFILER_DUMP: the summary every n frames (below, in the new frame's "Profiler" stage)
     const bool dump_due = s.dump_every > 0 && s.frame_index > 0 && s.frame_index % static_cast<uint64_t>(s.dump_every) == 0;
     ++s.frame_index;
+#if RAC_PROF_FRAME_ACCOUNT
+    s.pictures = 0;
+#endif
     // a trace asked for by <PREFIX>PROFILER_TRACE
     if (!s.env_trace_path.empty() && s.frame_index == s.env_trace_from) {
         trace_start(s.env_trace_path.c_str(), s.env_trace_frames);
@@ -602,6 +692,9 @@ void frame_mark() {
         s.want_prev = false;
         s.cur = -1;
         for (int w = 0; w < kWorkerCount; ++w) g_wbusy_us[w].store(0), g_wcpu_us[w].store(0);
+#if RAC_PROF_PARTS
+        for (int p = 0; p < kPartCount; ++p) g_part_ns[p].store(0);
+#endif
         return;
     }
     if (!s.want_prev) {
@@ -685,10 +778,18 @@ Summary summarize(int frames) {
         m.cpu_other += r.cpu_other;
         m.main_cpu += r.main_cpu;
         m.steps += r.steps;
+#if RAC_PROF_FRAME_ACCOUNT
+        ++m.steps_hist[std::clamp(r.steps, 0, 3)];
+        m.prepare_total += prepare_total(r);
+        m.pictures_fps += std::max(1, r.pictures);
+#endif
         for (int w = 0; w < kWorkerCount; ++w) {
             m.worker_busy[w] += r.worker_busy[w];
             m.worker_cpu[w] += r.worker_cpu[w];
         }
+#if RAC_PROF_PARTS
+        for (int p = 0; p < kPartCount; ++p) m.part[p] += r.part[p];
+#endif
         if (r.gpu_ok) {
             ++m.gpu_frames;
             for (int i = 0; i < kStageCount; ++i) {
@@ -707,11 +808,17 @@ Summary summarize(int frames) {
     m.cpu_other *= inv;
     m.main_cpu *= inv;
     m.steps *= inv;
+#if RAC_PROF_FRAME_ACCOUNT
+    m.prepare_total *= inv;
+#endif
     m.waits *= inv;
     for (int w = 0; w < kWorkerCount; ++w) {
         m.worker_busy[w] *= inv;
         m.worker_cpu[w] *= inv;
     }
+#if RAC_PROF_PARTS
+    for (int p = 0; p < kPartCount; ++p) m.part[p] *= inv;
+#endif
     if (m.gpu_frames > 0) {
         const double g = 1.0 / m.gpu_frames;
         for (int i = 0; i < kStageCount; ++i) m.gpu[i] *= g;
@@ -720,6 +827,9 @@ Summary summarize(int frames) {
         m.gpu_span *= g;
     }
     m.fps = m.period_avg > 0 ? 1000.0 / m.period_avg : 0.0;
+#if RAC_PROF_FRAME_ACCOUNT
+    m.pictures_fps = m.period_avg > 0 ? 1000.0 * m.pictures_fps * inv / m.period_avg : 0.0;  // (the pictures a frame over the frame's mean time)
+#endif
     std::sort(periods.begin(), periods.end());
     m.period_p99 = periods[std::min(periods.size() - 1, periods.size() * 99 / 100)];
     {  // the 1 % lows: the mean of the slowest 1 % of the frames, as frames a second
@@ -739,16 +849,26 @@ Summary summarize(int frames) {
     // can hold the GPU's waits inside a stage: an upload, a sync)
     const double P = m.period_avg;
     const double gpu_load = m.gpu_kernel >= 0 ? m.gpu_kernel : m.gpu_busy;
-#define RAC_PROF_BOUND(id, stage, worker, text) const double wait_##id = m.cpu[stage];  // (the game's own bottlenecks: zones.def)
+#define RAC_PROF_BOUND(id, stage, worker, text) double wait_##id = m.cpu[stage];  // (the game's own bottlenecks: zones.def)
 #include <rac/profiler/zones.def>
+#define RAC_PROF_BOUND_WAIT(id, stage) wait_##id += m.cpu[stage];
+#include <rac/profiler/zones.def>
+#if RAC_PROF_BOUND_LARGEST
+    double wait_largest = 0.0;
+#define RAC_PROF_BOUND(id, stage, worker, text) wait_largest = std::max(wait_largest, wait_##id);
+#include <rac/profiler/zones.def>
+#define RAC_PROF_LONGEST(wait) ((wait) >= wait_largest)
+#else
+#define RAC_PROF_LONGEST(wait) true
+#endif
     const double cap = m.cpu[kPacing] + m.cpu[kPresent];
     char t[256];
     if ((m.gpu_frames > 0 || m.gpu_kernel >= 0) && gpu_load >= 0.85 * P) {
         m.bound = Bound::Gpu;
         std::snprintf(t, sizeof t, "GPU-bound: the GPU is busy %.2f of the frame's %.2f ms (%.0f %%)", gpu_load, P, 100.0 * gpu_load / P);
 #define RAC_PROF_BOUND(id, stage, worker, text) \
-    } else if (wait_##id >= 0.15 * P) {         \
-        m.bound = Bound::id;                    \
+    } else if (wait_##id >= 0.15 * P && RAC_PROF_LONGEST(wait_##id)) { \
+        m.bound = Bound::id;                                             \
         std::snprintf(t, sizeof t, text, wait_##id, m.worker_busy[worker]);
 #include <rac/profiler/zones.def>
     } else if (m.cpu[kGameThreadWait] >= 0.15 * P) {
@@ -935,6 +1055,11 @@ void dump(std::FILE* f, int frames, bool with_gl_scan) {
     std::fprintf(f, "[profiler] host frames %llu..%llu (%d): %.1f fps, frame %.2f ms (min %.2f, max %.2f, p99 %.2f; 1%% low %.1f fps), %.2f game frames each\n",
                  static_cast<unsigned long long>(history_at(history_size() - m.frames).index), static_cast<unsigned long long>(history_at(history_size() - 1).index), m.frames, m.fps,
                  m.period_avg, m.period_min, m.period_max, m.period_p99, m.low1_fps, m.steps);
+#if RAC_PROF_FRAME_ACCOUNT
+    std::fprintf(f, "[profiler]   game frames a host frame: none in %d host frames, one in %d, two in %d, three or more in %d; the preparation with its stages %.2f ms\n",
+                 m.steps_hist[0], m.steps_hist[1], m.steps_hist[2], m.steps_hist[3], m.prepare_total);
+    if (m.pictures_fps > m.fps + 0.5) std::fprintf(f, "[profiler]   frame extrapolation: %.1f pictures a second (%.2f a host frame)\n", m.pictures_fps, m.pictures_fps / std::max(m.fps, 1e-9));
+#endif
     std::fprintf(f, "[profiler]   main thread: work %.2f ms (game code %.2f, host %.2f), waits %.2f, its CPU time %.2f; GPU busy %.2f ms (span %.2f, %d frames read back; the kernel's account %.2f)\n",
                  m.main_work, m.game_code, m.host_work, m.waits, m.main_cpu, m.gpu_busy, m.gpu_span, m.gpu_frames, m.gpu_kernel);
     std::fprintf(f, "[profiler]   %s\n", m.bound_text.c_str());
@@ -951,6 +1076,11 @@ void dump(std::FILE* f, int frames, bool with_gl_scan) {
     std::fprintf(f, "[profiler]   %-38s %8.3f %8s %8.3f\n", "(no stage)", m.cpu_other, "", m.gpu_other);
     for (int w = 0; w < kWorkerCount; ++w)
         std::fprintf(f, "[profiler]   worker %-29s busy %.3f ms/frame, CPU %.3f ms/frame\n", kWorkerNames[w], m.worker_busy[w], m.worker_cpu[w]);
+#if RAC_PROF_PARTS
+    for (int p = 0; p < kPartCount; ++p)
+        if (m.part[p] > 0.0) std::fprintf(f, "[profiler]   part %-38s %.3f ms/frame\n", kPartNames[p], m.part[p]);
+#endif
+#if RAC_PROF_EVENTS
     if (s.cnt_frames > 0) {  // (M41) the events a frame, by the GPU stage open (since the last summary)
         const double inv = 1.0 / static_cast<double>(s.cnt_frames);
         std::fprintf(f, "[profiler]   counts a frame (%llu frames): %-24s"
@@ -975,6 +1105,7 @@ void dump(std::FILE* f, int frames, bool with_gl_scan) {
         std::memset(s.cnt, 0, sizeof s.cnt);
         s.cnt_frames = 0;
     }
+#endif
     resources_sample(s, true);
     const Resources& R = s.res;
     std::fprintf(f, "[profiler]   process CPU %.0f %% of a core (%d logical CPUs);", R.process_cpu_pct, R.cpus);
@@ -987,7 +1118,12 @@ void dump(std::FILE* f, int frames, bool with_gl_scan) {
     std::fprintf(f, "\n");
     std::fprintf(f, "[profiler]   memory: resident %.0f MB (peak %.0f), address space %.0f MB; EE RAM 32 MB + scratchpad 16 KB (fixed)\n", mb(R.rss), mb(R.rss_peak), mb(R.virt));
     std::fprintf(f, "[profiler]   GPU %s (%s, %s)", R.gl_renderer.c_str(), R.gl_vendor.c_str(), R.api.c_str());
+#if RAC_PROF_HEAPS_FIRST
+    if (R.vk_budget)
+        std::fprintf(f, "; Vulkan device-local heaps %.0f MB, this process uses %.0f MB of a %.0f MB budget", mb(R.vk_heap_size), mb(R.vk_heap_usage), mb(R.vk_heap_budget));
+#else
     if (R.vk_budget) std::fprintf(f, "; Vulkan device-local heaps: %.0f MB used of a %.0f MB budget (%.0f MB)", mb(R.vk_heap_usage), mb(R.vk_heap_budget), mb(R.vk_heap_size));
+#endif
     if (R.drm)
         std::fprintf(f, "; %s: this process %.0f MB VRAM + %.0f MB GTT; the device's VRAM %.0f / %.0f MB, GTT %.0f / %.0f MB; GPU busy %.0f %%", R.drm_driver.c_str(), mb(R.drm_vram), mb(R.drm_gtt),
                      mb(R.dev_vram_used), mb(R.dev_vram_total), mb(R.dev_gtt_used), mb(R.dev_gtt_total), R.gpu_busy_pct);

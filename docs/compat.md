@@ -18,6 +18,7 @@ Branches waiting for a game's gate:
 | branch | for | what it changes | checked here |
 |---|---|---|---|
 | `modules` | rac1's first attachment | `RAC_GAME_MODULES`; `rac::vk_safety` a target of its own, which `rac::vk` links | with rac3's description every object byte-identical to `9512332`'s; rac1's five first modules configure and compile (at `9512332` the configure stops: it asks for the profiler's zones) |
+| `profiler` (on `modules`) | rac1's profiler | the game's options in its `.def` (`rac/profiler/zones.def` lists them): what rac1's has beyond rac3's, and what rac3's has beyond rac1's, each on or off. rac1's file is ready: `tests/build/rac1/rac_game/profiler_zones.def` | with rac3's description every object byte-identical to `9512332`'s; with rac1's the object has the same functions and strings as native/1.0 `c49b96ba`'s own, the same code but in `csv_row` and `summarize` (the preparation's sum and the longest wait, now made from the `.def`'s lists); rac1's sources that include the header compile with it (those that need no generated header) |
 
 Pending removals (an old path kept until every attached game has switched): none.
 
@@ -38,10 +39,8 @@ Pending removals (an old path kept until every attached game has switched): none
   takes that module:
   - `rac::jobs` (`RAC_KNOB_JOBS_ONE_CALLER 1`): its workers are placed on cores by rac3's M39 (`platform::place_thread`, on
     unless `<PREFIX>PERF_AFFINITY=0`); rac1 places none, so that becomes a knob or rac1 measures it and accepts it.
-  - `rac::profiler`: the workers' parts (`Part`, `PartTimer`, `part_name`, the `part:` columns), `frame_hold`, `frame_picture` and
-    the pictures column, the preparation's total, the game frames a host frame, the job workers' own trace tracks and the
-    "job" label; the bottleneck made of two waits (`RAC_PROF_BOUND` takes one stage). Its `.def` must also list what it does
-    not have today: the stages `kGpuUpload` and `kGpuSplitGap`, and the counters (new columns and rows in its outputs).
+  - `rac::profiler`: ready on the branch `profiler` (above). rac1 copies `tests/build/rac1/rac_game/profiler_zones.def` to its
+    `src/rac_game/` and forwards `src/profiler/host_profiler.h` (the alias `rac1::prof`, `RAC1_PROF_ZONE`).
     `src/profiler/perf_switch.h` stays in rac1.
   - `rac::vk` (`RAC_KNOB_VK_RAY_TRACING 1`): the GPU row (`native/1.0` only: `GpuInfo`, `list_gpus`, `set_gpu_choice`, `device_name`, the
     variable `GPU`, the `[gpu]` log lines) and the `kAcquire` zone around the swapchain image's wait. rac3's M34 to M52 changes
