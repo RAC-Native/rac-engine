@@ -12,6 +12,7 @@
 #define RAC_PROF_JOB_TRACKS 1
 #define RAC_PROF_BOUND_LARGEST 1
 #define RAC_PROF_HEAPS_FIRST 1
+#define RAC_PROF_ACQUIRE 1
 
 // The stages of a host frame, in the order they usually run. A zone inside another (the GS 2D inside the effects) counts in its
 // own stage only: each stage's time is its "self" time, so the stages add up to the frame.

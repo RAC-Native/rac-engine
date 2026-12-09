@@ -3,7 +3,8 @@
 // targets, buffers, images, pipelines, the read backs, the profiler's GPU side. It draws nothing of its own: a game's renderers
 // record into cmd().
 // From runtime/vk/vk_context.{h,cpp} of rac3-native-game (1805d9d), the same code apart from names; that one came from
-// rac1-native-game, whose own has gone on since (its choice of the GPU: docs/compat.md).
+// rac1-native-game, whose own has gone on since: its choice of the GPU and its swapchain's zone are here as options
+// (RAC_KNOB_VK_GPU_CHOICE, the profiler's RAC_PROF_ACQUIRE), rac3's M34 .. M58 as RAC_KNOB_VK_PERF (src/rac/vk/CMakeLists.txt).
 // The shaders are the game's (init_no_shaders below). (M23 .. M56: rac3-native-game's milestones, its docs/performance.md; the
 // files named in the comments, mrp_world_renderer.cpp, gs_draw.cpp ..., are a game's renderers; issue #113 is
 // rac1-native-game's.) <PREFIX>: the game's RAC_GAME_ENV_PREFIX (RAC1_, RAC3_ ...).
@@ -115,6 +116,22 @@ bool init_no_shaders();
 enum class InitFailure { kNone, kNoShaders, kNoDriver, kNoVulkan13, kNoDevice, kMissing, kOther };
 InitFailure init_failure();
 const std::string& init_failure_text();
+// The GPU row's side (rac1-native-game's Options > Display > GPU, <PREFIX>GPU; RAC_KNOB_VK_GPU_CHOICE 1 only: a game built
+// with 0 has none of these four): the Vulkan devices of the machine, by their name and their UUID
+// (VkPhysicalDeviceIDProperties: it stays when an eGPU is re-enumerated at another bus address, and tells two identical
+// cards apart), listed with a short-lived instance (no surface, no device) when no context exists; the list is made once.
+struct GpuInfo {
+    std::string name;
+    std::string uuid;  // "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+    const char* type;  // "discrete", "integrated", "virtual", "cpu", "other"
+};
+const std::vector<GpuInfo>& list_gpus();
+// The device the renderer runs on, its full name ("" when Vulkan is not running)
+std::string device_name();
+// The GPU the player chose (name and UUID, from the preferences; both empty: Automatic), read by init: the device is tried first,
+// and when it is not there or cannot run the renderer the automatic choice is used, with the reason in the log's [gpu] lines.
+// <PREFIX>GPU=<index|name part|auto> overrides it
+void set_gpu_choice(const std::string& name, const std::string& uuid);
 // The host's hook called once when the device is lost (VK_ERROR_DEVICE_LOST), with where it was seen
 void set_device_lost_hook(void (*fn)(const char* where));
 void shutdown();

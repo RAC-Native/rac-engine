@@ -32,9 +32,11 @@
 //                             game thread's track named
 //   RAC_PROF_BOUND_LARGEST 0  1: of the game's own bottlenecks the longest wait (a tie: the first listed); 0: the first that is 15 %
 //   RAC_PROF_HEAPS_FIRST 0    1: the summary's Vulkan memory as "heaps <size>, this process uses <use> of a <budget> budget"
+//   RAC_PROF_ACQUIRE 0        1: rac::vk's wait for the swapchain's next image timed as the stage kAcquire (which the lists must hold)
 //
 // The ids the engine's own code names, which every game's lists must hold:
-//   stages    kGameThreadWait, kProfiler, kPacing, kPresent; with RAC_PROF_EVENTS 1 kGpuUpload, kGpuSplitGap
+//   stages    kGameThreadWait, kProfiler, kPacing, kPresent; with RAC_PROF_EVENTS 1 kGpuUpload, kGpuSplitGap; with RAC_PROF_ACQUIRE 1
+//             kAcquire
 //   workers   kWorkerGame, kWorkerJobs
 //   counters  (RAC_PROF_EVENTS 1) kCntBarrier, kCntRenderBegin, kCntCopy, kCntCopyKpx, kCntUpload, kCntUploadKB, kCntSplit
 //

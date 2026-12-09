@@ -42,6 +42,9 @@
 #ifndef RAC_PROF_HEAPS_FIRST
 #define RAC_PROF_HEAPS_FIRST 0
 #endif
+#ifndef RAC_PROF_ACQUIRE
+#define RAC_PROF_ACQUIRE 0
+#endif
 
 namespace rac::prof {
 

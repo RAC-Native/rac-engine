@@ -8,6 +8,17 @@
 #                             <PREFIX>RT=0 (rac1's ray-traced water reflections)
 #   RAC_GAME_RENDERER_ROW     where the game's options choose the renderer ("Options > Graphics > Renderer"): the log's line
 #                             when the GPU is lost
+# and two with rac3's value when unset:
+#   RAC_KNOB_VK_GPU_CHOICE    0 the Automatic choice only (rac3); 1 rac1's GPU row: list_gpus, set_gpu_choice, device_name, <PREFIX>GPU
+#                             and the log's [gpu] lines (vk_context.h)
+#   RAC_KNOB_VK_PERF          1 rac3's M34 .. M58 (its docs/performance.md) as rac3 has them: the device's extra features turned on
+#                             where it has them (vertexPipelineStoresAndAtomics, drawIndirectCount, dynamic rendering local read,
+#                             image compression control, and color write enable unless PERF_WORLD_DYN=0), and the switches
+#                             VK_BEGIN_BARRIER, PERF_VK_STATE_CACHE, PERF_COPY_BARRIERS, PERF_READ_STAGE on unless =0;
+#                             0 the device and the frames as rac1's: none of those features turned on (nor named in the log),
+#                             each switch off unless =1. M58's barrier is a fix of a real hazard: a game with 0 can measure it with
+#                             VK_BEGIN_BARRIER=1 and then take it.
+# The profiler's zone around the swapchain image's wait is the game's option RAC_PROF_ACQUIRE (rac/profiler/zones.def).
 # The game must have made the targets volk (with the Vulkan headers), glfw and imgui (with its Vulkan backend on its include path)
 # before.
 if(NOT DEFINED RAC_KNOB_VK_RAY_TRACING OR NOT "${RAC_KNOB_VK_RAY_TRACING}" MATCHES "^[01]$")
@@ -16,9 +27,21 @@ endif()
 if("${RAC_GAME_RENDERER_ROW}" STREQUAL "" OR "${RAC_GAME_RENDERER_ROW}" MATCHES "[%\"\\]")  # (it goes into a printf format)
     message(FATAL_ERROR "rac-engine: vk needs RAC_GAME_RENDERER_ROW (where the game's options choose the renderer, plain words: src/rac/vk/CMakeLists.txt).")
 endif()
+foreach(knob RAC_KNOB_VK_GPU_CHOICE RAC_KNOB_VK_PERF)
+    if(DEFINED ${knob} AND NOT "${${knob}}" MATCHES "^[01]$")
+        message(FATAL_ERROR "rac-engine: ${knob} is '${${knob}}' (0 or 1: src/rac/vk/CMakeLists.txt).")
+    endif()
+endforeach()
 foreach(_t volk glfw imgui)
     if(NOT TARGET ${_t})
         message(FATAL_ERROR "rac-engine: vk needs the game's target ${_t} (made before add_subdirectory(engine)).")
     endif()
 endforeach()
-rac_engine_add_module(vk SOURCES vk_context.cpp PRIVATE_DEPS rac::core rac::profiler glfw imgui DEPS rac::vk_safety rac::platform volk)
+# RAC_GAME_VK_APPLE_SOURCES (optional): on macOS, the game's own implementation of rac/vk/vk_context.h, compiled in this module in
+# place of vk_context.cpp (rac1: its Metal renderer, runtime/mtl/vk_on_metal.mm, with its MSL shaders; the game adds what those
+# files need to rac_vk after add_subdirectory(engine): include directories, Metal's frameworks). Unset: vk_context.cpp there too.
+set(_rac_vk_sources vk_context.cpp)
+if(APPLE AND RAC_GAME_VK_APPLE_SOURCES)
+    set(_rac_vk_sources ${RAC_GAME_VK_APPLE_SOURCES})
+endif()
+rac_engine_add_module(vk SOURCES ${_rac_vk_sources} PRIVATE_DEPS rac::core rac::profiler glfw imgui DEPS rac::vk_safety rac::platform volk)

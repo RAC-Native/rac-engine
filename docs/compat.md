@@ -20,6 +20,7 @@ Branches waiting for a game's gate:
 | `modules` | rac1's first attachment | `RAC_GAME_MODULES`; `rac::vk_safety` a target of its own, which `rac::vk` links | with rac3's description every object byte-identical to `9512332`'s; rac1's five first modules configure and compile (at `9512332` the configure stops: it asks for the profiler's zones) |
 | `profiler` (on `modules`) | rac1's profiler | the game's options in its `.def` (`rac/profiler/zones.def` lists them): what rac1's has beyond rac3's, and what rac3's has beyond rac1's, each on or off. rac1's file is ready: `tests/build/rac1/rac_game/profiler_zones.def` | with rac3's description every object byte-identical to `9512332`'s; with rac1's the object has the same functions and strings as native/1.0 `c49b96ba`'s own, the same code but in `csv_row` and `summarize` (the preparation's sum and the longest wait, now made from the `.def`'s lists); rac1's sources that include the header compile with it (those that need no generated header) |
 | `jobs` (on `profiler`) | rac1's job pool | `RAC_KNOB_JOBS_PLACED` (unset: 1, as before) | with rac3's description every object byte-identical to `9512332`'s; with rac1's the same machine code, function by function, as native/1.0 `c49b96ba`'s own |
+| `vk` (on `jobs`) | rac1's device context | `RAC_KNOB_VK_GPU_CHOICE` (unset: 0, as before), `RAC_KNOB_VK_PERF` (unset: 1, as before), the profiler's option `RAC_PROF_ACQUIRE` (unset: 0), `RAC_GAME_VK_APPLE_SOURCES` (unset: as before). rac1's side: `tests/build/rac1.cmake`'s last four lines, `RAC_PROF_ACQUIRE 1` in its `.def` | with rac3's description every object byte-identical to `9512332`'s (`vk_context.cpp.o` included). rac1's description (native/1.0 `dad0add0`, its `vk_context.cpp` the same as at `c49b96ba`): configures and compiles with no new warning; the object holds rac1's log texts (`[gpu]`, `RAC1_GPU`, `rac1-native`, `RAC1_RT=1 ignored`, its Renderer row) and none of M34 .. M51's. Compiled for Windows (MinGW, syntax only) with both descriptions; macOS not (no Mac here: `RAC_GAME_VK_APPLE_SOURCES` is untested). Not run: rac1's gate is the proof |
 
 Pending removals (an old path kept until every attached game has switched): none.
 
@@ -43,12 +44,18 @@ Pending removals (an old path kept until every attached game has switched): none
   - `rac::profiler`: ready on the branch `profiler` (above). rac1 copies `tests/build/rac1/rac_game/profiler_zones.def` to its
     `src/rac_game/` and forwards `src/profiler/host_profiler.h` (the alias `rac1::prof`, `RAC1_PROF_ZONE`).
     `src/profiler/perf_switch.h` stays in rac1.
-  - `rac::vk` (`RAC_KNOB_VK_RAY_TRACING 1`): the GPU row (`native/1.0` only: `GpuInfo`, `list_gpus`, `set_gpu_choice`, `device_name`, the
-    variable `GPU`, the `[gpu]` log lines) and the `kAcquire` zone around the swapchain image's wait. rac3's M34 to M52 changes
-    come with it (extra device features turned on, one barrier for two images' transitions, the viewport's and scissor's state
-    cache, kept read-back buffers), most switched by a variable: rac1's pictures must be compared with them on. M58's barrier: where rac1
-    draws into a view of its own (a layer, a cube face, a level), it sets `RenderTarget::color_image` / `depth_image`, or each such
-    rendering gets a barrier it does not need (correct, only slower). Its host calls
+  - `rac::vk` (`RAC_KNOB_VK_RAY_TRACING 1`, `RAC_KNOB_VK_GPU_CHOICE 1`, `RAC_KNOB_VK_PERF 0`, `RAC_GAME_RENDERER_ROW "Options > Display >
+    Renderer"`, and `#define RAC_PROF_ACQUIRE 1` in its `.def`): ready on the branch `vk` (above). The GPU row (`GpuInfo`, `list_gpus`,
+    `set_gpu_choice`, `device_name`, the variable `GPU`, the `[gpu]` log lines) is rac1's code under `RAC_KNOB_VK_GPU_CHOICE`; the
+    `kAcquire` zone under the profiler's option `RAC_PROF_ACQUIRE`. rac3's M34 to M58 changes (extra device features turned on, one
+    barrier for two images' transitions, the viewport's and scissor's state cache, kept read-back buffers, M57's compression control,
+    M58's barrier where a rendering begins) are off for rac1 by the rule: with `RAC_KNOB_VK_PERF 0` none of those features is turned
+    on or named in the log, and each switch (`VK_BEGIN_BARRIER`, `PERF_VK_STATE_CACHE`, `PERF_COPY_BARRIERS`, `PERF_READ_STAGE`,
+    `PERF_WORLD_DYN`) is off unless set to 1, so rac1 can measure each and take it later. M58's barrier is a fix of a real hazard:
+    when rac1 takes it, where it draws into a view of its own (a layer, a cube face, a level) it sets `RenderTarget::color_image` /
+    `depth_image`, or each such rendering gets a barrier it does not need (correct, only slower). On macOS it gives its Metal renderer
+    as `RAC_GAME_VK_APPLE_SOURCES` (`runtime/mtl/vk_on_metal.mm`, compiled in `rac::vk` in place of `vk_context.cpp`, its includes
+    and frameworks added to `rac_vk` by its CMake). Its host calls
     `vk::init_no_shaders()` when its build has no shaders (the Metal build has them by design); its generated shaders keep
     `rac1::vk::shaders` with rac3's using-directive header.
   A3's module, `rac::verify`, with `RAC_GAME_TRACE_ID 0` (the default would be 1, and no comparison would notice: its goldens
