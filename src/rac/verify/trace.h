@@ -85,7 +85,8 @@ bool trace_active();
 // a sound event of the frame being made (dropped when the trace is off)
 void trace_audio(const TraceAudio& ev);
 // one frame's record, with the sound events since the last one. `mobys` is put in the file's order first: the ones with a uid
-// by uid, the others after them, then by slot and class. Flushed: a run cut short still leaves whole frames.
+// by uid, the others after them, then by slot and class. Flushed (unless
+// RAC_KNOB_TRACE_FLUSH is 0): a run cut short still leaves whole frames.
 void trace_frame(const TraceFrame& f, std::vector<TraceMoby>& mobys);
 
 }  // namespace rac::verify

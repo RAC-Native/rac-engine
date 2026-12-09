@@ -21,6 +21,8 @@ Branches waiting for a game's gate:
 | `profiler` (on `modules`) | rac1's profiler | the game's options in its `.def` (`rac/profiler/zones.def` lists them): what rac1's has beyond rac3's, and what rac3's has beyond rac1's, each on or off. rac1's file is ready: `tests/build/rac1/rac_game/profiler_zones.def` | with rac3's description every object byte-identical to `9512332`'s; with rac1's the object has the same functions and strings as native/1.0 `c49b96ba`'s own, the same code but in `csv_row` and `summarize` (the preparation's sum and the longest wait, now made from the `.def`'s lists); rac1's sources that include the header compile with it (those that need no generated header) |
 | `jobs` (on `profiler`) | rac1's job pool | `RAC_KNOB_JOBS_PLACED` (unset: 1, as before) | with rac3's description every object byte-identical to `9512332`'s; with rac1's the same machine code, function by function, as native/1.0 `c49b96ba`'s own |
 | `vk` (on `jobs`) | rac1's device context | `RAC_KNOB_VK_GPU_CHOICE` (unset: 0, as before), `RAC_KNOB_VK_PERF` (unset: 1, as before), the profiler's option `RAC_PROF_ACQUIRE` (unset: 0), `RAC_GAME_VK_APPLE_SOURCES` (unset: as before). rac1's side: `tests/build/rac1.cmake`'s last four lines, `RAC_PROF_ACQUIRE 1` in its `.def` | with rac3's description every object byte-identical to `9512332`'s (`vk_context.cpp.o` included). rac1's description (native/1.0 `dad0add0`, its `vk_context.cpp` the same as at `c49b96ba`): configures and compiles with no new warning; the object holds rac1's log texts (`[gpu]`, `RAC1_GPU`, `rac1-native`, `RAC1_RT=1 ignored`, its Renderer row) and none of M34 .. M51's. Compiled for Windows (MinGW, syntax only) with both descriptions, and the two other knob pairs (syntax only); macOS not (no Mac here: `RAC_GAME_VK_APPLE_SOURCES` is untested). Every hunk of the diff against rac1's own read: what `RAC_KNOB_VK_PERF 0` leaves of rac3's is new functions rac1 does not call, state kept for them, the profiler's counters (nothing with rac1's `RAC_PROF_EVENTS 0`), and one change not switched: the descriptor pools also hold 2048 storage images and 2048 input attachments (more pool memory, nothing drawn differently). Not run: rac1's gate is the proof. Merged with `verify` for rac1, `tests/build/rac1.cmake` takes both lists: modules `pad platform io audio vk_safety profiler jobs vk verify` and both branches' knobs |
+| `verify` (on `modules`, apart from `profiler` and `jobs`) | rac1's bridge guard and trace | `RAC_KNOB_GUARD_FULL` (unset: 0, as before), `RAC_KNOB_TRACE_FLUSH` (unset: 1, as before). rac1's side is ready: `tests/build/rac1/game/bridge/guard.{h,cpp}` | with rac3's description every object byte-identical to `9512332`'s. rac1's guard, in a test program with its own `ee_memory.cpp` and the level map a stand-in: the old one and the engine's with that file gave the same exit code, log and counts by function in 22 runs (census, trap, `spr`, derived ranges, lent words, a full table, wrong values), each at -O1 and -O2. The fast walk past the accessors never took effect there, in either (every such access is unwound): its code is rac1's, not exercised. Compiled for Windows (MinGW, syntax only); macOS not |
+| `rac1-a2` (`vk` merged with `verify`) | rac1's attachment of `profiler`, `jobs`, `vk` and `verify` together | nothing beyond its two parents; `tests/build/rac1.cmake` takes both lists (modules `pad platform io audio vk_safety profiler jobs vk verify`, all the knobs) | with rac3's description every object byte-identical to `9512332`'s; rac1's description configures and compiles its 11 objects with no new warning |
 
 Pending removals (an old path kept until every attached game has switched): none.
 
@@ -62,16 +64,13 @@ Pending removals (an old path kept until every attached game has switched): none
   hold 0):
   - `rac/verify/trace.h` takes its recorder as it is: the frame's fields and the mobys into a `TraceFrame` and `TraceMoby`s, the three sound
     hooks into `trace_audio`. The file comes out the same (its existing traces, read and written again by the engine's writer, are
-    byte-identical); each frame is flushed, and a log line differs ("R1BT v1 (game 0)").
+    byte-identical); with `RAC_KNOB_TRACE_FLUSH 0` the log lines too.
   - `verify_trace.py` reads its traces; the summary's line gains "R&C1, ". `guard_report.py`: its thin file gives `main()` its
     binary and `rac1_bridge_guard_anchor`.
-  - `rac/verify/guard.h` is rac3's guard and lacks what rac1's uses; each joins with rac1's gate as its proof, as a new field of
-    `GuardGame` or a new function: the ranges derived from tables (`name@ table`: its default set has them, and a line the core
-    does not understand turns the guard off), read again when the tables' words are written; the lent words (`bridge_guard_lent`),
-    without which the trap stops on words its native objects hand out; the walk past the accessors by call frame (`cfa`, already
-    passed; speed only); the accessors added by address; the unwinding on macOS and the census written at exit where there is no
-    mapping. The `spr` mode (`SprScope`, `BRIDGE_SPR_*`, the `R1BGSPR1` file, `spr_census.py`) is the collision's own and stays in
-    rac1, which needs the core to let it have an access first.
+  - `rac/verify/guard.h`: ready on the branch `verify` (above), with `RAC_KNOB_GUARD_FULL 1` and `RAC_KNOB_TRACE_FLUSH 0` (no flush at
+    each frame, rac1's log lines). rac1 copies `tests/build/rac1/game/bridge/guard.{h,cpp}` (from native/1.0 `dad0add0`'s) over its own;
+    its sets, derived tables, accessors' names and `spr` mode stay there. One text changes: the walk's "off" line says "the slow
+    path" for `ee_ram_ptr_slow`.
 - **rac2-native-game** (read at polish `9883cd7`, paused: not touched): `rac::io` fits it (its copies are rac3's; it gains
   rac1's wrap-safe check, a behaviour change only for a read past the end). Its `platform` is a third form: a general fiber
   API (`fiber_host`, `fiber_create`, `fiber_switch`; `fiber_posix.cpp` on its hand-written switch) instead of the one
