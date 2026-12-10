@@ -50,6 +50,22 @@ const char* const kPartNames[kPartCount] = {
 #include <rac/profiler/zones.def>
 };
 #endif
+#if RAC_PROF_LANES
+const char* const kLaneNames[kLaneCount] = {
+    "main",
+#define RAC_PROF_LANE(id, name) name,
+#include <rac/profiler/zones.def>
+};
+struct StageLanes {
+    int lane[kStageCount] = {};
+    StageLanes() {
+#define RAC_PROF_STAGE_LANE(stage, ln) lane[stage] = ln;
+#include <rac/profiler/zones.def>
+    }
+};
+const StageLanes kStageLanes;
+constexpr int kLaneTrack = 20;  // (a trace's track of lane l: kLaneTrack + l)
+#endif
 #if RAC_PROF_JOB_TRACKS
 constexpr int kJobTrack = 10;  // (a trace's track of the job pool's worker k: kJobTrack + k)
 #endif
@@ -158,6 +174,19 @@ std::vector<TraceEv> g_worker_trace;
 std::unordered_map<uint64_t, std::string> g_thread_names;
 thread_local bool t_main = false;
 thread_local bool t_game = false;
+#if RAC_PROF_LANES
+// a lane's thread (lane_attach): its open zones, each with its children's time (its self time = its time minus theirs);
+// the stages' self times summed by every lane's thread until the frame_mark that takes them
+struct LaneOpen {
+    int16_t stage;
+    double t0, child;
+};
+constexpr int kLaneDepth = 32;
+thread_local int t_lane = -1;
+thread_local LaneOpen t_lstack[kLaneDepth];
+thread_local int t_ldepth = 0;
+std::atomic<int64_t> g_lane_ns[kStageCount];
+#endif
 constexpr int kGameZone0 = 1 << 20;  // (a game thread zone's index: kGameZone0 + its place in State::gzones)
 
 std::mutex g_gl_mutex;
@@ -178,6 +207,9 @@ void csv_header(std::FILE* f) {
     for (int w = 0; w < kWorkerCount; ++w) std::fprintf(f, ",\"busy: %s\",\"cpu: %s\"", kWorkerNames[w], kWorkerNames[w]);
 #if RAC_PROF_PARTS
     for (int p = 0; p < kPartCount; ++p) std::fprintf(f, ",\"part: %s\"", kPartNames[p]);
+#endif
+#if RAC_PROF_LANES
+    for (int l = 0; l < kLaneCount; ++l) std::fprintf(f, ",\"lane busy: %s\",\"lane wait: %s\"", kLaneNames[l], kLaneNames[l]);
 #endif
     std::fprintf(f, "\n");
 }
@@ -236,6 +268,9 @@ void csv_row(std::FILE* f, const FrameRec& r) {
     for (int w = 0; w < kWorkerCount; ++w) std::fprintf(f, ",%.4f,%.4f", r.worker_busy[w], r.worker_cpu[w]);
 #if RAC_PROF_PARTS
     for (int p = 0; p < kPartCount; ++p) std::fprintf(f, ",%.4f", r.part[p]);
+#endif
+#if RAC_PROF_LANES
+    for (int l = 0; l < kLaneCount; ++l) std::fprintf(f, ",%.4f,%.4f", r.lane_busy[l], r.lane_wait[l]);
 #endif
     std::fprintf(f, "\n");
 }
@@ -319,6 +354,10 @@ void trace_write(State& s) {
     };
     for (int t = 0; t < static_cast<int>(std::size(tracks)); ++t) std::fprintf(f, "{\"ph\":\"M\",\"pid\":1,\"tid\":%d,\"name\":\"thread_name\",\"args\":{\"name\":\"%s\"}},\n", t, tracks[t]);
     std::fprintf(f, "{\"ph\":\"M\",\"pid\":1,\"tid\":9,\"name\":\"thread_name\",\"args\":{\"name\":\"host frames\"}},\n");
+#if RAC_PROF_LANES
+    for (int l = 1; l < kLaneCount; ++l)
+        std::fprintf(f, "{\"ph\":\"M\",\"pid\":1,\"tid\":%d,\"name\":\"thread_name\",\"args\":{\"name\":\"lane: %s\"}},\n", kLaneTrack + l, kLaneNames[l]);
+#endif
 #if RAC_PROF_JOB_TRACKS
     std::fprintf(f, "{\"ph\":\"M\",\"pid\":1,\"tid\":%d,\"name\":\"thread_name\",\"args\":{\"name\":\"game thread\"}},\n", 2 + kWorkerGame);
     for (int k = 0; k < 16; ++k)
@@ -496,6 +535,13 @@ int zone_begin(Stage st) {
         s.gstack[s.gdepth++] = idx;
         return kGameZone0 + idx;
     }
+#if RAC_PROF_LANES
+    if (t_lane >= 0) {  // (a lane's thread: its own stack, any frame)
+        if (t_ldepth >= kLaneDepth) return -1;
+        t_lstack[t_ldepth] = {static_cast<int16_t>(st), now_ms(), 0.0};
+        return kLaneZone0 + t_ldepth++;
+    }
+#endif
     if (!t_main || !s.rec || s.depth >= 64) return -1;
     ZoneRec z;
     z.stage = static_cast<int16_t>(st);
@@ -510,6 +556,24 @@ int zone_begin(Stage st) {
 
 void zone_end(int idx) {
     State& s = S();
+#if RAC_PROF_LANES
+    if (idx >= kLaneZone0) {  // (its own place in the stack: a zone left open inside it is closed with it)
+        const int d = idx - kLaneZone0;
+        if (t_lane < 0 || d >= t_ldepth) return;
+        const double t1 = now_ms();
+        while (t_ldepth > d) {
+            const LaneOpen& z = t_lstack[--t_ldepth];
+            const double incl = t1 - z.t0;
+            g_lane_ns[z.stage].fetch_add(std::llround(std::max(0.0, incl - z.child) * 1e6), std::memory_order_relaxed);
+            if (t_ldepth > 0) t_lstack[t_ldepth - 1].child += incl;
+            if (g_trace_on.load(std::memory_order_relaxed)) {
+                std::lock_guard<std::mutex> lk(g_jobs_mutex);
+                g_worker_trace.push_back({kStages[z.stage].name, kLaneTrack + t_lane, z.t0, incl});
+            }
+        }
+        return;
+    }
+#endif
     if (idx >= kGameZone0) {
         const int gi = idx - kGameZone0;
         if (!t_game || gi >= static_cast<int>(s.gzones.size())) return;
@@ -550,6 +614,12 @@ void zone_end(int idx) {
 
 void zone_end_top() {
     const State& s = S();
+#if RAC_PROF_LANES
+    if (t_lane >= 0) {
+        if (t_ldepth > 0) zone_end(kLaneZone0 + t_ldepth - 1);
+        return;
+    }
+#endif
     if (t_game) {
         if (s.gdepth > 0) zone_end(kGameZone0 + s.gstack[s.gdepth - 1]);
     } else if (t_main && s.depth > 0) {
@@ -616,6 +686,13 @@ const char* part_name(int p) { return kPartNames[std::clamp(p, 0, kPartCount - 1
 #endif
 
 void game_thread_attach() { t_game = true; }
+#if RAC_PROF_LANES
+void lane_attach(Lane l) {
+    if (l > kLaneMain && l < kLaneCount) t_lane = l;
+}
+const char* lane_name(int l) { return kLaneNames[std::clamp(l, 0, kLaneCount - 1)]; }
+int stage_lane(int st) { return kStageLanes.lane[std::clamp(st, 0, kStageCount - 1)]; }
+#endif
 
 void thread_name(const char* name) {
     std::lock_guard<std::mutex> lk(g_jobs_mutex);
@@ -668,6 +745,11 @@ void frame_mark() {
         // (the game thread's stages: its update beside the main thread's drawing - counted in the stages, not in the main
         // thread's frame; its busy time in worker_busy[kWorkerGame])
         for (int i = 0; i < kStageCount; ++i) r.cpu[i] += std::max(0.0, s.gcpu[i]);
+#if RAC_PROF_LANES
+        // (the lanes' threads: their stages' self times since the last frame_mark; each stage's time then its lane's)
+        for (int i = 0; i < kStageCount; ++i) r.cpu[i] += static_cast<double>(g_lane_ns[i].exchange(0, std::memory_order_relaxed)) * 1e-6;
+        for (int i = 0; i < kStageCount; ++i) (kStages[i].wait ? r.lane_wait : r.lane_busy)[kStageLanes.lane[i]] += r.cpu[i];
+#endif
         r.main_cpu = platform::thread_cpu_ms() - s.main_cpu0;
         for (int w = 0; w < kWorkerCount; ++w) {
             r.worker_busy[w] = static_cast<double>(g_wbusy_us[w].exchange(0)) * 1e-3;
@@ -731,9 +813,15 @@ void frame_mark() {
 #if RAC_PROF_PARTS
         for (int p = 0; p < kPartCount; ++p) g_part_ns[p].store(0);
 #endif
+#if RAC_PROF_LANES
+        for (auto& a : g_lane_ns) a.store(0, std::memory_order_relaxed);
+#endif
         return;
     }
     if (!s.want_prev) {
+#if RAC_PROF_LANES
+        for (auto& a : g_lane_ns) a.store(0, std::memory_order_relaxed);  // (summed while off: not this frame's)
+#endif
         s.thread_prev.clear();
         s.proc_cpu_prev = -1;
         s.res_t = 0;
@@ -831,6 +919,12 @@ Summary summarize(int frames) {
 #if RAC_PROF_PARTS
         for (int p = 0; p < kPartCount; ++p) m.part[p] += r.part[p];
 #endif
+#if RAC_PROF_LANES
+        for (int l = 0; l < kLaneCount; ++l) {
+            m.lane_busy[l] += r.lane_busy[l];
+            m.lane_wait[l] += r.lane_wait[l];
+        }
+#endif
         if (r.gpu_ok) {
             ++m.gpu_frames;
             for (int i = 0; i < kStageCount; ++i) {
@@ -857,6 +951,13 @@ Summary summarize(int frames) {
         m.worker_busy[w] *= inv;
         m.worker_cpu[w] *= inv;
     }
+#if RAC_PROF_LANES
+    for (int l = 0; l < kLaneCount; ++l) {
+        m.lane_busy[l] *= inv;
+        m.lane_wait[l] *= inv;
+        if (m.lane_busy[l] > 0.0 && (m.lane_bound < 0 || m.lane_busy[l] > m.lane_busy[m.lane_bound])) m.lane_bound = l;
+    }
+#endif
 #if RAC_PROF_PARTS
     for (int p = 0; p < kPartCount; ++p) m.part[p] *= inv;
 #endif
@@ -1122,6 +1223,11 @@ void dump(std::FILE* f, int frames, bool with_gl_scan) {
 #if RAC_PROF_PARTS
     for (int p = 0; p < kPartCount; ++p)
         if (m.part[p] > 0.0) std::fprintf(f, "[profiler]   part %-38s %.3f ms/frame\n", kPartNames[p], m.part[p]);
+#endif
+#if RAC_PROF_LANES
+    for (int l = 0; l < kLaneCount; ++l)
+        std::fprintf(f, "[profiler]   lane %-31s work %.3f ms/frame, waits %.3f ms/frame%s\n", kLaneNames[l], m.lane_busy[l], m.lane_wait[l],
+                     l == m.lane_bound ? " (the busiest)" : "");
 #endif
 #if RAC_PROF_EVENTS
     if (s.cnt_frames > 0) {  // (M41) the events a frame, by the GPU stage open (since the last summary)

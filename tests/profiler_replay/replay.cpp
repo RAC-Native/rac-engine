@@ -12,6 +12,7 @@
 #include <rac_game_config.h>
 
 #include <atomic>
+#include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -107,7 +108,10 @@ void zones(int depth) {  // (the main thread's or the game thread's: nested zone
     rac::prof::Phases ph;
 #endif
     for (int i = 0; i < n; ++i) {
-        const auto st = static_cast<rac::prof::Stage>(rnd(rac::prof::kStageCount));
+        auto st = static_cast<rac::prof::Stage>(rnd(rac::prof::kStageCount));
+#if RAC_PROF_LANES
+        if (rac::prof::stage_lane(st) != rac::prof::kLaneMain) st = rac::prof::kEvents;  // (the lanes' stages are their threads')
+#endif
 #if RAC_PROF_LANES_STEP >= 1
         int z = -1;
         if (phases) ph.to(st);
@@ -136,6 +140,49 @@ void zones(int depth) {  // (the main thread's or the game thread's: nested zone
         tick(phases ? 0 : gap);
     }
 }
+#if RAC_PROF_LANES
+// A lane's thread: runs of zones of its own stages (Phases, end() and the token's form in turn), and its account of their
+// self times, the frame's, to check the profiler's against. One zone of the sound's lane stays open across the frame_mark:
+// it is the frame's where it ends.
+std::vector<int> g_lane_stages[rac::prof::kLaneCount];
+double g_expect[rac::prof::kLaneCount][2] = {};  // (this frame's: work, waits)
+int g_open_audio = -1;
+double g_open_audio_t0 = 0;
+void lane_zones(int lane) {
+    const std::vector<int>& st = g_lane_stages[lane];
+    if (st.empty()) return;
+    const int n = 1 + static_cast<int>(rnd(3));
+    rac::prof::Phases ph;
+    const int form = static_cast<int>(rnd(3));
+    for (int i = 0; i < n; ++i) {
+        const int stage = st[rnd(static_cast<uint32_t>(st.size()))];
+        const int64_t t0 = g_ns;
+        int z = -1;
+        if (form == 0) ph.to(static_cast<rac::prof::Stage>(stage));
+        else z = rac::prof::begin(static_cast<rac::prof::Stage>(stage));
+        tick(30 + rnd(700));
+        int64_t child = 0;
+        if (rnd(3) == 0) {  // (a child zone: its time is its own stage's, not the parent's)
+            const int c = st[rnd(static_cast<uint32_t>(st.size()))];
+            const int64_t c0 = g_ns;
+            const int cz = rac::prof::begin(static_cast<rac::prof::Stage>(c));
+            tick(10 + rnd(300));
+            rac::prof::end(cz);
+            child = g_ns - c0;
+            g_expect[lane][rac::prof::stage_info(c).wait ? 1 : 0] += static_cast<double>(child) * 1e-6;
+        }
+        tick(10 + rnd(100));
+        if (form == 0) {
+            if (i + 1 == n) ph.stop();
+        } else if (form == 1) {
+            rac::prof::end();
+        } else {
+            rac::prof::end(z);
+        }
+        g_expect[lane][rac::prof::stage_info(stage).wait ? 1 : 0] += static_cast<double>(g_ns - t0 - child) * 1e-6;
+    }
+}
+#endif
 }  // namespace
 
 namespace rac_replay {
@@ -182,8 +229,41 @@ int main(int argc, char** argv) {
     });
     std::vector<Lane*> workers;
     for (int w = 0; w < rac::prof::kWorkerCount; ++w) workers.push_back(new Lane([w] { rac::prof::thread_name(rac::prof::worker_name(w)); }));
+#if RAC_PROF_LANES
+    for (int i = 0; i < rac::prof::kStageCount; ++i)
+        if (rac::prof::stage_lane(i) > rac::prof::kLaneMain) g_lane_stages[rac::prof::stage_lane(i)].push_back(i);
+    std::vector<Lane*> lanes(rac::prof::kLaneCount, nullptr);
+    for (int l = 1; l < rac::prof::kLaneCount; ++l)
+        lanes[static_cast<size_t>(l)] = new Lane([l] {
+            rac::prof::lane_attach(static_cast<rac::prof::Lane>(l));
+            rac::prof::thread_name(rac::prof::lane_name(l));
+        });
+    int checked = 0, bad = 0;
+#endif
     for (int f = 0; f < frames; ++f) {
         rac::prof::frame_mark();
+#if RAC_PROF_LANES
+        if (f > 0 && rac::prof::history_size() > 0) {  // (the frame just ended: each lane's times as the replay counted them)
+            const rac::prof::FrameRec& r = rac::prof::history_at(rac::prof::history_size() - 1);
+            for (int l = 1; l < rac::prof::kLaneCount; ++l) {
+                ++checked;
+                if (std::abs(r.lane_busy[l] - g_expect[l][0]) > 1e-6 || std::abs(r.lane_wait[l] - g_expect[l][1]) > 1e-6) {
+                    if (++bad <= 5)
+                        std::fprintf(stderr, "lane %s frame %llu: work %.6f (expected %.6f), waits %.6f (expected %.6f)\n", rac::prof::lane_name(l),
+                                     static_cast<unsigned long long>(r.index), r.lane_busy[l], g_expect[l][0], r.lane_wait[l], g_expect[l][1]);
+                }
+            }
+        }
+        for (auto& e : g_expect) e[0] = e[1] = 0;
+        if (g_open_audio >= 0) {  // (the sound's zone left open by the frame before: it ends in this one)
+            lanes[rac::prof::kLaneAudio]->run([] {
+                rac::prof::end(g_open_audio);
+                g_expect[rac::prof::kLaneAudio][0] += static_cast<double>(g_ns - static_cast<int64_t>(g_open_audio_t0)) * 1e-6;
+                g_open_audio = -1;
+            });
+        }
+        for (int l = 1; l < rac::prof::kLaneCount; ++l) lanes[static_cast<size_t>(l)]->run([l] { lane_zones(l); });
+#endif
         tick(30);
         rac::prof::frame_steps(static_cast<int>(rnd(3)));
         zones(0);
@@ -210,9 +290,22 @@ int main(int argc, char** argv) {
             zones(1);
         }
 #endif
+#if RAC_PROF_LANES
+        if (rnd(4) == 0)
+            lanes[rac::prof::kLaneAudio]->run([] {
+                g_open_audio_t0 = static_cast<double>(g_ns);
+                g_open_audio = rac::prof::begin(rac::prof::kAudioMix);
+                tick(100);
+            });
+#endif
         tick(200 + rnd(4000));
     }
     rac::prof::frame_mark();
+#if RAC_PROF_LANES
+    std::fprintf(stderr, "lanes: %d frame lanes checked, %d differ\n", checked, bad);
+    for (Lane* l : lanes) delete l;
+    if (bad != 0) return 1;
+#endif
     rac::prof::shutdown();
     for (Lane* l : workers) delete l;
     std::fflush(stdout);

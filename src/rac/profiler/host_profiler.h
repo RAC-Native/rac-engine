@@ -42,12 +42,15 @@
 #ifndef RAC_PROF_HEAPS_FIRST
 #define RAC_PROF_HEAPS_FIRST 0
 #endif
+#ifndef RAC_PROF_LANES
+#define RAC_PROF_LANES 0
+#endif
 #ifndef RAC_PROF_ACQUIRE
 #define RAC_PROF_ACQUIRE 0
 #endif
 
-// (the API level of the lane work, docs/profiler-lanes.md: 1 end() without a token and Phases)
-#define RAC_PROF_LANES_STEP 1
+// (the API level of the lane work, docs/profiler-lanes.md: 1 end() without a token and Phases; 2 the lanes, RAC_PROF_LANES)
+#define RAC_PROF_LANES_STEP 2
 
 namespace rac::prof {
 
@@ -87,12 +90,31 @@ enum Part : int {
 const char* part_name(int p);
 #endif
 
+#if RAC_PROF_LANES
+// (RAC_PROF_LANES) the host's threads with stages: kLaneMain (the main thread's, the game thread's and every stage not placed
+// elsewhere) and the game's (RAC_PROF_LANE)
+enum Lane : int {
+    kLaneMain,
+#define RAC_PROF_LANE(id, name) id,
+#include <rac/profiler/zones.def>
+    kLaneCount
+};
+const char* lane_name(int l);
+int stage_lane(int s);  // (RAC_PROF_STAGE_LANE; kLaneMain when not listed)
+// The calling thread records its zones on lane `l`'s own stack (not the main thread, not the game thread): their self time
+// in their stages, any frame they end in (a zone open across a frame_mark is that frame's where it ends, never cut)
+void lane_attach(Lane l);
+#endif
+
 namespace detail {
 extern std::atomic<bool> g_on;
 extern uint32_t g_zone_gen;  // (the frame's zones' generation: a zone left open across frames, the EE coroutine suspended in it, is not closed twice)
 int zone_begin(Stage s);
 void zone_end(int z);
 void zone_end_top();  // (L1) the calling thread's innermost open zone closed
+#if RAC_PROF_LANES
+constexpr int kLaneZone0 = 1 << 22;  // (a lane thread's zone's token: kLaneZone0 + its depth)
+#endif
 void job_begin(int w, double* t0, double* c0);
 void job_end(int w, double t0, double c0, int lane);
 #if RAC_PROF_PARTS
@@ -110,7 +132,11 @@ struct Zone {
     uint32_t gen;
     explicit Zone(Stage s) : z(on() ? detail::zone_begin(s) : -1), gen(detail::g_zone_gen) {}
     ~Zone() {
+#if RAC_PROF_LANES
+        if (z >= 0 && (gen == detail::g_zone_gen || z >= detail::kLaneZone0)) detail::zone_end(z);
+#else
         if (z >= 0 && gen == detail::g_zone_gen) detail::zone_end(z);
+#endif
     }
     Zone(const Zone&) = delete;
     Zone& operator=(const Zone&) = delete;
@@ -166,7 +192,11 @@ struct Phases {
         gen = detail::g_zone_gen;
     }
     void stop() {
+#if RAC_PROF_LANES
+        if (z >= 0 && (gen == detail::g_zone_gen || z >= detail::kLaneZone0)) detail::zone_end(z);
+#else
         if (z >= 0 && gen == detail::g_zone_gen) detail::zone_end(z);
+#endif
         z = -1;
     }
     Phases() = default;
@@ -248,6 +278,9 @@ struct FrameRec {
 #if RAC_PROF_PARTS
     double part[kPartCount] = {};// the workers' parts (Part)
 #endif
+#if RAC_PROF_LANES
+    double lane_busy[kLaneCount] = {}, lane_wait[kLaneCount] = {};  // each lane's stages' self time: its work, its waits
+#endif
     int steps = 0;               // the game frames it ran
 #if RAC_PROF_FRAME_ACCOUNT
     int pictures = 0;            // the pictures it presented (0: one, the frame's own; a frame extrapolation's: k)
@@ -290,6 +323,10 @@ struct Summary {
     double steps = 0;
 #if RAC_PROF_FRAME_ACCOUNT
     double pictures_fps = 0;  // the pictures presented a second (above fps with a frame extrapolation)
+#endif
+#if RAC_PROF_LANES
+    double lane_busy[kLaneCount] = {}, lane_wait[kLaneCount] = {};
+    int lane_bound = -1;  // the lane with the most work a frame (-1: none)
 #endif
     Bound bound = Bound::None;
     std::string bound_text;

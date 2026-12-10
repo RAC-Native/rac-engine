@@ -133,3 +133,17 @@ need no new mechanism.
     self-time code is caught by the replay (dump and CSV differ).
   - Not covered: the OpenGL path (`RAC_KNOB_PROFILER_GL 1`). Recording a game's real tour is also still to do: the replay's
     events come from a fixed generator.
+- **L2** (branch `profiler-l2`, on `profiler-l1`): the lanes, behind the game's option `RAC_PROF_LANES 1`.
+  - `RAC_PROF_LANE(id, name)` and `RAC_PROF_STAGE_LANE(stage, lane)` in zones.def; `lane_attach(lane)` on the lane's thread.
+  - A lane's thread has a stack of its own. Its zones' self times add to their stages in whatever frame they end in (a
+    zone open across a `frame_mark` is never cut). The token's form, `end()` and `Phases` all work there, and `Zone` /
+    `Phases` close a lane's zone even across a `frame_mark`.
+  - Each frame then gets every lane's work and waits (`FrameRec::lane_busy` / `lane_wait`, from each stage's lane and its
+    `wait` flag). The summary gets the busiest lane, the CSV gets `lane busy:` / `lane wait:` columns, the dump gets a line
+    per lane, and a trace gets a track per lane (20 + lane).
+  - A stage's lane is the stage's, whichever thread opens it, as in rac2.
+  - The replay: rac3's and rac1's zones.def give the same bytes as engine-1.0 (`RAC_PROF_LANES` off, nothing compiled).
+    `tests/profiler_replay/lanes` (five lanes after rac2's threads) runs with `run.sh - <engine>`. Each lane's thread runs
+    nested zones in all three forms, and the sound's lane leaves one zone open across the frame mark. The replay checks
+    every frame's lane times against its own account: 2,995 frame-lanes, none differ. Two runs give the same bytes.
+  - Still to do for rac2 (L3): comparing against rac2's own profiler needs its GPU lanes and vsyncs.

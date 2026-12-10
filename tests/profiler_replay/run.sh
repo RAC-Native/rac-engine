@@ -2,8 +2,10 @@
 # tests/profiler_replay/run.sh <engine A> <engine B> <a game's rac_game/profiler_zones.def> [<env prefix, RAC3_>] [<frames>]
 # Builds replay.cpp against each engine tree's rac/profiler (RAC_KNOB_PROFILER_GL 0: the GPU through the replay's GpuApi),
 # runs both, and compares the dump, the CSV and the trace byte for byte (docs/profiler-lanes.md section 4). Exit 0: the same.
+# <engine A> "-": B alone, its own checks (a zones.def with lanes: each frame's lane times against the replay's account), and
+# two runs of B compared (the replay is deterministic).
 set -euo pipefail
-A=$(realpath "$1"); B=$(realpath "$2"); Z=$(realpath "$3"); P=${4:-RAC3_}; N=${5:-600}
+A=$1; [ "$A" != "-" ] && A=$(realpath "$A"); B=$(realpath "$2"); Z=$(realpath "$3"); P=${4:-RAC3_}; N=${5:-600}
 here=$(dirname "$(realpath "$0")")
 W=$(mktemp -d "${TMPDIR:-/tmp}/profiler_replay.XXXXXX")
 trap 'rm -rf "${W:?}"' EXIT
@@ -22,7 +24,9 @@ cat > "$W/gen/rac_game_config.h" <<CFG
 #define RAC_GAME_ENGINE_API 0
 #define RAC_KNOB_PROFILER_GL 0
 CFG
-for side in A B; do
+sides="A B"
+if [ "$A" = "-" ]; then A=$B; fi
+for side in $sides; do
     src=${!side}
     mkdir -p "$W/$side"
     ${CXX:-g++} -std=c++20 -O1 -pthread -I"$W/gen" -I"$src/src" -include "$here/fake_clock.h" \
