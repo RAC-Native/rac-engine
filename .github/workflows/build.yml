@@ -10,7 +10,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # (macos-latest, arm64, can sit unassigned for want of capacity: the Intel image as a second chance)
+        os: [ubuntu-latest, macos-latest, macos-26-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
