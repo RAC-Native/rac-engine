@@ -621,8 +621,10 @@ other instead of 7; every confirmed tick is right either way.
 **rac1's state, measured (the probe)**: `RAC1_ROLLBACK_PROBE=<depth>` (rac1, branch `claude/project-thread-hm1caj`,
 `src/_devtools/dev_rollback_probe.h`) saves rac1's state incrementally after every game frame of real play (the 4 KB pages
 of EE RAM and the scratchpad that changed, as undo records) and every 60 frames loads <depth> frames back and forward
-again, checked by hash. It reports pages changed per frame and the costs. Not yet run (it needs the game's data). What is
-known already: finding the changed pages by comparison costs about as much as copying the whole 32 MB (3 to 5 ms each in
+again, checked by hash. It reports pages changed per frame and the costs. Its first run on the user's PC (2,400 frames,
+a busy machine; rac1 `docs/rollback-state.md` 4.1): about 140 of 8,196 pages change a frame (at most 310); finding them by
+comparison costs about 5.5 ms, saving them about 0.35 ms, loading 8 frames back about 0.8 ms; no load diverged. Known
+before it: finding the changed pages by comparison costs about as much as copying the whole 32 MB (3 to 5 ms each in
 this container), while copying a few hundred changed pages costs a fraction of a millisecond; so a fast save needs pages
 marked as they are written, which rac1 already has in its EE memory journal (`runtime/kernel/ee_memory.h`, used today to
 re-run ported code for the renderer and put memory back), except for writes through host pointers taken before it starts.

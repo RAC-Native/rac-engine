@@ -165,7 +165,8 @@ in rac1's debug tools drives the same model in a window.
 ## 6. Order
 
 1. `LobbyModel` with its test, and the code format. **Built** (section 7).
-2. The ImGui page in rac1's debug tools (on the online branch), to try the flow on two PCs.
+2. The ImGui page in rac1's debug tools, to try the flow on two PCs. **Built**: rac1's Online tab (rac1 branch
+   `claude/project-thread-hm1caj`, `src/_devtools/dev_net_lobby.h`, `-DRAC1_NET_LOBBY=ON`; its README says how to try it).
 3. The games' native menus. Each game's thread does its own, after N0's contracts.
 4. The launcher's shortcuts, link handler and LAN list.
 
@@ -188,4 +189,5 @@ in rac1's debug tools drives the same model in a window.
   kick and the host closing; a self-hosted relay named in the code; a bad, a newer and an unknown code) and `net_session`
   (a full and a running lobby say so), with the other `tests/net` programs, under GCC with ASan / UBSan and Clang.
 - **Local players after joining**: `set_local_players` / `local_players` / `can_change_local_players` (online.md 9.17).
+- **rac1's Online tab** (testing, rac1's debug tools): section 6, item 2.
 - **Not yet**: the games' menus.
