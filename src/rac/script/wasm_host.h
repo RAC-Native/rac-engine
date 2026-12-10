@@ -69,7 +69,7 @@ public:
     bool load(std::vector<std::uint8_t> wasm, const std::vector<HostFn>& services, std::uint32_t stack_bytes = 64 * 1024);
     // Whether the module exports `name` (a callback it gives)
     bool has(const char* name) const;
-    // Calls the export `name` with i32 arguments; false (error() says why: a trap, a missing export) when it fails.
+    // Calls the export `name` with i32 arguments (an export with another type of argument or result is refused); false (error() says why: a trap, a missing export) when it fails.
     // `result` gets its i32 result when it has one.
     bool call(const char* name, const std::vector<std::int32_t>& args = {}, std::int32_t* result = nullptr);
     const std::string& error() const { return error_; }

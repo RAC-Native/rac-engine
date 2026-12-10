@@ -62,6 +62,7 @@ struct WasmPlugin::Impl {
     IM3Runtime runtime = nullptr;
     std::vector<std::uint8_t> bytes;
     std::vector<HostFn> services;  // (kept: their addresses are the raw calls' user data)
+    bool loaded = false;           // (set only when the whole load succeeded: has() and call() refuse before)
     ~Impl() {
         if (runtime != nullptr) m3_FreeRuntime(runtime);  // (frees the loaded module too)
         if (env != nullptr) m3_FreeEnvironment(env);
@@ -118,23 +119,36 @@ bool WasmPlugin::load(std::vector<std::uint8_t> wasm, const std::vector<HostFn>&
         error_ = std::string("it imports what the game does not give: ") + r;
         return false;
     }
+    impl_->loaded = true;
     return true;
 }
 
 bool WasmPlugin::has(const char* name) const {
     IM3Function f = nullptr;
-    return impl_->runtime != nullptr && m3_FindFunction(&f, impl_->runtime, name) == m3Err_none;
+    return impl_->loaded && m3_FindFunction(&f, impl_->runtime, name) == m3Err_none;
 }
 
 bool WasmPlugin::call(const char* name, const std::vector<std::int32_t>& args, std::int32_t* result) {
     error_.clear();
     IM3Function f = nullptr;
-    if (impl_->runtime == nullptr || m3_FindFunction(&f, impl_->runtime, name) != m3Err_none) {
+    if (!impl_->loaded || m3_FindFunction(&f, impl_->runtime, name) != m3Err_none) {
         error_ = std::string("no export ") + name;
         return false;
     }
     if (m3_GetArgCount(f) != args.size()) {
         error_ = std::string(name) + ": takes " + std::to_string(m3_GetArgCount(f)) + " arguments";
+        return false;
+    }
+    // the export's own types: wasm3 reads each argument and writes the result by them, so only i32 ones are called here
+    // (an i64 or f64 would be read from, or written into, a 32-bit slot of ours)
+    for (std::uint32_t i = 0; i < m3_GetArgCount(f); ++i) {
+        if (m3_GetArgType(f, i) != c_m3Type_i32) {
+            error_ = std::string(name) + ": its arguments are not all i32";
+            return false;
+        }
+    }
+    if (m3_GetRetCount(f) > 1 || (m3_GetRetCount(f) == 1 && m3_GetRetType(f, 0) != c_m3Type_i32)) {
+        error_ = std::string(name) + ": its result is not an i32";
         return false;
     }
     std::vector<const void*> ptrs;

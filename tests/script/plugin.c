@@ -41,4 +41,7 @@ RAC1_WASM_EXPORT(no_end) void no_end(void) {
     for (unsigned long i = 0; i < room; ++i) p[i] = 'x';
     rac1_log((const char*)p);
 }
+/* types the host's call() does not take: refused, not read as i32 */
+RAC1_WASM_EXPORT(wide_arg) void wide_arg(int64_t v) { kills += (int32_t)v; }
+RAC1_WASM_EXPORT(wide_ret) int64_t wide_ret(void) { return -1; }
 RAC1_WASM_EXPORT(crash) void crash(void) { __builtin_trap(); }

@@ -97,6 +97,9 @@ int main(int argc, char** argv) {
         check(!p.call("missing"), "a missing export");
         check(!p.call("hud", {1}), "the wrong number of arguments");
         check(!p.has("missing") && p.has("frame"), "has()");
+        std::int32_t r = 7;
+        check(!p.call("wide_arg", {1}), "an i64 argument is refused");
+        check(!p.call("wide_ret", {}, &r) && r == 7, "an i64 result is refused");
     }
     {  // an import the game does not give: refused at load
         Game g;
@@ -105,6 +108,7 @@ int main(int argc, char** argv) {
         rac::script::WasmPlugin p;
         check(!p.load(wasm, fewer), "an import nobody gives is refused at load");
         std::printf("(missing import: %s)\n", p.error().c_str());
+        check(!p.call("hud") && !p.has("hud"), "nothing runs after a failed load");
     }
     {  // not a module
         rac::script::WasmPlugin p;
