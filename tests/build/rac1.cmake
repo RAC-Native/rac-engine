@@ -36,3 +36,7 @@ set(RAC_KNOB_VU_INTERP 1)
 set(RAC_KNOB_VU0_INTERLOCK 0)
 # ps2 (A5, sif_rpc / iop_ram): rac1's form
 set(RAC_KNOB_SIF_FULL 0)
+# ps2 (A5): the definitions taken from the engine, by group (docs/a5.md, "Groups")
+if(NOT DEFINED RAC_GAME_PS2_GROUPS)
+    set(RAC_GAME_PS2_GROUPS xgkick ee_memory ee_interp vu_interp vu0 sif ee_copy=rac1)
+endif()
