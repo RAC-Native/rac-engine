@@ -105,7 +105,7 @@ the rest of the MRP. A gap found while porting is a facade change, made first an
 | G1b | `src/rac/gs/gs_raster`: the software GS, the reference | **done** (its depth buffers per replica) |
 | G2a | `tests/gs`: the engine's replica and raster against rac2's, the same GIF data (section 8) | **done**: the same, byte for byte |
 | G1c | the core without the MRP (its branches behind `Hooks`, null); the shaders on the facade's bindings; the row and present helpers | builds with rac2's flags; the selftests (gpu_vk, gpu_metal) unchanged |
-| G2b | `tests/gs`: the core on the facade against gs_raster (section 4.1) | every Vulkan device here and on CI, Metal on CI |
+| G2b | `tests/gs`: the core on the facade against rac2's core on rac2's device (section 9; gs_raster informative) | stage 1 **done** (rac2's core on the facade: the same on RADV, llvmpipe, NVIDIA); stage 2 the engine's core, Vulkan here, Metal on CI |
 | G3 | the A/B on rac2's headless GS and its tours | pictures and traces byte-identical, or each difference reported |
 | G4 | rac2's MRP behind the hooks (rac2's code, in the scratch copy first) | the same A/B, MRP on |
 | G5 | Deadlocked's additions (section 6) as module calls or hooks | Deadlocked's own checks, when it attaches |
@@ -213,4 +213,35 @@ MSCAL, UNPACK ending on the data's last quadword, MSCNT, MARK / FLUSH, STMASK, S
 capture. 6 seeds: 900 chains, 4,003 tags (161 skipped), with the rest 30,869 transfers and 33,698 primitives: the same, the VU1
 memory too. Three faults made on purpose found: a CALL's return address (371 differences), a code whose data ends at the
 stream's end dropped (5), a skip lost (7; found once the streams had a piece ending there: the first run missed it).
+
+## 9. G2b: the GPU core against rac2's (2026-12-10)
+
+The reference is rac2's own: its GPU core (`src/render/gs/gs_core.cpp`) on its Vulkan device (`vk_gs_device.cpp`), headless,
+wired as `rc_gpu.cpp`'s one-thread path (primitives to `draw`, uploads to `upload` / `upload_bytes`, local -> host transfers to
+`store`, `sync_all` at a scene's end). gs_raster is not the reference: the GPU rasterises, filters and blends differently, and the
+test counts those scenes for information only (279 of 300).
+
+`tests/gs/run_g2b.sh <rac2 checkout> <commit> [scenes] [seeds]` builds from a git archive of rac2 (never its checkout), everything on
+volk, one `VkDevice` shared by both sides (rac2's headless features plus synchronization2). G2a's streams (`g2_streams.h`) feed every
+side; after every transfer the local -> host bytes are compared, and at a scene's end the 4 MiB local memory; then the reference runs
+again from the start and must repeat itself. `G2B_EACH=1` also compares the memory after every transfer and prints the first
+transfer's primitives that differ.
+
+**Stage 1: rac2's core on the facade.** `tests/gs/rac2_facade_device.cpp` is rac2's `GsDevice` over `rac::gpu::Device`, call for
+call (the mapping heads the file); `tests/gs/facade_shaders.py` moves rac2's shaders to the facade's bindings and changes nothing
+else (the frame at 9, the target's pixel at set 1 binding 0, the CLUT from the push constants to the inline data at 10). The core is
+rac2's, unchanged. Two facade changes came of it (docs/gpu-device.md): a one-layer texture as the frame with its own sampler, and
+`PipeKey::alpha_op` (found here: rac2 adds the alpha whatever the colour's operation).
+
+Result at 9883cd7, 150 scenes x 2 seeds (300 scenes, 495 transfers, 45 with reads), compared after every transfer: **the same** on
+RADV (890M), llvmpipe and NVIDIA (4070 Ti); the reference repeats itself. Faults planted in the adapter are caught: the alpha write
+dropped (26 of 40 scenes differ), the scissor moved a pixel (86 of 100), the CLUT not bound (78 of 100).
+
+One difference of order, not of picture: rac2 records `upload_texture` into a command buffer run before the slot's, the facade in
+order (the rendering ended, the texture uploaded, the rendering begun again, loaded). The core never re-uploads a texture a draw of
+the same slot already used, so the picture is the same; the cost (a rendering split per upload) is the facade's to remove later, if
+G3 measures it.
+
+**Stage 2 (next): the engine's core.** G1c moves the core into its own opt-in module on the facade (the MRP's branches behind hooks);
+the same harness then runs it against stage 1's reference, Vulkan here and Metal on CI.
 
