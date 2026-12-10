@@ -32,3 +32,5 @@ set(RAC_KNOB_FPU_RAW 1)
 set(RAC_KNOB_EE_INTERP 1)
 # ps2 (A5, vu_interpreter.cpp): rac1's VU interpreter
 set(RAC_KNOB_VU_INTERP 1)
+# ps2 (A5, vu0.cpp): no vif0_send / run_to_mbit of its own
+set(RAC_KNOB_VU0_INTERLOCK 0)
