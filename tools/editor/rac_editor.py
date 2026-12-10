@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""tools/editor/rac_editor.py - the editor's first form: a level's entities seen from above, selected, moved, edited and
+saved (docs/modding.md, section 7, step M5). Python 3 with Tk alone.
+
+    python3 tools/editor/rac_editor.py <level.txt>
+
+The map shows the level's entities seen from above (x to the right, y up, the game's units): objects as dots, trigger
+boxes as rectangles, rails and paths as lines, each kind in its colour. Click selects (the list on the right too); drag
+moves in x and y; the line's text can be edited in the box under the list (Apply); Save writes the file (the title shows
+* while there are changes). Every change goes through level_model.py, so the file differs only on the edited lines.
+The wheel zooms, the right button pans.
+
+What it is not yet (section 7): the game drawing the level and the selection (the edit mode over a socket), the meshes,
+undo, the cook button. This is the model and its first view; the next steps keep both.
+"""
+import os
+import sys
+import tkinter as tk
+from tkinter import messagebox
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import level_model as lm  # noqa: E402
+
+COLOURS = {"moby": "#e0a030", "object": "#40a0e0", "hero": "#30d060", "ship": "#30d060", "checkpoint": "#d040d0",
+           "entry": "#d0d040", "trigger": "#e04040", "rail": "#a0a0a0", "path": "#80c0c0"}
+
+
+class Editor:
+    def __init__(self, root, path):
+        self.root = root
+        self.model = lm.LevelModel(path)
+        self.scale = 4.0
+        self.cx, self.cy = 0.0, 0.0  # the map's centre in game units
+        self.selected = None
+        self.drag = None
+        root.geometry("1200x800")
+        self.canvas = tk.Canvas(root, background="#1c1c22", highlightthickness=0)
+        self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        side = tk.Frame(root)
+        side.pack(side=tk.RIGHT, fill=tk.Y)
+        self.listbox = tk.Listbox(side, width=52, font=("monospace", 9))
+        self.listbox.pack(fill=tk.BOTH, expand=True)
+        self.listbox.bind("<<ListboxSelect>>", self.on_list)
+        self.line = tk.Entry(side, font=("monospace", 9))
+        self.line.pack(fill=tk.X)
+        buttons = tk.Frame(side)
+        buttons.pack(fill=tk.X)
+        tk.Button(buttons, text="Apply", command=self.apply).pack(side=tk.LEFT)
+        tk.Button(buttons, text="Save", command=self.save).pack(side=tk.RIGHT)
+        self.status = tk.Label(side, anchor="w")
+        self.status.pack(fill=tk.X)
+        self.canvas.bind("<Button-1>", self.on_press)
+        self.canvas.bind("<B1-Motion>", self.on_drag)
+        self.canvas.bind("<ButtonRelease-1>", self.on_release)
+        self.canvas.bind("<Button-3>", self.on_pan_start)
+        self.canvas.bind("<B3-Motion>", self.on_pan)
+        self.canvas.bind("<MouseWheel>", lambda e: self.zoom(1.2 if e.delta > 0 else 1 / 1.2))
+        self.canvas.bind("<Button-4>", lambda e: self.zoom(1.2))
+        self.canvas.bind("<Button-5>", lambda e: self.zoom(1 / 1.2))
+        self.canvas.bind("<Configure>", lambda e: self.redraw())
+        self.fit()
+        self.refresh()
+
+    # (game units <-> the canvas)
+    def to_screen(self, x, y):
+        w, h = max(self.canvas.winfo_width(), 2), max(self.canvas.winfo_height(), 2)
+        return w / 2 + (x - self.cx) * self.scale, h / 2 - (y - self.cy) * self.scale
+
+    def to_game(self, sx, sy):
+        w, h = max(self.canvas.winfo_width(), 2), max(self.canvas.winfo_height(), 2)
+        return self.cx + (sx - w / 2) / self.scale, self.cy - (sy - h / 2) / self.scale
+
+    def fit(self):
+        pts = [p for e in self.model.entities() if e.section is None for p in e.points()] or [(0, 0, 0)]
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        self.cx, self.cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+        span = max(max(xs) - min(xs), max(ys) - min(ys), 10)
+        self.scale = 700 / span
+
+    def refresh(self):
+        self.entities = self.model.entities()
+        self.listbox.delete(0, tk.END)
+        for e in self.entities:
+            p = e.position()
+            self.listbox.insert(tk.END, f"{e.id:3} {e.kind:10} {e.name()[:16]:16} {p[0]:8.2f} {p[1]:8.2f} {p[2]:7.2f} {e.section or ''}")
+        self.root.title(("* " if self.model.changed() else "") + f"rac-editor - {self.model.path}")
+        self.redraw()
+
+    def redraw(self):
+        c = self.canvas
+        c.delete("all")
+        for e in self.entities:
+            colour = COLOURS.get(e.kind, "#c0c0c0")
+            width = 3 if e is self.selected else 1
+            pts = e.points()
+            tag = f"e{e.id}"
+            if e.kind == "trigger" and len(pts) == 2:
+                (x0, y0), (x1, y1) = self.to_screen(*pts[0][:2]), self.to_screen(*pts[1][:2])
+                c.create_rectangle(x0, y0, x1, y1, outline=colour, width=width, tags=tag)
+            elif len(pts) > 1:
+                flat = [v for p in pts for v in self.to_screen(*p[:2])]
+                c.create_line(*flat, fill=colour, width=width, tags=tag)
+            p = e.position()
+            sx, sy = self.to_screen(p[0], p[1])
+            r = 5 if e is self.selected else 3
+            c.create_oval(sx - r, sy - r, sx + r, sy + r, fill=colour, outline="white" if e is self.selected else colour, tags=tag)
+        self.status.config(text=f"{len(self.entities)} entities; zoom {self.scale:.2f} px/unit")
+
+    def select(self, ent):
+        self.selected = ent
+        self.line.delete(0, tk.END)
+        if ent is not None:
+            self.line.insert(0, ent.text())
+            i = self.entities.index(ent)
+            self.listbox.selection_clear(0, tk.END)
+            self.listbox.selection_set(i)
+            self.listbox.see(i)
+        self.redraw()
+
+    def pick(self, sx, sy):
+        best, dist = None, 10.0
+        for e in self.entities:
+            p = e.position()
+            px, py = self.to_screen(p[0], p[1])
+            d = ((px - sx) ** 2 + (py - sy) ** 2) ** 0.5
+            if d < dist:
+                best, dist = e, d
+        return best
+
+    def on_list(self, _):
+        sel = self.listbox.curselection()
+        if sel:
+            self.select(self.entities[sel[0]])
+
+    def on_press(self, ev):
+        ent = self.pick(ev.x, ev.y)
+        self.select(ent)
+        self.drag = (ev.x, ev.y) if ent is not None else None
+
+    def on_drag(self, ev):
+        if self.drag is None or self.selected is None:
+            return
+        gx0, gy0 = self.to_game(*self.drag)
+        gx1, gy1 = self.to_game(ev.x, ev.y)
+        self.drag = (ev.x, ev.y)
+        self.selected.move_by(gx1 - gx0, gy1 - gy0, 0)
+        self.redraw()
+
+    def on_release(self, _):
+        if self.drag is not None and self.selected is not None:
+            eid = self.selected.id
+            self.refresh()
+            self.select(self.entities[eid - 1])
+        self.drag = None
+
+    def on_pan_start(self, ev):
+        self.pan = (ev.x, ev.y)
+
+    def on_pan(self, ev):
+        self.cx -= (ev.x - self.pan[0]) / self.scale
+        self.cy += (ev.y - self.pan[1]) / self.scale
+        self.pan = (ev.x, ev.y)
+        self.redraw()
+
+    def zoom(self, k):
+        self.scale *= k
+        self.redraw()
+
+    def apply(self):
+        if self.selected is None:
+            return
+        try:
+            self.selected.set_text(self.line.get())
+        except ValueError as err:
+            messagebox.showerror("rac-editor", str(err))
+            return
+        eid = self.selected.id
+        self.refresh()
+        self.select(next((e for e in self.entities if e.id == eid), None))
+
+    def save(self):
+        self.model.save()
+        self.refresh()
+
+
+def main(argv):
+    if len(argv) != 2:
+        print(__doc__.strip().split("\n\n")[1], file=sys.stderr)
+        return 2
+    root = tk.Tk()
+    Editor(root, argv[1])
+    root.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

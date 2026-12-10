@@ -245,6 +245,13 @@ when sizes change). The player's own disc is never written, and the extracted fi
 the disc's content: never shipped). It needs the stage B facades (`lvd::`, collision, `MobyView`) on the read side, and a
 "same size" or "slot" writer per format on the write side.
 
+**Its first form (M5, 2026-12-10)**: `tools/editor/level_model.py`, the model, and `tools/editor/rac_editor.py`, a Tk view of
+the level from above. The model reads the level source (M4's `level_source.py`), finds the lines that place something
+through a schema of where each kind keeps its position (`moby`, `object`, `hero`, `ship`, `checkpoint`, `entry`,
+`trigger`, `rail`, `path` for rac1's level.txt), and edits them in place: a number not edited keeps its spelling, an
+edited one is written in its shortest form, and nothing else in the file moves. A kind the schema does not know is edited
+as text. The game's own view (edit mode) replaces the map later; the model stays.
+
 **The Arena as the first test**: open `mods/night-arena` (its level.txt converted to level source and back with no change:
 the cooker's output byte-identical), move an object, cook, reload, see it moved; then tour 08 on the unchanged mod stays
 byte-identical. Then Veldin extracted and re-cooked unchanged with a byte-identical build.
@@ -316,7 +323,7 @@ byte-identical**; rac3's is every engine object byte-identical while it does not
 | M2 | SDK profiles. Engine side done: `sdk/profiles/rac1_mod.{h,cmake}` (rac1's, unchanged), `rac1_mod.baseline` (appendix A as a list) and `tools/checks/sdk_baseline.py`; rac1's `sdk/` forwards later, by its thread. The common `sdk/rac_mod.h` waits for the facades (section 10, item 1) | every entry of appendix A at its position (`sdk_baseline.py`, which fails on a renamed entry); the Arena's plugin built with the engine's profile byte-identical to the one built with rac1's `sdk/`; tour 08 when rac1 forwards |
 | M3 | ABI 20: the typed services (rac1's plan 5.2) appended; the Arena moved to them, one group at a time | tour 08 byte-identical after each group |
 | M4 | the level source and the cooker interface. Done on the engine's side: `tools/cook/level_source.py` (level.txt <-> a structured document: entries, blocks, comments kept, arguments as their text; a line it cannot rebuild kept whole), the form the editor stores; `rac/content/cook.h` (the `Cooker` interface a game's cooker implements, `inputs_stamp` / `files_stamp` (rac1's stamps bit for bit), `build_check` in rac1's words, the record's reading left to the game). Left for rac1's thread: its composer and plugin builder behind `Cooker` | the Arena's level.txt (rac1 `39677a71`, 214 lines) through JSON and back byte-identical, no line kept whole; `tests/cook/test_level_source.py`; `tests/content` `cook`: 50 random mods' stamps equal to rac1's own code's, the checks' words; **the installed Arena's real build records** (`assets/generated/mods/night-arena/build.json` `5cd7b796e6d9d76f`, `plugin/plugin.json` `21d5b412d55077e5`) equal to the engine's stamps of `mods/night-arena`; then the Arena's build byte-identical through the interface |
-| M5 | `rac-editor` first version on the Arena (open, select, move, cook, reload) | the round trip of M4; a moved object seen in the game |
+| M5 | `rac-editor`. First form done: `tools/editor/level_model.py` (the level's entities on the level source: kinds and where their positions are from a schema, rac1's level.txt the first; move, edit a line, add, remove, save; an edit changes its own line only) and `tools/editor/rac_editor.py` (Tk: the level from above, select, drag, edit the line, save). Next: the game in edit mode drawing the level (section 7), undo, the cook button through `Cooker` | `tests/editor/test_level_model.py` on a level of its own and on the Arena's level.txt (91 entities): saved with no edit byte-identical; each entity moved changes its own line only and moved back gives the same values; a line added and removed gives the file back; the Tk view driven by a script (a drag of one unit, save): the one line changed; then a moved object seen in the game |
 | M6 | the extractor on one original level (Veldin), re-cooked unchanged | the build byte-identical to the disc's level |
 | M7 | the WebAssembly host (the same tables), the Arena compiled to wasm | tour 08's trace byte-identical with the wasm plugin |
 | M8 | rac3 takes `rac::content` (its first mods: textures, disc files) | rac3's gate (vanilla unchanged) |
