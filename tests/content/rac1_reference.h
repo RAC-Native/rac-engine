@@ -1,7 +1,8 @@
 // tests/content: rac1-native-game's own lookups, as reference. The bodies of files_under, disc_index, mods_disc_file and
 // mods_files are copied from runtime/kernel/mods.cpp at native/1.0 39677a71 (lines 75-103, 355-399), with two changes only:
 // ModInfo is cut to the fields they read, and std::printf / std::fprintf(stderr, ...) write into a list of lines (the same
-// format strings) instead of the terminal. The mods' list stands in for mods_active() / g_mods.
+// format strings) instead of the terminal. The mods' list stands in for mods_active() / g_mods. files_stamp,
+// mods_level_inputs_stamp and mods_plugin_inputs_stamp (lines 404-438) as they are.
 #pragma once
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <string>
@@ -122,6 +124,42 @@ inline std::vector<std::pair<std::string, std::filesystem::path>> mods_files(con
             out.emplace_back(rel, path);
         }
     return out;
+}
+
+inline uint64_t files_stamp(std::vector<std::pair<std::string, std::filesystem::path>> files) {
+    uint64_t h = 1469598103934665603ull;  // (FNV-1a, 64 bits)
+    auto mix = [&h](const void* p, size_t n) {
+        const auto* b = static_cast<const uint8_t*>(p);
+        for (size_t i = 0; i < n; ++i) h = (h ^ b[i]) * 1099511628211ull;
+    };
+    std::sort(files.begin(), files.end());
+    std::vector<char> buf(1 << 16);
+    for (const auto& [rel, path] : files) {
+        mix(rel.data(), rel.size() + 1);
+        std::ifstream f(path, std::ios::binary);
+        uint64_t n = 0;
+        while (f) {
+            f.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+            const auto got = static_cast<size_t>(f.gcount());
+            mix(buf.data(), got);
+            n += got;
+        }
+        mix(&n, sizeof n);
+    }
+    return h;
+}
+
+inline uint64_t mods_level_inputs_stamp(const std::filesystem::path& mod_dir) {
+    std::vector<std::pair<std::string, std::filesystem::path>> files = files_under(mod_dir / "level");
+    for (auto& f : files) f.first = "level/" + f.first;
+    files.emplace_back("mod.json", mod_dir / "mod.json");
+    return files_stamp(std::move(files));
+}
+
+inline uint64_t mods_plugin_inputs_stamp(const std::filesystem::path& mod_dir) {
+    std::vector<std::pair<std::string, std::filesystem::path>> files = files_under(mod_dir / "plugin");
+    for (auto& f : files) f.first = "plugin/" + f.first;
+    return files_stamp(std::move(files));
 }
 
 }  // namespace rac1ref
