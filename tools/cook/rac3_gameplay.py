@@ -26,6 +26,8 @@ is in its kind's class list (the block at 0x30 / 0x3c / 0x48: a count, then the 
     python3 tools/cook/rac3_gameplay.py to-json <iso> <level> <out.json>      the level's gameplay file as a document
     python3 tools/cook/rac3_gameplay.py unpack <iso> <level> <out.bin>        the level's gameplay file, unpacked
     python3 tools/cook/rac3_gameplay.py to-bin <in.json> <out.bin> [--wad]    the document back to the file (--wad: packed)
+    python3 tools/cook/rac3_gameplay.py sectors <iso> <in.json> <build dir>   the document as the disc's sectors it replaces:
+        <build>/sectors/<first sector>.bin (rac::content's SectorOverlay; packed, in place, refused when larger)
     python3 tools/cook/rac3_gameplay.py check <iso> [level ...]               every level through the document and back
     python3 tools/cook/rac3_gameplay.py survey <iso>                          the instance blocks' layout on every level
     python3 tools/cook/rac3_gameplay.py list <in.json>                        the instances, one a line
@@ -33,6 +35,7 @@ is in its kind's class list (the block at 0x30 / 0x3c / 0x48: a count, then the 
 import base64
 import json
 import math
+import os
 import struct
 import sys
 
@@ -115,6 +118,29 @@ def levels(iso):
         toc = read_sectors(f, TOC_SECTOR, TOC_SIZE // SECTOR)
     return [lv for lv in range(LEVEL_SLOTS) if struct.unpack_from("<I", toc, LEVEL_TABLE + 0x18 * lv + 8)[0] != 0]
 
+
+def gameplay_place(iso, level):
+    """Where the level's gameplay file is on the disc: (first sector, sectors), from its LEVEL header's +0x20/+0x24."""
+    with open(iso, "rb") as f:
+        toc = read_sectors(f, TOC_SECTOR, TOC_SIZE // SECTOR)
+        entry = struct.unpack_from("<6I", toc, LEVEL_TABLE + 0x18 * level)
+        if entry[2] == 0:
+            raise ValueError(f"level {level}: an empty slot")
+        head = struct.unpack_from("<24I", read_sectors(f, entry[2], 1))
+    return head[1] + head[8], head[9]
+
+
+def gameplay_sectors(iso, doc):
+    """The sectors an edited gameplay document puts on the disc: (first sector, bytes), the file packed by wad_compress and
+    padded with zeros to the sectors the disc gives it (the game reads that many; the stream's head says where it ends). In
+    place only: a file that packs larger than the disc's is refused (the game sizes its buffer from the LEVEL header's count,
+    level_load.md section 4; a larger count is not tried yet)."""
+    first, count = gameplay_place(iso, doc["level"])
+    packed = wad_compress(from_doc(doc))
+    if len(packed) > count * SECTOR:
+        raise ValueError(f"level {doc['level']}: the edited file packs to {len(packed)} bytes, more than the disc's "
+                         f"{count} sectors ({count * SECTOR} bytes): not placed")
+    return first, packed + bytes(count * SECTOR - len(packed))
 
 # ---- WAD LZ (Going Commando's stream; the decoder is rac3-native-game src/formats/wad_lz.cpp's, line for line) ----
 
@@ -214,6 +240,96 @@ def wad_compress_stored(data):
     total = 16 + len(body)
     return b"WAD" + struct.pack("<I", total) + bytes(9) + bytes(body)
 
+
+
+def _wad_match_packet(ln, disp, little):
+    """One match packet of the decoder above (`little`: 0..3 literals it carries after the copy, the caller appends them)."""
+    if 3 <= ln <= 8 and disp <= 0x800:  # flag 0x40..0xff: length 3..8, distance 1..0x800
+        d = disp - 1
+        return bytes([((ln - 1) << 5) | ((d & 7) << 2) | little, d >> 3])
+    if disp <= 0x4000:  # flag 0x20..0x3f: distance 1..0x4000
+        d, ml = disp - 1, ln - 2
+        head = bytes([0x20 | ml]) if ml <= 0x1f else bytes([0x20, ml - 0x1f])
+        return head + bytes([((d & 0x3f) << 2) | little, d >> 6])
+    a, far, ml = (disp - 0x4000) >> 14, (disp - 0x4000) & 0x3fff, ln - 2  # flag 0x10..0x1f: distance 0x4000..0xbfff
+    head = bytes([0x10 | (a << 3) | ml]) if 1 <= ml <= 7 else bytes([0x10 | (a << 3), ml - 7])
+    return head + bytes([((far & 0x3f) << 2) | little, far >> 6])
+
+
+def wad_compress(data, chain=48):
+    """A WAD LZ stream of `data` with matches (greedy, hash chains of `chain` places): the decoder above's packets, none
+    across a 0x1000 boundary of the packets, a block ended by a pad packet when the next packet does not fit."""
+    n = len(data)
+    packets = []  # (bytes) each a whole packet, a match's trailing literals included
+    heads = {}
+    lits = bytearray()
+
+    def flush_literals():
+        nonlocal lits
+        if not lits:
+            return
+        if packets and packets[-1][1] and len(lits) <= 3:  # (carried by the match before: its low bits)
+            pk = bytearray(packets[-1][0])
+            pk[packets[-1][2]] |= len(lits)
+            packets[-1] = (bytes(pk) + bytes(lits), False, 0)
+            lits = bytearray()
+            return
+        while lits:
+            k = min(len(lits), 273)
+            if 1 <= k <= 3:
+                packets.append((bytes([0x11, k, 0]) + bytes(lits[:k]), False, 0))
+            elif k <= 18:
+                packets.append((bytes([k - 3]) + bytes(lits[:k]), False, 0))
+            else:
+                packets.append((bytes([0, k - 18]) + bytes(lits[:k]), False, 0))
+            lits = lits[k:]
+
+    def insert(j):
+        if j + 3 <= n:
+            heads.setdefault(data[j:j + 3], []).append(j)
+
+    i = 0
+    while i < n:
+        best, bd = 0, 0
+        if i + 3 <= n:
+            cands = heads.get(data[i:i + 3])
+            if cands:
+                lim = min(n - i, 264)
+                for j in reversed(cands[-chain:]):
+                    d = i - j
+                    if d > 0xbfff:
+                        break
+                    k = 3
+                    while k < lim and data[j + k] == data[i + k]:
+                        k += 1
+                    if k > best:
+                        best, bd = k, d
+                        if k == lim:
+                            break
+        if best >= 3:
+            flush_literals()
+            pk = _wad_match_packet(best, bd, 0)
+            little_at = 0 if (pk[0] >= 0x40) else len(pk) - 2
+            packets.append((pk, True, little_at))
+            for j in range(i, i + best):
+                insert(j)
+            i += best
+        else:
+            lits.append(data[i])
+            insert(i)
+            i += 1
+    if packets and packets[-1][1]:
+        packets[-1] = (packets[-1][0], False, 0)  # (nothing after it to carry)
+    flush_literals()
+    body = bytearray()
+    for pk, _, _ in packets:
+        room = 0x1000 - len(body) % 0x1000
+        left = room - len(pk)
+        if left < 0 or 0 < left < 3:
+            body += bytes([0x12, 0, 0]) + bytes(room - 3)
+        body += pk
+    total = 16 + len(body)
+    return b"WAD" + struct.pack("<I", total) + bytes(9) + bytes(body)
 
 # ---- the document ----
 
@@ -381,11 +497,14 @@ def check(iso, which):
         text = json.dumps(to_doc(data, lv))
         back = from_doc(json.loads(text))
         stored = wad_decompress(wad_compress_stored(back))
-        ok = back == data and stored == data
+        packed_ours = wad_compress(back)
+        fits = len(packed_ours) <= len(packed)
+        ok = back == data and stored == data and wad_decompress(packed_ours) == data and fits
         bad += 0 if ok else 1
         n = sum(1 for _ in instances(json.loads(text)))
-        print(f"level {lv:2}: {len(data)} bytes, {n} instances: " +
-              ("byte-identical (document and back; packed and unpacked)" if ok else "DIFFERS"))
+        print(f"level {lv:2}: {len(data)} bytes, {n} instances, packed {len(packed_ours)} of the disc's {len(packed)}: " +
+              ("byte-identical (document and back; packed both ways and unpacked)" if ok else
+               "DIFFERS" if fits else "packs LARGER than the disc's"))
     print("check: " + ("every level byte-identical" if bad == 0 else f"{bad} levels differ"))
     return 0 if bad == 0 else 1
 
@@ -406,7 +525,16 @@ def main(argv):
         with open(argv[2]) as f:
             data = from_doc(json.load(f))
         with open(argv[3], "wb") as f:
-            f.write(wad_compress_stored(data) if argv[4:] == ["--wad"] else data)
+            f.write(wad_compress(data) if argv[4:] == ["--wad"] else data)
+        return 0
+    if cmd == "sectors" and len(argv) == 5:
+        with open(argv[3]) as f:
+            first, data = gameplay_sectors(argv[2], json.load(f))
+        out = os.path.join(argv[4], "sectors", "%08x.bin" % first)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        with open(out, "wb") as f:
+            f.write(data)
+        print(f"sectors/{first:08x}.bin: {len(data) // SECTOR} sectors")
         return 0
     if cmd == "check" and len(argv) >= 3:
         return check(argv[2], [int(a) for a in argv[3:]])

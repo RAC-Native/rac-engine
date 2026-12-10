@@ -18,7 +18,8 @@ namespace rac::content {
 
 class ToolCooker : public Cooker {
 public:
-    // step: "textures" or "models" (rac_cook.py's steps)
+    // step: one of rac_cook.py's steps ("textures", "models"; a game's own, as "rac3-gameplay", by its name); its third
+    // argument the request's data_root
     ToolCooker(std::string step, std::filesystem::path tools_dir, std::string python = {});
     const char* name() const override { return step_.c_str(); }
     std::int64_t version() const override;

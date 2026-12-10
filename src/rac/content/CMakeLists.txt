@@ -3,6 +3,7 @@
 #                                    size, deny), conflicts logged as rac1 logs them; mods_wanted() (env by RAC_ENV: MODS)
 #   rac/content/cook.{h,cpp}         the cooker interface: inputs stamps (rac1's, bit for bit), build checks, Cooker
 #   rac/content/cook_tools.{h,cpp}   the engine's asset converters (tools/cook/rac_cook.py: textures, models) as Cookers
+#   rac/content/sector_overlay.{h,cpp} a disc read by sector through the mods: their builds' sectors/<lba>.bin over the image
 # Opt-in (RAC_ENGINE_OPT_IN_MODULES): a game that leaves RAC_GAME_MODULES unset does not get it; it is built only for a game
 # that names it. No knob: no game uses it yet.
-rac_engine_add_module(content SOURCES content_fs.cpp cook.cpp cook_tools.cpp PRIVATE_DEPS rac::core rac::platform)
+rac_engine_add_module(content SOURCES content_fs.cpp cook.cpp cook_tools.cpp sector_overlay.cpp PRIVATE_DEPS rac::core rac::platform)

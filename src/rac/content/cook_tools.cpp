@@ -84,7 +84,7 @@ CookResult ToolCooker::cook(const CookRequest& r) {
     fs::remove(r.build_dir / (step_ + ".json"), ec);  // (no record while it is being made: a failed cook leaves none)
     const std::uint64_t stamp = inputs(r.mod_dir);    // (the inputs as they were when the step read them)
     const int code = rac::platform::run_quiet({python_, (tools_dir_ / "cook" / "rac_cook.py").string(), step_,
-                                               r.mod_dir.string(), r.build_dir.string()});
+                                               r.mod_dir.string(), r.build_dir.string(), r.data_root.string()});
     out.log = read_file(r.build_dir / (step_ + ".log"));
     if (code != 0) {
         if (out.log.empty()) out.log = step_ + ": " + python_ + " could not run tools/cook/rac_cook.py (exit " + std::to_string(code) + ")\n";

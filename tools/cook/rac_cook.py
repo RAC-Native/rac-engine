@@ -3,10 +3,14 @@
 runs for a mod (docs/modding.md, section 4, "L2"). Each step reads its part of the mod's folder and writes its part of the
 build; it prints nothing the caller needs (the engine discards its output) and writes what it did to <build>/<step>.log.
 
-    python3 tools/cook/rac_cook.py textures <mod dir> <build dir>
-        every <mod>/textures/<name>/ (a folder textures.py exported: its textures.json and PNGs) -> <build>/textures/<name>.mrpt
-    python3 tools/cook/rac_cook.py models <mod dir> <build dir>
-        every <mod>/models/<name>.gltf or .glb -> <build>/models/<name>.obj with its .mtl and PNG textures
+    python3 tools/cook/rac_cook.py textures <mod dir> <build dir> [<data root>]
+        every <mod>/textures/<path>/ (a folder textures.py exported: its textures.json and PNGs) -> <build>/textures/<path>.mrpt:
+        the path the game looks the file up by under its textures subtree (rac3: mrp/world/level1/textures_tie)
+    python3 tools/cook/rac_cook.py models <mod dir> <build dir> [<data root>]
+        every <mod>/models/<path>.gltf or .glb -> <build>/models/<path>.obj with its .mtl and PNG textures
+    python3 tools/cook/rac_cook.py rac3-gameplay <mod dir> <build dir> <data root>
+        every <mod>/gameplay/*.json (rac3_gameplay.py's documents) -> <build>/sectors/<first sector>.bin, the disc's sectors
+        it replaces (rac::content's SectorOverlay): the disc <data root>/iso/rac3-ntsc-u.iso, or $RAC3_ISO
 
 Exit code 0 when every input cooked; 1 when one failed (its line in the log says why; the others are still cooked).
 """
@@ -19,10 +23,22 @@ import models  # noqa: E402
 import textures  # noqa: E402
 
 
-def cook_textures(mod, build, log):
+def tree(src, keep):
+    """The paths under `src` ('/' separators, sorted) that `keep(full path)` takes."""
+    out = []
+    for d, dirs, files in os.walk(src):
+        dirs.sort()
+        for n in dirs + files:
+            full = os.path.join(d, n)
+            if keep(full):
+                out.append(os.path.relpath(full, src).replace(os.sep, "/"))
+    return sorted(out)
+
+
+def cook_textures(mod, build, log, data_root=None):
     src = os.path.join(mod, "textures")
     bad = 0
-    names = sorted(n for n in os.listdir(src) if os.path.isfile(os.path.join(src, n, "textures.json"))) if os.path.isdir(src) else []
+    names = tree(src, lambda p: os.path.isfile(os.path.join(p, "textures.json"))) if os.path.isdir(src) else []
     for name in names:
         out = os.path.join(build, "textures", name + ".mrpt")
         try:
@@ -37,10 +53,10 @@ def cook_textures(mod, build, log):
     return bad, len(names)
 
 
-def cook_models(mod, build, log):
+def cook_models(mod, build, log, data_root=None):
     src = os.path.join(mod, "models")
     bad = 0
-    names = sorted(n for n in os.listdir(src) if n.lower().endswith((".gltf", ".glb"))) if os.path.isdir(src) else []
+    names = tree(src, lambda p: os.path.isfile(p) and p.lower().endswith((".gltf", ".glb"))) if os.path.isdir(src) else []
     for name in names:
         stem = os.path.splitext(name)[0]
         out = os.path.join(build, "models", stem + ".obj")
@@ -54,18 +70,41 @@ def cook_models(mod, build, log):
     return bad, len(names)
 
 
-STEPS = {"textures": cook_textures, "models": cook_models}
+def cook_rac3_gameplay(mod, build, log, data_root=None):
+    import json
+    import rac3_gameplay
+    src = os.path.join(mod, "gameplay")
+    names = tree(src, lambda p: os.path.isfile(p) and p.endswith(".json")) if os.path.isdir(src) else []
+    iso = os.environ.get("RAC3_ISO") or os.path.join(data_root or "", "iso", "rac3-ntsc-u.iso")
+    bad = 0
+    for name in names:
+        try:
+            with open(os.path.join(src, name)) as f:
+                doc = json.load(f)
+            first, data = rac3_gameplay.gameplay_sectors(iso, doc)
+            out = os.path.join(build, "sectors", "%08x.bin" % first)
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            with open(out, "wb") as f:
+                f.write(data)
+            log.append(f"gameplay/{name}: level {doc['level']} -> sectors/{first:08x}.bin ({len(data) // 2048} sectors)")
+        except Exception as e:
+            bad += 1
+            log.append(f"gameplay/{name}: not cooked: {e}")
+    return bad, len(names)
+
+
+STEPS = {"textures": cook_textures, "models": cook_models, "rac3-gameplay": cook_rac3_gameplay}
 
 
 def main(argv):
-    if len(argv) != 4 or argv[1] not in STEPS:
+    if len(argv) not in (4, 5) or argv[1] not in STEPS:
         print(__doc__.strip().split("\n\n")[1], file=sys.stderr)
         return 2
     step, mod, build = argv[1], argv[2], argv[3]
     os.makedirs(build, exist_ok=True)
     log = []
     try:
-        bad, n = STEPS[step](mod, build, log)
+        bad, n = STEPS[step](mod, build, log, argv[4] if len(argv) == 5 else None)
         log.append(f"{step}: {n - bad} of {n} cooked")
     except Exception:
         bad = 1
