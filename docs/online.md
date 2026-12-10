@@ -203,7 +203,7 @@ touches a game waits for that game's quiet point.
 | N3 | determinism across machines: the same tour on Linux / Windows / macOS, x86-64 / AArch64, RAM hash compared every frame; streaming sync where it is not yet | N0 | identical RAM hashes on every platform |
 | N4 | local multiplayer in the ports: RAC3's second program (multiplayer.md section 0, steps 1 to 4) and its split screen; Deadlocked's phase 8 (Matteo's repository, his timing). The pads per slot through the record; one view drawn full screen | the ports' own stages | each game's gate; a split-screen tour as a golden |
 | N5 | model 1, delay-based lockstep: remote players as local slots, desync detection by RAM hash, a resync by state transfer. **The engine's part is done** (9.11: `Lockstep`, proven on a toy simulation); left: a game driving it (its pad record, its RAM hash), the resync | N2, N3, N4, state save (section 4 item 5, first form) | a two-machine tour whose traces equal a local two-pad tour's golden |
-| N6 | state save incremental, sim / presentation split, rollback | N5, the performance work | rollback of 8 frames within the frame budget on the target machines |
+| N6 | state save incremental, sim / presentation split, rollback. **The engine's part is done** (9.16: `Rollback`, proven on a toy simulation); left: a port's save / load fast enough (incremental), its sim / presentation split | N5, the performance work | rollback of 8 frames within the frame budget on the target machines |
 | N7 | model 2 per game: the DME / Medius boundary reversed (RAC3's `I5BOOTN` core, Deadlocked's core), D3's stand-ins given the session layer, native lobby menus | N2, N4 | an original online mode with 8 players across machines |
 | N8 | model 3 after stage D: replicated entities, a headless authoritative server, new modes, more players; rac1 / rac2 co-op as new game code | stage D | to define then |
 
@@ -553,3 +553,37 @@ both send first ("hole punching"); the plan adds that on top of the relay withou
 
 Proof planned: the simulated network gains NAT models (full cone, restricted, port-restricted, symmetric), and a test
 punches through each pair that allows it and falls back for the rest; then two real routers.
+
+### 9.16 Rollback (the engine's part of N6)
+
+`Rollback` (`rac/net/rollback.h`) sits on Lockstep: the confirmed input stream is the same (the host completes every tick),
+but a machine no longer waits for it. It steps the next tick at once with its own players' real input and a **prediction**
+for everyone else (each remote player's last confirmed record: players hold buttons), up to `max_prediction` ticks past the
+last confirmed one. When confirmations arrive, each is compared with what that tick was stepped with; at the first that
+differs the game **loads** the state saved before that tick and **steps again** to the present with the real inputs (and
+fresh predictions after them), within the same frame. So local input has no delay beyond `delay` (0 .. 2), a remote
+player's input shows up after their one-way trip, corrected in place.
+
+- **The game's side** is `RollbackGame`: `save` (the simulation's whole state), `load` (back to it exactly), `step` (one tick
+  with every slot's record), `hash`. Rollback saves before every tick it steps and keeps the states back to the oldest
+  unconfirmed tick (at most `max_prediction + 1`).
+- **Input is sampled once per tick**, for `tick() + delay` (`needs_input()`), not as early as Lockstep would take it:
+  submitting the whole window early would simply be lockstep with a long delay.
+- **Checksums** are taken only on ticks that were stepped with confirmed inputs (a tick both confirmed and stepped, after any
+  rollback), so they are comparable with every other machine's, rollback or not; 9.11's desync detection works unchanged.
+- **Who uses it**: machines with players. A dedicated host (9.14) has no simulation and keeps running plain Lockstep; it
+  accepts guests' input up to the prediction window ahead.
+- **What a port must still provide** (section 4, item 5): a save / load that fits the frame budget eight times over. A
+  PS2-era port's whole RAM is 32 MiB: a full copy per tick is too much; the plan is an incremental save (dirty pages since
+  the last save, or the sim's own object pools), and a sim / presentation split so a rollback re-runs the sim only (no
+  sound, no particles, no rendering). The interface does not change for that: `save` / `load` decide what they keep.
+- **Not yet**: the host forwarding each guest's inputs as soon as they arrive (rather than only complete ticks), which would
+  shorten corrections for guests by about half a round trip; time synchronisation (a machine far ahead slowing down a
+  little rather than stalling at the window). Both are additive messages under 9.3's rules.
+
+Proof: `net_rollback`, the toy simulation of 9.11 with inputs held for six ticks at a time (so predictions are often right
+and often wrong), three machines and four players over 30 ms + up to 20 ms jitter, 10% loss and 5% doubled, delays 0, 1
+and 2: every machine's state after every one of 600 confirmed ticks equals a single-machine run fed every player's real
+inputs; there were about 300 rollbacks per run (resimulating about 1,400 ticks, up to 8 deep), and the machines ran up
+to 8 ticks ahead of their confirmations. A machine whose sim goes wrong at tick 200 is named by every machine at the
+checksum of tick 210; a member who leaves at tick 200 does not stop the other two, who agree on every tick to 500.
