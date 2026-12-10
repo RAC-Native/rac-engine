@@ -38,3 +38,14 @@ foreach(t wire protocol crypto endpoint udp session lockstep relay lan dedicated
     target_include_directories(net_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
     add_test(NAME net_${t} COMMAND net_${t})
 endforeach()
+
+# two real processes over real UDP on 127.0.0.1: rac-net-play (tools/net_play), a host and a guest, the toy game played with
+# Lockstep and with Rollback; their per-tick hashes must be the same (two_process.cmake). The ports differ so the two tests
+# may run at once.
+add_executable(rac-net-play ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/net_play/main.cpp)
+target_link_libraries(rac-net-play PRIVATE rac::net)
+target_include_directories(rac-net-play PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
+add_test(NAME net_two_process_lockstep COMMAND ${CMAKE_COMMAND} -DPLAY=$<TARGET_FILE:rac-net-play> -DMODE=lockstep -DPORT=47191
+    -DDIR=${CMAKE_CURRENT_BINARY_DIR}/two_process -P ${CMAKE_CURRENT_SOURCE_DIR}/two_process.cmake)
+add_test(NAME net_two_process_rollback COMMAND ${CMAKE_COMMAND} -DPLAY=$<TARGET_FILE:rac-net-play> -DMODE=rollback -DPORT=47192
+    -DDIR=${CMAKE_CURRENT_BINARY_DIR}/two_process -P ${CMAKE_CURRENT_SOURCE_DIR}/two_process.cmake)

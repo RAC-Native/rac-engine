@@ -29,7 +29,7 @@ struct LobbyConfig {
     std::string relay;           // the player's choice for hosting (Multiplayer > Settings); empty: default_relay
     uint16_t host_port = kDefaultHostPort;  // where a host listens on the LAN, and where the LAN list asks
     // the platform's: a UDP socket on a port (0: any), a name to an address, the LAN's broadcast address. Defaults:
-    // UdpTransport::open (dual stack), UdpTransport::resolve, UdpTransport::broadcast(host_port)
+    // UdpTransport::open (dual stack, else IPv4 alone), UdpTransport::resolve, UdpTransport::broadcast(host_port)
     std::function<std::unique_ptr<Transport>(uint16_t port)> open;
     std::function<Address(const std::string& text, uint16_t default_port, std::string* error)> resolve;
     Address lan_broadcast;

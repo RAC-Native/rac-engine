@@ -654,3 +654,16 @@ The engine's part of the lobby flow in [online-ui.md](online-ui.md) (its section
 
 Proof: `net_lobby` and `net_session` (online-ui.md section 7); `net_lobby` also adds and removes local players on a guest
 and on the host (four of four, a fifth refused, slots kept) and joins a version 1 host.
+
+### 9.18 Two real processes: `rac-net-play` (testing)
+
+`tools/net_play` (rac-net-play) plays the toy simulation of 9.11 between real processes over real UDP, with no game: a host
+and its guests meet through `LobbyModel` (the LAN port or a direct address), start, and play with Lockstep or Rollback, each
+process with its own scripted inputs; each writes the simulation's hash after every confirmed tick. `tests/net` runs a
+host and a guest at once on 127.0.0.1 (`net_two_process_lockstep`, `net_two_process_rollback`, `two_process.cmake`) and
+requires their 300 ticks' hashes to be the same and no desync. On loopback the rollback test predicts right every time
+(no rollback): the rollback's corrections are proven by `net_rollback`'s simulated network; this test proves the real
+sockets, the lobby and the processes.
+
+It found that `LobbyModel`'s default socket failed on a system without IPv6 (the container): it now falls back to IPv4
+alone when the dual-stack socket cannot be opened.

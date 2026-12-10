@@ -15,7 +15,11 @@ std::vector<uint8_t> no_settings;
 
 LobbyModel::LobbyModel(LobbyConfig config) : config_(std::move(config)) {
     if (!config_.open)
-        config_.open = [](uint16_t port) -> std::unique_ptr<Transport> { return UdpTransport::open(port, true); };
+        config_.open = [](uint16_t port) -> std::unique_ptr<Transport> {
+            // dual stack; IPv4 alone where the system has no IPv6 (a container, a kernel without it)
+            if (auto t = UdpTransport::open(port, true)) return t;
+            return UdpTransport::open(port, false);
+        };
     if (!config_.resolve) config_.resolve = UdpTransport::resolve;
     if (config_.lan_broadcast.family == Address::Family::kNone) config_.lan_broadcast = UdpTransport::broadcast(config_.host_port);
 }
