@@ -8,8 +8,9 @@
 #   rac/ps2/vu_simd_shim.h    rac1's NEON twins of the SSE2 subset (ARM only; Deadlocked's sse2neon not taken)
 #   rac/ps2/ee_thread.{h,cpp} the game's EE code on the platform's coroutine (start, resume, yield, the vsync wait)
 #   rac/ps2/ee_timer.{h,cpp}  the EE's timer count
-#   rac/ps2/ee_memory.h       the EE's RAM, scratchpad, accessors and journal (A5: rac3's and rac1's union; the .cpp still
-#                             each game's) and rac/ps2/hot_inline.h, its forced-inline switch
+#   rac/ps2/ee_memory.{h,cpp} the EE's RAM, scratchpad, accessors and journal (A5: rac3's and rac1's union; the .cpp two whole
+#                             definitions for now), rac/ps2/hot_inline.h its forced-inline switch, rac/ps2/ee_journal.h,
+#                             ee_guard.h, ee_read_watch.h (rac3's). The game defines disc_boot_elf_path (and rac1 bridge_guard_init)
 # (rac3 56bb808's; rac1's and rac2's are the same code, their comments name rac1's addresses; Deadlocked's ee_thread.cpp
 # also enters the EE's rounding around a run, ps2_fpu.h's EeRounding: an A5 knob when Deadlocked comes.)
 # Their definitions (vu_interpreter.cpp, vu_xgkick.cpp ...) stay in each game until A5. rac2's VU headers differ (its FMAC
@@ -19,7 +20,7 @@
 if(NOT "${RAC_GAME_NAMESPACE}" MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")
     message(FATAL_ERROR "rac-engine: ps2 needs RAC_GAME_NAMESPACE (an identifier); it is '${RAC_GAME_NAMESPACE}'.")
 endif()
-rac_engine_add_module(ps2 SOURCES ee_thread.cpp ee_timer.cpp vu_xgkick.cpp PRIVATE_DEPS rac::core DEPS rac::platform)
+rac_engine_add_module(ps2 SOURCES ee_thread.cpp ee_timer.cpp vu_xgkick.cpp ee_memory.cpp PRIVATE_DEPS rac::core DEPS rac::platform)
 target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_NS=${RAC_GAME_NAMESPACE})
 # ee_memory.h's variants (docs/a5.md): PUBLIC definitions, because the game's units include the header. Unset: rac3's code.
 #   RAC_KNOB_EE_SESSION    0 / 1   rac1's custom-level session RAM, the bridge guard's scratchpad switch, ee_journal_unsaved
@@ -30,6 +31,7 @@ if(DEFINED RAC_KNOB_EE_SESSION)
     endif()
     if(RAC_KNOB_EE_SESSION)
         target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_EE_SESSION=1)
+        target_link_libraries(rac_ps2 PRIVATE rac::verify)  # (rac1's ee_memory hands the slow path's accesses to rac::verify's guard)
     endif()
 endif()
 if(DEFINED RAC_KNOB_EE_ACCESSORS)
