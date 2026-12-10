@@ -41,7 +41,7 @@ rac_engine_write_config()
 # One directory per module, include as <rac/<module>/...>, target rac::<module>. Dependencies point downwards only.
 # core (env.h) and pad have code since stage A0 (DESIGN.md section 8); audio, platform, io and vk_safety since A1;
 # profiler, jobs and vk since A2; verify since A3; the others are still empty. The game's own targets used: glad, glfw
-# (profiler), volk, glfw, imgui (vk).
+# (profiler), volk, glfw, imgui (vk), m3 (script).
 set(RAC_ENGINE_MODULES
     core      # env lookup with the game's prefix, the description: the one module every other may use
     platform  # stage A1 (the OS: coroutine, files, folders, processes, threads)
@@ -53,10 +53,15 @@ set(RAC_ENGINE_MODULES
     vk_safety # stage A1 (the Vulkan safety net; in src/rac/vk)
     vk        # stage A2 (the device context)
     verify    # stage A3 (the behaviour trace's file, the bridge guard's core)
+    content   # the content file system: mods' mounts and overrides (docs/modding.md; opt-in, below)
+    script    # mod code as WebAssembly, on the game's wasm3 (docs/modding.md, section 5; opt-in, below)
     ps2       # stage A4 / A5 (the PS2 runtime)
     facade    # stage B (contracts the games implement)
     engine    # stage D (shared game code on the description)
 )
+# The modules a game gets only by naming them in RAC_GAME_MODULES: with RAC_GAME_MODULES unset ("all of them") these are
+# left out, so a game's build stays what it was when one is added (docs/modding.md, section 11, M0).
+set(RAC_ENGINE_OPT_IN_MODULES content script)
 # What a module needs of the others (core: every one's), for a game that chooses its modules. The same as the DEPS and
 # PRIVATE_DEPS of src/rac/<module>/CMakeLists.txt.
 set(RAC_ENGINE_NEEDS_io platform)

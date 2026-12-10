@@ -3,7 +3,7 @@
 #   rac_engine_check_game()      the description's variables are set and sane, the API levels match, the game's options are in
 #   rac_engine_write_config()    rac_game_config.h (build dir) and the INTERFACE target rac_game_config (linked PRIVATE)
 #   rac_engine_choose_modules(<var>)   the modules to add, in RAC_ENGINE_MODULES' order: RAC_GAME_MODULES and what they need
-#                                (RAC_ENGINE_NEEDS_<module>), or all when the game does not set it
+#                                (RAC_ENGINE_NEEDS_<module>), or all but RAC_ENGINE_OPT_IN_MODULES when the game does not set it
 #   rac_engine_add_module(<name> [SOURCES ...] [DEPS ...] [PRIVATE_DEPS ...])   a module's target rac_<name>, alias rac::<name>:
 #                                static with SOURCES, else header-only (INTERFACE); DEPS are PUBLIC (its headers need them),
 #                                PRIVATE_DEPS only its .cpp files (a static library passes them on to the link alone)
@@ -17,9 +17,10 @@ function(rac_engine_check_game)
     if(NOT RAC_GAME_ID MATCHES "^[1-4]$")
         message(FATAL_ERROR "rac-engine: RAC_GAME_ID is ${RAC_GAME_ID}; 1 rac1, 2 rac2, 3 rac3, 4 Deadlocked.")
     endif()
-    # (the environment variable rule, DESIGN.md section 6: one prefix per game, RAC<n>_, never a shared or empty one)
-    if(NOT RAC_GAME_ENV_PREFIX MATCHES "^RAC[0-9]_$")
-        message(FATAL_ERROR "rac-engine: RAC_GAME_ENV_PREFIX is '${RAC_GAME_ENV_PREFIX}'; it must be RAC<n>_ (RAC1_, RAC3_ ...).")
+    # (the environment variable rule, DESIGN.md section 6: one prefix per game, RAC<n>_ or Deadlocked's DL_ (11.4), never a
+    # shared or empty one)
+    if(NOT RAC_GAME_ENV_PREFIX MATCHES "^(RAC[0-9]_|DL_)$")
+        message(FATAL_ERROR "rac-engine: RAC_GAME_ENV_PREFIX is '${RAC_GAME_ENV_PREFIX}'; it must be RAC<n>_ (RAC1_, RAC3_ ...) or DL_.")
     endif()
     if(NOT RAC_GAME_NAMESPACE MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")
         message(FATAL_ERROR "rac-engine: RAC_GAME_NAMESPACE '${RAC_GAME_NAMESPACE}' is not a C++ identifier.")
@@ -66,7 +67,11 @@ endfunction()
 
 function(rac_engine_choose_modules out)
     if(NOT DEFINED RAC_GAME_MODULES)
-        set(${out} ${RAC_ENGINE_MODULES} PARENT_SCOPE)
+        set(_all ${RAC_ENGINE_MODULES})
+        if(RAC_ENGINE_OPT_IN_MODULES)
+            list(REMOVE_ITEM _all ${RAC_ENGINE_OPT_IN_MODULES})  # (opt-in modules: only when named)
+        endif()
+        set(${out} ${_all} PARENT_SCOPE)
         return()
     endif()
     set(_want core)
