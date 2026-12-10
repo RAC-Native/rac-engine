@@ -3,7 +3,8 @@
 This is a shared engine for the native Ratchet & Clank ports: rac1-native-game, rac2-native-game, rac3-native-game, and later
 Deadlocked. The repository starts empty of code. Each game keeps its own repo and attaches to a pinned engine commit.
 
-**Status (2026-12-08): stages A0 to A3 done in rac3** (the stage-A plan approved by the user on 2026-12-05). `rac::core`
+**Status (2026-12-10): `engine-1.0`, the branch both games pin until the final merge into `main`, holds stages A0 to A3 and rac1's
+attachment as options ([compat.md](compat.md)). Stages A0 to A3 were done in rac3 first** (the stage-A plan approved by the user on 2026-12-05). `rac::core`
 (`RAC_ENV`) and `rac::pad` (the DualSense report and the rumble) came in A0 (section 8, "Done"); `rac::audio` (the limiter),
 `rac::platform`, `rac::io` and `rac::vk` (the Vulkan safety net) in A1; `rac::profiler`, `rac::jobs` and `rac::vk`'s device
 context in A2; `rac::verify` (the behaviour trace's file, the bridge guard's core) and its tools in A3 (section 7, "A1 done" to

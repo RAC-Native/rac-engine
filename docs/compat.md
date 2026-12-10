@@ -13,7 +13,21 @@ row here.
 | rac3-native-game | `d581898` (a3; code `b6d4625`) | `wip/a3` `45a7930` (code `33b808c`), merged into main as `52d4d12` | 2026-12-08 | `gate.sh` PASS, 1006 s: engine, codegen `110613da225f`, build 0 objects, oracle 15 checks, 14 tours, guard; and it fails on damaged copies of the goldens, on an empty census report, on a changed `engine/` | A3: `rac::verify`, `tools/behav_trace/verify_trace.py`, `tools/bridge/guard_report.py`, `RAC_GAME_TRACE_ID 3`; also raw traces of four tours byte-identical to main's, the guard's census the same for every function on two levels, its traps and the tools' failing cases as main's, two Vulkan pairs identical (rac3's `docs/status.md`, A3) |
 | rac3-native-game | `9512332` (m58) | `wip/m58` `4918dbc` (code `1baed4d`, the bump `55d068c`), merged into main as `64a3044` | 2026-12-08 | `gate.sh` PASS on `dc17c1b`, 990 s: engine, codegen `110613da225f`, build 0 objects, oracle 15 checks, 14 tours, guard (the docs commit after it changes no code) | M58: a rendering begun on attachments an earlier one stored, with no transition of their image since, now has a memory barrier: a fix of a real hazard for every game, no picture changed in rac3 and no cost that could be measured there (`<PREFIX>VK_BEGIN_BARRIER=0`: as before). `<PREFIX>VK_VALIDATION=2` and `3` (testing). rac3 also calls `create_image_uncompressed` for its colour targets: compressed colour lost pixels on the Radeon 890M (RADV; rac3's `docs/rendering.md`, M58): not looked at in the others |
 
-Branches waiting for a game's gate:
+## The first common engine: `engine-1.0`
+
+The branch both games pin until the final merge into `main` (the user's rule, 2026-12-09: `main` stays as it is until then). It is
+`rac1-a2` (stage A0 to A3, `modules`, `profiler`, `jobs`, `vk`, `verify`) and nothing else: every change in it is an option whose
+unset value is rac3's behaviour, so rac3 takes it with its description unchanged.
+
+| game | its description for `engine-1.0` | where it stands |
+|---|---|---|
+| rac3-native-game | unchanged (`tests/build/rac3.cmake`); nothing new to set | pinned at `9512332` (m58) on `native/1.0` `b316b92`. Checked here: every engine object it builds is byte-identical to `9512332`'s. Its bump is its own commit, with its `gate.sh` |
+| rac1-native-game | `tests/build/rac1.cmake` (the modules `pad platform io audio vk_safety profiler jobs vk verify` and every knob at rac1's value) and `tests/build/rac1/rac_game/profiler_zones.def`; on macOS `RAC_GAME_VK_APPLE_SOURCES` (its Metal renderer, now in `rac::vk`'s namespace) | attached on its local branch `wip-engine` (steps 1 and 2, pinned at `4d203c4`, the same tree as `engine-1.0`'s code); a playable build. Its gate's result is recorded here once its own thread reads it |
+| rac2-native-game, Deadlocked | not attached (below) | |
+
+Not checked anywhere yet: macOS (no Mac on this machine, no cross toolchain); Windows only compiled (MinGW, syntax), never run here.
+
+Branches waiting for a game's gate (each now inside `engine-1.0`; kept until `main` holds them):
 
 | branch | for | what it changes | checked here |
 |---|---|---|---|
