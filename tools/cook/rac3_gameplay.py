@@ -174,8 +174,11 @@ def wad_decompress(b):
         if disp == 0 or disp > len(out):
             raise ValueError("WAD LZ: a copy from before the start")
         src = len(out) - disp
-        for i in range(ln):  # (overlapping: a run)
-            out.append(out[src + i])
+        if disp >= ln:
+            out += out[src:src + ln]
+        else:
+            for i in range(ln):  # (overlapping: a run)
+                out.append(out[src + i])
         lit(little & 3)
     return bytes(out)
 
