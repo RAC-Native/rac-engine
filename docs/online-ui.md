@@ -6,6 +6,7 @@ Status: **a draft for the user and the game threads, no code.** It covers:
 - what the engine provides so each game draws it with its own menus.
 
 It builds on `rac::net` ([online.md](online.md) 9.9 to 9.16). Choices that are the user's are marked **(to decide)**.
+The relay choice was settled on 2026-12-10, in favour of open relays: section 2, Join with code.
 
 ## 1. Where it lives
 
@@ -48,9 +49,15 @@ The main menu gets **Multiplayer** (single player stays as it is). It offers:
 - **A code entry made for a pad.** The code is the relay's 32-bit session number, shown as **7 characters of Crockford
   base32 in two groups, `K7QM-2XA`**. That alphabet has no I, L, O or U, so the characters cannot be confused, and typing is
   case-free. A pad edits one character at a time with up and down.
-- **Which relay.** A code is only valid on the relay that gave it. **(to decide)** Either the project runs one default relay
-  and every build uses it unless the player sets another, or the code carries a relay letter (`A-K7QM-2XA`) that indexes a
-  list built into each release.
+- **Which relay** (decided 2026-12-10: open, self-hostable relays, a project default). A code is valid only on the relay
+  that issued it, so the full code can name that relay: `K7QM-2XA` uses the build's default relay, and
+  `K7QM-2XA@relay.example.org` (optionally `:port`) uses any other, such as a community relay or one you host with
+  `rac-net-server --relay`. A host on a non-default relay shows and copies the long form; the QR code and the
+  `racnative://join/` link always carry it. The default relay is a build setting, and a player can change it in
+  Multiplayer > Settings.
+- **Versioned.** The 7 characters hold 35 bits: the session's 32 bits and 3 bits of **code format version** (0 now). A later
+  format, such as a longer session number or a relay index into a list, takes a new version. A build that reads a version
+  it does not know says "This code is for a newer version of the game" instead of trying the wrong relay.
 - **Then**: "Finding the game…" (the relay join), "Connecting…" (the handshake), and the lobby. Each failure has its own
   message (section 3).
 
@@ -144,7 +151,7 @@ Its address appears only in a details line.
   - `lan()`: `LanBrowser`'s servers;
   - `settings()`;
   - `revision()`, which changes when anything shown changes, so a menu redraws then.
-- **Helpers**: `format_code(uint32_t)` and `parse_code(std::string_view)`, the base32 above.
+- **Helpers**: `format_code(uint32_t code, std::string_view relay)` and `parse_code(std::string_view)`, which gives the session, the relay (empty: the default) and the format version, the base32 above.
 - **Once the game starts**, it gives the game its `Session` (for `Lockstep` or `Rollback`) and the final player table.
 
 **Test**: two models on the simulated network go host, join by code, ready, start and leave, each state checked. An ImGui page
@@ -154,6 +161,6 @@ in rac1's debug tools drives the same model in a window.
 
 1. `LobbyModel` with its test, and the code format.
 2. The ImGui page in rac1's debug tools (on the online branch), to try the flow on two PCs.
-3. The decisions marked above, from the user.
+3. The decision still marked above (pausing), from the user.
 4. The games' native menus. Each game's thread does its own, after N0's contracts.
 5. The launcher's shortcuts, link handler and LAN list.
