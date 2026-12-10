@@ -19,6 +19,8 @@
 #elif defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#elif defined(__WIIU__)
+#include <vpad/input.h>
 #endif
 
 namespace rac::rumble {
@@ -149,6 +151,25 @@ bool write_motors(int low, int high) {
     for (DWORD i = 0; i < 4; ++i) any |= fn(i, &v) == ERROR_SUCCESS;  // (ERROR_DEVICE_NOT_CONNECTED for the empty slots)
     return any;
 }
+#elif defined(__WIIU__)
+// orig: (host) the GamePad's one motor (VPAD), stopped. From rac1-native-game port/wiiu 58ad18c
+void close_device() { VPADStopMotor(VPAD_CHAN_0); }
+// orig: (host) (nothing to open: the GamePad)
+void open_device(const std::string&) {}
+// orig: (host) the GamePad's motor at the stronger of the two strengths: a 120-bit pattern (~1 s at 120 Hz) whose share of
+// set bits is that strength in 64ths
+bool write_motors(int low, int high) {
+    const int m = low > high ? low : high;
+    if (m <= 0) {
+        VPADStopMotor(VPAD_CHAN_0);
+        return true;
+    }
+    uint8_t pattern[15] = {};
+    constexpr int kBits = 120;
+    for (int i = 0; i < kBits; ++i)
+        if (((i * m) % kSteps) + m >= kSteps) pattern[i >> 3] |= static_cast<uint8_t>(0x80u >> (i & 7));
+    return VPADControlMotor(VPAD_CHAN_0, pattern, kBits) == 0;
+}
 #else
 // orig: (host) (none elsewhere)
 void close_device() {}
@@ -207,8 +228,20 @@ void release() {
 }  // namespace
 
 // orig: (host) (rumble.h)
-void set(const std::string& guid, const Output& out) {
+void set(const std::string& guid_in, const Output& out_in) {
     State& s = g_state;
+#if defined(__WIIU__)
+    // (the GamePad, whatever the guid: its one motor at the stronger of the two, a faint one left off)
+    const std::string guid = guid_in.empty() ? std::string("vpad0") : guid_in;
+    Output out = out_in;
+    const float peak = std::fmax(std::fmax(out.low, out.high), std::fmax(out.left, out.right));
+    out.low = out.high = peak > 0.05f ? peak : 0.0f;
+    out.left = out.right = 0.0f;
+    out.dualsense = false;
+#else
+    const std::string& guid = guid_in;
+    const Output& out = out_in;
+#endif
     if (guid != s.guid) {  // another pad (or none): the old one stilled, the new one looked for when it first vibrates
         release();
         s = State{};

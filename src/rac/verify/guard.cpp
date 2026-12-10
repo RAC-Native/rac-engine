@@ -23,7 +23,8 @@
 #endif
 
 #if RAC_KNOB_GUARD_FULL
-#if !defined(_WIN32)
+// (the Wii U, as Windows: no shared file mapping, the census written at a normal exit)
+#if !defined(_WIN32) && !defined(__WIIU__)
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -576,7 +577,7 @@ void put_u32(uint32_t at, uint32_t v) { std::memcpy(g_census + at, &v, 4); }
 void put_u64(uint32_t at, uint64_t v) { std::memcpy(g_census + at, &v, 8); }
 void put_str(uint32_t at, uint32_t n, const std::string& s) { std::memcpy(g_census + at, s.c_str(), std::min<size_t>(s.size(), n - 1)); }
 
-#if RAC_KNOB_GUARD_FULL && defined(_WIN32)
+#if RAC_KNOB_GUARD_FULL && (defined(_WIN32) || defined(__WIIU__))
 void census_write_at_exit() {  // (no shared file mapping here: the table is written at a normal exit only)
     if (std::FILE* f = std::fopen(g_census_path.c_str(), "wb")) {
         std::fwrite(g_census, 1, kHeaderBytes + static_cast<size_t>(kSlots) * 8 * g_slot_words, f);
@@ -591,7 +592,7 @@ bool census_open() {
 #else
     const size_t bytes = kHeaderBytes + static_cast<size_t>(kSlots) * 16;
 #endif
-#if defined(RAC_GUARD_LINUX) || (RAC_KNOB_GUARD_FULL && !defined(_WIN32))
+#if defined(RAC_GUARD_LINUX) || (RAC_KNOB_GUARD_FULL && !defined(_WIN32) && !defined(__WIIU__))
     const int fd = ::open(g_census_path.c_str(), O_RDWR | O_CREAT | O_TRUNC, 0644);
     if (fd < 0 || ::ftruncate(fd, static_cast<off_t>(bytes)) != 0) {
         if (fd >= 0) ::close(fd);

@@ -1,7 +1,7 @@
 #pragma once
 // rac/platform/platform.h — the host's operating system, behind one small interface: the only place with POSIX (Linux,
-// macOS) or Windows calls. Each function has a POSIX implementation (platform_posix.cpp) and a Windows one
-// (platform_win32.cpp); CMake compiles one set. The rest of a game's code calls these and stays standard C++.
+// macOS) or Windows calls. Each function has a POSIX implementation (platform_posix.cpp), a Windows one
+// (platform_win32.cpp) and a Wii U one (platform_wiiu.cpp: Cafe OS through wut, CMAKE_SYSTEM_NAME CafeOS); CMake compiles one set. The rest of a game's code calls these and stays standard C++.
 //
 // Host code: no game decision here. The game's description gives the folders' name (RAC_GAME_APP_NAME), the environment
 // variables' prefix (RAC_ENV) and the coroutine's form (RAC_KNOB_COROUTINE; docs/DESIGN.md section 3).
@@ -71,6 +71,10 @@ inline bool write_file_replace(const std::filesystem::path& path, const void* da
         std::filesystem::remove(tmp, ec);
         return false;
     }
+#if defined(__WIIU__)  // (the Wii U's file system does not rename over an existing file)
+    std::filesystem::remove(path, ec);
+    ec.clear();
+#endif
     std::filesystem::rename(tmp, path, ec);
     if (ec) {
         std::error_code ec2;
@@ -83,6 +87,26 @@ inline bool write_file_replace(const std::filesystem::path& path, const std::str
 // Reads up to `n` bytes at `offset` without moving a shared position (several threads read the same
 // file at once). Returns the bytes read, 0 at the end, -1 on an error.
 std::int64_t read_at(std::FILE* f, std::uint64_t offset, void* dst, std::size_t n);
+// Slow storage (the Wii U's SD card: platform_wiiu.cpp; nothing elsewhere, inline so no other system's object changes):
+// keep_in_memory: files read again and again (a level's sound banks) read whole into memory now, where there is room, their
+// reads served from there; `group` (0..3) a set of them, its earlier files dropped. read_kept: `n` bytes at `offset` of such a
+// file from memory (false: not kept, read it from the file). close_file: a file open_file opened, closed with the handles
+// read_at opened beside it (std::fclose elsewhere). read_packed: a file of a folder packed whole (<folder>/files.pack and its
+// index files.pack.txt), from the pack read once into memory (false: not packed, read the file). memory_left: the bytes the
+// program may still allocate (0: not known).
+#if defined(__WIIU__)
+void keep_in_memory(int group, const std::vector<std::filesystem::path>& paths);
+bool read_kept(const std::filesystem::path& path, std::uint64_t offset, void* dst, std::size_t n);
+void close_file(std::FILE* f);
+bool read_packed(const std::string& path, std::vector<std::uint8_t>& out);
+std::uint64_t memory_left();
+#else
+inline void keep_in_memory(int, const std::vector<std::filesystem::path>&) {}
+inline bool read_kept(const std::filesystem::path&, std::uint64_t, void*, std::size_t) { return false; }
+inline void close_file(std::FILE* f) { std::fclose(f); }
+inline bool read_packed(const std::string&, std::vector<std::uint8_t>&) { return false; }
+inline std::uint64_t memory_left() { return 0; }
+#endif
 // A hint that these bytes are read soon (nothing where the system has no such hint).
 void will_need(std::FILE* f, std::uint64_t offset, std::uint64_t bytes);
 // The whole file mapped read-only into memory. False when it cannot be opened, is empty, or cannot be mapped.
