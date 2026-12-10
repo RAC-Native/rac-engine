@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace rac2::render {
+namespace rac::gs_gpu {
 
 constexpr int kGsSlots = 3;  // command buffers in flight (the core's slots: a device keeps its own objects per slot)
 
@@ -148,11 +148,11 @@ struct GsCaps {
 };
 
 // (the MRP's tfrags, a device's: their records worked out on the GPU before the slot's drawing, mrp_tfrag.comp) runtime/mrp/tfrag_mrp.h
-}  // namespace rac2::render
-namespace rac2::mrp {
+}  // namespace rac::gs_gpu
+namespace rac::gs_gpu::mrp {
 struct TfragDraw;
 }
-namespace rac2::render {
+namespace rac::gs_gpu {
 class GsTfrag {
 public:
     virtual ~GsTfrag() = default;
@@ -262,4 +262,4 @@ public:
     virtual void pass_vsync(std::uint64_t, std::string (*)(std::uint64_t), std::uint64_t (*)(std::uint64_t)) {}
 };
 
-}  // namespace rac2::render
+}  // namespace rac::gs_gpu

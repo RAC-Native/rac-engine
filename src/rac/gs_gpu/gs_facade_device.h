@@ -1,0 +1,27 @@
+// The GS core's device on rac::gpu::Device (gs_facade_device.cpp): the core's drawing on any device the facade has.
+//
+// The shaders are rac2's GS shaders on the facade's bindings (tests/gs/facade_shaders.py makes them from rac2's: the frame at
+// binding 9, the target's pixel at set 1 binding 0, the CLUT in the inline data at 10; nothing else changed), each by its id:
+#pragma once
+
+#include <rac/facade/gpu_device.h>
+#include <rac/gs_gpu/gs_device.h>
+
+#include <memory>
+#include <vector>
+
+namespace rac::gs_gpu::facade {
+
+enum : rac::gpu::ShaderId {
+    kVert = 1,   // gs.vert (gs_vert.glsl)
+    kFrag = 2,   // gs.frag
+    kEarly = 3,  // gs_early.frag (kGsPipeEarlyZ)
+    kFetch = 4,  // gs_fetch.frag (kGsPipeFetch: the texture is the target's pixel)
+    kDst = 5,    // gs_dst.frag (kGsPipeDst: a texture and the target's pixel)
+};
+
+// The device over `d` (made, not initialised: the core does it, with the shaders `blobs`, ids above, and one vertex layout).
+// `d` outlives it.
+std::unique_ptr<GsDevice> make_device(rac::gpu::Device& d, std::vector<rac::gpu::ShaderBlob> blobs);
+
+}  // namespace rac::gs_gpu::facade

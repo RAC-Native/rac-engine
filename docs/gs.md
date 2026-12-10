@@ -276,3 +276,23 @@ The carve, in steps each compared with G2b's reference after every transfer:
 3. The profiler, the environment, `data_dir`; the module then builds on its own (opt-in, separate from the replica so devkitPPC
    and the Wii U take none of the facade), and joins CMake and the identity checks.
 4. Folding the core onto `rac::gpu::Device` without the GsDevice seam is a later step of its own.
+
+### 10.1 Steps 1 and 2 done (2026-12-10)
+
+`src/rac/gs_gpu/` now holds rac2's core in `rac::gs_gpu`, compiled against the engine's replica (`rac::gs`) alone:
+- `gs_hooks.h` / `.cpp`: the table above as `rac::gs_gpu::Hooks` (`set_hooks`; the null hooks the stubs' answers). rac2's
+  `Primitive` marks (`moby`, `wide`, `sub`, `fx`, `fx_id`) come from `Hooks::marks(p)` over the replica's generic `marks`.
+- `RAC_GS_GPU_MRP` (0 by default): the ties' and tfrags' paths and the MRP's full textures stay in the source, compiled out. With
+  it off, types 9 and 10 are not drawn and the core is rac2's pure GS. The helpers only those paths call are `[[maybe_unused]]`.
+- `gs_renderer.h` carries its own `Backend` (rac2's `gs_backend.h` on `rac::gs` types); `create_*` factories are gone except
+  `create_gs_core(device)`.
+- SSE2 paths (`copy_wc`, `col_alpha_range`, `_mm_sfence`) under `RAC_GS_GPU_SSE2`, scalar otherwise (the same results).
+- `gs_facade_device.{h,cpp}`: the GsDevice on `rac::gpu::Device` (stage 1's adapter, moved in). The test builds the same source for
+  rac2's own GsDevice (`tests/gs/rac2_facade_device.cpp`, `RAC_GS_GPU_DEVICE_NS`), so stage 1 and the engine share one adapter.
+
+G2b now has a fourth side, `engine`: the engine's replica feeding the engine's core on its own facade device (the same VkDevice),
+compared with the reference after every transfer's reads and at every scene's end (with `G2B_EACH=1`, every transfer's memory).
+
+Result on the 890M (RADV), 150 scenes × 2 seeds, `G2B_EACH=1`: "the engine's core on the facade against it: the same" (and rac2's
+core on the facade still the same). Negative control: the engine's core dropping every fifth sprite makes 24 of 40 scenes differ,
+the other sides unchanged.

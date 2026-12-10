@@ -2,18 +2,62 @@
 // thread; the window's thread shows the latest picture it published.
 #pragma once
 
-#include "render/renderer.h"
-
-#include <runtime/gs/gs_backend.h>
+#include <rac/gs/gs_raster.h>
+#include <rac/gs/gs_replica.h>
 
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 
-namespace rac2::render {
+namespace rac::gs_gpu {
 
-class GsRenderer : public gs::Backend {
+// (rac2's runtime/gs/gs_backend.h, the engine's replica has no backend of its own: its hooks reach the game, which calls these)
+// Who draws the GS replica's primitives on the GPU, keeping its frames in its own images. It keeps the local memory and its
+// images in step where the game can tell the difference:
+//   - an upload into a frame the GPU holds (the game putting a picture back) reaches its image before the next draw;
+//   - a read of the local memory (the GS -> EE transfer, a texture read in a format the GPU cannot sample) first gets
+//     the GPU's pixels;
+//   - the PCRTC shows the GPU's frame.
+class Backend {
+public:
+    virtual ~Backend() = default;
+    // A primitive at its kick (on the game's thread, in the GS's order).
+    virtual void draw(gs::Gs& gs, const gs::Primitive& p) = 0;
+    // A host -> local transfer starts: the rectangle (x, y, w, h) of the buffer at block `bp` (`bw` x 64 pixels wide,
+    // format `psm`) is about to be written into the local memory (its data follow, before any later primitive).
+    virtual void upload(gs::Gs& gs, std::uint32_t bp, std::uint32_t bw, std::uint32_t psm, std::uint32_t x, std::uint32_t y, std::uint32_t w,
+                        std::uint32_t h) = 0;
+    // The local memory at block `bp` is about to be read by the EE (a local -> host transfer): the frame drawn there,
+    // if the GPU holds it, is written into the local memory first.
+    virtual void store(gs::Gs& gs, std::uint32_t bp, std::uint32_t bw, std::uint32_t psm) = 0;
+    // A vsync: the picture the PCRTC shows now (`crtc`) is published to the host's window.
+    virtual void vsync(gs::Gs& gs, const gs::Pcrtc& crtc) = 0;
+    // (testing) every frame the GPU drew written into the local memory
+    virtual void sync_all(gs::Gs& gs) { (void)gs; }
+    // (threads: the drawing on its own thread, the GS replica on another) the local memory's lock, held around the
+    // backend's reads and writes of the local memory and of the replica's texture decodes; and the count of the backend's
+    // writes into the local memory (a decode made before one may be stale: the drawing decodes it again)
+    virtual void set_memory_lock(std::mutex* m) { (void)m; }
+    virtual std::uint32_t memory_writes() const { return 0; }
+    // An upload's data written (after its upload call, before any later primitive): the local memory's `n` bytes from
+    // `lo` as it left them (its transfer_bytes). On the drawing's thread the backend keeps them as its own copy of the
+    // memory, which it reloads a frame's marked rows from: the replica's memory may hold later transfers' bytes by then.
+    virtual void upload_bytes(gs::Gs& gs, std::uint32_t lo, const std::uint8_t* p, std::uint32_t n) { (void)gs, (void)lo, (void)p, (void)n; }
+    // Whether a texture in format `tpsm` inside a frame the GPU drew in format `fpsm` (where its layout allows) is read from
+    // the frame's image (a T8's CLUT from the local memory), not downloaded and decoded again
+    virtual bool frame_texture(std::uint32_t tpsm, std::uint32_t fpsm) const { (void)tpsm, (void)fpsm; return false; }
+};
+
+// A picture the GPU holds: `handle` the device's own (GsDevice::picture), `w` x `h` its pixels.
+struct GpuPicture {
+    const void* handle = nullptr;
+    int w = 0, h = 0;
+    float v1 = 1.0f;  // (the picture the image's top rows only: their share of its height -- the MRP's target shown as it is)
+};
+
+class GsRenderer : public Backend {
 public:
     // The latest picture published at a vsync (false: none yet, or the display is off).
     virtual bool picture(GpuPicture& out) = 0;
@@ -44,26 +88,4 @@ extern GsStats g_gs_stats;
 // (the debug tools) the textures' detail, live: 0 as the GS has them (TEX1's mip levels and filters), 1 the base level only
 // (as RAC2_NO_MIP), 2 the base level, nearest (as RAC2_NEAREST too).
 extern std::atomic<int> g_tex_detail;
-// The GS on the GPU of `renderer`, whichever its API: null when that API has none yet (Metal: the software GS draws), with
-// the reason in `error` (src/render/gs_factory.cpp).
-std::unique_ptr<GsRenderer> create_gpu_gs(Renderer& renderer, std::string& error);
-
-// The Vulkan GS, on the device of `renderer` (a Vulkan renderer). RAC2_SCALE=<n> draws at n times the GS's
-// resolution (set_scale changes it later). Null on failure, with the reason in `error`.
-std::unique_ptr<GsRenderer> create_vulkan_gs(Renderer& renderer, std::string& error);
-
-// The Vulkan GS on a device of its own, without a window (src/render/vk/vk_headless.cpp: rac2-boot RAC2_GPU_GS=1).
-std::unique_ptr<GsRenderer> create_headless_vulkan_gs(std::string& error);
-
-// The GS on `api`, on a device of its own without a window (rac2-boot RAC2_GPU_GS); null, with the reason, when this build
-// has no such API.
-std::unique_ptr<GsRenderer> create_headless_gs(Api api, std::string& error);
-
-#ifdef __APPLE__
-// The Metal GS (src/render/metal/metal_gs_device.mm), on the device and queue of `renderer` (a Metal renderer), or on a
-// device of its own without a window (rac2-boot RAC2_GPU_GS=metal).
-std::unique_ptr<GsRenderer> create_metal_gs(Renderer& renderer, std::string& error);
-std::unique_ptr<GsRenderer> create_headless_metal_gs(std::string& error);
-#endif
-
-}  // namespace rac2::render
+}  // namespace rac::gs_gpu

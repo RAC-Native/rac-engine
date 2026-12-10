@@ -1,12 +1,15 @@
 // docs/gs.md, G2b: the GS on the GPU against a reference, fed G2a's streams (g2_streams.h), game-free.
 //
-// Three replicas take the same GIF data, each wired as rac2's game wires its GS on one thread (runtime/recomp/rc_gpu.cpp: the
+// Four replicas take the same GIF data, each wired as rac2's game wires its GS on one thread (runtime/recomp/rc_gpu.cpp: the
 // primitives to Backend::draw, the uploads to upload / upload_bytes, the local -> host transfers to store):
 //   ref     rac2's GPU core (src/render/gs/gs_core.cpp) on rac2's Vulkan device (src/render/vk/vk_gs_device.cpp): the reference;
-//   facade  the same core on rac::gpu::Device's Vulkan device through rac2_facade_device.cpp, its shaders facade_shaders.py's;
+//   facade  the same core on rac::gpu::Device's Vulkan device through the engine's gs_facade_device.cpp (stage 1), its shaders
+//           facade_shaders.py's;
+//   engine  the engine's replica (rac::gs) and core (rac::gs_gpu, the MRP left out) on the same facade device (stage 2);
 //   raster  gs_raster (informative: rasterisation, filtering and blending legitimately differ on the GPU).
 // Both GPU sides on one VkDevice (ours: rac2's features plus the facade's). Compared after every transfer (what a local -> host
-// transfer reads) and at each scene's end (the local memory after sync_all): ref and facade byte for byte; the raster counted.
+// transfer reads) and at each scene's end (the local memory after sync_all): ref against facade and engine byte for byte; the
+// raster counted.
 // Then the reference again, from the start: it must repeat itself.
 //
 // Built by tests/gs/run_g2b.sh against a git archive of rac2-native-game (never its checkout), everything on volk.
@@ -19,6 +22,10 @@
 #include "render/gs/gs_core.h"
 #include "render/gs_renderer.h"
 #include "render/vk/vk_context.h"
+
+#include <rac/gs/gs_replica.h>
+#include <rac/gs_gpu/gs_core.h>
+#include <rac/gs_gpu/gs_facade_device.h>
 
 #include "g2_streams.h"
 
@@ -36,10 +43,9 @@
 namespace rac2::render {
 std::unique_ptr<GsRenderer> create_vulkan_gs(const VkContext& c, std::string& error);  // (vk_gs_device.cpp)
 }
-namespace g2b {
-std::unique_ptr<rac2::render::GsDevice> make_facade_gs_device(rac::gpu::Device& d, std::vector<rac::gpu::ShaderBlob> blobs);
-enum : rac::gpu::ShaderId { kVert = 1, kFrag = 2, kEarly = 3, kFetch = 4, kDst = 5 };
-}  // namespace g2b
+namespace rac2::render::facade {  // (rac2_facade_device.cpp: the engine's device source, for rac2's GsDevice)
+std::unique_ptr<GsDevice> make_device(rac::gpu::Device& d, std::vector<rac::gpu::ShaderBlob> blobs);
+}
 
 namespace {
 
@@ -136,24 +142,77 @@ std::unique_ptr<rac2::render::GsRenderer> make_ref(std::string& error) {
     c.local_read = g_dev.local_read;
     return rac2::render::create_vulkan_gs(c, error);
 }
-std::unique_ptr<rac::gpu::Device> g_facade_dev;
-std::unique_ptr<rac2::render::GsRenderer> make_facade(std::string& error) {
+std::unique_ptr<rac::gpu::Device> facade_device(std::string& error) {
     rac::vk::GpuContext c;
     c.instance = g_dev.instance, c.physical = g_dev.physical, c.device = g_dev.device, c.queue_family = g_dev.family, c.queue = g_dev.queue;
     c.queue_mutex = &g_dev.m;
     c.local_read = g_dev.local_read;
-    g_facade_dev = rac::vk::create_gpu_device(c);
-    if (!g_facade_dev) return error = "no facade device", nullptr;
-    using rac::gpu::ShaderStage;
-    std::vector<rac::gpu::ShaderBlob> blobs = {
-        {g2b::kVert, ShaderStage::Vertex, g_spv[0].data(), g_spv[0].size(), "main", {1, 1, 1}},
-        {g2b::kFrag, ShaderStage::Fragment, g_spv[1].data(), g_spv[1].size(), "main", {1, 1, 1}},
-        {g2b::kEarly, ShaderStage::Fragment, g_spv[2].data(), g_spv[2].size(), "main", {1, 1, 1}},
-        {g2b::kFetch, ShaderStage::Fragment, g_spv[3].data(), g_spv[3].size(), "main", {1, 1, 1}},
-        {g2b::kDst, ShaderStage::Fragment, g_spv[4].data(), g_spv[4].size(), "main", {1, 1, 1}},
-    };
-    return rac2::render::create_gs_core(g2b::make_facade_gs_device(*g_facade_dev, std::move(blobs)), error);
+    auto d = rac::vk::create_gpu_device(c);
+    if (!d) error = "no facade device";
+    return d;
 }
+std::vector<rac::gpu::ShaderBlob> facade_shaders() {
+    using rac::gpu::ShaderStage;
+    namespace F = rac::gs_gpu::facade;
+    return {
+        {F::kVert, ShaderStage::Vertex, g_spv[0].data(), g_spv[0].size(), "main", {1, 1, 1}},
+        {F::kFrag, ShaderStage::Fragment, g_spv[1].data(), g_spv[1].size(), "main", {1, 1, 1}},
+        {F::kEarly, ShaderStage::Fragment, g_spv[2].data(), g_spv[2].size(), "main", {1, 1, 1}},
+        {F::kFetch, ShaderStage::Fragment, g_spv[3].data(), g_spv[3].size(), "main", {1, 1, 1}},
+        {F::kDst, ShaderStage::Fragment, g_spv[4].data(), g_spv[4].size(), "main", {1, 1, 1}},
+    };
+}
+std::unique_ptr<rac::gpu::Device> g_facade_dev, g_engine_dev;
+std::unique_ptr<rac2::render::GsRenderer> make_facade(std::string& error) {
+    g_facade_dev = facade_device(error);
+    if (!g_facade_dev) return nullptr;
+    return rac2::render::create_gs_core(rac2::render::facade::make_device(*g_facade_dev, facade_shaders()), error);
+}
+std::unique_ptr<rac::gs_gpu::GsRenderer> make_engine(std::string& error) {
+    g_engine_dev = facade_device(error);
+    if (!g_engine_dev) return nullptr;
+    return rac::gs_gpu::create_gs_core(rac::gs_gpu::facade::make_device(*g_engine_dev, facade_shaders()), error);
+}
+
+// ---- the engine's side: its replica's hooks carry the transfers to its core (as rac2's global hooks do on the others) ----
+namespace A = rac::gs;
+struct EngineSide : A::Hooks {
+    A::Gs gs;
+    rac::gs_gpu::GsRenderer* core = nullptr;
+    bool up_open = false;
+    uint32_t up_lo = 0, up_hi = 0;
+    std::vector<uint8_t> reads;
+    EngineSide() {
+        gs.set_hooks(this);
+        gs.set_primitive_sink([this](A::Primitive& p) {
+            if (core != nullptr) core->draw(gs, p);
+        });
+    }
+    void upload(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h) override {
+        if (core == nullptr) return;
+        const auto [lo, hi] = A::transfer_bytes(bp, bw, psm, x, y, w, h);
+        core->upload(gs, bp, bw, psm, x, y, w, h);
+        up_open = true, up_lo = lo, up_hi = hi;
+    }
+    void upload_done() override {
+        if (core == nullptr || !up_open) return;
+        up_open = false;
+        if (up_hi > up_lo) core->upload_bytes(gs, up_lo, gs.vram() + up_lo, up_hi - up_lo);
+    }
+    void store_image(uint32_t bp, uint32_t bw, uint32_t psm) override {
+        if (core != nullptr) core->store(gs, bp, bw, psm);
+    }
+    void feed(const uint8_t* p, uint32_t qwc) {
+        gs.gif(p, qwc);
+        reads.clear();
+        while (gs.image_read_pending()) {
+            uint8_t d[16 * 64];
+            const uint32_t n = gs.read_image(d, 64);
+            if (n == 0) break;
+            reads.insert(reads.end(), d, d + 16 * n);
+        }
+    }
+};
 
 // ---- the replicas, wired one at a time (rac2's hooks are global and carry no replica) ----
 struct Side {
@@ -214,6 +273,8 @@ struct Totals {
     long scenes = 0, transfers = 0, reads = 0;
     long read_diff = 0, scene_diff = 0, first_seed = -1, first_scene = -1;  // ref against facade
     double bytes_diff = 0;
+    long e_read_diff = 0, e_scene_diff = 0, e_first_seed = -1, e_first_scene = -1;  // ref against the engine's core
+    double e_bytes_diff = 0;
     long raster_scenes = 0;  // ref against the raster: the scenes whose memory differs
     uint64_t hash = 1469598103934665603ull;  // the reference's memory, each scene
 };
@@ -224,12 +285,17 @@ void run(uint64_t seed, int scenes, Totals& t, bool facade) {
     auto rc = make_ref(error);
     if (!rc) std::fprintf(stderr, "g2b: the reference: %s\n", error.c_str()), std::exit(2);
     std::unique_ptr<rac2::render::GsRenderer> fc;
+    std::unique_ptr<rac::gs_gpu::GsRenderer> ec;
+    EngineSide eng;
     if (facade) {
         fc = make_facade(error);
         if (!fc) std::fprintf(stderr, "g2b: the facade's core: %s\n", error.c_str()), std::exit(2);
+        ec = make_engine(error);
+        if (!ec) std::fprintf(stderr, "g2b: the engine's core: %s\n", error.c_str()), std::exit(2);
     }
     ref.core = rc.get();
     fac.core = fc.get();
+    eng.core = ec.get();
     g_ref_side = &ref;
     for (Side* s : {&ref, &fac, &ras}) wire(*s);
     Gen g(seed);
@@ -245,17 +311,22 @@ void run(uint64_t seed, int scenes, Totals& t, bool facade) {
             if (facade) {
                 feed(fac, p, static_cast<uint32_t>(len));
                 feed(ras, p, static_cast<uint32_t>(len));
+                eng.feed(p, static_cast<uint32_t>(len));
                 t.reads += !ref.reads.empty();
                 if (ref.reads != fac.reads) ++t.read_diff;
+                if (ref.reads != eng.reads) ++t.e_read_diff;
             }
             at += len;
             ++t.transfers;
             static const bool each = std::getenv("G2B_EACH") != nullptr;  // (testing: compared after each transfer, the first that differs shown)
-            if (facade && each && t.scene_diff == 0) {
+            if (facade && each && t.scene_diff == 0 && t.e_scene_diff == 0) {
                 ref.core->sync_all(ref.gs);
                 fac.core->sync_all(fac.gs);
-                if (differ(ref.gs.vram(), fac.gs.vram(), kVram) != 0) {
-                    std::printf("g2b: seed %llu scene %d: the transfer of %zu quadwords from %zu differs; its primitives:\n", (unsigned long long)seed, k, len, at - len);
+                ec->sync_all(eng.gs);
+                const bool fd = differ(ref.gs.vram(), fac.gs.vram(), kVram) != 0, ed = differ(ref.gs.vram(), eng.gs.vram(), kVram) != 0;
+                if (fd || ed) {
+                    std::printf("g2b: seed %llu scene %d: the transfer of %zu quadwords from %zu differs (%s); its primitives:\n", (unsigned long long)seed, k, len,
+                                at - len, fd && ed ? "facade and engine" : fd ? "facade" : "engine");
                     for (const auto& q : g_last_prims)
                         std::printf("g2b:   type %d prim %llx frame %llx zbuf %llx alpha %llx test %llx fba %llx tex0 %llx tex1 %llx scissor %llx nv %zu tex %d\n", q.type,
                                     (unsigned long long)q.st.prim, (unsigned long long)q.st.frame, (unsigned long long)q.st.zbuf, (unsigned long long)q.st.alpha,
@@ -288,10 +359,22 @@ void run(uint64_t seed, int scenes, Totals& t, bool facade) {
             t.bytes_diff += static_cast<double>(d);
         }
         t.raster_scenes += differ(ref.gs.vram(), ras.gs.vram(), kVram) != 0;
+        ec->sync_all(eng.gs);
+        if (const size_t de = differ(ref.gs.vram(), eng.gs.vram(), kVram); de != 0) {
+            if (t.e_scene_diff == 0) {
+                t.e_first_seed = static_cast<long>(seed), t.e_first_scene = k;
+                for (size_t i = 0, n = 0; i < kVram && n < 6; ++i)
+                    if (ref.gs.vram()[i] != eng.gs.vram()[i]) std::printf("g2b:   engine byte %zx: %02x / %02x\n", i, ref.gs.vram()[i], eng.gs.vram()[i]), ++n;
+            }
+            ++t.e_scene_diff;
+            t.e_bytes_diff += static_cast<double>(de);
+        }
     }
     rc.reset();
     fc.reset();
+    ec.reset();
     g_facade_dev.reset();
+    g_engine_dev.reset();
 }
 
 std::vector<char> load(const std::string& p) {
@@ -325,13 +408,17 @@ int main(int argc, char** argv) {
     Totals a, b;
     for (int sd = 1; sd <= seeds; ++sd) run(static_cast<uint64_t>(sd), scenes, a, true);
     for (int sd = 1; sd <= seeds; ++sd) run(static_cast<uint64_t>(sd), scenes, b, false);  // (the reference again)
-    const bool repeat = a.hash == b.hash, same = a.scene_diff == 0 && a.read_diff == 0;
+    const bool repeat = a.hash == b.hash, same = a.scene_diff == 0 && a.read_diff == 0, e_same = a.e_scene_diff == 0 && a.e_read_diff == 0;
     std::printf("g2b: %ld scenes, %ld transfers (%ld local -> host reads)\n", a.scenes, a.transfers, a.reads);
     std::printf("g2b: the reference run twice: %s\n", repeat ? "the same" : "DIFFERENT");
     std::printf("g2b: rac2's core on the facade against it: %s", same ? "the same\n" : "");
     if (!same)
         std::printf("%ld scenes' memory differ (%.0f bytes each on average; the first: seed %ld scene %ld), %ld reads differ\n", a.scene_diff,
                     a.bytes_diff / std::max(1L, a.scene_diff), a.first_seed, a.first_scene, a.read_diff);
+    std::printf("g2b: the engine's core on the facade against it: %s", e_same ? "the same\n" : "");
+    if (!e_same)
+        std::printf("%ld scenes' memory differ (%.0f bytes each on average; the first: seed %ld scene %ld), %ld reads differ\n", a.e_scene_diff,
+                    a.e_bytes_diff / std::max(1L, a.e_scene_diff), a.e_first_seed, a.e_first_scene, a.e_read_diff);
     std::printf("g2b: gs_raster against it (informative): %ld of %ld scenes' memory differ\n", a.raster_scenes, a.scenes);
-    return repeat && same ? 0 : 1;
+    return repeat && same && e_same ? 0 : 1;
 }
