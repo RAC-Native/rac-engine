@@ -30,6 +30,8 @@ rac::content. Two layers, each run on its own or both:
                                         game's moby groups and links at frame 550 name the mobys the file names
              Veldin, a tie and a shrub  raised 4 units: found at the new place in the game's memory at frame 550
                                         (RAC1_RAMDUMP), the trace byte-identical to the baseline's
+             Veldin, a tie and a shrub  copies added above their originals: the game's counts and both copies in
+               added                    its memory at frame 550, the trace byte-identical to the baseline's
              Veldin, the pad's collision the landing pad raised 0.5 with its collision faces (data.wad): Ratchet
                                         0.5 higher wherever the baseline has him on it
            Not byte for byte against the baseline (an object moved): the level's first frame against the baseline's holds
@@ -373,6 +375,22 @@ def editor(a):
                  f"Veldin: a tie and a shrub raised 4 units in the editor's model, {diff} bytes of the file changed")
         return ok, lambda run_dir: ties_check(a, run_dir, moved)
 
+    def add_static(gm, data):
+        added = []
+        for kind, cls, p, dz in (("tie", 2260, tie_at, 4.0), ("shrub", 467, shrub_at, 3.0)):
+            like = next(e for e in gm.entities() if near(e, kind, cls, p))
+            q = like.position()
+            n = rac3_gameplay.rac1_add_static(gm.doc, kind, like.index, (q[0], q[1], q[2] + dz))
+            added.append((kind, tuple(q), (q[0], q[1], q[2] + dz), n))
+        edited = rac3_gameplay.from_doc(gm.doc)
+        back = rac3_gameplay.to_doc(edited, 0, "rac1")
+        counts = {k: sum(1 for kk, _, _ in rac3_gameplay.instances(back) if kk == k) for k in ("tie", "shrub")}
+        ok = say(counts == {"tie": 1115, "shrub": 1698},
+                 f"Veldin: a copy of the platform (tie class 2260, record {added[0][3]}) 4 units above it and of the plant "
+                 f"(shrub class 467, record {added[1][3]}) 3 units above it, each after its class's last; "
+                 f"{counts['tie']} ties, {counts['shrub']} shrubs; the file {len(data)} -> {len(edited)} bytes")
+        return ok, lambda run_dir: static_added_check(a, run_dir, added, counts)
+
     # the tie Ratchet stands on at the start of tour 01 (class 2260, the landing pad's), raised 0.5 with its collision
     pad_at = (130.8, 117.4, 31.2)
 
@@ -405,6 +423,7 @@ def editor(a):
                                     ("editor-veldin-add", "one object added", add, ""),
                                     ("editor-veldin-remove", "one object removed", remove, "RAMDUMP"),
                                     ("editor-veldin-ties", "a tie and a shrub raised", ties, "RAMDUMP"),
+                                    ("editor-veldin-add-static", "a tie and a shrub added", add_static, "RAMDUMP"),
                                     ("editor-veldin-tie-collision", "the landing pad raised with its collision",
                                      tie_collision, "")):
         bad += veldin_leg(a, out, name, what, edit, extra)
@@ -480,6 +499,27 @@ def removed_check(a, run_dir, uid, vanilla):
             ok += (uid_of(v) if v >= 0 else None) == (expect if expect != uid and expect in spawned else None)
     bad += say(links > 0 and ok == links, f"01_veldin_play: the game's moby links at frame 550 name the mobys the disc's "
                                           f"file names ({ok} of {links})")
+    return bad
+
+
+def static_added_check(a, run_dir, added, counts):
+    """The game's memory at frame 550: the tie and shrub counts (0x160fcc, 0x160490) the file's, each copy's position
+    and its original's both there; the trace byte-identical to the baseline's (drawn only: no collision of their own)."""
+    bad = 0
+    with open(os.path.join(run_dir, "ram550.bin"), "rb") as f:
+        ram = f.read(32 << 20)
+    w = lambda at: struct.unpack_from("<I", ram, at)[0]
+    bad += say((w(0x160fcc), w(0x160490)) == (counts["tie"], counts["shrub"]),
+               f"01_veldin_play: the game's {w(0x160fcc)} ties and {w(0x160490)} shrubs at frame 550")
+    for kind, old, new, _ in added:
+        o, n = ram.find(struct.pack("<3f", *old)), ram.find(struct.pack("<3f", *new))
+        bad += say(o >= 0 and n >= 0, f"01_veldin_play: the {kind}'s copy in the game's memory at frame 550 ({new[2]:.2f} high, "
+                                      f"at {n:#x}), its original still at {old[2]:.2f}")
+    sys.path.insert(0, os.path.join(a.game, "tools", "behav_trace"))
+    import verify_trace
+    same, msg = verify_trace.compare_files(os.path.join(a.baseline, "01_veldin_play.r1bt"),
+                                           os.path.join(run_dir, "01_veldin_play.r1bt"), 0.0, 5)
+    bad += say(same, "01_veldin_play: the trace byte-identical to the baseline's (" + msg.strip().splitlines()[-1][:100] + ")")
     return bad
 
 

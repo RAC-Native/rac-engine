@@ -229,6 +229,32 @@ def rac1_add_moby(doc, like, position, rotation=None):
     return len(recs) - 1
 
 
+def rac1_add_static(doc, kind, like, position, matrix=None):
+    """Add a tie or a shrub to a rac1 gameplay document: a copy of the record `like` (its class, draw distance, the tie's
+    occlusion id and static lighting, the shrub's colour), at `position` (its matrix `like`'s unless given: three rows of
+    four). The load (level_load.cpp, the tie and shrub instances) counts a class's instances from its first one on and
+    takes a class seen again later as a new run, so the copy goes right after the last record of `like`'s run of its
+    class. Nothing names a tie or a shrub by its place: a tie's occlusion and LOD masks (block 35) are looked up by its
+    occlusion id once the count differs from the file's (the copy: its original's masks). Returns the new record's
+    index."""
+    if doc.get("game") != "rac1" or kind not in ("tie", "shrub"):
+        raise ValueError("a rac1 gameplay source and a tie or a shrub")
+    reg = next(r for r in doc["regions"] if r.get("instances") == kind)
+    recs = reg["records"]
+    if not 0 <= like < len(recs):
+        raise ValueError(f"no {kind} record {like}")
+    cls = recs[like]["class"]
+    at = like
+    while at + 1 < len(recs) and recs[at + 1]["class"] == cls:
+        at += 1
+    r = json.loads(json.dumps(recs[like]))
+    r["position"] = [float(v) for v in position]
+    if matrix is not None:
+        r["matrix"] = [float(v) for v in matrix]
+    recs.insert(at + 1, r)
+    return at + 1
+
+
 def rac1_remove_moby(doc, index):
     """Remove a moby from a rac1 gameplay document. The game names mobys by their place in the moby block (the uid map its
     load builds, level_load.cpp 0x1ac780, is by record; the uid itself, +0x0c, names a moby to the save's "destroyed"
