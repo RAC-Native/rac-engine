@@ -1,0 +1,30 @@
+# The engine's modules compiled with rac1's description (tests/build), outside the game, on Linux and macOS: nothing linked or run.
+# rac3's description needs rac3's private sources (its profiler zones file), so it is checked on a developer's machine only.
+name: build
+on:
+  push:
+    branches: [engine-1.0, 'ci/**']
+  workflow_dispatch:
+jobs:
+  modules:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: rac1's sources (public; only its third_party headers are read)
+        run: git clone --depth 1 https://github.com/RAC-Native/rac1-native-game.git ../rac1
+      - name: the third-party sources at rac1's versions
+        run: |
+          mkdir -p ../deps && cd ../deps
+          get() { mkdir -p "$1-src"; curl -fsSL "$2" | tar xz --strip-components=1 -C "$1-src"; }
+          get glfw https://github.com/glfw/glfw/archive/refs/tags/3.4.tar.gz
+          get imgui https://github.com/ocornut/imgui/archive/refs/tags/v1.91.4-docking.tar.gz
+          get vulkan_headers https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.3.296.tar.gz
+          get volk https://github.com/zeux/volk/archive/refs/tags/vulkan-sdk-1.3.296.0.tar.gz
+      - name: configure
+        run: cmake -S tests/build -B ../b -DGAME=rac1 -DGAME_DIR=$PWD/../rac1 -DDEPS_DIR=$PWD/../deps
+      - name: build
+        run: cmake --build ../b -j 3
