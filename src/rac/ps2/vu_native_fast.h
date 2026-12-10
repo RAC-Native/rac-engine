@@ -14,8 +14,10 @@
 // (rac/ps2/vu_simd_shim.h).
 #if defined(__ARM_NEON) || defined(__aarch64__)
 #include <rac/ps2/vu_simd_shim.h>
-#else
+#elif defined(__SSE2__) || defined(__x86_64__)
 #include <emmintrin.h>
+#else
+#include <rac/ps2/vu_simd_shim.h>  // (a host with neither: GCC's generic vectors, the Wii U's PowerPC)
 #endif
 
 namespace RAC_PS2_NS::vun {
