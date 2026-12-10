@@ -227,7 +227,7 @@ Forward compatibility comes from the rules below:
   module's instructions stay the same (the first extraction's proof depends on this). It works during static
   initialisation. Because callers name only the suffix, a run-time prefix could replace the macro's body later without
   changing them. `RAC_ENV` is used only in the engine's `.cpp` files, which see `rac_game_config.h`.
-- **The prefix is the description's `RAC_GAME_ENV_PREFIX`**: `RAC1_`, `RAC2_`, `RAC3_`, and `RAC4_` proposed for Deadlocked.
+- **The prefix is the description's `RAC_GAME_ENV_PREFIX`**: `RAC1_`, `RAC2_`, `RAC3_`, and `DL_` for Deadlocked (section 11.4).
 - **No unprefixed and no shared `RAC_` environment variables.** Two games started from the same shell or launcher never read
   each other's settings.
 - **A new engine variable** is named `<MODULE>_<WHAT>` after the prefix. It is listed in the engine's docs, and each game's env
@@ -489,9 +489,36 @@ zero run-time effect. It proves nothing about the env rule or a moved consumer, 
    private submodule, so the engine becomes public when rac1 adds the submodule.
 2. **The licence.** MIT, "Copyright (c) 2026 Daino Selvatico" (the LICENSE here).
 3. **The name.** `rac-engine`, namespace `rac::`, macro prefix `RAC_`.
-4. **Deadlocked's prefix.** `RAC4_`, reserved.
+4. **Deadlocked's prefix.** `RAC4_` was reserved; since 2026-12-10 `DL_` instead (a naming choice, easily undone). Deadlocked's port
+   already reads `DL_*` everywhere (`DL_LEVEL` ...), and section 6 renames no existing variable; `DL_` is as distinct from
+   the others as `RAC4_`, so two games from one shell still never read each other's settings.
 5. **Per-game binaries or one binary.** Still open; this design builds one engine source once per game (section 3).
 6. **rac2 in stage A: yes.** rac2 consumes the stage-A leaves (io, pad, jobs, ee_thread, ee_timer, then the unified
    interpreters) like rac1 and rac3. Each stage-A step is checked on rac2 too, by rac2's own tests and R2BT traces; the
    verify step (A3) reads R1BT and leaves R2BT to rac2 until the formats are merged. rac2's prefix stays `RAC2_`.
 7. **The order relative to rac3's M27-M29.** The first extraction (A0) comes after rac3's performance work.
+
+## 12. Decisions for rac2 and Deadlocked (2026-12-10)
+
+Read from Deadlocked's port at `8fb60ae` (2026-11-10, paused; not attached) and rac2 at polish `9883cd7`. None needs their code
+in the engine now; each is cheaper now than as an API break later.
+
+1. **No GLFW, OpenGL or Dear ImGui required.** rac2 and Deadlocked are SDL3 with Vulkan (Metal through MoltenVK). Since branch
+   `no-glfw`: `RAC_KNOB_PROFILER_GL`, `RAC_KNOB_VK_GLFW`, `RAC_KNOB_VK_IMGUI` (section 3; unset 1). The pad needs no target: it
+   takes the pad's GUID as a string, and GLFW's GUIDs are SDL's format (bus, vendor, product), which an SDL3 game passes as
+   it is; to confirm on the first SDL3 game. A new module adds no GLFW dependency that a knob cannot take away.
+2. **The renderer contract: a thin device interface, with `rac::vk` beneath it.** rac2's and Deadlocked's renderers draw
+   through a small device (`gs_device`: images, upload, copy, read back, passes, draws, present); rac1's and rac3's record into
+   `rac::vk`'s context directly. The engine's shared renderers (stage D) are written against the thin interface, a facade
+   `src/rac/facade/gpu_device.h` drawn from rac2's `gs_device` at a pin; `rac::vk` is its Vulkan implementation (and rac1's
+   Metal renderer, through `RAC_GAME_VK_APPLE_SOURCES`, its Metal one). rac1 and rac3 keep calling `rac::vk` until their
+   renderers move, so nothing they run changes. The interface keeps to what MoltenVK runs: no 64-bit floats in shaders, the
+   provoking vertex stated. Written as a facade before any rendering facade of stage B or D.
+3. **N players and N views in the contracts.** Split-screen (Deadlocked's co-op and local multiplayer) needs a view per
+   player. Every contract that names "the camera", "the hero" or "the pad" takes a view or player index from its first
+   version: the camera's C2 (camera.md), the hero's view, the pad's input. A game's description gives `kMaxViews` (1 for rac1
+   to rac3). One view stays the only case run until a game draws two.
+4. **The prefix**: `DL_` (11.4 above).
+5. **Online play stays out**: Deadlocked's port stubs it offline at the SCE-RT boundary; the engine has no network module.
+6. **A4 / A5 read every copy.** The PS2 runtime's inventory reads Deadlocked's `runtime/` too (read only): three or four
+   copies to reconcile, not two.
