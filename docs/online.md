@@ -401,6 +401,8 @@ ep.connect(address, now);                                    // kConnected, or k
   Nobody joins a running session (drop-in is later); a full one refuses.
 - **Messages between members**: `send(member or kAllMembers, channel, type, ...)`, game types only; events carry the sender's
   member. A guest's message to another guest goes through the host (sequenced ones then arrive as unreliable).
+  `send_block(member, type, ...)` (2026-12-10) carries a game's message past one message's size (a state transfer, up to
+  16 MiB) between the host and a guest, in order with the reliable messages; blocks are never relayed guest to guest.
 - **Wire**: engine message types 2 .. 8 on the reliable channel (join, welcome, table, ready, start, relay, relayed), delivered
   by the Endpoint only on connections that agreed the capability `engine.session`, which Session adds as required. Version 2
   (2026-12-10) adds type 9, a guest's new list of local players in the lobby (9.17); a guest sends it only when the host

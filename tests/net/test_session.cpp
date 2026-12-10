@@ -208,8 +208,39 @@ void test_big_table() {
 
 }  // namespace
 
+void test_blocks() {
+    // a game's large message (a state transfer) both ways between the host and a guest; not to another guest, not to all
+    World w;
+    auto host = Session::host(w.net.create(), config({"H"}, 1));
+    const Address at = host->endpoint().transport().local_address();
+    auto a = Session::join(w.net.create(), config({"A"}, 2), at, w.now);
+    auto b = Session::join(w.net.create(), config({"B"}, 3), at, w.now);
+    w.add(host.get());
+    w.add(a.get());
+    w.add(b.get());
+    w.step(30);
+    std::vector<uint8_t> big(300'000), back(70'000);
+    for (size_t i = 0; i < big.size(); ++i) big[i] = static_cast<uint8_t>(i * 7 + (i >> 9));
+    for (size_t i = 0; i < back.size(); ++i) back[i] = static_cast<uint8_t>(i * 13);
+    CHECK(host->send_block(a->member(), kType + 1, big.data(), big.size()));
+    CHECK(a->send_block(kHostMember, kType + 2, back.data(), back.size()));
+    CHECK(!a->send_block(b->member(), kType + 2, back.data(), back.size()));
+    CHECK(!host->send_block(kAllMembers, kType + 1, big.data(), big.size()));
+    CHECK(!host->send_block(a->member(), 20, big.data(), big.size()));  // (a service's type: not a game's)
+    w.take(0);
+    w.take(1);
+    w.step(240);
+    bool got_big = false, got_back = false;
+    for (const auto& e : w.take(1))
+        if (e.kind == SessionEvent::Kind::kMessage && e.type == kType + 1) got_big = e.data == big && e.member == kHostMember;
+    for (const auto& e : w.take(0))
+        if (e.kind == SessionEvent::Kind::kMessage && e.type == kType + 2) got_back = e.data == back && e.member == a->member();
+    CHECK(got_big && got_back);
+}
+
 int main() {
     test_lobby();
+    test_blocks();
     test_big_table();
     return finish("net_session");
 }

@@ -307,6 +307,17 @@ bool Session::send(uint8_t to, Channel channel, uint32_t type, const void* data,
                            body.data(), body.size());
 }
 
+bool Session::send_block(uint8_t to, uint32_t type, const void* data, size_t size) {
+    if (ended_ || type < kFirstGameMessageType || to == member_ || to == kAllMembers) return false;
+    if (host_) {
+        for (const Member& m : members_)
+            if (m.joined && m.id == to) return endpoint_->send_block(m.peer, type, data, size);
+        return false;
+    }
+    if (member_ == kNoMember || to != kHostMember) return false;
+    return endpoint_->send_block(host_peer_, type, data, size);
+}
+
 void Session::leave(uint64_t now) {
     if (ended_) return;
     for (PeerId p : endpoint_->peers()) endpoint_->disconnect(p, now, host_ ? Reason::kSessionClosed : Reason::kRemoteClose);
