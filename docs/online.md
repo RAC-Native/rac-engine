@@ -205,7 +205,7 @@ touches a game waits for that game's quiet point.
 | N3 | determinism across machines: the same tour on Linux / Windows / macOS, x86-64 / AArch64, RAM hash compared every frame; streaming sync where it is not yet | N0 | identical RAM hashes on every platform |
 | N4 | local multiplayer in the ports: RAC3's second program (multiplayer.md section 0, steps 1 to 4) and its split screen; Deadlocked's phase 8 (Matteo's repository, his timing). The pads per slot through the record; one view drawn full screen | the ports' own stages | each game's gate; a split-screen tour as a golden |
 | N5 | model 1, delay-based lockstep: remote players as local slots, desync detection by RAM hash, a resync by state transfer. **The engine's part is done** (9.11: `Lockstep`, proven on a toy simulation); left: a game driving it (its pad record, its RAM hash), the resync | N2, N3, N4, state save (section 4 item 5, first form) | a two-machine tour whose traces equal a local two-pad tour's golden |
-| N6 | state save incremental, sim / presentation split, rollback. **The engine's part is done** (9.16: `Rollback`, proven on a toy simulation); left: a port's save / load fast enough (incremental), its sim / presentation split | N5, the performance work | rollback of 8 frames within the frame budget on the target machines |
+| N6 | state save incremental, sim / presentation split, rollback. **The engine's part is done** (9.16: `Rollback` with early records and time sync, proven on a toy simulation); rac1's probe measures its state's cost; left: a port's save / load fast enough (incremental, page-marked), its sim / presentation split | N5, the performance work | rollback of 8 frames within the frame budget on the target machines |
 | N7 | model 2 per game: the DME / Medius boundary reversed (RAC3's `I5BOOTN` core, Deadlocked's core), D3's stand-ins given the session layer, native lobby menus | N2, N4 | an original online mode with 8 players across machines |
 | N8 | model 3 after stage D: replicated entities, a headless authoritative server, new modes, more players; rac1 / rac2 co-op as new game code | stage D | to define then |
 
@@ -444,7 +444,7 @@ and only inputs travel.
   tick when it has every member's records and sends complete ticks to every guest. A guest simulates only what the host
   sent. So a member who leaves cannot stall the others: the host gives its players zero inputs from the first tick of theirs
   it lacked, and every machine follows the host's stream, so they agree on that tick too.
-- **On the wire**: service message types 16 .. 19 on the Session (the capability `engine.lockstep`, which the game requires in
+- **On the wire**: service message types 16 .. 19 on the Session (20 and 21, early records and the clock: 9.16) (the capability `engine.lockstep`, which the game requires in
   its Hello, with its own `sim:<build>` capability so that only identical simulations meet). Inputs are unreliable and
   redundant: each message carries every tick the other side has not acknowledged (as many as fit), and acknowledges by tick,
   so a lost packet costs nothing but the next one.
@@ -592,9 +592,15 @@ player's input shows up after their one-way trip, corrected in place.
   PS2-era port's whole RAM is 32 MiB: a full copy per tick is too much; the plan is an incremental save (dirty pages since
   the last save, or the sim's own object pools), and a sim / presentation split so a rollback re-runs the sim only (no
   sound, no particles, no rendering). The interface does not change for that: `save` / `load` decide what they keep.
-- **Not yet**: the host forwarding each guest's inputs as soon as they arrive (rather than only complete ticks), which would
-  shorten corrections for guests by about half a round trip; time synchronisation (a machine far ahead slowing down a
-  little rather than stalling at the window). Both are additive messages under 9.3's rules.
+- **Early records** (Lockstep message 20, `forward_early`, on by default): the host also sends every record it knows for
+  ticks not yet complete, so a guest predicts from another player's real record as soon as the host has it, instead of
+  waiting for the slowest member's; and an early record that differs from what a tick was stepped with rolls back at once.
+  They are never confirmations: checksums and the comparison that decides a tick are still the complete ticks.
+- **Time sync** (Lockstep message 21): the host sends its clock in ticks ten times a second; a guest's clock is the host's
+  plus half the round trip, smoothed. `Rollback::steps(now)` says how many ticks to step this frame: 1, 0 when more than a
+  tick ahead of the clock, 2 when more than a tick behind. A machine whose clock runs fast waits a frame now and then
+  instead of running into the prediction window; a slow one catches up, so it does not hold back everyone's confirmations.
+- Both messages are additive (9.3): a peer without them ignores service types it does not know, and plays as before.
 
 Proof: `net_rollback`, the toy simulation of 9.11 with inputs held for six ticks at a time (so predictions are often right
 and often wrong), three machines and four players over 30 ms + up to 20 ms jitter, 10% loss and 5% doubled, delays 0, 1
@@ -602,3 +608,16 @@ and 2: every machine's state after every one of 600 confirmed ticks equals a sin
 inputs; there were about 300 rollbacks per run (resimulating about 1,400 ticks, up to 8 deep), and the machines ran up
 to 8 ticks ahead of their confirmations. A machine whose sim goes wrong at tick 200 is named by every machine at the
 checksum of tick 210; a member who leaves at tick 200 does not stop the other two, who agree on every tick to 500.
+With early records the same three seeds resimulate 7,523 ticks instead of 7,635 (a modest gain on this symmetric network:
+the gain is the wait for the slowest member, larger when one player is far). With a guest's clock 4% fast and another's 4%
+slow, the fast guest stalls at the window 42 times in 40 s instead of 189, and the machines stay within 4 ticks of each
+other instead of 7; every confirmed tick is right either way.
+
+**rac1's state, measured (the probe)**: `RAC1_ROLLBACK_PROBE=<depth>` (rac1, branch `claude/project-thread-hm1caj`,
+`src/_devtools/dev_rollback_probe.h`) saves rac1's state incrementally after every game frame of real play (the 4 KB pages
+of EE RAM and the scratchpad that changed, as undo records) and every 60 frames loads <depth> frames back and forward
+again, checked by hash. It reports pages changed per frame and the costs. Not yet run (it needs the game's data). What is
+known already: finding the changed pages by comparison costs about as much as copying the whole 32 MB (3 to 5 ms each in
+this container), while copying a few hundred changed pages costs a fraction of a millisecond; so a fast save needs pages
+marked as they are written, which rac1 already has in its EE memory journal (`runtime/kernel/ee_memory.h`, used today to
+re-run ported code for the renderer and put memory back), except for writes through host pointers taken before it starts.
