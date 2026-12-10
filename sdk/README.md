@@ -6,7 +6,9 @@
 - `profiles/<game>_mod.baseline`: the entries of the game's two tables, in order, at the version the user's no-regression
   rule fixed (rac1: ABI 19, 2026-12-10). `tools/checks/sdk_baseline.py` fails when the header loses, moves or renames one:
   the tables only grow at their end.
-- (later) `rac_mod.h`: the common table every game fills (handles, `PlayerId` / `ViewId`, no addresses), and `wasm/`.
+- `wasm/<game>_mod_wasm.h`: the same services and callbacks for a mod compiled to WebAssembly (imports from the module
+  named after the profile, exports named after the callbacks; docs/modding.md, section 5). A first form: `rac1`'s six services.
+- (later) `rac_mod.h`: the common table every game fills (handles, `PlayerId` / `ViewId`, no addresses).
 
 `profiles/rac1_mod.h` and `profiles/rac1_mod.cmake` are rac1-native-game's `sdk/rac1_mod.h` and `sdk/rac1_mod.cmake` at
 native/1.0 `39677a71` (main `cb99b233`: the same blobs), copied unchanged. Daino's Arena's plugin built with

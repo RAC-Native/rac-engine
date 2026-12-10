@@ -203,6 +203,36 @@ WebAssembly host proves it with tour 08's twin (the same plugin compiled to wasm
 editor's level logic needs a lighter tool later. Wasm is what makes code in mods possible on Android and in online play
 (section 9), the two places native plugins cannot go.
 
+### The WebAssembly host (`rac::script`, M7's first form)
+
+`src/rac/script/wasm_host.{h,cpp}`, an opt-in module like `rac::content` (built only for a game that names `script` in
+`RAC_GAME_MODULES`). The interpreter is **wasm3** v0.5.0 (MIT): small, plain C, runs everywhere an interpreter must (no
+JIT, so Android and consoles too). The game makes the target `m3` before the engine, as it makes `glad` and `glfw`;
+`tests/script` shows how (FetchContent, pinned to the commit). wasm3 is in minimal maintenance; WAMR (Apache 2.0) is the
+replacement if it stops building, and the header hides which one is used.
+
+- **The same tables.** A service is imported from the module named after the profile (`"rac1"`) with the service's name
+  in `rac1_mod.h` (`log`, `bolts`, `hud_text` ...); a callback is an export with the callback's name (`frame`, `hud`;
+  `init` takes `rac1_mod_main`'s place). The mod's side is `sdk/wasm/rac1_mod_wasm.h`: the services with the same
+  arguments, `RAC1_WASM_EXPORT(frame)` for a callback; any language that compiles to wasm32 works (clang for C, no libc).
+- **The game gives the services** as `HostFn` (module, name, wasm3 signature, a function taking a `Call`). A `Call` reads
+  the arguments, sets the result, and turns a pointer into the mod's memory into bytes only after checking them:
+  `bytes(n, len)` and `str(n)` are null when any byte is outside the mod's memory (a string must end inside it). A service
+  that gets null calls `trap()`: the mod's call fails with that message, the game goes on. The mod never sees the game's
+  memory, only its own.
+- **Refused at load, not later**: bytes that are no module, and an import the game does not give (the module is compiled
+  when it loads, so a missing service is named then, not at its first call in the middle of a level).
+- **Deterministic**: an interpreter, no host clock, no threads, nothing but the services. With the same services' answers
+  the same calls give the same results on every machine (the test runs a mod twice and compares). Floats are wasm's IEEE
+  singles; a NaN's bits are the one thing wasm leaves open, so a value that must match across machines should not depend
+  on them.
+- **What it does not give, by design**: the raw EE memory (`ram`, `rac1_lw` ...). That stays the native plugins' legacy
+  view (section 3); a wasm mod does what the Arena does through the typed services of ABI 20 (M3). So M7's full proof (the
+  Arena compiled to wasm, tour 08 byte-identical) comes after M3.
+- **Not yet**: a budget per call (wasm3 has no fuel counter; a mod in an endless loop holds its frame: for online play
+  the host will need one, or WAMR's), the whole of a profile's table (the services are the game's to give, one by one,
+  for now), the loader (`mod.json`'s `code: "mod.wasm"`, section 4 L4).
+
 ## 6. The SDK and the tools: layout
 
 ```
@@ -325,7 +355,7 @@ byte-identical**; rac3's is every engine object byte-identical while it does not
 | M4 | the level source and the cooker interface. Done on the engine's side: `tools/cook/level_source.py` (level.txt <-> a structured document: entries, blocks, comments kept, arguments as their text; a line it cannot rebuild kept whole), the form the editor stores; `rac/content/cook.h` (the `Cooker` interface a game's cooker implements, `inputs_stamp` / `files_stamp` (rac1's stamps bit for bit), `build_check` in rac1's words, the record's reading left to the game). Left for rac1's thread: its composer and plugin builder behind `Cooker` | the Arena's level.txt (rac1 `39677a71`, 214 lines) through JSON and back byte-identical, no line kept whole; `tests/cook/test_level_source.py`; `tests/content` `cook`: 50 random mods' stamps equal to rac1's own code's, the checks' words; **the installed Arena's real build records** (`assets/generated/mods/night-arena/build.json` `5cd7b796e6d9d76f`, `plugin/plugin.json` `21d5b412d55077e5`) equal to the engine's stamps of `mods/night-arena`; then the Arena's build byte-identical through the interface |
 | M5 | `rac-editor`. First form done: `tools/editor/level_model.py` (the level's entities on the level source: kinds and where their positions are from a schema, rac1's level.txt the first; move, edit a line, add, remove, save; an edit changes its own line only) and `tools/editor/rac_editor.py` (Tk: the level from above, select, drag, edit the line, save). Next: the game in edit mode drawing the level (section 7), undo, the cook button through `Cooker` | `tests/editor/test_level_model.py` on a level of its own and on the Arena's level.txt (91 entities): saved with no edit byte-identical; each entity moved changes its own line only and moved back gives the same values; a line added and removed gives the file back; the Tk view driven by a script (a drag of one unit, save): the one line changed; then a moved object seen in the game |
 | M6 | the extractor on one original level (Veldin), re-cooked unchanged | the build byte-identical to the disc's level |
-| M7 | the WebAssembly host (the same tables), the Arena compiled to wasm | tour 08's trace byte-identical with the wasm plugin |
+| M7 | the WebAssembly host (the same tables), the Arena compiled to wasm. First form done: `rac::script` (opt-in, on the game's `m3`), `sdk/wasm/rac1_mod_wasm.h` with six services (`log`, `bolts`, `bolts_add`, `hud_text`, `random`, `frame_count`) and three callbacks (section 5). Next: the profile's whole table given by the game, the loader, a budget per call; the Arena after M3 | `tests/script`: a mod in C compiled to wasm32 run by a stand-in game for 120 frames twice, the same log; its services reach the game; a pointer past its memory, a string with no end, its own trap, a missing export, a wrong argument count all refused with the game going on (a mutation that lets an unterminated string through fails it); an import nobody gives refused at load; no game's engine objects change. Then tour 08's trace byte-identical with the wasm plugin |
 | M8 | rac3 takes `rac::content` (its first mods: textures, disc files) | rac3's gate (vanilla unchanged) |
 | later | the shim of section 3 when rac1 reaches its stage 10; cross-game assets (8.1); the SDK's part of online (section 9) with `rac::net` | as each designs |
 
