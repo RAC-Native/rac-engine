@@ -102,6 +102,13 @@ public:
     void wait_idle() override;
     void begin_external(const void* cmd, int slot, bool fresh) override;
     void end_external() override { cmd_ = VK_NULL_HANDLE; }
+    void warm_pipelines(const PipeKey* keys, std::uint32_t n) override {
+        for (std::uint32_t i = 0; i < n; ++i) graphics(keys[i]);
+    }
+    std::vector<std::uint8_t> pipeline_cache_data() override;
+    void set_gpu_time(GpuTimeFn fn, void* user) override { time_fn_ = fn, time_user_ = user; }
+    void pass_begin(int lane, const char* name) override;
+    void pass_end() override;
 
     void upload_image(Image* im, std::uint32_t layer, std::uint32_t mip, const Buffer* src, std::uint64_t off) override;
     void upload_rect(Image* im, Rect r, const Buffer* src, std::uint64_t off) override;
@@ -138,6 +145,15 @@ private:
         std::vector<VkDescriptorPool> more;  // (pools added when `sets` runs out; reset with it)
         std::size_t more_used = 0;
         bool submitted = false;
+        VkQueryPool queries = VK_NULL_HANDLE;  // (Caps::timestamps) two a pass
+        struct Pass {
+            int lane;
+            const char* name;
+        };
+        std::array<Pass, kPasses> passes{};
+        int npass = 0;
+        bool pass_open = false;
+        double submit_ms = 0;
         VBuf* ring = nullptr;  // the inline data
         std::uint64_t ring_used = 0;
         // the last set made in the slot and what it binds: draws with the same share it
@@ -150,6 +166,13 @@ private:
         std::uint64_t last_inline = UINT64_MAX;
     };
     VkDescriptorPool make_pool();
+    bool make_queries(Slot& s) {
+        if (!caps_.timestamps) return true;
+        auto qi = vk_struct<VkQueryPoolCreateInfo>(VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO);
+        qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        qi.queryCount = 2 * kPasses;
+        return vkCreateQueryPool(dev_, &qi, nullptr, &s.queries) == VK_SUCCESS;
+    }
     void reset_sets(Slot& s);
     void ready_defaults();
     std::uint32_t memory_type(std::uint32_t bits, VkMemoryPropertyFlags want) const;
@@ -161,6 +184,7 @@ private:
     bool make_fbset(VImg& im);
     bool bind(VkPipelineBindPoint point, VkPipeline pipe, const Bindings& b);
     bool before_draw(const PipeKey& k, const Bindings& b);
+    void report_times(Slot& s);
     void set_blend_const(float c) {
         const float bc[4] = {c, c, c, c};
         vkCmdSetBlendConstants(cmd_, bc);
@@ -185,6 +209,11 @@ private:
     };
     std::unordered_map<ShaderId, Module> modules_;
     std::unordered_map<PipeKey, VkPipeline, KeyHash, KeyEq> pipes_;
+    VkPipelineCache cache_ = VK_NULL_HANDLE;
+    std::vector<VertexLayout> layouts_;
+    GpuTimeFn time_fn_ = nullptr;
+    void* time_user_ = nullptr;
+    double tick_ns_ = 1.0;  // (VkPhysicalDeviceLimits::timestampPeriod)
     std::vector<Slot> slots_;
     VkCommandBuffer cmd_ = VK_NULL_HANDLE;
     int slot_i_ = 0;
@@ -203,6 +232,7 @@ VkGpuDevice::~VkGpuDevice() {
     destroy(blank_);
     for (Slot& s : slots_) {
         destroy(s.ring);
+        if (s.queries) vkDestroyQueryPool(dev_, s.queries, nullptr);
         if (s.fence) vkDestroyFence(dev_, s.fence, nullptr);
         if (s.sets) vkDestroyDescriptorPool(dev_, s.sets, nullptr);
         for (VkDescriptorPool p : s.more) vkDestroyDescriptorPool(dev_, p, nullptr);
@@ -216,6 +246,7 @@ VkGpuDevice::~VkGpuDevice() {
     }
     for (VkSampler s : samplers_)
         if (s) vkDestroySampler(dev_, s, nullptr);
+    if (cache_) vkDestroyPipelineCache(dev_, cache_, nullptr);
     if (layout_) vkDestroyPipelineLayout(dev_, layout_, nullptr);
     if (fb_pool_) vkDestroyDescriptorPool(dev_, fb_pool_, nullptr);
     if (fb_layout_) vkDestroyDescriptorSetLayout(dev_, fb_layout_, nullptr);
@@ -239,7 +270,14 @@ bool VkGpuDevice::init(const ShaderTable& shaders, int slots, std::string& error
     caps_.dst_read = c_.local_read;
     caps_.indexed = caps_.instanced = caps_.indirect = caps_.compute = true;
     caps_.provoking_last = c_.provoking_vertex;
-    caps_.timestamps = false;  // (pass_begin / pass_end: next, with rac::prof::gpu_time)
+    {
+        std::uint32_t nq = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(c_.physical, &nq, nullptr);
+        std::vector<VkQueueFamilyProperties> qf(nq);
+        vkGetPhysicalDeviceQueueFamilyProperties(c_.physical, &nq, qf.data());
+        caps_.timestamps = c_.queue_family < nq && qf[c_.queue_family].timestampValidBits != 0 && props.limits.timestampPeriod > 0;
+        tick_ns_ = props.limits.timestampPeriod;
+    }
     caps_.max_image = props.limits.maxImageDimension2D;
 
     std::array<VkDescriptorSetLayoutBinding, kBuffers + 3> bindings{};
@@ -282,6 +320,14 @@ bool VkGpuDevice::init(const ShaderTable& shaders, int slots, std::string& error
         error = "vkCreatePipelineLayout failed";
         return false;
     }
+    layouts_.assign(shaders.layouts, shaders.layouts + shaders.layout_count);
+    auto pci = vk_struct<VkPipelineCacheCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO);
+    pci.initialDataSize = static_cast<std::size_t>(shaders.pipeline_cache_size);
+    pci.pInitialData = shaders.pipeline_cache;
+    if (vkCreatePipelineCache(dev_, &pci, nullptr, &cache_) != VK_SUCCESS) {  // (data the driver refuses: start empty)
+        pci.initialDataSize = 0, pci.pInitialData = nullptr;
+        if (vkCreatePipelineCache(dev_, &pci, nullptr, &cache_) != VK_SUCCESS) cache_ = VK_NULL_HANDLE;
+    }
     for (std::uint32_t i = 0; i < shaders.count; ++i) {
         const ShaderBlob& sb = shaders.blobs[i];
         auto mci = vk_struct<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
@@ -306,7 +352,7 @@ bool VkGpuDevice::init(const ShaderTable& shaders, int slots, std::string& error
         auto fci = vk_struct<VkFenceCreateInfo>(VK_STRUCTURE_TYPE_FENCE_CREATE_INFO);
         if (vkCreateCommandPool(dev_, &cpi, nullptr, &s.pool) != VK_SUCCESS || (cbi.commandPool = s.pool, false) ||
             vkAllocateCommandBuffers(dev_, &cbi, &s.cmd) != VK_SUCCESS || vkCreateFence(dev_, &fci, nullptr, &s.fence) != VK_SUCCESS ||
-            (s.sets = make_pool()) == VK_NULL_HANDLE || (s.ring = static_cast<VBuf*>(make_buffer(BufferKind::Storage, kInlineRing))) == nullptr) {
+            (s.sets = make_pool()) == VK_NULL_HANDLE || !make_queries(s) || (s.ring = static_cast<VBuf*>(make_buffer(BufferKind::Storage, kInlineRing))) == nullptr) {
             error = "the slots' objects could not be made";
             return false;
         }
@@ -536,6 +582,50 @@ void VkGpuDevice::wait_slot(int slot) {
     vkWaitForFences(dev_, 1, &s.fence, VK_TRUE, UINT64_MAX);
     vkResetFences(dev_, 1, &s.fence);
     s.submitted = false;
+    report_times(s);
+}
+
+void VkGpuDevice::report_times(Slot& s) {
+    const int n = s.npass;
+    s.npass = 0;
+    if (n == 0 || time_fn_ == nullptr) return;
+    std::array<std::uint64_t, 2 * kPasses> t{};
+    if (vkGetQueryPoolResults(dev_, s.queries, 0, static_cast<std::uint32_t>(2 * n), sizeof(std::uint64_t) * 2 * static_cast<std::size_t>(n), t.data(),
+                              sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS)
+        return;
+    for (int i = 0; i < n; ++i)
+        time_fn_(time_user_, s.passes[static_cast<std::size_t>(i)].lane, s.passes[static_cast<std::size_t>(i)].name,
+                 static_cast<double>(t[static_cast<std::size_t>(2 * i)]) * tick_ns_ * 1e-6, static_cast<double>(t[static_cast<std::size_t>(2 * i + 1)]) * tick_ns_ * 1e-6,
+                 s.submit_ms);
+}
+
+void VkGpuDevice::pass_begin(int lane, const char* name) {
+    if (!caps_.timestamps || cmd_ == VK_NULL_HANDLE) return;
+    Slot& s = slots_[static_cast<std::size_t>(slot_i_)];
+    if (cmd_ != s.cmd) return;  // (between begin_external and end_external: not timed)
+    if (s.pass_open) pass_end();
+    if (s.npass == kPasses) return;
+    s.passes[static_cast<std::size_t>(s.npass)] = {lane, name};
+    vkCmdWriteTimestamp2(cmd_, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, s.queries, static_cast<std::uint32_t>(2 * s.npass));
+    s.pass_open = true;
+}
+
+void VkGpuDevice::pass_end() {
+    if (cmd_ == VK_NULL_HANDLE) return;
+    Slot& s = slots_[static_cast<std::size_t>(slot_i_)];
+    if (!s.pass_open || cmd_ != s.cmd) return;
+    vkCmdWriteTimestamp2(cmd_, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, s.queries, static_cast<std::uint32_t>(2 * s.npass + 1));
+    ++s.npass;
+    s.pass_open = false;
+}
+
+std::vector<std::uint8_t> VkGpuDevice::pipeline_cache_data() {
+    std::size_t n = 0;
+    if (cache_ == VK_NULL_HANDLE || vkGetPipelineCacheData(dev_, cache_, &n, nullptr) != VK_SUCCESS) return {};
+    std::vector<std::uint8_t> d(n);
+    if (vkGetPipelineCacheData(dev_, cache_, &n, d.data()) != VK_SUCCESS) return {};
+    d.resize(n);
+    return d;
 }
 
 void VkGpuDevice::begin_slot(int slot) {
@@ -548,11 +638,15 @@ void VkGpuDevice::begin_slot(int slot) {
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(s.cmd, &bi);
     cmd_ = s.cmd;
+    s.npass = 0;
+    s.pass_open = false;
+    if (s.queries != VK_NULL_HANDLE) vkCmdResetQueryPool(cmd_, s.queries, 0, 2 * kPasses);
     ready_defaults();
 }
 
 std::uint64_t VkGpuDevice::submit_slot(int slot) {
     Slot& s = slots_[static_cast<std::size_t>(slot)];
+    if (s.pass_open) pass_end();
     vkEndCommandBuffer(s.cmd);
     auto si = vk_struct<VkSubmitInfo>(VK_STRUCTURE_TYPE_SUBMIT_INFO);
     si.commandBufferCount = 1;
@@ -560,6 +654,7 @@ std::uint64_t VkGpuDevice::submit_slot(int slot) {
     const auto t0 = std::chrono::steady_clock::now();
     std::lock_guard<std::mutex> lock(*c_.queue_mutex);
     const auto waited = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+    s.submit_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
     if (VkResult r = vkQueueSubmit(c_.queue, 1, &si, s.fence); r != VK_SUCCESS)
         std::fprintf(stderr, "[gpu-vk] vkQueueSubmit failed (%d)\n", static_cast<int>(r));
     s.submitted = true;
@@ -809,7 +904,7 @@ VkPipeline VkGpuDevice::compute(ShaderId cs) {
     ci.stage.module = it->second.module;
     ci.stage.pName = it->second.entry;
     ci.layout = layout_;
-    if (vkCreateComputePipelines(dev_, VK_NULL_HANDLE, 1, &ci, nullptr, &p) != VK_SUCCESS) {
+    if (vkCreateComputePipelines(dev_, cache_, 1, &ci, nullptr, &p) != VK_SUCCESS) {
         std::fprintf(stderr, "[gpu-vk] compute pipeline %u failed\n", static_cast<unsigned>(cs));
         p = VK_NULL_HANDLE;
     }
@@ -820,9 +915,8 @@ VkPipeline VkGpuDevice::graphics(const PipeKey& k) {
     if (auto it = pipes_.find(k); it != pipes_.end()) return it->second;
     VkPipeline p = VK_NULL_HANDLE;
     const VkShaderModule vs = module(k.vs, ShaderStage::Vertex), fs = module(k.fs, ShaderStage::Fragment);
-    if (vs == VK_NULL_HANDLE || fs == VK_NULL_HANDLE || k.vertex_stride != 0 || (k.provoking_last && !caps_.provoking_last) ||
+    if (vs == VK_NULL_HANDLE || fs == VK_NULL_HANDLE || k.vertex_layout > layouts_.size() || (k.provoking_last && !caps_.provoking_last) ||
         (k.reads_target && !caps_.dst_read)) {
-        // (a vertex stream with attributes: not yet, the shaders pull their vertices from a storage buffer; docs/gpu-device.md 6)
         std::fprintf(stderr, "[gpu-vk] a pipeline this device cannot make (shaders %u, %u)\n", static_cast<unsigned>(k.vs), static_cast<unsigned>(k.fs));
         pipes_.emplace(k, p);
         return p;
@@ -835,6 +929,21 @@ VkPipeline VkGpuDevice::graphics(const PipeKey& k) {
         st[i].pName = modules_.at(i == 0 ? k.vs : k.fs).entry;
     }
     auto vi = vk_struct<VkPipelineVertexInputStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO);
+    VkVertexInputBindingDescription vb{};
+    std::array<VkVertexInputAttributeDescription, kVertexAttrs> va{};
+    if (k.vertex_layout != 0) {
+        static constexpr VkFormat kFmt[] = {VK_FORMAT_R32_SFLOAT,     VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32B32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT,
+                                            VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R32_UINT,      VK_FORMAT_R32G32_UINT,      VK_FORMAT_R32G32B32A32_UINT};
+        const VertexLayout& L = layouts_[k.vertex_layout - 1u];
+        vb.stride = L.stride;
+        vb.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+        const std::uint32_t n = std::min<std::uint32_t>(L.count, kVertexAttrs);
+        for (std::uint32_t i = 0; i < n; ++i) va[i] = {L.attrs[i].location, 0, kFmt[static_cast<std::size_t>(L.attrs[i].format) & 7u], L.attrs[i].offset};
+        vi.vertexBindingDescriptionCount = 1;
+        vi.pVertexBindingDescriptions = &vb;
+        vi.vertexAttributeDescriptionCount = n;
+        vi.pVertexAttributeDescriptions = va.data();
+    }
     auto ia = vk_struct<VkPipelineInputAssemblyStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
     static constexpr VkPrimitiveTopology kTopo[] = {VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP,
                                                     VK_PRIMITIVE_TOPOLOGY_LINE_LIST, VK_PRIMITIVE_TOPOLOGY_POINT_LIST};
@@ -889,7 +998,7 @@ VkPipeline VkGpuDevice::graphics(const PipeKey& k) {
     gp.pColorBlendState = &cb;
     gp.pDynamicState = &dy;
     gp.layout = layout_;
-    if (vkCreateGraphicsPipelines(dev_, VK_NULL_HANDLE, 1, &gp, nullptr, &p) != VK_SUCCESS) {
+    if (vkCreateGraphicsPipelines(dev_, cache_, 1, &gp, nullptr, &p) != VK_SUCCESS) {
         std::fprintf(stderr, "[gpu-vk] graphics pipeline failed\n");
         p = VK_NULL_HANDLE;
     }
@@ -958,6 +1067,12 @@ void VkGpuDevice::set_scissor(Rect r) {
 
 bool VkGpuDevice::before_draw(const PipeKey& k, const Bindings& b) {
     if (!bind(VK_PIPELINE_BIND_POINT_GRAPHICS, graphics(k), b)) return false;
+    if (k.vertex_layout != 0) {
+        if (b.vertices == nullptr) return false;
+        const VkBuffer vbuf_ = vbuf(b.vertices)->buf;
+        const VkDeviceSize voff = b.vertex_offset;
+        vkCmdBindVertexBuffers(cmd_, 0, 1, &vbuf_, &voff);
+    }
     if (k.reads_target) {
         if (target_ == nullptr || target_->fbset == VK_NULL_HANDLE) return false;
         auto mb = vk_struct<VkMemoryBarrier>(VK_STRUCTURE_TYPE_MEMORY_BARRIER);  // (after what was drawn before, pixel by pixel)

@@ -149,8 +149,15 @@ public:
     }
 
     void wait_slot(int slot) override {
-        __strong id<MTLCommandBuffer>& c = slots_[static_cast<std::size_t>(slot)];
-        if (c != nil) [c waitUntilCompleted];
+        const auto i = static_cast<std::size_t>(slot);
+        __strong id<MTLCommandBuffer>& c = slots_[i];
+        if (c != nil) {
+            [c waitUntilCompleted];
+            Timing& t = timing_[i];
+            if (t.timed && time_fn_ != nullptr && c.status == MTLCommandBufferStatusCompleted && c.GPUEndTime > 0)  // (the whole command buffer)
+                time_fn_(time_user_, t.lane, t.name, c.GPUStartTime * 1000.0, c.GPUEndTime * 1000.0, t.submit_ms);
+            t.timed = false;
+        }
         c = nil;
     }
     void begin_slot(int slot) override {
@@ -158,9 +165,26 @@ public:
         slot_i_ = slot;
         cmd_ = [queue_ commandBuffer];
         external_ = false;
+        timing_[static_cast<std::size_t>(slot)].timed = false;
+    }
+    void warm_pipelines(const PipeKey* keys, std::uint32_t n) override {
+        for (std::uint32_t i = 0; i < n; ++i)
+            for (std::uint8_t depth = 0; depth < 2; ++depth) {
+                PipeKey k = keys[i];
+                k.pad[0] = depth;
+                pipeline(k);
+            }
+    }
+    void set_gpu_time(GpuTimeFn fn, void* user) override { time_fn_ = fn, time_user_ = user; }
+    void pass_begin(int lane, const char* name) override {  // (Metal times the command buffer: its first pass names it)
+        Timing& t = timing_[static_cast<std::size_t>(slot_i_)];
+        if (external_ || cmd_ == nil || t.timed) return;
+        t.timed = true, t.lane = lane, t.name = name;
     }
     std::uint64_t submit_slot(int slot) override {
         end_encoders();
+        timing_[static_cast<std::size_t>(slot)].submit_ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
         const auto t0 = std::chrono::steady_clock::now();
         [cmd_ commit];
         slots_[static_cast<std::size_t>(slot)] = cmd_;
@@ -300,6 +324,16 @@ private:
     id<MTLRenderPipelineState> blit_pipe_ = nil;
     int slot_i_ = 0;
     bool external_ = false;
+    std::vector<VertexLayout> layouts_;
+    struct Timing {
+        bool timed = false;
+        int lane = 0;
+        const char* name = nullptr;
+        double submit_ms = 0;
+    };
+    std::array<Timing, kMaxSlots> timing_{};
+    GpuTimeFn time_fn_ = nullptr;
+    void* time_user_ = nullptr;
 };
 
 bool MetalGpuDevice::init(const ShaderTable& shaders, int slots, std::string& error) {
@@ -311,8 +345,9 @@ bool MetalGpuDevice::init(const ShaderTable& shaders, int slots, std::string& er
     caps_.dst_read = [dev_ supportsFamily:MTLGPUFamilyApple1];  // (framebuffer fetch: Apple's GPUs)
     caps_.indexed = caps_.instanced = caps_.indirect = caps_.compute = true;
     caps_.provoking_last = false;  // (Metal's flat shading takes its own vertex; to measure against rac2's tie.metal)
-    caps_.timestamps = false;
+    caps_.timestamps = true;  // (a command buffer's GPUStartTime / GPUEndTime: one segment a slot)
     caps_.max_image = 16384;
+    layouts_.assign(shaders.layouts, shaders.layouts + shaders.layout_count);
     for (std::uint32_t i = 0; i < shaders.count; ++i) {
         const ShaderBlob& sb = shaders.blobs[i];
         NSError* err = nil;
@@ -450,7 +485,7 @@ id<MTLRenderPipelineState> MetalGpuDevice::pipeline(const PipeKey& k) {
     id<MTLRenderPipelineState> p = nil;
     const auto vs = modules_.find(k.vs), fs = modules_.find(k.fs);
     if (vs != modules_.end() && fs != modules_.end() && vs->second.stage == ShaderStage::Vertex && fs->second.stage == ShaderStage::Fragment &&
-        k.vertex_stride == 0 && !(k.provoking_last && !caps_.provoking_last) && !(k.reads_target && !caps_.dst_read)) {
+        k.vertex_layout <= layouts_.size() && !(k.provoking_last && !caps_.provoking_last) && !(k.reads_target && !caps_.dst_read)) {
         MTLRenderPipelineDescriptor* pd = [MTLRenderPipelineDescriptor new];
         pd.vertexFunction = vs->second.fn;
         pd.fragmentFunction = fs->second.fn;
@@ -464,7 +499,21 @@ id<MTLRenderPipelineState> MetalGpuDevice::pipeline(const PipeKey& k) {
         ca.rgbBlendOperation = ca.alphaBlendOperation = blend_op(k.blend_op);
         ca.writeMask = ((k.write_mask & 1) ? MTLColorWriteMaskRed : 0) | ((k.write_mask & 2) ? MTLColorWriteMaskGreen : 0) |
                        ((k.write_mask & 4) ? MTLColorWriteMaskBlue : 0) | ((k.write_mask & 8) ? MTLColorWriteMaskAlpha : 0);
-        pd.depthAttachmentPixelFormat = depth_ != nullptr ? MTLPixelFormatDepth32Float : MTLPixelFormatInvalid;
+        pd.depthAttachmentPixelFormat = k.pad[0] != 0 ? MTLPixelFormatDepth32Float : MTLPixelFormatInvalid;
+        if (k.vertex_layout != 0) {
+            static constexpr MTLVertexFormat kFmt[] = {MTLVertexFormatFloat,      MTLVertexFormatFloat2, MTLVertexFormatFloat3, MTLVertexFormatFloat4,
+                                                       MTLVertexFormatUChar4Normalized, MTLVertexFormatUInt, MTLVertexFormatUInt2, MTLVertexFormatUInt4};
+            const VertexLayout& L = layouts_[k.vertex_layout - 1u];
+            MTLVertexDescriptor* vd = [MTLVertexDescriptor vertexDescriptor];
+            for (int i = 0; i < std::min<int>(L.count, kVertexAttrs); ++i) {
+                vd.attributes[L.attrs[i].location].format = kFmt[static_cast<std::size_t>(L.attrs[i].format) & 7u];
+                vd.attributes[L.attrs[i].location].offset = L.attrs[i].offset;
+                vd.attributes[L.attrs[i].location].bufferIndex = kMetalVertexBuffer;
+            }
+            vd.layouts[kMetalVertexBuffer].stride = L.stride;
+            vd.layouts[kMetalVertexBuffer].stepFunction = MTLVertexStepFunctionPerVertex;
+            pd.vertexDescriptor = vd;
+        }
         NSError* err = nil;
         p = [dev_ newRenderPipelineStateWithDescriptor:pd error:&err];
         if (p == nil) std::fprintf(stderr, "[gpu-mtl] pipeline: %s\n", err != nil ? err.localizedDescription.UTF8String : "?");
@@ -579,6 +628,10 @@ bool MetalGpuDevice::before_draw(const PipeKey& k, const Bindings& b) {
     [render_ setCullMode:k.cull == 1 ? MTLCullModeBack : k.cull == 2 ? MTLCullModeFront : MTLCullModeNone];
     [render_ setFrontFacingWinding:MTLWindingCounterClockwise];
     bind_common(render_, b, true);
+    if (k.vertex_layout != 0) {
+        if (b.vertices == nullptr) return false;
+        [render_ setVertexBuffer:mbuf(b.vertices) offset:b.vertex_offset atIndex:kMetalVertexBuffer];
+    }
     return true;
 }
 

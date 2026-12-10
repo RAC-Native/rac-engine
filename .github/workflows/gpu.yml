@@ -35,3 +35,7 @@ jobs:
         run: CXX=clang++ tests/facade/run.sh .
       - name: the Metal device's self-test
         run: tests/gpu_metal/run.sh .
+      - name: the mtl module built (tests/build, RAC_KNOB_MTL_GPU_DEVICE 1)
+        run: |
+          cmake -S tests/build -B ../bm -DGAME=rac1 -DGAME_DIR=$PWD/../none -DDEPS_DIR=$PWD/../none -DNO_GL=ON -DMODULES=mtl -DRAC_KNOB_MTL_GPU_DEVICE=1
+          cmake --build ../bm -j 3

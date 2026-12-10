@@ -59,7 +59,7 @@ an accessor inside a hot loop.
 Nearly one to one: `MrpShader` becomes `ShaderId` (the game's table), and `MrpPipeKey` and `MrpBindings` grow the fields
 rac2 needs:
 
-- `PipeKey`: separate alpha factors, `provoking_last`, `vertex_stride`, `reads_target`, `variant`.
+- `PipeKey`: separate alpha factors, `provoking_last`, `vertex_layout`, `reads_target`, `variant`.
 - `Bindings`: `vertices`, `sampler`, `inline_data`.
 
 `upload_rows` / `read_rows` (integer scale, `x0`) are Deadlocked's version of rac2's GS operations: they stay the game's,
@@ -133,12 +133,25 @@ Results:
 - The file compiles with clang++ and with MinGW, warnings as errors.
 - With the knob unset, no game compiles anything new.
 
-Not in it yet:
+Since then (the device items, 2026-12-10):
 
-- Vertex input with attributes (`PipeKey::vertex_stride` other than 0). For now the shaders pull their vertices from a
-  storage buffer, as Deadlocked's do. This is to settle with rac2's review.
-- The GPU's timestamps (`pass_begin` / `pass_end` into `rac::prof::gpu_time`).
-- A pipeline cache (`warm_pipelines`).
+- **Vertex input.** `ShaderTable::layouts` (`VertexLayout`: a stride and up to 8 attributes in `VertexFormat`s), picked by
+  `PipeKey::vertex_layout` (0: the shaders pull, as before). The stream is `Bindings::vertices`: Vulkan binding 0, Metal
+  `[[buffer(16)]]` with `[[stage_in]]`.
+- **The GPU's time.** `set_gpu_time(fn, user)`, then `pass_begin(lane, name)` / `pass_end`. Each pass is reported once its
+  slot is waited for: its lane, its name, its first and last timestamps (ms, the GPU's clock) and the submit time (ms, the
+  steady clock). That is the shape of `rac::prof::gpu_time`, so a game hands it on. Vulkan uses a timestamp query pool per
+  slot, two queries a pass, up to `kPasses`. Metal reports the whole command buffer once, named by its first pass.
+- **The pipeline cache.** `ShaderTable::pipeline_cache` in, `pipeline_cache_data()` out (Vulkan: a `VkPipelineCache`, every
+  pipeline made through it; Metal: none, its driver caches). `warm_pipelines(keys, n)` makes pipelines before their first
+  draw.
+- **The winding.** With cull back, the triangle that is counter-clockwise on screen (y down) is the front. Checked on
+  every device; Metal keeps `MTLWindingCounterClockwise` with its y flip.
+- **A Metal module.** `mtl` in `RAC_ENGINE_MODULES`: with `RAC_KNOB_MTL_GPU_DEVICE 1` on Apple it builds
+  `gpu_metal_device.mm` (ARC, Metal and Foundation linked); otherwise it is headers only and nothing is compiled.
+
+The self-test checks all of them (`tests/gpu_vk/checks.h` 6 to 8) and runs twice, the second time with the first's
+pipeline cache. It passes on the RTX 4070 Ti, the 890M and llvmpipe, clean under validation with sync validation.
 
 ## 6b. Step 3, a first form: the Metal device (2026-12-10)
 
@@ -163,8 +176,6 @@ device and runs those checks on the machine's Metal device. It cannot be compile
 **Result (CI run 48608523120, 5e85f93):** all 13 checks passed on macos-26-intel's Metal device (Apple Paravirtual device).
 The arm64 runner was not picked up for capacity. The Vulkan job (llvmpipe) passed in the same run.
 
-Still to verify: the facade's counter-clockwise front face under Metal's winding with the y flip. No current test culls.
-It is not yet a CMake module.
 
 ## 7. What is left before a game uses it
 

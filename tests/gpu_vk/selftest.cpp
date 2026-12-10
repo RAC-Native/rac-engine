@@ -108,18 +108,29 @@ int main(int argc, char** argv) {
         return 2;
     }
     std::printf("[gpu-selftest] on %s (local read %d, provoking vertex %d)\n", vk.name.c_str(), vk.c.local_read, vk.c.provoking_vertex);
-    const std::vector<char> comp = load(dir + "/test.comp.spv"), vert = load(dir + "/test.vert.spv"), frag = load(dir + "/test.frag.spv");
+    const std::vector<char> comp = load(dir + "/test.comp.spv"), vert = load(dir + "/test.vert.spv"), frag = load(dir + "/test.frag.spv"),
+                            attr = load(dir + "/test_attr.vert.spv");
     const ShaderBlob blobs[] = {{10, ShaderStage::Compute, comp.data(), comp.size(), "main"},
                                 {20, ShaderStage::Vertex, vert.data(), vert.size(), "main"},
+                                {21, ShaderStage::Vertex, attr.data(), attr.size(), "main"},
                                 {30, ShaderStage::Fragment, frag.data(), frag.size(), "main"}};
-    {
+    const VertexLayout layouts[] = {gpu_test::attr_layout()};
+    int failed = 0;
+    for (int run = 0; run < 2; ++run) {  // (the second with the first's pipeline cache)
+        ShaderTable t{blobs, 4, layouts, 1};
+        const std::vector<std::uint8_t> cache = gpu_test::g_cache;
+        if (run == 1) {
+            std::printf("[gpu-selftest] again, with the pipeline cache's %zu bytes\n", cache.size());
+            t.pipeline_cache = cache.data(), t.pipeline_cache_size = cache.size();
+        }
         auto dev = rac::vk::create_gpu_device(vk.c);
-        if (!dev || !dev->init({blobs, 3}, 2, error)) {
+        if (!dev || !dev->init(t, 2, error)) {
             std::printf("[gpu-selftest] the device: %s\n", error.c_str());
             return 1;
         }
-        if (gpu_test::run_checks(*dev) != 0) gpu_test::g_failed = 1;
+        failed += gpu_test::run_checks(*dev);
     }
+    gpu_test::g_failed = failed;
     std::printf("[gpu-selftest] %s: %s\n", vk.name.c_str(), gpu_test::g_failed == 0 ? "passed" : "FAILED");
     return gpu_test::g_failed == 0 ? 0 : 1;
 }

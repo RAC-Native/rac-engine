@@ -52,6 +52,7 @@ set(RAC_ENGINE_MODULES
     jobs      # stage A2
     vk_safety # stage A1 (the Vulkan safety net; in src/rac/vk)
     vk        # stage A2 (the device context)
+    mtl       # the GPU device on Metal (rac::gpu::Device, docs/gpu-device.md; macOS, RAC_KNOB_MTL_GPU_DEVICE)
     verify    # stage A3 (the behaviour trace's file, the bridge guard's core)
     ps2       # stage A4 / A5 (the PS2 runtime)
     facade    # stage B (contracts the games implement)

@@ -21,6 +21,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace rac::gpu {
 
@@ -86,9 +87,35 @@ struct ShaderBlob {
     const char* entry = "main";
     std::uint16_t group[3] = {1, 1, 1};  // (Metal, a compute shader) its threadgroup's size: SPIR-V carries its own, MSL does not
 };
+// A vertex stream's layout (PipeKey::vertex_layout): its stride and attributes. Vulkan: binding 0, the attributes at their
+// locations; Metal: the stream at [[buffer(kMetalVertexBuffer)]], the attributes at [[attribute(location)]] ([[stage_in]]).
+enum class VertexFormat : std::uint8_t {
+    F32x1, F32x2, F32x3, F32x4,  // floats
+    U8x4Norm,                    // four bytes as 0 .. 1 (a colour)
+    U32x1, U32x2, U32x4,         // unsigned integers
+};
+struct VertexAttr {
+    std::uint8_t location = 0;
+    VertexFormat format = VertexFormat::F32x4;
+    std::uint16_t offset = 0;
+};
+constexpr int kVertexAttrs = 8;
+constexpr unsigned kMetalVertexBuffer = 16;
+struct VertexLayout {
+    std::uint16_t stride = 0;
+    std::uint8_t count = 0;
+    VertexAttr attrs[kVertexAttrs] = {};
+};
+
 struct ShaderTable {
     const ShaderBlob* blobs = nullptr;
     std::uint32_t count = 0;
+    const VertexLayout* layouts = nullptr;  // PipeKey::vertex_layout n is layouts[n - 1]
+    std::uint32_t layout_count = 0;
+    // (optional) what pipeline_cache_data() gave an earlier run (Vulkan: a VkPipelineCache's data, checked by the driver;
+    // Metal: unused, its driver keeps its own)
+    const void* pipeline_cache = nullptr;
+    std::uint64_t pipeline_cache_size = 0;
 };
 
 // Everything a pipeline is made from; two draws with equal keys use the same pipeline. Numbers are Vulkan's (a device maps
@@ -105,7 +132,7 @@ struct PipeKey {
     std::uint8_t topology = 0;       // 0 triangle list, 1 triangle strip, 2 line list, 3 point list
     std::uint8_t cull = 0;           // 0 none, 1 back (counter-clockwise front), 2 front
     std::uint8_t provoking_last = 0; // (Caps::provoking_last) flat shading from the last vertex
-    std::uint8_t vertex_stride = 0;  // bytes of a vertex in the bound Vertex stream (0: no vertex input, shaders pull)
+    std::uint8_t vertex_layout = 0;  // 0: no vertex input (the shaders pull); n: ShaderTable::layouts[n - 1], Bindings::vertices
     std::uint8_t reads_target = 0;   // (Caps::dst_read) the fragment shader reads the target's pixel
     std::uint8_t pad[2] = {};
     std::uint32_t variant = 0;       // the game's own bits (rac2's kGsPipe* shader choices): part of the key, not read by the device
@@ -122,7 +149,7 @@ struct Sampler {
 struct Bindings {
     const Buffer* buffers[kBuffers] = {};
     std::uint64_t offsets[kBuffers] = {};
-    const Buffer* vertices = nullptr;  // (PipeKey::vertex_stride) the vertex stream
+    const Buffer* vertices = nullptr;  // (PipeKey::vertex_layout) the vertex stream
     std::uint64_t vertex_offset = 0;
     const Image* texture = nullptr;    // a Texture, sampled as an array (binding 8; none: a white 1x1)
     Sampler sampler;
@@ -142,7 +169,7 @@ struct Caps {
     bool indirect = false;        // draw_indirect
     bool compute = false;         // dispatch
     bool provoking_last = false;  // PipeKey::provoking_last honoured
-    bool timestamps = false;      // pass_begin / pass_end measure (rac::prof::gpu_time)
+    bool timestamps = false;      // pass_begin / pass_end measure (set_gpu_time); Metal: a slot's whole command buffer
     std::uint32_t max_image = 8192;  // the largest image's side
 };
 
@@ -162,8 +189,10 @@ public:
     virtual Image* wrap_image(ImageKind kind, std::uint32_t w, std::uint32_t h, const void* native) = 0;
     // What the window's renderer shows for a Picture (its own type: rac2's VkPicture / MtlPicture)
     virtual const void* picture(Image* im) = 0;
-    // (optional) the pipelines earlier runs made, made now (a device without a cache: nothing)
-    virtual void warm_pipelines() {}
+    // (optional) these pipelines made now, not at their first draw (with ShaderTable::pipeline_cache: fast)
+    virtual void warm_pipelines(const PipeKey* /*keys*/, std::uint32_t /*n*/) {}
+    // (optional) the pipeline cache's data to keep for the next run (ShaderTable::pipeline_cache); empty: none
+    virtual std::vector<std::uint8_t> pipeline_cache_data() { return {}; }
 
     // ---- slots: a slot's commands are recorded between begin_slot and submit_slot ----
     virtual void wait_slot(int slot) = 0;            // its last submission done on the GPU
@@ -209,8 +238,14 @@ public:
         return false;
     }
 
-    // ---- the GPU's time (Caps::timestamps): a segment of the slot's work, reported to rac::prof::gpu_time on the profiler's
-    // GPU lane `lane` when the slot is done (docs/profiler-lanes.md, L3) ----
+    // ---- the GPU's time (Caps::timestamps): segments of a slot's own work (not between begin_external and end_external),
+    // each reported once the slot is done (wait_slot, on its caller's thread) to the function set_gpu_time gave: its lane,
+    // its name, its first and last timestamps (ms, the GPU's clock) and when the slot was submitted (ms, the steady clock).
+    // A game hands it to rac::prof::gpu_time (docs/profiler-lanes.md, L3). At most kPasses a slot; a pass_begin ends the
+    // pass still open ----
+    using GpuTimeFn = void (*)(void* user, int lane, const char* name, double begin_ms, double end_ms, double submit_ms);
+    static constexpr int kPasses = 32;
+    virtual void set_gpu_time(GpuTimeFn /*fn*/, void* /*user*/) {}
     virtual void pass_begin(int /*lane*/, const char* /*name*/) {}
     virtual void pass_end() {}
 };

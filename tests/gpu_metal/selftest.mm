@@ -16,20 +16,24 @@ int main(int argc, char** argv) {
         std::printf("[gpu-selftest] on %s\n", d.name.UTF8String);
         const std::vector<char> msl = gpu_test::load(argc > 1 ? argv[1] : "test.metal");
         using namespace rac::gpu;
-        ShaderBlob blobs[3] = {{10, ShaderStage::Compute, msl.data(), msl.size(), "test_comp"},
+        ShaderBlob blobs[4] = {{10, ShaderStage::Compute, msl.data(), msl.size(), "test_comp"},
                                {20, ShaderStage::Vertex, msl.data(), msl.size(), "test_vert"},
+                               {21, ShaderStage::Vertex, msl.data(), msl.size(), "test_vert_attr"},
                                {30, ShaderStage::Fragment, msl.data(), msl.size(), "test_frag"}};
         blobs[0].group[0] = 64;
+        const VertexLayout layouts[] = {gpu_test::attr_layout()};
         id<MTLCommandQueue> q = [d newCommandQueue];
         std::string error;
-        int failed = 1;
-        {
+        int failed = 0;
+        for (int run = 0; run < 2; ++run) {  // (as tests/gpu_vk: twice, the second with the first's pipeline cache, empty here)
+            const std::vector<std::uint8_t> cache = gpu_test::g_cache;
+            ShaderTable t{blobs, 4, layouts, 1, cache.data(), cache.size()};
             auto dev = rac::mtl::create_gpu_device((__bridge void*)d, (__bridge void*)q);
-            if (!dev || !dev->init({blobs, 3}, 2, error)) {
+            if (!dev || !dev->init(t, 2, error)) {
                 std::printf("[gpu-selftest] the device: %s\n", error.c_str());
                 return 1;
             }
-            failed = gpu_test::run_checks(*dev);
+            failed += gpu_test::run_checks(*dev);
         }
         std::printf("[gpu-selftest] %s: %s\n", d.name.UTF8String, failed == 0 ? "passed" : "FAILED");
         return failed == 0 ? 0 : 1;

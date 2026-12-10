@@ -40,6 +40,29 @@ inline std::uint32_t pixel(const Buffer* rb, std::uint32_t w, std::uint32_t x, s
     std::memcpy(&v, rb->ptr + (y * w + x) * 4, 4);
     return v;
 }
+// Shader 21 and VertexLayout 1: a stream of these
+struct AttrVertex {
+    float pos[4];
+    std::uint32_t rgba;
+};
+inline VertexLayout attr_layout() {
+    VertexLayout l;
+    l.stride = sizeof(AttrVertex);
+    l.count = 2;
+    l.attrs[0] = {0, VertexFormat::F32x4, 0};
+    l.attrs[1] = {1, VertexFormat::U8x4Norm, 16};
+    return l;
+}
+struct Timed {
+    int n = 0, bad = 0;
+};
+inline Timed g_timed;
+inline std::vector<std::uint8_t> g_cache;  // (the pipeline cache's data after the checks)
+inline void on_time(void*, int lane, const char* name, double b, double e, double submit) {
+    ++g_timed.n;
+    if (!(e >= b) || submit <= 0 || name == nullptr || lane < 1 || lane > 2) ++g_timed.bad;
+    std::printf("[gpu-selftest]   pass %s (lane %d): %.3f ms\n", name != nullptr ? name : "?", lane, e - b);
+}
 inline std::vector<char> load(const std::string& p) {
     std::ifstream f(p, std::ios::binary);
     return {std::istreambuf_iterator<char>(f), {}};
@@ -60,6 +83,9 @@ inline int run_checks(Device& d) {
     Image* target2 = dev->make_image(ImageKind::Target, W, W, 1, 1);
     Image* target3 = dev->make_image(ImageKind::Target, W, W, 1, 1);
     Image* target4 = dev->make_image(ImageKind::Target, W, W, 1, 1);
+    Image* target5 = dev->make_image(ImageKind::Target, W, W, 1, 1);
+    Image* target6 = dev->make_image(ImageKind::Target, W, W, 1, 1);
+    Buffer* stream = dev->make_buffer(BufferKind::Vertex, 3 * sizeof(AttrVertex));
     Image* small = dev->make_image(ImageKind::Picture, W / 2, W / 2, 1, 1);
     Image* depth = dev->make_image(ImageKind::Depth, W, W, 1, 1);
     Image* tex = dev->make_image(ImageKind::Texture, 4, 4, 2, 3);
@@ -69,7 +95,12 @@ inline int run_checks(Device& d) {
         {{-1, -1, 0.5f, 1}, {1, 0, 0, 1}, {}},  {{1, -1, 0.5f, 1}, {1, 0, 0, 1}, {}},  {{-1, 1, 0.5f, 1}, {1, 0, 0, 1}, {}},   // red, top-left half
         {{-1, -1, 0.75f, 1}, {0, 1, 0, 1}, {}}, {{3, -1, 0.75f, 1}, {0, 1, 0, 1}, {}}, {{-1, 3, 0.75f, 1}, {0, 1, 0, 1}, {}},  // green, all
         {{-1, -1, 0.5f, 1}, {1, 1, 1, 1}, {0, 0, 0, 0}}, {{3, -1, 0.5f, 1}, {1, 1, 1, 1}, {2, 0, 0, 0}}, {{-1, 3, 0.5f, 1}, {1, 1, 1, 1}, {0, 2, 0, 0}},
+        // (6.) the winding: the left half's triangle top-left, top-right, bottom-left (red), the right half's the other way (green)
+        {{-1, -1, 0.5f, 1}, {1, 0, 0, 1}, {}}, {{0, -1, 0.5f, 1}, {1, 0, 0, 1}, {}}, {{-1, 1, 0.5f, 1}, {1, 0, 0, 1}, {}},
+        {{0, -1, 0.5f, 1}, {0, 1, 0, 1}, {}},  {{0, 1, 0.5f, 1}, {0, 1, 0, 1}, {}},  {{1, -1, 0.5f, 1}, {0, 1, 0, 1}, {}},
     };
+    const AttrVertex av[] = {{{-1, -1, 0, 1}, 0xffffff00u}, {{3, -1, 0, 1}, 0xffffff00u}, {{-1, 3, 0, 1}, 0xffffff00u}};  // cyan
+    std::memcpy(stream->ptr, av, sizeof av);
     std::memcpy(verts->ptr, v, sizeof v);
     std::uint64_t off = 0, offs[2][3];
     for (std::uint32_t layer = 0; layer < 2; ++layer)
@@ -82,7 +113,11 @@ inline int run_checks(Device& d) {
         }
     const float inline_colours[2][4] = {{0, 0, 1, 1}, {1, 1, 0, 1}};  // blue, yellow
 
+    g_timed = {};
+    const bool timed = dev->caps().timestamps;
+    dev->set_gpu_time(on_time, nullptr);
     dev->begin_slot(0);
+    dev->pass_begin(1, "draws");
     {
         Bindings b;
         b.buffers[0] = in;
@@ -101,6 +136,15 @@ inline int run_checks(Device& d) {
     const float clear[4] = {0, 0, 0, 1}, clear_depth = 1.0f;
     PipeKey k;
     k.vs = 20, k.fs = 30;
+    PipeKey ka = k;
+    ka.vs = 21;
+    ka.vertex_layout = 1;
+    PipeKey kc = k;
+    kc.cull = 1;
+    {
+        const PipeKey warm[] = {k, ka, kc};
+        dev->warm_pipelines(warm, 3);
+    }
     {  // 2. the depth test
         dev->begin_rendering(target, depth, clear, &clear_depth);
         PipeKey kd = k;
@@ -145,6 +189,25 @@ inline int run_checks(Device& d) {
         check(dev->draw(k, b, 6, 3), "the frame sampled");
         dev->end_rendering();
     }
+    {  // 6. a vertex stream with attributes; the winding (cull back: counter-clockwise in Vulkan's framebuffer is the front)
+        dev->begin_rendering(target5, nullptr, clear, nullptr);
+        Bindings b;
+        b.vertices = stream;
+        set_push(b, FragPush{0, 0, 0});
+        check(dev->draw(ka, b, 0, 3), "the stream's triangle drawn");
+        dev->end_rendering();
+        dev->begin_rendering(target6, nullptr, clear, nullptr);
+        Bindings bc;
+        bc.buffers[0] = verts;
+        set_push(bc, FragPush{0, 0, 0});
+        check(dev->draw(kc, bc, 9, 6), "the two windings drawn, back faces culled");
+        dev->end_rendering();
+    }
+    dev->pass_begin(2, "copies");
+    Buffer* rb6 = dev->make_buffer(BufferKind::Readback, W * W * 4);
+    Buffer* rb7 = dev->make_buffer(BufferKind::Readback, W * W * 4);
+    dev->read_image(target5, rb6, 0);
+    dev->read_image(target6, rb7, 0);
     dev->read_image(target, rb[0], 0);
     dev->read_image(depth, rb[1], 0);
     dev->read_image(target2, rb[2], 0);
@@ -167,10 +230,18 @@ inline int run_checks(Device& d) {
     check(pixel(rb[3], W, 10, 32) == 0xffff0000u && pixel(rb[3], W, 50, 32) == 0xff00ffffu, "4. two views: blue left, yellow right (inline data)");
     check(pixel(rb[4], W, 10, 32) == 0xffff0000u && pixel(rb[4], W, 50, 32) == 0xff00ffffu, "5. the blit to a picture, sampled as the frame");
     check(pixel(rb[5], 4, 0, 0) == 0xff00ffffu && pixel(rb[5], 4, 3, 3) == 0xff00ffffu, "5. a rectangle read back");
+    check(pixel(rb6, W, 32, 32) == 0xffffff00u, "6. a vertex stream with attributes (cyan)");
+    check(pixel(rb7, W, 8, 16) == 0xff000000u && pixel(rb7, W, 40, 16) == 0xff00ff00u, "6. cull back: the left (clockwise on screen) culled, the right kept");
+    // (Vulkan: one a pass; Metal: one a command buffer, where its GPU clock is given)
+    if (timed) check(g_timed.bad == 0 && (g_timed.n == 2 || (std::strcmp(dev->tag(), "gpu-mtl") == 0 && g_timed.n <= 1)), "7. the passes' GPU times");
+    g_cache = dev->pipeline_cache_data();
+    check(std::strcmp(dev->tag(), "gpu-vk") != 0 || !g_cache.empty(), "8. the pipeline cache's data");
+    std::printf("[gpu-selftest]   winding %08x %08x, pipeline cache %zu bytes, %d timed passes\n", pixel(rb7, W, 8, 16), pixel(rb7, W, 40, 16), g_cache.size(), g_timed.n);
     std::printf("[gpu-selftest]   pixels %08x %08x | %08x | %08x %08x | %08x %08x\n", pixel(rb[0], W, 10, 10), pixel(rb[0], W, 54, 54), pixel(rb[2], W, 32, 32),
                 pixel(rb[3], W, 10, 32), pixel(rb[3], W, 50, 32), pixel(rb[4], W, 10, 32), pixel(rb[4], W, 50, 32));
     for (Buffer* x : {in, out, verts, staging, rb[0], rb[1], rb[2], rb[3], rb[4], rb[5]}) dev->destroy(x);
-    for (Image* x : {target, target2, target3, target4, small, depth, tex}) dev->destroy(x);
+    for (Buffer* x : {stream, rb6, rb7}) dev->destroy(x);
+    for (Image* x : {target, target2, target3, target4, target5, target6, small, depth, tex}) dev->destroy(x);
     return g_failed;
 }
 
