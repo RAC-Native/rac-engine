@@ -47,6 +47,34 @@
 
 namespace RAC_PS2_NS::ps2fpu {
 
+#if (defined(__PPC__) || defined(__powerpc__)) && !defined(__powerpc64__)
+#define RAC_PS2_FPU_PPC32 1
+// 32-bit PowerPC (the Wii U, rac1 port/wiiu): the FPSCR directly, as the C library's fenv may be a stub there. Its last field
+// (bits 28-31) holds XE, NI (the non-IEEE mode: denormals flushed to zero) and RN (the rounding: 0 nearest, 1 toward zero).
+inline unsigned ppc_fpscr() {
+    double d;
+    __asm__ volatile("mffs %0" : "=f"(d));
+    uint64_t u;
+    std::memcpy(&u, &d, 8);
+    return static_cast<unsigned>(u);
+}
+inline void ppc_set_rn(unsigned rn) {  // RN only (bits 30-31, set one bit at a time)
+    if (rn & 2u) __asm__ volatile("mtfsb1 30"); else __asm__ volatile("mtfsb0 30");
+    if (rn & 1u) __asm__ volatile("mtfsb1 31"); else __asm__ volatile("mtfsb0 31");
+}
+inline void ppc_set_last_field(unsigned f) {  // XE, NI, RN at once (bits 28-31)
+    switch (f & 15u) {  // (mtfsfi takes an immediate)
+#define RAC_PS2_FPSCR_CASE(n) \
+    case n: __asm__ volatile("mtfsfi 7, " #n); break;
+        RAC_PS2_FPSCR_CASE(0) RAC_PS2_FPSCR_CASE(1) RAC_PS2_FPSCR_CASE(2) RAC_PS2_FPSCR_CASE(3) RAC_PS2_FPSCR_CASE(4)
+        RAC_PS2_FPSCR_CASE(5) RAC_PS2_FPSCR_CASE(6) RAC_PS2_FPSCR_CASE(7) RAC_PS2_FPSCR_CASE(8) RAC_PS2_FPSCR_CASE(9)
+        RAC_PS2_FPSCR_CASE(10) RAC_PS2_FPSCR_CASE(11) RAC_PS2_FPSCR_CASE(12) RAC_PS2_FPSCR_CASE(13) RAC_PS2_FPSCR_CASE(14)
+        RAC_PS2_FPSCR_CASE(15)
+#undef RAC_PS2_FPSCR_CASE
+    }
+}
+#endif
+
 // enter_ee_rounding() ran (the thread rounds toward zero)
 inline bool g_ee_chop = false;
 
@@ -121,6 +149,9 @@ inline void enter_ee_rounding() {
 #else
     if (const char* e = std::getenv(RAC_PS2_ENV_PREFIX "FPU_NEAREST"); e != nullptr && e[0] == '1') return;
 #endif
+#if defined(RAC_PS2_FPU_PPC32)
+    __asm__ volatile("mtfsfi 7, 5");  // XE = 0, NI = 1 (denormals to zero), RN = 01 (toward zero)
+#else
     std::fesetround(FE_TOWARDZERO);
 #if defined(__SSE__) || defined(__x86_64__)
     _mm_setcsr(_mm_getcsr() | 0x8040u);  // MXCSR FTZ (bit 15) | DAZ (bit 6)
@@ -135,9 +166,11 @@ inline void enter_ee_rounding() {
     fpcr |= (1ull << 24);
     __asm__ volatile("msr fpcr, %0" ::"r"(fpcr));
 #endif
+#endif  // RAC_PS2_FPU_PPC32
     g_ee_chop = true;
-#if defined(RAC_PS2_FPU_RAW) && RAC_PS2_FPU_RAW
-    // (the raw forms: only on a thread that chops; on by default)
+#if defined(RAC_PS2_FPU_RAW) && RAC_PS2_FPU_RAW && !defined(RAC_PS2_FPU_PPC32)
+    // (the raw forms: only on a thread that chops; on by default. Not on the Wii U: its FPSCR's non-IEEE mode is not SSE's FTZ and
+    // DAZ the forms rely on - rac1 port/wiiu left them off)
     const auto mode = [](const char* name) {
         const char* e = std::getenv(name);
         return e == nullptr || *e == '\0' ? 1 : std::atoi(e);
@@ -156,9 +189,16 @@ struct HostFpuModes {
 #if defined(__aarch64__)
     uint64_t fpcr = 0;
 #endif
+#if defined(RAC_PS2_FPU_PPC32)
+    unsigned fpscr_last = 0;  // (XE, NI, RN)
+#endif
 };
 inline HostFpuModes host_fpu_modes() {
     HostFpuModes m;
+#if defined(RAC_PS2_FPU_PPC32)
+    m.fpscr_last = ppc_fpscr() & 15u;
+    return m;
+#endif
     m.round = std::fegetround();
 #if defined(__SSE__) || defined(__x86_64__)
     m.csr = _mm_getcsr();
@@ -169,6 +209,10 @@ inline HostFpuModes host_fpu_modes() {
     return m;
 }
 inline void set_host_fpu_modes(const HostFpuModes& m) {
+#if defined(RAC_PS2_FPU_PPC32)
+    ppc_set_last_field(m.fpscr_last);
+    return;
+#endif
     std::fesetround(m.round);
 #if defined(__SSE__) || defined(__x86_64__)
     _mm_setcsr(m.csr);
@@ -199,12 +243,21 @@ private:
 // files' "emit" lines drifted so through the debug menu's Save: 0.800 -> 0.795 after five saves).
 class NearestScope {
 public:
+#if defined(RAC_PS2_FPU_PPC32)
+    NearestScope() : prev_(static_cast<int>(ppc_fpscr() & 3u)) {
+        if (prev_ != 0) ppc_set_rn(0);
+    }
+    ~NearestScope() {
+        if (prev_ != 0) ppc_set_rn(static_cast<unsigned>(prev_));
+    }
+#else
     NearestScope() : prev_(std::fegetround()) {
         if (prev_ != FE_TONEAREST) std::fesetround(FE_TONEAREST);
     }
     ~NearestScope() {
         if (prev_ != FE_TONEAREST) std::fesetround(prev_);
     }
+#endif
     NearestScope(const NearestScope&) = delete;
     NearestScope& operator=(const NearestScope&) = delete;
 
