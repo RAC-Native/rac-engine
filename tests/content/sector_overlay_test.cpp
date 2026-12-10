@@ -3,6 +3,7 @@
 #include <rac/content/sector_overlay.h>
 
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -62,18 +63,52 @@ int main(int argc, char** argv) {
         fs::create_directories(p.parent_path());
         std::ofstream(p, std::ios::binary).write(std::string(n, static_cast<char>(v)).data(), static_cast<std::streamsize>(n));
     };
+    // (the disc: sector s holds bytes s; a patch's .orig the stamp of the sectors it replaces there)
+    auto disc_of = [](std::uint64_t lba, std::uint64_t n) {
+        std::vector<std::uint8_t> v;
+        for (std::uint64_t s = lba; s < lba + n; ++s) v.insert(v.end(), 16, static_cast<std::uint8_t>(s));
+        return v;
+    };
+    auto orig = [&](const fs::path& p, std::uint64_t lba, std::uint64_t n) {
+        const auto v = disc_of(lba, n);
+        char hex[40];
+        std::snprintf(hex, sizeof hex, "fnv1a64 %016llx\n", static_cast<unsigned long long>(SectorOverlay::stamp(v.data(), v.size())));
+        std::ofstream(p) << hex;
+    };
     put(root / "m1" / "sectors" / "00000040.bin", 32, 7);
+    orig(root / "m1" / "sectors" / "00000040.orig", 0x40, 2);
     put(root / "m1" / "sectors" / "notasector.bin", 16, 7);
     put(root / "m1" / "sectors" / "00000050.txt", 16, 7);
+    put(root / "m1" / "sectors" / "00000060.bin", 16, 7);  // (no .orig: refused)
     put(root / "m2" / "sectors" / "00000041.bin", 16, 8);
+    orig(root / "m2" / "sectors" / "00000041.orig", 0x41, 1);
     put(root / "m2" / "sectors" / "00000042.bin", 16, 8);
+    orig(root / "m2" / "sectors" / "00000042.orig", 0x42, 1);
+    put(root / "m2" / "sectors" / "00000044.bin", 16, 8);
+    orig(root / "m2" / "sectors" / "00000044.orig", 0x45, 1);  // (made from another disc: its sectors differ here)
+    SectorOverlay none(16);
+    none.set_log([&](const std::string& s) { log.push_back(s); });
+    CHECK(none.add_build(root / "m1", "m1") == 0);  // (no reader: nothing can be checked, nothing taken)
     SectorOverlay b(16);
     b.set_disc_sectors(100);
+    b.set_disc_reader([&](std::uint64_t lba, std::uint64_t n, void* dst) {
+        const auto v = disc_of(lba, n);
+        std::memcpy(dst, v.data(), v.size());
+        return lba + n <= 100;
+    });
     log.clear();
     b.set_log([&](const std::string& s) { log.push_back(s); });
     CHECK(b.add_build(root / "m1", "m1") == 1 && b.add_build(root / "m2", "m2") == 1 && b.add_build(root / "none", "x") == 0);
     dst.assign(48, 0);
     CHECK(b.apply(0x40, 3, dst.data()) && dst[0] == 7 && dst[16] == 7 && dst[32] == 8);
+    dst.assign(16, 0);
+    CHECK(!b.apply(0x44, 1, dst.data()) && !b.apply(0x60, 1, dst.data()));
+    bool other = false, unstamped = false;
+    for (const auto& l : log) {
+        other = other || l == "sectors/00000044.bin of m2: made from another disc (the sectors it replaces differ on this one): not used";
+        unstamped = unstamped || l == "sectors/00000060.bin of m1: no stamp of the disc's sectors it replaces (its .orig): not used";
+    }
+    CHECK(other && unstamped);
     for (const auto& l : log) std::printf("  %s\n", l.c_str());
 
     std::printf("%s\n", g_fail == 0 ? "sector_overlay: all checks passed" : "sector_overlay: checks failed");

@@ -12,6 +12,12 @@ namespace rac::content {
 
 namespace fs = std::filesystem;
 
+std::uint64_t SectorOverlay::stamp(const void* bytes, std::size_t n) {
+    std::uint64_t h = 14695981039346656037ull;  // (FNV-1a, 64 bits: its offset basis; cook.cpp keeps rac1's own, a digit short)
+    for (std::size_t i = 0; i < n; ++i) h = (h ^ static_cast<const std::uint8_t*>(bytes)[i]) * 1099511628211ull;
+    return h;
+}
+
 std::size_t SectorOverlay::add_build(const fs::path& build_dir, const std::string& mod) {
     std::error_code ec;
     const fs::path dir = build_dir / "sectors";
@@ -31,6 +37,27 @@ std::size_t SectorOverlay::add_build(const fs::path& build_dir, const std::strin
         }
         std::ifstream in(f, std::ios::binary);
         std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const std::string name = "sectors/" + f.filename().string() + " of " + mod;
+        std::ifstream o(fs::path(f).replace_extension(".orig"));
+        std::string word, hex;
+        if (!(o >> word >> hex) || word != "fnv1a64" || hex.size() != 16) {
+            say(name + ": no stamp of the disc's sectors it replaces (its .orig): not used");
+            continue;
+        }
+        if (!read_) {
+            say(name + ": the disc cannot be read to check it: not used");
+            continue;
+        }
+        if (!bytes.empty() && bytes.size() % sector_ == 0) {  // (else add() says why it is refused)
+            std::vector<std::uint8_t> disc(bytes.size());
+            const bool got = read_(lba, bytes.size() / sector_, disc.data());
+            char want[17];
+            std::snprintf(want, sizeof want, "%016llx", static_cast<unsigned long long>(stamp(disc.data(), disc.size())));
+            if (!got || hex != want) {
+                say(name + ": made from another disc (the sectors it replaces differ on this one): not used");
+                continue;
+            }
+        }
         if (add(lba, std::move(bytes), mod)) ++n;
     }
     return n;

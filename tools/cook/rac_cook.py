@@ -82,10 +82,7 @@ def cook_rac3_gameplay(mod, build, log, data_root=None):
             with open(os.path.join(src, name)) as f:
                 doc = json.load(f)
             first, data = rac3_gameplay.gameplay_sectors(iso, doc)
-            out = os.path.join(build, "sectors", "%08x.bin" % first)
-            os.makedirs(os.path.dirname(out), exist_ok=True)
-            with open(out, "wb") as f:
-                f.write(data)
+            rac3_gameplay.write_sectors(build, iso, first, data)
             log.append(f"gameplay/{name}: level {doc['level']} -> sectors/{first:08x}.bin ({len(data) // 2048} sectors)")
         except Exception as e:
             bad += 1

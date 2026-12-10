@@ -112,6 +112,15 @@ int main(int argc, char** argv) {
     const CookResult d = lost.cook(CookRequest{mod, root / "build2", root / "data"});
     CHECK(!d.ok && d.log.find("could not run tools/cook/rac_cook.py") != std::string::npos);
 
+    // a step whose inputs are another subtree than its name (a game's own: rac3's reads gameplay/): its stamp is that subtree's
+    ToolCooker own(ToolStep{"own-step", "gameplay", 3}, tools);
+    CHECK(own.version() == 3 && std::string(own.name()) == "own-step");
+    const auto before = own.inputs(mod);
+    put(mod / "own-step" / "x.json", "{}");
+    CHECK(own.inputs(mod) == before);
+    put(mod / "gameplay" / "level01.json", "{}");
+    CHECK(own.inputs(mod) != before);
+
     std::printf("%s\n", g_fail == 0 ? "cook_tools: all checks passed" : "cook_tools: checks failed");
     return g_fail == 0 ? 0 : 1;
 }

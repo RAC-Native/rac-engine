@@ -26,8 +26,9 @@ is in its kind's class list (the block at 0x30 / 0x3c / 0x48: a count, then the 
     python3 tools/cook/rac3_gameplay.py to-json <iso> <level> <out.json>      the level's gameplay file as a document
     python3 tools/cook/rac3_gameplay.py unpack <iso> <level> <out.bin>        the level's gameplay file, unpacked
     python3 tools/cook/rac3_gameplay.py to-bin <in.json> <out.bin> [--wad]    the document back to the file (--wad: packed)
-    python3 tools/cook/rac3_gameplay.py sectors <iso> <in.json> <build dir>   the document as the disc's sectors it replaces:
-        <build>/sectors/<first sector>.bin (rac::content's SectorOverlay; packed, in place, refused when larger)
+    python3 tools/cook/rac3_gameplay.py sectors <iso> <in.json> <build dir> [--larger-unpacked]   the document as the disc's
+        sectors it replaces: <build>/sectors/<first sector>.bin and .orig, the stamp of the disc's sectors (rac::content's
+        SectorOverlay; packed, in place: refused when it packs larger, or unpacks larger without --larger-unpacked)
     python3 tools/cook/rac3_gameplay.py check <iso> [level ...]               every level through the document and back
     python3 tools/cook/rac3_gameplay.py survey <iso>                          the instance blocks' layout on every level
     python3 tools/cook/rac3_gameplay.py list <in.json>                        the instances, one a line
@@ -130,17 +131,44 @@ def gameplay_place(iso, level):
     return head[1] + head[8], head[9]
 
 
-def gameplay_sectors(iso, doc):
+def fnv1a64(b):
+    """FNV-1a 64 of `b` (the stamp rac::content's SectorOverlay checks a patch's disc with)."""
+    h = 0xcbf29ce484222325
+    for c in b:
+        h = ((h ^ c) * 0x100000001b3) & 0xffffffffffffffff
+    return h
+
+
+def gameplay_sectors(iso, doc, larger_unpacked=False):
     """The sectors an edited gameplay document puts on the disc: (first sector, bytes), the file packed by wad_compress and
     padded with zeros to the sectors the disc gives it (the game reads that many; the stream's head says where it ends). In
     place only: a file that packs larger than the disc's is refused (the game sizes its buffer from the LEVEL header's count,
-    level_load.md section 4; a larger count is not tried yet)."""
+    level_load.md section 4; a larger count is not tried yet), and so is one larger unpacked than the disc's unless
+    `larger_unpacked`."""
     first, count = gameplay_place(iso, doc["level"])
-    packed = wad_compress(from_doc(doc))
+    data = from_doc(doc)
+    disc_size = len(wad_decompress(level_gameplay_packed(iso, doc["level"])))
+    if len(data) > disc_size and not larger_unpacked:
+        raise ValueError(f"level {doc['level']}: the edited file is {len(data)} bytes unpacked, more than the disc's "
+                         f"{disc_size}: not placed (where the game unpacks it, a larger file is not tried yet)")
+    packed = wad_compress(data)
     if len(packed) > count * SECTOR:
         raise ValueError(f"level {doc['level']}: the edited file packs to {len(packed)} bytes, more than the disc's "
                          f"{count} sectors ({count * SECTOR} bytes): not placed")
     return first, packed + bytes(count * SECTOR - len(packed))
+
+
+def write_sectors(build, iso, first, data):
+    """A patch of the disc's sectors for SectorOverlay: <build>/sectors/<first>.bin, and beside it <first>.orig, the FNV-1a
+    64 of the sectors it replaces on the disc it was made from (another disc's are not replaced: the overlay refuses it)."""
+    with open(iso, "rb") as f:
+        orig = read_sectors(f, first, len(data) // SECTOR)
+    out = os.path.join(build, "sectors", "%08x" % first)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out + ".bin", "wb") as f:
+        f.write(data)
+    with open(out + ".orig", "w") as f:
+        f.write("fnv1a64 %016x\n" % fnv1a64(orig))
 
 # ---- WAD LZ (Going Commando's stream; the decoder is rac3-native-game src/formats/wad_lz.cpp's, line for line) ----
 
@@ -527,13 +555,10 @@ def main(argv):
         with open(argv[3], "wb") as f:
             f.write(wad_compress(data) if argv[4:] == ["--wad"] else data)
         return 0
-    if cmd == "sectors" and len(argv) == 5:
+    if cmd == "sectors" and len(argv) in (5, 6):
         with open(argv[3]) as f:
-            first, data = gameplay_sectors(argv[2], json.load(f))
-        out = os.path.join(argv[4], "sectors", "%08x.bin" % first)
-        os.makedirs(os.path.dirname(out), exist_ok=True)
-        with open(out, "wb") as f:
-            f.write(data)
+            first, data = gameplay_sectors(argv[2], json.load(f), argv[5:] == ["--larger-unpacked"])
+        write_sectors(argv[4], argv[2], first, data)
         print(f"sectors/{first:08x}.bin: {len(data) // SECTOR} sectors")
         return 0
     if cmd == "check" and len(argv) >= 3:

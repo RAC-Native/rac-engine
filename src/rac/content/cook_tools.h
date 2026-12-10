@@ -16,12 +16,25 @@
 
 namespace rac::content {
 
+// A step of rac_cook.py: its name, the mod's subtree it reads (its inputs' stamp), its version (a build of another is made
+// again: raise it when the step changes what it writes, docs/compat.md names each raise)
+struct ToolStep {
+    std::string name;
+    std::string inputs;
+    std::int64_t version = 1;
+};
+// The engine's own steps: textures (textures/), models (models/)
+ToolStep tool_step(const std::string& name);
+
 class ToolCooker : public Cooker {
 public:
-    // step: one of rac_cook.py's steps ("textures", "models"; a game's own, as "rac3-gameplay", by its name); its third
-    // argument the request's data_root
-    ToolCooker(std::string step, std::filesystem::path tools_dir, std::string python = {});
-    const char* name() const override { return step_.c_str(); }
+    // A step of rac_cook.py (a game's own, as "rac3-gameplay" reading gameplay/, by its ToolStep); the request's data_root its
+    // last argument
+    ToolCooker(ToolStep step, std::filesystem::path tools_dir, std::string python = {});
+    // One of the engine's own steps by its name (tool_step)
+    ToolCooker(const std::string& step, std::filesystem::path tools_dir, std::string python = {})
+        : ToolCooker(tool_step(step), std::move(tools_dir), std::move(python)) {}
+    const char* name() const override { return step_.name.c_str(); }
     std::int64_t version() const override;
     std::uint64_t inputs(const std::filesystem::path& mod_dir) const override;
     std::vector<std::string> outputs() const override;  // the record and the log (the converted files depend on the mod)
@@ -33,7 +46,7 @@ public:
     std::optional<BuildRecord> read_record(const std::filesystem::path& build_dir) const;
 
 private:
-    std::string step_;
+    ToolStep step_;
     std::filesystem::path tools_dir_;
     std::string python_;
 };

@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.join(TOOLS, "cook"))
 import rac3_gameplay as g  # noqa: E402
 
 LEVEL = 1
+STEP = ("gameplay", "1")  # (rac3's step: its inputs the mod's gameplay/, its version)
 TABLE = "mrp/world/level1/textures_tie.mrpt"
 
 
@@ -51,7 +52,7 @@ def main(argv):
     run(sys.executable, os.path.join(TOOLS, "cook", "textures.py"), "export", os.path.join(assets, "generated", TABLE), table_dir)
 
     # cooked by ToolCooker, each step's build usable
-    run(tool, "cook", "rac3-gameplay", mod, build, assets, TOOLS)
+    run(tool, "cook", "rac3-gameplay", mod, build, assets, TOOLS, *STEP)
     run(tool, "cook", "textures", mod, build, assets, TOOLS)
 
     # the gameplay file as the game reads it: through the overlay, the edited one; without the mod, the disc's
@@ -70,6 +71,32 @@ def main(argv):
         assert g.wad_decompress(f.read()) == original, "without the mod, the disc's file"
     other_first, other_count = g.gameplay_place(iso, 28)
     assert "the disc's" in run(tool, "read", iso, other_first, other_count, got, build), "another level: the disc's"
+
+    # a patch made from another disc: refused, the disc's read; then the mod's source edited: its build is old
+    orig = os.path.join(build, "sectors", "%08x.orig" % first)
+    with open(orig) as f:
+        stamp = f.read()
+    with open(orig, "w") as f:
+        f.write("fnv1a64 0123456789abcdef\n")
+    out = run(tool, "read", iso, first, count, got, build)
+    assert "made from another disc" in out and "the disc's" in out, "a patch whose disc differs is refused"
+    with open(orig, "w") as f:
+        f.write(stamp)
+    moby["position"][0] += 1.0
+    with open(os.path.join(mod, "gameplay", "level01.json"), "w") as f:
+        json.dump(doc, f)
+    r = subprocess.run([tool, "check", "rac3-gameplay", mod, build, *STEP], capture_output=True, text=True)
+    assert "the mod's files changed since its build" in r.stdout and r.returncode == 1, r.stdout
+    # a file larger unpacked than the disc's: refused unless asked for
+    big = json.loads(json.dumps(doc))
+    blk = next(rg for rg in big["regions"] if rg.get("instances") == "moby")
+    blk["records"].append(json.loads(json.dumps(blk["records"][0])))
+    try:
+        g.gameplay_sectors(iso, big)
+        raise SystemExit("FAIL: a file larger unpacked was placed")
+    except ValueError as e:
+        assert "more than the disc's" in str(e)
+    g.gameplay_sectors(iso, big, larger_unpacked=True)
 
     # the texture table as the game looks it up: the mod's, byte-identical to the one exported
     out = run(tool, "resolve", os.path.join(assets, "generated"), "textures", TABLE, build).splitlines()
