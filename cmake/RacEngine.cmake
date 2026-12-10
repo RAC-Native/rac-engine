@@ -25,11 +25,11 @@ function(rac_engine_check_game)
     if(NOT RAC_GAME_NAMESPACE MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")
         message(FATAL_ERROR "rac-engine: RAC_GAME_NAMESPACE '${RAC_GAME_NAMESPACE}' is not a C++ identifier.")
     endif()
-    # (the views and players, DESIGN.md 12.3 and online.md section 4: separate counts, both optional. kMaxViews: what is
-    # drawn at once (split screen), 1 .. 4; kMaxPlayers: who is in the game here, at least one per view; unset: 1 view, as
-    # many players as views)
-    if(DEFINED RAC_GAME_MAX_VIEWS AND NOT RAC_GAME_MAX_VIEWS MATCHES "^[1-4]$")
-        message(FATAL_ERROR "rac-engine: RAC_GAME_MAX_VIEWS is '${RAC_GAME_MAX_VIEWS}'; it is 1 .. 4 (the views drawn at once).")
+    # (the views and players, DESIGN.md 12.3, online.md section 4, online-n0.md section 1: separate counts, both optional.
+    # kMaxViews: the views the sim keeps, view v player v's; kMaxPlayers: the players, local or remote, at least the views;
+    # unset: 1 view, as many players as views. How many views a machine draws, and where, is presentation)
+    if(DEFINED RAC_GAME_MAX_VIEWS AND NOT RAC_GAME_MAX_VIEWS MATCHES "^[1-9][0-9]?$")
+        message(FATAL_ERROR "rac-engine: RAC_GAME_MAX_VIEWS is '${RAC_GAME_MAX_VIEWS}'; it is 1 .. 99 (the views the sim keeps).")
     endif()
     if(DEFINED RAC_GAME_MAX_PLAYERS)
         set(_views 1)
@@ -38,7 +38,7 @@ function(rac_engine_check_game)
         endif()
         if(NOT RAC_GAME_MAX_PLAYERS MATCHES "^[1-9][0-9]?$" OR RAC_GAME_MAX_PLAYERS LESS _views)
             message(FATAL_ERROR "rac-engine: RAC_GAME_MAX_PLAYERS is '${RAC_GAME_MAX_PLAYERS}'; it is 1 .. 99 and at least "
-                "RAC_GAME_MAX_VIEWS (${_views}): every view is a local player's.")
+                "RAC_GAME_MAX_VIEWS (${_views}): view v is player v's.")
         endif()
     endif()
     # (the API window: this level and the one before)

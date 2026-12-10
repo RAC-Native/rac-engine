@@ -527,7 +527,9 @@ void VkGpuDevice::destroy(Image* mi) {
 }
 
 void VkGpuDevice::to_layout(VImg& im, VkImageLayout to) {
-    if (*im.layout == to) return;
+    // (already there: nothing, except a transfer's destination written again, whose writes must follow the earlier ones: a
+    // clear, then a copy or a blit into it; the barrier below, in the same layout)
+    if (*im.layout == to && to != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) return;
     auto b = vk_struct<VkImageMemoryBarrier2>(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2);
     b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
@@ -1113,7 +1115,8 @@ bool VkGpuDevice::draw_instanced(const PipeKey& k, const Bindings& b, const Buff
 
 bool VkGpuDevice::draw_indirect(const PipeKey& k, const Bindings& b, const Buffer* cmds, std::uint64_t off, std::uint32_t n) {
     if (cmds == nullptr || !before_draw(k, b)) return false;
-    vkCmdDrawIndirect(cmd_, vbuf(cmds)->buf, off, n, sizeof(VkDrawIndirectCommand));
+    // (one command a call: several in one need the multiDrawIndirect feature, which the game's device may not enable)
+    for (std::uint32_t i = 0; i < n; ++i) vkCmdDrawIndirect(cmd_, vbuf(cmds)->buf, off + i * sizeof(VkDrawIndirectCommand), 1, sizeof(VkDrawIndirectCommand));
     return true;
 }
 

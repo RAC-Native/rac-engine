@@ -4,7 +4,7 @@
 name: gpu
 on:
   push:
-    branches: [design/gpu-device, 'ci/**']
+    branches: [design/gpu-device, design/deadlocked, 'ci/**']
   workflow_dispatch:
 jobs:
   vulkan:

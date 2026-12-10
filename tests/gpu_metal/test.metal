@@ -38,3 +38,17 @@ fragment float4 test_frag(VOut in [[stage_in]], constant FragPush& push [[buffer
     if (push.mode == 3u) return frame.sample(fs, in.uv);
     return in.colour;
 }
+
+// (tests/gpu_vk/test_indirect.comp, shader 11) the draws written by a compute pass (MTLDrawPrimitivesIndirectArguments)
+struct IndPush { uint first; uint n; };
+kernel void test_indirect(device uint* cmds [[buffer(0)]], constant IndPush& push [[buffer(8)]], uint i [[thread_position_in_grid]]) {
+    if (i < push.n) {
+        cmds[i * 4u] = 3u;
+        cmds[i * 4u + 1u] = 1u;
+        cmds[i * 4u + 2u] = push.first + 3u * i;
+        cmds[i * 4u + 3u] = 0u;
+    }
+}
+
+// (tests/gpu_vk/test_dst.frag, shader 31) the target's pixel (framebuffer fetch) plus the colour
+fragment float4 test_dst(VOut in [[stage_in]], float4 dst [[color(0)]]) { return float4(dst.rgb + in.colour.rgb, 1.0); }

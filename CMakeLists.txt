@@ -10,7 +10,7 @@
 #   set(RAC_GAME_NAMESPACE rac3)
 #   set(RAC_GAME_ENGINE_API 0)         # the engine API level the game is written against
 #   set(RAC_GAME_TRACE_ID 3)           # (optional) R1BT's game word; default RAC_GAME_ID (rac1 keeps 0)
-#   set(RAC_GAME_MAX_VIEWS 4)          # (optional) the views drawn at once, 1 .. 4 (split screen); default 1
+#   set(RAC_GAME_MAX_VIEWS 4)          # (optional) the views the sim keeps (view v player v's: split screen); default 1
 #   set(RAC_GAME_MAX_PLAYERS 4)        # (optional) the players in the game here, at least the views; default the views
 #   set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (optional) checked below
 #   set(RAC_GAME_RENDERER_ROW "Options > Graphics > Renderer")   # where its options choose the renderer (vk)

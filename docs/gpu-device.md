@@ -179,6 +179,34 @@ device and runs those checks on the machine's Metal device. It cannot be compile
 The arm64 runner was not picked up for capacity. The Vulkan job (llvmpipe) passed in the same run.
 
 
+## 6c. Deadlocked's renderer on the facade (2026-12-10, branch `design/deadlocked`)
+
+Deadlocked's MRP device (its `src/render/mrp/mrp_device.h` at `8fb60ae`, read only) maps onto `rac::gpu::Device` call by call.
+The mapping is written at the head of `tests/gpu_vk/dl_checks.h`, and checks 9 to 13 run it on every device after checks.h's:
+
+| Check | Deadlocked's call | On the facade |
+|---|---|---|
+| 9 | a compute pass writes the draws, then `draw_indirect` (its tfrag) | `dispatch`, `barrier_compute_to_draw`, `draw_indirect` |
+| 10 | `MrpBindings::reads_target`, `dst_read()` (`TfragFragmentDst`, C = Ad) | `PipeKey::reads_target`, `Caps::dst_read` |
+| 11 | `clear_image` (a depth image takes `rgba[0]`), `copy_regions` (`MrpCopy`) | `clear_image` / `clear_depth`, `copy_regions` (`CopyRegion`, the same fields) |
+| 12 | `upload_rows` / `read_rows` at a scale | `upload_rect` + `blit_image` (nearest) / `blit_image` + `read_rect`: the game's helpers on the facade (section 3) |
+| 13 | its split screen: four views on one target | `set_viewport` / `set_scissor` per view, one depth shared |
+
+The rest has the same calls under other names: `upload_texture` is `upload_image`, `ready_texture` is `sample`, push-chosen
+sampling is `Bindings::sampler`. `wrap_image`, `picture` and `begin_external` (its composite) are the same calls, not run here:
+they need another device's objects.
+
+What the checks found and fixed in the Vulkan device:
+- **A transfer written twice.** A clear followed by a copy or a blit into the same image had no barrier between the two writes.
+  The image was already in `TRANSFER_DST`, so `to_layout` emitted nothing; sync validation reported a write-after-write hazard.
+  `to_layout` now emits a barrier for `TRANSFER_DST` again, in the same layout.
+- **Several indirect draws in one call.** `vkCmdDrawIndirect` with a count above 1 needs `multiDrawIndirect`, which a game's device
+  may not enable. The device now issues one command per draw, as the Metal device already does.
+
+Run on the RTX 4070 Ti, the 890M (RADV) and llvmpipe: all pass, and validation with sync validation reports nothing. On Metal,
+check 10 runs only where `Caps::dst_read` is true (Apple GPUs). Elsewhere (Intel Macs, CI's paravirtual device if it is not
+Apple family 1) Deadlocked's `TfragFragmentDst` needs its fallback, as its own `dst_read()` already allows.
+
 ## 7. What is left before a game uses it
 
 1. Review this sketch with rac2 and Deadlocked: do the PipeKey and Bindings fields cover each game's draws? Compare against

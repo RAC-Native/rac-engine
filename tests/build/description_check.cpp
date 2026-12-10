@@ -3,6 +3,8 @@
 #include <rac/core/env.h>
 #include <rac/core/game.h>
 
+#include <type_traits>
+
 namespace {
 constexpr bool same(const char* a, const char* b) {
     for (; *a != 0 && *a == *b; ++a, ++b) {}
@@ -26,5 +28,10 @@ static_assert(rac::game::kMaxViews == EXPECT_VIEWS && rac::game::kMaxPlayers == 
 static_assert(rac::game::kMaxViews == 1 && rac::game::kMaxPlayers == 1, "unset: one view, one player");
 #endif
 static_assert(sizeof(rac::game::PerView<int>) == sizeof(int) * rac::game::kMaxViews, "one T per view");
+// (the three indices are distinct types: a pad slot is not a player, nor a player a view)
+static_assert(!std::is_convertible_v<rac::PadSlot, rac::PlayerId> && !std::is_convertible_v<rac::PlayerId, rac::ViewId> &&
+                  !std::is_convertible_v<int, rac::ViewId>,
+              "PlayerId, ViewId and PadSlot do not convert into one another");
+static_assert(rac::index(rac::player_of(rac::ViewId{1})) == 1, "view v is player v's");
 
 int rac_description_check() { return rac::game::kId; }

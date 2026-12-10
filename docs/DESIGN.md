@@ -520,7 +520,10 @@ in the engine now; each is cheaper now than as an API break later.
    version: the camera's C2 (camera.md), the hero's view, the pad's input. A game's description gives `kMaxViews` (1 for rac1
    and rac2; 4 for RAC3, whose multiplayer program is split screen for two to four players: [online.md](online.md) section 1,
    corrected 2026-12-10). One view stays the only case run until a game draws two. Players, views and pad slots are separate
-   indices ([online.md](online.md) section 4).
+   indices ([online.md](online.md) section 4). Since 2026-12-10 (branch `design/deadlocked`) the description has
+   `RAC_GAME_MAX_VIEWS` and `RAC_GAME_MAX_PLAYERS` (unset: 1, and as many players as views). `rac/core/views.h` has the
+   distinct types `PlayerId`, `ViewId`, `PadSlot` and `PerView<T, N>`, with no count, so a game's units may include it.
+   `rac/core/game.h` gives `kMaxViews` and `kMaxPlayers` to the engine's `.cpp` files.
 4. **The prefix**: `DL_` (11.4 above).
 5. **Online play stays out**: Deadlocked's port stubs it offline at the SCE-RT boundary; the engine has no network module.
    The design of a future one, `rac::net`, and what the contracts must allow for it now: [online.md](online.md) (2026-12-10,

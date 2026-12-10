@@ -4,7 +4,7 @@
 #                       machine code as before; used only in the engine's .cpp files (they see rac_game_config.h)
 # rac::core has no dependency of its own: env.h's rac_game_config.h resolves only inside an engine module that links
 # rac_game_config PRIVATE (rac_engine_add_module does), so the description never reaches a game's units. Later:
-#   rac/core/views.h    PlayerId, ViewId, PadSlot, PerView<T, N>: the indices of every per-player / per-view contract (no
+#   rac/core/views.h    PlayerId, ViewId, PadSlot (distinct types), PerView<T, N>: the indices of every per-player / per-view contract (no
 #                       count: a game's units may include it)
 #   rac/core/game.h     the description's values for the engine's .cpp files (kId, kMaxViews, kMaxPlayers), from rac_game_config.h
 rac_engine_add_module(core)
