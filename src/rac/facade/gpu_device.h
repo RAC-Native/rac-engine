@@ -1,0 +1,210 @@
+// rac/facade/gpu_device.h: the thin GPU device the shared renderers draw through (docs/DESIGN.md 12.2, docs/gpu-device.md).
+// SKETCH (design/gpu-device, 2026-12-10): no game includes it yet, no implementation exists; tests/facade compiles it and a
+// null device against it. Drawn from rac2-native-game 9883cd7 src/render/gs/gs_device.h (GsDevice) and Deadlocked's 8fb60ae
+// src/render/mrp/mrp_device.h (MrpDevice, itself after GsDevice): the operations both make, without the GS's own (its rows
+// scaled through a copy, its ties, its tfrags: they stay the game's, on top of this one: docs/gpu-device.md section 3).
+//
+// A device, one per graphics API (Vulkan over rac::vk's context; Metal), owns the GPU's objects and turns each call into its
+// API's commands in the order the calls come. It decides nothing. The calls come from one thread (the drawing's).
+//
+// Unlike the facades of stage B (a game's header, resolved at compile time) this is a run-time interface: the API is chosen
+// at run time (Vulkan or Metal, the options' renderer row), and a call is a command recorded, not an accessor read in a loop.
+//
+// What every device must run (MoltenVK and Metal included): no 64-bit floats in shaders; the provoking vertex is the first
+// (PipeKey::provoking_last 0) unless the device says otherwise (Caps::provoking_last); push data at most kPushBytes (Vulkan's
+// guaranteed minimum); at most kBuffers storage buffers a draw. No default arguments on the virtuals (an override would not
+// inherit them).
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+namespace rac::gpu {
+
+constexpr int kMaxSlots = 3;          // command buffers in flight (rac2's kGsSlots, Deadlocked's kMrpSlots)
+constexpr int kBuffers = 8;           // storage buffers a draw or a dispatch sees (set 0, bindings 0 .. kBuffers - 1)
+constexpr std::uint32_t kPushBytes = 128;
+constexpr std::uint32_t kInlineBytes = 1024;  // (Bindings::inline_data) a draw's own constant data beyond the push, e.g. a CLUT
+
+// ---- resources ----
+enum class BufferKind : std::uint8_t {
+    Vertex,    // a vertex stream
+    Index,     // 32-bit indices
+    Storage,   // read and written by shaders and the CPU
+    Staging,   // the CPU's data for an upload
+    Readback,  // a copy's destination (read_image, read_rows)
+    Indirect,  // draw / dispatch commands written by the GPU or the CPU
+};
+// Mapped while it lives: the CPU writes and reads `ptr` directly (unified memory on Apple, host-visible elsewhere)
+struct Buffer {
+    std::uint8_t* ptr = nullptr;
+    std::uint64_t size = 0;
+    BufferKind kind = BufferKind::Storage;
+
+protected:
+    Buffer() = default;
+    ~Buffer() = default;
+};
+
+enum class ImageKind : std::uint8_t {
+    Target,   // RGBA8 drawn into; copied from and to, sampled, read back; read by its own pixels where Caps::dst_read
+    Depth,    // 32-bit float depth
+    Texture,  // RGBA8 layers with their mips, sampled
+    Picture,  // an RGBA8 picture handed to the window's renderer (picture()), or one wrapped (wrap_image)
+};
+struct Image {
+    ImageKind kind = ImageKind::Texture;
+    std::uint32_t w = 0, h = 0, layers = 1, mips = 1;
+
+protected:
+    Image() = default;
+    ~Image() = default;
+};
+
+struct Rect {
+    std::int32_t x = 0, y = 0;
+    std::uint32_t w = 0, h = 0;
+};
+struct CopyRegion {
+    std::int32_t sx = 0, sy = 0, dx = 0, dy = 0;
+    std::uint32_t w = 0, h = 0;
+};
+
+// ---- shaders and pipelines ----
+// Shaders by number: the game's table (its SPIR-V for Vulkan, its MSL for Metal), handed to init. The engine's shared
+// renderers will add theirs to the game's table (docs/gpu-device.md section 4).
+using ShaderId = std::uint32_t;
+struct ShaderBlob {
+    ShaderId id = 0;
+    const void* code = nullptr;  // SPIR-V words or MSL source, by the device's API
+    std::uint64_t size = 0;
+    const char* entry = "main";
+};
+struct ShaderTable {
+    const ShaderBlob* blobs = nullptr;
+    std::uint32_t count = 0;
+};
+
+// Everything a pipeline is made from; two draws with equal keys use the same pipeline. Numbers are Vulkan's (a device maps
+// them to its own API's)
+struct PipeKey {
+    ShaderId vs = 0, fs = 0;
+    std::uint8_t blend = 0;          // 0 off; else on with the factors and the operation below
+    std::uint8_t blend_op = 0;       // VkBlendOp
+    std::uint8_t src = 1, dst = 0;   // VkBlendFactor (colour)
+    std::uint8_t src_a = 1, dst_a = 0;  // VkBlendFactor (alpha)
+    std::uint8_t depth_test = 0;     // VkCompareOp + 1 (0: no test)
+    std::uint8_t depth_write = 0;
+    std::uint8_t write_mask = 0xf;   // R G B A
+    std::uint8_t topology = 0;       // 0 triangle list, 1 triangle strip, 2 line list, 3 point list
+    std::uint8_t cull = 0;           // 0 none, 1 back (counter-clockwise front), 2 front
+    std::uint8_t provoking_last = 0; // (Caps::provoking_last) flat shading from the last vertex
+    std::uint8_t vertex_stride = 0;  // bytes of a vertex in the bound Vertex stream (0: no vertex input, shaders pull)
+    std::uint8_t reads_target = 0;   // (Caps::dst_read) the fragment shader reads the target's pixel
+    std::uint8_t pad[2] = {};
+    std::uint32_t variant = 0;       // the game's own bits (rac2's kGsPipe* shader choices): part of the key, not read by the device
+};
+
+// Sampling a texture
+struct Sampler {
+    std::uint8_t linear = 0, mip_linear = 0, clamp_u = 1, clamp_v = 1;
+};
+
+// What a draw or a dispatch binds besides its pipeline
+struct Bindings {
+    const Buffer* buffers[kBuffers] = {};
+    std::uint64_t offsets[kBuffers] = {};
+    const Buffer* vertices = nullptr;  // (PipeKey::vertex_stride) the vertex stream
+    std::uint64_t vertex_offset = 0;
+    const Image* texture = nullptr;    // a Texture or a Target (none: a white 1x1)
+    Sampler sampler;
+    const Image* frame = nullptr;      // a second image readable by the shaders (a Picture or a Target; none: a black 1x1)
+    std::uint8_t push[kPushBytes] = {};
+    std::uint32_t push_size = 0;
+    const void* inline_data = nullptr;  // up to kInlineBytes the device copies into the slot's own memory (a CLUT)
+    std::uint32_t inline_size = 0;
+    float blend_const = 0.0f;           // the blend's constant factor
+};
+
+// ---- what a device can do ----
+struct Caps {
+    bool dst_read = false;        // a draw reads its target's pixel (PipeKey::reads_target)
+    bool indexed = true;          // draw_indexed
+    bool instanced = false;       // draw_instanced
+    bool indirect = false;        // draw_indirect
+    bool compute = false;         // dispatch
+    bool provoking_last = false;  // PipeKey::provoking_last honoured
+    bool timestamps = false;      // pass_begin / pass_end measure (rac::prof::gpu_time)
+    std::uint32_t max_image = 8192;  // the largest image's side
+};
+
+class Device {
+public:
+    virtual ~Device() = default;
+    virtual bool init(const ShaderTable& shaders, int slots, std::string& error) = 0;
+    virtual const Caps& caps() const = 0;
+    virtual const char* tag() const = 0;  // the logs' prefix ("gpu-vk")
+
+    // ---- resources (null: failed) ----
+    virtual Buffer* make_buffer(BufferKind kind, std::uint64_t size) = 0;
+    virtual void destroy(Buffer* b) = 0;  // (the GPU done with it: after its slot's wait or wait_idle)
+    virtual Image* make_image(ImageKind kind, std::uint32_t w, std::uint32_t h, std::uint32_t layers, std::uint32_t mips) = 0;
+    virtual void destroy(Image* im) = 0;
+    // An image the window's renderer (or another API object) owns, seen as one of ours: a VkImage / MTLTexture
+    virtual Image* wrap_image(ImageKind kind, std::uint32_t w, std::uint32_t h, const void* native) = 0;
+    // What the window's renderer shows for a Picture (its own type: rac2's VkPicture / MtlPicture)
+    virtual const void* picture(Image* im) = 0;
+    // (optional) the pipelines earlier runs made, made now (a device without a cache: nothing)
+    virtual void warm_pipelines() {}
+
+    // ---- slots: a slot's commands are recorded between begin_slot and submit_slot ----
+    virtual void wait_slot(int slot) = 0;            // its last submission done on the GPU
+    virtual void begin_slot(int slot) = 0;
+    virtual std::uint64_t submit_slot(int slot) = 0;  // (the microseconds spent waiting for the queue)
+    virtual void wait_idle() = 0;
+    // Recording into a command buffer the caller owns (the window's frame: rac1 / rac3's rac::vk renderers) instead of a slot's,
+    // until end_external; nothing is submitted. `slot` names the per-slot memory (inline data, descriptors) to use
+    virtual void begin_external(const void* native_cmd, int slot, bool fresh) = 0;
+    virtual void end_external() = 0;
+
+    // ---- transfers, outside a rendering ----
+    virtual void upload_image(Image* im, std::uint32_t layer, std::uint32_t mip, const Buffer* src, std::uint64_t off) = 0;
+    virtual void upload_rect(Image* im, Rect r, const Buffer* src, std::uint64_t off) = 0;  // rows of r.w RGBA8 pixels
+    virtual void clear_image(Image* im, const float rgba[4]) = 0;
+    virtual void clear_depth(Image* depth, float value) = 0;
+    virtual void copy_regions(Image* src, Image* dst, const CopyRegion* r, std::uint32_t n) = 0;
+    virtual void blit_image(Image* src, Rect s, Image* dst, Rect d, bool linear) = 0;
+    virtual void read_image(Image* im, Buffer* dst, std::uint64_t off) = 0;  // mip 0, layer 0; read when the slot is done
+    virtual void read_rect(Image* im, Rect r, Buffer* dst, std::uint64_t off) = 0;
+    virtual void sample(Image* im) = 0;  // the image sampled by what follows (a Target after it was drawn into or copied)
+
+    // ---- compute ----
+    virtual void dispatch(ShaderId cs, const Bindings& b, std::uint32_t gx, std::uint32_t gy, std::uint32_t gz) = 0;
+    virtual void barrier_compute_to_draw() = 0;
+
+    // ---- rendering ----
+    // Into `target` (and `depth`, or none); a clear each when its pointer is not null, else kept
+    virtual void begin_rendering(Image* target, Image* depth, const float* clear_rgba, const float* clear_depth) = 0;
+    virtual void end_rendering() = 0;
+    // A view's rectangle (split screen: each view its own viewport and scissor inside one rendering, docs/gpu-device.md 5)
+    virtual void set_viewport(float x, float y, float w, float h, float zmin, float zmax) = 0;
+    virtual void set_scissor(Rect r) = 0;
+    // False: not drawn (no pipeline for the key)
+    virtual bool draw(const PipeKey& k, const Bindings& b, std::uint32_t first, std::uint32_t count) = 0;
+    virtual bool draw_indexed(const PipeKey& k, const Bindings& b, const Buffer* ib, std::uint32_t first, std::uint32_t count,
+                              std::int32_t vbase) = 0;
+    virtual bool draw_instanced(const PipeKey&, const Bindings&, const Buffer* /*ib*/, std::uint32_t /*first*/, std::uint32_t /*count*/,
+                                std::int32_t /*vbase*/, std::uint32_t /*first_inst*/, std::uint32_t /*ninst*/) {
+        return false;
+    }
+    virtual bool draw_indirect(const PipeKey&, const Bindings&, const Buffer* /*cmds*/, std::uint64_t /*off*/, std::uint32_t /*n*/) {
+        return false;
+    }
+
+    // ---- the GPU's time (Caps::timestamps): a segment of the slot's work, reported to rac::prof::gpu_time on the profiler's
+    // GPU lane `lane` when the slot is done (docs/profiler-lanes.md, L3) ----
+    virtual void pass_begin(int /*lane*/, const char* /*name*/) {}
+    virtual void pass_end() {}
+};
+
+}  // namespace rac::gpu

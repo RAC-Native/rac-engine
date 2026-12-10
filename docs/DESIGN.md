@@ -514,6 +514,7 @@ in the engine now; each is cheaper now than as an API break later.
    Metal renderer, through `RAC_GAME_VK_APPLE_SOURCES`, its Metal one). rac1 and rac3 keep calling `rac::vk` until their
    renderers move, so nothing they run changes. The interface keeps to what MoltenVK runs: no 64-bit floats in shaders, the
    provoking vertex stated. Written as a facade before any rendering facade of stage B or D.
+   Sketch: [gpu-device.md](gpu-device.md) (branch `design/gpu-device`, `src/rac/facade/gpu_device.h`, `rac::gpu`).
 3. **N players and N views in the contracts.** Split-screen (Deadlocked's co-op and local multiplayer) needs a view per
    player. Every contract that names "the camera", "the hero" or "the pad" takes a view or player index from its first
    version: the camera's C2 (camera.md), the hero's view, the pad's input. A game's description gives `kMaxViews` (1 for rac1

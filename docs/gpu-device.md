@@ -1,0 +1,101 @@
+# The GPU device facade (DESIGN.md 12.2): a sketch
+
+Status: **sketch**, on branch `design/gpu-device` (from `engine-1.0`), 2026-12-10. No game includes it, and no device
+implements it. `tests/facade/run.sh <engine>` compiles `src/rac/facade/gpu_device.h` with a recording null device and
+checks the calls of a small two-view renderer. It passes with g++, clang++ and MinGW, warnings as errors. Nothing a game
+builds changes.
+
+## 1. What it is for
+
+The engine's shared renderers (stage D) need a thin device to draw through:
+
+- rac2 and Deadlocked already draw through such a device: `GsDevice` for the GS replica, and Deadlocked's `MrpDevice` for
+  its native 3D, which copies `GsDevice`'s style.
+- rac1 and rac3 record into `rac::vk`'s context directly.
+
+`rac::gpu::Device` is the part of those two interfaces that a shared renderer needs. Its implementations will be:
+
+- **Vulkan**: on `rac::vk`'s context, so rac1 and rac3's own renderers are untouched. They can also call it through
+  `begin_external`, inside their own command buffer.
+- **Metal**: from rac2's `metal_gs_device.mm` and rac1's Metal renderer (`RAC_GAME_VK_APPLE_SOURCES`).
+
+It is a run-time interface, with virtual calls. The stage B facades are compile-time headers that a game supplies, but here
+the graphics API is chosen at run time from the options' renderer row, and each call records a command rather than reading
+an accessor inside a hot loop.
+
+## 2. Sources, read only
+
+| Source | Pin | What it gives |
+|---|---|---|
+| rac2-native-game `src/render/gs/gs_device.h` | 9883cd7 | slots, the resource kinds, `picture()`, transfers, the draw key with a game variant, the caps, the GPU pass timers |
+| deadlocked-native-game `src/render/mrp/mrp_device.h` | 8fb60ae | shaders by number, a generic `PipeKey` (blend, depth, topology, cull), `Bindings` (8 storage buffers, a texture, a second image, a 128-byte push), compute, indirect draws, `wrap_image`, `begin_external`, viewport and scissor |
+| deadlocked-native-game `src/render/gs/gs_device.h` | 8fb60ae | rac2's `GsDevice`, with the MRP, ties and tfrags removed (its own comment). A second copy of rac2's GS replica is a candidate for an engine module (section 3) |
+
+## 3. Where each operation goes
+
+### rac2 `GsDevice` → `rac::gpu::Device`
+
+| rac2 | here | note |
+|---|---|---|
+| `make_buffer` / `make_image` / `destroy` | the same | `GsImageKind::Copy`, `Present`, `MrpTarget`, `MrpDepth` become `Target`, `Picture`, `Target`, `Depth` |
+| `picture` | `picture` | |
+| `wait_slot` / `begin_slot` / `submit_slot` / `wait_idle` | the same | `submit_slot` keeps returning the µs waited for the queue |
+| `clear_texture` / `clear_depth` / `clear_target` | `clear_image`, `clear_depth` | |
+| `upload_texture` | `upload_image` | |
+| `copy_regions` / `copy_image` / `blit_image` / `sample` | the same | rac2's "then sampled" is an explicit `sample` |
+| `read_image` | `read_image` / `read_rect` | |
+| `begin_rendering` / `end_rendering` | the same | clears are passed as arguments |
+| `draw` / `draw_indexed` / `draw_instanced` | the same | `GsDrawKey` splits into `PipeKey` (rac2's `kGsPipe*` bits go in `variant`, and the blend, depth and mask fields are explicit) and `Bindings` (`GsPush` in `push`, the CLUT in `inline_data`) |
+| `warm_pipelines` | the same | |
+| `pass_mark` / `passes_on` | `pass_begin` / `pass_end` | the times go to `rac::prof::gpu_time` (profiler-lanes L3) |
+| `upload_rows` / `read_rows` (a frame scaled through a copy) | **the game's** (GS core) | built from `upload_rect` / `read_rect` + `blit_image` |
+| `present_copy` / `present_upload` / `present_begin` / `present_end` | **the game's** | built from `clear_image` + `copy_regions` / `blit_image` / `upload_image` + `sample` on a `Picture` |
+| `set_tie_buffers` / `use_tie` / `tfrag()` / `GsTfrag` | **the game's** | rac2's MRP: buffers in `Bindings`, its shaders in its table |
+| `ambient_occlusion` | **the game's** for now | an engine pass on `dispatch` / `draw` once a second game wants it |
+| `init(tie, tie_verify)` / `init_mrp` | `init(shaders, slots)` | each game's shader table replaces the flags |
+
+### Deadlocked `MrpDevice` → `rac::gpu::Device`
+
+Nearly one to one: `MrpShader` becomes `ShaderId` (the game's table), and `MrpPipeKey` and `MrpBindings` grow the fields
+rac2 needs:
+
+- `PipeKey`: separate alpha factors, `provoking_last`, `vertex_stride`, `reads_target`, `variant`.
+- `Bindings`: `vertices`, `sampler`, `inline_data`.
+
+`upload_rows` / `read_rows` (integer scale, `x0`) are Deadlocked's version of rac2's GS operations: they stay the game's,
+as above. `begin_external`, `wrap_image`, `dispatch`, `barrier_compute_to_draw` and `draw_indirect` are taken as they are.
+
+### A later module: the GS replica
+
+rac2 and Deadlocked each hold a GS core (`gs_core.cpp`) on top of the same device. Once `rac::gpu` has a Vulkan device, the
+core and its row and present helpers could become an engine module (`rac::gs`) written against `rac::gpu::Device`. That is
+a stage-D decision for after the ports, recorded here so that nothing in the device blocks it.
+
+## 4. Shaders
+
+Every shader is a number in a table that the game passes to `init`:
+
+- SPIR-V for Vulkan, MSL for Metal: the device takes whichever its API reads.
+- The engine's shared renderers will ship their own shaders and append them to the game's table, from a range the engine
+  reserves (to decide with the first shared renderer).
+- MoltenVK and Metal rules, which every shader must follow: no 64-bit floats, the provoking vertex given in the key, at most
+  `kPushBytes` (128) of push data. Larger per-draw constants go through `inline_data`; the device copies them into the
+  slot's memory, which is how rac2's 1 KiB CLUT travels.
+
+## 5. Views (split screen, online)
+
+The device knows nothing about players. A view is a rectangle: `set_viewport` and `set_scissor` inside a single rendering,
+or a target of its own per view.
+
+The shared renderer that draws "the world for view *v*" takes `ViewId` exactly as camera.md's C2 and
+`docs/online-n0.md` (branch `net`) define it: 0 .. `kMaxViews` - 1, and view *v* belongs to player *v*. With
+`kMaxViews` 4 (RAC3's split screen, Deadlocked's co-op and local multiplayer), the null-device test draws two views of one
+target.
+
+## 6. What is left before a game uses it
+
+1. Review this sketch with rac2 and Deadlocked: do the PipeKey and Bindings fields cover each game's draws? Compare against
+   rac2's `vk_gs_device.cpp` and Deadlocked's `vk_mrp_device.cpp` draw by draw.
+2. A Vulkan device on `rac::vk`'s context. Proof: Deadlocked's `--mrp-selftest`, ported, run on it headless.
+3. A Metal device, from rac2's `metal_gs_device.mm`.
+4. Only then the first shared renderer (stage D). rac1 and rac3 keep calling `rac::vk` until their renderers move.
