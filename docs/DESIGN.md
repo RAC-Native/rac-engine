@@ -246,7 +246,7 @@ Every step is done in rac3 first. rac1 is only read, from pinned commits.
 | A2 (done 2026-12-07, rac3) | `profiler` (zones from the game's `.def`), `jobs`, `vk` (knobs for ray tracing; rac3's `get_scissor` / `read_image_region` added) | gate, plus a Vulkan headless tour, since the gate's tours use OpenGL |
 | A3 (done 2026-12-08, rac3) | `verify`: the R1BT / R1BD format, `verify_trace.py` (rac3's, a superset of rac1's), `guard_report.py`, the guard core with per-game range sets | gate, plus both games' traces read by the engine's tool |
 | A4 | the runtime headers the generated units reach (`ee_types.h`, `vu_native.h`, `vu_xgkick.h`, `vu_interpreter.h` first, in the game's namespace: 12.7; then `vu_native_fast.h`, the union of rac1's NEON twins and rac3's `fin_m`), then `ee_thread`, `ee_timer` | the same objects (debug information aside) for units compiled with the old and the moved headers; the game's gate with its full rebuild of the 41 units, one heavy process at a time |
-| A5 | the interpreters and replicas (`ee_interpreter`, `vu_interpreter` (rac1's is 3x rac3's), `sif`, `iop`, `gs`, `ee_memory`) | not stage-A-identical: each one changes what a game runs. Oracle batches, `RAC3_VU_SELFCHECK`, gate |
+| A5 ([a5.md](a5.md)) | the interpreters and replicas (`ee_interpreter`, `vu_interpreter` (rac1's is 3x rac3's), `sif`, `iop`, `gs`, `ee_memory`) | not stage-A-identical: each one changes what a game runs. Oracle batches, `RAC3_VU_SELFCHECK`, gate |
 
 **A1 done (2026-12-07, rac3).**
 
