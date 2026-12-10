@@ -131,6 +131,8 @@ The engine owns the transport, sessions and synchronisation; the game's own netw
 
 ## 4. What the engine contracts must account for now
 
+Items 1 and 2 are worked out as a proposal for the contract threads in [online-n0.md](online-n0.md) (2026-12-10).
+
 Cheap now, an API break later. None changes what a game runs today; each is a rule or an index added before the contract
 ships.
 
