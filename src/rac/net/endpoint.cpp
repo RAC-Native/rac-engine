@@ -282,6 +282,7 @@ void Endpoint::discover(const Address& where, uint64_t) {
 
 void Endpoint::update(uint64_t now) {
     if (!valid()) return;
+    transport_->poll(now);
     uint8_t buf[kMaxPacketSize + 1];
     Address from;
     int n;

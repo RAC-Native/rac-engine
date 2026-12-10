@@ -175,6 +175,12 @@ Address Address::loopback(uint32_t endpoint, uint16_t port) {
     return r;
 }
 
+Address Address::relay(uint32_t id) {
+    Address r = loopback(id);
+    r.family = Family::kRelay;
+    return r;
+}
+
 namespace {
 bool parse_port(const std::string& s, uint16_t& port) {
     if (s.empty() || s.size() > 5) return false;
@@ -296,9 +302,10 @@ std::string Address::to_string() const {
             std::snprintf(buf, sizeof buf, "]:%u", port);
             return s + buf;
         }
-        case Family::kLoopback: {
+        case Family::kLoopback:
+        case Family::kRelay: {
             const uint32_t n = bytes[0] | (bytes[1] << 8) | (bytes[2] << 16) | (static_cast<uint32_t>(bytes[3]) << 24);
-            std::snprintf(buf, sizeof buf, "loop:%u", n);
+            std::snprintf(buf, sizeof buf, family == Family::kRelay ? "relay:%u" : "loop:%u", n);
             return buf;
         }
         case Family::kNone: break;

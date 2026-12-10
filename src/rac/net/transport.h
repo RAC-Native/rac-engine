@@ -20,6 +20,8 @@ public:
     // one datagram into buf: its size, or -1 when none is waiting (never blocks)
     virtual int receive(Address& from, uint8_t* buf, size_t capacity) = 0;
     virtual Address local_address() const = 0;
+    // called by the Endpoint at the start of each update (a transport with its own state to keep alive: relay.h)
+    virtual void poll(uint64_t /*now_us*/) {}
 };
 
 // UDP over the OS (POSIX sockets, Winsock). Non-blocking; broadcast allowed (LAN discovery).

@@ -7,12 +7,13 @@
 #   rac/net/endpoint.h    Endpoint: handshake, unreliable / sequenced / reliable channels, blocks, LAN discovery
 #   rac/net/session.h     Session: host and guests, the player table, the lobby, the start, messages between members
 #   rac/net/lockstep.h    Lockstep: every player's inputs on every machine before each tick; desync detection
+#   rac/net/relay.h       RelayTransport, RelayServer: a session code and forwarding for players who cannot reach each other
 #   rac/net/crypto.h      the OS's random bytes, X25519, BLAKE2b, XChaCha20-Poly1305 (over Monocypher)
 # No knob, no environment variable; the OS (ws2_32 and bcrypt on Windows) and the vendored Monocypher.
 # Monocypher 4.0.2 (third_party/monocypher: BSD-2-Clause or CC0, THIRD_PARTY_NOTICES.md), compiled as C with the game's
 # flags like every engine source; only crypto.cpp includes it.
 enable_language(C)
-rac_engine_add_module(net SOURCES protocol.cpp loopback.cpp udp.cpp crypto.cpp endpoint.cpp session.cpp lockstep.cpp
+rac_engine_add_module(net SOURCES protocol.cpp loopback.cpp udp.cpp crypto.cpp endpoint.cpp session.cpp lockstep.cpp relay.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/monocypher/monocypher.c)
 if(WIN32)
     target_link_libraries(rac_net PRIVATE ws2_32 bcrypt)
