@@ -23,6 +23,10 @@ jobs:
         run: tests/facade/run.sh .
       - name: the Vulkan device's self-test
         run: tests/gpu_vk/run.sh . ../deps/volk-src ../deps/vulkan_headers-src/include
+      - name: G2b, the GS on the GPU against rac2's own (docs/gs.md sections 9 and 10; rac2's public repository at 9883cd7)
+        run: |
+          git init -q ../rac2 && git -C ../rac2 fetch -q --depth 1 https://github.com/RAC-Native/rac2-native-game.git 9883cd70be3a2e3e979d95133664bd65d23f771c
+          VOLK=../deps/volk-src VK_HEADERS=../deps/vulkan_headers-src/include tests/gs/run_g2b.sh ../rac2 FETCH_HEAD 60 1
   metal:
     strategy:
       fail-fast: false
