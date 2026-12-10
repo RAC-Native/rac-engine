@@ -4,6 +4,8 @@
 #   rac/ps2/vu_interpreter.h  the VU's state, GsPrimitive, the COP2 / micro program entry points, VuMicroRun
 #   rac/ps2/vu_xgkick.h       the XGKICK's GIF parse
 #   rac/ps2/vu_native.h       the ported micro programs' building blocks (namespace <game>::vun)
+#   rac/ps2/vu_native_fast.h  their four-lane SSE2 form: rac3's (fin_m for the EE's macro-mode ops) with rac1's ARM path
+#   rac/ps2/vu_simd_shim.h    rac1's NEON twins of the SSE2 subset (ARM only; Deadlocked's sse2neon not taken)
 # Their definitions (vu_interpreter.cpp, vu_xgkick.cpp ...) stay in each game until A5. rac2's VU headers differ (its FMAC
 # stall model: VuPipe's cycle fields, VUState::data_gen, the resolver): rac2 keeps its own until A5 unifies the interpreter.
 # The namespace: the headers open RAC_PS2_NS, the game's RAC_GAME_NAMESPACE, given here as the one definition the engine passes
