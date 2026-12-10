@@ -309,6 +309,44 @@ Three levels of crossing, in order of cost:
 A fan-made fifth game is a mod set of `kind: "game"` (later): its own levels, its classes from any game's registry, its code
 in plugins, run on one game's program as base (rac1's level mods already run on a chosen base level).
 
+### 8.1 RAC3's level source (the first step across games)
+
+rac1's mods place things in a text file (level.txt, rac1's own format); RAC3 has none. What one of its levels places
+is in the level's **gameplay file** on the disc: the LEVEL header's file at +0x20, WAD LZ packed (rac3-native-game
+`docs/reversing/level_load.md` sections 2 and 4; `languages.md` section 5 has its first words). The engine's tools now
+read it and write it back, so an editor and a cooker can work on RAC3's levels as on rac1's:
+
+- `tools/cook/rac3_gameplay.py`: the file read from the player's disc (read only, by sector, as the game does: the TOC
+  at sector 1001, the level table at TOC + 0x7400), unpacked (WAD LZ, rac3's decoder line for line), and turned into a
+  document `rac-gameplay-source` (JSON): the head's 40 words, then the file in regions. The three instance blocks are
+  decoded into records with named fields (the class, the position, the rotation or matrix, the uid, ...); every word
+  without a name is kept as `"+0xNN": "hex"`, every other block as its bytes. `to-bin` writes the file back, unpacked or
+  packed (`--wad`: literal packets only, no packet across a 4 KB block of the stream, the disc's own pad packet where
+  none fits).
+- The layouts, found on the NTSC-U disc and checked on all its 51 levels (`survey`): head words 0x30 / 0x34 the tie
+  class list and instances (0x60 bytes each), 0x3c / 0x40 the shrubs' (0x70), 0x48 / 0x4c the mobys' (0x88: the class at
+  +0x28, the position at +0x40, the rotation at +0x4c, the pvar index at +0x68 ...); each instance block a 16-byte head
+  (the count first), the records, then the padding to 16 bytes. Every record's class is in its kind's list, every
+  position finite and inside the level. On level 1: 735 mobys, 1,960 ties, 1,894 shrubs.
+- `tools/editor/gameplay_model.py`: the editor's model on that document, with level_model's interface (entities,
+  points, move, the record's text as JSON, save); `level_model.open_model()` picks it for a gameplay source, so
+  `rac_editor.py` opens a RAC3 level as it opens a level.txt.
+- **Proved**: every level of the disc through the document and back gives the disc's unpacked file byte for byte, and
+  the stored WAD LZ stream unpacks to it (`check`: 51 of 51); a moby, a tie and a shrub moved change their position's
+  bytes and nothing else, and moved back give the disc's file (level 1 and level 28, the one with the most shrubs); a
+  drag in the Tk editor on level 1 changed the one moby's x and nothing else; a record removed moves the blocks after it
+  and the head's offsets with them, and put back gives the file back (`tests/cook/test_rac3_gameplay.py`, on a file made
+  in the test).
+- **Not proved yet**: the game reading an edited file. RAC3 has no mod loader (M8 gives it `rac::content`; a level's
+  gameplay file is then one more file a mod replaces), and the file goes back on the disc only in its own sectors
+  (the load reads `align4k(count * 0x800)` bytes: a larger file needs the loader). Whether other blocks hold offsets
+  into the file (they would need moving with an added record) is open: only the head's are moved. A field named here
+  from its place and its values (the names follow rac1's moby placement and the Going Commando tools') is a guess until
+  the game's code that reads it is read; the bytes are kept either way.
+- **Next**, toward section 8's level 1: the same reader for rac2's gameplay file (Going Commando: the layout RAC3 keeps
+  almost field for field), the class lists turned into the registry's `rac3:<level>:moby:<class>` ids, and the cooker
+  that writes a mod's edited gameplay file through `Cooker` (section 4, L2) once RAC3 loads mods.
+
 ## 9. Online play and mods
 
 Online play has its own design, [online.md](online.md) (2026-12-10; DESIGN.md 12.5 and 12.9 point to it): `rac::net`, a
@@ -359,7 +397,8 @@ byte-identical**; rac3's is every engine object byte-identical while it does not
 | M6 | the extractor on one original level (Veldin), re-cooked unchanged | the build byte-identical to the disc's level |
 | M7 | the WebAssembly host (the same tables), the Arena compiled to wasm. First form done: `rac::script` (opt-in, on the game's `m3`), `sdk/wasm/rac1_mod_wasm.h` with six services (`log`, `bolts`, `bolts_add`, `hud_text`, `random`, `frame_count`) and three callbacks (section 5). Next: the profile's whole table given by the game, the loader, a budget per call; the Arena after M3 | `tests/script`: a mod in C compiled to wasm32 run by a stand-in game for 120 frames twice, the same log; its services reach the game; a pointer past its memory, a string with no end, its own trap, a missing export, a wrong argument count, an export taking or giving an i64 all refused with the game going on (a mutation that lets an unterminated string through fails it); an import nobody gives refused at load; no game's engine objects change. Then tour 08's trace byte-identical with the wasm plugin |
 | M8 | rac3 takes `rac::content` (its first mods: textures, disc files) | rac3's gate (vanilla unchanged) |
-| later | the shim of section 3 when rac1 reaches its stage 10; cross-game assets (8.1); the SDK's part of online (section 9) with `rac::net` | as each designs |
+| M9 | RAC3's level source (section 8.1): its gameplay file as a document and back, the editor on it. First form done: `tools/cook/rac3_gameplay.py`, `tools/editor/gameplay_model.py`. Next: rac2's, the registry's ids, the cooker through `Cooker` after M8 | every level of the disc byte-identical through the document (51 of 51) and through the stored WAD LZ stream; moves change their own bytes only (`tests/editor/test_gameplay_model.py` on levels 1 and 28; the Tk editor driven on level 1); `tests/cook/test_rac3_gameplay.py`; then an edited level seen in RAC3 |
+| later | the shim of section 3 when rac1 reaches its stage 10; cross-game assets (section 8, level 1); the SDK's part of online (section 9) with `rac::net` | as each designs |
 
 ## 12. Decisions (2026-12-10)
 

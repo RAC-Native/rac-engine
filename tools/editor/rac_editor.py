@@ -2,7 +2,7 @@
 """tools/editor/rac_editor.py - the editor's first form: a level's entities seen from above, selected, moved, edited and
 saved (docs/modding.md, section 7, step M5). Python 3 with Tk alone.
 
-    python3 tools/editor/rac_editor.py <level.txt>
+    python3 tools/editor/rac_editor.py <level.txt | a RAC3 level's gameplay source, .json>
 
 The map shows the level's entities seen from above (x to the right, y up, the game's units): objects as dots, trigger
 boxes as rectangles, rails and paths as lines, each kind in its colour. Click selects (the list on the right too); drag
@@ -21,14 +21,14 @@ from tkinter import messagebox
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import level_model as lm  # noqa: E402
 
-COLOURS = {"moby": "#e0a030", "object": "#40a0e0", "hero": "#30d060", "ship": "#30d060", "checkpoint": "#d040d0",
+COLOURS = {"tie": "#607080", "shrub": "#50a050", "moby": "#e0a030", "object": "#40a0e0", "hero": "#30d060", "ship": "#30d060", "checkpoint": "#d040d0",
            "entry": "#d0d040", "trigger": "#e04040", "rail": "#a0a0a0", "path": "#80c0c0"}
 
 
 class Editor:
     def __init__(self, root, path):
         self.root = root
-        self.model = lm.LevelModel(path)
+        self.model = lm.open_model(path)
         self.scale = 4.0
         self.cx, self.cy = 0.0, 0.0  # the map's centre in game units
         self.selected = None

@@ -217,6 +217,16 @@ class LevelModel:
             self.original = data
 
 
+def open_model(path):
+    """The model for a level's source: a RAC3 gameplay source (JSON, tools/cook/rac3_gameplay.py) or a level.txt."""
+    with open(path, "rb") as f:
+        head = f.read(256)
+    if head.lstrip().startswith(b"{") and b'"rac-gameplay-source"' in head:
+        import gameplay_model  # noqa: E402 (beside this file)
+        return gameplay_model.GameplayModel(path)
+    return LevelModel(path)
+
+
 def main(argv):
     if len(argv) >= 3 and argv[1] == "list":
         m = LevelModel(argv[2])
