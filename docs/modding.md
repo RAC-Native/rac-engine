@@ -391,8 +391,24 @@ read it and write it back, so an editor and a cooker can work on RAC3's levels a
   (word 13, 0xe0 bytes: the class, the draw distance, the matrix and position, then 0x80 bytes of static lighting) and the
   shrubs (word 15, 0x70 bytes: the class, the draw distance, the matrix and position, the colour) as the load reads them.
   All 19 levels of the NTSC-U disc through the document and back byte-identical, and packed by `wad_compress` 6 to 10% smaller than the disc's. `rac1-to-json` writes
-  a level's document; `rac1-disc-file` writes an edited one as a mod's `disc/levels/levelNN/gameplay_ntsc.bin`, packed and
-  padded to the disc file's size (rac1 takes a mod's disc file only at the original's size). `rac1_add_moby` adds a moby
+  a level's document; `rac1-disc-file` writes an edited one as a mod's disc files (`rac1_collision.rac1_mod_files`):
+  `disc/levels/levelNN/gameplay_ntsc.bin`, packed and padded to the disc file's size (rac1 takes a mod's disc file only
+  at the original's size), its PAL twin `gameplay_pal.bin`, and `data.wad` when a tie with collision was moved or copied
+  (each disc tie found in the document by its occlusion id, and on Gemlik Base and Quartu, where a few ids repeat, by its
+  class and order). On any of the 19 levels:
+
+  ```
+  python3 tools/cook/rac3_gameplay.py rac1-to-json <rac1 assets> 12 hoven.json
+  # edit hoven.json (the editor, gameplay_model.py move, rac1_add_moby / rac1_add_static / rac1_remove_moby)
+  python3 tools/cook/rac3_gameplay.py rac1-disc-file <rac1 assets> hoven.json <mods>/my-hoven
+  ```
+
+  The editor's window does the same with buttons (`rac_editor.py --rac1`, a guide in [editor.md](editor.md)).
+  `arena_acceptance.py levels` runs it on every level: the document through the editor's model and back
+  byte-identical, the mod's files unedited the disc's (no data.wad); then a still moby moved 1 along x, a tie with
+  collision raised 0.25 with its faces and a copy of a shrub 1 above it, all 19 levels in one mod, and a run of the
+  game into each level (the disc's and the mod's): the moby at its new place, the tie only at its new place, the
+  shrub's copy and its original, in the game's memory. `rac1_add_moby` adds a moby
   as rac1's composer places one (`level_compose.cpp` `place_mobys`): a copy of a record of the level appended after the
   others (the moby links and groups name records by their place, so appending moves none of them), a uid of its own,
   the spawn rule cleared but "gone once destroyed", no group; its pvars copied into an entry of their own, the words that
@@ -442,7 +458,7 @@ Limits found on the way, each with what it means:
   few hundred unpacked). It may grow unpacked by 0x10000 bytes at most, the budget rac1's composer allows its levels
   over their base file. The PAL file (`gameplay_pal.bin`, on the same disc: the game reads it in its 50 Hz mode, `level_load.cpp` with
   0x15ed80 set) is written too (`rac1_pal_disc_file`): the two differ only in the pvar data (block 22, values tuned for
-  50 Hz: Veldin 48 bytes, Batalia 294), so the PAL document is the edited one with the PAL bytes wherever the edit left
+  50 Hz: Veldin 48 bytes, Veldin's finale 318), so the PAL document is the edited one with the PAL bytes wherever the edit left
   the NTSC-U bytes as they were, and in a moby added as a copy, its original's PAL bytes (`rac1_pal_doc`). Checked
   statically on all 19 levels (the `editor` layer: each unedited document gives its PAL file byte-identical; with a
   moby copied and one removed, the PAL bytes everywhere but the edit's). rac1's port runs 60 Hz only (its 50 Hz mode is
@@ -481,9 +497,9 @@ Limits found on the way, each with what it means:
   collision by that offset alone (`level_setup.cpp` `level_collision_set(s4 + *(s3 + 0x14))`, rac1's
   `collision_span` ends a last block at the unpacked size) and lays its other memory (texture remaps, armor, the
   gameplay heap, the mobys) after the asset data's end. The asset data may then grow by the level's **memory room**
-  (`growth_room`): the distance from where its moby array ends to where Gemlik's (level 15, the fullest) ends, less
-  64 KB, measured from the game's log (`[orig] level N started: ..., mobys X..Y`): on Veldin 7.0 MB; Gemlik 0, Orxon
-  (6) 0 KB, Pokitaru (5) 24 KB, Hoven (13) 181 KB, Batalia (3) 244 KB; the rest 0.25 to 4 MB. The packed asset data
+  (`growth_room`): the distance from where its moby array ends to where Quartu's (level 15, the fullest) ends, less
+  64 KB, measured from the game's log (`[orig] level N started: ..., mobys X..Y`): on Veldin 7.0 MB; Quartu 0, Blarg
+  (6) 0 KB, Rilgar (5) 24 KB, Gemlik Base (13) 181 KB, Kerwan (3) 244 KB; the rest 0.25 to 4 MB. The packed asset data
   must still fit the file's part (rac1's packer leaves room: on Veldin 650 KB). Veldin's block moved to the end with
   nothing changed plays tour 01 byte-identical, the game's mobys 798,528 bytes further (the `editor` layer's
   control). (A move of the pad by more than 0.5 is not seen in tour 01: Ratchet starts on it, and below 31.23 another

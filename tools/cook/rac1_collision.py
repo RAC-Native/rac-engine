@@ -432,9 +432,9 @@ def copy_tie_collision(coll, points, like, at):
 # The room a level's asset data has to grow (North American disc). The game unpacks it at a fixed address and lays
 # the level's other memory (the texture remaps, the armor, the gameplay heap, the mobys last) after its end
 # (level_setup.cpp level_setup_body: `end`, `after`). Each level's moby array ends where the game's log says
-# (`[orig] level N started: ..., mobys X..Y`, rac1 39677a71, measured 2026-12-10); Gemlik (level 15) ends highest,
+# (`[orig] level N started: ..., mobys X..Y`, rac1 39677a71, measured 2026-12-10); Quartu (level 15) ends highest,
 # at 0x1f57cc0, so the game is known to run with its memory taken up to there. A level's asset data may grow by
-# the distance from its own end to Gemlik's, less a margin.
+# the distance from its own end to Quartu's, less a margin.
 VANILLA_UNPACKED = (16766912, 23908288, 20684480, 22492032, 20755968, 24005248, 24708864, 20033152, 19630144, 20717504,
                     20509568, 23314432, 22259008, 23905536, 23768512, 24059968, 22441664, 20673088, 22639168)
 MOBYS_END = (0x1858680, 0x1ed4580, 0x1d1ad80, 0x1f0ab40, 0x1bdd400, 0x1f41c80, 0x1f4a600, 0x1b61b40, 0x1bff840, 0x1cef6c0,
@@ -483,6 +483,62 @@ def edit_data_wad(raw, edit, level=None, relocate=False):
             raise ValueError(f"the asset data grows to {len(data)} bytes: past level {level}'s room "
                              f"({VANILLA_UNPACKED[level]} + {growth_room(level)})")
     return dw.with_data(data, collision_at=at), info
+
+
+def rac1_mod_files(assets, doc):
+    """A rac1 mod's disc files for an edited gameplay document (rac1-to-json, the editor): {path under disc/: bytes}.
+    The gameplay file (rac3_gameplay.rac1_disc_file) and its PAL twin (rac1_pal_disc_file); data.wad when a tie's
+    collision moves: each tie of the disc's file is found in the document by its occlusion id (unique on 17 levels; on
+    the two with repeats, Gemlik Base (13) and Quartu (15), by its class and order among them): one at another place has its faces
+    moved (move_tie_collision), each further one with that id (a copy, rac3_gameplay.rac1_add_static) gets a copy of
+    them (copy_tie_collision); ties without faces change nothing. A tie of the disc's missing from the document is
+    refused (ties are not removed)."""
+    import os
+    level = doc["level"]
+    files = dict([rac3_gameplay.rac1_disc_file(assets, doc), rac3_gameplay.rac1_pal_disc_file(assets, doc)])
+    disc = rac3_gameplay.to_doc(rac3_gameplay.wad_decompress(rac3_gameplay.rac1_gameplay_packed(assets, level)), level, "rac1")
+    old = [r for k, _, r in rac3_gameplay.instances(disc) if k == "tie"]
+    new = [r for k, _, r in rac3_gameplay.instances(doc) if k == "tie"]
+    by_id = {}
+    for r in new:
+        by_id.setdefault((r["occlusion_index"], r["class"]), []).append(r)
+    taken, jobs = {}, []
+    for r in old:
+        key = (r["occlusion_index"], r["class"])
+        k = taken.get(key, 0)
+        here = by_id.get(key, [])
+        if k >= len(here):
+            raise ValueError(f"level {level}: tie class {r['class']} at {r['position']} is not in the document (ties are not removed)")
+        taken[key] = k + 1
+        was = (list(r["matrix"]), list(r["position"]))
+        now = (list(here[k]["matrix"]), list(here[k]["position"]))
+        if now != was:
+            jobs.append(("move", r["class"], was, now))
+    for key, here in by_id.items():
+        olds = [r for r in old if (r["occlusion_index"], r["class"]) == key]
+        if not olds:
+            raise ValueError(f"level {level}: tie class {key[1]} with occlusion id {key[0]}: not a copy of one of the level's")
+        for r in here[len(olds):]:
+            jobs.append(("copy", key[1], (list(olds[0]["matrix"]), list(olds[0]["position"])),
+                         (list(r["matrix"]), list(r["position"]))))
+    if not jobs:
+        return files
+    path = os.path.join(assets, "disc", "levels", "level%02d" % level, "data.wad")
+    with open(path, "rb") as f:
+        raw = f.read()
+    done = []
+
+    def edit(coll, dw):
+        points = dw.tie_class_points()
+        for job, cls, was, now in jobs:
+            if cls not in points:
+                continue
+            got = (move_tie_collision if job == "move" else copy_tie_collision)(coll, points[cls], was, now)
+            done.append((job, cls, len(got)))
+    out, _ = edit_data_wad(raw, edit, level=level)
+    if out != raw:
+        files["levels/level%02d/data.wad" % level] = out
+    return files
 
 
 def check(assets):

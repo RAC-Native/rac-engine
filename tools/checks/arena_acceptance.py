@@ -17,6 +17,10 @@ rac::content. Two layers, each run on its own or both:
                                                            says the copy was used ("disc file ... from ...") and the
                                                            wrong size refused
 
+  levels   the editor's workflow on each of RAC1's 19 levels (levels()): the gameplay file through the document and the
+           editor's model byte-identical, the mod's files unedited the disc's; then three still mobys moved, a tie raised
+           with its collision, a shrub copied, all levels in one mod, and a run into each level (the disc's and the mod's)
+           finding them in the game's memory (--only 0,7: some levels)
   editor   the editor's path, end to end, on the same game: a level opened in the engine's editor model, one object moved
            2 units along x, cooked, loaded, and found moved in the game's behaviour trace, every other object in place.
            Each leg in a private copy of the assets and mods (under --out):
@@ -720,6 +724,166 @@ def added_check(a, tour, run_dir, level, cls, like, new):
     return bad
 
 
+LEVEL_NAMES = ("Veldin", "Novalis", "Aridia", "Kerwan", "Eudora", "Rilgar", "Blarg", "Umbris", "Batalia", "Gaspar",
+               "Orxon", "Pokitaru", "Hoven", "Gemlik", "Oltanis", "Quartu", "Kalebo III", "Drek's fleet", "Veldin finale")
+
+
+def run_level(a, assets, level, d, env=""):
+    """The game run headless into level `level` (RAC1_GOTO at frame 80, 1100 frames, its memory dumped at frame 1090):
+    (log text, memory)."""
+    os.makedirs(d, exist_ok=True)
+    log, ram = os.path.join(d, "game.log"), os.path.join(d, "ram.bin")
+    scope = f"systemd-run --user --scope -q -p MemoryMax={a.memory} -p MemorySwapMax=0 " if a.memory else ""
+    lock = f"flock {a.lock} " if a.lock else ""
+    subprocess.run(f"cd {a.game} && {lock}{scope}env RAC1_HEADLESS=1 RAC1_NO_MOVIES=1 RAC1_ASSETS={assets} "
+                   f"RAC1_GOTO={level}@80 RAC1_FRAMES=1100 RAC1_RAMHASH={d}/ramhash RAC1_RAMDUMP=1090,{ram} {env} "
+                   f"nice ./build/rac1-native > {log} 2>&1", shell=True)
+    text = open(log, "rb").read().decode("utf-8", "replace")
+    mem = open(ram, "rb").read(32 << 20) if os.path.exists(ram) else b""
+    return text, mem
+
+
+def spawned_mobys(text, mem, level):
+    """The spawned mobys in a run's memory: {uid: address}, from the game's log line `level N started: ... mobys X..Y`
+    (0x100 bytes each, the uid at +0xb2; the overlay's fixed addresses move with each level's image)."""
+    m = re.search(rf"level {level} started: mode \d+, mobys ([0-9a-f]+)\.\.([0-9a-f]+)", text)
+    if not m or not mem:
+        return {}
+    a0, a1 = int(m.group(1), 16), int(m.group(2), 16)
+    return {struct.unpack_from("<H", mem, p + 0xb2)[0]: p for p in range(a0, a1, 0x100)}
+
+
+def levels(a):
+    """The editor's workflow on each of the game's 19 levels: its gameplay file as a document, through the editor's model
+    and back; unedited, the mod's files (rac1_mod_files) the disc's (no data.wad); edited (a still moby moved 1 along x,
+    a tie with collision raised 0.25 with its faces, a copy of a shrub 1 above it), cooked into one mod and seen in the
+    game's memory in that level (a run per level, the disc's and the mod's)."""
+    import gameplay_model
+    import rac1_collision
+    import rac3_gameplay as g
+    out = os.path.abspath(a.out)
+    assets = os.path.join(out, "levels-assets")
+    private_assets(a.assets, assets)
+    mods = os.path.join(out, "levels-mods")
+    shutil.rmtree(mods, ignore_errors=True)
+    os.makedirs(os.path.join(mods, "levels-edit"))
+    with open(os.path.join(mods, "levels-edit", "mod.json"), "w") as f:
+        f.write('{"name": "Editor test, all levels", "author": "arena_acceptance.py", "version": "1", '
+                '"description": "Each level edited through the engine\'s editor"}\n')
+    want, disc_mem = {}, {}
+    bad = 0
+    picked = [int(x) for x in a.only.split(",")] if a.only else range(19)
+    for level in picked:
+        name = f"{LEVEL_NAMES[level]} ({level})"
+        packed = g.rac1_gameplay_packed(a.assets, level)
+        data = g.wad_decompress(packed)
+        doc = g.to_doc(data, level, "rac1")
+        src = os.path.join(out, "levels-docs", f"level{level:02d}.json")
+        os.makedirs(os.path.dirname(src), exist_ok=True)
+        with open(src, "w") as f:
+            json.dump(doc, f, indent=1)
+        gm = gameplay_model.GameplayModel(src)
+        gm.save()
+        back = json.load(open(src))
+        files = rac1_collision.rac1_mod_files(a.assets, back)
+        with open(os.path.join(a.assets, "disc", "levels", f"level{level:02d}", "gameplay_pal.bin"), "rb") as f:
+            pal = f.read()
+        same = (g.from_doc(back) == data and sorted(files) == [f"levels/level{level:02d}/gameplay_ntsc.bin",
+                                                               f"levels/level{level:02d}/gameplay_pal.bin"] and
+                g.wad_decompress(files[f"levels/level{level:02d}/gameplay_ntsc.bin"]) == data and
+                g.wad_decompress(files[f"levels/level{level:02d}/gameplay_pal.bin"]) == g.wad_decompress(pal))
+        bad += say(same, f"{name}: its gameplay file through the document and the editor's model, byte-identical; the mod's "
+                         f"files unedited: its gameplay file and the PAL one as the disc's, no data.wad")
+        # the disc's run: which mobys spawn and stay where their records put them
+        text, mem = run_level(a, a.assets, level, os.path.join(out, "levels-runs", f"disc{level:02d}"))
+        sp = spawned_mobys(text, mem, level)
+        recs = [r for k, _, r in g.instances(doc) if k == "moby"]
+        still = [r for r in recs if r["uid"] in sp and
+                 max(abs(v - w) for v, w in zip(struct.unpack_from("<3f", mem, sp[r["uid"]] + 0x10), r["position"])) < 1e-4]
+        bad += say(bool(still), f"{name}: the disc's run, {len(sp)} mobys spawned of {len(recs)}, {len(still)} where their "
+                                f"records put them at frame 1090")
+        if not still:
+            continue
+        # three still mobys of three classes (without pvars first): the level's own code places a few itself
+        mobs, classes = [], set()
+        for r in sorted(still, key=lambda r: r["pvar_index"] >= 0):
+            if r["class"] not in classes and len(mobs) < 3:
+                mobs.append(r)
+                classes.add(r["class"])
+        moved_mobys = []
+        for mob in mobs:
+            ent = next(e for e in gm.entities() if e.kind == "moby" and e.record["uid"] == mob["uid"])
+            p0 = list(ent.position())
+            ent.move_by(1.0, 0, 0)
+            moved_mobys.append((mob["uid"], mob["class"], p0, [p0[0] + 1.0, p0[1], p0[2]]))
+        dw = rac1_collision.DataWad(open(os.path.join(a.assets, "disc", "levels", f"level{level:02d}", "data.wad"), "rb").read())
+        st, sz = dw.collision_span()
+        coll = rac1_collision.Collision(dw.data[st:st + sz])
+        faces = coll.faces()
+        points = dw.tie_class_points()
+        tie = nf = None
+        for e in gm.entities():
+            if e.kind != "tie" or e.record["class"] not in points:
+                continue
+            on = rac1_collision.tie_faces_on(points[e.record["class"]], list(e.record["matrix"]), list(e.position()))
+            nf = sum(1 for f, _ in faces if all(on(q) for q in f))
+            if 0 < nf <= 64:
+                tie = e
+                break
+        t0 = list(tie.position())
+        tie.move_by(0, 0, 0.25)
+        t1 = list(tie.position())
+        shrub = next(e for e in gm.entities() if e.kind == "shrub")
+        s0 = list(shrub.position())
+        g.rac1_add_static(gm.doc, "shrub", shrub.index, (s0[0], s0[1], s0[2] + 1.0))
+        gm.save()
+        edited = json.load(open(src))
+        files = rac1_collision.rac1_mod_files(a.assets, edited)
+        wad = files.get(f"levels/level{level:02d}/data.wad")
+        ok = wad is not None
+        if ok:
+            back = rac1_collision.DataWad(wad)
+            st2, sz2 = back.collision_span()
+            on = rac1_collision.tie_faces_on(points[tie.record["class"]], list(tie.record["matrix"]), t1)
+            moved = sum(1 for f, _ in rac1_collision.Collision(back.data[st2:st2 + sz2]).faces() if all(on(q) for q in f))
+            ok = moved >= nf
+            where = "in its place" if st2 == st else f"moved to the asset data's end (+{len(back.data) - len(dw.data)} bytes)"
+        bad += say(ok, f"{name}: edited (mobys uid {', '.join(str(m[0]) for m in moved_mobys)} moved 1 along x; tie class {tie.record['class']} raised 0.25 "
+                       f"with its {nf} faces, {moved if wad else 0} where it now is, the collision block {where if wad else '?'}; "
+                       f"a copy of shrub class {shrub.record['class']} 1 above it): {len(files)} disc files")
+        for rel, b in files.items():
+            path = os.path.join(mods, "levels-edit", "disc", rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(b)
+        disc_mem[level] = mem
+        want[level] = (name, moved_mobys, t0, t1, s0, [s0[0], s0[1], s0[2] + 1.0], sorted(files))
+    for level, (name, moved_mobys, t0, t1, s0, s1, rels) in want.items():
+        text, mem = run_level(a, assets, level, os.path.join(out, "levels-runs", f"mod{level:02d}"),
+                              f"RAC1_MODS=1 RAC1_MODS_DIR={mods}")
+        used = [r for r in rels if r.endswith("_pal.bin") or f"disc file {r} from levels-edit" in text]
+        sp = spawned_mobys(text, mem, level)
+        close = lambda p, q: max(abs(v - w) for v, w in zip(p, q)) < 1e-4
+        new, kept, lost = [], [], []
+        for uid, cls, p0, p1 in moved_mobys:
+            at = struct.unpack_from("<3f", mem, sp[uid] + 0x10) if uid in sp else None
+            (new if at and close(at, p1) else kept if at and close(at, p0) else lost).append(f"{uid} (class {cls})")
+        # (a place counted in the whole memory, against the disc's run: another tie may stand at the same place, and the
+        # game keeps more than one copy of a record's place)
+        n3 = lambda m, p: m.count(struct.pack("<3f", *p))
+        dm = disc_mem[level]
+        ok = (len(used) == len(rels) and new and not lost and
+              n3(mem, t1) > n3(dm, t1) and n3(mem, t0) < n3(dm, t0) and n3(mem, s1) > n3(dm, s1) and
+              n3(mem, s0) == n3(dm, s0))
+        bad += say(ok, f"{name}: the mod's run: its files used ({len(used)} of {len(rels)}, the PAL one not read at 60 Hz), "
+                       f"mobys at their new place: {', '.join(new) or 'none'}"
+                       f"{'; at the old one (placed by the level itself): ' + ', '.join(kept) if kept else ''}"
+                       f"{'; elsewhere: ' + ', '.join(lost) if lost else ''}; in the game's memory at frame "
+                       f"1090, against the disc's run, the tie's place more often where it is and less where it was, the "
+                       f"shrub's copy's more often, its original's as often")
+    return bad
+
+
 def veldin_leg(a, out, name, what, edit, extra=""):
     import gameplay_model
     import rac3_gameplay
@@ -769,7 +933,7 @@ def veldin_leg(a, out, name, what, edit, extra=""):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("layer", choices=("static", "tours", "editor"))
+    ap.add_argument("layer", choices=("static", "tours", "editor", "levels"))
     ap.add_argument("--game", required=True)
     ap.add_argument("--plugin")
     ap.add_argument("--assets")
@@ -790,7 +954,7 @@ def main():
     else:
         if not (a.assets and a.mods and a.baseline):
             ap.error(f"{a.layer} needs --assets, --mods and --baseline")
-        bad = tours(a) if a.layer == "tours" else editor(a)
+        bad = tours(a) if a.layer == "tours" else levels(a) if a.layer == "levels" else editor(a)
     print(f"arena_acceptance {a.layer}: " + ("all checks passed" if bad == 0 else f"{bad} checks failed"))
     return 0 if bad == 0 else 1
 

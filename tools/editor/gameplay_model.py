@@ -9,6 +9,9 @@ file it writes (rac3_gameplay.py to-bin) differs from the disc's only in the edi
 
     python3 tools/editor/gameplay_model.py list <level.json>
     python3 tools/editor/gameplay_model.py move <level.json> <id> <x> <y> <z> [out]
+    python3 tools/editor/gameplay_model.py copy <level.json> <id> <dx> <dy> <dz>      (rac1: a copy of a moby, tie, shrub)
+    python3 tools/editor/gameplay_model.py remove <level.json> <id>                   (rac1: a moby)
+    python3 tools/editor/gameplay_model.py cook <level.json> <rac1 assets> <mod dir>  (rac1: the mod's disc files)
 """
 import json
 import os
@@ -105,6 +108,46 @@ class GameplayModel:
         if path is None or os.path.abspath(path) == os.path.abspath(self.path):
             self.original = data
 
+    def copy(self, ent, dx, dy, dz):
+        """rac1: a copy of `ent` (a moby, tie or shrub of the level) moved by (dx, dy, dz): rac1_add_moby (appended, a uid
+        of its own, its pvars copied) or rac1_add_static (after its class's last). Returns the copy's entity."""
+        if self.doc.get("game") != "rac1":
+            raise ValueError("copying is rac1's for now")
+        p = ent.position()
+        to = (p[0] + dx, p[1] + dy, p[2] + dz)
+        if ent.kind == "moby":
+            i = rac3_gameplay.rac1_add_moby(self.doc, ent.index, to)
+        elif ent.kind in ("tie", "shrub"):
+            i = rac3_gameplay.rac1_add_static(self.doc, ent.kind, ent.index, to)
+        else:
+            raise ValueError(f"a {ent.kind} is not copied")
+        return next(e for e in self.entities() if e.kind == ent.kind and e.index == i)
+
+    def remove(self, ent):
+        """rac1: `ent` (a moby) taken out, the moby links and groups renamed (rac1_remove_moby)."""
+        if self.doc.get("game") != "rac1" or ent.kind != "moby":
+            raise ValueError("only a rac1 moby is removed (ties and shrubs are not)")
+        rac3_gameplay.rac1_remove_moby(self.doc, ent.index)
+
+    def cook(self, assets, mod_dir):
+        """rac1: the document's disc files (rac1_collision.rac1_mod_files: the gameplay file, its PAL twin, data.wad when a
+        tie's collision moved) written under `mod_dir`/disc, and its mod.json if it has none. Returns the paths."""
+        import rac1_collision
+        out = []
+        for rel, data in rac1_collision.rac1_mod_files(assets, self.doc).items():
+            path = os.path.join(mod_dir, "disc", rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(data)
+            out.append(path)
+        meta = os.path.join(mod_dir, "mod.json")
+        if not os.path.exists(meta):
+            with open(meta, "w") as f:
+                json.dump({"name": os.path.basename(os.path.normpath(mod_dir)), "author": "rac-editor", "version": "1",
+                           "description": f"level {self.doc['level']} edited in the engine's editor"}, f)
+                f.write("\n")
+        return out
+
     def gameplay_file(self):
         """The gameplay file the document gives (unpacked)."""
         return rac3_gameplay.from_doc(self.doc)
@@ -121,6 +164,21 @@ def main(argv):
         m = GameplayModel(argv[2])
         m.entity(int(argv[3])).move_to(float(argv[4]), float(argv[5]), float(argv[6]))
         m.save(argv[7] if len(argv) > 7 else None)
+        return 0
+    if len(argv) == 7 and argv[1] == "copy":
+        m = GameplayModel(argv[2])
+        e = m.copy(m.entity(int(argv[3])), float(argv[4]), float(argv[5]), float(argv[6]))
+        m.save()
+        print(f"entity {e.id}: a copy of {argv[3]}")
+        return 0
+    if len(argv) == 4 and argv[1] == "remove":
+        m = GameplayModel(argv[2])
+        m.remove(m.entity(int(argv[3])))
+        m.save()
+        return 0
+    if len(argv) == 5 and argv[1] == "cook":
+        for path in GameplayModel(argv[2]).cook(argv[3], argv[4]):
+            print(path)
         return 0
     print(__doc__.strip().split("\n\n")[-1], file=sys.stderr)
     return 2

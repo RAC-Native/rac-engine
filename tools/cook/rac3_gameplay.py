@@ -30,7 +30,7 @@ is in its kind's class list (the block at 0x30 / 0x3c / 0x48: a count, then the 
         sectors it replaces: <build>/sectors/<first sector>.bin and .orig, the stamp of the disc's sectors (rac::content's
         SectorOverlay; packed, in place: refused when it packs larger, or unpacks larger without --larger-unpacked)
     python3 tools/cook/rac3_gameplay.py rac1-to-json <rac1 assets> <level> <out.json>   rac1's level (its mobys) as a document
-    python3 tools/cook/rac3_gameplay.py rac1-disc-file <rac1 assets> <in.json> <mod dir>   the document as the mod's disc file
+    python3 tools/cook/rac3_gameplay.py rac1-disc-file <rac1 assets> <in.json> <mod dir>   the document as the mod's disc files (PAL twin, data.wad)
         (<mod>/disc/levels/levelNN/gameplay_ntsc.bin, the disc's size)
     python3 tools/cook/rac3_gameplay.py check <iso> [level ...]               every level through the document and back
     python3 tools/cook/rac3_gameplay.py survey <iso>                          the instance blocks' layout on every level
@@ -940,12 +940,13 @@ def main(argv):
     if cmd == "rac1-disc-file" and len(argv) == 5:
         with open(argv[3]) as f:
             doc = json.load(f)
-        rel, data = rac1_disc_file(argv[2], doc)
-        out = os.path.join(argv[4], "disc", rel)
-        os.makedirs(os.path.dirname(out), exist_ok=True)
-        with open(out, "wb") as f:
-            f.write(data)
-        print(f"disc/{rel}: {len(data)} bytes, the disc's size")
+        import rac1_collision  # (the PAL twin, and data.wad when a tie's collision moves)
+        for rel, data in rac1_collision.rac1_mod_files(argv[2], doc).items():
+            out = os.path.join(argv[4], "disc", rel)
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            with open(out, "wb") as f:
+                f.write(data)
+            print(f"disc/{rel}: {len(data)} bytes, the disc's size")
         return 0
     if cmd == "check" and len(argv) >= 3:
         return check(argv[2], [int(a) for a in argv[3:]])
