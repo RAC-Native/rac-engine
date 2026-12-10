@@ -19,6 +19,10 @@ const char* reason_name(Reason r) {
         case Reason::kLocalClose: return "closed here";
         case Reason::kRemoteClose: return "closed by the peer";
         case Reason::kRejected: return "rejected";
+        case Reason::kKicked: return "kicked";
+        case Reason::kSessionFull: return "the session is full";
+        case Reason::kSessionRunning: return "the game has started";
+        case Reason::kSessionClosed: return "the host closed the session";
     }
     return "unknown";
 }

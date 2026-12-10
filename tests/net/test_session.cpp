@@ -57,6 +57,12 @@ size_t count(const std::vector<SessionEvent>& v, SessionEvent::Kind k) {
     return n;
 }
 
+bool ended_by(const std::vector<SessionEvent>& v, Reason r) {
+    for (const auto& e : v)
+        if (e.kind == SessionEvent::Kind::kEnded) return e.reason == r;
+    return false;
+}
+
 bool same_roster(const Roster& a, const Roster& b) {
     if (a.revision != b.revision || a.phase != b.phase || a.settings != b.settings || a.players.size() != b.players.size())
         return false;
@@ -95,6 +101,7 @@ void test_lobby() {
     w.add(c.get());
     w.step(30);
     CHECK(c->ended());
+    CHECK(ended_by(w.take(3), Reason::kSessionFull));  // (told why, not just closed)
     CHECK(host->roster().players.size() == 4);
 
     // settings, ready, start
@@ -125,6 +132,7 @@ void test_lobby() {
     w.add(late.get());
     w.step(30);
     CHECK(late->ended() && late->member() == kNoMember);
+    CHECK(ended_by(w.take(4), Reason::kSessionRunning));
 
     // messages: host -> a, a -> host, a -> b (relayed), b -> all (relayed + host)
     for (size_t k = 0; k < w.got.size(); ++k) w.take(k);

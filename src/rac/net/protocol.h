@@ -78,7 +78,14 @@ enum class Reason : uint8_t {
     kLocalClose = 7,    // this side closed it
     kRemoteClose = 8,   // the other side closed it
     kRejected = 9,      // the game's accept hook said no
+    // why a peer closed, carried in its DISCONNECT (an older peer reads any of these as kRemoteClose)
+    kKicked = 10,         // the session's host removed this member
+    kSessionFull = 11,    // the session had no room for this machine's players
+    kSessionRunning = 12, // the session's game had started (no joining it)
+    kSessionClosed = 13,  // the host left: the session is over
 };
+// a close reason a DISCONNECT may carry (anything else is read as kRemoteClose)
+inline bool is_close_reason(Reason r) { return r == Reason::kRemoteClose || (r >= Reason::kKicked && r <= Reason::kSessionClosed); }
 const char* reason_name(Reason r);
 
 struct Capability {

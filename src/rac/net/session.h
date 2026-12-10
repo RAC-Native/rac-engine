@@ -103,6 +103,9 @@ public:
     void update(uint64_t now_us);
     bool poll(SessionEvent& out);
     Endpoint& endpoint() { return *endpoint_; }
+    // a member's connection as this machine sees it: the host sees every guest's, a guest only the host's (others: 0 / none)
+    uint64_t rtt_us(uint8_t member) const;
+    Address address_of(uint8_t member) const;
 
 private:
     struct Member {

@@ -221,11 +221,34 @@ bool Session::start(uint64_t seed) {
     return true;
 }
 
+uint64_t Session::rtt_us(uint8_t member) const {
+    PeerId peer = kNoPeer;
+    if (host_) {
+        for (const Member& m : members_)
+            if (m.id == member) peer = m.peer;
+    } else if (member == kHostMember) {
+        peer = host_peer_;
+    }
+    const PeerStats* st = peer == kNoPeer ? nullptr : endpoint_->stats(peer);
+    return st ? st->rtt_us : 0;
+}
+
+Address Session::address_of(uint8_t member) const {
+    PeerId peer = kNoPeer;
+    if (host_) {
+        for (const Member& m : members_)
+            if (m.id == member) peer = m.peer;
+    } else if (member == kHostMember) {
+        peer = host_peer_;
+    }
+    return peer == kNoPeer ? Address{} : endpoint_->address(peer);
+}
+
 bool Session::kick(uint8_t member) {
     if (!host_) return false;
     for (const Member& m : members_)
         if (m.id == member) {
-            endpoint_->disconnect(m.peer, 0);  // (the kDisconnected event removes it)
+            endpoint_->disconnect(m.peer, 0, Reason::kKicked);  // (the kDisconnected event removes it)
             return true;
         }
     return false;
@@ -255,7 +278,7 @@ bool Session::send(uint8_t to, Channel channel, uint32_t type, const void* data,
 
 void Session::leave(uint64_t now) {
     if (ended_) return;
-    for (PeerId p : endpoint_->peers()) endpoint_->disconnect(p, now);
+    for (PeerId p : endpoint_->peers()) endpoint_->disconnect(p, now, host_ ? Reason::kSessionClosed : Reason::kRemoteClose);
     Event ev;
     while (endpoint_->poll(ev)) {
     }
@@ -280,7 +303,7 @@ void Session::update(uint64_t now) {
             case Event::Kind::kConnected:
                 if (host_) {
                     if (roster_.phase != Roster::Phase::kLobby) {  // (no joining a running game: later, drop-in)
-                        endpoint_->disconnect(e.peer, now);
+                        endpoint_->disconnect(e.peer, now, Reason::kSessionRunning);
                         break;
                     }
                     Member m;
@@ -362,7 +385,7 @@ void Session::host_message(Member& m, const Event& e) {
                 return;
             }
             if (roster_.players.size() + count > config_.max_players) {
-                endpoint_->disconnect(m.peer, 0);  // (full: the guest sees its connection closed)
+                endpoint_->disconnect(m.peer, 0, Reason::kSessionFull);  // (full: the guest is told so)
                 return;
             }
             m.joined = true;

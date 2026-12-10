@@ -202,12 +202,12 @@ PeerId Endpoint::connect(const Address& to, uint64_t now) {
     return id;
 }
 
-void Endpoint::disconnect(PeerId id, uint64_t) {
+void Endpoint::disconnect(PeerId id, uint64_t, Reason why) {
     auto it = peers_.find(id);
     if (it == peers_.end()) return;
     Peer& p = *it->second;
     if (p.state == Peer::State::kConnected) {
-        const uint8_t reason = static_cast<uint8_t>(Reason::kRemoteClose);
+        const uint8_t reason = static_cast<uint8_t>(is_close_reason(why) ? why : Reason::kRemoteClose);
         for (int i = 0; i < kDisconnectCopies; ++i) send_sealed(p, PacketKind::kDisconnect, &reason, 1);
     }
     drop(id, Reason::kLocalClose);
@@ -597,7 +597,8 @@ void Endpoint::on_disconnect(const Address& from, const uint8_t* packet, Reader&
         ++rejected_;
         return;
     }
-    drop(p->id, Reason::kRemoteClose);
+    const Reason why = static_cast<Reason>(plain[0]);
+    drop(p->id, is_close_reason(why) ? why : Reason::kRemoteClose);
 }
 
 // --- discovery ---

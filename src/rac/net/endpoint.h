@@ -96,8 +96,9 @@ public:
     const std::string& error() const { return error_; }
 
     PeerId connect(const Address& to, uint64_t now_us);
-    // closes it now (the peer is told, three times); a kDisconnected event follows with kLocalClose
-    void disconnect(PeerId peer, uint64_t now_us);
+    // closes it now (the peer is told, three times, with `why`: a close reason, protocol.h); a kDisconnected event follows
+    // with kLocalClose
+    void disconnect(PeerId peer, uint64_t now_us, Reason why = Reason::kRemoteClose);
     // queues a message (sent at the next update); false: no such connected peer, a payload over kMaxMessageSize, or a
     // reliable queue of 32,768 messages (the peer is not keeping up)
     bool send(PeerId peer, Channel channel, uint32_t type, const void* data, size_t size);
