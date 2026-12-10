@@ -9,7 +9,11 @@
 #                               compiles only the ucontext switch (rac1's RAC1_UCONTEXT)
 #   RAC_KNOB_WIN32_THREAD_LIST  0 rac3's: the process's threads listed by a system snapshot at each sample (process_threads);
 #                               1 rac1's: the snapshot kept, taken again on a thread of its own at most every 5 s
-# and, optional (unset: 0, as before):
+# and, optional:
+#   RAC_KNOB_COROUTINE_WIN32    Windows' coroutine form apart from POSIX's (unset: RAC_KNOB_COROUTINE's): 0 the fiber resumed
+#                               from the thread that started it, 1 from any thread. rac2: COROUTINE 1 (the hand-written
+#                               switch on POSIX), COROUTINE_WIN32 0 (polish 9883cd7's platform_win32.cpp:64-85)
+# (unset: 0, as before):
 #   RAC_KNOB_FIBERS             1 the fibers of platform.h (fiber_host, fiber_create, fiber_switch, fiber_destroy: rac2's
 #                               kernel's EE threads), fiber_posix.cpp or fiber_win32.cpp; on POSIX the hand-written switch is
 #                               assembled for them whatever RAC_KNOB_COROUTINE is. 0: none of them
@@ -21,6 +25,9 @@ foreach(_k RAC_KNOB_COROUTINE RAC_KNOB_WIN32_THREAD_LIST)
         message(FATAL_ERROR "rac-engine: platform needs ${_k} (0 or 1, the game's current behaviour: src/rac/platform/CMakeLists.txt).")
     endif()
 endforeach()
+if(DEFINED RAC_KNOB_COROUTINE_WIN32 AND NOT "${RAC_KNOB_COROUTINE_WIN32}" MATCHES "^[01]$")
+    message(FATAL_ERROR "rac-engine: RAC_KNOB_COROUTINE_WIN32 is '${RAC_KNOB_COROUTINE_WIN32}' (0 or 1: src/rac/platform/CMakeLists.txt).")
+endif()
 if(DEFINED RAC_KNOB_FIBERS AND NOT "${RAC_KNOB_FIBERS}" MATCHES "^[01]$")
     message(FATAL_ERROR "rac-engine: RAC_KNOB_FIBERS is '${RAC_KNOB_FIBERS}' (0 or 1: src/rac/platform/CMakeLists.txt).")
 endif()

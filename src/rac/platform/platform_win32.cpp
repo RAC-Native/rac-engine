@@ -93,7 +93,12 @@ void coroutine_start(void (*entry)()) {
     g_co.mxcsr = _mm_getcsr();
 }
 
-#if RAC_KNOB_COROUTINE == 0
+// (RAC_KNOB_COROUTINE_WIN32, optional: Windows' form apart from POSIX's - rac2's hand-written switch on POSIX with the fiber
+// resumed from the thread that started it here. Unset: RAC_KNOB_COROUTINE's)
+#if !defined(RAC_KNOB_COROUTINE_WIN32)
+#define RAC_KNOB_COROUTINE_WIN32 RAC_KNOB_COROUTINE
+#endif
+#if RAC_KNOB_COROUTINE_WIN32 == 0
 void coroutine_resume() { SwitchToFiber(g_co.game); }
 #else
 // (the host is whichever thread resumes: the main thread, or the game thread when the game's update runs beside the drawing

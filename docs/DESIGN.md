@@ -86,6 +86,8 @@ What the description contains, by stage:
     - `RAC_KNOB_COROUTINE`: 0 rac3's coroutine (ucontext; on Windows the fiber resumed from the thread that started it),
       1 rac1's (the asm switch on x86-64 / AArch64 with ucontext elsewhere and `<PREFIX>COROUTINE=ucontext` to compare,
       ThreadSanitizer's fiber notes, the Windows fiber resumed from any thread). Since A1, in `platform`;
+    - `RAC_KNOB_COROUTINE_WIN32` (optional, unset: `RAC_KNOB_COROUTINE`'s): Windows' form apart from POSIX's, 0 the fiber
+      resumed from the thread that started it, 1 from any thread (rac2: the asm switch on POSIX, 0 on Windows);
     - `RAC_KNOB_WIN32_THREAD_LIST`: 0 a system snapshot at each sample of `process_threads` (rac3), 1 rac1's snapshot kept
       and taken again on a thread of its own at most every 5 s (Windows only). Since A1, in `platform`;
     - `RAC_KNOB_VK_RAY_TRACING`: 0 off (rac3), 1 read from `RT` (rac1). Since A2, in `vk`;
