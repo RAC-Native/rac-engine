@@ -1,0 +1,332 @@
+# Modding, content and tools: design (first draft, 2026-12-10)
+
+This page designs how the engine loads content that is not the disc's: mods, levels of our own, content of another game,
+code in mods, the SDK a modder writes against, and the editor. It is a design, not a plan of record: nothing here changes
+what a game runs until a step of section 11 lands with its proof. Like the rest of the engine, every step is an option whose
+unset value is each game's current behaviour (DESIGN.md section 5, rule 2).
+
+Inputs (read only):
+
+- rac1-native-game `native/1.0` `39677a71` (and `main` `cb99b233`: its SDK, examples and mod docs are the same files):
+  `docs/mods.md`, `docs/sdk.md`, `docs/custom-levels.md`, `docs/open-engine.md`, `sdk/rac1_mod.h` (`RAC1_MOD_ABI 19`),
+  `sdk/rac1_mod.cmake`, `runtime/kernel/mods.{h,cpp}`, `src/setup/level_compose.cpp`, `src/game/enhance/mod_code.cpp`,
+  `examples/night-arena/`, `bundled-mods/night-arena/`;
+- rac1's native plan, `rac1-scratch/native/DESIGN.md` section 5 (the SDK) and stage 10;
+- rac2 polish `9883cd7`, rac3 `wip/a4`, Deadlocked `8fb60ae`: their disc layers (`runtime/kernel/disc.cpp`), none has mods;
+- this repository's DESIGN.md (sections 3, 11.5, 12), camera.md, a5.md, compat.md.
+
+## 1. Goals and the acceptance bar
+
+The user's goals (2026-12-09 and 2026-12-10): one engine for the four games, a possible collection of all four, content
+crossing between games, mods, an SDK, scripting, a level editor ("RAC Editor"), a fan-made fifth game, and (new on
+2026-12-10) online play.
+
+Three rules from the user frame everything below:
+
+1. **Daino's Arena is the test level** (2026-12-10). The engine, the SDK and the editor are measured on it: if the engine
+   loads it, the SDK runs its plugin, and the editor opens, changes and saves it, the rest follows. The second bar is
+   **editing the original levels**.
+2. **No regression from rac1's SDK** (2026-12-10). What rac1's mods can do today (section 2) stays possible on the engine,
+   then grows. The current SDK is a first version and will be improved, but never by taking something away.
+3. **Everything documented, no stray commits**: each step has its branch, its proof, and its row in compat.md.
+
+What the Arena already proves today: it is one of rac1's nine tours, `08_mod_night_arena` (1800 frames, `RAC1_MODS=1`,
+`RAC1_MOD_CODE=1`, `RAC1_GOTO=night-arena@60`, `RAC1_MOD_TEST=arena_rail`), and rac1's gate w76 on the engine
+(`native/1.0` pinned to `engine-1.0`) passed it byte-identical in all five of its modes (`gate_w76.log`, 2026-12-10 05:29).
+So **the Arena runs on the engine now**. What would break it is later: rac1's native stage 10 removes the PS2 memory image the
+plugin reads (section 3).
+
+## 2. What exists today (rac1 only)
+
+rac2, rac3 and Deadlocked have no mods. All four read their data through the same shape of disc layer
+(`runtime/kernel/disc.cpp`: `assets/iso/`, `assets/dumps/`, `assets/disc/`, `assets/generated/`), with hard-coded `assets/`
+paths; rac1 alone has `io/asset_paths` (one root: `RAC1_ASSETS`, `assets.txt` next to the program, or `assets`).
+
+rac1's mod system, the baseline:
+
+| piece | what it does | where |
+|---|---|---|
+| the mods folder | `mods/<folder>/` next to `assets/`; `.` and `_` folders are not mods (`_dump/`) | `runtime/kernel/mods.cpp` |
+| the manifest | `mod.json`: `name`, `author`, `version`, `description`, `priority`; `kind: "level"` with `level.id`, `level.format` (1..3), `level.base` (0, 3, 4, 16) | `mods.cpp` |
+| load order | priority high to low, then folder name; the first wins; `[mods] conflict:` logged | `mods.cpp` |
+| choice | Options > Mods, `mods.txt` in the config folder (`on`, `off`, `on-code`); a change applies at the next start; "Mods on: N" on the title, main and pause menus | `mods_menu.cpp` |
+| disc files | `mods/<m>/disc/<layout path>` read instead of the disc's file, **same size only** (sectors), per disc region | `disc.cpp` (`mods_disc_file`) |
+| textures | `mods/<m>/textures/<hash>.png`, FNV-1a 64 over the decoded RGBA, any size; the dump (`RAC1_TEX_DUMP`, `mods/_dump/textures/index.txt`) | `src/game/render/texture_mods.cpp` |
+| level mods | a new level on a host slot (19..34): `level/level.txt` + OBJ collision and meshes + PNG + WAV/OGG/VAG; **composed by the setup with the player's disc** into `assets/generated/mods/<m>/` (composer version 9, an inputs stamp: an old build is "needs setup") | `src/setup/level_compose.cpp` (4088 lines), `level_slots.cpp` |
+| level.txt | about 40 line kinds: hero, ship, base, spawn pools, `import <level>:<class>`, paths, sessions and checkpoints (format 3), sections and portals, game worlds as sections, hero modes, bosses, rails and rails files, items, own classes, objects, sounds, triggers, music and music tracks, sky, colours, offsets, pictures and banners | `docs/mods.md` "Level mods" |
+| the asset pool | classes of other planets, made from the player's disc (`data/pool/names.txt`), imported with what they spawn | `src/game/enhance/pool.cpp`, `docs/open-engine.md` |
+| code | a native plugin, C or C++, **built from source on the player's machine** by the setup (`sdk/rac1_mod.cmake`, the game's float flags); off until turned on and confirmed; `prebuilt/` allowed | `src/setup/mod_plugins.cpp`, `mod_code.cpp` |
+| the SDK | `rac1_mod.h`, ABI 19: `rac1_api` (128 services) and `rac1_mod` (19 callbacks), both append-only and size-prefixed, `RAC1_API_HAS`; structs carry their size | `sdk/` |
+| saves | a plugin's bytes in `save<N>.pc` under its folder's name, kept when the mod is off | `advanced.cpp` |
+| bundled mods | `bundled-mods/<m>/` installed into `mods/` by the setup, replaced only when untouched (`.bundled-mod` hash), `bundle.json` for files kept elsewhere | `tools/bundled_mods.py` |
+| tests | headless runs are vanilla unless `RAC1_MODS=1` (code also `RAC1_MOD_CODE=1`); `RAC1_MODS_DIR`, `RAC1_MODS_FILE`; with no mod on the game is byte for byte the original | `mods.cpp` |
+
+The SDK's surface, by group (ABI where it came): the log and files (1); **raw memory** (1: `ram` read inline through
+`rac1_lw` / `lh` / `lb` / `lwf`, `sw` / `sh` / `sb` / `swf`, `ov`, `ee_alloc`, `replaying`); mobys by uid and their links
+(1); collision lines (1), rays and near queries (2); the hero (1, 2, 12, 18); sound and music (1, 2, 19); HUD (1, 4, 14);
+camera (1, 11); pad (1, 4); random (1); `call_port` (1); the level's own classes and objects (2); hits and damage (2);
+triggers (2); the base level's objects (3, 5); the vendor, lights (4); weapons (5); imports of other planets' classes (6, 8);
+paths and groups (8); sessions and checkpoints (9); sections (10, 17); rails, set pieces, fades, camera takes, hazards (11);
+bosses (13); saving (15); the hoverboard (16). The callbacks: level start / end, frame, hud, camera, object update, new game,
+save / load, test, shutdown (1); trigger (2); respawn, session save / load (9); section leave / enter (10); rail (11);
+boss (13).
+
+**What the Arena uses** (`arena_plugin.c`, 5223 lines): almost every group above, plus raw reads and writes on 74 of its lines (160 calls). They touch the
+moby's position `+0x10..0x18`, state `+0x20`, flags `+0x34`, pvars pointer `+0x78`, class `+0xa6`, a pvar word `+0x104`
+(Gadgetron's weapon), and through `ov()` the text list, the text count, the item table, plus fixed words (the game's
+language, gold items). rac1's native plan (section 5.1) lists the same set.
+
+## 3. The SDK baseline: ABI 19 stays working
+
+**Rule: an ABI 1..19 plugin, built against today's `rac1_mod.h`, runs on every later rac1 built on the engine, with the
+same results.** This is the user's no-regression rule written as a contract. It has two halves:
+
+- **The services and callbacks**: 128 + 19 entries, in their table order, forever (they are already append-only). The
+  engine's SDK (section 6) implements them for rac1 as a *profile*: `rac1_api` becomes a table the engine fills from its
+  own services, plus the rac1-only ones (Veldin's base levels, the vendor, Kalebo III's enemies) from rac1's code.
+- **The raw memory** (`ram`, `rac1_l*`, `s*`, `ov`, `ee_alloc`). Inline reads are compiled into the plugin: they read
+  `a->ram + addr` with no call into the game. While rac1 keeps its EE memory image (until its stage 10), this works as
+  today. After stage 10 there is no image to read.
+
+**A conflict to decide.** rac1's native plan (`rac1-scratch/native/DESIGN.md` 5.2 and decision 4) takes the opposite road: a
+clean break, "ABI 18" with typed, offset-free services, no shim, old plugins refused. It predates two facts: ABI 18 and 19
+have since been used (Giant Clank's energy, music tracks), and the user's rule of 2026-12-10. Proposed instead:
+
+1. **Typed services first, as an addition** (ABI 20 of `rac1_api`, the next free number; not "18"): rac1's 5.2 list
+   (`moby_get_pos`, `moby_class`, `moby_pvar_read`, `item_name`, `level_text`, ...) appended to the table. Nothing removed.
+   The Arena and `examples/` move to them, one service at a time, each move proved by tour 08 byte-identical.
+2. **The raw surface kept, then shimmed.** Until stage 10: as today. At stage 10, `ram` points at a **legacy view**: a
+   32 MB buffer the game refreshes, before each callback, with the words section 2's audit found (the moby fields of
+   the mobys handed to the plugin, the fixed words, the `ov()` tables), and whose writes through `s*` are mapped back to
+   the native fields. Unknown addresses read 0 and are logged once (`[mods] <folder>: raw read 0x...`). The shim is
+   bounded by the audit: what plugins read is listed, nothing else is promised.
+3. **A raw-free plugin is marked** (`mod.json` `"raw_memory": false`, checked at build time by not defining
+   `RAC1_RAW_MEMORY` in the header): only those run on other games and on the collection (section 8). The raw surface is
+   rac1's, by nature: the offsets differ in every game (the class at `+0xa6` in rac1, `+0xaa` in rac3).
+
+Decision for the user: the shim (2) or rac1's clean break. This page recommends the shim, because it is what the rule asks,
+it costs a bounded table, and no binary plugin of a third party exists yet to measure it on, so the Arena is its test
+(rac1's plan also names an `examples/custom-level`, not in `native/1.0`'s tree).
+
+## 4. Layers
+
+```
+ L5 tools       rac-sdk (headers, cmake, the cooker CLI), rac-editor
+ L4 code        native plugins (C ABI, per game profile)  |  sandboxed scripts (later, section 5)
+ L3 registry    ids <game>:<level>:<what>, classes, levels, slots, sounds, textures; who gave each
+ L2 cooking     sources (level source, OBJ / glTF, PNG, WAV / OGG) -> per-game builds, made on the player's machine
+ L1 packages    mods/<folder>/mod.json (rac1's manifest, a superset), the player's choices, load order
+ L0 content fs  rac::content: the mounts (disc, generated, each mod), the layers, the override policies, provenance
+```
+
+Each layer is an engine module or a set of contracts; each game supplies what is its own through the description
+(DESIGN.md section 3): its disc layout, its formats' cookers, its class tables.
+
+### L0: the content file system (`rac::content`)
+
+What rac1's `mods_disc_file` and `mods_files` do, made general:
+
+- **Mounts**, in order: the base (`assets/` through the game's root: rac1's `asset_paths` rules moved in), then each active
+  mod, highest priority first. A lookup of a relative path (`disc/levels/level03/data.wad`, `textures/3f2a...png`) returns
+  the winner and who gave it; `list(sub)` returns every name under a folder with its winner (rac1's `mods_files`).
+- **Policies per subtree**, given by the game: `replace` (any file), `same_size` (rac1's disc files: the sectors), `keyed`
+  (a name that is a content hash: textures), `deny` (a mod may not give it: the program, the oracle's data). A file a
+  policy refuses is not used and is logged, as rac1 does.
+- **Conflicts** logged once (`[mods] conflict: <path>: <winner> over <loser>`), the same words as rac1.
+- **Vanilla by default**: a headless run mounts nothing but the base unless `<PREFIX>MODS=1` (`RAC_ENV("MODS")`, so rac1
+  keeps `RAC1_MODS`, `RAC1_MODS_DIR`, `RAC1_MODS_FILE`), so every game's goldens stay what they are.
+- No per-frame lookups: paths are resolved where a file is opened (rac1's rule for `asset_path`).
+
+### L1: packages
+
+`mod.json` stays rac1's object; every field is optional, so every rac1 manifest is a valid package. Added fields:
+
+| field | what |
+|---|---|
+| `game` | the game the mod is for (`rac1` .. `dl`); missing: the game that reads it (every rac1 mod today) |
+| `games` | a mod for several games (a texture pack per game, a cross-game level): the parts per game under `<game>/` |
+| `requires` | other mods by folder and version range; a missing one: "Needs <mod>" in the Mods menu |
+| `sdk` | the SDK profile and ABI its code was built for (rac1's `rac1_mod_abi()` keeps working as the answer for rac1) |
+| `raw_memory` | section 3 |
+
+The player's choice stays `mods.txt` per game (its config folder is the game's), and the confirmation for code stays.
+
+### L2: cooking (the composer, generalised)
+
+rac1's rule, which every game keeps: **a mod ships only its own work; anything made from the disc is made on the player's
+machine** (the setup composes the level from the player's disc; the asset pool is made from it). Hence:
+
+- **Sources** are what a modder edits: `level.txt` (rac1's, versioned by `level.format`), OBJ, PNG, WAV / OGG / VAG. Added
+  later: glTF (models with a rig, the MRP's next step in rac1's "not supported yet"), and a structured level source
+  (section 7) that `level.txt` converts to without loss.
+- **Cookers** turn sources plus the player's disc into a build under `assets/generated/mods/<folder>/`, with a stamp of
+  the inputs and the cooker's version (rac1's `kLevelComposerVersion` and `mods_level_inputs_stamp`). One cooker per game
+  for what is game-shaped (a level's WAD, the class tables): rac1's composer is the first, moved behind an interface
+  (`rac_game/content/cook_level.h`); the format-neutral parts (OBJ / PNG / audio decoding, the stamps, the build cache, the
+  log) become engine code.
+- The cooker runs as the setup does today (`<game> --setup --level-mods`), and from the editor (section 7).
+
+### L3: the registry
+
+Every piece of content gets a stable id `<game>:<level>:<kind>:<name or number>` (`rac1:kalebo:class:1445`,
+`rac3:veldin:class:...`, `mod:night-arena:sound:gong`). rac1's `import <level>:<class>` reads as `<this game>:<level>:<class>`,
+so every level.txt stays valid. The registry records who gave each id (the disc, the pool, a mod), which is what the
+editor's browser, a conflict line and a crash report show.
+
+### L4: code
+
+The plugin model stays rac1's (section 2): a C ABI, a table of services and one of callbacks, both append-only and
+size-prefixed, the game's float flags, built from source by the setup, off until confirmed. What changes is where the table
+comes from: the engine's SDK (`rac_mod.h`) holds the **common** services (log, files, entities by handle, hero by player
+index, collision queries, sound, HUD, input by player, random, saving, sessions, sections), and each game adds a **profile
+table** of its own (rac1's Veldin, vendor, Kalebo III services). rac1's `rac1_api` becomes the union, in its existing
+order, so a rac1 plugin sees no change (section 3).
+
+## 5. Scripting
+
+| option | for | against |
+|---|---|---|
+| **native C plugins** (today) | exists, fast, the Arena is one; full C / C++ | needs a compiler on the player's machine (none on Android or a console), runs with the player's rights (hence the confirmation), not deterministic across compilers and platforms (floats, `-frounding-math`), so not safe for replays or online |
+| **WebAssembly modules** | sandboxed (no confirmation needed for safety, only for taste), one binary for every platform incl. Android, deterministic if floats are kept to what wasm defines, any source language (C, C++, Rust, Zig), the same C ABI shape exposed as imports | an interpreter or JIT to embed (wasm3 or WAMR: small, MIT / Apache, interpreters run on every platform), slower than native for heavy code, a second build path in the SDK |
+| **Lua / Luau** | quick to write, hot reload, a familiar choice for level scripting | a second API surface to keep in step, Lua's floats are doubles (the game's are PS2 singles), weaker determinism, one more language for the editor |
+
+Recommendation: **keep native C as the reference and add WebAssembly behind the same tables** (the same services, the same
+callbacks; a module's imports are the table's names). A mod can ship one or the other; the Arena stays native C until the
+WebAssembly host proves it with tour 08's twin (the same plugin compiled to wasm, the trace byte-identical). Lua only if the
+editor's level logic needs a lighter tool later. Wasm is what makes code in mods possible on Android and in online play
+(section 9), the two places native plugins cannot go.
+
+## 6. The SDK and the tools: layout
+
+```
+rac-engine/
+  sdk/
+    rac_mod.h               the common C ABI (handles, player and view indices, no addresses); size-prefixed, append-only
+    rac_mod.cmake           a plugin with the game's float rules (rac1_mod.cmake generalised; RAC_SDK_GAME picks the profile)
+    profiles/rac1_mod.h     rac1's ABI 19 header, moved, with its raw surface (section 3); rac2_mod.h ... as games join
+    wasm/                   (later) the same tables as wasm imports, a toolchain file for clang --target=wasm32
+  src/rac/content/          L0, L1, L3 (module rac::content)
+  src/rac/mods/             L4: plugin loading, the tables, the callbacks' dispatch (module rac::mods, after the facades)
+  tools/cook/               L2's format-neutral cooker library and CLI (rac-cook), the games' cookers plugged in
+  tools/editor/             rac-editor (section 7)
+```
+
+Each game keeps `sdk/` as a thin folder that includes the engine's (rac1's `docs/sdk.md` and `examples/` stay its own, and
+`${RAC1_SDK}` keeps pointing at a folder that has `rac1_mod.cmake`), so no mod's CMakeLists.txt changes.
+
+## 7. The editor
+
+**Shape: a separate program, `rac-editor`, that drives a game program in an edit mode over a local socket**, rather than an
+editor compiled into each game:
+
+- the game already renders the level, runs its code and owns its formats; the editor never re-implements them. The game in
+  edit mode (`--edit <mod>`) loads the level, stops the simulation on request, draws selection and gizmos as debug overlays,
+  and answers queries (what is under the cursor, a moby's fields, the collision) through the same services the SDK has;
+- the editor holds the **level source** (a structured form of `level.txt`, JSON beside the OBJ / glTF files), the asset
+  browser (the registry, L3), the property panels, undo, and the cook button; after a change it writes the source, runs the
+  cooker for what changed, and tells the game to reload the level (rac1's sessions already reload a level without a restart:
+  the soft reset and `section_reset` are the starting point);
+- one editor for the four games: what is game-shaped arrives from the game program (its class list, its property
+  schemas), so the editor has no `if game ==`;
+- Dear ImGui for the panels at first (already a dependency of rac1 and rac3), in its own window; a later Qt or web UI does
+  not change the protocol.
+
+**Editing the original levels** uses the same path: an **extractor** writes a level of the disc as level source (meshes,
+collision, the placed mobys with their settings, paths, volumes, cameras) into a new mod, and the cooker writes back only
+what changed, as an override of that level (a mod's `disc/` file of the same size, or a level slot replacing the original's
+when sizes change). The player's own disc is never written, and the extracted files stay on the player's machine (they are
+the disc's content: never shipped). It needs the stage B facades (`lvd::`, collision, `MobyView`) on the read side, and a
+"same size" or "slot" writer per format on the write side.
+
+**The Arena as the first test**: open `mods/night-arena` (its level.txt converted to level source and back with no change:
+the cooker's output byte-identical), move an object, cook, reload, see it moved; then tour 08 on the unchanged mod stays
+byte-identical. Then Veldin extracted and re-cooked unchanged with a byte-identical build.
+
+## 8. Content across games and the collection
+
+Three levels of crossing, in order of cost:
+
+1. **Assets across games** (meshes, textures, sounds, collision): a level of one game uses a model or a sound of another.
+   The cooker converts them into the host-drawn classes rac1's level mods already have (`class <name> <model.obj>`). Needs
+   both discs set up on the machine, and the registry's `<game>:` ids. No game code crosses. **Possible in per-game
+   binaries.**
+2. **Behaviour across games** (an enemy of rac3 in a rac1 level, with its AI): the class's code must run in the host game.
+   Today that code is each game's generated or ported code, with its own memory layout. It becomes possible when the class
+   runs above the facades (stage D's shared moby system, DESIGN.md section 7): a rac3 class ported against `MobyView` /
+   `HeroView` runs on rac1's facades. Until then: no.
+3. **The collection** (one program, four games): DESIGN.md section 11.5, still open. Its prerequisites: a real `rac::ps2`
+   namespace per game (DESIGN.md 12.7, today a macro seam), the games' own symbols in their namespaces (they mostly are:
+   `rac1::`, `rac3::`), the description chosen at run time where it is a compile-time header today, one renderer contract
+   (12.2). A launcher that starts the right per-game program gives the user a collection without any of that; this page
+   recommends that first, and one program only if level 2 is wanted inside one session.
+
+A fan-made fifth game is a mod set of `kind: "game"` (later): its own levels, its classes from any game's registry, its code
+in plugins, run on one game's program as base (rac1's level mods already run on a chosen base level).
+
+## 9. Online play (new goal, 2026-12-10)
+
+This reverses DESIGN.md 12.5 ("online play stays out"), at the user's request: the engine should be ready for online play,
+the original multiplayer of rac3 and Deadlocked brought up to date, and new modes (missions in co-op, mixed modes). This
+section only lists what modding's contracts must already allow; the investigation itself is its own work (its own page,
+`docs/online.md`).
+
+What each contract needs now so online is not an API break later:
+
+- **Players, not the player**: every service that names the hero, the pad, the camera or the HUD takes a player or view
+  index (DESIGN.md 12.3 already asks it for the camera, the hero and the pad; the SDK's common table follows it).
+- **Input as a per-player command per tick**, read by the game through one seam: a remote player's commands and a replay's
+  come through the same seam.
+- **A fixed simulation tick, deterministic** given the commands: the games already run the PS2's frame and are proved
+  deterministic by their traces. Mod code that runs in the simulation must be deterministic too: this is why section 5
+  prefers WebAssembly for code that runs online; native plugins stay single-player (or host-only).
+- **Entities by stable, generational handles** (rac1's plan 5.2), the same on every peer, never addresses.
+- **State that can be saved and restored**: rac1's sessions, sections and plugin save blobs already serialise most of it;
+  the shape `save(buf, cap)` / `load(data, size)` extends to snapshots.
+
+To investigate (the online page): the original protocols (Deadlocked's port stubs SCE-RT offline; rac3's multiplayer
+program), the community servers that exist for the PS2 originals (to check, with their licences), lockstep versus
+server-authoritative for a game this physical, NAT traversal, and what a fair `kMaxPlayers` is.
+
+## 10. Contracts that must change early
+
+Ordered by when the work that would freeze them happens. Each is a decision cheaper now than as an API break later.
+
+| # | contract | why now | where |
+|---|---|---|---|
+| 1 | **Entity handles, no addresses**: the SDK's common table names mobys, the hero and level objects by generational handles; fields by typed services (position, rotation, scale, state, flags, colour, class id, pvars by offset within the moby's own pvars) | the Arena's 160 raw accesses are rac1 offsets; rac3's differ; stage B / D facades (`MobyView`, `HeroView`) are about to be written and must offer what the SDK needs | facade, sdk |
+| 2 | **Player and view indices** in every facade and service that names the hero, camera, pad or HUD | split-screen (12.3) and online (9) | facade (camera C2), sdk |
+| 3 | **Content through one file system**: every game's disc layer and generated-data reads go through `rac::content` (paths relative to mounts), never `"assets/..."` literals | four games open files by literal today; a mod, a second disc or a collection needs the lookup in one place | content, each game's `disc.cpp` (an A5-era file: its union should take the mount lookup) |
+| 4 | **Stable content ids** `<game>:<level>:<kind>:<id>` in the registry, the save format and the SDK's string arguments | rac1's saves already key level mods by `level.id`; cross-game imports need the game in the id | content, saves |
+| 5 | **The cooker interface** (sources + the player's disc -> build, with a stamp) | rac1's composer is game code today; the editor and other games need to call one interface | tools/cook, `rac_game/content/` |
+| 6 | **SDK profiles**: a common table plus per-game tables, `rac1_api` the union in its current order | the no-regression rule (3) and code on other games | sdk |
+| 7 | **Determinism of mod code that runs in the simulation** (a mod declares where its code runs; wasm for simulation code online) | online (9); replays and traces | sdk, mods |
+| 8 | **Edit mode in the host** (a debug socket, stop / step / reload a level, overlays) | the editor's only way into a game without re-implementing it | each game's host, later an engine module |
+| 9 | **The description chosen at run time** where it is a compile-time header (only for the collection, level 3 of section 8) | the facades' `requires` checks are written now; keep their header the one place a description is read (camera.md says the same) | facade |
+
+## 11. Steps and their proofs
+
+Each step is a branch on the engine (and, where a game changes, a branch there), merged into `engine-1.0`'s successor
+after the gates of the games that take it. rac1's proof for anything that touches mods is its gate with **tour 08 (the Arena)
+byte-identical**; rac3's is every engine object byte-identical while it does not take the step.
+
+| step | what | proof |
+|---|---|---|
+| M0 (this branch) | this page; `rac::content`'s resolver as an opt-in module (no game builds it unless it names it) and its test | rac1's and rac3's `tests/build` descriptions: every engine object byte-identical to `engine-1.0`'s; `tools/checks/game_names.py`; the resolver's test |
+| M1 | rac1 moves `mods_disc_file` / `mods_files` / `asset_paths` onto `rac::content` (its knobs: rac1's policies, its env names) | rac1's gate, tour 08 byte-identical; `RAC1_MODS=0` and headless runs unchanged |
+| M2 | SDK profiles: `sdk/rac_mod.h` common table + `profiles/rac1_mod.h` (today's header, moved); rac1's `sdk/` forwards | the Arena's plugin and `examples/` rebuilt from the moved header: the same machine code; tour 08 |
+| M3 | ABI 20: the typed services (rac1's plan 5.2) appended; the Arena moved to them, one group at a time | tour 08 byte-identical after each group |
+| M4 | the cooker interface; rac1's composer behind it; `level.txt` <-> level source converter | the Arena's build byte-identical through the interface and after a round trip of its source |
+| M5 | `rac-editor` first version on the Arena (open, select, move, cook, reload) | the round trip of M4; a moved object seen in the game |
+| M6 | the extractor on one original level (Veldin), re-cooked unchanged | the build byte-identical to the disc's level |
+| M7 | the WebAssembly host (the same tables), the Arena compiled to wasm | tour 08's trace byte-identical with the wasm plugin |
+| M8 | rac3 takes `rac::content` (its first mods: textures, disc files) | rac3's gate (vanilla unchanged) |
+| later | the shim of section 3 when rac1 reaches its stage 10; cross-game assets (8.1); online (9) | as each designs |
+
+## 12. Decisions for the user
+
+1. **The raw memory after rac1's stage 10**: the legacy view (recommended, section 3) or rac1's planned clean break.
+2. **Scripting**: native C plus WebAssembly (recommended), or native C plus Lua, or native C only.
+3. **The editor's shape**: a separate program driving the game (recommended), or an editor built into each game.
+4. **The collection**: a launcher over per-game programs first (recommended), one program later only for behaviour across
+   games in one session.
+5. **Online**: confirm it reverses DESIGN.md 12.5, and whether the investigation (section 9) starts now as its own work.
