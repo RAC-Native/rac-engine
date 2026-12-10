@@ -530,3 +530,7 @@ in the engine now; each is cheaper now than as an API break later.
    and phases, zones without a token, GPU times pushed by the game, vsync marks, a sampler and a stall dump); rac2 keeps it
    until `rac::profiler` grows a lane model that both rac1 / rac3's frames and rac2's lanes come out of, unchanged. That
    profiler serves Deadlocked and the performance work after the ports.
+9. **The order after the ports' stage A (2026-12-10).** The lane profiler (8), then `rac::net` as [online.md](online.md)
+   proposes (a shared session layer, the games' own protocols on it), after the contracts that take a player or view index
+   (3). Until then every per-view state (the camera's included) is kept per view, so RAC3's split screen (up to four
+   views) and Deadlocked's need no change of contract.
