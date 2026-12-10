@@ -25,8 +25,14 @@ unset value is rac3's behaviour, so rac3 takes it with its description unchanged
 |---|---|---|
 | rac3-native-game | unchanged (`tests/build/rac3.cmake`); nothing new to set | pinned at `9512332` (m58) on `native/1.0` `b316b92`. Checked here: every engine object it builds is byte-identical to `9512332`'s. Its bump is its own commit, with its `gate.sh` |
 | rac1-native-game | `tests/build/rac1.cmake` (the modules `pad platform io audio vk_safety profiler jobs vk verify` and every knob at rac1's value) and `tests/build/rac1/rac_game/profiler_zones.def`; on macOS `RAC_GAME_VK_APPLE_SOURCES` (its Metal renderer, now in `rac::vk`'s namespace) | attached: `native/1.0` `39677a71` pins `engine-1.0` `433a309`, its gate passed on the same engine code (`4d203c4`, table above); a playable build |
-| rac2-native-game | `tests/build/rac2.cmake` (modules `io platform`, `RAC_KNOB_COROUTINE 1`, `RAC_KNOB_COROUTINE_WIN32 0`, `RAC_KNOB_WIN32_THREAD_LIST 0`, `RAC_KNOB_FIBERS 1`, `RAC_KNOB_THREAD_NAMES 1`); the profiler with `RAC_KNOB_PROFILER_GL 0` when it takes it | attached at `cbe56a9` (table above); moves to `engine-1.0` |
+| rac2-native-game | `tests/build/rac2.cmake` (modules `io platform`, `RAC_KNOB_COROUTINE 1`, `RAC_KNOB_COROUTINE_WIN32 0`, `RAC_KNOB_WIN32_THREAD_LIST 0`, `RAC_KNOB_FIBERS 1`, `RAC_KNOB_THREAD_NAMES 1`); its own profiler kept (below) | attached: `native/1.0` `b425177` pins `engine-1.0` `c147186` |
 | Deadlocked | not attached (DESIGN.md 12; prefix `DL_`) | |
+
+rac2 keeps its own profiler until the engine's has a lane model (2026-12-10). Its profiler is a third design, not a variant:
+lanes per thread (main, game, VU, GS, draw, audio) with self time and phases, `zone_begin` / `zone_end` without a token, GPU
+times pushed by the game, vsync marks, `sample_prof` and `stall_dump`. Mapping it onto `rac::profiler` would change its
+outputs (DESIGN.md section 5, rule 2). Planned after A5: one profiler with lanes, serving rac2, Deadlocked and the
+performance work (DESIGN.md 12.8). Its renderer likewise waits for the `gpu_device` facade (12.2).
 
 Not checked anywhere yet: macOS (no Mac on this machine, no cross toolchain); Windows only compiled (MinGW, syntax), never run here.
 

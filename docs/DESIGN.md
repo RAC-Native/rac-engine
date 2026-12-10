@@ -522,3 +522,7 @@ in the engine now; each is cheaper now than as an API break later.
 5. **Online play stays out**: Deadlocked's port stubs it offline at the SCE-RT boundary; the engine has no network module.
 6. **A4 / A5 read every copy.** The PS2 runtime's inventory reads Deadlocked's `runtime/` too (read only): three or four
    copies to reconcile, not two.
+8. **One profiler with lanes (planned after A5).** rac2's profiler is a third design (lanes per thread with self time
+   and phases, zones without a token, GPU times pushed by the game, vsync marks, a sampler and a stall dump); rac2 keeps it
+   until `rac::profiler` grows a lane model that both rac1 / rac3's frames and rac2's lanes come out of, unchanged. That
+   profiler serves Deadlocked and the performance work after the ports.
