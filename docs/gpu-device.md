@@ -140,6 +140,29 @@ Not in it yet:
 - The GPU's timestamps (`pass_begin` / `pass_end` into `rac::prof::gpu_time`).
 - A pipeline cache (`warm_pipelines`).
 
+## 6b. Step 3, a first form: the Metal device (2026-12-10)
+
+`src/rac/mtl/gpu_metal_device.{h,mm}` follows how rac2's `metal_gs_device.mm` works (9883cd7, read only):
+
+- one command buffer per slot, on the caller's queue;
+- encoders opened as the calls need them;
+- Metal tracks the resources;
+- the game's shaders are MSL sources, with the bindings stated in the header;
+- `reads_target` uses framebuffer fetch;
+- `blit_image` scales through a small render pass, since Metal's blits do not scale.
+
+The facade gains two things for Metal:
+
+- `ShaderBlob::group`, the threadgroup size of a compute function;
+- the clip-space rule: Vulkan's convention, y down, which MSL vertex functions flip themselves.
+
+`tests/gpu_vk/checks.h` holds the self-test's checks, shared by both devices. `tests/gpu_metal/run.sh` builds the Metal
+device and runs those checks on the machine's Metal device. It cannot be compiled on Linux, so the gpu workflow
+(`.github/workflows/gpu.yml`) does that on macOS. The same workflow also runs the Vulkan self-test on Ubuntu's llvmpipe.
+
+Still to verify: the facade's counter-clockwise front face under Metal's winding with the y flip. No current test culls.
+It is not yet a CMake module.
+
 ## 7. What is left before a game uses it
 
 1. Review this sketch with rac2 and Deadlocked: do the PipeKey and Bindings fields cover each game's draws? Compare against

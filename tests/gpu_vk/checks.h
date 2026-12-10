@@ -1,0 +1,177 @@
+// tests/gpu_vk/checks.h: the rac::gpu::Device self-test's checks, the same for every device (tests/gpu_vk: Vulkan;
+// tests/gpu_metal: Metal). The shaders are 10 (compute), 20 (vertex), 30 (fragment): test.{comp,vert,frag}, test.metal.
+// Deadlocked's --mrp-selftest's three checks (deadlocked-native-game 8fb60ae src/render/mrp/mrp_selftest.cpp) with its
+// numbers, then the facade's: the inline data, two views by viewport, a blit to a picture sampled as the frame, a rectangle.
+#pragma once
+
+#include <rac/facade/gpu_device.h>
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+namespace gpu_test {
+
+using namespace rac::gpu;
+
+inline int g_failed = 0;
+inline void check(bool ok, const char* what) {
+    std::printf("[gpu-selftest] %s: %s\n", what, ok ? "ok" : "FAILED");
+    if (!ok) ++g_failed;
+}
+struct Vertex {
+    float pos[4], colour[4], uv[4];
+};
+struct FragPush {
+    std::uint32_t mode, layer;
+    float lod;
+};
+template <class T>
+void set_push(Bindings& b, const T& p) {
+    std::memcpy(b.push, &p, sizeof p);
+    b.push_size = sizeof p;
+}
+inline std::uint32_t pixel(const Buffer* rb, std::uint32_t w, std::uint32_t x, std::uint32_t y) {
+    std::uint32_t v;
+    std::memcpy(&v, rb->ptr + (y * w + x) * 4, 4);
+    return v;
+}
+inline std::vector<char> load(const std::string& p) {
+    std::ifstream f(p, std::ios::binary);
+    return {std::istreambuf_iterator<char>(f), {}};
+}
+
+// The checks on an initialised device; the number that failed
+inline int run_checks(Device& d) {
+    Device* dev = &d;
+    g_failed = 0;
+    constexpr std::uint32_t n = 1000, W = 64;
+    Buffer* in = dev->make_buffer(BufferKind::Storage, n * 4);
+    Buffer* out = dev->make_buffer(BufferKind::Storage, n * 4);
+    Buffer* verts = dev->make_buffer(BufferKind::Storage, 16 * sizeof(Vertex));
+    Buffer* staging = dev->make_buffer(BufferKind::Staging, 4096);
+    Buffer* rb[6];
+    for (Buffer*& r : rb) r = dev->make_buffer(BufferKind::Readback, W * W * 4);
+    Image* target = dev->make_image(ImageKind::Target, W, W, 1, 1);
+    Image* target2 = dev->make_image(ImageKind::Target, W, W, 1, 1);
+    Image* target3 = dev->make_image(ImageKind::Target, W, W, 1, 1);
+    Image* target4 = dev->make_image(ImageKind::Target, W, W, 1, 1);
+    Image* small = dev->make_image(ImageKind::Picture, W / 2, W / 2, 1, 1);
+    Image* depth = dev->make_image(ImageKind::Depth, W, W, 1, 1);
+    Image* tex = dev->make_image(ImageKind::Texture, 4, 4, 2, 3);
+    auto* f = reinterpret_cast<float*>(in->ptr);
+    for (std::uint32_t i = 0; i < n; ++i) f[i] = static_cast<float>(i) - 300.0f;
+    const Vertex v[] = {
+        {{-1, -1, 0.5f, 1}, {1, 0, 0, 1}, {}},  {{1, -1, 0.5f, 1}, {1, 0, 0, 1}, {}},  {{-1, 1, 0.5f, 1}, {1, 0, 0, 1}, {}},   // red, top-left half
+        {{-1, -1, 0.75f, 1}, {0, 1, 0, 1}, {}}, {{3, -1, 0.75f, 1}, {0, 1, 0, 1}, {}}, {{-1, 3, 0.75f, 1}, {0, 1, 0, 1}, {}},  // green, all
+        {{-1, -1, 0.5f, 1}, {1, 1, 1, 1}, {0, 0, 0, 0}}, {{3, -1, 0.5f, 1}, {1, 1, 1, 1}, {2, 0, 0, 0}}, {{-1, 3, 0.5f, 1}, {1, 1, 1, 1}, {0, 2, 0, 0}},
+    };
+    std::memcpy(verts->ptr, v, sizeof v);
+    std::uint64_t off = 0, offs[2][3];
+    for (std::uint32_t layer = 0; layer < 2; ++layer)
+        for (std::uint32_t mip = 0; mip < 3; ++mip) {
+            const std::uint32_t side = 4u >> mip;
+            const std::uint32_t c = layer == 1 && mip == 1 ? 0xffff0000u : 0xff000000u | (0x101010u * (layer * 3 + mip + 1));
+            for (std::uint32_t i = 0; i < side * side; ++i) std::memcpy(staging->ptr + off + i * 4, &c, 4);
+            offs[layer][mip] = off;
+            off += 256;
+        }
+    const float inline_colours[2][4] = {{0, 0, 1, 1}, {1, 1, 0, 1}};  // blue, yellow
+
+    dev->begin_slot(0);
+    {
+        Bindings b;
+        b.buffers[0] = in;
+        b.buffers[1] = out;
+        struct {
+            float add;
+            std::uint32_t n;
+        } p{0.5f, n};
+        set_push(b, p);
+        dev->dispatch(10, b, (n + 63) / 64, 1, 1);
+        dev->barrier_compute_to_draw();
+    }
+    for (std::uint32_t layer = 0; layer < 2; ++layer)
+        for (std::uint32_t mip = 0; mip < 3; ++mip) dev->upload_image(tex, layer, mip, staging, offs[layer][mip]);
+    dev->sample(tex);
+    const float clear[4] = {0, 0, 0, 1}, clear_depth = 1.0f;
+    PipeKey k;
+    k.vs = 20, k.fs = 30;
+    {  // 2. the depth test
+        dev->begin_rendering(target, depth, clear, &clear_depth);
+        PipeKey kd = k;
+        kd.depth_test = 1 /* VK_COMPARE_OP_LESS */ + 1;
+        kd.depth_write = 1;
+        Bindings b;
+        b.buffers[0] = verts;
+        set_push(b, FragPush{0, 0, 0});
+        check(dev->draw(kd, b, 0, 3), "the red triangle drawn");
+        check(dev->draw(kd, b, 3, 3), "the green triangle drawn");
+        dev->end_rendering();
+    }
+    {  // 3. the texture array; 4. the inline data, two views
+        dev->begin_rendering(target2, nullptr, clear, nullptr);
+        Bindings b;
+        b.buffers[0] = verts;
+        b.texture = tex;
+        set_push(b, FragPush{1, 1, 1.0f});
+        check(dev->draw(k, b, 6, 3), "the textured triangle drawn");
+        dev->end_rendering();
+        dev->begin_rendering(target3, nullptr, clear, nullptr);
+        for (std::uint32_t view = 0; view < 2; ++view) {
+            dev->set_viewport(static_cast<float>(view * W / 2), 0, W / 2.0f, W, 0, 1);
+            dev->set_scissor({static_cast<std::int32_t>(view * W / 2), 0, W / 2, W});
+            Bindings bi;
+            bi.buffers[0] = verts;
+            bi.inline_data = inline_colours;
+            bi.inline_size = sizeof inline_colours;
+            set_push(bi, FragPush{2, view, 0});
+            check(dev->draw(k, bi, 3, 3), "a view's triangle drawn (inline data)");
+        }
+        dev->end_rendering();
+    }
+    {  // 5. a blit down to a picture, then sampled as the frame; a rectangle read back
+        dev->blit_image(target3, {0, 0, W, W}, small, {0, 0, W / 2, W / 2}, false);
+        dev->sample(small);
+        dev->begin_rendering(target4, nullptr, clear, nullptr);
+        Bindings b;
+        b.buffers[0] = verts;
+        b.frame = small;
+        set_push(b, FragPush{3, 0, 0});
+        check(dev->draw(k, b, 6, 3), "the frame sampled");
+        dev->end_rendering();
+    }
+    dev->read_image(target, rb[0], 0);
+    dev->read_image(depth, rb[1], 0);
+    dev->read_image(target2, rb[2], 0);
+    dev->read_image(target3, rb[3], 0);
+    dev->read_image(target4, rb[4], 0);
+    dev->read_rect(target3, {W / 2, 8, 4, 4}, rb[5], 0);
+    dev->submit_slot(0);
+    dev->wait_slot(0);
+
+    bool ok = true;
+    const auto* o = reinterpret_cast<const float*>(out->ptr);
+    for (std::uint32_t i = 0; i < n && ok; ++i) ok = o[i] == f[i] * 2.0f + 0.5f;
+    check(ok, "1. the dispatch's 1000 results");
+    check(pixel(rb[0], W, 10, 10) == 0xff0000ffu && pixel(rb[0], W, 54, 54) == 0xff00ff00u, "2. red in front, green behind (the depth test)");
+    float d0, d1;
+    std::memcpy(&d0, rb[1]->ptr + (10 * W + 10) * 4, 4);
+    std::memcpy(&d1, rb[1]->ptr + (54 * W + 54) * 4, 4);
+    check(std::fabs(d0 - 0.5f) < 1e-6f && std::fabs(d1 - 0.75f) < 1e-6f, "2. the depth read back");
+    check(pixel(rb[2], W, 32, 32) == 0xffff0000u, "3. the texture array's layer 1, mip 1 (blue)");
+    check(pixel(rb[3], W, 10, 32) == 0xffff0000u && pixel(rb[3], W, 50, 32) == 0xff00ffffu, "4. two views: blue left, yellow right (inline data)");
+    check(pixel(rb[4], W, 10, 32) == 0xffff0000u && pixel(rb[4], W, 50, 32) == 0xff00ffffu, "5. the blit to a picture, sampled as the frame");
+    check(pixel(rb[5], 4, 0, 0) == 0xff00ffffu && pixel(rb[5], 4, 3, 3) == 0xff00ffffu, "5. a rectangle read back");
+    std::printf("[gpu-selftest]   pixels %08x %08x | %08x | %08x %08x | %08x %08x\n", pixel(rb[0], W, 10, 10), pixel(rb[0], W, 54, 54), pixel(rb[2], W, 32, 32),
+                pixel(rb[3], W, 10, 32), pixel(rb[3], W, 50, 32), pixel(rb[4], W, 10, 32), pixel(rb[4], W, 50, 32));
+    for (Buffer* x : {in, out, verts, staging, rb[0], rb[1], rb[2], rb[3], rb[4], rb[5]}) dev->destroy(x);
+    for (Image* x : {target, target2, target3, target4, small, depth, tex}) dev->destroy(x);
+    return g_failed;
+}
+
+}  // namespace gpu_test

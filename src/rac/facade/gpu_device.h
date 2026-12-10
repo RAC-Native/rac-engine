@@ -10,6 +10,9 @@
 // Unlike the facades of stage B (a game's header, resolved at compile time) this is a run-time interface: the API is chosen
 // at run time (Vulkan or Metal, the options' renderer row), and a call is a command recorded, not an accessor read in a loop.
 //
+// Clip space is Vulkan's: y down, depth 0 .. 1. MSL shaders for a Metal device write y up themselves (as SPIRV-Cross does with
+// its flip), so one renderer draws the same picture on both.
+//
 // What every device must run (MoltenVK and Metal included): no 64-bit floats in shaders; the provoking vertex is the first
 // (PipeKey::provoking_last 0) unless the device says otherwise (Caps::provoking_last); push data at most kPushBytes (Vulkan's
 // guaranteed minimum); at most kBuffers storage buffers a draw. No default arguments on the virtuals (an override would not
@@ -81,6 +84,7 @@ struct ShaderBlob {
     const void* code = nullptr;  // SPIR-V words or MSL source, by the device's API
     std::uint64_t size = 0;
     const char* entry = "main";
+    std::uint16_t group[3] = {1, 1, 1};  // (Metal, a compute shader) its threadgroup's size: SPIR-V carries its own, MSL does not
 };
 struct ShaderTable {
     const ShaderBlob* blobs = nullptr;
