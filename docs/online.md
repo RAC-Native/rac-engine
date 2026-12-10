@@ -132,6 +132,9 @@ The engine owns the transport, sessions and synchronisation; the game's own netw
 ## 4. What the engine contracts must account for now
 
 Items 1 and 2 are worked out as a proposal for the contract threads in [online-n0.md](online-n0.md) (2026-12-10).
+The players' side, the lobby and session screens and the engine model a game's menus draw, is drafted in
+[online-ui.md](online-ui.md); rac1's rollback state (its incremental save on the EE memory journal) is designed in rac1's
+`docs/rollback-state.md` (branch `claude/project-thread-hm1caj`).
 
 Cheap now, an API break later. None changes what a game runs today; each is a rule or an index added before the contract
 ships.
