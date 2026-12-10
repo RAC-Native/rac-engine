@@ -1,12 +1,13 @@
 # Online play: the lobby and session UI flow (draft, 2026-12-10)
 
-Status: **a draft for the user and the game threads, no code.** It covers:
+Status: **the flow for the user and the game threads.** The engine's part, `LobbyModel` and the code format, is built on
+`net` (section 7). It covers:
 - how a player hosts, joins by code and finds LAN games;
 - what the lobby shows;
 - what the engine provides so each game draws it with its own menus.
 
-It builds on `rac::net` ([online.md](online.md) 9.9 to 9.16). Choices that are the user's are marked **(to decide)**.
-The relay choice was settled on 2026-12-10, in favour of open relays: section 2, Join with code.
+It builds on `rac::net` ([online.md](online.md) 9.9 to 9.16). The user's choices were settled on 2026-12-10: open relays (section 2, Join with code) and the host's pause (section 2,
+In the game).
 
 ## 1. Where it lives
 
@@ -92,7 +93,10 @@ Selecting a joinable row joins it directly (no relay). An empty list says "No ga
 ### In the game
 - A player leaving: a banner, "Clank left". Their character stands idle (their inputs are zero from that tick, by the
   rules of 9.11), or leaves, as the game decides.
-- **No pause online.** The pause menu opens over a running game. **(to decide)** Whether the host may pause everyone.
+- **Pause** is a lobby option the host sets, *Host can pause* (decided 2026-12-10). On by default: the host's pause menu
+  pauses everyone, as in local split screen, and the other players see "Paused by the host". Off: no one pauses, and the
+  pause menu opens over a running game. Anyone else's pause menu never stops the game. The option travels in the lobby's
+  settings (section 5), so it can change later, or become per mode, without a protocol change: a reversible choice.
 - **Desync**: "Out of sync, back to the lobby" until the resync by state transfer (N5's remaining part) exists. The report
   (tick, member) is written to the log for a bug report.
 - **Connection lost**: "Connection to the host lost", then back to the Multiplayer menu. Reconnecting into a running game
@@ -114,10 +118,10 @@ The texts are in the five launcher languages and are keyed by `rac::net::Reason`
 | timeout | "The host stopped answering." |
 | kicked (session) | "The host removed you from the game." |
 
-Today the session reports a kick and a host who left in the same way: the connection closes (`kRemoteClose`). A refused
-join to a lobby that is full or already running ends the session too, with no reason the model can map. `LobbyModel` needs
-the session to say why. That is a small additive session message, *BYE*, with a reason byte (left, kicked, full, running,
-the lobby closed), sent before the close. Old peers ignore it and show the generic "The host closed the game".
+A closed connection says why (built): the DISCONNECT packet's reason byte also carries the session's reasons, kicked,
+full, running and the host closed the game (`Reason::kKicked` to `kSessionClosed`, values 10 to 13). A peer that does not
+know them reads them as `kRemoteClose` and shows the generic "The host closed the game"; so no new message was needed
+(online.md 9.17).
 
 ## 4. What is remembered
 
@@ -159,8 +163,28 @@ in rac1's debug tools drives the same model in a window.
 
 ## 6. Order
 
-1. `LobbyModel` with its test, and the code format.
+1. `LobbyModel` with its test, and the code format. **Built** (section 7).
 2. The ImGui page in rac1's debug tools (on the online branch), to try the flow on two PCs.
-3. The decision still marked above (pausing), from the user.
-4. The games' native menus. Each game's thread does its own, after N0's contracts.
-5. The launcher's shortcuts, link handler and LAN list.
+3. The games' native menus. Each game's thread does its own, after N0's contracts.
+4. The launcher's shortcuts, link handler and LAN list.
+
+## 7. What is built (2026-12-10, branch `net`)
+
+- **Close reasons**: section 3. `Session::rtt_us(member)` and `address_of(member)` feed the lobby's ping column.
+- **Codes** (`src/rac/net/code.h`): `format_code` / `parse_code`, 7 Crockford base32 characters (`K7QM-2XA`) holding the
+  32-bit session and a 3-bit format version (`kCodeVersion` 0), with an optional `@host[:port]` naming the relay
+  (default port 47110). A newer version is refused with its own message ("update the game") instead of being misread.
+- **Name resolution**: `UdpTransport::resolve` (IPv4 first), for a relay or host given by name.
+- **One socket for the LAN and the relay**: the relay client passes every datagram that is not the relay's own through,
+  both ways, with its real address. A host can be found on the LAN and joined by code at the same time.
+- **`LobbyModel`** (`src/rac/net/lobby.h`): the states of section 5 (idle, opening, hosting, finding, connecting, lobby,
+  running, ended, with why it ended), host / join by code / join by address / join from the LAN list, ready, start, kick,
+  leave; the lobby's rows (name, local or not, ready, ping), the code to show, and a settings envelope
+  `[version 1][flags: bit 0 host can pause][the game's bytes]`. Once running it hands the session to the game and stops
+  updating it. Its hooks (opening a socket, resolving a name, the LAN broadcast) let the test run it on the simulated
+  network.
+- **Proof**: `net_lobby` (the code format; host, join by code, ready, the settings and the pause option, start, leave; a
+  kick and the host closing; a self-hosted relay named in the code; a bad, a newer and an unknown code) and `net_session`
+  (a full and a running lobby say so), with the other `tests/net` programs, under GCC with ASan / UBSan and Clang.
+- **Not yet**: adding a local player after joining (it needs the session to grow a member's local players), the ImGui page,
+  the games' menus.

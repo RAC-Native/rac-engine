@@ -624,3 +624,21 @@ known already: finding the changed pages by comparison costs about as much as co
 this container), while copying a few hundred changed pages costs a fraction of a millisecond; so a fast save needs pages
 marked as they are written, which rac1 already has in its EE memory journal (`runtime/kernel/ee_memory.h`, used today to
 re-run ported code for the renderer and put memory back), except for writes through host pointers taken before it starts.
+
+### 9.17 The lobby, session codes and close reasons (N2)
+
+The engine's part of the lobby flow in [online-ui.md](online-ui.md) (its section 7 lists what is built):
+- **Close reasons**: the DISCONNECT packet's reason byte also says kicked (10), the session is full (11), already running
+  (12) or closed by the host (13). They are additive: a peer that does not know a reason reads it as `kRemoteClose`
+  (`is_close_reason()`), as before. The session sends them on a kick, a refused join and the host's leave.
+- **Session codes** (`code.h`): 7 Crockford base32 characters, `K7QM-2XA`, hold the 32-bit relay session and a 3-bit
+  format version; an optional `@host[:port]` names the relay, so community and self-hosted relays work, and a code with no
+  relay uses the project's default. A code of a newer version is refused as such, not misread.
+- **One socket**: the relay client passes every datagram that is not the relay's (`RACR`) through with its real address,
+  so LAN peers, punched paths and the relay share the socket.
+- **`LobbyModel`** (`lobby.h`): the state machine a game's Multiplayer menus draw; it owns the socket, the transport and the
+  session until the game starts, then hands the session over. The lobby settings are versioned:
+  `[u8 version 1][u8 flags, bit 0 host can pause][the game's bytes]`. The host's pause is a lobby option, on by default
+  (the user's choice, 2026-12-10, reversible).
+
+Proof: `net_lobby` and `net_session` (online-ui.md section 7).
