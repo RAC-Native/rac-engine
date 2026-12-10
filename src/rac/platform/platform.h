@@ -39,6 +39,21 @@ void coroutine_resume();
 // On the coroutine: back to coroutine_resume's caller; the next resume continues from here.
 void coroutine_yield();
 
+// ---- Fibers: any number of stacks on the calling thread (RAC_KNOB_FIBERS 1 only: rac2's kernel's EE threads) ----
+// The thread that calls fiber_switch first is the host fiber (fiber_host()). A fiber's `entry(arg)` must not return.
+// POSIX: the hand-written switch on x86-64 and AArch64 (ctx_switch.h), ucontext elsewhere; each fiber starts with the FPU
+// modes of the thread that switches to it first (the creating thread's on Windows), and keeps its own across switches.
+// Windows: Win32 fibers. From rac2-native-game polish 9883cd7's src/platform/{platform.h, fiber_posix.cpp,
+// platform_win32.cpp} (MIT, Copyright (c) 2026 rac2-native contributors: THIRD_PARTY_NOTICES.md).
+struct Fiber;
+Fiber* fiber_host();
+// A fiber of `bytes` of stack (a guard below it) that will run entry(arg) from its start, with the calling thread's
+// FPU modes, when first switched to. nullptr when the stack cannot be had.
+Fiber* fiber_create(std::size_t bytes, void (*entry)(void*), void* arg);
+void fiber_destroy(Fiber* f);  // (not the running one)
+// Suspends the running fiber `from` and runs `to` (from its start, or where it was suspended).
+void fiber_switch(Fiber* from, Fiber* to);
+
 // ---- Files ----
 
 // std::fopen on a path (on Windows a wide path, so any name works).
