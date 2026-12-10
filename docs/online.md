@@ -201,7 +201,7 @@ touches a game waits for that game's quiet point.
 |---|---|---|---|
 | N0 | the contracts of section 4: `PlayerId` / `ViewId` / pad slot in camera C2 and the first stage-B facades; RAC3's `kMaxViews` 4; the pad record; the determinism rules written into DESIGN.md | nothing | the descriptions compile against the contracts; every object byte-identical (as camera C2) |
 | **N1 (done, branch `net`)** | `rac::net`'s protocol and transport: packets, versions, capabilities, the three channels, the handshake, LAN discovery, UDP on POSIX / Winsock, a simulated network (section 9) | nothing | `tests/net`: 4 programs, under ASan / UBSan; rac1's and rac3's objects byte-identical (section 9.8) |
-| N2 (in progress, branch `net`) | the session layer on N1. **Done**: blocks (9.6b), the session with its lobby and player table (9.9), encryption (9.10), the relay (9.12), the LAN list (9.13), the dedicated host and `rac-net-server` (9.14). **Left**: NAT hole punching over the relay (planned in 9.15) | N1 | `tests/net`; later NAT behind two routers |
+| N2 (in progress, branch `net`) | the session layer on N1. **Done**: blocks (9.6b), the session with its lobby and player table (9.9), encryption (9.10), the relay (9.12), the LAN list (9.13), the dedicated host and `rac-net-server` (9.14), NAT hole punching over the relay (9.15). **Left**: LAN candidates behind one router, tests on real routers | N1 | `tests/net` (NAT models included); later two real routers |
 | N3 | determinism across machines: the same tour on Linux / Windows / macOS, x86-64 / AArch64, RAM hash compared every frame; streaming sync where it is not yet | N0 | identical RAM hashes on every platform |
 | N4 | local multiplayer in the ports: RAC3's second program (multiplayer.md section 0, steps 1 to 4) and its split screen; Deadlocked's phase 8 (Matteo's repository, his timing). The pads per slot through the record; one view drawn full screen | the ports' own stages | each game's gate; a split-screen tour as a golden |
 | N5 | model 1, delay-based lockstep: remote players as local slots, desync detection by RAM hash, a resync by state transfer. **The engine's part is done** (9.11: `Lockstep`, proven on a toy simulation); left: a game driving it (its pad record, its RAM hash), the resync | N2, N3, N4, state save (section 4 item 5, first form) | a two-machine tour whose traces equal a local two-pad tour's golden |
@@ -529,7 +529,7 @@ run 200 ticks of lockstep through the host with equal inputs, each slot's record
 lobby opens and a new guest joins it. The program itself was run on 127.0.0.1: a relay, a dedicated host on an open port, and
 one through the relay (it printed its code).
 
-### 9.15 NAT traversal: the plan (N2, next)
+### 9.15 NAT traversal: hole punching over the relay (N2)
 
 The relay (9.12) always works but costs a server's bandwidth and a detour. Most home NATs let two players talk directly if
 both send first ("hole punching"); the plan adds that on top of the relay without changing it:
@@ -553,8 +553,21 @@ both send first ("hole punching"); the plan adds that on top of the relay withou
 6. **IPv6**: two players with global IPv6 addresses connect directly with no NAT; the relay offers its IPv6 address as a
    candidate too.
 
-Proof planned: the simulated network gains NAT models (full cone, restricted, port-restricted, symmetric), and a test
-punches through each pair that allows it and falls back for the rest; then two real routers.
+**Built (2026-12-10)**: points 1 to 4, with the public address only (local candidates, point 1's LAN addresses for two
+players behind the same router, and points 5 and 6 are left). The wire is in `relay.h`: PEERINFO / PEER (the relay
+introduces two clients of a session to each other, both at once, with a token: SipHash of the relay's secret, the session
+and the pair), PROBE / PROBEACK and DIRECT between the clients. A client asks on its first datagram to or from a peer,
+probes every 100 ms for 2 s (and again every 30 s while relayed), takes the source of the peer's probes as its address (so a
+symmetric NAT facing a cone still works), goes direct once its probe is acknowledged, probes once a second to keep the path
+and its NAT mapping, and falls back to the relay after 3 s without a word from the peer. Old relays drop PEERINFO, and
+clients that do not punch never answer probes: everyone stays relayed, as before.
+
+Proof: `net_punch`, on the simulated network's NAT models (`LoopbackNetwork::create_behind_nat`): a host and a guest, each
+open or behind a full-cone, restricted, port-restricted or symmetric NAT, 25 pairs, 15 ms each way and 2% loss: 22 pairs go
+direct (the relay forwards nothing afterwards), the 3 that no punching can open (symmetric with port-restricted, either way
+round, and with symmetric) stay relayed, and in every pair ten reliable messages arrive. A direct path cut in the middle of a
+session falls back to the relay within 3 s with no session event, and is direct again at the next try once restored. Left:
+two real routers.
 
 ### 9.16 Rollback (the engine's part of N6)
 
