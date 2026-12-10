@@ -177,3 +177,16 @@ need no new mechanism.
     `Summary::lane_bound == kLaneCount`).
   - Not compared: rac2's text (its dump and `bound_text`, which speak of vsyncs a second), `name_gs_lane`, `set_gpu_info`
     and the sampler / stall dump (L5). Those are rac2's switch, at its gate.
+- **Byte identity with the options off** (2026-12-10): everything new, including `end()`, `zone_end_top` and the vsyncs
+  (now `RAC_PROF_VSYNC`), is behind the game's options.
+  - With rac3's own flags (its build's `rac_profiler` flags.make, OpenGL on) and rac1's (`ninja -t commands`),
+    `host_profiler.cpp` compiles to the same object as engine-1.0's (strip --strip-debug, cmp, nm).
+  - So do every rac3 unit that includes `host_profiler.h` (11 of 11, against its pinned engine with only the profiler
+    swapped) and a sample of rac1's (2).
+  - Fixes for rac2's real run, under the options:
+    - A lane's thread never reads `g_zone_gen` (the main thread's).
+    - The lanes', GPU lanes' and vsyncs' trace events are only the traced frames', as rac2's.
+- **Expected at rac2's gate (L4):** the engine's `frame_mark` times its own work (reading back, sampling, the dump) as
+  the main lane's stage `kProfiler`; rac2's never did. On a real tour the main lane's work is therefore higher by the
+  profiler's own time. In the replay the clock does not move inside `frame_mark`, so it is 0 there. The busiest lane is
+  not affected, because rac2's rule leaves the main lane out.

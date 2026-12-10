@@ -42,6 +42,9 @@
 #ifndef RAC_PROF_HEAPS_FIRST
 #define RAC_PROF_HEAPS_FIRST 0
 #endif
+#ifndef RAC_PROF_VSYNC
+#define RAC_PROF_VSYNC 0
+#endif
 #ifndef RAC_PROF_GPU_LANES
 #define RAC_PROF_GPU_LANES 0
 #endif
@@ -124,18 +127,20 @@ void gpu_time(GpuLane g, double begin_ms, double end_ms, double submit_ms);
 // The GPU's timestamps are not available (no timestamp support on the queue): shown so.
 void gpu_unavailable(const char* why);
 #endif
-// (L3) The game's frame done (rac2's vsync; any thread): counted in the host frame it ends in, beside frame_steps (a game uses
-// one of them: FrameRec::steps is their sum). vsyncs_total: every one since the start.
+#if RAC_PROF_VSYNC
+// (L3, RAC_PROF_VSYNC) The game's frame done (rac2's vsync; any thread): counted in the host frame it ends in, beside
+// frame_steps (a game uses one of them: FrameRec::steps is their sum). vsyncs_total: every one since the start.
 void vsync_mark();
 uint64_t vsyncs_total();
+#endif
 
 namespace detail {
 extern std::atomic<bool> g_on;
 extern uint32_t g_zone_gen;  // (the frame's zones' generation: a zone left open across frames, the EE coroutine suspended in it, is not closed twice)
 int zone_begin(Stage s);
 void zone_end(int z);
-void zone_end_top();  // (L1) the calling thread's innermost open zone closed
 #if RAC_PROF_LANES
+void zone_end_top();  // (L1) the calling thread's innermost open zone closed
 constexpr int kLaneZone0 = 1 << 22;  // (a lane thread's zone's token: kLaneZone0 + its depth)
 #endif
 void job_begin(int w, double* t0, double* c0);
@@ -153,10 +158,15 @@ inline bool on() { return detail::g_on.load(std::memory_order_relaxed); }
 struct Zone {
     int z;
     uint32_t gen;
+#if RAC_PROF_LANES
+    // (a lane's zone: ended across a frame_mark too, and g_zone_gen, the main thread's, never read on a lane's thread)
+    explicit Zone(Stage s) : z(on() ? detail::zone_begin(s) : -1), gen(z >= detail::kLaneZone0 ? 0 : detail::g_zone_gen) {}
+#else
     explicit Zone(Stage s) : z(on() ? detail::zone_begin(s) : -1), gen(detail::g_zone_gen) {}
+#endif
     ~Zone() {
 #if RAC_PROF_LANES
-        if (z >= 0 && (gen == detail::g_zone_gen || z >= detail::kLaneZone0)) detail::zone_end(z);
+        if (z >= detail::kLaneZone0 || (z >= 0 && gen == detail::g_zone_gen)) detail::zone_end(z);
 #else
         if (z >= 0 && gen == detail::g_zone_gen) detail::zone_end(z);
 #endif
@@ -199,11 +209,13 @@ inline int begin(Stage s) { return on() ? detail::zone_begin(s) : -1; }
 inline void end(int z) {
     if (z >= 0) detail::zone_end(z);
 }
-// (L1, docs/profiler-lanes.md) the calling thread's innermost zone closed, without its token (rac2's form): a zone opened by
-// begin() on the main or the game thread
+#if RAC_PROF_LANES
+// (L1, RAC_PROF_LANES) the calling thread's innermost zone closed, without its token (rac2's form): a zone opened by begin()
+// on the main thread, the game thread or a lane's
 inline void end() {
     if (on()) detail::zone_end_top();
 }
+#endif
 // (L1, rac2's) zones one after the other on the calling thread (a loop's phases): to() closes the one open and opens the
 // next; the last one closes at the end of the scope (a `continue` too). A frame_mark in between leaves it closed.
 struct Phases {
@@ -212,11 +224,15 @@ struct Phases {
     void to(Stage s) {
         stop();
         z = on() ? detail::zone_begin(s) : -1;
+#if RAC_PROF_LANES
+        gen = z >= detail::kLaneZone0 ? 0 : detail::g_zone_gen;
+#else
         gen = detail::g_zone_gen;
+#endif
     }
     void stop() {
 #if RAC_PROF_LANES
-        if (z >= 0 && (gen == detail::g_zone_gen || z >= detail::kLaneZone0)) detail::zone_end(z);
+        if (z >= detail::kLaneZone0 || (z >= 0 && gen == detail::g_zone_gen)) detail::zone_end(z);
 #else
         if (z >= 0 && gen == detail::g_zone_gen) detail::zone_end(z);
 #endif

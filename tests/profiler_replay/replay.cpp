@@ -128,8 +128,10 @@ void zones(int depth) {  // (the main thread's or the game thread's: nested zone
 #if RAC_PROF_LANES_STEP >= 1
         if (phases) {
             if (i + 1 == n) ph.stop();  // (the others: closed by the next to(), at this same time)
+#if RAC_PROF_LANES
         } else if (z >= 0 && (i & 1) != 0) {
             rac::prof::end();
+#endif
         } else {
             rac::prof::end(z);
         }

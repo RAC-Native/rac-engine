@@ -3,6 +3,7 @@
 #define RAC_PROF_EVENTS 0
 #define RAC_PROF_LANES 1
 #define RAC_PROF_GPU_LANES 1
+#define RAC_PROF_VSYNC 1
 RAC_PROF_GPU_LANE(kGpuGs, "GS (drawing)")
 RAC_PROF_GPU_LANE(kGpuWindow, "window")
 RAC_PROF_LANE(kLaneGame, "game")
