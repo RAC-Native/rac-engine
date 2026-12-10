@@ -130,21 +130,19 @@ What rac1's `mods_disc_file` and `mods_files` do, made general:
 - **Mounts**, in order: the base (`assets/` through the game's root: rac1's `asset_paths` rules moved in), then each active
   mod, highest priority first. A lookup of a relative path (`disc/levels/level03/data.wad`, `textures/3f2a...png`) returns
   the winner and who gave it; `list(sub)` returns every name under a folder with its winner (rac1's `mods_files`).
-- **Policies per subtree**, given by the game: `replace` (any file), `same_size` (rac1's disc files: the sectors), `keyed`
-  (a name that is a content hash: textures; from M1), `deny` (a mod may not give it: the program, the oracle's data). A file a
+- **Policies per subtree**, given by the game: `replace` (any file), `same_size` (rac1's disc files: the sectors), `deny` (a mod may not give it: the program, the oracle's data). A file a
   policy refuses is not used and is logged, as rac1 does.
-- **Conflicts** logged once (`[mods] conflict: <path>: <winner> over <loser>`), the same words as rac1.
+- **Conflicts** logged at each lookup, in rac1's words (below).
 - **Vanilla by default**: a headless run mounts nothing but the base unless `<PREFIX>MODS=1` (`RAC_ENV("MODS")`, so rac1
   keeps `RAC1_MODS`, `RAC1_MODS_DIR`, `RAC1_MODS_FILE`), so every game's goldens stay what they are.
 - No per-frame lookups: paths are resolved where a file is opened (rac1's rule for `asset_path`).
-- **M0 against rac1** (`runtime/kernel/mods.cpp` at `39677a71`): the same order and the same fall-through (a mod's disc file of
-  the wrong size is skipped and the next mod's is tried, then the disc's). What differs, for M1 to close with rac1's gate and
-  log as its proof: rac1's lines name the priorities (`[mods] conflict: <path> from <a> (priority 0) over <b> (priority 0)`,
-  `[mods] <path>: <mod>'s file is N bytes, the disc's M: not used ...`) and print `[mods] disc file <path> from <mod>` on use,
-  where M0's are shorter and said once; rac1 indexes the mods' disc files once at the first lookup, M0 asks the file system at
-  each lookup; the `keyed` policy (textures by hash, an upper-case name read too: `src/game/render/texture_mods.cpp`) is not in
-  M0, which has `replace`, `same_size` and `deny`. M1 takes rac1's wording and index as the module's (a knob only if another
-  game wants other words).
+- **The same as rac1's** (`runtime/kernel/mods.cpp` at `39677a71`), since M1's engine side: the order, the fall-through (a
+  mod's disc file of the wrong size is skipped and the next mod's tried, then the disc's), the disc index made once, the
+  textures' list in rac1's order, and the log lines word for word on the same streams (`[mods] conflict: <path> from <a>
+  (priority p) over <b> (priority q)`, `[mods] <path>: <mod>'s file is N bytes, the disc's M: not used (...)`, `[mods] disc
+  file <path> from <mod>`). `tests/content` holds rac1's four functions copied as they are and compares them with the module
+  on 200 random sets of mods: the same files and the same lines. Name parsing stays the caller's (rac1's textures read an
+  upper-case hash too: `texture_mods.cpp` parses the names `list()` gives); there is no `keyed` policy.
 
 ### L1: packages
 
@@ -314,7 +312,7 @@ byte-identical**; rac3's is every engine object byte-identical while it does not
 | step | what | proof |
 |---|---|---|
 | M0 (this branch) | this page; `rac::content`'s resolver as an opt-in module (no game builds it unless it names it) and its test | rac1's and rac3's `tests/build` descriptions: every engine object byte-identical to `engine-1.0`'s; `tools/checks/game_names.py`; the resolver's test |
-| M1 | rac1 moves `mods_disc_file` / `mods_files` / `asset_paths` onto `rac::content` (its knobs: rac1's policies, its env names) | rac1's gate, tour 08 byte-identical; `RAC1_MODS=0` and headless runs unchanged |
+| M1 | rac1 moves `mods_disc_file` / `mods_files` onto `rac::content`. Engine side done: the module made rac1's in behaviour and words; rac1's side ready as `tests/build/rac1/m1-content.patch` (its `mods.cpp` at `39677a71`; plus `content` in its `RAC_GAME_MODULES` and `$<LINK_ONLY:rac::content>` for the target that compiles `mods.cpp`, the header reached by its place in the submodule as `platform.h` is). `asset_paths` later, with M8 | `tests/content` against rac1's own functions; then rac1's gate with tour 08 byte-identical, `RAC1_MODS=0` and headless runs unchanged |
 | M2 | SDK profiles: `sdk/rac_mod.h` common table + `profiles/rac1_mod.h` (today's header, moved); rac1's `sdk/` forwards | every name of appendix A at its position in the moved header's tables; the Arena's plugin rebuilt from it: the same machine code; tour 08 |
 | M3 | ABI 20: the typed services (rac1's plan 5.2) appended; the Arena moved to them, one group at a time | tour 08 byte-identical after each group |
 | M4 | the cooker interface; rac1's composer behind it; `level.txt` <-> level source converter | the Arena's build byte-identical through the interface and after a round trip of its source |

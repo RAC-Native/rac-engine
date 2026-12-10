@@ -6,56 +6,82 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
-#include <map>
 #include <system_error>
 
 namespace rac::content {
 
 namespace fs = std::filesystem;
 
+namespace {
+// A folder's files, recursively, by their path relative to it ('/' separators), sorted (rac1's files_under)
+std::vector<std::pair<std::string, fs::path>> files_under(const fs::path& dir) {
+    std::vector<std::pair<std::string, fs::path>> out;
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) return out;
+    for (auto it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec);
+         !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+        out.emplace_back(fs::relative(it->path(), dir, ec).generic_string(), it->path());
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+fs::path join(const fs::path& dir, const std::string& sub) { return sub.empty() ? dir : dir / sub; }
+}  // namespace
+
 void ContentFs::add_mount(Mount m) {
+    std::scoped_lock lock(lock_);
     mounts_.erase(std::remove_if(mounts_.begin(), mounts_.end(), [&](const Mount& o) { return o.name == m.name; }),
                   mounts_.end());
     mounts_.push_back(std::move(m));
     std::stable_sort(mounts_.begin(), mounts_.end(), [](const Mount& a, const Mount& b) {
         return a.priority != b.priority ? a.priority > b.priority : a.name < b.name;
     });
+    index_.clear();
 }
 
 void ContentFs::clear_mounts() {
+    std::scoped_lock lock(lock_);
     mounts_.clear();
-    logged_.clear();
+    index_.clear();
 }
 
-void ContentFs::set_policy(std::string prefix, Policy p) {
-    for (auto& [k, v] : policies_) {
-        if (k == prefix) {
-            v = p;
+void ContentFs::set_policy(std::string sub, Policy p, std::string use_label) {
+    std::scoped_lock lock(lock_);
+    for (PolicyEntry& e : policies_) {
+        if (e.sub == sub) {
+            e.policy = p;
+            e.use_label = std::move(use_label);
             return;
         }
     }
-    policies_.emplace_back(std::move(prefix), p);
+    policies_.push_back({std::move(sub), p, std::move(use_label)});
 }
 
-Policy ContentFs::policy_of(const std::string& rel) const {
-    size_t best = 0;
-    bool found = false;
-    Policy p = Policy::kReplace;
-    for (const auto& [k, v] : policies_) {
-        if (rel.compare(0, k.size(), k) == 0 && (!found || k.size() >= best)) {
-            best = k.size();
-            found = true;
-            p = v;
-        }
+const ContentFs::PolicyEntry* ContentFs::policy_entry(const std::string& sub, const std::string& rel) const {
+    // the full path's longest matching subtree: "" matches all, "disc" matches "disc" and "disc/..."
+    const std::string full = sub.empty() ? rel : rel.empty() ? sub : sub + "/" + rel;
+    const PolicyEntry* best = nullptr;
+    for (const PolicyEntry& e : policies_) {
+        const bool match = e.sub.empty() || full == e.sub ||
+                           (full.size() > e.sub.size() && full.compare(0, e.sub.size(), e.sub) == 0 && full[e.sub.size()] == '/');
+        if (match && (best == nullptr || e.sub.size() >= best->sub.size())) best = &e;
     }
-    return p;
+    return best;
 }
 
-void ContentFs::log(const std::string& line) const {
-    if (log_ && logged_.insert(line).second) log_(log_prefix_ + line);
+Policy ContentFs::policy_of(const std::string& sub, const std::string& rel) const {
+    std::scoped_lock lock(lock_);
+    const PolicyEntry* e = policy_entry(sub, rel);
+    return e != nullptr ? e->policy : Policy::kReplace;
 }
 
-bool ContentFs::safe(const std::string& rel) const {
+void ContentFs::log(LogLevel lv, const std::string& line) const {
+    if (log_) log_(lv, log_prefix_ + line);
+}
+
+bool ContentFs::safe(const std::string& rel) {
     if (rel.empty()) return false;
     const fs::path p(rel);
     if (p.is_absolute() || p.has_root_name() || p.has_root_directory()) return false;
@@ -65,55 +91,76 @@ bool ContentFs::safe(const std::string& rel) const {
     return true;
 }
 
-Resolved ContentFs::resolve(const std::string& rel, std::optional<std::uint64_t> expected_size) const {
-    Resolved base{base_ / rel, nullptr};
-    if (mounts_.empty() || !safe(rel)) return base;
-    const Policy pol = policy_of(rel);
-    if (pol == Policy::kDeny) return base;
-    if (pol == Policy::kSameSize && !expected_size) return base;
+const ContentFs::Index& ContentFs::index_of(const std::string& sub) const {
+    auto [it, fresh] = index_.try_emplace(sub);
+    if (fresh) {
+        Index& ix = it->second;
+        ix.per_mount.resize(mounts_.size());
+        for (size_t i = 0; i < mounts_.size(); ++i) {
+            ix.per_mount[i] = files_under(join(mounts_[i].dir, sub));
+            for (const auto& [rel, path] : ix.per_mount[i]) ix.files[rel].by_order.emplace_back(i, path);
+        }
+    }
+    return it->second;
+}
+
+Resolved ContentFs::resolve(const std::string& sub, const std::string& rel, std::optional<std::uint64_t> expected_size) const {
+    std::scoped_lock lock(lock_);
+    Resolved base{join(base_, sub) / rel, nullptr};
+    if (mounts_.empty() || !safe(rel) || (!sub.empty() && !safe(sub))) return base;
+    const PolicyEntry* pe = policy_entry(sub, rel);
+    const Policy pol = pe != nullptr ? pe->policy : Policy::kReplace;
+    if (pol == Policy::kDeny || (pol == Policy::kSameSize && !expected_size)) return base;
+    const Index& ix = index_of(sub);
+    const auto it = ix.files.find(rel);
+    if (it == ix.files.end()) return base;
     const Mount* winner = nullptr;
-    fs::path winner_path;
-    for (const Mount& m : mounts_) {
-        fs::path p = m.dir / rel;
-        std::error_code ec;
-        if (!fs::is_regular_file(p, ec)) continue;
+    fs::path chosen;
+    for (const auto& [mi, path] : it->second.by_order) {
+        const Mount& m = mounts_[mi];
         if (pol == Policy::kSameSize) {
-            const auto size = fs::file_size(p, ec);
-            if (ec || size != *expected_size) {
-                log(m.name + ": " + rel + " is " + (ec ? std::string("unreadable") : std::to_string(size) + " bytes") +
-                    ", not the " + std::to_string(*expected_size) + " it must be: not used");
+            std::error_code ec;
+            const std::uint64_t have = fs::file_size(path, ec);
+            if (ec || have != *expected_size) {
+                log(LogLevel::kWarn, rel + ": " + m.name + "'s file is " + std::to_string(ec ? 0 : have) + " bytes, the disc's " +
+                                         std::to_string(*expected_size) + ": not used (a mod's disc file keeps the original's size)");
                 continue;
             }
         }
         if (winner == nullptr) {
             winner = &m;
-            winner_path = std::move(p);
+            chosen = path;
         } else {
-            log("conflict: " + rel + ": " + winner->name + " over " + m.name);
+            log(LogLevel::kWarn, "conflict: " + rel + " from " + winner->name + " (priority " + std::to_string(winner->priority) +
+                                     ") over " + m.name + " (priority " + std::to_string(m.priority) + ")");
         }
     }
     if (winner == nullptr) return base;
-    return Resolved{std::move(winner_path), winner};
+    if (pe != nullptr && !pe->use_label.empty()) log(LogLevel::kInfo, pe->use_label + " " + rel + " from " + winner->name);
+    return Resolved{std::move(chosen), winner};
 }
 
 std::vector<std::pair<std::string, Resolved>> ContentFs::list(const std::string& sub) const {
-    std::map<std::string, Resolved> found;  // (sorted by path: a stable order whatever the file system gives)
-    if (!sub.empty() && !safe(sub)) return {};
-    for (const Mount& m : mounts_) {
-        const fs::path root = sub.empty() ? m.dir : m.dir / sub;
-        std::error_code ec;
-        if (!fs::is_directory(root, ec)) continue;
-        for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
-             !ec && it != end; it.increment(ec)) {
-            if (!it->is_regular_file(ec)) continue;
-            const std::string rel = it->path().lexically_relative(root).generic_string();
-            const std::string full = sub.empty() ? rel : fs::path(sub).generic_string() + "/" + rel;
-            if (policy_of(full) == Policy::kDeny) continue;
-            auto [at, fresh] = found.try_emplace(rel, Resolved{it->path(), &m});
-            if (!fresh) log("conflict: " + full + ": " + at->second.from->name + " over " + m.name);
+    std::scoped_lock lock(lock_);
+    std::vector<std::pair<std::string, Resolved>> out;
+    if (mounts_.empty() || (!sub.empty() && !safe(sub))) return out;
+    const Index& ix = index_of(sub);
+    std::map<std::string, size_t> winner;  // rel -> the mount that gave it
+    for (size_t i = 0; i < mounts_.size(); ++i) {
+        for (const auto& [rel, path] : ix.per_mount[i]) {
+            const PolicyEntry* pe = policy_entry(sub, rel);
+            if (pe != nullptr && pe->policy == Policy::kDeny) continue;
+            const auto [it, fresh] = winner.emplace(rel, i);
+            if (!fresh) {
+                const Mount& w = mounts_[it->second];
+                log(LogLevel::kWarn, "conflict: " + sub + "/" + rel + " from " + w.name + " (priority " + std::to_string(w.priority) +
+                                         ") over " + mounts_[i].name + " (priority " + std::to_string(mounts_[i].priority) + ")");
+                continue;
+            }
+            out.emplace_back(rel, Resolved{path, &mounts_[i]});
         }
     }
-    return {found.begin(), found.end()};
+    return out;
 }
 
 bool mods_wanted(bool headless) {
