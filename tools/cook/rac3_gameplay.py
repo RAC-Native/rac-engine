@@ -29,6 +29,9 @@ is in its kind's class list (the block at 0x30 / 0x3c / 0x48: a count, then the 
     python3 tools/cook/rac3_gameplay.py sectors <iso> <in.json> <build dir> [--larger-unpacked]   the document as the disc's
         sectors it replaces: <build>/sectors/<first sector>.bin and .orig, the stamp of the disc's sectors (rac::content's
         SectorOverlay; packed, in place: refused when it packs larger, or unpacks larger without --larger-unpacked)
+    python3 tools/cook/rac3_gameplay.py rac1-to-json <rac1 assets> <level> <out.json>   rac1's level (its mobys) as a document
+    python3 tools/cook/rac3_gameplay.py rac1-disc-file <rac1 assets> <in.json> <mod dir>   the document as the mod's disc file
+        (<mod>/disc/levels/levelNN/gameplay_ntsc.bin, the disc's size)
     python3 tools/cook/rac3_gameplay.py check <iso> [level ...]               every level through the document and back
     python3 tools/cook/rac3_gameplay.py survey <iso>                          the instance blocks' layout on every level
     python3 tools/cook/rac3_gameplay.py list <in.json>                        the instances, one a line
@@ -89,6 +92,40 @@ FIELDS = {
 }
 KINDS = {"moby": (0x48, 0x4c, 0x88), "tie": (0x30, 0x34, 0x60), "shrub": (0x3c, 0x40, 0x70)}
 
+# rac1's gameplay file (rac1-native-game src/formats/level_gameplay.{h,cpp} at 39677a71: 36 block offsets, the moby
+# instances the block of word 17, 0x78-byte records with their size first): the same document, its mobys only (ties and
+# shrubs kept as bytes). The disc's file is WAD LZ packed as RAC3's.
+RAC1_FIELDS = {
+    "moby": {  # 0x78 bytes; the names as rac1's MobyPlacement
+        "size": ("0x00", "u", 1),          # 0x78
+        "class": ("0x18", "i", 1),
+        "scale": ("0x1c", "f", 1),
+        "draw_distance": ("0x20", "f", 1),
+        "update_distance": ("0x24", "i", 1),
+        "position": ("0x30", "f", 3),
+        "rotation": ("0x3c", "f", 3),
+        "group": ("0x48", "i", 1),
+        "rooted": ("0x4c", "i", 1),
+        "rooted_distance": ("0x50", "f", 1),
+        "pvar_index": ("0x58", "i", 1),
+        "occlusion": ("0x5c", "i", 1),
+        "mode_bits": ("0x60", "i", 1),
+        "colour": ("0x64", "i", 3),
+        "light": ("0x70", "i", 1),
+    },
+}
+# game -> (the head's words, kind -> (class list word's offset, instances', record size), the fields)
+LAYOUTS = {
+    "rac3": (HEAD_WORDS, KINDS, FIELDS),
+    "rac1": (36, {"moby": (0x40, 0x44, 0x78)}, RAC1_FIELDS),
+}
+
+
+def layout(game):
+    if game not in LAYOUTS:
+        raise ValueError(f"no gameplay layout for {game!r}")
+    return LAYOUTS[game]
+
 
 # ---- the disc ----
 
@@ -129,6 +166,33 @@ def gameplay_place(iso, level):
             raise ValueError(f"level {level}: an empty slot")
         head = struct.unpack_from("<24I", read_sectors(f, entry[2], 1))
     return head[1] + head[8], head[9]
+
+
+def rac1_gameplay_path(assets, level):
+    """rac1's gameplay file as its setup cut it from the disc (assets/disc/levels/levelNN/gameplay_ntsc.bin, NTSC-U)."""
+    return os.path.join(assets, "disc", "levels", "level%02d" % level, "gameplay_ntsc.bin")
+
+
+def rac1_gameplay_packed(assets, level):
+    with open(rac1_gameplay_path(assets, level), "rb") as f:
+        return f.read()
+
+
+def rac1_disc_file(assets, doc):
+    """An edited rac1 gameplay document as a mod's disc file: (its path under disc/, its bytes). rac1 takes a mod's disc
+    file only at the original's size (docs/mods.md, "Disc files"): the file packed by wad_compress, padded with zeros to
+    the disc's (the stream's head says where it ends); larger packed, or larger unpacked than the disc's, refused."""
+    if doc.get("game") != "rac1":
+        raise ValueError("not a rac1 gameplay source")
+    level = doc["level"]
+    orig = rac1_gameplay_packed(assets, level)
+    data = from_doc(doc)
+    if len(data) > len(wad_decompress(orig)):
+        raise ValueError(f"level {level}: the edited file is larger unpacked than the disc's: not placed")
+    packed = wad_compress(data)
+    if len(packed) > len(orig):
+        raise ValueError(f"level {level}: the edited file packs to {len(packed)} bytes, more than the disc's {len(orig)}")
+    return "levels/level%02d/gameplay_ntsc.bin" % level, packed + bytes(len(orig) - len(packed))
 
 
 def fnv1a64(b):
@@ -172,192 +236,245 @@ def write_sectors(build, iso, first, data):
 
 # ---- WAD LZ (Going Commando's stream; the decoder is rac3-native-game src/formats/wad_lz.cpp's, line for line) ----
 
-def wad_decompress(b):
-    if len(b) < 16 or b[:3] != b"WAD":
+# The WAD LZ streams: the games' decoder (RAC1 0x24d8d0, RAC3 0x800160: the same routine) reads the codes through the
+# scratchpad in 0x2000-byte halves; a half ends with an end code (`12 00 00`, then padding) and the codes go on at the next
+# half; no code straddles two halves; a literal code right after literals traps (the decoder's teq). The encoder and the
+# strict decoder below are rac1's (rac1-native-game src/formats/wad_encode.{h,cpp} at 39677a71), ported as they are.
+WAD_HALF = 0x2000
+_WAD_ROOM = WAD_HALF - 3 - 3  # the end code and the decoder's three-byte look past a packet
+
+
+def wad_decompress(blob):
+    """The games' decoder on `blob`, step by step (its scratchpad halves included): a ValueError where the game would
+    trap or read past its two halves."""
+    if len(blob) < 0x10 or blob[:3] != b"WAD":
         raise ValueError("not a WAD LZ stream")
-    total = struct.unpack_from("<I", b, 3)[0]
-    if total < 16 or total > len(b):
-        raise ValueError("a WAD LZ stream's size is wrong")
-    s, p, out = b[16:total], 0, bytearray()
-    end = len(s)
+    size = struct.unpack_from("<I", blob, 3)[0]
+    spr = bytearray(2 * WAD_HALF)
+    st = {"madr": 0x10, "half": 0}
+    out = bytearray()
 
-    def lit(k):
-        nonlocal p
-        if end - p < k:
-            raise ValueError("WAD LZ: a literal past the end")
-        out.extend(s[p:p + k])
-        p += k
+    def dma():
+        h, m = st["half"], st["madr"]
+        spr[h:h + WAD_HALF] = bytes(WAD_HALF)
+        if m < len(blob):
+            k = min(WAD_HALF, len(blob) - m)
+            spr[h:h + k] = blob[m:m + k]
+        st["half"] = h ^ WAD_HALF
 
-    while p < end:
-        flag = s[p]
-        p += 1
-        if flag < 0x10:
-            k = flag + 3
-            if flag == 0:
-                k = s[p] + 18
-                p += 1
-            lit(k)
+    def rd(q):
+        if q < 0 or q >= 2 * WAD_HALF:
+            raise ValueError("WAD LZ: a read outside the scratchpad's two halves")
+        return spr[q]
+
+    dma()
+    st["madr"] += WAD_HALF
+    dma()
+    st["madr"] += WAD_HALF
+    size -= 0x10
+    pos = 0
+    end = (1 << 31) if size > 0x1fff else pos + size
+    state = "first"
+    while True:
+        if state == "first":
+            lit = rd(pos) - 0x11
+            if lit > 0:
+                pos += 1
+                for _ in range(lit):
+                    out.append(rd(pos))
+                    pos += 1
+                state = "next"
+            else:
+                state = "top"
             continue
-        if flag < 0x20:
-            ml = flag & 7
-            if ml == 0:
-                ml = s[p] + 7
-                p += 1
-            b0, b1 = s[p], s[p + 1]
-            p += 2
-            a, far = (flag >> 3) & 1, b1 * 0x40 + (b0 >> 2)
-            if a == 0 and far == 0:
-                if ml != 1:  # a pad packet: on to the next 0x1000 boundary
-                    p = (p + 0xfff) & ~0xfff
+        if pos >= end:
+            break
+        v = rd(pos)
+        pos += 1
+        if state == "top" and v < 0x10:
+            if v == 0:
+                v = rd(pos) + 0xf
+                pos += 1
+            for _ in range(v + 3):
+                out.append(rd(pos))
+                pos += 1
+            state = "next"
+            continue
+        copy, dist, n = True, 0, 0
+        if v >= 0x40:
+            dist = 1 + ((v >> 2) & 7) + rd(pos) * 8
+            pos += 1
+            n = (v >> 5) - 1
+        elif v >= 0x20:
+            n = v & 0x1f
+            if n == 0:
+                n = rd(pos) + 0x1f
+                pos += 1
+            dist = 1 + (rd(pos) >> 2) + rd(pos + 1) * 64
+            pos += 2
+        elif v >= 0x10:
+            far = (v & 8) << 11
+            n = v & 7
+            if n == 0:
+                n = rd(pos) + 7
+                pos += 1
+            d = (rd(pos) >> 2) + rd(pos + 1) * 64
+            pos += 2
+            if far + d == 0:
+                if n != 1:  # the end of a half
+                    dma()
+                    size -= WAD_HALF
+                    st["madr"] += WAD_HALF
+                    pos = st["half"]
+                    end = (1 << 31) if size > 0x1fff else pos + size
+                    state = "top"
                     continue
-                lit(b0 & 3)
-                continue
-            disp, ln, little = 0x4000 * (a + 1) + far, ml + 2, b0
-        elif flag < 0x40:
-            ml = flag & 0x1f
-            if ml == 0:
-                ml = s[p] + 0x1f
-                p += 1
-            b1, b2 = s[p], s[p + 1]
-            p += 2
-            ln, disp, little = ml + 2, b2 * 0x40 + (b1 >> 2) + 1, b1
+                copy = False
+            else:
+                dist = far + d + 0x4000
         else:
-            b1 = s[p]
-            p += 1
-            ln, disp, little = (flag >> 5) + 1, b1 * 8 + ((flag >> 2) & 7) + 1, flag
-        if disp == 0 or disp > len(out):
-            raise ValueError("WAD LZ: a copy from before the start")
-        src = len(out) - disp
-        if disp >= ln:
-            out += out[src:src + ln]
-        else:
-            for i in range(ln):  # (overlapping: a run)
-                out.append(out[src + i])
-        lit(little & 3)
+            raise ValueError(f"WAD LZ: a literal code after literals (the game's teq) at output {len(out)}")
+        if copy:
+            frm = len(out) - dist
+            if frm < 0:
+                raise ValueError(f"WAD LZ: a match before the output's start at {len(out)}")
+            for i in range(n + 2):
+                out.append(out[frm + i])
+        k = rd(pos - 2) & 3
+        if k == 0:
+            state = "top"
+            continue
+        for i in range(3):
+            rd(pos + i)  # (the decoder reads three bytes whatever k is)
+        for i in range(k):
+            out.append(rd(pos + i))
+        pos += k
+        state = "next"
     return bytes(out)
 
 
-def wad_compress_stored(data):
-    """A WAD LZ stream that stores `data` as literal packets only (no matches: larger than the disc's, but any decoder of
-    the format reads it). No packet crosses a 0x1000 boundary of the packets (the decoder's pad packet jumps to one, so
-    the boundaries are the stream's blocks; the disc's streams end blocks with pad packets too): a block's last bytes
-    are a pad packet when no literal fits them."""
-    body = bytearray()
-    p = 0
+class _WadWriter:
+    def __init__(self):
+        self.body, self.cur, self.state = bytearray(), bytearray(), "top"
 
-    def fits(room, size):  # what is left of the block after a packet of `size`: none, or room for a pad packet
-        r = room - size
-        return r == 0 or r >= 3
+    def close_half(self):
+        self.cur += b"\x12\x00\x00"
+        self.cur += bytes(WAD_HALF - len(self.cur))
+        self.body += self.cur
+        self.cur = bytearray()
+        self.state = "top"
 
-    while p < len(data):
-        room = 0x1000 - len(body) % 0x1000
-        left = len(data) - p
-        done = False
-        for head, lo, hi in ((2, 18, 273), (1, 4, 18), (3, 1, 3)):  # 18..273 literals; 4..18 (flag 1..15); 1..3 (flag 0x11)
-            k = min(left, hi, room - head)
-            while k >= lo and not fits(room, head + k):
-                k -= 1
-            if k >= max(lo, 1):
-                body += bytes([0, k - 18]) if head == 2 else bytes([k - 3]) if head == 1 else bytes([0x11, k, 0])
-                body += data[p:p + k]
-                p += k
-                done = True
-                break
-        if not done:  # a pad packet (flag 0x12: ml 2, no distance): the decoder goes on at the next block
-            body += bytes([0x12, 0, 0]) + bytes(room - 3)
-    total = 16 + len(body)
-    return b"WAD" + struct.pack("<I", total) + bytes(9) + bytes(body)
+    def space(self):
+        return _WAD_ROOM - len(self.cur)
+
+    def packet(self, b, nxt):
+        if len(b) > self.space():
+            self.close_half()
+        self.cur += b
+        self.state = nxt
+
+    def finish(self):
+        total = 0x10 + len(self.body) + len(self.cur)
+        return b"WAD" + struct.pack("<I", total) + bytes(9) + bytes(self.body) + bytes(self.cur)
 
 
+def _wad_literals(w, data, i, n):
+    while n > 0:
+        if n < 4:  # (the no-op match carries them)
+            w.packet(bytes([0x11, n, 0]) + data[i:i + n], "next")
+            return
+        if w.state == "next":
+            w.packet(b"\x11\x00\x00", "top")
+        room = w.space() - 2 if w.space() >= 2 else 0
+        c = min(n, 273, room)
+        if c < n and n - c < 4:
+            c = n - 4 if n >= 4 else 0
+        if c < 4:
+            w.close_half()
+            continue
+        code = bytes([c - 3]) if c <= 18 else bytes([0, c - 18])
+        w.packet(code + data[i:i + c], "next")
+        i += c
+        n -= c
 
-def _wad_match_packet(ln, disp, little):
-    """One match packet of the decoder above (`little`: 0..3 literals it carries after the copy, the caller appends them)."""
-    if 3 <= ln <= 8 and disp <= 0x800:  # flag 0x40..0xff: length 3..8, distance 1..0x800
-        d = disp - 1
-        return bytes([((ln - 1) << 5) | ((d & 7) << 2) | little, d >> 3])
-    if disp <= 0x4000:  # flag 0x20..0x3f: distance 1..0x4000
-        d, ml = disp - 1, ln - 2
-        head = bytes([0x20 | ml]) if ml <= 0x1f else bytes([0x20, ml - 0x1f])
-        return head + bytes([((d & 0x3f) << 2) | little, d >> 6])
-    a, far, ml = (disp - 0x4000) >> 14, (disp - 0x4000) & 0x3fff, ln - 2  # flag 0x10..0x1f: distance 0x4000..0xbfff
-    head = bytes([0x10 | (a << 3) | ml]) if 1 <= ml <= 7 else bytes([0x10 | (a << 3), ml - 7])
-    return head + bytes([((far & 0x3f) << 2) | little, far >> 6])
+
+def _wad_match_code(dist, length, k):
+    d = dist - 1
+    if 3 <= length <= 8 and d < 2048:
+        return bytes([((length - 1) << 5) | ((d & 7) << 2) | k, d >> 3])
+    n = length - 2
+    t0, t1 = ((d & 0x3f) << 2) | k, d >> 6
+    if n <= 31:
+        return bytes([0x20 | n, t0, t1])
+    return bytes([0x20, n - 0x1f, t0, t1])
 
 
-def wad_compress(data, chain=48):
-    """A WAD LZ stream of `data` with matches (greedy, hash chains of `chain` places): the decoder above's packets, none
-    across a 0x1000 boundary of the packets, a block ended by a pad packet when the next packet does not fit."""
+def _wad_key(data, p):  # (rac1's 16-bit hash of three bytes: its chains, collisions included)
+    return (((data[p] << 16 | data[p + 1] << 8 | data[p + 2]) * 2654435761) & 0xffffffff) >> 16
+
+
+def _wad_matches(data, chain):
     n = len(data)
-    packets = []  # (bytes) each a whole packet, a match's trailing literals included
-    heads = {}
-    lits = bytearray()
-
-    def flush_literals():
-        nonlocal lits
-        if not lits:
-            return
-        if packets and packets[-1][1] and len(lits) <= 3:  # (carried by the match before: its low bits)
-            pk = bytearray(packets[-1][0])
-            pk[packets[-1][2]] |= len(lits)
-            packets[-1] = (bytes(pk) + bytes(lits), False, 0)
-            lits = bytearray()
-            return
-        while lits:
-            k = min(len(lits), 273)
-            if 1 <= k <= 3:
-                packets.append((bytes([0x11, k, 0]) + bytes(lits[:k]), False, 0))
-            elif k <= 18:
-                packets.append((bytes([k - 3]) + bytes(lits[:k]), False, 0))
-            else:
-                packets.append((bytes([0, k - 18]) + bytes(lits[:k]), False, 0))
-            lits = lits[k:]
-
-    def insert(j):
-        if j + 3 <= n:
-            heads.setdefault(data[j:j + 3], []).append(j)
-
+    head, prev = {}, [-1] * n
+    out = []
     i = 0
     while i < n:
-        best, bd = 0, 0
+        best_len, best_dist = 0, 0
         if i + 3 <= n:
-            cands = heads.get(data[i:i + 3])
-            if cands:
-                lim = min(n - i, 264)
-                for j in reversed(cands[-chain:]):
-                    d = i - j
-                    if d > 0xbfff:
-                        break
-                    k = 3
-                    while k < lim and data[j + k] == data[i + k]:
-                        k += 1
-                    if k > best:
-                        best, bd = k, d
-                        if k == lim:
+            limit = min(288, n - i)
+            key = _wad_key(data, i)
+            cand = head.get(key, -1)
+            tries = chain
+            while cand >= 0 and tries > 0 and i - cand <= 16384:
+                if data[cand:cand + 3] == data[i:i + 3] and (best_len == 0 or data[cand + best_len] == data[i + best_len]):
+                    L = 3
+                    while L < limit and data[cand + L] == data[i + L]:
+                        L += 1
+                    if L > best_len:
+                        best_len, best_dist = L, i - cand
+                        if L == limit:
                             break
-        if best >= 3:
-            flush_literals()
-            pk = _wad_match_packet(best, bd, 0)
-            little_at = 0 if (pk[0] >= 0x40) else len(pk) - 2
-            packets.append((pk, True, little_at))
-            for j in range(i, i + best):
-                insert(j)
-            i += best
+                tries -= 1
+                cand = prev[cand]
+            prev[i] = head.get(key, -1)
+            head[key] = i
+        if best_len >= 3:
+            out.append((i, best_dist, best_len))
+            e = i + best_len
+            for q in range(i + 1, min(e, n - 2 if n >= 2 else 0)):
+                k = _wad_key(data, q)
+                prev[q] = head.get(k, -1)
+                head[k] = q
+            i = e
         else:
-            lits.append(data[i])
-            insert(i)
             i += 1
-    if packets and packets[-1][1]:
-        packets[-1] = (packets[-1][0], False, 0)  # (nothing after it to carry)
-    flush_literals()
-    body = bytearray()
-    for pk, _, _ in packets:
-        room = 0x1000 - len(body) % 0x1000
-        left = room - len(pk)
-        if left < 0 or 0 < left < 3:
-            body += bytes([0x12, 0, 0]) + bytes(room - 3)
-        body += pk
-    total = 16 + len(body)
-    return b"WAD" + struct.pack("<I", total) + bytes(9) + bytes(body)
+    return out
+
+
+def wad_compress(data, chain=8, lz=True):
+    """`data` as a WAD LZ stream the games' decoder accepts (rac1's wad_encode: greedy LZ77, hash chains of `chain`
+    places, distances up to 16384, lengths 3..288; no packet across a half's end, each half closed with `12 00 00`)."""
+    data = bytes(data)
+    n = len(data)
+    ms = _wad_matches(data, chain) if lz else []
+    w = _WadWriter()
+    cursor = 0
+    for idx, (pos, dist, ln) in enumerate(ms):
+        if pos > cursor:
+            _wad_literals(w, data, cursor, pos - cursor)
+        after = pos + ln
+        nxt = ms[idx + 1][0] if idx + 1 < len(ms) else n
+        k = nxt - after if nxt - after <= 3 else 0
+        w.packet(_wad_match_code(dist, ln, k) + data[after:after + k], "next" if k else "top")
+        cursor = after + k
+    if n > cursor:
+        _wad_literals(w, data, cursor, n - cursor)
+    return w.finish()
+
+
+def wad_compress_stored(data):
+    """`data` as a WAD LZ stream of literal runs only (no matches: larger than the disc's)."""
+    return wad_compress(data, lz=False)
 
 # ---- the document ----
 
@@ -378,10 +495,10 @@ def _f32_from_json(v):
     return struct.unpack("<I", struct.pack("<f", v))[0]
 
 
-def decode_record(kind, rec):
+def decode_record(kind, rec, game="rac3"):
     words = struct.unpack("<%dI" % (len(rec) // 4), rec)
     out, used = {}, set()
-    for name, (off, typ, n) in FIELDS[kind].items():
+    for name, (off, typ, n) in layout(game)[2][kind].items():
         o = int(off, 16) // 4
         vals = []
         for k in range(n):
@@ -395,9 +512,9 @@ def decode_record(kind, rec):
     return out
 
 
-def encode_record(kind, size, rec):
+def encode_record(kind, size, rec, game="rac3"):
     words = [0] * (size // 4)
-    known = FIELDS[kind]
+    known = layout(game)[2][kind]
     for key, v in rec.items():
         if key.startswith("+0x"):
             words[int(key[1:], 16) // 4] = int(v, 16)
@@ -413,23 +530,26 @@ def encode_record(kind, size, rec):
     return struct.pack("<%dI" % len(words), *words)
 
 
-def instance_blocks(data):
+def instance_blocks(data, game="rac3"):
     """kind -> (offset, count, record size) for the kinds whose block is present."""
-    head = struct.unpack_from("<%dI" % HEAD_WORDS, data)
+    words, kinds, _ = layout(game)
+    head = struct.unpack_from("<%dI" % words, data)
     out = {}
-    for kind, (_, inst, size) in KINDS.items():
+    for kind, (_, inst, size) in kinds.items():
         off = head[inst // 4]
         if off:
             out[kind] = (off, struct.unpack_from("<I", data, off)[0], size)
     return out
 
 
-def to_doc(data, level=None):
-    if len(data) < HEAD_SIZE:
+def to_doc(data, level=None, game="rac3"):
+    words = layout(game)[0]
+    head_size = words * 4
+    if len(data) < head_size:
         raise ValueError("a gameplay file shorter than its head")
-    head = list(struct.unpack_from("<%dI" % HEAD_WORDS, data))
-    starts = sorted(set(o for o in head if HEAD_SIZE <= o < len(data)) | {HEAD_SIZE})
-    inst = {off: (kind, count, size) for kind, (off, count, size) in instance_blocks(data).items()}
+    head = list(struct.unpack_from("<%dI" % words, data))
+    starts = sorted(set(o for o in head if head_size <= o < len(data)) | {head_size})
+    inst = {off: (kind, count, size) for kind, (off, count, size) in instance_blocks(data, game).items()}
     regions = []
     for k, at in enumerate(starts):
         end = starts[k + 1] if k + 1 < len(starts) else len(data)
@@ -440,12 +560,12 @@ def to_doc(data, level=None):
                 raise ValueError(f"the {kind} block at {at:#x}: {count} records do not fit before {end:#x}")
             regions.append({
                 "at": at, "instances": kind, "head": list(struct.unpack_from("<4I", data, at)),
-                "records": [decode_record(kind, data[at + 16 + i * size:at + 16 + (i + 1) * size]) for i in range(count)],
+                "records": [decode_record(kind, data[at + 16 + i * size:at + 16 + (i + 1) * size], game) for i in range(count)],
                 "pad": _b64(data[rec_end:end]),
             })
         else:
             regions.append({"at": at, "raw": _b64(data[at:end])})
-    doc = {"format": "rac-gameplay-source", "game": "rac3", "version": 1}
+    doc = {"format": "rac-gameplay-source", "game": game, "version": 1}
     if level is not None:
         doc["level"] = level
     doc.update({"size": len(data), "header": head, "regions": regions})
@@ -453,10 +573,12 @@ def to_doc(data, level=None):
 
 
 def from_doc(doc):
-    if doc.get("format") != "rac-gameplay-source" or doc.get("game") != "rac3" or doc.get("version") != 1:
-        raise ValueError("not a rac3 gameplay source, version 1")
+    if doc.get("format") != "rac-gameplay-source" or doc.get("game") not in LAYOUTS or doc.get("version") != 1:
+        raise ValueError("not a gameplay source (rac3 or rac1), version 1")
+    game = doc["game"]
+    words, kinds, _ = layout(game)
     head = list(doc["header"])
-    out = bytearray(HEAD_SIZE)
+    out = bytearray(words * 4)
     moved = {}
     for r in doc["regions"]:
         at = len(out)
@@ -465,12 +587,12 @@ def from_doc(doc):
             out += base64.b64decode(r["raw"])
             continue
         kind = r["instances"]
-        size = KINDS[kind][2]
+        size = kinds[kind][2]
         h = list(r["head"])
         h[0] = len(r["records"])  # (the count: an added or removed record changes it)
         out += struct.pack("<4I", *h)
         for rec in r["records"]:
-            out += encode_record(kind, size, rec)
+            out += encode_record(kind, size, rec, game)
         pad = base64.b64decode(r["pad"])
         if len(r["records"]) != r["head"][0]:  # the records moved: the next block 16-aligned again, as the disc's are
             pad = bytes((-len(out)) % 16)
@@ -478,7 +600,7 @@ def from_doc(doc):
     for i, w in enumerate(head):
         if w in moved:
             head[i] = moved[w]
-    struct.pack_into("<%dI" % HEAD_WORDS, out, 0, *head)
+    struct.pack_into("<%dI" % words, out, 0, *head)
     return bytes(out)
 
 
@@ -560,6 +682,22 @@ def main(argv):
             first, data = gameplay_sectors(argv[2], json.load(f), argv[5:] == ["--larger-unpacked"])
         write_sectors(argv[4], argv[2], first, data)
         print(f"sectors/{first:08x}.bin: {len(data) // SECTOR} sectors")
+        return 0
+    if cmd == "rac1-to-json" and len(argv) == 5:
+        data = wad_decompress(rac1_gameplay_packed(argv[2], int(argv[3])))
+        with open(argv[4], "w") as f:
+            json.dump(to_doc(data, int(argv[3]), "rac1"), f, indent=1)
+            f.write("\n")
+        return 0
+    if cmd == "rac1-disc-file" and len(argv) == 5:
+        with open(argv[3]) as f:
+            doc = json.load(f)
+        rel, data = rac1_disc_file(argv[2], doc)
+        out = os.path.join(argv[4], "disc", rel)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        with open(out, "wb") as f:
+            f.write(data)
+        print(f"disc/{rel}: {len(data)} bytes, the disc's size")
         return 0
     if cmd == "check" and len(argv) >= 3:
         return check(argv[2], [int(a) for a in argv[3:]])
