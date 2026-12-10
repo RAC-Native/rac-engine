@@ -548,6 +548,15 @@ void zone_end(int idx) {
     if (s.trace_frame) s.trace.push_back({kStages[z.stage].name, 0, z.t0, incl});
 }
 
+void zone_end_top() {
+    const State& s = S();
+    if (t_game) {
+        if (s.gdepth > 0) zone_end(kGameZone0 + s.gstack[s.gdepth - 1]);
+    } else if (t_main && s.depth > 0) {
+        zone_end(s.stack[s.depth - 1]);
+    }
+}
+
 void job_begin(int, double* t0, double* c0) {
     *t0 = now_ms();
     *c0 = platform::thread_cpu_ms();

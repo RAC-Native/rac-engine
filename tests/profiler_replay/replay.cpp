@@ -1,0 +1,220 @@
+// tests/profiler_replay/replay.cpp - feeds rac::prof a fixed sequence of events and lets it write what it writes: the
+// dump (stdout), the CSV and the Chrome trace (<PREFIX>PROFILER_DUMP / _CSV / _TRACE, set here). Built by run.sh twice,
+// against two engine trees: the outputs compared byte for byte (docs/profiler-lanes.md section 4).
+//
+// The events: frames of the main thread's zones (nested, the stages chosen by a fixed generator among the game's own), the
+// game thread's zones (on a thread of its own, game_thread_attach), the workers' jobs (each worker a thread), counters, the
+// GPU's timestamps through a GpuApi of the replay's. Every thread runs only when the main thread hands it a step and waits
+// for it: the order of events is the same on every run. The clock (fake_clock.h), the threads' CPU times, ids and the
+// process's resources (rac::platform, defined here) are the replay's.
+#include <rac/profiler/host_profiler.h>
+#include <rac/platform/platform.h>
+#include <rac_game_config.h>
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+std::int64_t g_ns = 1'000'000'000;  // (only the stepping thread moves it: one thread runs at a time)
+thread_local double t_cpu_ms = 0;
+std::atomic<std::uint64_t> g_next_tid{4000};
+thread_local std::uint64_t t_tid = 0;
+
+uint32_t g_rng = 12345;
+uint32_t rnd(uint32_t n) {
+    g_rng = g_rng * 1664525u + 1013904223u;
+    return (g_rng >> 8) % n;
+}
+// time goes on by `us` microseconds, on the calling thread's CPU too (most of it)
+void tick(uint32_t us) {
+    g_ns += static_cast<std::int64_t>(us) * 1000;
+    t_cpu_ms += us * 0.0009;
+}
+
+// a thread that runs the steps it is handed, one at a time, while the hander waits
+class Lane {
+public:
+    explicit Lane(std::function<void()> init) : th_([this] { loop(); }) { run(std::move(init)); }
+    ~Lane() {
+        run(nullptr);
+        th_.join();
+    }
+    void run(std::function<void()> f) {
+        std::unique_lock<std::mutex> lk(m_);
+        job_ = std::move(f);
+        has_ = true;
+        cv_.notify_all();
+        cv_.wait(lk, [this] { return !has_; });
+    }
+
+private:
+    void loop() {
+        bool first = true;  // (the first step: the thread's set-up, run as the others; an empty one stops only later)
+        for (;;) {
+            std::unique_lock<std::mutex> lk(m_);
+            cv_.wait(lk, [this] { return has_; });
+            std::function<void()> f = std::move(job_);
+            const bool stop = !f && !first;
+            first = false;
+            if (f) f();
+            has_ = false;
+            cv_.notify_all();
+            if (stop) return;
+        }
+    }
+    std::mutex m_;
+    std::condition_variable cv_;
+    std::function<void()> job_;
+    bool has_ = false;
+    std::thread th_;
+};
+
+// the GPU: a timestamp is the clock when it is written, plus a lag; every slot read back at once
+constexpr int kMaxSlots = 64, kMaxQ = 4096;
+std::vector<std::uint64_t> g_ts;
+int g_per_slot = 0;
+rac::prof::GpuApi g_gpu = {
+    "Replay",
+    [](int slots, int per_slot) {
+        g_per_slot = per_slot;
+        g_ts.assign(static_cast<size_t>(slots) * static_cast<size_t>(per_slot), 0);
+        return slots <= kMaxSlots && per_slot <= kMaxQ;
+    },
+    [](int) {},
+    [](int slot, int q) { g_ts[static_cast<size_t>(slot * g_per_slot + q)] = static_cast<std::uint64_t>(g_ns + 250'000 + q * 7'000); },
+    [](int slot, int n, std::uint64_t* ns) {
+        for (int i = 0; i < n; ++i) ns[i] = g_ts[static_cast<size_t>(slot * g_per_slot + i)];
+        return true;
+    },
+    [] { return static_cast<double>(g_ns - 400'000) * 1e-6; },
+    [](rac::prof::Resources*) {},
+    [](std::vector<rac::prof::GlOwnerRow>*) {},
+};
+
+// The zones' forms: the token's (begin / end(z)), and with the lane work's step 1 (RAC_PROF_LANES_STEP) the same events
+// through end() and Phases every other time: an engine with them must give what the token's forms give on one without.
+void zones(int depth) {  // (the main thread's or the game thread's: nested zones of the game's stages)
+    const int n = 1 + static_cast<int>(rnd(3));
+    const bool phases = (g_rng & 0x100) != 0;  // (a run of phases: no gap between its zones, on either side)
+#if RAC_PROF_LANES_STEP >= 1
+    rac::prof::Phases ph;
+#endif
+    for (int i = 0; i < n; ++i) {
+        const auto st = static_cast<rac::prof::Stage>(rnd(rac::prof::kStageCount));
+#if RAC_PROF_LANES_STEP >= 1
+        int z = -1;
+        if (phases) ph.to(st);
+        else z = rac::prof::begin(st);
+#else
+        const int z = rac::prof::begin(st);
+#endif
+        tick(50 + rnd(900));
+        if (depth < 3 && rnd(3) == 0) zones(depth + 1);
+#if RAC_PROF_EVENTS
+        if (rnd(4) == 0) rac::prof::count(static_cast<rac::prof::Counter>(rnd(rac::prof::kCounterCount)), 1 + rnd(5));
+#endif
+        tick(20 + rnd(300));
+#if RAC_PROF_LANES_STEP >= 1
+        if (phases) {
+            if (i + 1 == n) ph.stop();  // (the others: closed by the next to(), at this same time)
+        } else if (z >= 0 && (i & 1) != 0) {
+            rac::prof::end();
+        } else {
+            rac::prof::end(z);
+        }
+#else
+        rac::prof::end(z);
+#endif
+        const uint32_t gap = rnd(80);
+        tick(phases ? 0 : gap);
+    }
+}
+}  // namespace
+
+namespace rac_replay {
+std::int64_t now_ns() { return g_ns; }
+}  // namespace rac_replay
+
+namespace rac::platform {
+std::uint64_t thread_id() {
+    if (t_tid == 0) t_tid = g_next_tid++;
+    return t_tid;
+}
+double thread_cpu_ms() { return t_cpu_ms; }
+bool process_memory(ProcessMemory* out) {
+    out->resident = 512ull << 20;
+    out->resident_peak = 600ull << 20;
+    out->virtual_size = 4ull << 30;
+    return true;
+}
+double process_cpu_ms() { return static_cast<double>(g_ns) * 1.5e-6; }
+int cpu_count() { return 16; }
+bool process_threads(std::vector<ThreadTime>* out) {
+    out->clear();
+    for (std::uint64_t t = 4000; t < g_next_tid; ++t) out->push_back({t, "t" + std::to_string(t), static_cast<double>(g_ns) * 1e-7 * static_cast<double>(t - 3999)});
+    return true;
+}
+bool gpu_client_info(GpuClientInfo* out) {
+    out->ok = false;
+    return false;
+}
+}  // namespace rac::platform
+
+int main(int argc, char** argv) {
+    const int frames = argc > 1 ? std::atoi(argv[1]) : 600;
+    const std::string dir = argc > 2 ? argv[2] : ".";
+    const std::string pre = RAC_GAME_ENV_PREFIX;
+    setenv((pre + "PROFILER_DUMP").c_str(), "200", 1);
+    setenv((pre + "PROFILER_CSV").c_str(), (dir + "/frames.csv").c_str(), 1);
+    setenv((pre + "PROFILER_TRACE").c_str(), (dir + "/trace.json,100,12").c_str(), 1);
+    rac::prof::set_gpu_api(&g_gpu);
+    rac::prof::thread_name("main");
+    Lane game([] {
+        rac::prof::game_thread_attach();
+        rac::prof::thread_name("game");
+    });
+    std::vector<Lane*> workers;
+    for (int w = 0; w < rac::prof::kWorkerCount; ++w) workers.push_back(new Lane([w] { rac::prof::thread_name(rac::prof::worker_name(w)); }));
+    for (int f = 0; f < frames; ++f) {
+        rac::prof::frame_mark();
+        tick(30);
+        rac::prof::frame_steps(static_cast<int>(rnd(3)));
+        zones(0);
+        game.run([] { zones(1); });
+        for (int w = 0; w < rac::prof::kWorkerCount; ++w)
+            if (rnd(2) == 0)
+                workers[static_cast<size_t>(w)]->run([w] {
+                    rac::prof::Job j(static_cast<rac::prof::Worker>(w), static_cast<int>(rnd(4)));
+                    tick(100 + rnd(2000));
+#if RAC_PROF_PARTS
+                    {
+                        rac::prof::PartTimer pt(static_cast<rac::prof::Part>(rnd(rac::prof::kPartCount)));
+                        tick(50 + rnd(500));
+                    }
+#endif
+                });
+        zones(0);
+#if RAC_PROF_FRAME_ACCOUNT
+        if (rnd(5) == 0) rac::prof::frame_picture();
+        if (rnd(7) == 0) {  // (a turn that is not a frame: its time goes on in this one)
+            rac::prof::frame_hold();
+            tick(100 + rnd(500));
+            rac::prof::frame_mark();
+            zones(1);
+        }
+#endif
+        tick(200 + rnd(4000));
+    }
+    rac::prof::frame_mark();
+    rac::prof::shutdown();
+    for (Lane* l : workers) delete l;
+    std::fflush(stdout);
+    return 0;
+}

@@ -46,6 +46,9 @@
 #define RAC_PROF_ACQUIRE 0
 #endif
 
+// (the API level of the lane work, docs/profiler-lanes.md: 1 end() without a token and Phases)
+#define RAC_PROF_LANES_STEP 1
+
 namespace rac::prof {
 
 // The stages of a host frame, in the order they usually run (the game's: rac/profiler/zones.def). A zone inside another counts
@@ -89,6 +92,7 @@ extern std::atomic<bool> g_on;
 extern uint32_t g_zone_gen;  // (the frame's zones' generation: a zone left open across frames, the EE coroutine suspended in it, is not closed twice)
 int zone_begin(Stage s);
 void zone_end(int z);
+void zone_end_top();  // (L1) the calling thread's innermost open zone closed
 void job_begin(int w, double* t0, double* c0);
 void job_end(int w, double t0, double c0, int lane);
 #if RAC_PROF_PARTS
@@ -146,6 +150,30 @@ inline int begin(Stage s) { return on() ? detail::zone_begin(s) : -1; }
 inline void end(int z) {
     if (z >= 0) detail::zone_end(z);
 }
+// (L1, docs/profiler-lanes.md) the calling thread's innermost zone closed, without its token (rac2's form): a zone opened by
+// begin() on the main or the game thread
+inline void end() {
+    if (on()) detail::zone_end_top();
+}
+// (L1, rac2's) zones one after the other on the calling thread (a loop's phases): to() closes the one open and opens the
+// next; the last one closes at the end of the scope (a `continue` too). A frame_mark in between leaves it closed.
+struct Phases {
+    int z = -1;
+    uint32_t gen = 0;
+    void to(Stage s) {
+        stop();
+        z = on() ? detail::zone_begin(s) : -1;
+        gen = detail::g_zone_gen;
+    }
+    void stop() {
+        if (z >= 0 && gen == detail::g_zone_gen) detail::zone_end(z);
+        z = -1;
+    }
+    Phases() = default;
+    ~Phases() { stop(); }
+    Phases(const Phases&) = delete;
+    Phases& operator=(const Phases&) = delete;
+};
 
 #define RAC_PROF_CAT2(a, b) a##b
 #define RAC_PROF_CAT(a, b) RAC_PROF_CAT2(a, b)

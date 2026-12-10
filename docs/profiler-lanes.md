@@ -116,3 +116,20 @@ need no new mechanism.
     while rac1 has one lane, both remain `kPacing`.
 - **Q3 (rac2).** No impact today. If rac2 adopts the engine's profiler, its lanes take tracks from 20 on.
 - **Q1 (rac3).** To be asked after its gate.
+
+## Status
+
+- **L1** (branch `profiler-l1`): `end()` without a token and `Phases` (main and game thread; `RAC_PROF_LANES_STEP 1`), and
+  the replay, `tests/profiler_replay/run.sh <engine A> <engine B> <zones.def> <prefix>`.
+  - The replay needs no clock seam in the profiler. `fake_clock.h`, force-included, turns `steady_clock` into the
+    replay's counter, and the replay defines the `rac::platform` functions the profiler calls (thread CPU, ids, the
+    process's resources). The old code therefore replays as it is.
+  - Events: the main thread's and the game thread's nested zones, the workers' jobs and parts, counters, `frame_hold` /
+    `frame_picture`, and the GPU through a `GpuApi` of the replay's. Each thread runs one step at a time, so a run is
+    deterministic: two runs give the same bytes.
+  - On an engine with step 1, every other run of zones goes through `end()` and `Phases`. It must give what the token's
+    forms give on engine-1.0.
+  - Result: rac3's and rac1's zones.def give the same dump, CSV and trace, byte for byte. A one-character change to the
+    self-time code is caught by the replay (dump and CSV differ).
+  - Not covered: the OpenGL path (`RAC_KNOB_PROFILER_GL 1`). Recording a game's real tour is also still to do: the replay's
+    events come from a fixed generator.
