@@ -149,7 +149,7 @@ public:
     }
 
     void wait_slot(int slot) override {
-        id<MTLCommandBuffer>& c = slots_[static_cast<std::size_t>(slot)];
+        __strong id<MTLCommandBuffer>& c = slots_[static_cast<std::size_t>(slot)];
         if (c != nil) [c waitUntilCompleted];
         c = nil;
     }
@@ -434,7 +434,7 @@ void MetalGpuDevice::blit_image(Image* ms, Rect s, Image* md, Rect d, bool linea
 
 id<MTLSamplerState> MetalGpuDevice::sampler(const Sampler& s) {
     const unsigned i = (s.linear ? 1u : 0u) | (s.mip_linear ? 2u : 0u) | (s.clamp_u ? 4u : 0u) | (s.clamp_v ? 8u : 0u);
-    id<MTLSamplerState>& p = samplers_[i];
+    __strong id<MTLSamplerState>& p = samplers_[i];
     if (p != nil) return p;
     MTLSamplerDescriptor* sd = [MTLSamplerDescriptor new];
     sd.minFilter = sd.magFilter = s.linear ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
@@ -478,7 +478,7 @@ id<MTLRenderPipelineState> MetalGpuDevice::pipeline(const PipeKey& k) {
 
 id<MTLDepthStencilState> MetalGpuDevice::depth_state(const PipeKey& k) {
     const std::uint32_t key = static_cast<std::uint32_t>(k.depth_test) | static_cast<std::uint32_t>(k.depth_write) << 8;
-    id<MTLDepthStencilState>& s = depth_states_[key];
+    __strong id<MTLDepthStencilState>& s = depth_states_[key];
     if (s == nil) {
         MTLDepthStencilDescriptor* dd = [MTLDepthStencilDescriptor new];
         dd.depthCompareFunction = k.depth_test != 0 ? compare(static_cast<std::uint8_t>(k.depth_test - 1)) : MTLCompareFunctionAlways;
