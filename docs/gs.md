@@ -234,7 +234,10 @@ rac2's, unchanged. Two facade changes came of it (docs/gpu-device.md): a one-lay
 `PipeKey::alpha_op` (found here: rac2 adds the alpha whatever the colour's operation).
 
 Result at 9883cd7, 150 scenes x 2 seeds (300 scenes, 495 transfers, 45 with reads), compared after every transfer: **the same** on
-RADV (890M), llvmpipe and NVIDIA (4070 Ti); the reference repeats itself. Faults planted in the adapter are caught: the alpha write
+RADV (890M), llvmpipe and NVIDIA (4070 Ti); the reference repeats itself. On RADV also at `RAC2_SCALE=2` and `3` (the adapter's
+rows scaled through the copy) and without local read (`RAC2_NO_LOCAL_READ=1`: the core's fallback for reading the target, which a
+device without it takes), and at scale 2 without local read: the same each time. Not covered: ties, the MRP, `draw_indexed` /
+`draw_instanced` (the core's GS draws none), presenting. Faults planted in the adapter are caught: the alpha write
 dropped (26 of 40 scenes differ), the scissor moved a pixel (86 of 100), the CLUT not bound (78 of 100).
 
 One difference of order, not of picture: rac2 records `upload_texture` into a command buffer run before the slot's, the facade in
