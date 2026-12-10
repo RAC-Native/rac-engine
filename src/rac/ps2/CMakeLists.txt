@@ -1,4 +1,15 @@
-# src/rac/ps2: the PS2 runtime: ee/, vu/, sif/, iop/, gs/, kernel/ (stage A4 then A5). Empty for now.
-# A4: the headers rac3's generated units include (ee_types.h, vu_native*.h, vu_xgkick.h, vu_interpreter.h), in one gated wave
-# with a full rebuild of the units; then ee_thread, ee_timer. A5: the interpreters and replicas, each with its own proof
-# (they change what a game runs: docs/inventory.md "ee", "vu", "gs", "kernel").
+# src/rac/ps2: the PS2 runtime (stage A4, docs/DESIGN.md sections 7 and 12.7). Header-only so far: the headers the generated
+# level units reach, the same in rac1 (9ac87129), rac3 (56bb808) and Deadlocked (8fb60ae) apart from names:
+#   rac/ps2/ee_types.h        the EE's integer names (s8 .. u64)
+#   rac/ps2/vu_interpreter.h  the VU's state, GsPrimitive, the COP2 / micro program entry points, VuMicroRun
+#   rac/ps2/vu_xgkick.h       the XGKICK's GIF parse
+#   rac/ps2/vu_native.h       the ported micro programs' building blocks (namespace <game>::vun)
+# Their definitions (vu_interpreter.cpp, vu_xgkick.cpp ...) stay in each game until A5. rac2's VU headers differ (its FMAC
+# stall model: VuPipe's cycle fields, VUState::data_gen, the resolver): rac2 keeps its own until A5 unifies the interpreter.
+# The namespace: the headers open RAC_PS2_NS, the game's RAC_GAME_NAMESPACE, given here as the one definition the engine passes
+# to a game's units (rac/ps2/ns.h: the seam, until a real rac::ps2).
+if(NOT "${RAC_GAME_NAMESPACE}" MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")
+    message(FATAL_ERROR "rac-engine: ps2 needs RAC_GAME_NAMESPACE (an identifier); it is '${RAC_GAME_NAMESPACE}'.")
+endif()
+rac_engine_add_module(ps2)
+target_compile_definitions(rac_ps2 INTERFACE RAC_PS2_NS=${RAC_GAME_NAMESPACE})
