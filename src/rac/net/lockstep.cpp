@@ -29,7 +29,8 @@ Lockstep::Lockstep(Session& session, LockstepConfig config) : session_(session),
     for (const SessionPlayer& p : r.players) slots_ = std::max<size_t>(slots_, p.slot + 1u);
     if (slots_ * config_.input_size + 16 > kMaxMessageSize) error_ = "a tick's inputs do not fit one message";
     for (const SessionPlayer* p : r.of_member(session_.member())) local_slots_.push_back(p->slot);
-    if (local_slots_.empty()) error_ = "this machine has no player in the table";
+    if (local_slots_.empty() && !host_) error_ = "this machine has no player in the table";
+    if (config_.lead < config_.delay) config_.lead = config_.delay;
     if (!error_.empty()) return;
     // ticks below the delay: zero inputs, the same everywhere
     for (uint32_t t = 0; t < config_.delay; ++t) complete_[t].assign(slots_ * config_.input_size, 0);
@@ -63,12 +64,18 @@ void Lockstep::host_complete() {
     for (;;) {
         const uint32_t t = complete_upto_;
         auto own = own_.find(t);
-        if (own == own_.end()) return;
-        for (const Remote& rm : remotes_)
-            if (!(rm.gone && t >= rm.gone_from) && rm.inputs.find(t) == rm.inputs.end()) return;
+        if (own == own_.end() && !local_slots_.empty()) return;  // (a dedicated host has no records of its own)
+        bool someone = !local_slots_.empty();
+        for (const Remote& rm : remotes_) {
+            if (rm.gone && t >= rm.gone_from) continue;
+            if (rm.inputs.find(t) == rm.inputs.end()) return;
+            someone = true;
+        }
+        if (!someone) return;  // (a dedicated host whose guests are all gone)
         std::vector<uint8_t> all(slots_ * n, 0);
         for (size_t i = 0; i < local_slots_.size(); ++i)
             std::memcpy(all.data() + local_slots_[i] * n, own->second.data() + i * n, n);
+        if (remotes_.empty() && local_slots_.empty()) return;  // (a dedicated host alone: nothing to complete)
         for (const Remote& rm : remotes_) {
             if (rm.gone && t >= rm.gone_from) continue;  // (zero inputs from the tick the host chose)
             const std::vector<uint8_t>& in = rm.inputs.at(t);
@@ -161,7 +168,7 @@ void Lockstep::on_message(const SessionEvent& e) {
     if (host_ && e.type == kGuestInputs) {
         auto rm = std::find_if(remotes_.begin(), remotes_.end(), [&](const Remote& x) { return x.member == e.member; });
         if (rm == remotes_.end() || rm->gone) return;
-        const uint32_t acked = r.u32();
+        const uint32_t acked = r.u32();  // (a dedicated host compares hashes among guests: report_checksum below)
         const uint32_t first = r.u32();
         const uint16_t count = r.u16();
         const size_t each = rm->slots.size() * n;
@@ -194,7 +201,40 @@ void Lockstep::on_message(const SessionEvent& e) {
         const uint64_t hash = r.u64();
         if (!r.ok() || !checksum_due(tick)) return;
         auto own = host_hashes_.find(tick);
-        if (own == host_hashes_.end()) {
+        if (local_slots_.empty()) {
+            // a dedicated host: once every live guest has reported, the members whose hash is not the majority's (on a
+            // tie, every member) are named
+            auto& seen = guest_hashes_[tick];
+            seen.push_back({e.member, hash});
+            size_t live = 0;
+            for (const Remote& rm : remotes_) live += !rm.gone;
+            if (seen.size() < live) return;
+            std::map<uint64_t, size_t> votes;
+            for (auto& [m, h] : seen) ++votes[h];
+            if (votes.size() > 1) {
+                size_t best = 0, at_best = 0;
+                uint64_t majority = 0;
+                for (auto& [h, n] : votes) {
+                    if (n > best) {
+                        best = n;
+                        majority = h;
+                        at_best = 1;
+                    } else if (n == best) {
+                        ++at_best;
+                    }
+                }
+                for (auto& [m, h] : seen) {
+                    if (at_best == 1 && h == majority) continue;
+                    desyncs_.push_back({tick, m});
+                    std::vector<uint8_t> body;
+                    Writer w(body);
+                    w.u32(tick);
+                    w.u8(m);
+                    session_.send(kAllMembers, Channel::kReliable, kDesync, body.data(), body.size());
+                }
+            }
+            guest_hashes_.erase(tick);
+        } else if (own == host_hashes_.end()) {
             guest_hashes_[tick].push_back({e.member, hash});
         } else if (own->second != hash) {
             desyncs_.push_back({tick, e.member});

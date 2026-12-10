@@ -77,7 +77,7 @@ Session::Session(std::unique_ptr<Transport> transport, SessionConfig config, boo
     if (!has) ec.hello.capabilities.push_back({kCapabilitySession, 1, true});
     if (host) ec.max_peers = std::min<size_t>(ec.max_peers, config_.max_players);
     endpoint_ = std::make_unique<Endpoint>(std::move(transport), std::move(ec));
-    if (config_.local_names.empty()) error_ = "a session needs one local player at least";
+    if (config_.local_names.empty() && !host) error_ = "a guest needs one local player at least";
     if (config_.local_names.size() > config_.max_players && host) error_ = "more local players than max_players";
     if (config_.max_players == 0 || config_.max_players > kMaxPlayers) error_ = "max_players is 1 .. 64";
     for (std::string& n : config_.local_names)

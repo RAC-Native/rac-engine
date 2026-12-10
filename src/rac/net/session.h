@@ -52,7 +52,7 @@ struct Roster {
 
 struct SessionConfig {
     EndpointConfig endpoint;               // (listen is set by host() / join())
-    std::vector<std::string> local_names;  // this machine's players (one at least)
+    std::vector<std::string> local_names;  // this machine's players (one at least; none: a dedicated host)
     uint8_t max_players = 4;               // (the host's counts)
 };
 

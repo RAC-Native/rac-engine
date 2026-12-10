@@ -82,9 +82,9 @@ struct World {
     std::vector<Machine> m;
     explicit World(uint64_t seed) : net(seed) {}
 
-    void lobby() {
+    void lobby(bool dedicated = false) {
         m.resize(3);
-        m[0].session = Session::host(net.create(), config({"H"}, 1));
+        m[0].session = Session::host(net.create(), config(dedicated ? std::vector<std::string>{} : std::vector<std::string>{"H"}, 1));
         const Address at = m[0].session->endpoint().transport().local_address();
         m[1].session = Session::join(net.create(), config({"A0", "A1"}, 2), at, now);
         m[2].session = Session::join(net.create(), config({"B"}, 3), at, now);
@@ -179,6 +179,40 @@ void test_in_sync(uint64_t seed) {
     CHECK(w.m[1].ls->local_count() == 2);
 }
 
+void test_dedicated() {
+    // a host with no player (a dedicated server): it completes and relays the guests' ticks and compares their hashes
+    World w(31);
+    w.lobby(true);
+    w.net.set_conditions({30'000, 20'000, 0.1, 0.05});
+    w.m[0].alive = false;  // (it simulates nothing: its loop is below)
+    for (int f = 0; f < 3000 && w.min_ticks() < 400; ++f) {
+        w.m[0].ls->update(w.now + kStep);
+        w.frame();
+    }
+    CHECK(w.min_ticks() >= 400);
+    CHECK(w.m[0].ls->local_count() == 0 && !w.m[0].ls->needs_input());
+    CHECK(w.m[0].ls->slot_count() == 3);
+    const auto ref = reference(w.m[0].session->roster(), 3, 4, 400);
+    for (size_t k : {size_t(1), size_t(2)}) {
+        bool same = true;
+        for (size_t t = 0; t < 400 && same; ++t) same = w.m[k].hashes[t] == ref[t];
+        CHECK(same);
+    }
+    // a guest whose sim goes wrong is found by the dedicated host among the guests' hashes
+    w.m[2].corrupt_at = static_cast<int>(w.m[2].hashes.size()) + 10;
+    const size_t from = w.min_ticks();
+    for (int f = 0; f < 3000 && w.min_ticks() < from + 100; ++f) {
+        w.m[0].ls->update(w.now + kStep);
+        w.frame();
+    }
+    // (two guests, two hashes: a tie, so both are named; with three or more the majority's are not)
+    uint32_t dt;
+    uint8_t dm;
+    bool named = false;
+    while (w.m[0].ls->poll_desync(dt, dm)) named = named || dm == w.m[2].session->member();
+    CHECK(named);
+}
+
 void test_desync() {
     World w(11);
     w.lobby();
@@ -220,5 +254,6 @@ int main() {
     for (uint64_t seed : {1ull, 2ull, 3ull}) test_in_sync(seed);
     test_desync();
     test_leave();
+    test_dedicated();
     return finish("net_lockstep");
 }

@@ -33,6 +33,7 @@ struct LockstepConfig {
     size_t input_size = 0;            // bytes per player per tick, 1 .. 255
     uint32_t delay = 3;               // ticks between a submit and the tick it is for
     uint32_t checksum_interval = 60;  // ticks between state hashes (0: none)
+    uint32_t lead = 0;                // ticks of input that may be submitted ahead of tick() (0: delay); rollback's is more
 };
 
 struct LockstepStats {
@@ -43,14 +44,15 @@ struct LockstepStats {
 
 class Lockstep {
 public:
-    // on a session that has started (its table is final)
+    // on a session that has started (its table is final). A dedicated host (no local player) only completes and relays the
+    // guests' ticks, and compares their hashes among themselves.
     Lockstep(Session& session, LockstepConfig config);
     bool valid() const { return error_.empty(); }
     const std::string& error() const { return error_; }
 
     uint32_t tick() const { return tick_; }              // the next tick advance() gives
     uint32_t input_tick() const { return input_tick_; }  // the tick the next submit() is for
-    bool needs_input() const { return input_tick_ <= tick_ + config_.delay; }
+    bool needs_input() const { return !local_slots_.empty() && input_tick_ <= tick_ + config_.lead; }
     size_t slot_count() const { return slots_; }         // inputs are slot_count() * input_size bytes, by slot
 
     // this machine's players' inputs for input_tick(): local_count() records of input_size, by local index
