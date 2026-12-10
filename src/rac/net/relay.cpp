@@ -5,16 +5,43 @@
 #include <cstring>
 
 #include "crypto.h"
+#include "protocol.h"
 #include "wire.h"
 
 namespace rac::net {
 
 namespace {
 
-enum : uint8_t { kRegister = 1, kRegistered = 2, kJoin = 3, kJoined = 4, kNoJoin = 5, kForward = 6, kDeliver = 7 };
+enum : uint8_t {
+    kRegister = 1, kRegistered = 2, kJoin = 3, kJoined = 4, kNoJoin = 5, kForward = 6, kDeliver = 7,
+    kPeerInfo = 8, kPeer = 9, kProbe = 10, kProbeAck = 11, kDirect = 12,
+};
 constexpr size_t kRequestSize = 256;
 constexpr size_t kMaxRelayed = 1400;  // a datagram the relay carries (an Endpoint's are 1,200 at most)
 constexpr uint64_t kRetryUs = 250'000, kKeepaliveUs = 5'000'000, kGiveUpUs = 10'000'000, kSilentUs = 30'000'000;
+// punching: probes every 100 ms for 2 s, again after 30 s if no path; a direct path probed every second, and given up
+// (back to the relay) after 3 s without a word from the peer on it
+constexpr uint64_t kProbeEveryUs = 100'000, kProbeWindowUs = 2'000'000, kProbeAgainUs = 30'000'000;
+constexpr uint64_t kDirectKeepaliveUs = 1'000'000, kDirectSilentUs = 3'000'000, kAskAgainUs = 1'000'000;
+
+void write_address(Writer& w, const Address& a) {
+    w.u8(static_cast<uint8_t>(a.family));
+    w.bytes(a.bytes, sizeof a.bytes);
+    w.u16(a.port);
+}
+
+Address read_address(Reader& r) {
+    Address a;
+    a.family = static_cast<Address::Family>(r.u8());
+    const uint8_t* b = r.take(sizeof a.bytes);
+    if (b) std::memcpy(a.bytes, b, sizeof a.bytes);
+    a.port = r.u16();
+    return a;
+}
+
+uint32_t relay_id(const Address& a) {
+    return static_cast<uint32_t>(a.bytes[0] | (a.bytes[1] << 8) | (a.bytes[2] << 16) | (static_cast<uint32_t>(a.bytes[3]) << 24));
+}
 
 uint64_t splitmix(uint64_t& s) {
     uint64_t z = (s += 0x9e3779b97f4a7c15ULL);
@@ -60,6 +87,7 @@ void RelayTransport::request() {
 }
 
 void RelayTransport::poll(uint64_t now) {
+    now_ = now;
     if (!timed_) {
         timed_ = true;
         started_ = last_answer_ = now;
@@ -93,16 +121,89 @@ void RelayTransport::poll(uint64_t now) {
         last_request_ = now;
         request();
     }
+    if (punching_) punch(now);
+}
+
+void RelayTransport::ask(uint32_t peer) {
+    Peer& p = peers_[peer];
+    p.asked = now_ ? now_ : 1;
+    std::vector<uint8_t> buf;
+    Writer w(buf);
+    w.u32(kRelayMagic);
+    w.u8(kPeerInfo);
+    w.u32(peer);
+    buf.resize(kRequestSize, 0);
+    inner_->send(relay_, buf.data(), buf.size());
+}
+
+void RelayTransport::probe(uint32_t peer, Peer& p, uint8_t kind) {
+    std::vector<uint8_t> buf;
+    Writer w(buf);
+    w.u32(kRelayMagic);
+    w.u8(kind);
+    w.u32(id_);
+    w.u32(peer);
+    w.u64(p.token);
+    inner_->send(p.address, buf.data(), buf.size());
+    if (kind == kProbe) p.last_probe = now_;
+}
+
+void RelayTransport::punch(uint64_t now) {
+    for (auto& [id, p] : peers_) {
+        if (!p.info) {
+            if (p.asked && now - p.asked >= kAskAgainUs) ask(id);
+            continue;
+        }
+        if (p.direct) {
+            if (now - p.last_heard > kDirectSilentUs) {  // (the path broke: the relay again, and a new try)
+                p.direct = false;
+                ++fallbacks_;
+                p.probing_since = now;
+                p.last_probe = 0;
+            } else if (now - p.last_probe >= kDirectKeepaliveUs) {
+                probe(id, p, kProbe);
+            }
+            continue;
+        }
+        if (now - p.probing_since >= kProbeAgainUs) p.probing_since = now;
+        if (now - p.probing_since < kProbeWindowUs && now - p.last_probe >= kProbeEveryUs) probe(id, p, kProbe);
+    }
+}
+
+bool RelayTransport::direct(const Address& peer) const {
+    auto it = peers_.find(relay_id(peer));
+    return peer.family == Address::Family::kRelay && it != peers_.end() && it->second.direct;
+}
+
+size_t RelayTransport::direct_peers() const {
+    size_t n = 0;
+    for (auto& [id, p] : peers_) n += p.direct;
+    return n;
+}
+
+Address RelayTransport::peer_public_address(const Address& peer) const {
+    auto it = peers_.find(relay_id(peer));
+    return it == peers_.end() || !it->second.info ? Address{} : it->second.address;
 }
 
 bool RelayTransport::send(const Address& to, const uint8_t* data, size_t size) {
     if (!ready() || to.family != Address::Family::kRelay || size > kMaxRelayed) return false;
+    const uint32_t id = relay_id(to);
     std::vector<uint8_t> buf;
     Writer w(buf);
     w.u32(kRelayMagic);
+    if (punching_) {
+        Peer& p = peers_[id];
+        if (!p.info && !p.asked) ask(id);
+        if (p.direct) {
+            w.u8(kDirect);
+            w.u32(id_);
+            w.bytes(data, size);
+            return inner_->send(p.address, buf.data(), buf.size());
+        }
+    }
     w.u8(kForward);
-    w.u32(static_cast<uint32_t>(to.bytes[0] | (to.bytes[1] << 8) | (to.bytes[2] << 16) |
-                                (static_cast<uint32_t>(to.bytes[3]) << 24)));
+    w.u32(id);
     w.bytes(data, size);
     return inner_->send(relay_, buf.data(), buf.size());
 }
@@ -113,18 +214,58 @@ int RelayTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
         Address src;
         const int n = inner_->receive(src, in, sizeof in);
         if (n < 0) return -1;
-        if (src != relay_) continue;  // (only the relay talks to a relayed client)
         Reader r(in, static_cast<size_t>(n));
         if (r.u32() != kRelayMagic) continue;
         const uint8_t kind = r.u8();
+        if (src != relay_) {  // a peer, directly: probes and direct datagrams only
+            if (!ready() || !punching_) continue;
+            const uint32_t peer = r.u32();
+            auto it = peers_.find(peer);
+            if (!r.ok() || it == peers_.end() || !it->second.info) continue;
+            Peer& p = it->second;
+            if (kind == kDirect) {
+                if (src != p.address) continue;
+                p.last_heard = now_;
+                from = Address::relay(peer);
+                const size_t size = std::min(r.left(), capacity);
+                if (size) std::memcpy(buf, r.cursor(), size);
+                return static_cast<int>(size);
+            }
+            const uint32_t to = r.u32();
+            const uint64_t token = r.u64();
+            if ((kind != kProbe && kind != kProbeAck) || !r.ok() || to != id_ || token != p.token) continue;
+            p.address = src;  // (where it really comes from: right even when its NAT gave us another port to send to)
+            p.last_heard = now_;
+            if (kind == kProbe) probe(peer, p, kProbeAck);
+            else p.direct = true;
+            continue;
+        }
         if (kind == kDeliver) {
             const uint32_t id = r.u32();
             if (!r.ok() || !ready()) continue;
             last_answer_ = last_request_ > last_answer_ ? last_request_ : last_answer_;
+            if (punching_) {
+                Peer& p = peers_[id];
+                if (!p.info && !p.asked) ask(id);
+            }
             from = Address::relay(id);
             const size_t size = std::min(r.left(), capacity);
             if (size) std::memcpy(buf, r.cursor(), size);
             return static_cast<int>(size);
+        }
+        if (kind == kPeer) {
+            const uint32_t id = r.u32();
+            const Address at = read_address(r);
+            const uint64_t token = r.u64();
+            if (!r.ok() || !ready() || id == id_) continue;
+            Peer& p = peers_[id];
+            if (p.info && p.direct) continue;  // (a path already works)
+            p.info = true;
+            p.address = at;
+            p.token = token;
+            p.probing_since = now_;
+            p.last_probe = 0;
+            continue;
         }
         const uint64_t nonce = r.u64();
         if (!r.ok() || nonce != nonce_) continue;
@@ -149,7 +290,12 @@ int RelayTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
 // --- the server ---
 
 RelayServer::RelayServer(std::unique_ptr<Transport> transport, RelayConfig config)
-    : transport_(std::move(transport)), config_(config), rng_(config.seed) {}
+    : transport_(std::move(transport)), config_(config), rng_(config.seed) {
+    for (size_t i = 0; i < sizeof secret_; i += 8) {
+        const uint64_t v = random64(rng_, config_.seed != 0);
+        std::memcpy(secret_ + i, &v, 8);
+    }
+}
 
 uint32_t RelayServer::new_code() {
     for (;;) {
@@ -228,6 +374,40 @@ void RelayServer::on_datagram(const Address& from, const uint8_t* data, size_t s
         w.bytes(r.cursor(), r.left());
         transport_->send(target.address, out.data(), out.size());
         ++forwarded_;
+        return;
+    }
+    if (kind == kPeerInfo) {
+        const uint32_t to = r.u32();
+        auto me = clients_.find(from);
+        auto dest = by_id_.find(to);
+        if (!r.ok() || size < kRequestSize || me == clients_.end() || dest == by_id_.end()) {
+            ++rejected_;
+            return;
+        }
+        const Client& a = me->second;
+        const Client& b = clients_.at(dest->second);
+        if (a.code != b.code || a.id == b.id) {
+            ++rejected_;
+            return;
+        }
+        uint8_t key[12];
+        const uint32_t lo = std::min(a.id, b.id), hi = std::max(a.id, b.id);
+        std::memcpy(key, &a.code, 4);
+        std::memcpy(key + 4, &lo, 4);
+        std::memcpy(key + 8, &hi, 4);
+        const uint64_t token = siphash24(secret_, key, sizeof key);
+        auto introduce = [&](const Client& to_client, const Client& other) {  // (two small answers to a 256-byte request)
+            std::vector<uint8_t> out;
+            Writer w(out);
+            w.u32(kRelayMagic);
+            w.u8(kPeer);
+            w.u32(other.id);
+            write_address(w, other.address);
+            w.u64(token);
+            transport_->send(to_client.address, out.data(), out.size());
+        };
+        introduce(a, b);
+        introduce(b, a);
         return;
     }
     if (kind != kRegister && kind != kJoin) {

@@ -18,6 +18,14 @@
 //   NOJOIN    (5)  relay -> guest: u64 nonce                                  (no such code, or the session is full)
 //   FORWARD   (6)  client -> relay: u32 to id, the datagram
 //   DELIVER   (7)  relay -> client: u32 from id, the datagram
+// Hole punching (online.md 9.15): a direct path between two clients, the relay the fallback.
+//   PEERINFO  (8)  client -> relay: u32 peer id, padded to 256 bytes
+//   PEER      (9)  relay -> both:   u32 the other's id, its public address (u8 family, 16 bytes, u16 port), u64 token
+//   PROBE    (10)  client -> client: u32 from id, u32 to id, u64 token     (both send: each opens its own NAT)
+//   PROBEACK (11)  client -> client: the same                               (the path works: send direct)
+//   DIRECT   (12)  client -> client: u32 from id, the datagram
+// The token (SipHash of the relay's secret, the session and the pair) proves a probe comes from the peer the relay
+// introduced; the Endpoints' encryption still authenticates every datagram, so a probe can at worst cost a fallback.
 // A forward is delivered only between clients of the same session; a client not heard from for 30 s is forgotten (a host:
 // with its session). Answers are smaller than the padded requests, and a forward is one datagram for one, so the relay
 // amplifies nothing.
@@ -50,8 +58,25 @@ public:
     int receive(Address& from, uint8_t* buf, size_t capacity) override;
     Address local_address() const override { return ready() ? Address::relay(id_) : Address{}; }
 
+    // hole punching (on by default): whether datagrams to that peer go direct now, and how often a direct path was lost
+    void set_punching(bool on) { punching_ = on; }
+    bool direct(const Address& peer) const;
+    size_t direct_peers() const;
+    uint64_t fallbacks() const { return fallbacks_; }
+    Address peer_public_address(const Address& peer) const;  // as the relay reported it (tests)
+
 private:
     enum class State { kStarting, kReady, kFailed };
+    struct Peer {
+        Address address;     // where to reach it directly: the relay's report, then where its probes come from
+        uint64_t token = 0;
+        bool info = false;   // the relay introduced it
+        bool direct = false;
+        uint64_t asked = 0, probing_since = 0, last_probe = 0, last_heard = 0;
+    };
+    void ask(uint32_t peer);
+    void probe(uint32_t peer, Peer& p, uint8_t kind);
+    void punch(uint64_t now);
     RelayTransport(std::unique_ptr<Transport> inner, const Address& relay, bool host, uint32_t code, uint64_t seed);
     void request();
 
@@ -61,8 +86,11 @@ private:
     State state_ = State::kStarting;
     uint64_t nonce_ = 0;
     uint32_t code_ = 0, id_ = 0, host_id_ = 0;
-    uint64_t started_ = 0, last_request_ = 0, last_answer_ = 0;
+    uint64_t started_ = 0, last_request_ = 0, last_answer_ = 0, now_ = 0;
     bool timed_ = false;
+    bool punching_ = true;
+    std::map<uint32_t, Peer> peers_;
+    uint64_t fallbacks_ = 0;
 };
 
 struct RelayConfig {
@@ -97,6 +125,7 @@ private:
     std::unique_ptr<Transport> transport_;
     RelayConfig config_;
     uint64_t rng_ = 0;
+    uint8_t secret_[16] = {};  // the punching tokens' key
     uint32_t next_id_ = 1;
     std::unordered_map<Address, Client, AddressHash> clients_;        // by address
     std::unordered_map<uint32_t, Address> by_id_;

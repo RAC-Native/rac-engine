@@ -39,7 +39,78 @@ double LoopbackNetwork::uniform() {
     return static_cast<double>(z >> 11) * (1.0 / 9007199254740992.0);
 }
 
-void LoopbackNetwork::post(const Address& from, const Address& to, const uint8_t* data, size_t size) {
+std::unique_ptr<Transport> LoopbackNetwork::create_behind_nat(Nat type) {
+    Router r;
+    r.type = type;
+    r.inside = next_endpoint_++;
+    r.outside = next_endpoint_++;
+    routers_.push_back(r);
+    return std::make_unique<LoopbackTransport>(*this, Address::loopback(r.inside));
+}
+
+namespace {
+uint32_t host_number(const Address& a) {
+    return a.bytes[0] | (a.bytes[1] << 8) | (a.bytes[2] << 16) | (static_cast<uint32_t>(a.bytes[3]) << 24);
+}
+}  // namespace
+
+void LoopbackNetwork::cut(const Address& a, const Address& b, bool on) {
+    const std::pair<uint32_t, uint32_t> k{std::min(host_number(a), host_number(b)), std::max(host_number(a), host_number(b))};
+    cuts_.erase(std::remove(cuts_.begin(), cuts_.end(), k), cuts_.end());
+    if (on) cuts_.push_back(k);
+}
+
+void LoopbackNetwork::post(const Address& from_in, const Address& to_in, const uint8_t* data, size_t size) {
+    Address from = from_in, to = to_in;
+    const bool routed = to.family == Address::Family::kLoopback && !routers_.empty();
+    // leaving through the sender's router: a mapping, the public source
+    for (Router& r : routers_) {
+        if (!routed) break;
+        if (from.family != Address::Family::kLoopback || host_number(from) != r.inside) continue;
+        if (to == broadcast()) return;  // (another network's broadcast does not cross the router)
+        Mapping* m = nullptr;
+        for (Mapping& x : r.mappings)
+            if (r.type != Nat::kSymmetric || x.dest == to) m = &x;
+        if (!m) {
+            r.mappings.push_back({r.next_port++, to, {}});
+            m = &r.mappings.back();
+        }
+        if (std::find(m->sent_to.begin(), m->sent_to.end(), to) == m->sent_to.end()) m->sent_to.push_back(to);
+        from = Address::loopback(r.outside, m->port);
+        break;
+    }
+    if (!cuts_.empty()) {
+        const std::pair<uint32_t, uint32_t> k{std::min(host_number(from), host_number(to)),
+                                              std::max(host_number(from), host_number(to))};
+        if (std::find(cuts_.begin(), cuts_.end(), k) != cuts_.end()) {
+            ++dropped_;
+            return;
+        }
+    }
+    // arriving at a router: its rule, then the endpoint inside; a private address is out of reach
+    for (Router& r : routers_) {
+        if (!routed) break;
+        if (host_number(to) == r.inside) {
+            ++nat_dropped_;
+            return;
+        }
+        if (host_number(to) != r.outside) continue;
+        const Mapping* m = nullptr;
+        for (const Mapping& x : r.mappings)
+            if (x.port == to.port) m = &x;
+        bool in = m != nullptr;
+        if (in && r.type == Nat::kRestricted)
+            in = std::any_of(m->sent_to.begin(), m->sent_to.end(), [&](const Address& a) { return host_number(a) == host_number(from); });
+        if (in && r.type == Nat::kPortRestricted)
+            in = std::find(m->sent_to.begin(), m->sent_to.end(), from) != m->sent_to.end();
+        if (in && r.type == Nat::kSymmetric) in = m->dest == from;
+        if (!in) {
+            ++nat_dropped_;
+            return;
+        }
+        to = Address::loopback(r.inside);
+        break;
+    }
     std::vector<Address> targets;
     if (to == broadcast()) {
         for (uint32_t n : endpoints_)

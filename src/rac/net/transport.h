@@ -67,8 +67,21 @@ public:
     void set_time(uint64_t now_us) { now_ = now_us; }
     uint64_t sent() const { return sent_; }
     uint64_t dropped() const { return dropped_; }
-    // the broadcast address: a datagram sent there reaches every other endpoint
+    // the broadcast address: a datagram sent there reaches every other endpoint (not those behind a NAT)
     static Address broadcast() { return Address::loopback(0xffffffffu); }
+
+    // An endpoint behind its own home router (docs/online.md 9.15's tests). Its transport's local address is private:
+    // nothing outside reaches it. What it sends leaves from the NAT's public address, Address::loopback(public, port), with
+    // a port the NAT maps; what comes back to that port gets in by the NAT's rule:
+    //   kFullCone        anyone, once the mapping exists
+    //   kRestricted      a host (any port) this endpoint has sent to
+    //   kPortRestricted  an address (host and port) this endpoint has sent to
+    //   kSymmetric       a new mapping (a new port) for each destination, and only that destination gets in
+    enum class Nat { kFullCone, kRestricted, kPortRestricted, kSymmetric };
+    std::unique_ptr<Transport> create_behind_nat(Nat type);
+    uint64_t nat_dropped() const { return nat_dropped_; }  // datagrams a NAT kept out
+    // no datagram between these two hosts (any port, both ways) while cut: a path that breaks
+    void cut(const Address& a, const Address& b, bool cut);
 
 private:
     friend class LoopbackTransport;
@@ -92,6 +105,20 @@ private:
     uint32_t next_endpoint_ = 1;
     std::vector<uint32_t> endpoints_;
     std::vector<Datagram> in_flight_;
+    struct Mapping {
+        uint16_t port;
+        Address dest;                   // kSymmetric: the one destination
+        std::vector<Address> sent_to;   // every destination it was used for
+    };
+    struct Router {
+        Nat type;
+        uint32_t inside, outside;
+        uint16_t next_port = 40000;
+        std::vector<Mapping> mappings;
+    };
+    std::vector<Router> routers_;
+    std::vector<std::pair<uint32_t, uint32_t>> cuts_;
+    uint64_t nat_dropped_ = 0;
 };
 
 }  // namespace rac::net

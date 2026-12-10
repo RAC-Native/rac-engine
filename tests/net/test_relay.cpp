@@ -59,6 +59,7 @@ void test_session_through_relay() {
 
     auto ht = RelayTransport::host(net.create(), relay_at, 1);
     RelayTransport* host_t = ht.get();
+    host_t->set_punching(false);  // (this test is the relayed path: punching is test_punch's)
     auto host = Session::host(std::move(ht), config({"Ratchet"}, 1));
     CHECK(host->valid());
     auto step = [&](int n, std::vector<Session*> sessions, std::vector<RelayTransport*> waiting = {}) {
@@ -83,6 +84,8 @@ void test_session_through_relay() {
     auto at = RelayTransport::join(net.create(), relay_at, host_t->code(), 2);
     auto bt = RelayTransport::join(net.create(), relay_at, host_t->code(), 3);
     RelayTransport *a_t = at.get(), *b_t = bt.get();
+    a_t->set_punching(false);
+    b_t->set_punching(false);
     step(5, {host.get()}, {a_t, b_t});
     CHECK(a_t->ready() && b_t->ready());
     CHECK(a_t->host_address() == host_t->local_address() && b_t->host_address() == host_t->local_address());
@@ -200,6 +203,7 @@ void test_refusals_and_expiry() {
     // another session's host cannot be reached from this one, nor a stranger reach anyone
     auto h2 = RelayTransport::host(net.create(), relay_at, 3);
     auto g1 = RelayTransport::join(net.create(), relay_at, h1->code(), 4);
+    g1->set_punching(false);  // (the relay's forwarding rules alone)
     tick({h1.get(), h2.get(), g1.get()}, 3);
     CHECK(h2->ready() && g1->ready() && relay.sessions() == 2);
     const uint8_t hi[3] = {1, 2, 3};
