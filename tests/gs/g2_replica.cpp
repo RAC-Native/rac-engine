@@ -34,6 +34,7 @@ struct Fail {
 };
 long g_fails = 0;
 long g_prims = 0, g_tex = 0, g_mips = 0, g_checks = 0;
+long g_packed = 0;  // (PATH1 transfers fed while the replicas take their triangle tags at once)
 std::string g_where;
 
 void fail(const std::string& what) {
@@ -211,7 +212,20 @@ void scene(Gen& g, Stream& s, uint32_t k) {
         const uint32_t nv = 1 + g.u(9);
         auto xy = [&](uint32_t c) { return (2048 - 128 + c) * 16 + g.u(16); };
         auto vx = [&] { return xy(128 + g.u(200)); };
-        if (g.p(70)) {
+        if (g.p(30)) {
+            // a VU program's triangles: PACKED ST, RGBAQ, XYZF2 (0x412), a triangle list or strip (with runs and a sink on PATH1, made at
+            // once: packed_tris), now and then a vertex with the no-kick bit
+            const uint32_t vprim = (g.p(50) ? 3u : 4u) | (prim & ~7u);
+            s.tag(nv + 2, false, true, vprim, 0, 3, 0x412);
+            for (uint32_t v = 0; v < nv + 2; ++v) {
+                const float a = g.f(-0.5f, 1.5f), b = g.f(-0.5f, 1.5f), c = g.p(5) ? 0.0f : g.f(0.002f, 2.0f);
+                uint32_t ab, bb, cb;
+                std::memcpy(&ab, &a, 4), std::memcpy(&bb, &b, 4), std::memcpy(&cb, &c, 4);
+                s.w32(ab, bb, cb, 0);
+                s.w32(g.u(256), g.u(256), g.u(256), g.u(256));
+                s.w32(vx(), vx(), static_cast<uint32_t>(g.bits(24) << 4), (g.u(256) << 4) | (g.p(8) ? 1u << 15 : 0));
+            }
+        } else if (g.p(70)) {
             // PACKED: [RGBAQ, ST or UV, XYZF2 or XYZ2 (or 3: no kick), FOG, A+D, NOP] chosen per run
             std::vector<uint32_t> regs = {0x1, fst ? 0x3u : 0x2u, g.p(50) ? 0x4u : 0x5u};
             if (g.p(20)) regs.insert(regs.begin(), 0xa);
@@ -299,6 +313,8 @@ struct Pair {
     void feed(const uint8_t* p, uint32_t qwc, int path) {
         const bool vu = path == 0;
         const uint32_t start = path == 1 ? B::Gs::kGifPath2 : path == 0 ? 0x1230 : 0;
+        if (a.packed_ok() != b.packed_ok()) fail("packed_ok");
+        if (vu && a.packed_ok()) ++g_packed;
         a.gif_kicked(p, qwc, vu, path == 1 ? A::Gs::kGifPath2 : start);
         b.gif_kicked(p, qwc, vu, start);
         ++g_checks;
@@ -340,10 +356,13 @@ void run(uint64_t seed, int scenes, bool batch) {
         // handed over in pieces (a tag and its data may arrive in separate transfers), each on a path: PATH3 mostly, PATH2, a VU1 kick
         size_t at = 0;
         const size_t n = s.qwc();
+        // (batched: the scene on PATH1 or PATH3, a VU program's kick or the GIF channel's -- PATH1 with whole triangle tags in one
+        // transfer is packed_tris')
+        const int path = batch && g.p(60) ? 0 : 2;
         while (at < n) {
             const size_t len = g.p(60) ? n - at : std::max<size_t>(1, g.u(static_cast<uint32_t>(n - at)) + 1);
             // (PATH3: a piece of a tag on another path would start that path's own tag; run_paths interleaves the paths)
-            pr.feed(s.q.data() + 16 * at, static_cast<uint32_t>(len), 2);
+            pr.feed(s.q.data() + 16 * at, static_cast<uint32_t>(len), path);
             at += len;
         }
         if (g.p(5)) {
@@ -396,7 +415,8 @@ int main(int argc, char** argv) {
         run(static_cast<uint64_t>(sd) * 7919, scenes, true);
         run_paths(static_cast<uint64_t>(sd) * 104729, scenes / 3);
     }
-    std::printf("g2: %ld transfers, %ld primitives (%ld textures, %ld mip levels) compared: %s\n", g_checks, g_prims, g_tex, g_mips,
+    std::printf("g2: %ld transfers (%ld on PATH1 with packed_tris), %ld primitives (%ld textures, %ld mip levels) compared: %s\n", g_checks,
+                g_packed, g_prims, g_tex, g_mips,
                 g_fails == 0 ? "the same" : (std::to_string(g_fails) + " differences").c_str());
     return g_fails == 0 ? 0 : 1;
 }

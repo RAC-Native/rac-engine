@@ -784,6 +784,190 @@ void Gs::sink_prim(Primitive& p) {
 }
 
 
+// (gif) a PACKED tag of ST, RGBAQ, XYZF2 vertices (the VU programs' triangle strips and lists), whole in this transfer: its
+// triangles made at once, as vertex_kick makes them (the state, its textures and mip levels worked out once for the
+// triangles that share them). `q` its first quadword.
+void Gs::packed_tris(const uint8_t* q, uint32_t nloop) {
+    const uint64_t prim = bits(regs_[0x1a], 0, 1) ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
+    const int ctx = bits(prim, 9, 1);
+    const uint64_t off = regs_[0x18 + ctx];
+    const float ox = static_cast<float>(bits(off, 0, 16)), oy = static_cast<float>(bits(off, 32, 16));
+    const bool strip = (regs_[0x00] & 7) == 4;
+    fv_.resize(nloop);
+    fadc_.resize(nloop);
+    Vertex c = cur_;
+    for (uint32_t i = 0; i < nloop; ++i, q += 48) {
+        c.s = f32(r32(q));
+        c.t = f32(r32(q + 4));
+        c.q = f32(r32(q + 8));
+        c.r = q[16];
+        c.g = q[20];
+        c.b = q[24];
+        c.a = q[28];
+        const uint32_t w2 = r32(q + 40), w3 = r32(q + 44);
+        Vertex& v = fv_[i];
+        v = c;
+        v.x = (static_cast<float>(r32(q + 32) & 0xffff) - ox) / 16.0f;
+        v.y = (static_cast<float>(r32(q + 36) & 0xffff) - oy) / 16.0f;
+        v.z = (w2 >> 4) & 0xffffff;
+        v.fog = (w3 >> 4) & 0xff;
+        fadc_[i] = (w3 >> 15) & 1;
+    }
+    {
+        const uint8_t* l = q - 48 + 16;
+        cur_.s = c.s; cur_.t = c.t; cur_.q = c.q;
+        cur_.r = c.r; cur_.g = c.g; cur_.b = c.b; cur_.a = c.a;
+        regs_[0x01] = l[0] | (l[4] << 8) | (l[8] << 16) | (static_cast<uint64_t>(l[12]) << 24);
+    }
+    const bool tme = bits(prim, 4, 1) != 0;
+    const bool flat = !bits(prim, 3, 1);
+    // (the state as a kick would fill it, for the mip check)
+    DrawState st{};
+    fill_state(st, prim, ctx, off);
+    const bool mip = tme && mipmapped(st);
+    const bool two = mip && mip_two(st.tex1);
+    if (mip) {
+        flv_.resize(nloop);
+        for (uint32_t i = 0; i < nloop; ++i) flv_[i] = static_cast<int8_t>(mip_level(st.tex1, fv_[i].q));
+    }
+    const uint32_t ntri = strip ? (nloop >= 3 ? nloop - 2 : 0) : nloop / 3;
+    int key_lo = -1, key_hi = -1;
+    bool in_run = false;  // (the last triangle went into run_, made with key_lo / key_hi)
+    int tex_n = 0;        // (texture_at_kick calls a triangle makes)
+    for (uint32_t t = 0; t < ntri; ++t) {
+        const uint32_t i = strip ? t : 3 * t;
+        if (fadc_[i + 2]) continue;
+        int lo = 0, hi = 0;
+        if (mip) {
+            lo = 3;
+            for (uint32_t k = i; k < i + 3; ++k) {
+                lo = std::min<int>(lo, flv_[k]);
+                hi = std::max<int>(hi, two ? flv_[k] + 1 : flv_[k]);
+            }
+        }
+        if (in_run && lo == key_lo && hi == key_hi && run_open_ && run_.v.size() < kRunMax) {
+            const size_t at = run_.v.size();
+            run_.v.insert(run_.v.end(), fv_.begin() + i, fv_.begin() + i + 3);
+            if (flat)
+                for (size_t k = at; k < at + 3; ++k) { run_.v[k].r = fv_[i + 2].r; run_.v[k].g = fv_[i + 2].g; run_.v[k].b = fv_[i + 2].b; run_.v[k].a = fv_[i + 2].a; }
+            tex_uses_ += static_cast<uint64_t>(tex_n);
+            continue;
+        }
+        Primitive& p = kick_;
+        p.tex_frame = false;
+        p.st = st;
+        p.tex.reset();
+        p.mip_lo = p.mip_n = 0;
+        for (int l = 0; l < 3; ++l) {
+            p.mip_tex0[l] = 0;
+            p.mip_tex[l].reset();
+        }
+        p.type = 3;
+        p.v.assign(fv_.begin() + i, fv_.begin() + i + 3);
+        tex_n = 0;
+        if (tme) {
+            if (mip) {
+                mip_textures(p, lo, hi);
+                tex_n += p.mip_n;
+            }
+            p.tex = texture_at_kick(p.st.tex0, p.st.texa);
+            ++tex_n;
+        }
+        if (flat)
+            for (Vertex& w : p.v) { w.r = p.v.back().r; w.g = p.v.back().g; w.b = p.v.back().b; w.a = p.v.back().a; }
+        p.vu = vu_kick_;
+        p.vu_start = vu_kick_ ? vu_start_ : 0;
+        p.marks = 0;
+        // (the game's, as at vertex_kick: the triangles appended to this one's run after it take its marks)
+        if (hooks_ != nullptr && !hooks_->kick(*this, p)) {
+            in_run = false;
+            continue;
+        }
+        sink_prim(p);
+        in_run = true;
+        key_lo = lo;
+        key_hi = hi;
+    }
+    // the vertices a slow kick would have left queued: a strip's last two, a list's unfinished triangle
+    queue_.clear();
+    const uint32_t keep = strip ? std::min(nloop, 2u) : nloop % 3;
+    queue_.assign(fv_.end() - keep, fv_.end());
+}
+
+
+void Gs::packed_tris_check(const uint8_t* q, uint32_t nloop) {
+    struct Out {
+        std::vector<Primitive> prims;
+        Primitive run;
+        bool run_open = false;
+        std::vector<Vertex> queue;
+        Vertex cur;
+        uint64_t rgbaq = 0, tex_uses = 0;
+    };
+    const Vertex cur0 = cur_;
+    const uint64_t rgbaq0 = regs_[0x01], tex_uses0 = tex_uses_;
+    const std::vector<Vertex> queue0 = queue_;
+    const Primitive run0 = run_;
+    const bool run_open0 = run_open_;
+    PrimitiveSink sink = std::move(prim_sink_);
+    auto take = [&](Out& o) {
+        o.run = run_;
+        o.run_open = run_open_;
+        o.queue = queue_;
+        o.cur = cur_;
+        o.rgbaq = regs_[0x01];
+        o.tex_uses = tex_uses_;
+    };
+    Out fast, slow;
+    prim_sink_ = [&](const Primitive& p) { fast.prims.push_back(p); };
+    packed_tris(q, nloop);
+    take(fast);
+    cur_ = cur0;
+    regs_[0x01] = rgbaq0;
+    tex_uses_ = tex_uses0;
+    queue_ = queue0;
+    run_ = run0;
+    run_open_ = run_open0;
+    prim_sink_ = [&](const Primitive& p) { slow.prims.push_back(p); };
+    for (uint32_t k = 0; k < 3 * nloop; ++k) packed(q + 16 * k, bits(tag_regs_, static_cast<int>(4 * (k % 3)), 4));
+    take(slow);
+    prim_sink_ = std::move(sink);
+    auto same_v = [](const Vertex& a, const Vertex& b) {
+        return std::memcmp(&a.x, &b.x, 8) == 0 && a.z == b.z && a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a &&
+               std::memcmp(&a.q, &b.q, 12) == 0 && std::memcmp(&a.u, &b.u, 8) == 0 && a.fog == b.fog;
+    };
+    auto same_vs = [&](const std::vector<Vertex>& a, const std::vector<Vertex>& b) {
+        if (a.size() != b.size()) return false;
+        for (size_t k = 0; k < a.size(); ++k)
+            if (!same_v(a[k], b[k])) return false;
+        return true;
+    };
+    auto same_p = [&](const Primitive& a, const Primitive& b) {
+        return a.type == b.type && std::memcmp(&a.st, &b.st, sizeof(DrawState)) == 0 && same_vs(a.v, b.v) && a.tex == b.tex && a.mip_lo == b.mip_lo &&
+               a.mip_n == b.mip_n && std::memcmp(a.mip_tex0, b.mip_tex0, sizeof a.mip_tex0) == 0 && a.mip_tex[0] == b.mip_tex[0] &&
+               a.mip_tex[1] == b.mip_tex[1] && a.mip_tex[2] == b.mip_tex[2] && a.vu == b.vu && a.marks == b.marks && a.vu_start == b.vu_start;
+    };
+    const char* bad = nullptr;
+    if (fast.prims.size() != slow.prims.size()) bad = "count";
+    for (size_t k = 0; !bad && k < fast.prims.size(); ++k)
+        if (!same_p(fast.prims[k], slow.prims[k])) bad = "primitive";
+    if (!bad && (fast.run_open != slow.run_open || (slow.run_open && !same_p(fast.run, slow.run)))) bad = "run";
+    if (!bad && !same_vs(fast.queue, slow.queue)) bad = "queue";
+    if (!bad && !same_v(fast.cur, slow.cur)) bad = "cur";
+    if (!bad && (fast.rgbaq != slow.rgbaq || fast.tex_uses != slow.tex_uses)) bad = "counters";
+    static long checks = 0, nbad = 0, tris = 0;
+    ++checks;
+    tris += nloop;
+    if (bad && ++nbad < 20)
+        std::fprintf(stderr, "[packed-check] differs (%s): prim %llx nloop %u, %zu / %zu primitives\n", bad, static_cast<unsigned long long>(regs_[0x00]),
+                     nloop, fast.prims.size(), slow.prims.size());
+    if ((checks & (checks - 1)) == 0) std::fprintf(stderr, "[packed-check] %ld tags (%ld vertices) checked, %ld different\n", checks, tris, nbad);
+    for (Primitive& p : slow.prims) prim_sink_(p);
+}
+
+// a kicked primitive's textures, its state and vertices made: mipmapped, the levels its vertices span (the draw picks per pixel);
+// else its texture as the local memory holds it now -- or none, read by the backend from a frame it holds
+
 void Gs::kick_textures(Primitive& p, bool frame_hook) {
     const DrawState& s = p.st;
     if (bits(s.prim, 4, 1) == 0) return;
@@ -857,6 +1041,12 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
     }
 }
 
+
+namespace {
+// (testing: 0 the quadword loop, 2 both, compared) the VU programs' triangle tags made at once
+const int g_packed_tris = std::getenv(RAC_ENV("PACKED_TRIS")) == nullptr ? 1 : std::atoi(std::getenv(RAC_ENV("PACKED_TRIS")));
+}  // namespace
+bool Gs::packed_ok() const { return g_packed_tris != 0 && batch_runs_ && prim_sink_; }
 
 void Gs::write_reg(uint32_t reg, uint64_t v) {
     reg &= 0x7f;
@@ -1289,6 +1479,15 @@ void Gs::gif(const uint8_t* p, uint32_t qwc) {
             if (tag_flg_ == 0 && bits(lo, 46, 1)) write_reg(0x00, bits(lo, 47, 11));
             // the data's size: PACKED nloop x nreg quadwords, REGLIST nloop x nreg double words, IMAGE nloop quadwords
             tag_left_ = tag_flg_ == 0 ? nloop * tag_nreg_ : tag_flg_ == 1 ? nloop * tag_nreg_ : nloop;
+            // ST, RGBAQ, XYZF2 vertices of a VU program's triangles, all here: made at once
+            if (tag_flg_ == 0 && tag_nreg_ == 3 && (tag_regs_ & 0xfff) == 0x412 && nloop != 0 && g_packed_tris && batch_runs_ && prim_sink_ &&
+                vu_kick_ && queue_.empty() && ((regs_[0x00] & 7) == 3 || (regs_[0x00] & 7) == 4) &&
+                static_cast<uint64_t>(i) + 1 + 3ull * nloop <= qwc) {
+                if (g_packed_tris == 2) packed_tris_check(q + 16, nloop);
+                else packed_tris(q + 16, nloop);
+                i += 3 * nloop;
+                tag_left_ = 0;
+            }
             continue;
         }
         if (tag_flg_ == 0) {

@@ -7,11 +7,12 @@
 //
 // From rac2-native-game's runtime/gs/gs_emu (polish 9883cd7), namespace rac2::gs. Left in rac2 (docs/gs.md section 7): the
 // VIF1 chain walk and its skips / substitutes / effects ranges, the MRP's records (ties, tfrags, the sky), the 2D's reader, the
-// wide picture's rules (squeeze_2d), the frame's IMAGE transfers as primitives of type 7, the VU programs' triangle tags made at
-// once (packed_tris: the same primitives as the register path, faster). What the game adds reaches the replica through Hooks.
+// wide picture's rules (squeeze_2d), the frame's IMAGE transfers as primitives of type 7. What the game adds reaches the replica
+// through Hooks.
 //
 // Env (RAC_ENV): GS_CHECK (testing: 1 the texture decode's fast loops against texel(), 2 the uploads' against write_pixel),
-// NO_TEX_CONTENT (testing: no decode taken by content), TEX_STATS (testing: decode counts on stderr).
+// NO_TEX_CONTENT (testing: no decode taken by content), TEX_STATS (testing: decode counts on stderr), PACKED_TRIS (testing: 0
+// the VU programs' triangle tags read a quadword at a time, 2 both ways, compared).
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -130,6 +131,8 @@ public:
         vu_kick_ = false;
     }
     int gif_tag_path() const { return vu_kick_ ? 0 : gif_path_; }
+    // Whether a VU1 program's triangle tags are made at once (packed_tris: with a sink and runs; PACKED_TRIS not 0)
+    bool packed_ok() const;
     // A VIF1 chain ended: PATH2's IMAGE tag still waiting for its data is dropped; whether there was one
     bool gif_chain_end();
 
@@ -200,6 +203,13 @@ private:
     uint32_t read_pixel_t(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y) const;
     void vertex_kick(const Vertex& v, bool draw);
     void sink_prim(Primitive& p);
+    // (gif) a PACKED tag of ST, RGBAQ, XYZF2 vertices, whole in this transfer: its triangles made at once (packed_tris_check:
+    // both ways, compared: PACKED_TRIS=2)
+    void packed_tris(const uint8_t* q, uint32_t nloop);
+    void packed_tris_check(const uint8_t* q, uint32_t nloop);
+    std::vector<Vertex> fv_;
+    std::vector<uint8_t> fadc_;
+    std::vector<int8_t> flv_;
     void packed(const uint8_t* q, uint32_t reg);
     void image_data(const uint8_t* p, uint32_t bytes);
     bool image_data_fast(const uint8_t* p, uint32_t bytes);  // (image_data's loops by format; false: not one of them)

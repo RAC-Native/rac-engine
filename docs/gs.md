@@ -165,9 +165,9 @@ branches merge): a game gets `rac::gs` only by naming it in `RAC_GAME_MODULES` o
   `fast_upload` (the substitutes' undo), `drop_image`, `decoded`.
 - Not in the module yet, rac2's still: the VIF1 chain walk (`vif1_chain`, the captures, the skips, the substitutes, the effects
   ranges) and the VU1 it calls; the MRP's records (`tie_draw`, `tie_draw_batch`, `tfrag_draw`, `sky_mark`, the moby checks); the
-  2D's reader; the wide picture's rules (`squeeze_2d`, the HUD's sides); the frame's IMAGE transfers as type 7 (`set_screen_area`);
-  and `packed_tris`, the VU programs' triangle tags made at once (the same primitives as the register path, faster: rac2's when it
-  attaches, behind `packed_ok`). The chain walk and `packed_tris` are GS-side and come next, with the VIF1 behind a hook.
+  2D's reader; the wide picture's rules (`squeeze_2d`, the HUD's sides); the frame's IMAGE transfers as type 7 (`set_screen_area`).
+  The chain walk is GS-side and comes next, with the VIF1 behind a hook. `packed_tris` (the VU programs' triangle tags made at
+  once, `packed_ok`, `PACKED_TRIS`) is in the module since 2026-12-10 evening, its check (`PACKED_TRIS=2`) with it.
 - No SSE (PPC, AArch64): the T8 upload's column shuffle and its compare take scalar forms with the same bytes (rac2's AArch64
   used sse2neon). A big-endian host still reads the local memory as little-endian words (`r32`, `memcpy`): the Wii U port needs
   the local memory's accessors as `RAC_KNOB_EE_WORDS_BE` gave the EE's, when it draws through this module.
@@ -190,3 +190,7 @@ Result, 2026-12-10: 6 seeds, 30,211 transfers, 22,669 primitives (13,584 texture
 test catches a fault: three made on purpose in a copy of the module, each one found (a vertex 1/16 pixel off: 6,877
 differences; one T4HH texel read: 1, the transfer; the depth test's GEQUAL as GREATER: 1,692).
 
+With `packed_tris` (2026-12-10 evening): the streams add a VU program's triangle tags (PACKED ST, RGBAQ, XYZF2: lists and strips,
+the no-kick bit), the batched run feeds a scene on PATH1 or PATH3. 6 seeds: 29,969 transfers (1,788 on PATH1 with the tags made
+at once), 26,191 primitives: the same; with `RAC2_PACKED_TRIS=0` and `=2` too. A fault in `packed_tris` alone (a vertex's fog bit)
+is found (69 differences).
