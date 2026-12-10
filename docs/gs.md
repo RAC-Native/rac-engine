@@ -114,3 +114,29 @@ These are Deadlocked's, past rac2's core: `texture_in_memory` and `host_texture`
 `read_frame` / `read_depth`, `host_memory`, widened views (`upload_rows` / `read_rows`' `x0`), `gs_store`,
 `vsync_picture`, and `gs_read_display`. Each becomes a module call (a read of the core's state) or a hook. Its replica's
 differences from rac2's are read when its owner agrees (online-n0.md's table: "to read when Matteo agrees").
+
+## 7. G1's inventory: where rac2's MRP reaches into the GS (read at `polish` 9883cd7)
+
+The replica carries the MRP as well as the core does, so G1 carves both.
+
+- **`runtime/gs/gs_emu.h`** (52 references) and **`gs_emu.cpp`** (96; 2940 lines). The replica includes `runtime/mrp/`
+  (`tfrag_mrp.h`, `fx_native.h`, `sky_native.h`, `tie_mrp.h`), `runtime/vu/vu1.h` (the VIF1 codes in a GIF transfer) and
+  `runtime/kernel/ee_memory.h`. What reaches in:
+  - `Primitive`: types 9 and 10 (a tie group, a tfrag group: `tie`, `tie_b0`, `tfrag`, `tie_group`), `fx` (an effects range's
+    kind), the sky's clip-space vertices;
+  - `Gs`: `tie_draw`, `tie_draw_batch`, `tfrag_draw`, `sky_mark`, `set_chain_fx` / `FxRange`, `moby_mark` / `moby_kicks` /
+    `moby_check`;
+  - the world's hooks (`set_world_hooks`: `WorldGifHook`, `WorldGroupHook`, `WorldCheckHook`), already function pointers;
+  - the 2D chain's reader (`GifReader`, `set_gif_reader`, the state logs of `RAC2_MRP_CHAIN_CHECK`).
+
+  The module keeps the GS (registers, PACKED / REGLIST / IMAGE, the local memory, the transfers, the texture decode and its
+  cache). The MRP's record types become opaque to it: a primitive carries a `const void*` record and a kind, and the hooks
+  read them. VIF1 inside a GIF transfer goes through a hook (`vu1` is the game's). EE memory reads go through `rac::ps2`'s
+  accessors where the A5 chain has them, else through a hook.
+- **`src/render/gs/gs_core.cpp`** (about 600 references): `mrp_ao`, `mrp_target`, `present_view`, `mrp_unshare`, `tie_*`
+  (`tie_base`, `tie_plan_ref`, `tie_record`, `tie_check`, `tie_inst_place`, `draw_tie_cpu`), `draw_tfrag_cpu`, the
+  `RAC2_MRP_*` switches (`draw_fast`, `tie_tpl_cache`, `sky_two`, ...), and `GsCaps`' MRP members (`tie`, `moby_light`,
+  `mrp`, `indexed` / `instanced` for ties, `ao`, `cell_vertex`, `present_view`).
+- **The environment.** The replica's and core's own testing switches (`RAC2_GS_CHECK`, `RAC2_NO_TEX_CONTENT`,
+  `RAC2_TEX_STATS`, `RAC2_PACKED_TRIS`, `RAC2_NEAREST`, `RAC2_NO_MIP`, `RAC2_SCALE`) become `RAC_ENV("GS_CHECK")` and so on:
+  `RAC2_*` for rac2, `DL_*` for Deadlocked, the same names. The `RAC2_MRP_*` ones stay the game's.
