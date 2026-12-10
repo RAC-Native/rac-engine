@@ -47,6 +47,7 @@ rac-engine/
     core/                    env lookup with the game's prefix, the description header (the only module all others may use)
     platform/ io/ jobs/ profiler/ vk/ pad/ audio/      stage A: leaf host libraries
     verify/                  stage A: trace format and reader, bridge guard core
+    content/                 the content file system: mods' mounts and overrides (docs/modding.md; opt-in)
     ps2/{ee,vu,sif,iop,gs,kernel}/                     stage A, last: the PS2 runtime
     facade/                  stage B: contracts (declarations, concepts, docs) the games implement
     engine/                  stage D: shared game code driven by the description

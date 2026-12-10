@@ -53,10 +53,14 @@ set(RAC_ENGINE_MODULES
     vk_safety # stage A1 (the Vulkan safety net; in src/rac/vk)
     vk        # stage A2 (the device context)
     verify    # stage A3 (the behaviour trace's file, the bridge guard's core)
+    content   # the content file system: mods' mounts and overrides (docs/modding.md; opt-in, below)
     ps2       # stage A4 / A5 (the PS2 runtime)
     facade    # stage B (contracts the games implement)
     engine    # stage D (shared game code on the description)
 )
+# The modules a game gets only by naming them in RAC_GAME_MODULES: with RAC_GAME_MODULES unset ("all of them") these are
+# left out, so a game's build stays what it was when one is added (docs/modding.md, section 11, M0).
+set(RAC_ENGINE_OPT_IN_MODULES content)
 # What a module needs of the others (core: every one's), for a game that chooses its modules. The same as the DEPS and
 # PRIVATE_DEPS of src/rac/<module>/CMakeLists.txt.
 set(RAC_ENGINE_NEEDS_io platform)
