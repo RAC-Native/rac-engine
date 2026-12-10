@@ -202,10 +202,12 @@ bool matches(const ToyGame& g, const std::vector<uint64_t>& ref, size_t ticks) {
     return true;
 }
 
-void test_in_sync(uint64_t seed, uint32_t delay) {
+// returns the ticks resimulated on all three machines (each a tick shown wrong for a frame before it was corrected)
+uint64_t test_in_sync(uint64_t seed, uint32_t delay, bool early = true) {
     World w(seed);
     RollbackConfig rc;
     rc.input_size = kInput;
+    rc.forward_early = early;
     rc.delay = delay;
     rc.max_prediction = 8;
     rc.checksum_interval = 30;
@@ -222,14 +224,17 @@ void test_in_sync(uint64_t seed, uint32_t delay) {
         rollbacks += x.rb->stats().rollbacks;
         CHECK(x.rb->stats().deepest <= rc.max_prediction);
     }
-    std::printf("seed %llu, delay %u: rollbacks %llu (host %llu), resimulated %llu, deepest %u, ahead at most %u\n",
-                static_cast<unsigned long long>(seed), delay, static_cast<unsigned long long>(rollbacks),
+    uint64_t resim = 0;
+    for (auto& x : w.m) resim += x.rb->stats().resimulated;
+    std::printf("early %d, seed %llu, delay %u: rollbacks %llu (host %llu), resimulated %llu, deepest %u, ahead at most %u\n",
+                early ? 1 : 0, static_cast<unsigned long long>(seed), delay, static_cast<unsigned long long>(rollbacks),
                 static_cast<unsigned long long>(w.m[0].rb->stats().rollbacks),
                 static_cast<unsigned long long>(w.m[1].rb->stats().resimulated + w.m[2].rb->stats().resimulated),
                 std::max(w.m[1].rb->stats().deepest, w.m[2].rb->stats().deepest), std::max(w.m[1].max_ahead, w.m[2].max_ahead));
     CHECK(rollbacks > 0);  // (the network and the changing inputs made some predictions wrong)
     // guests predict more than the host (their confirmations take a whole round trip)
     CHECK(w.m[1].rb->stats().predicted > 0 && w.m[2].rb->stats().predicted > 0);
+    return resim;
 }
 
 void test_desync() {
@@ -271,13 +276,100 @@ void test_leave() {
     CHECK(same);
 }
 
+// Machines whose clocks run at different speeds (a guest 4% fast, one 4% slow): each runs its own frames by its own
+// clock. Without time sync the fast one runs into the prediction window and stalls there while the slow one falls behind;
+// with Rollback::steps they stay on the session's clock. Either way every confirmed tick is right.
+struct Drift {
+    uint64_t stalls_fast = 0;
+    uint32_t spread = 0;  // the most ticks between two machines, measured over the last 300 frames
+    bool right = false;
+};
+
+Drift run_drift(bool sync) {
+    World w(71);
+    RollbackConfig rc;
+    rc.input_size = kInput;
+    rc.delay = 1;
+    rc.max_prediction = 8;
+    w.lobby(rc);
+    w.net.set_conditions({20'000, 5'000, 0.02, 0.0});
+    const double rate[3] = {1.0, 1.04, 0.96};
+    double acc[3] = {0, 0, 0}, local[3] = {0, 0, 0};
+    const uint64_t t0 = w.now;
+    Drift d;
+    for (int f = 0; f < 2400; ++f) {
+        w.now += kStep;
+        w.net.set_time(w.now);
+        for (size_t k = 0; k < 3; ++k) {
+            auto& x = w.m[k];
+            acc[k] += rate[k];
+            while (acc[k] >= 1.0) {  // (a frame of this machine, by its own clock)
+                acc[k] -= 1.0;
+                local[k] += static_cast<double>(kStep);
+                const uint64_t now = t0 + static_cast<uint64_t>(local[k]);
+                x.rb->update(now);
+                SessionEvent e;
+                while (x.rb->poll(e)) {}
+                while (x.rb->needs_input()) {
+                    std::vector<uint8_t> in(x.rb->local_count() * kInput);
+                    for (size_t l = 0; l < x.rb->local_count(); ++l)
+                        press(x.session->member(), static_cast<uint8_t>(l), x.rb->input_tick(), in.data() + l * kInput);
+                    x.rb->submit(in.data());
+                }
+                for (int n = sync ? x.rb->steps(now) : 1; n > 0; --n) {
+                    x.rb->advance();
+                    while (x.rb->needs_input()) {  // (a second step's input)
+                        std::vector<uint8_t> in(x.rb->local_count() * kInput);
+                        for (size_t l = 0; l < x.rb->local_count(); ++l)
+                            press(x.session->member(), static_cast<uint8_t>(l), x.rb->input_tick(), in.data() + l * kInput);
+                        x.rb->submit(in.data());
+                    }
+                }
+            }
+        }
+        if (f >= 2100) {
+            uint32_t lo = UINT32_MAX, hi = 0;
+            for (auto& x : w.m) {
+                lo = std::min(lo, x.rb->tick());
+                hi = std::max(hi, x.rb->tick());
+            }
+            d.spread = std::max(d.spread, hi - lo);
+        }
+    }
+    d.stalls_fast = w.m[1].rb->stats().stalls;
+    const uint32_t n = std::min(500u, w.min_confirmed());
+    const auto ref = reference(w.m[0].session->roster(), 1, n);
+    d.right = n >= 500;
+    for (auto& x : w.m) d.right = d.right && matches(*x.game, ref, n);
+    return d;
+}
+
+void test_time_sync() {
+    const Drift off = run_drift(false), on = run_drift(true);
+    std::printf("time sync off: fast guest stalled %llu times, ticks apart up to %u; on: %llu, %u\n",
+                static_cast<unsigned long long>(off.stalls_fast), off.spread, static_cast<unsigned long long>(on.stalls_fast),
+                on.spread);
+    CHECK(off.right && on.right);
+    CHECK(on.stalls_fast * 3 < off.stalls_fast);
+    CHECK(on.spread <= 5 && on.spread < off.spread);
+}
+
 }  // namespace
 
 int main() {
-    for (uint64_t seed : {1u, 2u, 3u}) test_in_sync(seed, 1);
+    // the host forwarding records early: fewer ticks shown wrong, the same results
+    uint64_t with = 0, without = 0;
+    for (uint64_t seed : {1u, 2u, 3u}) {
+        with += test_in_sync(seed, 1, true);
+        without += test_in_sync(seed, 1, false);
+    }
+    std::printf("ticks resimulated: %llu with early records, %llu without\n", static_cast<unsigned long long>(with),
+                static_cast<unsigned long long>(without));
+    CHECK(with < without);
     test_in_sync(4, 0);
     test_in_sync(5, 2);
     test_desync();
     test_leave();
+    test_time_sync();
     return finish("net_rollback");
 }

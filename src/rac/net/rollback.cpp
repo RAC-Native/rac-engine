@@ -13,6 +13,7 @@ LockstepConfig lockstep_config(const RollbackConfig& c) {
     l.delay = c.delay;
     l.checksum_interval = c.checksum_interval;
     l.lead = c.delay + c.max_prediction;  // (own input may run ahead of the confirmations by the prediction window)
+    l.forward_early = c.forward_early;
     return l;
 }
 }  // namespace
@@ -38,9 +39,17 @@ void Rollback::inputs_for(uint32_t t, std::vector<uint8_t>& out) const {
         out = c->second;
         return;
     }
-    out = last_confirmed_;  // remote players: as they last were
+    out = last_confirmed_;  // remote players: as they last were, or as known early
     const size_t n = config_.input_size;
     const auto& slots = lockstep_.local_slots();
+    for (size_t s = 0; s < lockstep_.slot_count(); ++s) {
+        if (std::find(slots.begin(), slots.end(), s) != slots.end()) continue;
+        for (uint32_t u = t + 1; u-- > confirmed_;)  // (the latest known at or before t)
+            if (const uint8_t* rec = lockstep_.early(u, s)) {
+                std::memcpy(out.data() + s * n, rec, n);
+                break;
+            }
+    }
     auto own = local_.find(t);
     for (size_t i = 0; i < slots.size(); ++i) {
         uint8_t* dst = out.data() + slots[i] * n;
@@ -76,6 +85,12 @@ bool Rollback::advance() {
     return true;
 }
 
+int Rollback::steps(uint64_t now) const {
+    if (!lockstep_.clock_synced()) return 1;
+    const double a = ahead(now);
+    return a > 1.0 ? 0 : a < -1.0 ? 2 : 1;
+}
+
 void Rollback::update(uint64_t now) {
     lockstep_.update(now);
     if (!valid()) return;
@@ -90,6 +105,22 @@ void Rollback::update(uint64_t now) {
         last_confirmed_ = in;
         confirmed_in_[t] = std::move(in);
     }
+    // an early record that differs from what an unconfirmed tick was stepped with: wrong from there (and the ticks after it
+    // were predicted from what is now known better)
+    bool early_wrong = false;
+    const size_t n = config_.input_size;
+    const auto& mine = lockstep_.local_slots();
+    for (auto u = used_.lower_bound(confirmed_); u != used_.end() && u->first < tick_ && u->first < first_wrong; ++u)
+        for (size_t s = 0; s < lockstep_.slot_count(); ++s) {
+            if (std::find(mine.begin(), mine.end(), s) != mine.end()) continue;
+            const uint8_t* rec = lockstep_.early(u->first, s);
+            if (rec && std::memcmp(rec, u->second.data() + s * n, n) != 0) {
+                first_wrong = u->first;
+                early_wrong = true;
+                break;
+            }
+        }
+    if (early_wrong) ++stats_.early_corrections;
     if (first_wrong != UINT32_MAX) {
         const uint32_t target = tick_;
         game_.load(saved_.at(first_wrong));

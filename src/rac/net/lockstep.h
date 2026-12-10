@@ -34,6 +34,8 @@ struct LockstepConfig {
     uint32_t delay = 3;               // ticks between a submit and the tick it is for
     uint32_t checksum_interval = 60;  // ticks between state hashes (0: none)
     uint32_t lead = 0;                // ticks of input that may be submitted ahead of tick() (0: delay); rollback's is more
+    bool forward_early = true;        // host: also send each player's records as they come, before their tick is complete
+    uint64_t tick_us = 16'667;        // the sim's tick (the shared clock's unit: clock_ticks)
 };
 
 struct LockstepStats {
@@ -62,11 +64,19 @@ public:
 
     // every player's inputs for tick(), then the next tick; false when they are not all known yet
     bool advance(std::vector<uint8_t>& inputs);
+    // a record known here for a tick not yet complete (the host's own and its guests'; on a guest, what the host forwarded
+    // early): rollback's better prediction. Never a confirmation: advance() alone gives those.
+    const uint8_t* early(uint32_t tick, size_t slot) const;
 
     bool checksum_due(uint32_t tick) const { return config_.checksum_interval && tick % config_.checksum_interval == 0; }
     void report_checksum(uint32_t tick, uint64_t hash);
     // a mismatch the host found: the tick and the member whose hash differed from the host's
     bool poll_desync(uint32_t& tick, uint8_t& member);
+
+    // The session's clock, in ticks since the start (fractional): the host's, which it sends ten times a second; a guest's
+    // is the host's plus half the round trip, smoothed. Every machine aims to simulate tick N at clock N (Rollback::steps).
+    double clock_ticks(uint64_t now_us) const;
+    bool clock_synced() const { return host_ || clock_samples_ > 0; }
 
     // the session's update; its events that are not lockstep's come out of poll()
     void update(uint64_t now_us);
@@ -100,6 +110,17 @@ private:
     std::map<uint32_t, std::vector<uint8_t>> complete_;  // ticks whose every input is known
     uint32_t complete_upto_ = 0;                         // the first tick not complete here
     std::map<uint32_t, std::vector<uint8_t>> own_;       // this machine's submitted records (a guest's: until acked)
+    struct Early {
+        uint64_t mask = 0;                                // the slots known
+        std::vector<uint8_t> records;                     // slot_count() records
+    };
+    std::map<uint32_t, Early> early_;                    // a guest's: records the host forwarded early, by tick
+    std::vector<int> slot_remote_;                       // the host's: by slot, the index in remotes_ (-1: local)
+    uint64_t start_us_ = 0, last_clock_sent_ = 0, now_ = 0;
+    bool started_ = false;
+    double clock_offset_ = 0;                            // a guest's: the host's clock minus its own, in ticks
+    uint64_t clock_samples_ = 0;
+    void send_early();
     uint32_t host_acked_ = 0;                            // a guest: the first tick of its inputs the host lacks
     std::vector<Remote> remotes_;                        // the host's
     std::map<uint32_t, uint64_t> host_hashes_;

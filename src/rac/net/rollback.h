@@ -5,8 +5,10 @@
 //
 //   - The confirmed stream is Lockstep's (9.11): the host completes each tick with every player's record, so every machine
 //     ends up stepping every tick with the same inputs, and checksums are taken only on ticks stepped with confirmed inputs.
-//   - Prediction: a remote player's record for a tick not yet confirmed is its last confirmed one (players hold buttons);
-//     this machine's own records are always the real ones.
+//   - Prediction: a remote player's record for a tick not yet confirmed is the latest record of theirs known here: one the
+//     host forwarded early (LockstepConfig::forward_early), else their last confirmed one (players hold buttons); this
+//     machine's own records are always the real ones. An early record that differs from what a tick was stepped with
+//     rolls back at once, without waiting for the confirmation.
 //   - The game implements RollbackGame: save (its whole simulation state), load, step (every slot's record for one tick),
 //     hash. Rollback saves before each tick it steps, keeps the states back to the oldest unconfirmed tick, and loads one
 //     when a confirmation differs from what was predicted.
@@ -16,7 +18,7 @@
 //   Rollback rb(session, game, {input_size, delay, max_prediction});
 //   each frame: rb.update(now);
 //               while (rb.needs_input()) rb.submit(local inputs, by local index);
-//               rb.advance();   (one tick per frame; render the game's state, which may be predicted)
+//               for (int k = rb.steps(now); k > 0; --k) rb.advance();   (render the state, which may be predicted)
 #include <cstdint>
 #include <map>
 #include <string>
@@ -40,6 +42,8 @@ struct RollbackConfig {
     uint32_t delay = 1;               // as lockstep's; 0 is allowed
     uint32_t max_prediction = 8;      // ticks simulated past the last confirmed one, at most
     uint32_t checksum_interval = 60;  // as lockstep's
+    bool forward_early = true;        // as lockstep's (the host's choice): predictions from records known before their tick
+                                      // is complete, and a rollback as soon as one differs from what was stepped
 };
 
 struct RollbackStats {
@@ -48,6 +52,7 @@ struct RollbackStats {
     uint64_t predicted = 0;     // ticks stepped with a prediction
     uint64_t stalls = 0;        // advance() calls that had to wait
     uint32_t deepest = 0;       // the most ticks gone back at once
+    uint64_t early_corrections = 0;  // rollbacks started by an early record (before the tick's confirmation)
 };
 
 class Rollback {
@@ -72,6 +77,13 @@ public:
     bool advance();
     // the network; then the new confirmations: a rollback and a resimulation to tick() when a prediction was wrong
     void update(uint64_t now_us);
+
+    // Time sync: how many ticks this machine is ahead of the session's clock (Lockstep::clock_ticks; negative: behind), and
+    // how many advance() calls this frame should make to stay on it: 1 normally, 0 (wait a frame) when more than a tick
+    // ahead, 2 (catch up) when more than a tick behind. A machine whose clock runs fast then waits a frame now and then
+    // instead of running into the prediction window and stalling there; a slow one catches up.
+    double ahead(uint64_t now_us) const { return static_cast<double>(tick_) - lockstep_.clock_ticks(now_us); }
+    int steps(uint64_t now_us) const;
 
     bool poll(SessionEvent& out) { return lockstep_.poll(out); }
     bool poll_desync(uint32_t& tick, uint8_t& member) { return lockstep_.poll_desync(tick, member); }
