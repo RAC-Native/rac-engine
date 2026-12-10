@@ -8,6 +8,8 @@
 #   rac/ps2/vu_simd_shim.h    rac1's NEON twins of the SSE2 subset (ARM only; Deadlocked's sse2neon not taken)
 #   rac/ps2/ee_thread.{h,cpp} the game's EE code on the platform's coroutine (start, resume, yield, the vsync wait)
 #   rac/ps2/ee_timer.{h,cpp}  the EE's timer count
+#   rac/ps2/ee_memory.h       the EE's RAM, scratchpad, accessors and journal (A5: rac3's and rac1's union; the .cpp still
+#                             each game's) and rac/ps2/hot_inline.h, its forced-inline switch
 # (rac3 56bb808's; rac1's and rac2's are the same code, their comments name rac1's addresses; Deadlocked's ee_thread.cpp
 # also enters the EE's rounding around a run, ps2_fpu.h's EeRounding: an A5 knob when Deadlocked comes.)
 # Their definitions (vu_interpreter.cpp, vu_xgkick.cpp ...) stay in each game until A5. rac2's VU headers differ (its FMAC
@@ -19,3 +21,22 @@ if(NOT "${RAC_GAME_NAMESPACE}" MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")
 endif()
 rac_engine_add_module(ps2 SOURCES ee_thread.cpp ee_timer.cpp vu_xgkick.cpp PRIVATE_DEPS rac::core DEPS rac::platform)
 target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_NS=${RAC_GAME_NAMESPACE})
+# ee_memory.h's variants (docs/a5.md): PUBLIC definitions, because the game's units include the header. Unset: rac3's code.
+#   RAC_KNOB_EE_SESSION    0 / 1   rac1's custom-level session RAM, the bridge guard's scratchpad switch, ee_journal_unsaved
+#   RAC_KNOB_EE_ACCESSORS  0 / 1 / 2  ee_read / ee_write: rac3's; rac1's inline with the null error out of line; forced inline
+if(DEFINED RAC_KNOB_EE_SESSION)
+    if(NOT "${RAC_KNOB_EE_SESSION}" MATCHES "^[01]$")
+        message(FATAL_ERROR "rac-engine: RAC_KNOB_EE_SESSION is 0 or 1; it is '${RAC_KNOB_EE_SESSION}'.")
+    endif()
+    if(RAC_KNOB_EE_SESSION)
+        target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_EE_SESSION=1)
+    endif()
+endif()
+if(DEFINED RAC_KNOB_EE_ACCESSORS)
+    if(NOT "${RAC_KNOB_EE_ACCESSORS}" MATCHES "^[012]$")
+        message(FATAL_ERROR "rac-engine: RAC_KNOB_EE_ACCESSORS is 0, 1 or 2; it is '${RAC_KNOB_EE_ACCESSORS}'.")
+    endif()
+    if(NOT RAC_KNOB_EE_ACCESSORS EQUAL 0)
+        target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_EE_ACCESSORS=${RAC_KNOB_EE_ACCESSORS})
+    endif()
+endif()

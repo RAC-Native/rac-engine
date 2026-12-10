@@ -21,3 +21,7 @@ set(RAC_KNOB_VK_GPU_CHOICE 1)
 set(RAC_KNOB_VK_PERF 0)
 set(RAC_KNOB_GUARD_FULL 1)
 set(RAC_KNOB_TRACE_FLUSH 0)
+# ps2 (A5, ee_memory.h): rac1's session RAM and its accessors declared inline (its RAC1_ACCESSORS_INLINE ON; with
+# RAC1_INLINE_HELPERS ON the game passes 2)
+set(RAC_KNOB_EE_SESSION 1)
+set(RAC_KNOB_EE_ACCESSORS 1)
