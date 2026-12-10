@@ -58,6 +58,7 @@ public:
     // this machine's players' inputs for input_tick(): local_count() records of input_size, by local index
     bool submit(const void* inputs);
     size_t local_count() const { return local_slots_.size(); }
+    const std::vector<uint8_t>& local_slots() const { return local_slots_; }  // this machine's slots, by local index
 
     // every player's inputs for tick(), then the next tick; false when they are not all known yet
     bool advance(std::vector<uint8_t>& inputs);

@@ -7,6 +7,7 @@
 #   rac/net/endpoint.h    Endpoint: handshake, unreliable / sequenced / reliable channels, blocks, LAN discovery
 #   rac/net/session.h     Session: host and guests, the player table, the lobby, the start, messages between members
 #   rac/net/lockstep.h    Lockstep: every player's inputs on every machine before each tick; desync detection
+#   rac/net/rollback.h    Rollback: own input at once, the others predicted, a rollback when a confirmation differs
 #   rac/net/relay.h       RelayTransport, RelayServer: a session code and forwarding for players who cannot reach each other
 #   rac/net/lan.h         LanBrowser: the LAN server list a join menu shows (round trip, players, info, compatible)
 #   rac/net/dedicated.h   DedicatedHost: a host with no player that starts games when everyone is ready (rac-net-server)
@@ -16,7 +17,7 @@
 # flags like every engine source; only crypto.cpp includes it.
 enable_language(C)
 rac_engine_add_module(net SOURCES protocol.cpp loopback.cpp udp.cpp crypto.cpp endpoint.cpp session.cpp lockstep.cpp
-    relay.cpp lan.cpp dedicated.cpp
+    relay.cpp lan.cpp dedicated.cpp rollback.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/monocypher/monocypher.c)
 if(WIN32)
     target_link_libraries(rac_net PRIVATE ws2_32 bcrypt)
