@@ -280,7 +280,7 @@ Little-endian numbers, LEB128 varints, strings and blobs as a varint length and 
 
 A message inside DATA: varint `type << 2 | channel`, varint length, then the body (for sequenced and reliable, a u16 id first,
 then the payload). The length covers the body, so a message of an unknown channel or type is skipped whole. A payload is
-1,024 bytes at most (larger: the block channel, 9.6). The overhead of a DATA packet is 18 bytes, of a message 2 to 7.
+1,024 bytes at most (larger: blocks, 9.6b). The overhead of a DATA packet is 18 bytes, of a message 2 to 7.
 
 Hello: game id u32, build string (64 bytes at most), a count, then each capability: id string (32 at most), version u16,
 flags u8 (bit 0: required). 700 bytes at most in all, so it fits the handshake's packets.
@@ -323,10 +323,19 @@ messages pending.
 
 - **Encryption and authentication of the data** (N2): a key exchange in the handshake (X25519) and an AEAD per packet
   (ChaCha20-Poly1305), a capability `engine.crypto` so that it is negotiated, not assumed. Until then nothing secret travels.
-- **The block channel** (N2): messages larger than 1,024 bytes (a state transfer for a resync, a custom map) cut into pieces
-  on the reliable channel.
 - **NAT traversal and a relay** (N2), the **matchmaking server** (later, an extra), **congestion control** beyond the
   window (a send budget from the measured loss and round trip).
+
+### 9.6b Blocks (N2's first step: done)
+
+`send_block(peer, type, data, size)` sends a message of up to 16 MiB (a state transfer for a resync, a custom map, a
+replay): pieces of 1,012 bytes on the reliable channel, engine message type 1, each with the block's type, its whole size
+and the piece's offset (u32 each). They travel in order with the connection's other reliable messages, and the receiver
+delivers the block whole, as one reliable message of the block's (game) type, in its place in that order. A piece that does
+not continue the open block closes it and nothing is delivered. It is the capability `engine.block` 1, which every Endpoint
+adds to its Hello: a peer that does not speak it is never sent a block (`send_block` returns false). Proof: `net_endpoint`'s
+blocks test, two seeds of a network losing 10% and doubling 5%: blocks of 0, 100, 1,012, 1,013, 50,000 bytes and 2 MiB,
+each followed by an ordinary reliable message, all delivered intact and in order.
 
 ### 9.7 How a game uses it (N2 onwards)
 
