@@ -28,3 +28,5 @@ set(RAC_KNOB_EE_ACCESSORS 1)
 # ps2 (A5, ps2_fpu.h): the FZ on AArch64 and the raw forms
 set(RAC_KNOB_FPU_ARM_FZ 1)
 set(RAC_KNOB_FPU_RAW 1)
+# ps2 (A5, ee_interpreter): rac1's interpreter
+set(RAC_KNOB_EE_INTERP 1)

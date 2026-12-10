@@ -12,6 +12,8 @@
 #                             definitions for now), rac/ps2/hot_inline.h its forced-inline switch, rac/ps2/ee_journal.h,
 #                             ee_guard.h, ee_read_watch.h (rac3's). The game defines disc_boot_elf_path (and rac1 bridge_guard_init)
 #   rac/ps2/ps2_fpu.h         the EE's float rounding (rac3's, with rac1's, rac2's and Deadlocked's additions)
+#   rac/ps2/ee_interpreter.{h,cpp} the R5900 interpreter (the oracle; rac3's ee_exec_alu): rac3's or rac1's (RAC_KNOB_EE_INTERP);
+#                             rac3's calls the game's hw_read32 / hw_write32 (its ee_hw) until ee_hw moves
 # (rac3 56bb808's; rac1's and rac2's are the same code, their comments name rac1's addresses; Deadlocked's ee_thread.cpp
 # also enters the EE's rounding around a run, ps2_fpu.h's EeRounding: an A5 knob when Deadlocked comes.)
 # Their definitions (vu_interpreter.cpp, vu_xgkick.cpp ...) stay in each game until A5. rac2's VU headers differ (its FMAC
@@ -21,7 +23,7 @@
 if(NOT "${RAC_GAME_NAMESPACE}" MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")
     message(FATAL_ERROR "rac-engine: ps2 needs RAC_GAME_NAMESPACE (an identifier); it is '${RAC_GAME_NAMESPACE}'.")
 endif()
-rac_engine_add_module(ps2 SOURCES ee_thread.cpp ee_timer.cpp vu_xgkick.cpp ee_memory.cpp PRIVATE_DEPS rac::core DEPS rac::platform)
+rac_engine_add_module(ps2 SOURCES ee_thread.cpp ee_timer.cpp vu_xgkick.cpp ee_memory.cpp ee_interpreter.cpp PRIVATE_DEPS rac::core DEPS rac::platform)
 target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_NS=${RAC_GAME_NAMESPACE})
 target_compile_definitions(rac_ps2 PUBLIC "RAC_PS2_ENV_PREFIX=\"${RAC_GAME_ENV_PREFIX}\"")  # (ps2_fpu.h's variables)
 # ee_memory.h's variants (docs/a5.md): PUBLIC definitions, because the game's units include the header. Unset: rac3's code.
@@ -58,3 +60,12 @@ foreach(knob FPU_ARM_FZ FPU_RAW FPU_NEAREST_ONCE)
         endif()
     endif()
 endforeach()
+# ee_interpreter.h's variant (docs/a5.md), PUBLIC (the class's members differ): RAC_KNOB_EE_INTERP 0 / 1, unset rac3's, 1 rac1's
+if(DEFINED RAC_KNOB_EE_INTERP)
+    if(NOT "${RAC_KNOB_EE_INTERP}" MATCHES "^[01]$")
+        message(FATAL_ERROR "rac-engine: RAC_KNOB_EE_INTERP is 0 or 1; it is '${RAC_KNOB_EE_INTERP}'.")
+    endif()
+    if(RAC_KNOB_EE_INTERP)
+        target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_EE_INTERP=1)
+    endif()
+endif()
