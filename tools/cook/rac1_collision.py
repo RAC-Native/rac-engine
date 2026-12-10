@@ -256,8 +256,8 @@ class Collision:
         """The block: the original's bytes when nothing was edited; else laid out as the composer lays one out (quads
         kept), the hero groups after the cells, zeros up to `size`. Its room is the original's (the blocks after it and
         the game's memory after the asset data stay where they are), so what the game never reads is left out: points
-        no face uses, a face listed twice in a cell (the same points in the same turn, the same type: tested twice by
-        the game), an empty hero groups' list's padding (its count and 12 bytes kept)."""
+        no face uses, a face listed twice in a cell (the same points in the same order, the same type: tested twice
+        by the game), an empty hero groups' list's padding (its count and 12 bytes kept)."""
         if not self.edited:
             return self.block
         grid = {}
@@ -265,9 +265,7 @@ class Collision:
             pts, faces = self.cells[key]
             seen, once = set(), []
             for f in faces:
-                idx = f[:3] + f[4:5]
-                r = min(range(len(idx)), key=lambda i: idx[i:] + idx[:i])
-                k = (tuple(idx[r:] + idx[:r]), f[3])
+                k = tuple(f)  # (exactly the same: a quad's rotation is another pair of triangles, a b c and a c d)
                 if k not in seen:
                     seen.add(k)
                     once.append(f)
@@ -447,7 +445,9 @@ def check(assets):
         coll.edited = True
         out = coll.encode()
         back = Collision(out)
-        same = sorted(coll.faces()) == sorted(back.faces()) and back.hero_bytes == coll.hero_bytes
+        empty = lambda h: len(h) < 4 or _i32(h, 0) <= 0
+        heroes = (empty(back.hero_bytes) and empty(coll.hero_bytes)) or back.hero_bytes == coll.hero_bytes
+        same = sorted(coll.faces()) == sorted(back.faces()) and heroes
         fits = len(out) <= size
         bad += not (same and fits)
         print(f"{'ok  ' if same and fits else 'FAIL'}  level {level:2d}: {len(coll.cells)} cells, {len(coll.faces())} faces; "

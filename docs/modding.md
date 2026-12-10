@@ -450,7 +450,7 @@ Limits found on the way, each with what it means:
   data file), at a new place, put right after the last instance of its class (the load counts a class's instances from
   its first one on: a class seen again later would start a new run). A tie's copy keeps its occlusion id: with a count
   different from the file's, the load looks each tie's occlusion and LOD masks up by that id (`level_load.cpp`, block
-  35), so the copy is shown where its original is. The copy keeps its original's static lighting (baked for the
+  35), so the copy is shown where its original is (Veldin's 1,114 ties have 1,114 different ids: every original keeps its own masks). The copy keeps its original's static lighting (baked for the
   original's place). It is drawn, not collided with: copying a tie's collision does not fit Veldin's collision room
   (the pad's 31 faces: 416 bytes past it).
 - **Removing** a moby (`rac1_remove_moby`): the game names mobys by their place in the moby block (the load's map,
@@ -468,11 +468,12 @@ Limits found on the way, each with what it means:
   own (`move_tie_collision` is for ties). **The room is the limit**: the collision block must keep its size (the
   asset data's blocks after it, and what the game keeps after the asset data, stay where they are), so the edited block
   is laid out again leaving out only what the game never reads (unused points, a face listed twice in a cell, an empty
-  hero list's padding): on Veldin that leaves 176 bytes, and a moved tie's faces cost 0 to 320 bytes (the original
+  hero list's padding; a quad listed again in another rotation is another pair of triangles and is kept): on Veldin that leaves 176 bytes, and a moved tie's faces cost 0 to 320 bytes (the original
   lists a face in fewer cells than it reaches: the rule it used is not known, so the moved ones are listed in every
   cell they reach). The pad raised 0.5 fits; a larger move of a larger tie may not (`edit_data_wad` refuses it, the
   block's size in the message). All 19 levels' collision through the cells and back give the same faces within their
-  room (`python3 tools/cook/rac1_collision.py <assets>`); the bytes are laid out again only when edited.
+  room (`python3 tools/cook/rac1_collision.py <assets>`); the bytes are laid out again only when edited. Veldin's whole
+  block laid out again with nothing moved plays tour 01 byte-identical to the baseline (the `editor` layer's control).
 - **The Arena's coordinates are the mod's**: `level.txt` is edited in its own frame, the setup adds its `offset`
   (176 188 104). The editor shows and moves what the file says.
 - **The edit is through the editor's model, headless**: the Tk view's drag is the same call (`tests/editor`), not driven

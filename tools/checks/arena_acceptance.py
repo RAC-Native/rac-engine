@@ -32,6 +32,8 @@ rac::content. Two layers, each run on its own or both:
                                         (RAC1_RAMDUMP), the trace byte-identical to the baseline's
              Veldin, a tie and a shrub  copies added above their originals: the game's counts and both copies in
                added                    its memory at frame 550, the trace byte-identical to the baseline's
+             Veldin, collision relaid   the whole collision block laid out again, nothing moved: the trace
+                                        byte-identical to the baseline's
              Veldin, the pad's collision the landing pad raised 0.5 with its collision faces (data.wad): Ratchet
                                         0.5 higher wherever the baseline has him on it
            Not byte for byte against the baseline (an object moved): the level's first frame against the baseline's holds
@@ -419,11 +421,30 @@ def editor(a):
                  f"the disc's size; {len(raised)} faces where the tie now is)")
         return ok, lambda run_dir: pad_check(a, run_dir, before[1]), {"levels/level00/data.wad": out}
 
+    def relaid(gm, data):
+        import rac1_collision
+        raw = open(os.path.join(a.assets, "disc", "levels", "level00", "data.wad"), "rb").read()
+
+        def edit(coll, dw):
+            coll.edited = True  # (nothing moved: the whole block laid out again, as an edit lays it out)
+        out, _ = rac1_collision.edit_data_wad(raw, edit)
+        dw, back = rac1_collision.DataWad(raw), rac1_collision.DataWad(out)
+        start, size = dw.collision_span()
+        before = rac1_collision.Collision(dw.data[start:start + size])
+        after = rac1_collision.Collision(back.data[start:start + size])
+        rest = dw.data[:start] + dw.data[start + size:] == back.data[:start] + back.data[start + size:]
+        ok = say(len(out) == len(raw) and rest and sorted(before.faces()) == sorted(after.faces()) and
+                 back.data[start:start + size] != dw.data[start:start + size],
+                 f"Veldin: its collision block laid out again with nothing moved (the same {len(before.faces())} faces, "
+                 f"other bytes of the asset data unchanged), data.wad written as an edit writes it")
+        return ok, lambda run_dir: relaid_check(a, run_dir), {"levels/level00/data.wad": out}
+
     for name, what, edit, extra in (("editor-veldin", "one object moved 2 units", move, ""),
                                     ("editor-veldin-add", "one object added", add, ""),
                                     ("editor-veldin-remove", "one object removed", remove, "RAMDUMP"),
                                     ("editor-veldin-ties", "a tie and a shrub raised", ties, "RAMDUMP"),
                                     ("editor-veldin-add-static", "a tie and a shrub added", add_static, "RAMDUMP"),
+                                    ("editor-veldin-collision-relaid", "its collision laid out again", relaid, ""),
                                     ("editor-veldin-tie-collision", "the landing pad raised with its collision",
                                      tie_collision, "")):
         bad += veldin_leg(a, out, name, what, edit, extra)
@@ -521,6 +542,16 @@ def static_added_check(a, run_dir, added, counts):
                                            os.path.join(run_dir, "01_veldin_play.r1bt"), 0.0, 5)
     bad += say(same, "01_veldin_play: the trace byte-identical to the baseline's (" + msg.strip().splitlines()[-1][:100] + ")")
     return bad
+
+
+def relaid_check(a, run_dir):
+    """Tour 01 on the relaid collision byte-identical to the baseline's: the layout an edit writes is the game's."""
+    sys.path.insert(0, os.path.join(a.game, "tools", "behav_trace"))
+    import verify_trace
+    same, msg = verify_trace.compare_files(os.path.join(a.baseline, "01_veldin_play.r1bt"),
+                                           os.path.join(run_dir, "01_veldin_play.r1bt"), 0.0, 5)
+    return say(same, "01_veldin_play on the relaid collision: the trace byte-identical to the baseline's ("
+               + msg.strip().splitlines()[-1][:100] + ")")
 
 
 def pad_check(a, run_dir, pad):
