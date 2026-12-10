@@ -229,6 +229,62 @@ def rac1_add_moby(doc, like, position, rotation=None):
     return len(recs) - 1
 
 
+def rac1_remove_moby(doc, index):
+    """Remove a moby from a rac1 gameplay document. The game names mobys by their place in the moby block (the uid map its
+    load builds, level_load.cpp 0x1ac780, is by record; the uid itself, +0x0c, names a moby to the save's "destroyed"
+    table and to the level's code): the record taken out, every word naming a moby by its place made to name the same
+    moby at its new place, and the ones naming the removed moby made to name none, as the load makes them for a moby
+    that does not spawn (a destroyed one): the pvar words of the moby links (block 20) -1, the entry dropped from its
+    moby groups (block 18; a group left empty: none). The uids kept; the removed moby's pvars left in their table, as a
+    destroyed moby's are (no moby moves them, the load passes them by). Returns the removed record."""
+    if doc.get("game") != "rac1":
+        raise ValueError("not a rac1 gameplay source")
+    mob = next(r for r in doc["regions"] if r.get("instances") == "moby")
+    recs = mob["records"]
+    if not 0 <= index < len(recs):
+        raise ValueError(f"no moby record {index}")
+
+    def renamed(v):
+        return v if v < index else (-1 if v == index else v - 1)
+
+    lr, tr, dr = _region(doc, 20), _region(doc, 21), _region(doc, 22)
+    if lr is not None and tr is not None and dr is not None:
+        table, data = _raw(tr), _raw(dr)
+        for i, o in _fixup_rows(_raw(lr))[0]:
+            if i * 8 + 8 > len(table):
+                continue
+            at = struct.unpack_from("<i", table, i * 8)[0] + o
+            if 0 <= at and at + 4 <= len(data):
+                v = struct.unpack_from("<i", data, at)[0]
+                if v >= 0:
+                    struct.pack_into("<i", data, at, renamed(v))
+        _set_raw(dr, data)
+    gr = _region(doc, 18)
+    if gr is not None:
+        b = _raw(gr)
+        n = struct.unpack_from("<i", b, 0)[0]
+        base = 0x10 + 4 * n
+        for g in range(n):
+            off = struct.unpack_from("<i", b, 0x10 + 4 * g)[0]
+            if off < 0:
+                continue
+            ids, k = [], base + off
+            while True:
+                w = struct.unpack_from("<H", b, k)[0]
+                ids.append(w & 0x7fff)
+                k += 2
+                if w & 0x8000:
+                    break
+            kept = [renamed(v) for v in ids if renamed(v) >= 0]
+            if not kept:
+                struct.pack_into("<i", b, 0x10 + 4 * g, -1)
+                continue
+            for j, v in enumerate(kept):  # (in the list's own room: what follows its new end is read by no one)
+                struct.pack_into("<H", b, base + off + 2 * j, v | (0x8000 if j == len(kept) - 1 else 0))
+        _set_raw(gr, b)
+    return recs.pop(index)
+
+
 def layout(game):
     if game not in LAYOUTS:
         raise ValueError(f"no gameplay layout for {game!r}")

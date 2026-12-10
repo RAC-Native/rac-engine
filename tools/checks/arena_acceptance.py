@@ -26,6 +26,8 @@ rac::content. Two layers, each run on its own or both:
                                         document, through tools/editor/gameplay_model.py, cooked back (rac1_disc_file:
                                         packed, the disc file's size) into a mod's disc/, tour 01 with mods on
              Veldin, a moby added       rac1_add_moby: a copy of a class 1060 moby 3 units away (its own uid and pvars)
+             Veldin, a moby removed     rac1_remove_moby: uid 100 in no frame, the others as the baseline's; the
+                                        game's moby groups and links at frame 550 name the mobys the file names
              Veldin, a tie and a shrub  raised 4 units: found at the new place in the game's memory at frame 550
                                         (RAC1_RAMDUMP), the trace byte-identical to the baseline's
              Veldin, the pad's collision the landing pad raised 0.5 with its collision faces (data.wad): Ratchet
@@ -339,6 +341,18 @@ def editor(a):
                  f"{recs[like]['pvar_index']} copied to {recs[n]['pvar_index']}); the file {len(data)} -> {len(edited)} bytes")
         return ok, lambda run_dir: added_check(a, "01_veldin_play", run_dir, 0, 1060, old, new)
 
+    def remove(gm, data):
+        gone = next(e.index for e in gm.entities() if e.kind == "moby" and e.record.get("class") == 1060
+                    and e.position() == old)
+        vanilla = rac3_gameplay.to_doc(data, 0, "rac1")
+        r = rac3_gameplay.rac1_remove_moby(gm.doc, gone)
+        edited = rac3_gameplay.from_doc(gm.doc)
+        recs = [x for k, _, x in rac3_gameplay.instances(rac3_gameplay.to_doc(edited, 0, "rac1")) if k == "moby"]
+        ok = say(len(recs) == 295 and r["uid"] not in [x["uid"] for x in recs],
+                 f"Veldin: record {gone} (class 1060, uid {r['uid']}, in a moby group) removed, the {len(recs) - gone} after it "
+                 f"one place down and the links and groups naming them renamed; the file {len(data)} -> {len(edited)} bytes")
+        return ok, lambda run_dir: removed_check(a, run_dir, r["uid"], vanilla)
+
     # a tie and a shrub in the camera's view at frame 550 of tour 01 (a platform beyond Ratchet, a plant beside it)
     tie_at, shrub_at = (150.8, 127.1, 29.4), (150.8, 121.2, 29.5)
 
@@ -389,10 +403,83 @@ def editor(a):
 
     for name, what, edit, extra in (("editor-veldin", "one object moved 2 units", move, ""),
                                     ("editor-veldin-add", "one object added", add, ""),
+                                    ("editor-veldin-remove", "one object removed", remove, "RAMDUMP"),
                                     ("editor-veldin-ties", "a tie and a shrub raised", ties, "RAMDUMP"),
                                     ("editor-veldin-tie-collision", "the landing pad raised with its collision",
                                      tie_collision, "")):
         bad += veldin_leg(a, out, name, what, edit, extra)
+    return bad
+
+
+def removed_check(a, run_dir, uid, vanilla):
+    """The removed moby in no frame, every other one where the baseline has it in every frame; in the game's memory at
+    frame 550 (RAC1_RAMDUMP; NTSC-U Veldin: the overlay's addresses as they are) the moby groups (0x1ab840, their
+    count 0x15fff4) and the moby links (the pvar words of block 20) name, through the spawned mobys (0x15ffd8, 0x100
+    each, the uid at +0xb2, the pvars at +0x78), the mobys the disc's file names (by their uids), the removed one left out."""
+    import rac3_gameplay
+    bad = 0
+    sys.path.insert(0, os.path.join(a.game, "tools", "behav_trace"))
+    import verify_trace
+    with open(os.path.join(a.baseline, "01_veldin_play.r1bt"), "rb") as fa, \
+            open(os.path.join(run_dir, "01_veldin_play.r1bt"), "rb") as fb:
+        base = list(verify_trace.iter_frames(fa, "baseline"))
+        run = list(verify_trace.iter_frames(fb, "run"))
+    seen = sum(1 for f in run if any(m.uid == uid for m in f.mobys))
+    other = sum(1 for x, y in zip(base, run)
+                if sorted((m.uid, m.class_id, tuple(m.pos)) for m in x.mobys if m.uid != uid) !=
+                sorted((m.uid, m.class_id, tuple(m.pos)) for m in y.mobys))
+    bad += say(len(base) == len(run) and seen == 0 and other == 0,
+               f"01_veldin_play: uid {uid} in no frame (of {len(run)}), every other object where the baseline has it in "
+               f"every frame ({other} frames differ)")
+    with open(os.path.join(run_dir, "ram550.bin"), "rb") as f:
+        ram = f.read(32 << 20)
+    w = lambda at: struct.unpack_from("<I", ram, at)[0]
+    first, end = w(0x15ffd8), w(0x15ffdc)
+    uid_of = lambda k: struct.unpack_from("<H", ram, first + k * 0x100 + 0xb2)[0] if 0 <= k < (end - first) // 0x100 else None
+    spawned = {uid_of(k): first + k * 0x100 for k in range((end - first) // 0x100)}
+    recs = [x for k, _, x in rac3_gameplay.instances(vanilla) if k == "moby"]
+    # the groups: the disc's lists (places -> uids), the mobys that spawned, the removed one left out
+    gb = rac3_gameplay._raw(rac3_gameplay._region(vanilla, 18))
+    n = struct.unpack_from("<i", gb, 0)[0]
+    want, got = [], []
+    for g in range(n):
+        off = struct.unpack_from("<i", gb, 0x10 + 4 * g)[0]
+        ids, k = [], 0x10 + 4 * n + off
+        while off >= 0:
+            v = struct.unpack_from("<H", gb, k)[0]
+            ids.append(recs[v & 0x7fff]["uid"])
+            k += 2
+            if v & 0x8000:
+                break
+        want.append([u for u in ids if u in spawned and u != uid])
+    for g in range(w(0x15fff4)):
+        p, lst = w(0x1ab840 + 4 * g), []
+        while p and len(lst) < 0x800:
+            v = struct.unpack_from("<h", ram, p)[0]
+            lst.append(uid_of(v & 0x7fff))
+            p += 2
+            if v & 0x8000:
+                break
+        got.append(lst)
+    want = want[:len(got)]
+    want = [x if x else [] for x in want]
+    got = [x if x else [] for x in got]
+    bad += say(want == got, f"01_veldin_play: the game's {len(got)} moby groups at frame 550 name the mobys the disc's file "
+                            f"names ({sum(len(x) for x in got)} entries), the removed one left out")
+    # the links: each word names, by uid, the moby the disc's file names
+    table, data = rac3_gameplay._raw(rac3_gameplay._region(vanilla, 21)), rac3_gameplay._raw(rac3_gameplay._region(vanilla, 22))
+    links = ok = 0
+    for i, o in rac3_gameplay._fixup_rows(rac3_gameplay._raw(rac3_gameplay._region(vanilla, 20)))[0]:
+        target = struct.unpack_from("<i", data, struct.unpack_from("<i", table, 8 * i)[0] + o)[0]
+        for owner in (x["uid"] for x in recs if x["pvar_index"] == i):
+            if owner not in spawned or target < 0:
+                continue
+            links += 1
+            v = struct.unpack_from("<i", ram, w(spawned[owner] + 0x78) + o)[0]
+            expect = recs[target]["uid"]
+            ok += (uid_of(v) if v >= 0 else None) == (expect if expect != uid and expect in spawned else None)
+    bad += say(links > 0 and ok == links, f"01_veldin_play: the game's moby links at frame 550 name the mobys the disc's "
+                                          f"file names ({ok} of {links})")
     return bad
 
 
