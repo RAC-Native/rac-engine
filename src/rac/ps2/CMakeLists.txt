@@ -6,6 +6,10 @@
 #   rac/ps2/vu_native.h       the ported micro programs' building blocks (namespace <game>::vun)
 #   rac/ps2/vu_native_fast.h  their four-lane SSE2 form: rac3's (fin_m for the EE's macro-mode ops) with rac1's ARM path
 #   rac/ps2/vu_simd_shim.h    rac1's NEON twins of the SSE2 subset (ARM only; Deadlocked's sse2neon not taken)
+#   rac/ps2/ee_thread.{h,cpp} the game's EE code on the platform's coroutine (start, resume, yield, the vsync wait)
+#   rac/ps2/ee_timer.{h,cpp}  the EE's timer count
+# (rac3 56bb808's; rac1's and rac2's are the same code, their comments name rac1's addresses; Deadlocked's ee_thread.cpp
+# also enters the EE's rounding around a run, ps2_fpu.h's EeRounding: an A5 knob when Deadlocked comes.)
 # Their definitions (vu_interpreter.cpp, vu_xgkick.cpp ...) stay in each game until A5. rac2's VU headers differ (its FMAC
 # stall model: VuPipe's cycle fields, VUState::data_gen, the resolver): rac2 keeps its own until A5 unifies the interpreter.
 # The namespace: the headers open RAC_PS2_NS, the game's RAC_GAME_NAMESPACE, given here as the one definition the engine passes
@@ -13,5 +17,5 @@
 if(NOT "${RAC_GAME_NAMESPACE}" MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")
     message(FATAL_ERROR "rac-engine: ps2 needs RAC_GAME_NAMESPACE (an identifier); it is '${RAC_GAME_NAMESPACE}'.")
 endif()
-rac_engine_add_module(ps2)
-target_compile_definitions(rac_ps2 INTERFACE RAC_PS2_NS=${RAC_GAME_NAMESPACE})
+rac_engine_add_module(ps2 SOURCES ee_thread.cpp ee_timer.cpp PRIVATE_DEPS rac::core DEPS rac::platform)
+target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_NS=${RAC_GAME_NAMESPACE})
