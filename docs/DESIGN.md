@@ -351,6 +351,8 @@ above the facades is game-neutral by construction.
   with `git log <pin>..<new> -- <file>`.
 - Code stays in the game repos in this stage. The facades make a later move into the engine mechanical.
 
+The camera's way there, the first such piece, is planned in [camera.md](camera.md).
+
 **Stage D: the real engine, after rac1 closes native stages 7 and 8** (native `MobyPool`, `ClassRegistry`, `RenderSnapshot`).
 
 - These parts move into `src/rac/engine/`, with the per-game description from section 3: the moby system, the renderer on
