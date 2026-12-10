@@ -16,10 +16,23 @@
 #define RAC_KNOB_VK_PERF 1
 #endif
 
+// RAC_KNOB_VK_GLFW (unset: 1): the window's instance extensions, surface, size and Wayland check through GLFW; 0 through the
+// game's WindowSystem (set_window_system: SDL3's, rac2 / Deadlocked). RAC_KNOB_VK_IMGUI (unset: 1): render_imgui with Dear
+// ImGui's Vulkan backend; 0 none (render_imgui not defined; imgui_descriptor_pool still made)
+#if !defined(RAC_KNOB_VK_GLFW)
+#define RAC_KNOB_VK_GLFW 1
+#endif
+#if !defined(RAC_KNOB_VK_IMGUI)
+#define RAC_KNOB_VK_IMGUI 1
+#endif
+#if RAC_KNOB_VK_GLFW
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#endif
+#if RAC_KNOB_VK_IMGUI
 #include <imgui.h>
 #include <backends/imgui_impl_vulkan.h>
+#endif
 
 #include <algorithm>
 #if RAC_KNOB_VK_GPU_CHOICE
@@ -229,6 +242,9 @@ struct Context {
     VkPhysicalDeviceAccelerationStructurePropertiesKHR as_props{};
     VkQueryPool timed_pool = VK_NULL_HANDLE;  // (timed_submit's two timestamps)
 } g_ctx;
+#if !RAC_KNOB_VK_GLFW
+WindowSystem g_ws{};  // (the game's window system, RAC_KNOB_VK_GLFW 0: GLFW's calls in its place; set_window_system)
+#endif
 
 // the upload batch (Context::batch_open), defined below with the uploads
 constexpr VkDeviceSize kBatchChunk = 8ull * 1024ull * 1024ull;       // (a staging chunk; a larger upload gets one of its own size)
@@ -357,7 +373,11 @@ bool recreate_swapchain(int w, int h) {
     if (pm_count > 0) vkGetPhysicalDeviceSurfacePresentModesKHR(g_ctx.phys_dev, g_ctx.surface, &pm_count, pms.data());
 
     // On Wayland, FIFO blocks when the window is occluded; host_swap_interval in rac1-native-game's orig_main.cpp usesHostPacer on Wayland
+#if RAC_KNOB_VK_GLFW
     const bool wayland = glfwGetPlatform() == GLFW_PLATFORM_WAYLAND;
+#else
+    const bool wayland = g_ws.is_wayland != nullptr && g_ws.is_wayland();
+#endif
     const bool want_vsync = (g_ctx.vsync && !wayland) || g_ctx.force_fifo;
     VkPresentModeKHR chosen_pm = VK_PRESENT_MODE_FIFO_KHR;
     if (!want_vsync) {
@@ -1299,6 +1319,10 @@ bool init_no_shaders() {
     return fail(InitFailure::kNoShaders, "this build has no Vulkan shaders (glslc was missing when it was built: run the setup again)");
 }
 
+#if !RAC_KNOB_VK_GLFW
+void set_window_system(const WindowSystem& ws) { g_ws = ws; }
+#endif
+
 bool init(GLFWwindow* window, bool vsync, bool headless) {
     if (g_ctx.active) return true;
     g_ctx = Context{};
@@ -1328,7 +1352,11 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
     std::vector<const char*> inst_exts;
     if (!headless && window != nullptr) {
         uint32_t glfw_ext_count = 0;
+#if RAC_KNOB_VK_GLFW
         const char** glfw_exts = glfwGetRequiredInstanceExtensions(&glfw_ext_count);
+#else
+        const char* const* glfw_exts = g_ws.instance_extensions != nullptr ? g_ws.instance_extensions(&glfw_ext_count) : nullptr;
+#endif
         if (glfw_exts == nullptr || glfw_ext_count == 0) {
             std::fprintf(stderr, "[vk] glfwGetRequiredInstanceExtensions failed\n");
             return fail(InitFailure::kNoDriver, "no Vulkan driver for the window (glfwGetRequiredInstanceExtensions)");
@@ -1367,7 +1395,11 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
     validation_start();  // (M58, testing)
 
     if (!headless && window != nullptr) {
+#if RAC_KNOB_VK_GLFW
         if (glfwCreateWindowSurface(g_ctx.instance, window, nullptr, &g_ctx.surface) != VK_SUCCESS) {
+#else
+        if (g_ws.create_surface == nullptr || !g_ws.create_surface(g_ctx.instance, window, &g_ctx.surface)) {
+#endif
             std::fprintf(stderr, "[vk] glfwCreateWindowSurface failed\n");
             shutdown();
             return fail(InitFailure::kOther, "no Vulkan surface for the window (glfwCreateWindowSurface failed)");
@@ -1801,7 +1833,11 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
     }
 
     int init_w = 960, init_h = 720;
+#if RAC_KNOB_VK_GLFW
     if (window != nullptr) glfwGetFramebufferSize(window, &init_w, &init_h);
+#else
+    if (window != nullptr && g_ws.framebuffer_size != nullptr) g_ws.framebuffer_size(window, &init_w, &init_h);
+#endif
     init_w = std::max(1, init_w);
     init_h = std::max(1, init_h);
 
@@ -2087,6 +2123,7 @@ void begin_frame(int win_w, int win_h, float clear_r, float clear_g, float clear
     begin_rendering_internal(main_rt, true, rgba, true, 1.0f, true, 0);
 }
 
+#if RAC_KNOB_VK_IMGUI
 void render_imgui(ImDrawData* draw_data) {
     if (!g_ctx.active || !g_ctx.in_frame || draw_data == nullptr) return;
     const int w = static_cast<int>(g_ctx.main_color.width);
@@ -2129,6 +2166,7 @@ void render_imgui(ImDrawData* draw_data) {
     blit_image(g_ctx.imgui_color, 0, h, w, 0, g_ctx.main_color, 0, 0, w, h, VK_FILTER_NEAREST,
                VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 }
+#endif
 
 void end_frame() {
     if (!g_ctx.active || !g_ctx.in_frame) return;
