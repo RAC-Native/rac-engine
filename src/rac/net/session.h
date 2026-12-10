@@ -30,6 +30,8 @@ inline constexpr size_t kMaxPlayers = 64;
 inline constexpr size_t kMaxNameSize = 32;
 inline constexpr size_t kMaxSettingsSize = 512;
 inline constexpr const char* kCapabilitySession = "engine.session";
+// 1: the lobby of online.md 9.9; 2: also a member's local players change in the lobby (set_local_players)
+inline constexpr uint16_t kSessionVersion = 2;
 
 struct SessionPlayer {
     uint8_t slot = 0;         // the game's player index
@@ -90,6 +92,13 @@ public:
     bool ended() const { return ended_; }
 
     void set_ready(bool ready);
+    // this machine's local players, in the lobby (a player pressing Start on another pad, or one leaving the couch): the
+    // whole new list. Players keep their slot by local index, so removing one renumbers those after it. The machine's
+    // readiness goes back to not ready (the newcomer has a say). A guest needs one at least, and a host that agreed
+    // engine.session version 2 (can_change_local_players); the host refuses a list that does not fit max_players, and the
+    // guest then sees no change. false: not now, or it cannot fit in the table as this machine sees it.
+    bool set_local_players(std::vector<std::string> names);
+    bool can_change_local_players() const;
     // host only, in the lobby
     bool set_settings(const std::vector<uint8_t>& settings);
     bool start(uint64_t seed);  // false unless every member is ready (the host's own readiness included)

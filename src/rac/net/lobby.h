@@ -85,6 +85,10 @@ public:
     bool join_lan(const LanServer& server, std::vector<std::string> local_names, uint64_t now_us);
     void browse_lan(bool on);
     bool set_ready(bool ready);
+    // this machine's players, in the lobby (Session::set_local_players): "press Start on another controller to join"
+    bool set_local_players(std::vector<std::string> names);
+    bool can_change_local_players() const;
+    std::vector<std::string> local_players() const;  // this machine's, by local index, as the table has them
     bool set_game_settings(const std::vector<uint8_t>& settings);  // host, in the lobby
     bool set_host_can_pause(bool on);                              // host, in the lobby
     bool start(uint64_t seed);                                     // host, everyone ready

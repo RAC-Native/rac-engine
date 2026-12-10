@@ -85,7 +85,8 @@ Selecting a joinable row joins it directly (no relay). An empty list says "No ga
   - on the host, a kick button.
 - **The session settings**: the host edits them, and guests see them change live (`Session::set_settings`).
 - **Add a local player**: "Press Start on another controller to join". The new pad slot becomes a local player of this
-  machine, up to the game's limit ([online-n0.md](online-n0.md): `PadSlot` → `PlayerId`).
+  machine, up to the game's limit ([online-n0.md](online-n0.md): `PadSlot` → `PlayerId`). Built:
+  `LobbyModel::set_local_players` (online.md 9.17); hidden when the host's build cannot (`can_change_local_players`).
 - **Ready** toggles readiness. **Start** (the host only) is enabled once everyone is ready. On a dedicated server there is no
   host button: a countdown starts when everyone is ready.
 - **Leave** asks for confirmation when you are the host, because the lobby closes for everyone.
@@ -186,5 +187,5 @@ in rac1's debug tools drives the same model in a window.
 - **Proof**: `net_lobby` (the code format; host, join by code, ready, the settings and the pause option, start, leave; a
   kick and the host closing; a self-hosted relay named in the code; a bad, a newer and an unknown code) and `net_session`
   (a full and a running lobby say so), with the other `tests/net` programs, under GCC with ASan / UBSan and Clang.
-- **Not yet**: adding a local player after joining (it needs the session to grow a member's local players), the ImGui page,
-  the games' menus.
+- **Local players after joining**: `set_local_players` / `local_players` / `can_change_local_players` (online.md 9.17).
+- **Not yet**: the games' menus.

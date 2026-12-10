@@ -130,6 +130,37 @@ void test_flow() {
     w.frames(20);
     CHECK(!b.host_can_pause() && b.game_settings() == std::vector<uint8_t>({9}));
 
+    // a second player on b's machine (press Start on another pad): four of four; b's readiness goes back to not ready
+    CHECK(b.can_change_local_players());
+    b.set_ready(true);
+    w.frames(20);
+    CHECK(b.set_local_players({"Clank", "Big Al"}));
+    w.frames(20);
+    CHECK(a.rows().size() == 4 && c.rows().size() == 4 && b.local_players() == std::vector<std::string>({"Clank", "Big Al"}));
+    bool b_ready = true;
+    for (const auto& r : a.rows())
+        if (r.member == b.session()->member()) b_ready = b_ready && r.ready;
+    CHECK(!b_ready);
+    CHECK(!c.set_local_players({"Qwark", "Skidd"}));  // (five would not fit in four)
+    CHECK(!c.set_local_players({}));                  // (a guest keeps one at least)
+    // the host's couch too, then back to one each (b's first player keeps its slot)
+    const uint8_t clank_slot = [&] {
+        for (const auto& r : a.rows())
+            if (r.name == "Clank") return r.slot;
+        return uint8_t(0xff);
+    }();
+    CHECK(b.set_local_players({"Clank"}));
+    w.frames(20);  // (the host counts b's two players until b's change arrives)
+    CHECK(a.set_local_players({"Ratchet", "Helga"}));
+    w.frames(20);
+    CHECK(b.rows().size() == 4 && a.local_players() == std::vector<std::string>({"Ratchet", "Helga"}));
+    CHECK(a.set_local_players({"Ratchet"}));
+    w.frames(20);
+    bool clank_kept = false;
+    for (const auto& r : c.rows())
+        if (r.name == "Clank") clank_kept = r.slot == clank_slot;
+    CHECK(c.rows().size() == 3 && clank_kept);
+
     // ready, start
     CHECK(!a.start(1));
     for (LobbyModel* l : w.lobbies) l->set_ready(true);
@@ -208,10 +239,34 @@ void test_other_relay_and_errors() {
 
 }  // namespace
 
+// a host of the first session version (no local player changes): the guest is told it cannot, and the lobby works
+void test_old_host() {
+    Net w;
+    LobbyModel a([&] {
+        LobbyConfig c = w.config(7);
+        c.hello.capabilities.push_back({kCapabilitySession, 1, true});
+        return c;
+    }()),
+        b(w.config(8));
+    w.lobbies = {&a, &b};
+    HostOptions o;
+    o.local_names = {"Ratchet"};
+    o.relay = false;
+    CHECK(a.host(o, w.now));
+    b.browse_lan(true);
+    w.frames(90);
+    CHECK(!b.lan().empty());
+    if (!b.lan().empty()) CHECK(b.join_lan(b.lan()[0], {"Clank"}, w.now));
+    w.frames(60);
+    CHECK(b.state() == LobbyState::kLobby && !b.can_change_local_players() && !b.set_local_players({"Clank", "Al"}));
+    CHECK(a.can_change_local_players());  // (the host's own couch is its own business)
+}
+
 int main() {
     test_codes();
     test_flow();
     test_kick_and_close();
     test_other_relay_and_errors();
+    test_old_host();
     return finish("net_lobby");
 }

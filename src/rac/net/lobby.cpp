@@ -190,6 +190,24 @@ bool LobbyModel::set_ready(bool ready) {
     return true;
 }
 
+bool LobbyModel::can_change_local_players() const {
+    return session_ && (state_ == LobbyState::kHosting || state_ == LobbyState::kOpening || state_ == LobbyState::kLobby) &&
+           session_->can_change_local_players();
+}
+
+bool LobbyModel::set_local_players(std::vector<std::string> names) {
+    if (!can_change_local_players() || !session_->set_local_players(std::move(names))) return false;
+    ++revision_;
+    return true;
+}
+
+std::vector<std::string> LobbyModel::local_players() const {
+    std::vector<std::string> r;
+    if (!session_ || session_->member() == kNoMember) return r;
+    for (const SessionPlayer* p : session_->roster().of_member(session_->member())) r.push_back(p->name);
+    return r;
+}
+
 std::vector<uint8_t> LobbyModel::game_settings() const {
     if (!session_) return {};
     const std::vector<uint8_t>& s = session_->roster().settings;

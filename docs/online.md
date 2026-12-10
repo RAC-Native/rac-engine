@@ -402,7 +402,9 @@ ep.connect(address, now);                                    // kConnected, or k
 - **Messages between members**: `send(member or kAllMembers, channel, type, ...)`, game types only; events carry the sender's
   member. A guest's message to another guest goes through the host (sequenced ones then arrive as unreliable).
 - **Wire**: engine message types 2 .. 8 on the reliable channel (join, welcome, table, ready, start, relay, relayed), delivered
-  by the Endpoint only on connections that agreed the capability `engine.session` 1, which Session adds as required.
+  by the Endpoint only on connections that agreed the capability `engine.session`, which Session adds as required. Version 2
+  (2026-12-10) adds type 9, a guest's new list of local players in the lobby (9.17); a guest sends it only when the host
+  agreed version 2, so a version 1 host is never sent it.
 
 Proof: `net_session`: a host and two guests (one with two local players) with the same table everywhere, slots 0 .. 3; a
 fifth player refused (full); settings, readiness, a start refused until all are ready, then the seed everywhere and the slots
@@ -640,5 +642,11 @@ The engine's part of the lobby flow in [online-ui.md](online-ui.md) (its section
   session until the game starts, then hands the session over. The lobby settings are versioned:
   `[u8 version 1][u8 flags, bit 0 host can pause][the game's bytes]`. The host's pause is a lobby option, on by default
   (the user's choice, 2026-12-10, reversible).
+- **Local players after joining**: `Session::set_local_players(names)` (and LobbyModel's) changes this machine's players in
+  the lobby, the whole list at once: a second pad pressing Start, or a player leaving the couch. Players keep their slot by
+  local index; the machine's readiness goes back to not ready. A guest sends the list as session message 9 (engine.session
+  version 2); the host refuses one that would not fit and the guest then sees no change. With a version 1 host,
+  `can_change_local_players()` is false and the menu hides the action.
 
-Proof: `net_lobby` and `net_session` (online-ui.md section 7).
+Proof: `net_lobby` and `net_session` (online-ui.md section 7); `net_lobby` also adds and removes local players on a guest
+and on the host (four of four, a fifth refused, slots kept) and joins a version 1 host.

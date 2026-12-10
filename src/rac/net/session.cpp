@@ -16,6 +16,7 @@ enum : uint32_t {
     kStart = 6,    // host -> guests: u64 seed, u32 the roster's revision
     kRelay = 7,    // guest -> host: u8 to, u8 channel, u32 type, payload
     kRelayed = 8,  // host -> guest: u8 from, u32 type, payload
+    kPlayers = 9,  // guest -> host: u8 count, names (engine.session 2: the member's local players, in the lobby)
 };
 
 void write_roster(Writer& w, const Roster& r) {
@@ -74,7 +75,7 @@ Session::Session(std::unique_ptr<Transport> transport, SessionConfig config, boo
     ec.listen = host;
     bool has = false;
     for (const Capability& c : ec.hello.capabilities) has = has || c.id == kCapabilitySession;
-    if (!has) ec.hello.capabilities.push_back({kCapabilitySession, 1, true});
+    if (!has) ec.hello.capabilities.push_back({kCapabilitySession, kSessionVersion, true});
     if (host) ec.max_peers = std::min<size_t>(ec.max_peers, config_.max_players);
     endpoint_ = std::make_unique<Endpoint>(std::move(transport), std::move(ec));
     if (config_.local_names.empty() && !host) error_ = "a guest needs one local player at least";
@@ -191,6 +192,36 @@ void Session::set_ready(bool ready) {
         const std::vector<uint8_t> body{static_cast<uint8_t>(ready ? 1 : 0)};
         send_engine(host_peer_, kReady, body);
     }
+}
+
+bool Session::can_change_local_players() const {
+    if (ended_ || roster_.phase != Roster::Phase::kLobby) return false;
+    if (host_) return true;
+    if (member_ == kNoMember) return false;
+    const Negotiation* n = endpoint_->negotiation(host_peer_);
+    return n && n->version_of(kCapabilitySession) >= 2;
+}
+
+bool Session::set_local_players(std::vector<std::string> names) {
+    if (!can_change_local_players() || names.size() > config_.max_players || names.size() > 255) return false;
+    if (!host_ && names.empty()) return false;
+    for (std::string& n : names)
+        if (n.size() > kMaxNameSize) n.resize(kMaxNameSize);
+    const size_t mine = roster_.of_member(member_).size();
+    if (roster_.players.size() - mine + names.size() > roster_.max_players) return false;
+    config_.local_names = std::move(names);
+    ready_ = false;
+    if (host_) {
+        rebuild_roster();
+        broadcast_roster();
+    } else {
+        std::vector<uint8_t> body;
+        Writer w(body);
+        w.u8(static_cast<uint8_t>(config_.local_names.size()));
+        for (const std::string& n : config_.local_names) w.str(n);
+        send_engine(host_peer_, kPlayers, body);
+    }
+    return true;
 }
 
 bool Session::set_settings(const std::vector<uint8_t>& settings) {
@@ -392,6 +423,20 @@ void Session::host_message(Member& m, const Event& e) {
             m.names = std::move(names);
             std::vector<uint8_t> body{m.id};
             send_engine(m.peer, kWelcome, body);
+            rebuild_roster();
+            broadcast_roster();
+            break;
+        }
+        case kPlayers: {
+            const uint8_t count = r.u8();
+            std::vector<std::string> names;
+            for (uint8_t i = 0; i < count && r.ok(); ++i) names.push_back(r.str(kMaxNameSize));
+            if (!r.ok() || count == 0 || !m.joined || roster_.phase != Roster::Phase::kLobby) return;
+            size_t others = 0;
+            for (const SessionPlayer& p : roster_.players) others += p.member != m.id ? 1 : 0;
+            if (others + count > config_.max_players) return;  // (does not fit: the guest sees no change)
+            m.names = std::move(names);
+            m.ready = false;
             rebuild_roster();
             broadcast_roster();
             break;
