@@ -80,6 +80,18 @@ struct Primitive {
 
 class Gs;
 
+// The VU1 side of the VIF1 stream: the game's VU1 (or rac::ps2's). The replica walks the VIF1 codes and runs DIRECT itself (PATH2);
+// every other code (cycle, masks, UNPACK, MPG, the double buffer, the program starts) goes here, with its data.
+struct Vif1 {
+    virtual ~Vif1() = default;
+    // The bytes of data the code takes after it (0: none)
+    virtual uint32_t data_bytes(uint32_t code) = 0;
+    // The code run on its data; a program's XGKICKs handed to `kick` (PATH1 GIF data, `start` the program's micro address -- the
+    // game may add its own bits above the address: rac2 the program's index << 12)
+    using Kick = std::function<void(const uint8_t* d, uint32_t qwc, uint32_t start)>;
+    virtual void command(uint32_t code, const uint8_t* data, const Kick& kick) = 0;
+};
+
 // What a game adds to the replica. Every call is on the replica's thread, in the GIF data's order. The defaults: nothing.
 struct Hooks {
     virtual ~Hooks() = default;
@@ -108,6 +120,17 @@ struct Hooks {
     virtual bool drop_image(int path) { (void)path; return false; }
     // (testing) a texture decoded anew
     virtual void decoded(uint64_t tex0, const TexImage& img) { (void)tex0, (void)img; }
+    // ---- the VIF1 chain (Gs::vif1_chain) ----
+    // EE memory: `len` bytes at `addr`, or nullptr (the chain ends there)
+    virtual const uint8_t* ee(uint32_t addr, uint32_t len) { (void)addr, (void)len; return nullptr; }
+    // Whether the tag at `addr` is skipped: walked, its VIF codes and data not processed, its data not read (rac2: the MRP's
+    // skip ranges). Pure: asked by capture_chain as well as by the walk
+    virtual bool chain_skip(uint32_t addr) { (void)addr; return false; }
+    // The walk at the tag at `addr`, before its codes (skipped: chain_skip's answer): the game's marks for what it kicks, its skip
+    // range's program starts (Gs::vif1() and Gs::add_primitive)
+    virtual void chain_tag(Gs& gs, uint32_t addr, bool skipped) { (void)gs, (void)addr, (void)skipped; }
+    // The walk ended (its ranges cleared, rac2: the frame's picture taken)
+    virtual void chain_end(Gs& gs) { (void)gs; }
 };
 
 class Gs {
@@ -135,6 +158,35 @@ public:
     bool packed_ok() const;
     // A VIF1 chain ended: PATH2's IMAGE tag still waiting for its data is dropped; whether there was one
     bool gif_chain_end();
+
+    // ---- VIF1 ----
+    void set_vif1(Vif1* v) { vif1_ = v; }  // (none: the codes other than DIRECT are taken as having no data, and dropped)
+    Vif1* vif1() const { return vif1_; }
+    // The VIF1 DMA chain (source chain mode, tags with VIF codes) from `tag` (EE address, Hooks::ee), up to `end` (its last
+    // tag + 1) when the chain has no END
+    void vif1_chain(uint32_t tag, uint32_t end);
+    // the same in two steps: the tags and data it reads captured (on the game's thread), then the chain run on the capture (any
+    // thread: no EE memory read; Hooks::chain_skip as at the capture)
+    struct ChainCapture {
+        uint32_t tag = 0, end = 0;
+        std::unique_ptr<uint8_t[]> bytes;  // (grown without zeroing: copied over at once)
+        size_t size = 0, cap = 0;
+        std::vector<std::array<uint32_t, 3>> spans;  // (EE address, offset in bytes, length; 0xffffffff: a null pointer)
+    };
+    void capture_chain(uint32_t tag, uint32_t end, ChainCapture& c) const;
+    void vif1_chain(const ChainCapture& c);
+    // VIF1 data as the DMAC hands it over: VIF codes and their data (the codes' DIRECT data quadword-aligned from `p`)
+    void vif1_packet(const uint8_t* p, uint32_t bytes) { vif_stream(p, bytes); }
+    // vif1_packet of a chain tag's quadword (its codes at 8 and 12) followed by `bytes` of data at `p`, without the two put together.
+    // False, nothing done, when the code at 8 has data (it would begin inside the tag's quadword)
+    bool vif1_packet_split(const uint8_t* tag16, const uint8_t* p, uint32_t bytes);
+    // The GIF data of the VIF1 stream (DIRECT, the programs' XGKICKs) handed to `out` instead of read here: the GS's side on its own
+    // thread, the VIF1 / VU1 on the caller's. vu: kicked by a VU1 program started at `start`. gif_kicked reads such data.
+    using GifOut = void (*)(const uint8_t* p, uint32_t qwc, bool vu, uint32_t start);
+    void set_gif_out(GifOut out) { gif_out_ = out; }
+    uint64_t skipped_tags() const { return skipped_tags_; }
+    // (the game, Hooks::chain_tag) a primitive into the kept list, in the primitives' order (rac2: type 8, the host's 3D)
+    void add_primitive(Primitive&& p) { prims_.push_back(std::move(p)); }
 
     const std::vector<Primitive>& primitives() const { return prims_; }
     // Each primitive handed to `sink` at its kick instead of kept (drawn there and then: a later texture read sees it). The
@@ -215,6 +267,17 @@ private:
     bool image_data_fast(const uint8_t* p, uint32_t bytes);  // (image_data's loops by format; false: not one of them)
     void start_image_read();
     void end_upload();
+    void vif_stream(const uint8_t* p, uint32_t bytes);
+    // (vif_stream's step) the code at p + i (its data from p + i + 4 on, `n` the stream's bytes): the index past it and its data;
+    // UINT32_MAX in a skipped tag
+    uint32_t vif_code(const uint8_t* p, uint32_t i, uint32_t n);
+    void vif_kick(const uint8_t* d, uint32_t q, uint32_t start);
+    template <class Mem>
+    void chain_walk(uint32_t tag, uint32_t end, Mem&& mem);
+    Vif1* vif1_ = nullptr;
+    GifOut gif_out_ = nullptr;
+    bool dry_ = false;  // the tag in hand is skipped
+    uint64_t skipped_tags_ = 0;
 
     Hooks* hooks_ = nullptr;
     std::vector<uint8_t> vram_;

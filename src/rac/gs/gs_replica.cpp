@@ -1512,6 +1512,222 @@ void Gs::gif(const uint8_t* p, uint32_t qwc) {
     flush_run();
 }
 
+// ---- VIF1 (rac2's vif_stream, vif_code, vif1_packet_split, chain_walk, capture_chain without its substitutes, skips and effects
+// ranges: those are the game's, through Hooks::chain_skip / chain_tag / chain_end) ----
+
+namespace {
+const bool g_vif_trace = std::getenv(RAC_ENV("VIF_TRACE")) != nullptr;   // testing: the VIF1 codes, the DMA tags
+const bool g_mark_trace = std::getenv(RAC_ENV("VU1_TRACE")) != nullptr;  // testing: the MARKs and the tags in the VU1 trace
+}  // namespace
+
+void Gs::vif_kick(const uint8_t* d, uint32_t q, uint32_t start) {
+    if (gif_out_ != nullptr) gif_out_(d, q, true, start);
+    else gif_kicked(d, q, true, start);
+}
+
+void Gs::vif_stream(const uint8_t* p, uint32_t n) {
+    uint32_t i = 0;
+    while (i + 4 <= n) {
+        i = vif_code(p, i, n);
+        if (i == UINT32_MAX) return;
+    }
+}
+
+uint32_t Gs::vif_code(const uint8_t* p, uint32_t i, uint32_t n) {
+    const uint32_t code = r32(p + i);
+    i += 4;
+    const uint32_t cmd = (code >> 24) & 0x7f, imm = code & 0xffff;
+    if (g_vif_trace) std::fprintf(stderr, "[VIF1] %08x\n", code);
+    if (g_mark_trace && cmd == 0x07) std::fprintf(stderr, "[VU1] MARK %04x\n", imm);
+    if (dry_) return UINT32_MAX;  // (a skipped tag: its VIF codes and data are not processed)
+    if (cmd == 0x50 || cmd == 0x51) {  // DIRECT / DIRECTHL: GIF data (qwords)
+        const uint32_t q = imm == 0 ? 65536 : imm;
+        i = (i + 15) & ~15u;
+        const uint32_t take = std::min(q * 16, n - std::min(n, i));
+        if (gif_out_ != nullptr) {
+            gif_out_(p + i, take / 16, false, kGifPath2);
+        } else {
+            gif_path_ = 1;
+            gif(p + i, take / 16);
+            gif_path_ = 2;
+        }
+        i += q * 16;
+    } else {  // the VU1 side (cycle, masks, UNPACK, MPG, double buffer, program starts)
+        const uint32_t nb = vif1_ != nullptr ? vif1_->data_bytes(code) : 0;
+        if (vif1_ != nullptr && (nb == 0 || i + nb <= n))
+            vif1_->command(code, p + i, [this](const uint8_t* d, uint32_t q, uint32_t start) { vif_kick(d, q, start); });
+        i += nb;
+    }
+    // NOP, MSKPATH3, MARK, FLUSH*: nothing to do
+    return i;
+}
+
+bool Gs::vif1_packet_split(const uint8_t* tag16, const uint8_t* p, uint32_t n) {
+    // the stream is the tag's 16 bytes then p's n: its codes at 0, 4, 8 have no data (else false: the one at 8 would take it from the
+    // tag's last word on); the one at 12 has its data -- DIRECT's from 16, aligned -- in p
+    const uint32_t c8 = r32(tag16 + 8), cmd8 = (c8 >> 24) & 0x7f;
+    if (r32(tag16) != 0 || r32(tag16 + 4) != 0 || (cmd8 != 0x50 && cmd8 != 0x51 && vif1_ != nullptr && vif1_->data_bytes(c8) != 0)) return false;
+    if (cmd8 == 0x50 || cmd8 == 0x51) {  // (DIRECT at 8: its data aligned to 16, p's)
+        if (vif_code(tag16, 0, 16) == UINT32_MAX || vif_code(tag16, 4, 16) == UINT32_MAX) return true;
+        // (vif_code over the tag alone would clip the data to it: the code at 8 run on a stream of its own whose data is p's)
+        alignas(16) uint8_t one[16] = {};
+        std::memcpy(one + 12, &c8, 4);
+        thread_local std::vector<uint8_t> v;
+        v.assign(one, one + 16);
+        v.insert(v.end(), p, p + n);  // (rare: not seen in RC2's chains -- put together)
+        const uint32_t i = vif_code(v.data(), 12, static_cast<uint32_t>(v.size()));
+        if (i != UINT32_MAX && i < v.size()) vif_stream(v.data() + i, static_cast<uint32_t>(v.size() - i));
+        return true;
+    }
+    for (uint32_t k = 0; k < 12; k += 4)
+        if (vif_code(tag16, k, 16) == UINT32_MAX) return true;
+    // the code at 12, its data p's
+    const uint32_t c12 = r32(tag16 + 12), cmd12 = (c12 >> 24) & 0x7f, imm12 = c12 & 0xffff;
+    if (g_vif_trace) std::fprintf(stderr, "[VIF1] %08x\n", c12);
+    if (g_mark_trace && cmd12 == 0x07) std::fprintf(stderr, "[VU1] MARK %04x\n", imm12);
+    if (dry_) return true;
+    uint32_t used;
+    if (cmd12 == 0x50 || cmd12 == 0x51) {
+        const uint32_t q = imm12 == 0 ? 65536 : imm12;
+        const uint32_t take = std::min(q * 16, n);
+        if (gif_out_ != nullptr) {
+            gif_out_(p, take / 16, false, kGifPath2);
+        } else {
+            gif_path_ = 1;
+            gif(p, take / 16);
+            gif_path_ = 2;
+        }
+        used = q * 16;
+    } else {
+        const uint32_t nb = vif1_ != nullptr ? vif1_->data_bytes(c12) : 0;
+        if (vif1_ != nullptr && (nb == 0 || nb <= n))
+            vif1_->command(c12, p, [this](const uint8_t* d, uint32_t q, uint32_t start) { vif_kick(d, q, start); });
+        used = nb;
+    }
+    if (used < n) vif_stream(p + used, n - used);
+    return true;
+}
+
+// The chain walked (its DMA tags followed) by `mem` (the tag's or the data's EE address and length -> the bytes, nullptr: none).
+template <class Mem>
+void Gs::chain_walk(uint32_t tag, uint32_t end, Mem&& mem) {
+    struct End {  // (the game's ranges last for one chain)
+        Gs& g;
+        ~End() {
+            if (g.hooks_ != nullptr) g.hooks_->chain_end(g);
+        }
+    } end_hook{*this};
+    std::vector<uint32_t> stack;
+    std::vector<uint8_t> buf;
+    uint32_t addr = tag & 0x01fffff0u;
+    for (int guard = 0; guard < 200000; ++guard) {
+        if (end != 0 && addr == (end & 0x01fffff0u)) return;
+        const uint8_t* t = mem(addr, 16u);
+        if (t == nullptr) return;
+        const uint64_t lo = r64(t);
+        const uint32_t qwc = bits(lo, 0, 16), id = bits(lo, 28, 3);
+        const uint32_t a = bits(lo, 32, 31) & 0x01fffff0u;
+        uint32_t data = addr + 16, next = addr + 16 + qwc * 16;
+        bool stop = false;
+        switch (id) {
+        case 0: data = a; stop = true; break;               // REFE
+        case 1: break;                                      // CNT
+        case 2: next = a; break;                            // NEXT
+        case 3: case 4: data = a; next = addr + 16; break;  // REF / REFS
+        case 5: stack.push_back(next); next = a; break;     // CALL
+        case 6:                                             // RET
+            if (stack.empty()) stop = true;
+            else { next = stack.back(); stack.pop_back(); }
+            break;
+        case 7: stop = true; break;  // END
+        }
+        if (g_vif_trace) std::fprintf(stderr, "[DMA] tag @%08x id %u qwc %u data %08x\n", addr, id, qwc, data);
+        if (g_mark_trace) std::fprintf(stderr, "[VU1] tag @%08x data %08x qwc %u\n", addr, data, qwc);
+        // the tag's VIF codes (its upper 64 bits, stream offsets 8 and 12; its lower half, not sent to the VIF, as two NOPs) then its
+        // data from the next quadword, one stream
+        dry_ = hooks_ != nullptr && hooks_->chain_skip(addr);
+        if (dry_) ++skipped_tags_;
+        if (hooks_ != nullptr) hooks_->chain_tag(*this, addr, dry_);
+        buf.assign(16, 0);
+        std::memcpy(buf.data() + 8, t + 8, 8);
+        if (qwc != 0 && !dry_) {  // (a skipped tag's data is not read: vif_stream stops at its first code)
+            const uint8_t* d = mem(data, qwc * 16);
+            if (d != nullptr) buf.insert(buf.end(), d, d + qwc * 16);
+        }
+        vif_stream(buf.data(), static_cast<uint32_t>(buf.size()));
+        dry_ = false;
+        if (stop) return;
+        addr = next;
+    }
+}
+
+void Gs::vif1_chain(uint32_t tag, uint32_t end) {
+    chain_walk(tag, end, [this](uint32_t a, uint32_t len) -> const uint8_t* { return hooks_ != nullptr ? hooks_->ee(a, len) : nullptr; });
+}
+
+// the tags and the data a vif1_chain(tag, end) would read, in its order (the skipped tags' data not)
+void Gs::capture_chain(uint32_t tag, uint32_t end, ChainCapture& c) const {
+    c.tag = tag;
+    c.end = end;
+    c.size = 0;
+    c.spans.clear();
+    auto take = [&c, this](uint32_t a, uint32_t len) -> const uint8_t* {
+        const uint8_t* src = hooks_ != nullptr ? hooks_->ee(a, len) : nullptr;
+        const size_t at = c.size;
+        c.spans.push_back({a, static_cast<uint32_t>(at), src == nullptr ? 0xffffffffu : len});
+        if (src == nullptr) return nullptr;
+        if (at + len > c.cap) {
+            const size_t ncap = std::max<size_t>(at + len, c.cap * 2 + 65536);
+            std::unique_ptr<uint8_t[]> nb(new uint8_t[ncap]);
+            if (at != 0) std::memcpy(nb.get(), c.bytes.get(), at);
+            c.bytes = std::move(nb);
+            c.cap = ncap;
+        }
+        std::memcpy(c.bytes.get() + at, src, len);
+        c.size = at + len;
+        return c.bytes.get() + at;
+    };
+    std::vector<uint32_t> stack;
+    uint32_t addr = tag & 0x01fffff0u;
+    for (int guard = 0; guard < 200000; ++guard) {
+        if (end != 0 && addr == (end & 0x01fffff0u)) return;
+        const uint8_t* t = take(addr, 16u);
+        if (t == nullptr) return;
+        const uint64_t lo = r64(t);
+        const uint32_t qwc = bits(lo, 0, 16), id = bits(lo, 28, 3);
+        const uint32_t a = bits(lo, 32, 31) & 0x01fffff0u;
+        uint32_t data = addr + 16, next = addr + 16 + qwc * 16;
+        bool stop = false;
+        switch (id) {
+        case 0: data = a; stop = true; break;
+        case 1: break;
+        case 2: next = a; break;
+        case 3: case 4: data = a; next = addr + 16; break;
+        case 5: stack.push_back(next); next = a; break;
+        case 6:
+            if (stack.empty()) stop = true;
+            else { next = stack.back(); stack.pop_back(); }
+            break;
+        case 7: stop = true; break;
+        }
+        if (qwc != 0 && !(hooks_ != nullptr && hooks_->chain_skip(addr))) take(data, qwc * 16);
+        if (stop) return;
+        addr = next;
+    }
+}
+
+// vif1_chain on a capture (any thread: no EE memory read)
+void Gs::vif1_chain(const ChainCapture& c) {
+    size_t at = 0;
+    chain_walk(c.tag, c.end, [&c, &at](uint32_t a, uint32_t) -> const uint8_t* {
+        if (at < c.spans.size() && c.spans[at][0] == a) {
+            const auto& sp = c.spans[at++];
+            return sp[2] == 0xffffffffu ? nullptr : c.bytes.get() + sp[1];
+        }
+        return nullptr;  // (never: the capture follows the same tags)
+    });
+}
+
 void Gs::end_upload() {
     xfer_ = false;
     if (hooks_ != nullptr) hooks_->upload_done();

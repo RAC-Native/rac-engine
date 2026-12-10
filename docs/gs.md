@@ -163,10 +163,11 @@ branches merge): a game gets `rac::gs` only by naming it in `RAC_GAME_MODULES` o
   wide picture's 2D, or not drawn: the 2D's reader), `reg` (the reader's register writes), `gif` (the mirror, the world's register
   file, the reader's data), `upload` / `upload_done` / `store_image` / `tex_frame` (rac2's process-wide hooks), `pixel_changed` and
   `fast_upload` (the substitutes' undo), `drop_image`, `decoded`.
-- Not in the module yet, rac2's still: the VIF1 chain walk (`vif1_chain`, the captures, the skips, the substitutes, the effects
-  ranges) and the VU1 it calls; the MRP's records (`tie_draw`, `tie_draw_batch`, `tfrag_draw`, `sky_mark`, the moby checks); the
+- Not in the module yet, rac2's still: the chain's substitutes (the widescreen's shadow chains: a range walked twice, the GS,
+  VIF and VU1 state saved and put back between), its skip and effects ranges (the game's policy, now through `Hooks::chain_skip` /
+  `chain_tag` / `chain_end`), the VU1 itself (`rac::gs::Vif1`); the MRP's records (`tie_draw`, `tie_draw_batch`, `tfrag_draw`, `sky_mark`, the moby checks); the
   2D's reader; the wide picture's rules (`squeeze_2d`, the HUD's sides); the frame's IMAGE transfers as type 7 (`set_screen_area`).
-  The chain walk is GS-side and comes next, with the VIF1 behind a hook. `packed_tris` (the VU programs' triangle tags made at
+  The chain walk is in the module since 2026-12-10 evening (below); `packed_tris` (the VU programs' triangle tags made at
   once, `packed_ok`, `PACKED_TRIS`) is in the module since 2026-12-10 evening, its check (`PACKED_TRIS=2`) with it.
 - No SSE (PPC, AArch64): the T8 upload's column shuffle and its compare take scalar forms with the same bytes (rac2's AArch64
   used sse2neon). A big-endian host still reads the local memory as little-endian words (`r32`, `memcpy`): the Wii U port needs
@@ -194,3 +195,22 @@ With `packed_tris` (2026-12-10 evening): the streams add a VU program's triangle
 the no-kick bit), the batched run feeds a scene on PATH1 or PATH3. 6 seeds: 29,969 transfers (1,788 on PATH1 with the tags made
 at once), 26,191 primitives: the same; with `RAC2_PACKED_TRIS=0` and `=2` too. A fault in `packed_tris` alone (a vertex's fog bit)
 is found (69 differences).
+
+**The VIF1 chain** (2026-12-10 evening). `Gs::vif1_chain(tag, end)`, `capture_chain` and `vif1_chain(capture)` (the walk on another
+thread), `vif1_packet`, `vif1_packet_split`, `set_gif_out`: rac2's walk (the 8 tag ids, CALL / RET, the END bound, the tag's codes
+at 8 and 12 then its data, DIRECT on PATH2, the VU1's kicks on PATH1) without its substitutes. The VU1's codes go to the game's
+`rac::gs::Vif1` (data bytes, the command, its kicks with the program's start); EE memory to `Hooks::ee`; the skips to
+`Hooks::chain_skip` (pure: the capture asks it too), the game's per-tag marks to `chain_tag`, its ranges' end to `chain_end`.
+`RAC_ENV`: `VIF_TRACE`, `VU1_TRACE`. Open for G4: rac2's substitutes either move in as a generic "walk this range from another
+buffer first, then put the state back" or rac2 keeps a walker of its own over the module's pieces; rac2's skip ranges' program
+starts kick through `gif()` without the program's start (`vu_start_` stale), the module's `Vif1::Kick` gives it: rac2 decides
+whether that difference matters when it attaches.
+
+G2a for the walk: a fake VU1 for both sides (`tests/gs/fake_vu1.h`: UNPACK into its memory, MSCAL / MSCNT kick what was
+unpacked, MPG / STROW / STMASK take their data), chains made at random in a 4 MB EE memory: CNT, NEXT, REF, REFS, CALL to a sub
+chain and RET, END, REFE, or an `end` bound; codes at 8 and 12 (MARK, DIRECT over the tag's data), streams of DIRECT, UNPACK +
+MSCAL, UNPACK ending on the data's last quadword, MSCNT, MARK / FLUSH, STMASK, STROW, MPG; skipped tags; half the walks through a
+capture. 6 seeds: 900 chains, 4,003 tags (161 skipped), with the rest 30,869 transfers and 33,698 primitives: the same, the VU1
+memory too. Three faults made on purpose found: a CALL's return address (371 differences), a code whose data ends at the
+stream's end dropped (5), a skip lost (7; found once the streams had a piece ending there: the first run missed it).
+

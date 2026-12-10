@@ -15,6 +15,9 @@
 
 #include <runtime/gs/gs_emu.h>
 #include <runtime/gs/gs_raster.h>
+#include <runtime/kernel/ee_memory.h>
+
+#include "fake_vu1.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -23,6 +26,8 @@
 #include <random>
 #include <string>
 #include <vector>
+
+FakeVu1& g2_rac2_vu();  // (rac2_stubs.cpp: rac2's VU1)
 
 namespace {
 
@@ -34,7 +39,8 @@ struct Fail {
 };
 long g_fails = 0;
 long g_prims = 0, g_tex = 0, g_mips = 0, g_checks = 0;
-long g_packed = 0;  // (PATH1 transfers fed while the replicas take their triangle tags at once)
+long g_packed = 0;
+long g_chains = 0, g_tags = 0, g_skipped = 0;  // (PATH1 transfers fed while the replicas take their triangle tags at once)
 std::string g_where;
 
 void fail(const std::string& what) {
@@ -317,6 +323,9 @@ struct Pair {
         if (vu && a.packed_ok()) ++g_packed;
         a.gif_kicked(p, qwc, vu, path == 1 ? A::Gs::kGifPath2 : start);
         b.gif_kicked(p, qwc, vu, start);
+        compare_now();
+    }
+    void compare_now() {
         ++g_checks;
         if (pa.size() != pb.size()) fail("primitive count " + std::to_string(pa.size()) + " / " + std::to_string(pb.size()));
         for (size_t i = 0; i < pa.size() && i < pb.size(); ++i) compare(pa[i], pb[i]);
@@ -345,6 +354,218 @@ struct Pair {
         }
     }
 };
+
+
+// ---- the VIF1 chain ----
+// EE memory for both: rac2 reads it through ee_ram_ptr_read (its stubs' g_ram), the engine's through Hooks::ee. The skips: rac2's
+// set_chain_skips (ranges without program starts: rac2 kicks those without the program's start, the engine's hook would give it),
+// the engine's Hooks::chain_skip.
+constexpr uint32_t kEe = 4u << 20;
+std::vector<uint8_t> g_ee(kEe + (2u << 20), 0);  // (slack: a tag's data is read past its start without a bound, as rac2 does)
+
+struct ChainHooks : A::Hooks {
+    std::vector<std::pair<uint32_t, uint32_t>> skips;
+    uint32_t tags = 0, ended = 0;
+    const uint8_t* ee(uint32_t addr, uint32_t) override { return addr - 1u < kEe - 1 ? g_ee.data() + addr : nullptr; }
+    bool chain_skip(uint32_t addr) override {
+        for (auto& [a, b] : skips)
+            if (addr >= a && addr <= b) return true;
+        return false;
+    }
+    void chain_tag(A::Gs&, uint32_t, bool) override { ++tags; }
+    void chain_end(A::Gs&) override {
+        skips.clear();
+        ++ended;
+    }
+};
+struct EngineVu : A::Vif1 {
+    FakeVu1 v;
+    uint32_t data_bytes(uint32_t code) override { return v.data_bytes(code); }
+    void command(uint32_t code, const uint8_t* data, const Kick& kick) override { v.command(code, data, kick); }
+};
+
+// a VIF stream of `n` pieces: DIRECT with a scene's GIF data, UNPACK of a scene's GIF data then MSCAL, NOP / MARK / FLUSH, STMASK,
+// STROW, MPG
+std::vector<uint8_t> vif_piece(Gen& g, uint32_t k) {
+    std::vector<uint8_t> v;
+    auto code = [&](uint32_t c) { for (int i = 0; i < 4; ++i) v.push_back(static_cast<uint8_t>(c >> (8 * i))); };
+    auto align16 = [&] { while (v.size() % 16 != 12) code(0); };  // (a DIRECT's code at a quadword's last word: its data aligned)
+    const uint32_t what = g.u(8);
+    Stream s;
+    if (what <= 1 || what == 6) scene(g, s, k);
+    if (what == 0 && s.qwc() != 0 && s.qwc() < 4000) {
+        align16();
+        code(0x50000000u | static_cast<uint32_t>(s.qwc()));
+        v.insert(v.end(), s.q.begin(), s.q.end());
+    } else if (what == 1 && s.qwc() != 0 && s.qwc() <= 256) {
+        const uint32_t at = g.u(1024 - static_cast<uint32_t>(s.qwc()) + 1);
+        code(0x6c000000u | (static_cast<uint32_t>(s.qwc()) & 0xff) << 16 | at);
+        v.insert(v.end(), s.q.begin(), s.q.end());
+        code((g.p(80) ? 0x14000000u : 0x17000000u) | at);
+    } else if (what == 6 && s.qwc() != 0 && s.qwc() <= 256) {
+        // an UNPACK at a quadword's last word, no MSCAL: its data ends on a quadword (the tag's data may end there too); a later
+        // piece's MSCAL or MSCNT kicks it
+        align16();
+        code(0x6c000000u | (static_cast<uint32_t>(s.qwc()) & 0xff) << 16 | g.u(4) * 256);
+        v.insert(v.end(), s.q.begin(), s.q.end());
+    } else if (what == 7) {
+        code(g.p(50) ? 0x14000000u | g.u(4) * 256 : 0x17000000u);
+    } else if (what == 2) {
+        code(g.p(50) ? 0x07000000u | g.u(0x10000) : 0x11000000u);
+    } else if (what == 3) {
+        code(0x20000000u);
+        code(static_cast<uint32_t>(g.rng()));
+    } else if (what == 4) {
+        code(0x30000000u);
+        for (int i = 0; i < 4; ++i) code(static_cast<uint32_t>(g.rng()));
+    } else {
+        const uint32_t n = 1 + g.u(4);
+        code(0x4a000000u | n << 16);
+        for (uint32_t i = 0; i < 2 * n; ++i) code(static_cast<uint32_t>(g.rng()));
+    }
+    return v;
+}
+
+// A chain in EE memory: tags CNT / NEXT / REF / REFS / CALL (to a sub chain ending RET) / RET, ended by END or REFE or by `end`.
+// Each tag's codes at 8 and 12: NOPs, or at 12 a DIRECT whose data is the tag's (the first quadwords). The rest of its data a stream.
+struct Chain {
+    uint32_t first = 0, end = 0;
+    std::vector<std::pair<uint32_t, uint32_t>> skips;
+};
+Chain make_chain(Gen& g, uint32_t k) {
+    std::fill(g_ee.begin(), g_ee.begin() + kEe, 0);
+    uint32_t heap = 0x10000;  // (the tags' and data's room, upwards)
+    auto room = [&](uint32_t bytes) {
+        const uint32_t a = heap;
+        heap += (bytes + 15) & ~15u;
+        return a;
+    };
+    auto put_tag = [&](uint32_t at, uint32_t qwc, uint32_t id, uint32_t a, uint32_t c8, uint32_t c12) {
+        const uint64_t lo = qwc | static_cast<uint64_t>(id) << 28 | static_cast<uint64_t>(a) << 32;
+        std::memcpy(&g_ee[at], &lo, 8);
+        std::memcpy(&g_ee[at + 8], &c8, 4);
+        std::memcpy(&g_ee[at + 12], &c12, 4);
+    };
+    // a tag's data: a stream padded to quadwords; c12 a DIRECT over the first part when the stream starts with GIF data
+    auto data_of = [&](uint32_t& c12) {
+        std::vector<uint8_t> d;
+        c12 = 0;
+        if (g.p(30)) {
+            Stream s;
+            scene(g, s, k);
+            if (s.qwc() != 0 && s.qwc() < 4000) {
+                c12 = 0x50000000u | static_cast<uint32_t>(s.qwc());
+                d = s.q;
+            }
+        }
+        const int n = static_cast<int>(g.u(4));
+        for (int i = 0; i < n; ++i) {
+            auto p = vif_piece(g, k);
+            d.insert(d.end(), p.begin(), p.end());
+        }
+        while (d.size() % 16 != 0) d.push_back(0);
+        return d;
+    };
+    Chain c;
+    const int tags = 2 + static_cast<int>(g.u(12));
+    uint32_t at = room(16);
+    c.first = at;
+    for (int t = 0; t < tags; ++t) {
+        uint32_t c12;
+        std::vector<uint8_t> d = data_of(c12);
+        const uint32_t qwc = static_cast<uint32_t>(d.size() / 16);
+        const uint32_t c8 = g.p(20) ? 0x07000000u | g.u(0x10000) : 0;
+        const bool last = t == tags - 1;
+        const uint32_t kind = last ? (g.p(20) ? 99 : g.p(50) ? 7 : 0) : g.u(5);
+        if (g.p(10)) c.skips.push_back({at, at});
+        if (kind == 7 || kind == 99) {  // END: the data follows the tag (or the walk ends at `end`, no END)
+            const uint32_t data = room(qwc * 16);
+            std::memcpy(&g_ee[data], d.data(), d.size());
+            put_tag(at, qwc, kind == 99 ? 1 : 7, 0, c8, c12);
+            if (kind == 99) c.end = room(16);  // (a CNT, then `end`: the next tag's address)
+            break;
+        }
+        if (kind == 0 || (last && kind == 0)) {  // REFE (last) or REF / REFS: the data elsewhere, the next tag after this one
+            const uint32_t data = room(qwc * 16 + 4096) + 4096;
+            std::memcpy(&g_ee[data], d.data(), d.size());
+            put_tag(at, qwc, last ? 0 : (g.p(50) ? 3 : 4), data, c8, c12);
+            if (last) break;
+            at = room(16);
+            continue;
+        }
+        if (kind == 1) {  // CNT: the data after the tag, the next tag after the data
+            room(qwc * 16);
+            std::memcpy(&g_ee[at + 16], d.data(), d.size());
+            put_tag(at, qwc, 1, 0, c8, c12);
+            at = room(16);
+            continue;
+        }
+        if (kind == 2) {  // NEXT: the data after the tag, the next tag elsewhere
+            room(qwc * 16);
+            std::memcpy(&g_ee[at + 16], d.data(), d.size());
+            const uint32_t next = room(16 + 256) + 256;
+            put_tag(at, qwc, 2, next, c8, c12);
+            at = next;
+            continue;
+        }
+        // CALL: the data after the tag; a sub chain of a CNT then RET; back after the CALL's data
+        room(qwc * 16);
+        std::memcpy(&g_ee[at + 16], d.data(), d.size());
+        const uint32_t sub = room(16);
+        uint32_t s12;
+        std::vector<uint8_t> sd = data_of(s12);
+        room(sd.size());
+        std::memcpy(&g_ee[sub + 16], sd.data(), sd.size());
+        const uint32_t ret = room(16);
+        put_tag(sub, static_cast<uint32_t>(sd.size() / 16), 1, 0, 0, s12);
+        put_tag(ret, 0, 6, 0, 0, 0);
+        put_tag(at, qwc, 5, sub, c8, c12);
+        at = room(16);
+        if (heap > kEe - (1u << 20)) break;
+    }
+    if (c.end == 0 && heap < kEe) {
+        // (unterminated walks stop at a zero tag: REFE of nothing)
+    }
+    return c;
+}
+
+void run_chains(uint64_t seed, int chains) {
+    Gen g(seed);
+    rac2::ee_detail::g_ram = g_ee.data();
+    rac2::ee_detail::g_read_last = kEe - 1;
+    Pair pr(true, false);
+    ChainHooks hk;
+    EngineVu ev;
+    pr.a.set_hooks(&hk);
+    pr.a.set_vif1(&ev);
+    g2_rac2_vu() = FakeVu1{};
+    for (int k = 0; k < chains; ++k) {
+        g_where = "chain seed " + std::to_string(seed) + " chain " + std::to_string(k);
+        Chain c = make_chain(g, static_cast<uint32_t>(k));
+        hk.skips = c.skips;
+        std::vector<B::Gs::SkipRange> rs;
+        for (auto& [a, b] : c.skips) rs.push_back({a, b, {}, 0, false});
+        pr.b.set_chain_skips(rs);
+        const uint64_t sk_a = pr.a.skipped_tags(), sk_b = pr.b.skipped_tags();
+        if (g.p(50)) {
+            A::Gs::ChainCapture cap;
+            pr.a.capture_chain(c.first, c.end, cap);
+            hk.skips = c.skips;  // (the walk on the capture asks again)
+            pr.a.vif1_chain(cap);
+        } else {
+            pr.a.vif1_chain(c.first, c.end);
+        }
+        pr.b.vif1_chain(c.first, c.end);
+        ++g_chains;
+        g_tags += hk.tags;
+        hk.tags = 0;
+        if (pr.a.skipped_tags() - sk_a != pr.b.skipped_tags() - sk_b) fail("skipped tags");
+        g_skipped += pr.a.skipped_tags() - sk_a;
+        if (std::memcmp(ev.v.mem, g2_rac2_vu().mem, sizeof ev.v.mem) != 0) fail("VU1 memory");
+        pr.compare_now();
+        if (pr.a.gif_chain_end() != pr.b.gif_chain_end()) fail("gif_chain_end");
+    }
+}
 
 void run(uint64_t seed, int scenes, bool batch) {
     Gen g(seed);
@@ -414,7 +635,9 @@ int main(int argc, char** argv) {
         run(static_cast<uint64_t>(sd), scenes, false);
         run(static_cast<uint64_t>(sd) * 7919, scenes, true);
         run_paths(static_cast<uint64_t>(sd) * 104729, scenes / 3);
+        run_chains(static_cast<uint64_t>(sd) * 1299709, scenes / 2);
     }
+    std::printf("g2: %ld VIF1 chains (%ld tags, %ld skipped) walked\n", g_chains, g_tags, g_skipped);
     std::printf("g2: %ld transfers (%ld on PATH1 with packed_tris), %ld primitives (%ld textures, %ld mip levels) compared: %s\n", g_checks,
                 g_packed, g_prims, g_tex, g_mips,
                 g_fails == 0 ? "the same" : (std::to_string(g_fails) + " differences").c_str());
