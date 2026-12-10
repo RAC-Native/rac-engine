@@ -311,3 +311,19 @@ with rac2's description and the build test's flags (`-Wall -Wextra -Wpedantic`) 
 reference twice, rac2's core and the engine's core on the facade, all the same (run 48656405435). Metal is not covered yet: the
 GS shaders need a Metal translation (SPIR-V to MSL) and a reference on the same machine (rac2 has none on macOS); until then the
 facade's Metal self-test (checks 1 to 15) is what stands for it.
+
+## 11. G3, step 1: rac2's real GS input replayed (2026-12-10)
+
+Before rac2 itself draws through the module (step 2), its replica's real input from the tours is replayed into both sides:
+- `tests/gs/g3_capture.patch` (for a `git archive` of rac2 9883cd7 in a scratch directory, never rac2's checkouts): rac2's
+  replica writes what it is given between vsync `RAC2_G3_FROM` and `+ RAC2_G3_VSYNCS` to `RAC2_G3_CAPTURE` (zstd): the memory and
+  registers at the start, every `gif` call (its quadwords, VU kick, start, path), every local -> host read, every vsync. The run:
+  `rac2-boot` with the software replica (`RAC2_GPU_GS=0 RAC2_RENDERER=replica`), the tours' scripted pad, `RAC2_VCLOCK=1`,
+  `RAC2_WARP=<level>`.
+- `g2b <facade shaders> --replay <capture>...` (the G2b binary, `tests/gs/run_g2b.sh` builds it): rac2's replica and core on
+  rac2's Vulkan device against the engine's replica and core on the facade device, the same VkDevice; the memory compared at
+  every vsync, every read compared.
+
+Level 1, vsyncs 3600 to 3720 (345,335 gif calls, 39 M quadwords, 222 MB compressed): the same on the 890M, every frame.
+Negative control: the engine's core dropping every fifth sprite makes all 120 frames differ. Not covered by this step: the
+picture (present), which step 2 compares through the tours' pictures.

@@ -377,6 +377,112 @@ void run(uint64_t seed, int scenes, Totals& t, bool facade) {
     g_engine_dev.reset();
 }
 
+// ---- G3 (docs/gs.md section 11): a capture of rac2's own replica input, from a tour (a scratch build of rac2 with the
+// capture's records: 'S' memory and registers, 'G' a gif call, 'R' a read, 'V' a vsync, 'E' the end), replayed into the
+// reference and the engine's side; their memory compared at every vsync, their reads at every read.
+int replay(const char* file) {
+    const std::string cmd = std::string("zstd -dc '") + file + "'";
+    FILE* in = popen(cmd.c_str(), "r");
+    if (in == nullptr) return std::fprintf(stderr, "g3: cannot read %s\n", file), 2;
+    auto get = [&](void* p, size_t n) {
+        if (std::fread(p, 1, n, in) != n) std::fprintf(stderr, "g3: %s ends early\n", file), std::exit(2);
+    };
+    std::string error;
+    Side ref;
+    auto rc = make_ref(error);
+    if (!rc) std::fprintf(stderr, "g3: the reference: %s\n", error.c_str()), std::exit(2);
+    auto ec = make_engine(error);
+    if (!ec) std::fprintf(stderr, "g3: the engine's core: %s\n", error.c_str()), std::exit(2);
+    EngineSide eng;
+    ref.core = rc.get();
+    eng.core = ec.get();
+    g_ref_side = nullptr;
+    wire(ref);
+    long gifs = 0, reads = 0, vsyncs = 0, read_diff = 0, frame_diff = 0, path_odd = 0, first_frame = -1;
+    double bytes = 0, qwcs = 0;
+    std::vector<uint8_t> data, ra, rb;
+    for (bool end = false; !end;) {
+        char k;
+        get(&k, 1);
+        switch (k) {
+        case 'S': {
+            get(ref.gs.vram(), kVram);
+            std::memcpy(eng.gs.vram(), ref.gs.vram(), kVram);
+            uint64_t r[B::Gs::kRegs];
+            static_assert(sizeof r == sizeof(uint64_t) * A::Gs::kRegs);
+            get(r, sizeof r);
+            ref.gs.regs_set(r);
+            eng.gs.regs_set(r);
+            break;
+        }
+        case 'G': {
+            uint32_t qwc, start;
+            uint8_t vu, path;
+            get(&qwc, 4), get(&vu, 1), get(&start, 4), get(&path, 1);
+            data.resize(qwc * 16ull);
+            get(data.data(), data.size());
+            // (VIF1's DIRECT inside rac2's replica sets PATH2 itself, its VU start left as it was: replayed as a PATH2 kick)
+            if (!vu && path == 1) start = B::Gs::kGifPath2;
+            path_odd += path != ((!vu && start == B::Gs::kGifPath2) ? 1 : 2);
+            g_cur = &ref;
+            ref.gs.gif_kicked(data.data(), qwc, vu != 0, start);
+            g_cur = nullptr;
+            eng.gs.gif_kicked(data.data(), qwc, vu != 0, start);
+            ++gifs, qwcs += qwc;
+            break;
+        }
+        case 'R': {
+            uint32_t qwc;
+            get(&qwc, 4);
+            ra.assign(qwc * 16ull, 0), rb.assign(qwc * 16ull, 0);
+            g_cur = &ref;
+            const uint32_t na = ref.gs.read_image(ra.data(), qwc);
+            g_cur = nullptr;
+            const uint32_t nb = eng.gs.read_image(rb.data(), qwc);
+            ++reads;
+            read_diff += na != nb || std::memcmp(ra.data(), rb.data(), 16ull * na) != 0;
+            break;
+        }
+        case 'V': {
+            uint64_t c7[7];
+            get(c7, sizeof c7);
+            rc->sync_all(ref.gs);
+            ec->sync_all(eng.gs);
+            if (const size_t d = differ(ref.gs.vram(), eng.gs.vram(), kVram); d != 0) {
+                if (frame_diff == 0) {
+                    first_frame = vsyncs;
+                    int shown = 0;
+                    for (size_t pg = 0; pg < kVram / 8192; ++pg) {
+                        const size_t dp = differ(ref.gs.vram() + pg * 8192, eng.gs.vram() + pg * 8192, 8192);
+                        if (dp != 0 && shown++ < 8) std::printf("g3:   frame %ld page %zu (block %zx): %zu bytes differ\n", vsyncs, pg, pg * 32, dp);
+                    }
+                }
+                ++frame_diff, bytes += static_cast<double>(d);
+            }
+            ++vsyncs;
+            break;
+        }
+        case 'E':
+            end = true;
+            break;
+        default:
+            std::fprintf(stderr, "g3: %s: record '%c' unknown\n", file, k);
+            std::exit(2);
+        }
+    }
+    pclose(in);
+    std::printf("g3: %s: %ld vsyncs, %ld gif calls (%.0f quadwords), %ld reads%s\n", file, vsyncs, gifs, qwcs, reads,
+                path_odd != 0 ? " (paths not as the starts say!)" : "");
+    std::printf("g3: the engine's replica and core against rac2's: %s", frame_diff == 0 && read_diff == 0 ? "the same\n" : "");
+    if (frame_diff != 0 || read_diff != 0)
+        std::printf("%ld frames' memory differ (%.0f bytes each on average, the first frame %ld), %ld reads differ\n", frame_diff,
+                    bytes / std::max(1L, frame_diff), first_frame, read_diff);
+    rc.reset();
+    ec.reset();
+    g_engine_dev.reset();
+    return frame_diff == 0 && read_diff == 0 && path_odd == 0 ? 0 : 1;
+}
+
 std::vector<char> load(const std::string& p) {
     std::ifstream f(p, std::ios::binary);
     return {std::istreambuf_iterator<char>(f), {}};
@@ -386,7 +492,7 @@ std::vector<char> load(const std::string& p) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::fprintf(stderr, "g2b <facade shaders dir> [scenes] [seeds]\n");
+        std::fprintf(stderr, "g2b <facade shaders dir> [scenes] [seeds] | <dir> --replay <capture.zst>...\n");
         return 2;
     }
     const std::string dir = argv[1];
@@ -405,6 +511,11 @@ int main(int argc, char** argv) {
     B::set_upload_hook(on_upload);
     B::set_upload_done_hook(on_upload_done);
     B::set_store_image_hook(on_store);
+    if (argc > 3 && std::strcmp(argv[2], "--replay") == 0) {
+        int r = 0;
+        for (int i = 3; i < argc; ++i) r |= replay(argv[i]);
+        return r;
+    }
     Totals a, b;
     for (int sd = 1; sd <= seeds; ++sd) run(static_cast<uint64_t>(sd), scenes, a, true);
     for (int sd = 1; sd <= seeds; ++sd) run(static_cast<uint64_t>(sd), scenes, b, false);  // (the reference again)
