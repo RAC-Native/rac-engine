@@ -843,7 +843,11 @@ void frame_mark() {
     env_init(s);
     if (!t_main) {
         t_main = true;
+#if RAC_KNOB_PROFILER_GL
         thread_name("main (game, GL)");
+#else
+        thread_name("main (game)");  // (no OpenGL side: rac2, Deadlocked)
+#endif
     }
 #if RAC_PROF_FRAME_ACCOUNT
     if (s.hold) {  // (the turn before was not a frame: the one being recorded goes on)
@@ -1458,7 +1462,10 @@ void dump(std::FILE* f, int frames, bool with_gl_scan) {
     }
     std::fprintf(f, "\n");
     std::fprintf(f, "[profiler]   memory: resident %.0f MB (peak %.0f), address space %.0f MB; EE RAM 32 MB + scratchpad 16 KB (fixed)\n", mb(R.rss), mb(R.rss_peak), mb(R.virt));
-    std::fprintf(f, "[profiler]   GPU %s (%s, %s)", R.gl_renderer.c_str(), R.gl_vendor.c_str(), R.api.c_str());
+    // (no GPU side reported: RAC_KNOB_PROFILER_GL 0 and no set_gpu_api -- rac2-boot headless, its GS on a device of its own)
+    const bool no_gpu = g_api == nullptr && !RAC_KNOB_PROFILER_GL;
+    if (no_gpu) std::fprintf(f, "[profiler]   GPU (no window: the GS's device)");
+    else std::fprintf(f, "[profiler]   GPU %s (%s, %s)", R.gl_renderer.c_str(), R.gl_vendor.c_str(), R.api.c_str());
 #if RAC_PROF_HEAPS_FIRST
     if (R.vk_budget)
         std::fprintf(f, "; Vulkan device-local heaps %.0f MB, this process uses %.0f MB of a %.0f MB budget", mb(R.vk_heap_size), mb(R.vk_heap_usage), mb(R.vk_heap_budget));
@@ -1475,7 +1482,7 @@ void dump(std::FILE* f, int frames, bool with_gl_scan) {
     if (R.nvx) std::fprintf(f, "; NVX: dedicated %.0f MB, available %.0f MB, evicted %.0f MB", mb(R.nvx_dedicated), mb(R.nvx_available), mb(R.nvx_evicted));
     if (R.ati) std::fprintf(f, "; ATI meminfo free: textures %.0f MB, buffers %.0f MB", mb(R.ati_tex_free), mb(R.ati_vbo_free));
     std::fprintf(f, "\n");
-    if (with_gl_scan) {
+    if (with_gl_scan && !no_gpu) {
         std::vector<GlOwnerRow> rows;
         gl_scan(&rows);
         uint64_t tot = 0;
