@@ -28,6 +28,8 @@ rac::content. Two layers, each run on its own or both:
              Veldin, a moby added       rac1_add_moby: a copy of a class 1060 moby 3 units away (its own uid and pvars)
              Veldin, a tie and a shrub  raised 4 units: found at the new place in the game's memory at frame 550
                                         (RAC1_RAMDUMP), the trace byte-identical to the baseline's
+             Veldin, the pad's collision the landing pad raised 0.5 with its collision faces (data.wad): Ratchet
+                                        0.5 higher wherever the baseline has him on it
            Not byte for byte against the baseline (an object moved): the level's first frame against the baseline's holds
            the same objects, the moved one at its new place (the added one beside them). --setup-mods-dir (a game with
            tests/build/rac1/setup-mods-dir.patch): the setup also run from the game's folder with RAC1_MODS_DIR, the same
@@ -46,6 +48,7 @@ compiler (static), the game's tools/behav_trace (tours), systemd-run where --mem
 import argparse
 import filecmp
 import json
+import math
 import os
 import re
 import shutil
@@ -356,11 +359,58 @@ def editor(a):
                  f"Veldin: a tie and a shrub raised 4 units in the editor's model, {diff} bytes of the file changed")
         return ok, lambda run_dir: ties_check(a, run_dir, moved)
 
+    # the tie Ratchet stands on at the start of tour 01 (class 2260, the landing pad's), raised 0.5 with its collision
+    pad_at = (130.8, 117.4, 31.2)
+
+    def tie_collision(gm, data):
+        import rac1_collision
+        ent = next(e for e in gm.entities() if near(e, "tie", 2260, pad_at) or
+                   (e.kind == "tie" and e.record.get("class") == 2260 and e.position() and
+                    max(abs(e.position()[i] - pad_at[i]) for i in range(3)) < 0.1))
+        before = (list(ent.record["matrix"]), list(ent.position()))
+        ent.move_by(0, 0, 0.5)
+        after = (list(ent.record["matrix"]), list(ent.position()))
+        raw = open(os.path.join(a.assets, "disc", "levels", "level00", "data.wad"), "rb").read()
+        moved = []
+
+        def edit(coll, dw):
+            moved.extend(rac1_collision.move_tie_collision(coll, dw.tie_class_points()[2260], before, after))
+        out, _ = rac1_collision.edit_data_wad(raw, edit)
+        back = rac1_collision.DataWad(out)
+        start, size = back.collision_span()
+        coll = rac1_collision.Collision(back.data[start:start + size])
+        on = rac1_collision.tie_faces_on(back.tie_class_points()[2260], *after)
+        raised = [f for f, _ in coll.faces() if all(on(p) for p in f)]
+        ok = say(len(out) == len(raw) and len(moved) > 0 and len(raised) >= len(moved),
+                 f"Veldin: the landing pad's tie raised 0.5 in the editor's model and its {len(moved)} collision faces with it "
+                 f"(data.wad: the collision block laid out again in its room, the asset data packed again, {len(out)} bytes, "
+                 f"the disc's size; {len(raised)} faces where the tie now is)")
+        return ok, lambda run_dir: pad_check(a, run_dir, before[1]), {"levels/level00/data.wad": out}
+
     for name, what, edit, extra in (("editor-veldin", "one object moved 2 units", move, ""),
                                     ("editor-veldin-add", "one object added", add, ""),
-                                    ("editor-veldin-ties", "a tie and a shrub raised", ties, "RAMDUMP")):
+                                    ("editor-veldin-ties", "a tie and a shrub raised", ties, "RAMDUMP"),
+                                    ("editor-veldin-tie-collision", "the landing pad raised with its collision",
+                                     tie_collision, "")):
         bad += veldin_leg(a, out, name, what, edit, extra)
     return bad
+
+
+def pad_check(a, run_dir, pad):
+    """Ratchet where the baseline has him, 0.5 higher in every frame where he stands on the pad (within 3 units of it)."""
+    sys.path.insert(0, os.path.join(a.game, "tools", "behav_trace"))
+    import verify_trace
+    with open(os.path.join(a.baseline, "01_veldin_play.r1bt"), "rb") as fa, \
+            open(os.path.join(run_dir, "01_veldin_play.r1bt"), "rb") as fb:
+        base = list(verify_trace.iter_frames(fa, "baseline"))
+        run = list(verify_trace.iter_frames(fb, "run"))
+    on_pad = [(x, y) for x, y in zip(base, run) if math.dist(x.hero_pos[:2], pad[:2]) < 3.0]
+    higher = [1 for x, y in on_pad if abs(y.hero_pos[2] - x.hero_pos[2] - 0.5) < 0.02 and
+              max(abs(y.hero_pos[i] - x.hero_pos[i]) for i in range(2)) < 0.02]
+    return say(len(base) == len(run) and on_pad and len(higher) == len(on_pad),
+               f"01_veldin_play: Ratchet stands 0.5 higher on the raised pad in {len(higher)} of the {len(on_pad)} frames "
+               f"the baseline has him on it (z {on_pad[0][0].hero_pos[2]:.3f} -> {on_pad[0][1].hero_pos[2]:.3f})" if on_pad else
+               "01_veldin_play: Ratchet on the pad in no frame")
 
 
 def ties_check(a, run_dir, moved):
@@ -419,23 +469,26 @@ def veldin_leg(a, out, name, what, edit, extra=""):
     with open(src, "w") as f:
         json.dump(doc, f, indent=1)
     gm = gameplay_model.GameplayModel(src)
-    ok, check = edit(gm, data)
+    ok, check, *more_files = edit(gm, data)
     bad += ok
     gm.save()
     rel, disc = rac3_gameplay.rac1_disc_file(a.assets, gm.doc)
-    path = os.path.join(mods, name, "disc", rel)
-    os.makedirs(os.path.dirname(path))
-    with open(path, "wb") as f:
-        f.write(disc)
-    print(f"      Veldin: cooked into the mod's disc/{rel} ({len(disc)} bytes, the disc's size)")
+    files = [(rel, disc)] + list(more_files[0].items() if more_files else [])
+    for rel_, disc_ in files:
+        path = os.path.join(mods, name, "disc", rel_)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(disc_)
+        print(f"      Veldin: cooked into the mod's disc/{rel_} ({len(disc_)} bytes, the disc's size)")
     run_sh = write_run_sh(a, d, os.path.join(d, "assets"))
     run_dir = os.path.join(d, "run")
     # (run_tours.py gives RAC1_MODS_DIR to the mod tours only)
     more = (f" RAC1_RAMHASH={run_dir}/ramhash RAC1_RAMDUMP=550,{run_dir}/ram550.bin" if extra == "RAMDUMP" else "")
     run_tour(a, run_sh, run_dir, "01_veldin_play", mods, f"RAC1_MODS=1 RAC1_MODS_DIR={mods}{more}")
     log = mods_lines(os.path.join(run_dir, "01_veldin_play.log"))
-    used = [x for x in log if f"disc file {rel} from {name}" in x]
-    bad += say(bool(used), f"01_veldin_play: the log says the mod's file was used ({(used or ['no line'])[0]})")
+    for rel_, _ in files:
+        used = [x for x in log if f"disc file {rel_} from {name}" in x]
+        bad += say(bool(used), f"01_veldin_play: the log says the mod's file was used ({(used or ['no line'])[0]})")
     if not os.path.exists(os.path.join(run_dir, "01_veldin_play.r1bt")):
         tail = open(os.path.join(run_dir, "01_veldin_play.log"), "rb").read().decode("utf-8", "replace").splitlines()
         return bad + say(False, "01_veldin_play: no trace (" + next((x for x in reversed(tail) if "[fatal]" in x), "?") + ")")
