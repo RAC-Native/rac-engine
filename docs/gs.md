@@ -248,3 +248,31 @@ G3 measures it.
 **Stage 2 (next): the engine's core.** G1c moves the core into its own opt-in module on the facade (the MRP's branches behind hooks);
 the same harness then runs it against stage 1's reference, Vulkan here and Metal on CI.
 
+
+## 10. G1c: the hook table (read at 9883cd7, before carving)
+
+What rac2's `gs_core.cpp` (4,430 lines) reaches outside the GS, by function; the linker's list (the symbols
+`tests/gs/rac2_core_stubs.cpp` answers for G2b) and the `mrp::` names in the source agree. Each becomes a hook, or moves out whole,
+and the null hook answers what the stub answers (G2a's streams never reach these branches, so a wrong default would pass unseen):
+
+| What | Where in the core | In the engine | Null answer |
+|---|---|---|---|
+| ties: `mrp::TieDraw`, `TieTemplate`, `TiePlan`, `TieGroup`, `TieStrip`, `TieVertex`, `tie_col`, `moby_native_cpu`, `MobyNativeChunk` / `Skin`, `tie_triangles` | `tie_record`, `tie_base`, `tie_plan_ref`, `tie_check`, `tie_inst_place`, `tie_indexed`, `tie_inst`, `draw_tie_cpu`, `add_units_indexed`, `inst_words`, `record_indexed`; 6 dispatch points in `draw_inner` | out whole, behind one hook (the core keeps the dispatch); gated on `caps().tie`, which the facade's device leaves false | no ties: the primitive drawn as the GS's |
+| tfrags: `mrp::TfragDraw`, `tfrag_triangles`, `tfrag_mode` | `draw_tfrag_cpu`; 1 in `draw_inner` | out whole, one hook | mode 0 (none) |
+| the MRP's targets and AO: `mrp::g_view_tan_x` / `_y` | `mrp_target`, `mrp_ao`, `mrp_source`, `mrp_full`, `present_view`, `mrp_unshare`; `vsync` (76 lines), `begin_slot` (15), `store` (4), `apply_pending`, `draw_split` | behind `Hooks::mrp_*` (G4 brings them back) | off: the GS's own targets |
+| textures exported: `mrp::texture_asset`, `image_hash`, `texture_assets_start` / `_ready`, `world_group_texture`, `world_assets_start`, `world_native_on` | `mip_atlas`, `init`; 3 in `draw_inner` | hooks | none started, none ready, null |
+| 2D chains: `mrp::chain_2d_mode` | the class (`mrp_2d`) | hook | 0 |
+| moby draw mode: `mrp::moby_draw_mode` | `init` | hook | rac2's default |
+| VU1 programs: `vu1::program_hash` | 4 in `draw_inner` (which program drew the primitive) | `rac::gs::Hooks` (the replica's VU1 side) | 0 |
+| profiler zones, `prof::vsyncs_total`, `gpu_unavailable`, `gpu_time`; `stall::submit`, `stall::Wait` | throughout | `rac::profiler` where it has the call, else a hook | nothing recorded |
+| `platform::data_dir` | the tie template cache | `rac::platform` | (ties only) |
+| `gs::g_race_check` | `race_rows`, `race_tex`, `download`, `draw_inner` | already `rac::gs::Hooks` (G1a) | none |
+| `RAC2_*` variables (45 `getenv`s, most the MRP's) | throughout | the game's prefix (DESIGN.md section 6), as the replica's | |
+
+The carve, in steps each compared with G2b's reference after every transfer:
+1. rac2's `gs_core.{h,cpp}`, `gs_device.h` and `gs_renderer.h` brought in verbatim (include paths and namespaces only), its GsDevice
+   the adapter (`rac2_facade_device.cpp`, moved in); built only by the harness, against the archive's MRP headers, as a third side.
+2. The ties and tfrags out whole (the rows above), then the MRP's branches behind hooks, function by function.
+3. The profiler, the environment, `data_dir`; the module then builds on its own (opt-in, separate from the replica so devkitPPC
+   and the Wii U take none of the facade), and joins CMake and the identity checks.
+4. Folding the core onto `rac::gpu::Device` without the GsDevice seam is a later step of its own.
