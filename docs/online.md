@@ -1,6 +1,7 @@
-# rac-engine: online play (design, first draft, 2026-12-10)
+# rac-engine: online play (design, 2026-12-10)
 
-Research and design only: no code changes come with this document. It answers the user's request of 2026-12-10: an engine
+Sections 1 to 8 are the design; section 9 is its first piece of code, `rac::net`'s protocol and transport (branch `net`),
+with the user's decisions of 2026-12-10 in section 7. It answers the user's request of 2026-12-10: an engine
 with online play built in, so that the original multiplayer of RAC3 (Up Your Arsenal) and Deadlocked can be played again
 without the dead original servers, with new modes and online co-op of single-player missions, later also in rac1 and rac2.
 
@@ -138,6 +139,11 @@ ships.
    machine. DESIGN.md 12.3 takes one index for all three; it should take the two types from the first contract (camera C2, the
    hero's view, the pad's input). The description gives `kMaxPlayers` (RAC3 4 locally, more online; Deadlocked 2 co-op,
    4 locally) beside `kMaxViews` (**RAC3 4, not 1**: section 1).
+   **Every player sees their own full screen online** (the user, 2026-12-10): views are per machine. A machine draws its
+   local players' views only (one full screen, or local split screen among the players on the same couch), while the sim
+   keeps every player's state, cameras included, on every machine (model 1 needs the same RAM everywhere: a camera that
+   exists only where it is drawn would make the machines differ). So the game's per-player camera and view state stay in the
+   sim; choosing which views to draw and at what size is presentation (section 4, item 4).
 2. **Input is a record, per player, per sim frame.** The host turns devices into a fixed, serialisable pad record (buttons,
    sticks, pressures) per player slot before the frame, and the game reads only that. This is how rac3's pad script and
    `RAC3_HOST_INPUT` already work for tours; it becomes the contract (`rac::pad` gains the record and the slot, not the
@@ -162,56 +168,67 @@ ships.
 
 ## 5. Recommendation
 
-**One engine module, `rac::net`, with a shared session layer and two synchronisation models; the original protocol only as an
-optional adapter.**
+**One engine module, `rac::net`, with a shared protocol and session layer and two synchronisation models on top; the
+original protocol only as a later compatibility layer.**
 
-- **Session layer** (all modes): UDP transport with reliability, ordering and encryption (an existing library, chosen in
-  phase N1: GameNetworkingSockets, ENet or yojimbo are the candidates to compare), NAT traversal with a relay fallback,
-  lobbies and invites, a small engine server (lobby + relay) that anyone can host. No accounts at first.
+- **Protocol and session layer** (all modes; section 9, **built**): UDP with its own reliability, ordering and versioning,
+  for LAN and internet alike; any endpoint can be a server, so anyone can host (a dedicated headless server, a player's game
+  as a listen server, or peers that each listen); LAN discovery by broadcast; capability negotiation so peers of different
+  builds agree on what both speak or refuse with a reason. Later on the same layer: encryption, NAT traversal with a relay
+  fallback, and a small optional matchmaking server of the project's (an extra, the user's words).
 - **Model 1, input sync (B1)**: the first online feature, for 2 to 4 players: **online co-op of Deadlocked's story, online play
-  of RAC3's and Deadlocked's local multiplayer modes, later any co-op the engine adds to rac1 / rac2**. Built on section 2's
-  determinism, it needs no game-specific netcode at all: every mode the game plays in split screen plays online.
-  Delay-based first (LAN, low ping), rollback once state save is fast and the sim runs well above real time (the
-  performance work Daino already asked for, after the ports).
-- **Model 2, the game's own messages (B3, A2's boundary)** for the original online modes at their original player counts
-  (8 to 10). Per game, the DME / Medius boundary implemented on `rac::net`'s sessions. Comes after model 1 because it needs
-  the boundary reversed per game.
-- **Model 3, authoritative replication (B2)** for new engine-native modes, after stage D gives native entities. Planned in the
-  contracts now (section 4, item 6), built later.
-- **A Horizon-compatible adapter** (A2 against Horizon) only if the user wants cross-play with PS2 / PCSX2 players and the
-  Horizon maintainers agree. Model 2's boundary is the same work, so the option stays open at no extra cost.
-
-Why this order: model 1 reuses what the ports already proved and serves every game, co-op included; model 2 is per-game
-reverse engineering on top of it; model 3 waits for stage D, which the engine needs anyway.
+  of RAC3's and Deadlocked's local multiplayer modes, later the co-op and split screen the engine adds to rac1 to rac3's
+  campaigns**. Built on section 2's determinism, it needs no game-specific netcode: every mode the game plays in split screen
+  plays online, each player on their own full screen (section 4, item 1). Delay-based first (LAN, low ping), rollback once
+  state save is fast and the sim runs well above real time (the performance work after the ports).
+- **Model 2, the game's own messages (B3)** for the original online modes at their original player counts (8 to 10). Per
+  game, the DME / Medius boundary implemented on `rac::net`'s sessions. Comes after model 1 because it needs the boundary
+  reversed per game.
+- **Model 3, authoritative replication (B2)** for new engine-native modes and player counts beyond the originals, after stage
+  D gives native entities. Planned in the contracts now (section 4, item 6), built later.
+- **A Medius / Horizon compatibility layer**: not now (section 7); model 2's boundary is the same work, so the option stays
+  open for the classic modes at no extra cost.
 
 ## 6. Phased plan
 
 Each phase is a branch of its own, documented and gated as stage A's were; nothing reaches `main` before the first engine
-version's merge.
+version's merge. The online work runs in parallel with the ports and joins them later (the user, 2026-12-10); a phase that
+touches a game waits for that game's quiet point.
 
 | phase | what | depends on | proof |
 |---|---|---|---|
-| N0 (now) | the contracts of section 4: `PlayerId` / `ViewId` / pad slot in camera C2 and the first stage-B facades; RAC3's `kMaxViews` 4; the pad record; the determinism rules written into DESIGN.md | nothing | the descriptions compile against the contracts; every object byte-identical (as camera C2) |
-| N1 | local multiplayer in the ports: RAC3's second program (multiplayer.md section 0, steps 1 to 4) and its split screen; Deadlocked's phase 8 (Matteo's repo, his timing). The pads per slot through the record | rac3 stage 2 onward; Deadlocked phase 8 | each game's gate; a split-screen tour as a golden |
-| N2 | `rac::net` session layer: transport library chosen and wrapped, the engine's lobby / relay server (a headless program in this repo), connection tests between Linux, Windows and macOS | N0 | loopback and LAN tests; NAT behind two routers |
+| N0 | the contracts of section 4: `PlayerId` / `ViewId` / pad slot in camera C2 and the first stage-B facades; RAC3's `kMaxViews` 4; the pad record; the determinism rules written into DESIGN.md | nothing | the descriptions compile against the contracts; every object byte-identical (as camera C2) |
+| **N1 (done, branch `net`)** | `rac::net`'s protocol and transport: packets, versions, capabilities, the three channels, the handshake, LAN discovery, UDP on POSIX / Winsock, a simulated network (section 9) | nothing | `tests/net`: 4 programs, under ASan / UBSan; rac1's and rac3's objects byte-identical (section 9.8) |
+| N2 | the session layer on N1: lobbies (a host's player list, ready, start), the player table (`PlayerId` to peer), clock and frame agreement, encryption, NAT traversal and a relay; a headless `rac-net-server` program in this repository | N1 | loopback and LAN tests; NAT behind two routers |
 | N3 | determinism across machines: the same tour on Linux / Windows / macOS, x86-64 / AArch64, RAM hash compared every frame; streaming sync where it is not yet | N0 | identical RAM hashes on every platform |
-| N4 | model 1, delay-based lockstep: remote players as local slots, desync detection by RAM hash, a resync by state transfer | N1, N2, N3, state save (section 4 item 5, first form) | a two-machine tour whose traces equal a local two-pad tour's golden |
-| N5 | state save incremental, sim / presentation split, rollback | N4, the performance work | rollback of 8 frames within the frame budget on the target machines |
-| N6 | model 2 per game: the DME / Medius boundary reversed (RAC3's `I5BOOTN` core, Deadlocked's core), D3's stand-ins given the session layer, the native lobby menus | N1, N2 | an original online mode with 8 players across machines |
-| N7 | model 3 after stage D: replicated entities, a headless authoritative server, new modes; rac1 / rac2 co-op as new game code | stage D | to define then |
+| N4 | local multiplayer in the ports: RAC3's second program (multiplayer.md section 0, steps 1 to 4) and its split screen; Deadlocked's phase 8 (Matteo's repository, his timing). The pads per slot through the record; one view drawn full screen | the ports' own stages | each game's gate; a split-screen tour as a golden |
+| N5 | model 1, delay-based lockstep: remote players as local slots, desync detection by RAM hash, a resync by state transfer | N2, N3, N4, state save (section 4 item 5, first form) | a two-machine tour whose traces equal a local two-pad tour's golden |
+| N6 | state save incremental, sim / presentation split, rollback | N5, the performance work | rollback of 8 frames within the frame budget on the target machines |
+| N7 | model 2 per game: the DME / Medius boundary reversed (RAC3's `I5BOOTN` core, Deadlocked's core), D3's stand-ins given the session layer, native lobby menus | N2, N4 | an original online mode with 8 players across machines |
+| N8 | model 3 after stage D: replicated entities, a headless authoritative server, new modes, more players; rac1 / rac2 co-op as new game code | stage D | to define then |
 
-New modes (Daino's examples: single-player missions in multiplayer, new rules) come in two kinds: those the original code can
-express (rules changed through the description, as the community's patches change Deadlocked's) ride on models 1 and 2;
-those it cannot (new entities, many players in a story level) wait for model 3.
+New modes (the user's examples: single-player missions in multiplayer, new rules, more players) come in two kinds: those the
+original code can express (rules changed through the description) ride on models 1 and 2; those it cannot (new entities, many
+players in a story level) wait for model 3.
 
-## 7. Open questions for the user
+## 7. Decisions (the user, 2026-12-10)
 
-1. **Cross-play with PS2 / PCSX2 players** through the community's Horizon servers: wanted? It decides whether model 2 speaks
-   Medius exactly (and talks to the Horizon maintainers) or only the engine's own protocol.
-2. **Who hosts servers**: a project server, player-hosted only, or both. Model 1 and 2 work peer-hosted with a relay; model 3
-   wants dedicated servers.
-3. **Deadlocked's boundary** is in Matteo's repository: its stand-ins (D3) and phase 8 are his. This design asks nothing of it
-   now; N1 and N6 for Deadlocked need his agreement on timing.
+1. **No compatibility with the original servers or with Horizon now.** Horizon works on the original game; this engine goes
+   beyond it. A compatibility layer for the classic multiplayer modes alone may come later (model 2's boundary makes it
+   possible), as an extra.
+2. **Beyond the originals.** Online and LAN for every game, rac1 and rac2 included; online co-op of the campaigns (RAC3's and
+   Deadlocked's single-player content too); more players than the originals later (it may need game logic changed: model 3).
+3. **Each online player has their own full screen.** Local split screen stays (and comes to rac1 to rac3's campaigns later,
+   an extra); online never shows a split screen to a lone player.
+4. **Open hosting.** Anyone can host a server (dedicated or from the game); a small matchmaking server of the project's is a
+   later extra. LAN play as well as internet play.
+5. **The first step is the protocol**: modern, stable, fast, and easy to extend without breaking anyone (section 9).
+6. **Parallel work.** This runs beside the ports and is merged later; the fundamentals (the games as they are) come first.
+
+Open: Deadlocked's boundary and phase 8 are in Matteo's repository; this design asks nothing of it now, and N4 / N7 for
+Deadlocked need his agreement on timing. Deadlocked's co-op uses reduced-detail maps (levels 21..35) made for split screen;
+whether online co-op keeps them (the same sim, simplest) or loads the full maps with two players (a game change) is to decide
+when N5 reaches it.
 
 ## 8. Not checked
 
@@ -219,3 +236,4 @@ those it cannot (new entities, many players in a story level) wait for model 3.
   as commonly stated): from public descriptions, not read in code.
 - Determinism across OSes and CPU architectures: proven only on one Linux x86-64 machine per port.
 - The cost of a full state snapshot and of re-simulating frames: not measured.
+
