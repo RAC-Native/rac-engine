@@ -37,8 +37,8 @@ Three layers, each with a different owner:
    games.
 
 **Views.** The camera is per view from the first contract: each record, work block and the active camera belong to a view
-index, and a description says how many views it has (`kMaxViews`). rac1 to rac3 have one; Deadlocked's split-screen has one
-per local player. Layers 2 and 3 keep one view's state per index; with one view the code is what it is today.
+index, and a description says how many views it has (`kMaxViews`). rac1 and rac2 have one; RAC3's multiplayer program (split
+screen, two to four players: [online.md](online.md) section 1) and Deadlocked's split-screen have one per local player. Layers 2 and 3 keep one view's state per index; with one view the code is what it is today.
 
 The binding is at compile time, as for every module (DESIGN.md section 3): one game per binary, the description a header the game
 supplies (`<rac_game/camera.h>`), checked by `requires` expressions. A collection binary (all four games in one) would need the
