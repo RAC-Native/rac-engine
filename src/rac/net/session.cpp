@@ -1,0 +1,471 @@
+// rac::net's Session (session.h): the lobby and the player table on an Endpoint. The session's own messages are engine
+// types 2 .. 8 on the reliable channel (online.md section 9.9); the table travels as a block, so it may exceed one message.
+#include "session.h"
+
+#include <algorithm>
+
+namespace rac::net {
+
+namespace {
+
+enum : uint32_t {
+    kJoin = 2,     // guest -> host: u8 count, names
+    kWelcome = 3,  // host -> guest: u8 member
+    kState = 4,    // host -> guests (a block): the roster
+    kReady = 5,    // guest -> host: u8 ready
+    kStart = 6,    // host -> guests: u64 seed, u32 the roster's revision
+    kRelay = 7,    // guest -> host: u8 to, u8 channel, u32 type, payload
+    kRelayed = 8,  // host -> guest: u8 from, u32 type, payload
+};
+
+void write_roster(Writer& w, const Roster& r) {
+    w.u32(r.revision);
+    w.u8(static_cast<uint8_t>(r.phase));
+    w.u8(r.max_players);
+    w.blob(r.settings.data(), r.settings.size());
+    w.varint(r.players.size());
+    for (const SessionPlayer& p : r.players) {
+        w.u8(p.slot);
+        w.u8(p.member);
+        w.u8(p.local_index);
+        w.u8(p.ready ? 1 : 0);
+        w.str(std::string_view(p.name).substr(0, kMaxNameSize));
+    }
+}
+
+bool read_roster(Reader& r, Roster& out) {
+    Roster x;
+    x.revision = r.u32();
+    const uint8_t phase = r.u8();
+    x.phase = phase == 1 ? Roster::Phase::kRunning : Roster::Phase::kLobby;
+    x.max_players = r.u8();
+    const size_t n = r.blob_size(kMaxSettingsSize);
+    const uint8_t* s = r.take(n);
+    if (s) x.settings.assign(s, s + n);
+    const uint64_t count = r.varint();
+    if (!r.ok() || count > kMaxPlayers || phase > 1) return false;
+    for (uint64_t i = 0; i < count && r.ok(); ++i) {
+        SessionPlayer p;
+        p.slot = r.u8();
+        p.member = r.u8();
+        p.local_index = r.u8();
+        p.ready = r.u8() != 0;
+        p.name = r.str(kMaxNameSize);
+        x.players.push_back(std::move(p));
+    }
+    if (!r.ok()) return false;
+    out = std::move(x);
+    return true;
+}
+
+}  // namespace
+
+std::vector<const SessionPlayer*> Roster::of_member(uint8_t member) const {
+    std::vector<const SessionPlayer*> r;
+    for (const SessionPlayer& p : players)
+        if (p.member == member) r.push_back(&p);
+    std::sort(r.begin(), r.end(), [](auto* a, auto* b) { return a->local_index < b->local_index; });
+    return r;
+}
+
+Session::Session(std::unique_ptr<Transport> transport, SessionConfig config, bool host)
+    : config_(std::move(config)), host_(host) {
+    EndpointConfig ec = config_.endpoint;
+    ec.listen = host;
+    bool has = false;
+    for (const Capability& c : ec.hello.capabilities) has = has || c.id == kCapabilitySession;
+    if (!has) ec.hello.capabilities.push_back({kCapabilitySession, 1, true});
+    if (host) ec.max_peers = std::min<size_t>(ec.max_peers, config_.max_players);
+    endpoint_ = std::make_unique<Endpoint>(std::move(transport), std::move(ec));
+    if (config_.local_names.empty()) error_ = "a session needs one local player at least";
+    if (config_.local_names.size() > config_.max_players && host) error_ = "more local players than max_players";
+    if (config_.max_players == 0 || config_.max_players > kMaxPlayers) error_ = "max_players is 1 .. 64";
+    for (std::string& n : config_.local_names)
+        if (n.size() > kMaxNameSize) n.resize(kMaxNameSize);
+    if (host) {
+        member_ = kHostMember;
+        roster_.max_players = config_.max_players;
+        rebuild_roster();
+    }
+}
+
+Session::~Session() = default;
+
+std::unique_ptr<Session> Session::host(std::unique_ptr<Transport> transport, SessionConfig config) {
+    return std::unique_ptr<Session>(new Session(std::move(transport), std::move(config), true));
+}
+
+std::unique_ptr<Session> Session::join(std::unique_ptr<Transport> transport, SessionConfig config, const Address& host,
+                                       uint64_t now) {
+    std::unique_ptr<Session> s(new Session(std::move(transport), std::move(config), false));
+    if (s->valid()) s->host_peer_ = s->endpoint_->connect(host, now);
+    return s;
+}
+
+Session::Member* Session::member_by_peer(PeerId peer) {
+    for (Member& m : members_)
+        if (m.peer == peer) return &m;
+    return nullptr;
+}
+
+void Session::send_engine(PeerId peer, uint32_t type, const std::vector<uint8_t>& body) {
+    if (body.size() <= kMaxMessageSize)
+        endpoint_->send(peer, Channel::kReliable, type, body.data(), body.size());
+    else
+        endpoint_->send_block(peer, type, body.data(), body.size());
+}
+
+void Session::end(Reason reason, const std::string& detail) {
+    if (ended_) return;
+    ended_ = true;
+    SessionEvent e;
+    e.kind = SessionEvent::Kind::kEnded;
+    e.reason = reason;
+    e.detail = detail;
+    events_.push_back(std::move(e));
+}
+
+// --- the host's table ---
+
+void Session::rebuild_roster() {
+    // slots kept by those who have one; newcomers take the lowest free slots, a member's players in order
+    Roster r;
+    r.revision = roster_.revision + 1;
+    r.phase = roster_.phase;
+    r.max_players = config_.max_players;
+    r.settings = roster_.settings;
+    std::vector<bool> used(config_.max_players, false);
+    auto keep = [&](uint8_t member, uint8_t local, const std::string& name, bool ready) {
+        for (const SessionPlayer& old : roster_.players)
+            if (old.member == member && old.local_index == local) {
+                used[old.slot] = true;
+                r.players.push_back({old.slot, member, local, ready, name});
+                return true;
+            }
+        return false;
+    };
+    struct Want {
+        uint8_t member, local;
+        std::string name;
+        bool ready;
+    };
+    std::vector<Want> fresh;
+    auto add = [&](uint8_t member, const std::vector<std::string>& names, bool ready) {
+        for (size_t i = 0; i < names.size(); ++i)
+            if (!keep(member, static_cast<uint8_t>(i), names[i], ready))
+                fresh.push_back({member, static_cast<uint8_t>(i), names[i], ready});
+    };
+    add(kHostMember, config_.local_names, ready_);
+    for (const Member& m : members_)
+        if (m.joined) add(m.id, m.names, m.ready);
+    for (const Want& w : fresh) {
+        auto it = std::find(used.begin(), used.end(), false);
+        if (it == used.end()) break;  // (join refuses before this: full)
+        *it = true;
+        r.players.push_back({static_cast<uint8_t>(it - used.begin()), w.member, w.local, w.ready, w.name});
+    }
+    std::sort(r.players.begin(), r.players.end(), [](auto& a, auto& b) { return a.slot < b.slot; });
+    roster_ = std::move(r);
+    SessionEvent e;
+    e.kind = SessionEvent::Kind::kRosterChanged;
+    events_.push_back(std::move(e));
+}
+
+void Session::broadcast_roster() {
+    std::vector<uint8_t> body;
+    Writer w(body);
+    write_roster(w, roster_);
+    for (const Member& m : members_)
+        if (m.joined) send_engine(m.peer, kState, body);
+}
+
+// --- the public calls ---
+
+void Session::set_ready(bool ready) {
+    if (ended_ || roster_.phase != Roster::Phase::kLobby) return;
+    ready_ = ready;
+    if (host_) {
+        rebuild_roster();
+        broadcast_roster();
+    } else if (member_ != kNoMember) {
+        const std::vector<uint8_t> body{static_cast<uint8_t>(ready ? 1 : 0)};
+        send_engine(host_peer_, kReady, body);
+    }
+}
+
+bool Session::set_settings(const std::vector<uint8_t>& settings) {
+    if (!host_ || ended_ || roster_.phase != Roster::Phase::kLobby || settings.size() > kMaxSettingsSize) return false;
+    roster_.settings = settings;
+    rebuild_roster();
+    broadcast_roster();
+    return true;
+}
+
+bool Session::start(uint64_t seed) {
+    if (!host_ || ended_ || roster_.phase != Roster::Phase::kLobby) return false;
+    for (const SessionPlayer& p : roster_.players)
+        if (!p.ready) return false;
+    roster_.phase = Roster::Phase::kRunning;
+    rebuild_roster();
+    broadcast_roster();
+    std::vector<uint8_t> body;
+    Writer w(body);
+    w.u64(seed);
+    w.u32(roster_.revision);
+    for (const Member& m : members_)
+        if (m.joined) send_engine(m.peer, kStart, body);
+    SessionEvent e;
+    e.kind = SessionEvent::Kind::kStarted;
+    e.seed = seed;
+    events_.push_back(std::move(e));
+    return true;
+}
+
+bool Session::kick(uint8_t member) {
+    if (!host_) return false;
+    for (const Member& m : members_)
+        if (m.id == member) {
+            endpoint_->disconnect(m.peer, 0);  // (the kDisconnected event removes it)
+            return true;
+        }
+    return false;
+}
+
+bool Session::send(uint8_t to, Channel channel, uint32_t type, const void* data, size_t size) {
+    if (ended_ || type < kFirstGameMessageType || to == member_) return false;
+    if (host_) {
+        bool any = false;
+        for (const Member& m : members_)
+            if (m.joined && (to == kAllMembers || to == m.id)) any = endpoint_->send(m.peer, channel, type, data, size) || any;
+        return any;
+    }
+    if (member_ == kNoMember) return false;
+    if (to == kHostMember) return endpoint_->send(host_peer_, channel, type, data, size);
+    // to another guest, or to all: through the host (which also takes it itself when to is kAllMembers)
+    if (size + 6 > kMaxMessageSize) return false;
+    std::vector<uint8_t> body;
+    Writer w(body);
+    w.u8(to);
+    w.u8(static_cast<uint8_t>(channel));
+    w.u32(type);
+    w.bytes(data, size);
+    return endpoint_->send(host_peer_, channel == Channel::kReliable ? Channel::kReliable : Channel::kUnreliable, kRelay,
+                           body.data(), body.size());
+}
+
+void Session::leave(uint64_t now) {
+    if (ended_) return;
+    for (PeerId p : endpoint_->peers()) endpoint_->disconnect(p, now);
+    Event ev;
+    while (endpoint_->poll(ev)) {
+    }
+    end(Reason::kLocalClose);
+}
+
+bool Session::poll(SessionEvent& out) {
+    if (events_.empty()) return false;
+    out = std::move(events_.front());
+    events_.pop_front();
+    return true;
+}
+
+// --- events ---
+
+void Session::update(uint64_t now) {
+    if (ended_) return;
+    endpoint_->update(now);
+    Event e;
+    while (endpoint_->poll(e)) {
+        switch (e.kind) {
+            case Event::Kind::kConnected:
+                if (host_) {
+                    if (roster_.phase != Roster::Phase::kLobby) {  // (no joining a running game: later, drop-in)
+                        endpoint_->disconnect(e.peer, now);
+                        break;
+                    }
+                    Member m;
+                    m.peer = e.peer;
+                    // the lowest free member number
+                    for (uint8_t id = 1; id < kNoMember - 1; ++id) {
+                        bool taken = false;
+                        for (const Member& o : members_) taken = taken || o.id == id;
+                        if (!taken) {
+                            m.id = id;
+                            break;
+                        }
+                    }
+                    members_.push_back(std::move(m));
+                } else if (e.peer == host_peer_) {
+                    std::vector<uint8_t> body;
+                    Writer w(body);
+                    w.u8(static_cast<uint8_t>(config_.local_names.size()));
+                    for (const std::string& n : config_.local_names) w.str(n);
+                    send_engine(host_peer_, kJoin, body);
+                }
+                break;
+            case Event::Kind::kDisconnected:
+                if (host_) {
+                    auto it = std::find_if(members_.begin(), members_.end(), [&](auto& m) { return m.peer == e.peer; });
+                    if (it == members_.end()) break;
+                    const bool joined = it->joined;
+                    const uint8_t id = it->id;
+                    members_.erase(it);
+                    if (joined) {
+                        SessionEvent le;
+                        le.kind = SessionEvent::Kind::kMemberLeft;
+                        le.member = id;
+                        le.reason = e.reason;
+                        events_.push_back(std::move(le));
+                        rebuild_roster();
+                        broadcast_roster();
+                    }
+                } else if (e.peer == host_peer_) {
+                    end(e.reason, e.detail);
+                }
+                break;
+            case Event::Kind::kMessage: on_message(e); break;
+            case Event::Kind::kServerFound: break;
+        }
+        if (ended_) return;
+    }
+}
+
+void Session::on_message(const Event& e) {
+    if (host_) {
+        if (Member* m = member_by_peer(e.peer)) host_message(*m, e);
+    } else if (e.peer == host_peer_) {
+        guest_message(e);
+    }
+}
+
+void Session::host_message(Member& m, const Event& e) {
+    Reader r(e.data.data(), e.data.size());
+    if (e.type >= kFirstGameMessageType) {
+        if (!m.joined) return;
+        SessionEvent g;
+        g.kind = SessionEvent::Kind::kMessage;
+        g.member = m.id;
+        g.channel = e.channel;
+        g.type = e.type;
+        g.data = e.data;
+        events_.push_back(std::move(g));
+        return;
+    }
+    switch (e.type) {
+        case kJoin: {
+            if (m.joined) return;
+            const uint8_t count = r.u8();
+            std::vector<std::string> names;
+            for (uint8_t i = 0; i < count && r.ok(); ++i) names.push_back(r.str(kMaxNameSize));
+            if (!r.ok() || count == 0) {
+                endpoint_->disconnect(m.peer, 0);
+                return;
+            }
+            if (roster_.players.size() + count > config_.max_players) {
+                endpoint_->disconnect(m.peer, 0);  // (full: the guest sees its connection closed)
+                return;
+            }
+            m.joined = true;
+            m.names = std::move(names);
+            std::vector<uint8_t> body{m.id};
+            send_engine(m.peer, kWelcome, body);
+            rebuild_roster();
+            broadcast_roster();
+            break;
+        }
+        case kReady: {
+            const uint8_t ready = r.u8();
+            if (!r.ok() || !m.joined || roster_.phase != Roster::Phase::kLobby) return;
+            m.ready = ready != 0;
+            rebuild_roster();
+            broadcast_roster();
+            break;
+        }
+        case kRelay: {
+            const uint8_t to = r.u8();
+            const uint8_t channel = r.u8();
+            const uint32_t type = r.u32();
+            if (!r.ok() || !m.joined || type < kFirstGameMessageType || channel > 2) return;
+            const uint8_t* payload = r.cursor();
+            const size_t size = r.left();
+            if (to == kAllMembers || to == kHostMember) {
+                SessionEvent g;
+                g.kind = SessionEvent::Kind::kMessage;
+                g.member = m.id;
+                g.channel = static_cast<Channel>(channel);
+                g.type = type;
+                g.data.assign(payload, payload + size);
+                events_.push_back(std::move(g));
+            }
+            std::vector<uint8_t> body;
+            Writer w(body);
+            w.u8(m.id);
+            w.u32(type);
+            w.bytes(payload, size);
+            for (const Member& o : members_)
+                if (o.joined && o.id != m.id && (to == kAllMembers || to == o.id))
+                    endpoint_->send(o.peer, e.channel, kRelayed, body.data(), body.size());
+            break;
+        }
+        default: break;  // (a guest has no business sending the host's types)
+    }
+}
+
+void Session::guest_message(const Event& e) {
+    Reader r(e.data.data(), e.data.size());
+    SessionEvent g;
+    if (e.type >= kFirstGameMessageType) {
+        if (member_ == kNoMember) return;
+        g.kind = SessionEvent::Kind::kMessage;
+        g.member = kHostMember;
+        g.channel = e.channel;
+        g.type = e.type;
+        g.data = e.data;
+        events_.push_back(std::move(g));
+        return;
+    }
+    switch (e.type) {
+        case kWelcome: {
+            const uint8_t id = r.u8();
+            if (!r.ok() || member_ != kNoMember || id == kHostMember || id >= kAllMembers) return;
+            member_ = id;
+            g.kind = SessionEvent::Kind::kJoined;
+            g.member = id;
+            events_.push_back(std::move(g));
+            if (ready_) set_ready(true);  // (asked before the welcome)
+            break;
+        }
+        case kState: {
+            Roster next;
+            if (!read_roster(r, next) || next.revision <= roster_.revision) return;
+            roster_ = std::move(next);
+            g.kind = SessionEvent::Kind::kRosterChanged;
+            events_.push_back(std::move(g));
+            break;
+        }
+        case kStart: {
+            const uint64_t seed = r.u64();
+            const uint32_t revision = r.u32();
+            if (!r.ok() || revision != roster_.revision) return;  // (the table comes before the start: same order)
+            g.kind = SessionEvent::Kind::kStarted;
+            g.seed = seed;
+            events_.push_back(std::move(g));
+            break;
+        }
+        case kRelayed: {
+            const uint8_t from = r.u8();
+            const uint32_t type = r.u32();
+            if (!r.ok() || member_ == kNoMember || type < kFirstGameMessageType) return;
+            g.kind = SessionEvent::Kind::kMessage;
+            g.member = from;
+            g.channel = e.channel;
+            g.type = type;
+            g.data.assign(r.cursor(), r.cursor() + r.left());
+            events_.push_back(std::move(g));
+            break;
+        }
+        default: break;
+    }
+}
+
+}  // namespace rac::net

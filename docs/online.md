@@ -378,3 +378,28 @@ ep.connect(address, now);                                    // kConnected, or k
 - The bug the tests found on the way: before a peer has received anything, the ack fields of its packets meant nothing, but
   were read as acknowledging packet 0, and a reliable message lost in it was never resent (the reliable stream then stopped).
   Fixed by DATA's flag bit 0 (the acks are valid), part of 1.0's layout.
+
+### 9.9 The session: host, guests, the player table, the lobby (N2)
+
+`Session` (`rac/net/session.h`) runs a game session on an Endpoint: one host and the guests that join it.
+
+- **Star-shaped**: every guest connects to the host only, and the host relays a guest's messages to the others. A guest needs
+  one reachable address, the host's; a relay server later changes nothing above it.
+- **Members and players are apart** (section 4, item 1): a member is a machine (the host is member 0); each brings one or more
+  local players (a couch), and each player gets a slot, 0 .. `max_players` - 1, the game's `PlayerId`. A slot stays its
+  player's while others join, leave or change their readiness; newcomers take the lowest free slots.
+- **The host's table is the truth**: each change goes to every guest as a whole new table with a higher revision (as a block
+  when it exceeds one message), never as edits, so guests cannot drift from it.
+- **The lobby**: readiness per member, the game's settings (a blob of up to 512 bytes: mode, map, rules), `start(seed)` once
+  every member is ready; the start names the table's revision, so the seed, the settings and the table are final together.
+  Nobody joins a running session (drop-in is later); a full one refuses.
+- **Messages between members**: `send(member or kAllMembers, channel, type, ...)`, game types only; events carry the sender's
+  member. A guest's message to another guest goes through the host (sequenced ones then arrive as unreliable).
+- **Wire**: engine message types 2 .. 8 on the reliable channel (join, welcome, table, ready, start, relay, relayed), delivered
+  by the Endpoint only on connections that agreed the capability `engine.session` 1, which Session adds as required.
+
+Proof: `net_session`: a host and two guests (one with two local players) with the same table everywhere, slots 0 .. 3; a
+fifth player refused (full); settings, readiness, a start refused until all are ready, then the seed everywhere and the slots
+unchanged; a join to a running session refused; messages host to guest, guest to host, guest to guest (relayed), guest to
+all; a guest leaving (its players gone everywhere); the host leaving (the session over for the guest); and a table of 64
+players with 32-byte names and 512 bytes of settings (a block) the same on nine guests.

@@ -39,6 +39,10 @@ inline constexpr uint32_t kFirstGameMessageType = 256;
 inline constexpr uint32_t kEngineBlockPart = 1;   // a piece of a block (endpoint.h, send_block): capability engine.block
 inline constexpr const char* kCapabilityBlock = "engine.block";
 inline constexpr size_t kMaxBlockSize = 16u << 20;  // 16 MiB (16,578 pieces: within the reliable queue)
+// 2 .. 15: Session's (session.h), delivered by the Endpoint only on a connection that agreed engine.session
+inline constexpr uint32_t kFirstSessionMessageType = 2;
+inline constexpr uint32_t kLastSessionMessageType = 15;
+inline bool is_session_message_type(uint32_t t) { return t >= kFirstSessionMessageType && t <= kLastSessionMessageType; }
 
 inline constexpr size_t kMaxBuildSize = 64;
 inline constexpr size_t kMaxCapabilities = 64;

@@ -178,7 +178,8 @@ void Endpoint::broadcast(Channel channel, uint32_t type, const void* data, size_
 bool Endpoint::send_block(PeerId id, uint32_t type, const void* data, size_t size) {
     auto it = peers_.find(id);
     if (it == peers_.end() || it->second->state != Peer::State::kConnected || size > kMaxBlockSize ||
-        type < kFirstGameMessageType)
+        (type < kFirstGameMessageType &&
+         !(is_session_message_type(type) && it->second->negotiation.version_of("engine.session"))))
         return false;
     Peer& p = *it->second;
     if (p.negotiation.version_of(kCapabilityBlock) == 0) return false;
@@ -682,7 +683,9 @@ void Endpoint::on_data(const Address& from, Reader& r, uint64_t now) {
             const size_t n = b.left();
             const bool fresh = off == 0;
             // a piece that does not continue the open block (or opens one with a bad size) closes it: nothing delivered
-            if (!b.ok() || total > kMaxBlockSize || btype < kFirstGameMessageType || static_cast<size_t>(off) + n > total ||
+            const bool type_ok = btype >= kFirstGameMessageType ||
+                                 (is_session_message_type(btype) && p->negotiation.version_of("engine.session"));
+            if (!b.ok() || total > kMaxBlockSize || !type_ok || static_cast<size_t>(off) + n > total ||
                 (fresh ? false : (!p->block_open || btype != p->block_type || total != p->block_size ||
                                   off != p->block.size()))) {
                 ++p->stats.messages_unknown;
@@ -711,7 +714,8 @@ void Endpoint::on_data(const Address& from, Reader& r, uint64_t now) {
             events_.push_back(std::move(e));
             return;
         }
-        if (type < kFirstGameMessageType) {  // (an engine type this build does not know)
+        if (type < kFirstGameMessageType &&
+            !(is_session_message_type(type) && p->negotiation.version_of("engine.session"))) {  // (unknown here)
             ++p->stats.messages_unknown;
             return;
         }

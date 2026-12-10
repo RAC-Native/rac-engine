@@ -32,7 +32,7 @@ set(RAC_GAME_MODULES net)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../.. engine)
 
 enable_testing()
-foreach(t wire protocol endpoint udp)
+foreach(t wire protocol endpoint udp session)
     add_executable(net_${t} test_${t}.cpp)
     target_link_libraries(net_${t} PRIVATE rac::net)
     add_test(NAME net_${t} COMMAND net_${t})

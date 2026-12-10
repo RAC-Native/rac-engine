@@ -4,9 +4,10 @@
 #   rac/net/address.h     IPv4 / IPv6 / loopback addresses
 #   rac/net/protocol.h    the protocol's version, packet kinds, refusal reasons, Hello and capability negotiation, the cookie
 #   rac/net/transport.h   UdpTransport (POSIX, Winsock), LoopbackNetwork (a simulated network for tests)
-#   rac/net/endpoint.h    Endpoint: handshake, unreliable / sequenced / reliable channels, acknowledgements, LAN discovery
+#   rac/net/endpoint.h    Endpoint: handshake, unreliable / sequenced / reliable channels, blocks, LAN discovery
+#   rac/net/session.h     Session: host and guests, the player table, the lobby, the start, messages between members
 # No knob, no environment variable, no dependency but the OS (ws2_32 on Windows).
-rac_engine_add_module(net SOURCES protocol.cpp loopback.cpp udp.cpp endpoint.cpp)
+rac_engine_add_module(net SOURCES protocol.cpp loopback.cpp udp.cpp endpoint.cpp session.cpp)
 if(WIN32)
     target_link_libraries(rac_net PRIVATE ws2_32)
 endif()
