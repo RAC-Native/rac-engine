@@ -17,6 +17,10 @@ rac::content. Two layers, each run on its own or both:
                                                            says the copy was used ("disc file ... from ...") and the
                                                            wrong size refused
 
+  parity   the same game source built twice, with the engine it pins (--reference-game) and with this one (--game): the
+           Arena's 39 test modes and the SDK probe (tools/checks/sdk_probe, the 39 services and 6 callbacks the Arena does
+           not use), both plugins built with the engine's profile and given as prebuilt; each run's trace byte-identical
+           and every plugin log line the same (docs/modding.md, section 13)
   levels   the editor's workflow on each of RAC1's 19 levels (levels()): the gameplay file through the document and the
            editor's model byte-identical, the mod's files unedited the disc's; then three still mobys moved, a tie raised
            with its collision, a shrub copied, all levels in one mod, and a run into each level (the disc's and the mod's)
@@ -53,6 +57,9 @@ rac::content. Two layers, each run on its own or both:
     python3 tools/checks/arena_acceptance.py tours --game <rac1 tree, built> --assets <its assets> --mods <its mods dir>
             --baseline <golden traces dir> --out <scratch> [--lock <game.lock>] [--memory 6G]
     python3 tools/checks/arena_acceptance.py editor   (the arguments of tours)
+    python3 tools/checks/arena_acceptance.py parity --game <rac1, this engine> --assets <its assets> --mods <its mods dir>
+            --reference-game <the same rac1, its pinned engine> --reference-assets <its assets> --out <scratch>
+            [--lock ...] [--memory ...] [--only arena_rail,probe_veldin]
 
 The game, its assets and the baseline are only read: the runs write their traces and logs under --out, and the game what
 it writes itself under --assets (give it a private copy where another run uses the same tree: a gate). With --lock, each
@@ -931,9 +938,107 @@ def veldin_leg(a, out, name, what, edit, extra=""):
     return bad + check(run_dir)
 
 
+# The Arena's own test modes (RAC1_MOD_TEST, its plugin's test callback): each a part of the mod played headless. The
+# parity layer runs them all; arena_menushot* and arena_resultshot are screenshots' (the same as arena_menu / a won banner).
+ARENA_MODES = (["arena", "arena_near", "arena_win", "arena_lava", "arena_look", "arena_tower", "arena_fall", "arena_bombs",
+                "arena_rail", "arena_course", "arena_fuga", "arena_go", "arena_mine_send", "arena_zap", "arena_texts",
+                "arena_hubwalk", "arena_doom", "arena_resultshot", "arena_dump"] + [f"arena_ch{i}k" for i in range(20)])
+PROBE = os.path.join(ENGINE, "tools", "checks", "sdk_probe")
+
+
+def plugin_lines(log):
+    """The plugins' own log lines ([mod <folder>] ...) and the mod layer's, the builds' paths written alike."""
+    out = []
+    with open(log, "rb") as f:
+        for raw in f.read().replace(b"\0", b"").decode("utf-8", "replace").splitlines():
+            if raw.startswith("[mod"):
+                out.append(re.sub(r"[^\s(]*/(generated/mods|mods)/", r"<\1>/", raw))
+    return out
+
+
+def parity(a):
+    """The same rac1 source built twice, with the engine it pins (--reference-game) and with this engine (--game): the
+    Arena's every test mode and the SDK probe (tools/checks/sdk_probe: each ABI 19 service and callback the Arena does not
+    use), the behaviour traces byte-identical and the plugins' log lines the same. Both plugins are built here with the
+    engine's profile (sdk/profiles) and given to both games as prebuilt (plugin/prebuilt/), so the only difference
+    between the two runs of a mode is the engine."""
+    out = os.path.abspath(a.out)
+    os.makedirs(out, exist_ok=True)
+    sys.path.insert(0, os.path.join(a.game, "tools", "behav_trace"))
+    import verify_trace  # noqa: E402  (the game's)
+    libs = {}
+    for name, src in (("night-arena", os.path.join(os.path.abspath(a.mods), "night-arena", "plugin")),
+                      ("sdk-probe", os.path.join(PROBE, "plugin"))):
+        tmp = os.path.join(out, "plugin-src", name)
+        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.copytree(src, tmp, ignore=shutil.ignore_patterns("prebuilt"))
+        libs[name] = build_plugin(tmp, PROFILE, os.path.join(out, "plugin-engine", name))
+    builds = {"reference": (os.path.abspath(a.reference_game), a.reference_assets), "engine": (a.game, a.assets)}
+    bad = 0
+    for b, (game, assets) in builds.items():
+        d = os.path.join(out, b)
+        private_assets(assets, os.path.join(d, "assets"))
+        mods = os.path.join(d, "mods")
+        shutil.rmtree(mods, ignore_errors=True)
+        shutil.copytree(os.path.join(os.path.abspath(a.mods), "night-arena"), os.path.join(mods, "night-arena"))
+        shutil.copytree(PROBE, os.path.join(mods, "sdk-probe"))
+        for name, lib in libs.items():
+            pdir = os.path.join(mods, name, "plugin")
+            shutil.rmtree(pdir)
+            os.makedirs(os.path.join(pdir, "prebuilt"))
+            shutil.copyfile(lib, os.path.join(pdir, "prebuilt", os.path.basename(lib)))
+        r = subprocess.run(f"cd {game} && env RAC1_DEBUG_TOOLS=1 RAC1_ASSETS={d}/assets RAC1_MODS_DIR={mods} "
+                           f"./build/rac1-native --setup --mod-plugins", shell=True, capture_output=True, text=True)
+        built = [os.path.join(d, "assets", "generated", "mods", n, "plugin", os.path.basename(libs[n])) for n in libs]
+        bad += say(r.returncode == 0 and all(os.path.exists(p) and filecmp.cmp(p, libs[n], shallow=False)
+                                             for p, n in zip(built, libs)),
+                   f"{b}: the setup took both prebuilt plugins (the engine profile's) as they are")
+    scope = f"systemd-run --user --scope -q -p MemoryMax={a.memory} -p MemorySwapMax=0 " if a.memory else ""
+    lock = f"flock {a.lock} " if a.lock else ""
+    # (4200 frames: the Arena's level starts near frame 1500 of a run, after the title and the load, so a mode gets about
+    # 2700 frames of play: past frame 420, where the challenges, the escape and the course begin)
+    runs = [(m, f"RAC1_GOTO=night-arena@60 RAC1_SECTION_SYNC=1 RAC1_MOD_TEST={m}", 4200) for m in ARENA_MODES]
+    runs += [("probe_veldin", "RAC1_GOTO=0@80", 1200)]
+    only = set(a.only.split(",")) if a.only else None
+    stopped = []
+    for name, env, frames in runs:
+        if only and name not in only:
+            continue
+        got = {}
+        for b, (game, _) in builds.items():
+            d = os.path.join(out, b)
+            tr, log = os.path.join(d, name + ".r1bt"), os.path.join(d, name + ".log")
+            subprocess.run(f"cd {game} && {lock}{scope}env RAC1_HEADLESS=1 RAC1_FRAMES={frames} RAC1_BEHAV_TRACE={tr} "
+                           f"RAC1_NO_MOVIES=1 RAC1_MODS=1 RAC1_MOD_CODE=1 RAC1_DEBUG_TOOLS=1 RAC1_ASSETS={d}/assets "
+                           f"RAC1_MODS_DIR={d}/mods {env} ./build/rac1-native > {log} 2>&1", shell=True)
+            got[b] = (tr, plugin_lines(log) if os.path.exists(log) else [])
+        (ta, la), (tb, lb) = got["reference"], got["engine"]
+        if not (os.path.exists(ta) and os.path.exists(tb)):
+            bad += say(False, f"{name}: no trace")
+            continue
+        fatal = {b: [l for l in open(os.path.join(out, b, name + ".log"), "rb").read().decode("utf-8", "replace")
+                     .splitlines() if l.startswith("[fatal]")][:1] for b in builds}
+        try:
+            same, msg = verify_trace.compare_files(ta, tb, 0.0, 5)
+            msg = msg.strip().splitlines()[-1][:60]
+        except ValueError as e:  # (a run the game stopped: its last frame cut short; the same bytes on both is parity)
+            same, msg = filecmp.cmp(ta, tb, shallow=False), f"cut short ({str(e).split(': ', 1)[-1]})"
+            msg += ", byte-identical" if same else ", DIFFERENT"
+        probe = sum("probe:" in l for l in lb)
+        ok = same and la == lb and probe >= 30 and fatal["reference"] == fatal["engine"]
+        bad += say(ok, f"{name}: trace {msg}; {len(lb)} plugin lines "
+                       f"({probe} the probe's) {'the same' if la == lb else 'DIFFER'}")
+        if fatal["engine"]:
+            stopped.append(f"{name}: {fatal['engine'][0]}" + (" (the same with the reference engine)"
+                                                             if fatal["reference"] == fatal["engine"] else ""))
+    for line in stopped:
+        print("NOTE  the game stopped in " + line, flush=True)
+    return bad
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("layer", choices=("static", "tours", "editor", "levels"))
+    ap.add_argument("layer", choices=("static", "tours", "editor", "levels", "parity"))
     ap.add_argument("--game", required=True)
     ap.add_argument("--plugin")
     ap.add_argument("--assets")
@@ -942,7 +1047,10 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--lock")
     ap.add_argument("--memory")
-    ap.add_argument("--only", help="editor: only these Veldin legs (comma-separated names), the rest skipped")
+    ap.add_argument("--only", help="editor: only these Veldin legs; levels: these levels; parity: these runs "
+                                   "(comma-separated), the rest skipped")
+    ap.add_argument("--reference-game", help="parity: the same game source built with the engine it pins")
+    ap.add_argument("--reference-assets", help="parity: that build's assets")
     ap.add_argument("--setup-mods-dir", action="store_true",
                     help="editor: the game has tests/build/rac1/setup-mods-dir.patch: check its setup honours RAC1_MODS_DIR")
     a = ap.parse_args()
@@ -951,6 +1059,10 @@ def main():
         if not a.plugin:
             ap.error("static needs --plugin")
         bad = static(a)
+    elif a.layer == "parity":
+        if not (a.assets and a.mods and a.reference_game and a.reference_assets):
+            ap.error("parity needs --assets, --mods, --reference-game and --reference-assets")
+        bad = parity(a)
     else:
         if not (a.assets and a.mods and a.baseline):
             ap.error(f"{a.layer} needs --assets, --mods and --baseline")

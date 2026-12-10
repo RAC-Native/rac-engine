@@ -579,6 +579,91 @@ to revisit before its step lands:
    wanted inside one session.
 5. **Online: [online.md](online.md)** owns it; section 9 here maps its contract items onto mods and the SDK.
 
+## 13. SDK parity with rac1's first SDK (2026-12-10)
+
+The rule (section 1): what rac1's mod system allowed at ABI 19 must still be allowed, the same, on the engine. This section
+lists every feature of that system and how far the engine's path is proven to carry it. rac1 `main` (`cb99b233`, the
+released SDK) was read only, from its git objects; nothing of its worktrees was built or written.
+
+**main against the game the engine is checked on.** Every engine-side proof runs on rac1 `39677a71` (`native/1.0`, 261
+commits past main). Between the two: `sdk/`, `docs/mods.md`, `docs/sdk.md` and `docs/custom-levels.md` are identical; of the
+mod system's code only three files changed, none dropping a feature: `runtime/kernel/mods.cpp` and `src/setup/level_compose.cpp`
+find the generated and disc folders through `io::asset_path` / `disc_files_dir()` instead of a fixed `assets/`, and
+`advanced.cpp` / `mod_code.cpp` moved the plugins' and level mods' save items into `save_system`'s item list (written the
+same way, `level_slots_pc_items`, `mod_code_pc_items`) and flush the game's state objects before a plugin reads memory and
+journal it after a plugin writes. Every test switch (`RAC1_MODS`, `RAC1_MOD_CODE`, `RAC1_MODS_DIR`, `RAC1_MODS_FILE`,
+`RAC1_TEX_DUMP`, `RAC1_MOD_TEST`) and `prebuilt/` exist in both. So proofs on `39677a71` speak for main's features.
+
+**How each is proven**, three tiers, named as they are:
+
+- **(a) run, the same:** the feature runs on the engine and its behaviour trace is byte-identical (against main's golden
+  traces in `tours`; against the same game built with the engine it pins in `parity`).
+- **(b) layout:** the entry is at its place in the engine's profile (`sdk_baseline.py`) and a plugin built with it is
+  byte-identical; not run.
+- **(c) rac1's own code:** the feature is rac1's code running on top of the engine, unchanged by it, and shown not broken by
+  the runs above. It is not the engine's yet: it moves behind the engine's interfaces in the step named.
+
+**The parity layer** (`tools/checks/arena_acceptance.py parity`) closes the gap between (b) and (a). The same rac1 source
+(`39677a71` + M1 + `setup-mods-dir.patch`) built twice: with the engine it pins (`433a3094`) and with this branch's. The
+Arena's plugin and `tools/checks/sdk_probe` (a code mod calling, harmlessly, each of the 39 services and 6 callbacks the
+Arena does not use, logging each result) are built once with the engine's profile (`sdk/profiles`) and given to both games
+as `prebuilt/`: the only difference between the two runs of a mode is the engine. Then every Arena test mode (39: the hub,
+the lava, the towers, the bombs, the rails, the course, the escape, the mines, the texts, the 20 challenges with an enemy
+taken away every 1.5 s, ...) and the probe on Veldin, each trace compared byte for byte and every plugin log line compared.
+**Run on 2026-12-11** (rac1 `39677a71` + M1 + the setup patch; reference engine `433a3094`, this branch at the commit that
+adds the layer; scratch trees, private assets): **42 of 42 passed.** Both games took the two prebuilt plugins byte for byte;
+the 39 Arena modes (4,200 frames each, about 2,700 of play: the challenges reach their second wave with enemies killed,
+the escape and the course their second phase, "Pioggia di fuoco" 12 bombs landed) and the probe on Veldin gave
+byte-identical traces and the same plugin lines (the probe's 81 in each Arena run). An earlier form of the probe set a
+checkpoint at the origin in the Arena's session and made Ratchet respawn there, which stopped the game on both engines
+alike: the probe now sets the current checkpoint again as it is, and the layer reports a stopped game (`NOTE`) and
+compares the cut trace byte for byte.
+
+| feature (rac1 main, `docs/mods.md` / `docs/sdk.md`) | who does it on the engine | proof | tier |
+|---|---|---|---|
+| the mods folder, `.`/`_` skipped | `rac::content` (M1) | `tours`: tours 07/08 `[mods]` lines main's | (a) |
+| `mod.json`: name, author, version, description, priority, `kind: "level"` | rac1 `mods.cpp`, lookups through `rac::content` | `tours`, `parity` (the probe's own manifest read and listed) | (a) |
+| load order, conflicts | `rac::content` (M1) | `tests/content` against rac1's own functions; `tours` | (a) |
+| on / off / on-code, `mods.txt`, Options > Mods, "Mods on: N" | rac1 `mods_menu.cpp` | the runs above (`RAC1_MODS`, `RAC1_MOD_CODE`); the menu itself not run | (c), M3 era |
+| disc files (same size, per region) | `rac::content` (M1); the editor's cook writes them (sections 8.1, 8.2) | `tours`: the disc's own `data.wad` as a mod's used, a wrong size refused; `editor`/`levels`: 19 levels' cooked files read | (a) |
+| textures by hash, `RAC1_TEX_DUMP` | rac1 `texture_mods.cpp`, files through `rac::content` | `tours` (a texture mod present: trace the same); the dump not run | (a) lookup, (c) dump |
+| level mods: `level/level.txt` composed by the setup | rac1 `level_compose.cpp`; its stamps are the engine's `Cooker` stamps bit for bit (M4) | `tours` 07/08; `editor` (an edited Arena composed and played); `parity` | (c), M4 |
+| level.txt's line kinds (about 40 in main's reference) | the editor reads and writes all of them (`level_source.py`: no line kept whole; `level_model.py`: positions of moby, object, hero, ship, checkpoint, entry, trigger, rail, path) | the Arena's level.txt byte-identical through both; the rest edited as text | (a) as data |
+| sessions, sections, game worlds, hero modes, bosses, rails, base levels, imports (the open engine) | rac1's code | the Arena uses each: `parity` runs them (`arena_fuga`: the escape, Batalia's rail, Umbris's boss; `arena_go`: a world section; `arena_rail`, `arena_course`) | (c) behaviour, (a) through the SDK |
+| the asset pool (`data/pool`) | rac1 `pool.cpp` | used by the Arena's imports in the runs above | (c) |
+| code: plugins built from source by the setup | rac1 `mod_plugins.cpp` with `RAC1_SDK` | `static`: the Arena built with the engine's profile byte-identical | (b) build, (c) builder |
+| code: `prebuilt/` | rac1 `mod_plugins.cpp` | `parity`: both plugins given as prebuilt, taken as they are | (a) |
+| ABI 19 services, 128 | the profile (M2); rac1 `mod_code.cpp` gives the table | `sdk_baseline.py` every entry at its place; `parity`: 89 called by the Arena's modes, the other 39 by the probe | (a) |
+| ABI 19 callbacks, 19 | the same | `parity`: 13 set by the Arena, the other 6 by the probe (`camera` counted; `object_update`, `trigger`, `session_save`, `session_load`, `shutdown` set: called where the level has their event) | (a) set and called where the run reaches them |
+| the raw memory (`ram`, `sw`..., `ov`, `ee_alloc`) | the same; after rac1's stage 10 the legacy view (section 3) | the Arena's 134 raw reads and 41 writes in every mode, `parity` | (a) today |
+| saves: a plugin's bytes in `save<N>.pc` | rac1 `save_system` (card form: `save<N>.pc` as main) | not run here: no mode saves and loads; main's saves read by `39677a71` is rac1's thread's gate | (c), open |
+| bundled mods (`bundled-mods/`, `.bundled-mod`) | rac1 `tools/bundled_mods.py` | not run here (the Arena is installed from `examples/` in the test tree) | (c) |
+| headless vanilla unless `RAC1_MODS=1` | rac1 | `tours`: tour 00 with `RAC1_MODS=0` byte-identical | (a) |
+| WebAssembly plugins (not in main) | `rac::script` (M7) | 6 services of 128 | new, not a regression |
+
+**Daino's Arena through the new path.** In `parity`'s engine run the Arena is the engine's from end to end as far as the
+engine reaches today: its plugin built with the engine's profile (`sdk/profiles`), found and loaded through `rac::content`
+(M1), on rac1 built with this branch's engine; every one of its 39 test modes plays the same as on the engine rac1 pins.
+What it still lacks to be the engine's mod entirely, none of it a regression (each runs, as rac1's code):
+
+| missing | why it matters | step |
+|---|---|---|
+| typed services | the Arena reads the game's memory at fixed places (134 reads, 41 writes; through `ov()` the text list, the item table): it would break on a game whose memory is laid out otherwise, and on rac1 after its stage 10 without the legacy view | M3 (ABI 20), then the Arena moved group by group |
+| its level composed by the engine | `level.txt` to the level's files is rac1's composer (4,088 lines); the engine has the stamps and the interface (M4) | M4: the composer behind `Cooker` (rac1's thread) |
+| its plugin built by the engine | the setup's plugin builder is rac1's | M4: the builder behind `Cooker` |
+| wasm | the Arena as a portable plugin: 6 of 128 services exist | M7, after M3 |
+| another game | its levels are RAC1's (Kalebo III as base, Quartu, Batalia, Rilgar, Umbris as worlds) | cross-game assets (section 8, level 1) |
+| the editor drawing it in the game | the editor shows its collision from above; editing inside the running game is section 7's edit mode | M5 next |
+
+**What is left, and where:**
+
+1. The menu, the bundled mods, the texture dump and the saves run as rac1's code: proven only not broken. They move behind
+   `rac::content` and `Cooker` in rac1's thread's steps (M1 applied, then M4's composer and plugin builder behind `Cooker`).
+2. A save made on main loaded by `39677a71` with mods on: rac1's gate, not this branch's.
+3. The probe calls services with harmless arguments (a missing name, handle 0): it proves the same answers on both
+   engines, not every path inside each service. The Arena's modes carry the real paths of the 89 it uses.
+4. The editor positions 9 line kinds; `death_height` and `offset` are edited as text (no position on the map yet).
+
 ## Appendix A: rac1's SDK at ABI 19, the baseline
 
 From `sdk/rac1_mod.h` at rac1 `native/1.0` `39677a71` (`main` `cb99b233` has the same file). Section 3's rule keeps every entry
