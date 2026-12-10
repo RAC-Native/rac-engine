@@ -147,3 +147,19 @@ need no new mechanism.
     nested zones in all three forms, and the sound's lane leaves one zone open across the frame mark. The replay checks
     every frame's lane times against its own account: 2,995 frame-lanes, none differ. Two runs give the same bytes.
   - Still to do for rac2 (L3): comparing against rac2's own profiler needs its GPU lanes and vsyncs.
+- **L3** (branch `profiler-l3`, on `profiler-l2`): the GPU's lanes and the vsyncs.
+  - `RAC_PROF_GPU_LANES 1` with `RAC_PROF_GPU_LANE(id, name)`, plus `gpu_time(g, begin, end, submit)` (any thread, counted
+    in the frame it is read back in, as in rac2) and `gpu_unavailable(why)`. Each frame gets each lane's time and its
+    command buffers, and with no `GpuApi` its GPU busy time is the sum of its lanes.
+  - The CSV gets `gpu lane:` columns and the dump a line per lane plus the note. A trace gets tracks 30 + g, calibrated as
+    rac2 does (the largest submit - begin).
+  - Without a GPU query side, the CSV row is written at the frame's end. Before, a game with neither OpenGL nor a
+    `GpuApi` got no CSV rows; no game was in that case.
+  - `vsync_mark()` / `vsyncs_total()` are always there: `FrameRec::steps` is `frame_steps` plus the frame's vsyncs, and a
+    trace gets the vsyncs' track (29) once there was one. Nothing changes for a game that never calls them.
+  - The replay: rac3's and rac1's zones.def give engine-1.0's bytes. The lanes' replay also pushes command buffers from
+    the drawing's lane and vsyncs from the game's lane, and checks each frame's GPU lanes, counts and steps: 4,792 checks,
+    none differ.
+  - Left for L4, with rac2's renderer: `set_gpu_info` (rac2's `Resources` fields for Metal and the Vulkan budget, which
+    the engine's struct lacks; changing that struct changes every game's units that read it, so it waits for rac2's
+    switch), and the dump's GPU wording for pushed lanes ("frames read back").

@@ -172,6 +172,26 @@ std::atomic<int64_t> g_part_ns[kPartCount];
 std::atomic<bool> g_trace_on{false};
 std::vector<TraceEv> g_worker_trace;
 std::unordered_map<uint64_t, std::string> g_thread_names;
+std::atomic<int> g_vsyncs{0};
+std::atomic<uint64_t> g_vsync_total{0};
+double g_last_vsync = 0;  // (tracing: the last vsync's time; under g_jobs_mutex)
+#if RAC_PROF_GPU_LANES
+const char* const kGpuLaneNames[kGpuLaneCount] = {
+#define RAC_PROF_GPU_LANE(id, name) name,
+#include <rac/profiler/zones.def>
+};
+constexpr int kGpuLaneTrack = 30, kVsyncTrack = 29;  // (a trace's tracks: GPU lane g, 30 + g; the game's vsyncs)
+std::atomic<int64_t> g_gpu_lane_us[kGpuLaneCount];
+std::atomic<int> g_gpu_lane_n[kGpuLaneCount];
+struct GpuEv {
+    int lane;
+    double begin, end, submit;
+};
+std::vector<GpuEv> g_gpu_trace;  // (under g_jobs_mutex)
+std::string g_gpu_note;          // (gpu_unavailable; under g_jobs_mutex)
+#else
+constexpr int kVsyncTrack = 29;
+#endif
 thread_local bool t_main = false;
 thread_local bool t_game = false;
 #if RAC_PROF_LANES
@@ -210,6 +230,9 @@ void csv_header(std::FILE* f) {
 #endif
 #if RAC_PROF_LANES
     for (int l = 0; l < kLaneCount; ++l) std::fprintf(f, ",\"lane busy: %s\",\"lane wait: %s\"", kLaneNames[l], kLaneNames[l]);
+#endif
+#if RAC_PROF_GPU_LANES
+    for (int g = 0; g < kGpuLaneCount; ++g) std::fprintf(f, ",\"gpu lane: %s\",\"gpu lane n: %s\"", kGpuLaneNames[g], kGpuLaneNames[g]);
 #endif
     std::fprintf(f, "\n");
 }
@@ -271,6 +294,9 @@ void csv_row(std::FILE* f, const FrameRec& r) {
 #endif
 #if RAC_PROF_LANES
     for (int l = 0; l < kLaneCount; ++l) std::fprintf(f, ",%.4f,%.4f", r.lane_busy[l], r.lane_wait[l]);
+#endif
+#if RAC_PROF_GPU_LANES
+    for (int g = 0; g < kGpuLaneCount; ++g) std::fprintf(f, ",%.4f,%d", r.gpu_lane[g], r.gpu_lane_n[g]);
 #endif
     std::fprintf(f, "\n");
 }
@@ -340,6 +366,15 @@ void trace_write(State& s) {
         std::lock_guard<std::mutex> lk(g_jobs_mutex);
         s.trace.insert(s.trace.end(), g_worker_trace.begin(), g_worker_trace.end());
         g_worker_trace.clear();
+#if RAC_PROF_GPU_LANES
+        // (the GPU's clock against the steady clock: a command buffer cannot start before it was submitted, so the offset is the
+        // largest submit - begin, exact for those that found the GPU idle)
+        double offset = -1e300;
+        for (const GpuEv& g : g_gpu_trace) offset = std::max(offset, g.submit - g.begin);
+        for (const GpuEv& g : g_gpu_trace) s.trace.push_back({kGpuLaneNames[g.lane], kGpuLaneTrack + g.lane, g.begin + offset, g.end - g.begin});
+        g_gpu_trace.clear();
+#endif
+        g_last_vsync = 0;
     }
     std::FILE* f = std::fopen(s.trace_path.c_str(), "w");
     if (f == nullptr) {
@@ -354,6 +389,12 @@ void trace_write(State& s) {
     };
     for (int t = 0; t < static_cast<int>(std::size(tracks)); ++t) std::fprintf(f, "{\"ph\":\"M\",\"pid\":1,\"tid\":%d,\"name\":\"thread_name\",\"args\":{\"name\":\"%s\"}},\n", t, tracks[t]);
     std::fprintf(f, "{\"ph\":\"M\",\"pid\":1,\"tid\":9,\"name\":\"thread_name\",\"args\":{\"name\":\"host frames\"}},\n");
+#if RAC_PROF_GPU_LANES
+    for (int g = 0; g < kGpuLaneCount; ++g)
+        std::fprintf(f, "{\"ph\":\"M\",\"pid\":1,\"tid\":%d,\"name\":\"thread_name\",\"args\":{\"name\":\"GPU: %s\"}},\n", kGpuLaneTrack + g, kGpuLaneNames[g]);
+#endif
+    if (g_vsync_total.load(std::memory_order_relaxed) != 0)
+        std::fprintf(f, "{\"ph\":\"M\",\"pid\":1,\"tid\":%d,\"name\":\"thread_name\",\"args\":{\"name\":\"game vsyncs\"}},\n", kVsyncTrack);
 #if RAC_PROF_LANES
     for (int l = 1; l < kLaneCount; ++l)
         std::fprintf(f, "{\"ph\":\"M\",\"pid\":1,\"tid\":%d,\"name\":\"thread_name\",\"args\":{\"name\":\"lane: %s\"}},\n", kLaneTrack + l, kLaneNames[l]);
@@ -686,6 +727,34 @@ const char* part_name(int p) { return kPartNames[std::clamp(p, 0, kPartCount - 1
 #endif
 
 void game_thread_attach() { t_game = true; }
+
+void vsync_mark() {
+    g_vsyncs.fetch_add(1, std::memory_order_relaxed);
+    g_vsync_total.fetch_add(1, std::memory_order_relaxed);
+    if (g_trace_on.load(std::memory_order_relaxed)) {
+        const double t = now_ms();
+        std::lock_guard<std::mutex> lk(g_jobs_mutex);
+        if (g_last_vsync != 0) g_worker_trace.push_back({"vsync", kVsyncTrack, g_last_vsync, t - g_last_vsync});
+        g_last_vsync = t;
+    }
+}
+uint64_t vsyncs_total() { return g_vsync_total.load(std::memory_order_relaxed); }
+#if RAC_PROF_GPU_LANES
+const char* gpu_lane_name(int g) { return kGpuLaneNames[std::clamp(g, 0, kGpuLaneCount - 1)]; }
+void gpu_time(GpuLane g, double begin_ms, double end_ms, double submit_ms) {
+    if (!on() || g < 0 || g >= kGpuLaneCount) return;
+    g_gpu_lane_us[g].fetch_add(std::llround(std::max(0.0, end_ms - begin_ms) * 1000.0), std::memory_order_relaxed);
+    g_gpu_lane_n[g].fetch_add(1, std::memory_order_relaxed);
+    if (g_trace_on.load(std::memory_order_relaxed)) {
+        std::lock_guard<std::mutex> lk(g_jobs_mutex);
+        g_gpu_trace.push_back({g, begin_ms, end_ms, submit_ms});
+    }
+}
+void gpu_unavailable(const char* why) {
+    std::lock_guard<std::mutex> lk(g_jobs_mutex);
+    g_gpu_note = why != nullptr ? why : "";
+}
+#endif
 #if RAC_PROF_LANES
 void lane_attach(Lane l) {
     if (l > kLaneMain && l < kLaneCount) t_lane = l;
@@ -758,7 +827,19 @@ void frame_mark() {
 #if RAC_PROF_PARTS
         for (int p = 0; p < kPartCount; ++p) r.part[p] = static_cast<double>(g_part_ns[p].exchange(0)) * 1e-6;
 #endif
-        r.steps = s.steps;
+        r.steps = s.steps + g_vsyncs.exchange(0, std::memory_order_relaxed);
+#if RAC_PROF_GPU_LANES
+        for (int g = 0; g < kGpuLaneCount; ++g) {
+            r.gpu_lane[g] = static_cast<double>(g_gpu_lane_us[g].exchange(0, std::memory_order_relaxed)) * 1e-3;
+            r.gpu_lane_n[g] = g_gpu_lane_n[g].exchange(0, std::memory_order_relaxed);
+        }
+        if (g_api == nullptr && !RAC_KNOB_PROFILER_GL) {  // (the GPU's only account: its lanes)
+            r.gpu_busy = 0;
+            int n = 0;
+            for (int g = 0; g < kGpuLaneCount; ++g) r.gpu_busy += r.gpu_lane[g], n += r.gpu_lane_n[g];
+            r.gpu_ok = n > 0;
+        }
+#endif
 #if RAC_PROF_FRAME_ACCOUNT
         r.pictures = s.pictures;
 #endif
@@ -773,6 +854,9 @@ void frame_mark() {
             s.hist_n = std::min(s.hist_n + 1, kHistory);
         }
         if (s.cur < 0 && s.csv != nullptr) csv_row(s.csv, r);
+#if RAC_PROF_GPU_LANES
+        else if (g_api == nullptr && !RAC_KNOB_PROFILER_GL && s.csv != nullptr) csv_row(s.csv, r);  // (no timestamps to wait for)
+#endif
         s.zones.clear();
         s.depth = 0;
         s.gzones.clear();
@@ -816,6 +900,11 @@ void frame_mark() {
 #if RAC_PROF_LANES
         for (auto& a : g_lane_ns) a.store(0, std::memory_order_relaxed);
 #endif
+#if RAC_PROF_GPU_LANES
+        for (auto& a : g_gpu_lane_us) a.store(0, std::memory_order_relaxed);
+        for (auto& a : g_gpu_lane_n) a.store(0, std::memory_order_relaxed);
+#endif
+        g_vsyncs.store(0, std::memory_order_relaxed);
         return;
     }
     if (!s.want_prev) {
@@ -925,6 +1014,12 @@ Summary summarize(int frames) {
             m.lane_wait[l] += r.lane_wait[l];
         }
 #endif
+#if RAC_PROF_GPU_LANES
+        for (int g = 0; g < kGpuLaneCount; ++g) {
+            m.gpu_lane[g] += r.gpu_lane[g];
+            m.gpu_lane_n[g] += r.gpu_lane_n[g];
+        }
+#endif
         if (r.gpu_ok) {
             ++m.gpu_frames;
             for (int i = 0; i < kStageCount; ++i) {
@@ -951,6 +1046,12 @@ Summary summarize(int frames) {
         m.worker_busy[w] *= inv;
         m.worker_cpu[w] *= inv;
     }
+#if RAC_PROF_GPU_LANES
+    for (int g = 0; g < kGpuLaneCount; ++g) {
+        m.gpu_lane[g] *= inv;
+        m.gpu_lane_n[g] *= inv;
+    }
+#endif
 #if RAC_PROF_LANES
     for (int l = 0; l < kLaneCount; ++l) {
         m.lane_busy[l] *= inv;
@@ -1228,6 +1329,14 @@ void dump(std::FILE* f, int frames, bool with_gl_scan) {
     for (int l = 0; l < kLaneCount; ++l)
         std::fprintf(f, "[profiler]   lane %-31s work %.3f ms/frame, waits %.3f ms/frame%s\n", kLaneNames[l], m.lane_busy[l], m.lane_wait[l],
                      l == m.lane_bound ? " (the busiest)" : "");
+#endif
+#if RAC_PROF_GPU_LANES
+    for (int g = 0; g < kGpuLaneCount; ++g)
+        std::fprintf(f, "[profiler]   GPU lane %-27s %.3f ms/frame (%.2f command buffers)\n", kGpuLaneNames[g], m.gpu_lane[g], m.gpu_lane_n[g]);
+    {
+        std::lock_guard<std::mutex> lk(g_jobs_mutex);
+        if (!g_gpu_note.empty()) std::fprintf(f, "[profiler]   GPU timings: %s\n", g_gpu_note.c_str());
+    }
 #endif
 #if RAC_PROF_EVENTS
     if (s.cnt_frames > 0) {  // (M41) the events a frame, by the GPU stage open (since the last summary)

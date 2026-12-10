@@ -42,6 +42,9 @@
 #ifndef RAC_PROF_HEAPS_FIRST
 #define RAC_PROF_HEAPS_FIRST 0
 #endif
+#ifndef RAC_PROF_GPU_LANES
+#define RAC_PROF_GPU_LANES 0
+#endif
 #ifndef RAC_PROF_LANES
 #define RAC_PROF_LANES 0
 #endif
@@ -49,8 +52,9 @@
 #define RAC_PROF_ACQUIRE 0
 #endif
 
-// (the API level of the lane work, docs/profiler-lanes.md: 1 end() without a token and Phases; 2 the lanes, RAC_PROF_LANES)
-#define RAC_PROF_LANES_STEP 2
+// (the API level of the lane work, docs/profiler-lanes.md: 1 end() without a token and Phases; 2 the lanes, RAC_PROF_LANES; 3 the
+// GPU's lanes, RAC_PROF_GPU_LANES, and vsync_mark)
+#define RAC_PROF_LANES_STEP 3
 
 namespace rac::prof {
 
@@ -105,6 +109,25 @@ int stage_lane(int s);  // (RAC_PROF_STAGE_LANE; kLaneMain when not listed)
 // in their stages, any frame they end in (a zone open across a frame_mark is that frame's where it ends, never cut)
 void lane_attach(Lane l);
 #endif
+
+#if RAC_PROF_GPU_LANES
+// (RAC_PROF_GPU_LANES) what the GPU runs, timed per command buffer by the game
+enum GpuLane : int {
+#define RAC_PROF_GPU_LANE(id, name) id,
+#include <rac/profiler/zones.def>
+    kGpuLaneCount
+};
+const char* gpu_lane_name(int g);
+// One command buffer's GPU time, read back after its fence (never waited for): its first and last timestamps (ms, the GPU's
+// clock) and when the CPU submitted it (ms, the steady clock: the trace's calibration). Any thread; the frame it is read in.
+void gpu_time(GpuLane g, double begin_ms, double end_ms, double submit_ms);
+// The GPU's timestamps are not available (no timestamp support on the queue): shown so.
+void gpu_unavailable(const char* why);
+#endif
+// (L3) The game's frame done (rac2's vsync; any thread): counted in the host frame it ends in, beside frame_steps (a game uses
+// one of them: FrameRec::steps is their sum). vsyncs_total: every one since the start.
+void vsync_mark();
+uint64_t vsyncs_total();
 
 namespace detail {
 extern std::atomic<bool> g_on;
@@ -281,6 +304,10 @@ struct FrameRec {
 #if RAC_PROF_LANES
     double lane_busy[kLaneCount] = {}, lane_wait[kLaneCount] = {};  // each lane's stages' self time: its work, its waits
 #endif
+#if RAC_PROF_GPU_LANES
+    double gpu_lane[kGpuLaneCount] = {};  // the GPU's time of the command buffers read back in this frame
+    int gpu_lane_n[kGpuLaneCount] = {};
+#endif
     int steps = 0;               // the game frames it ran
 #if RAC_PROF_FRAME_ACCOUNT
     int pictures = 0;            // the pictures it presented (0: one, the frame's own; a frame extrapolation's: k)
@@ -323,6 +350,9 @@ struct Summary {
     double steps = 0;
 #if RAC_PROF_FRAME_ACCOUNT
     double pictures_fps = 0;  // the pictures presented a second (above fps with a frame extrapolation)
+#endif
+#if RAC_PROF_GPU_LANES
+    double gpu_lane[kGpuLaneCount] = {}, gpu_lane_n[kGpuLaneCount] = {};
 #endif
 #if RAC_PROF_LANES
     double lane_busy[kLaneCount] = {}, lane_wait[kLaneCount] = {};

@@ -221,7 +221,12 @@ int main(int argc, char** argv) {
     setenv((pre + "PROFILER_DUMP").c_str(), "200", 1);
     setenv((pre + "PROFILER_CSV").c_str(), (dir + "/frames.csv").c_str(), 1);
     setenv((pre + "PROFILER_TRACE").c_str(), (dir + "/trace.json,100,12").c_str(), 1);
+#if RAC_PROF_GPU_LANES
+    double gpu_expect[rac::prof::kGpuLaneCount] = {};  // (the GPU's lanes: pushed by the game, no GpuApi)
+    int gpu_n_expect[rac::prof::kGpuLaneCount] = {}, vsync_expect = 0, steps_set = 0;
+#else
     rac::prof::set_gpu_api(&g_gpu);
+#endif
     rac::prof::thread_name("main");
     Lane game([] {
         rac::prof::game_thread_attach();
@@ -245,6 +250,19 @@ int main(int argc, char** argv) {
 #if RAC_PROF_LANES
         if (f > 0 && rac::prof::history_size() > 0) {  // (the frame just ended: each lane's times as the replay counted them)
             const rac::prof::FrameRec& r = rac::prof::history_at(rac::prof::history_size() - 1);
+#if RAC_PROF_GPU_LANES
+            for (int g = 0; g < rac::prof::kGpuLaneCount; ++g) {
+                ++checked;
+                if (std::abs(r.gpu_lane[g] - gpu_expect[g]) > 1e-6 || r.gpu_lane_n[g] != gpu_n_expect[g]) {
+                    if (++bad <= 5)
+                        std::fprintf(stderr, "GPU lane %s frame %llu: %.6f ms in %d (expected %.6f in %d)\n", rac::prof::gpu_lane_name(g),
+                                     static_cast<unsigned long long>(r.index), r.gpu_lane[g], r.gpu_lane_n[g], gpu_expect[g], gpu_n_expect[g]);
+                }
+            }
+            ++checked;
+            if (r.steps != steps_set + vsync_expect && ++bad <= 5)
+                std::fprintf(stderr, "frame %llu: steps %d (expected %d)\n", static_cast<unsigned long long>(r.index), r.steps, steps_set + vsync_expect);
+#endif
             for (int l = 1; l < rac::prof::kLaneCount; ++l) {
                 ++checked;
                 if (std::abs(r.lane_busy[l] - g_expect[l][0]) > 1e-6 || std::abs(r.lane_wait[l] - g_expect[l][1]) > 1e-6) {
@@ -255,6 +273,27 @@ int main(int argc, char** argv) {
             }
         }
         for (auto& e : g_expect) e[0] = e[1] = 0;
+#if RAC_PROF_GPU_LANES
+        for (int g = 0; g < rac::prof::kGpuLaneCount; ++g) gpu_expect[g] = 0, gpu_n_expect[g] = 0;
+        vsync_expect = 0;
+        lanes[rac::prof::kLaneGame]->run([&] {  // (the game's vsyncs, and the command buffers read back on the drawing's thread)
+            const int v = static_cast<int>(rnd(3));
+            for (int k = 0; k < v; ++k) {
+                tick(10);
+                rac::prof::vsync_mark();
+            }
+            vsync_expect = v;
+        });
+        lanes[rac::prof::kLaneDraw]->run([&] {
+            for (int k = static_cast<int>(rnd(4)); k > 0; --k) {
+                const int g = static_cast<int>(rnd(rac::prof::kGpuLaneCount));
+                const double b = static_cast<double>(g_ns) * 1e-6 - 3.0 + rnd(1000) * 1e-3, d = rnd(4000) * 1e-3;
+                rac::prof::gpu_time(static_cast<rac::prof::GpuLane>(g), b, b + d, b - 0.5);
+                gpu_expect[g] += std::llround(d * 1000.0) * 1e-3;
+                ++gpu_n_expect[g];
+            }
+        });
+#endif
         if (g_open_audio >= 0) {  // (the sound's zone left open by the frame before: it ends in this one)
             lanes[rac::prof::kLaneAudio]->run([] {
                 rac::prof::end(g_open_audio);
@@ -265,7 +304,12 @@ int main(int argc, char** argv) {
         for (int l = 1; l < rac::prof::kLaneCount; ++l) lanes[static_cast<size_t>(l)]->run([l] { lane_zones(l); });
 #endif
         tick(30);
+#if RAC_PROF_GPU_LANES
+        steps_set = static_cast<int>(rnd(3));
+        rac::prof::frame_steps(steps_set);
+#else
         rac::prof::frame_steps(static_cast<int>(rnd(3)));
+#endif
         zones(0);
         game.run([] { zones(1); });
         for (int w = 0; w < rac::prof::kWorkerCount; ++w)
