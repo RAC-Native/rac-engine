@@ -262,7 +262,9 @@ Every step is done in rac3 first. rac1 is only read, from pinned commits.
   wrap-safe check, 4 lines; `mapped_file.h`: renames). `platform` moved on both sides since the inventory: rac1 added
   `can_relaunch_self`, `relaunch_self` and `set_environment(const char*, const char*)` (86c042a6, 2026-11-20, beside its
   older `set_environment(const char*, const std::string&)`) and `gpu_select.h` (its GPU row: game code, it stays in rac1);
-  rac3 added M39's `place_thread` / `placement_report` (`ThreadKind`, `RAC3_PERF_AFFINITY*`). The Windows file differs in
+  rac3 added M39's `place_thread` / `placement_report` (`ThreadKind`, `RAC3_PERF_AFFINITY*`). A mode that leaves the last fast core to the system
+  (`PERF_AFFINITY=2`, sets `Fs` / `F1s`) came later behind `RAC_KNOB_AFFINITY_SPARE` (unset 0: not compiled, rac1's and rac3's
+  objects unchanged). The Windows file differs in
   two behaviours (the fiber resumed from any thread; the thread list's cached snapshot): both became knobs. rac1's `io/
   asset_paths.*` is rac1's assets lookup (`RAC1_ASSETS`): it stays there for now.
 - **The engine** (`a1`): `rac/audio/limiter.h` (`rac::audio::AudioLimiter`, header-only); `rac/platform/` (`rac::platform`,

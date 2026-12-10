@@ -170,7 +170,7 @@ enum class ThreadKind { Main, Game, Sink, Skin, Scene, Helper, Jobs, Release, Io
 // cores, every other core's top clock more than 15 % under it: a "dense" set): <PREFIX>PERF_AFFINITY=0 none (the system's scheduler places every thread, as
 // before); =1 the default map; <PREFIX>PERF_AFFINITY_MAP (testing) a map of its own, `kind=set,...` (kinds main game sink skin scene
 // helper jobs release iop other; sets F the fast cores, F1 one logical CPU of each fast core, D / D1 the same of the dense cores,
-// A all). Each set within the CPUs the process was started on. Nothing pinned where the cores are of one kind (the same clocks on
+// A all; with RAC_KNOB_AFFINITY_SPARE 1 also Fs / F1s, the fast cores but the last, and =2 the default map on Fs). Each set within the CPUs the process was started on. Nothing pinned where the cores are of one kind (the same clocks on
 // two L3s too), the fast cores fewer than four or the system does not say (the clocks missing): a line on stderr says which. Every thread of the host calls it as it starts (a thread
 // inherits its creator's CPUs; each kind's own set is put explicitly, the "all" set too). Windows, macOS: nothing.
 void place_thread(ThreadKind kind);
