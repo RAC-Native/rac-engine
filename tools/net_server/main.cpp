@@ -4,6 +4,7 @@
 //                 everyone is ready, lockstep's host side; optionally reached through a relay (--via-relay) instead of an
 //                 open port
 // It logs a line per event to stdout and stops on Ctrl-C / SIGTERM.
+#include <rac/net/code.h>
 #include <rac/net/dedicated.h>
 #include <rac/net/relay.h>
 #include <rac/net/transport.h>
@@ -196,7 +197,7 @@ int main(int argc, char** argv) {
         }
         if (relayed && relayed->ready() && relayed != shown) {  // (each lobby registers anew: a new code)
             shown = relayed;
-            say("session code " + std::to_string(relayed->code()));
+            say("session code " + format_code(relayed->code(), via) + " (players type it in Join with code)");
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }

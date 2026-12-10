@@ -1,0 +1,217 @@
+// rac/net/code.h and rac/net/lobby.h on the simulated network: codes format and parse (versions, relays, typos); a host
+// on the LAN and a relay at once, a guest joining with its code and another from the LAN list, the rows, the lobby's
+// options (host may pause) and the game's settings, start; a kick and the host leaving, each with its reason; a code on
+// another relay than the default; a bad code, a newer code, an unknown code.
+#include <rac/net/lobby.h>
+
+#include <map>
+
+#include "check.h"
+
+using namespace rac::net;
+
+namespace {
+
+constexpr uint64_t kStep = 16'667;
+
+void test_codes() {
+    const std::string c = format_code(0x12345678u);
+    CHECK(c.size() == 8 && c[4] == '-');
+    SessionCode p;
+    CHECK(parse_code(c, p) && p.session == 0x12345678u && p.version == kCodeVersion && p.relay.empty());
+    std::string lower = c;
+    for (char& ch : lower) ch = static_cast<char>(ch >= 'A' && ch <= 'Z' ? ch - 'A' + 'a' : ch);
+    CHECK(parse_code(lower, p) && p.session == 0x12345678u);              // (case-free)
+    CHECK(parse_code(" " + c.substr(0, 4) + " " + c.substr(5) + " ", p));  // (spaces)
+    CHECK(parse_code("0000-00I", p) && p.session == 1);                    // (I reads as 1)
+    CHECK(parse_code("0000-00O", p) && p.session == 0);                    // (O as 0)
+    CHECK(!parse_code("0000-00U", p));                                     // (not in the alphabet)
+    CHECK(!parse_code("0000-00", p) && !parse_code("0000-0000", p));       // (length)
+    const std::string r = format_code(0xffffffffu, "relay.example.org:47111");
+    CHECK(parse_code(r, p) && p.session == 0xffffffffu && p.relay == "relay.example.org:47111");
+    CHECK(!parse_code(c + "@", p) && !parse_code(c + "@a b", p));          // (an empty or malformed relay)
+    CHECK(parse_code("G000-000", p) && p.version == 4);                    // (a later format: told apart)
+}
+
+struct Net {
+    LoopbackNetwork net{31};
+    uint64_t now = 1'000'000;
+    std::map<std::string, Address> names;
+    std::vector<std::unique_ptr<RelayServer>> relays;
+    std::vector<LobbyModel*> lobbies;
+
+    LobbyConfig config(uint64_t seed) {
+        LobbyConfig c;
+        c.hello.game_id = 4;
+        c.hello.build = "lobby-test";
+        c.hello.capabilities = {{"sim:toy-1", 1, true}};
+        c.default_relay = "relay.test";
+        c.open = [this](uint16_t) { return net.create(); };
+        c.resolve = [this](const std::string& t, uint16_t, std::string* err) {
+            auto it = names.find(t);
+            if (it == names.end()) {
+                if (err) *err = "cannot resolve " + t;
+                return Address{};
+            }
+            return it->second;
+        };
+        c.lan_broadcast = LoopbackNetwork::broadcast();
+        c.seed = seed;
+        return c;
+    }
+    void add_relay(const std::string& name, uint64_t seed) {
+        RelayConfig rc;
+        rc.seed = seed;
+        relays.push_back(std::make_unique<RelayServer>(net.create(), rc));
+        names[name] = relays.back()->transport().local_address();
+    }
+    void frames(int n) {
+        for (int i = 0; i < n; ++i) {
+            now += kStep;
+            net.set_time(now);
+            for (auto& r : relays) r->update(now);
+            for (LobbyModel* l : lobbies) {
+                l->update(now);
+                // (once running the game drives the session, through Lockstep or Rollback: here, the session itself)
+                if (l->state() == LobbyState::kRunning) {
+                    l->session()->update(now);
+                    SessionEvent e;
+                    while (l->session()->poll(e)) {}
+                }
+            }
+        }
+    }
+};
+
+void test_flow() {
+    Net w;
+    w.add_relay("relay.test", 5);
+    LobbyModel a(w.config(1)), b(w.config(2)), c(w.config(3));
+    w.lobbies = {&a, &b, &c};
+
+    HostOptions o;
+    o.local_names = {"Ratchet"};
+    o.name = "Arena night";
+    o.game_settings = {7, 8};
+    CHECK(a.host(o, w.now));
+    CHECK(a.state() == LobbyState::kOpening && a.is_host());
+    w.frames(20);
+    CHECK(a.state() == LobbyState::kHosting);
+    const std::string code = a.code();
+    CHECK(code.size() == 8 && code.find('@') == std::string::npos);  // (the default relay: no suffix)
+    CHECK(a.rows().size() == 1 && a.rows()[0].local && a.rows()[0].host);
+
+    // b with the code, through the relay
+    CHECK(b.join_code(code, {"Clank"}, w.now));
+    CHECK(b.state() == LobbyState::kFinding);
+    w.frames(60);
+    CHECK(b.state() == LobbyState::kLobby);
+    // c from the LAN list, directly at the host's socket
+    c.browse_lan(true);
+    w.frames(90);
+    const LanServer* found = nullptr;
+    for (const auto& s : c.lan())
+        if (s.info == std::vector<uint8_t>(o.name.begin(), o.name.end())) found = &s;
+    CHECK(found != nullptr);
+    if (found) CHECK(c.join_lan(*found, {"Qwark"}, w.now));
+    w.frames(60);
+    CHECK(c.state() == LobbyState::kLobby);
+    CHECK(a.rows().size() == 3 && b.rows().size() == 3 && c.rows().size() == 3);
+    // the rows: on the host, b's ping known; c reached it directly, b too once punched (both on one simulated network)
+    bool b_row = false;
+    for (const auto& r : a.rows())
+        if (r.name == "Clank") b_row = r.ping_ms > 0 && !r.local && !r.host;
+    CHECK(b_row);
+
+    // the lobby's options and the game's settings, seen by the guests
+    CHECK(b.host_can_pause() && b.game_settings() == std::vector<uint8_t>({7, 8}));
+    CHECK(a.set_host_can_pause(false) && a.set_game_settings({9}));
+    CHECK(!b.set_host_can_pause(true));  // (a guest cannot)
+    w.frames(20);
+    CHECK(!b.host_can_pause() && b.game_settings() == std::vector<uint8_t>({9}));
+
+    // ready, start
+    CHECK(!a.start(1));
+    for (LobbyModel* l : w.lobbies) l->set_ready(true);
+    w.frames(20);
+    CHECK(a.start(42));
+    w.frames(20);
+    CHECK(a.state() == LobbyState::kRunning && b.state() == LobbyState::kRunning && c.state() == LobbyState::kRunning);
+    SessionEvent e;
+    bool started = false;
+    while (b.poll(e)) started = started || (e.kind == SessionEvent::Kind::kStarted && e.seed == 42);
+    CHECK(started);
+    CHECK(b.session() && b.session()->roster().phase == Roster::Phase::kRunning);
+}
+
+void test_kick_and_close() {
+    Net w;
+    w.add_relay("relay.test", 6);
+    LobbyModel a(w.config(1)), b(w.config(2)), c(w.config(3));
+    w.lobbies = {&a, &b, &c};
+    HostOptions o;
+    o.local_names = {"Ratchet"};
+    a.host(o, w.now);
+    w.frames(20);
+    b.join_code(a.code(), {"Clank"}, w.now);
+    c.join_code(a.code(), {"Qwark"}, w.now);
+    w.frames(80);
+    CHECK(b.state() == LobbyState::kLobby && c.state() == LobbyState::kLobby);
+    uint8_t cm = kNoMember;
+    for (const auto& r : a.rows())
+        if (r.name == "Qwark") cm = r.member;
+    CHECK(a.kick(cm));
+    w.frames(30);
+    CHECK(c.state() == LobbyState::kEnded && c.end().why == LobbyEnd::Why::kSession && c.end().reason == Reason::kKicked);
+    CHECK(a.rows().size() == 2);
+    a.leave(w.now);
+    CHECK(a.state() == LobbyState::kEnded && a.end().why == LobbyEnd::Why::kLeft);
+    w.frames(30);
+    CHECK(b.state() == LobbyState::kEnded && b.end().reason == Reason::kSessionClosed);
+    // back to the menu, and again
+    b.reset();
+    CHECK(b.state() == LobbyState::kIdle);
+}
+
+void test_other_relay_and_errors() {
+    Net w;
+    w.add_relay("relay.test", 7);
+    w.add_relay("community.example:47111", 8);
+    LobbyConfig ac = w.config(1);
+    ac.relay = "community.example:47111";  // (the host's own choice of relay)
+    LobbyModel a(ac), b(w.config(2)), d(w.config(4));
+    w.lobbies = {&a, &b, &d};
+    HostOptions o;
+    o.local_names = {"Ratchet"};
+    o.lan = false;
+    a.host(o, w.now);
+    w.frames(20);
+    const std::string code = a.code();
+    CHECK(code.find("@community.example:47111") == 8);
+    CHECK(b.join_code(code, {"Clank"}, w.now));  // (b's default relay is relay.test: the code names the other)
+    w.frames(60);
+    CHECK(b.state() == LobbyState::kLobby);
+
+    d.join_code("nonsense", {"Nefarious"}, w.now);
+    CHECK(d.state() == LobbyState::kEnded && d.end().why == LobbyEnd::Why::kBadCode);
+    d.reset();
+    d.join_code("G000-000", {"Nefarious"}, w.now);
+    CHECK(d.end().why == LobbyEnd::Why::kNewerCode);
+    d.reset();
+    d.join_code(format_code(0x0badf00du), {"Nefarious"}, w.now);  // (no such session on relay.test)
+    w.frames(30);
+    CHECK(d.state() == LobbyState::kEnded && d.end().why == LobbyEnd::Why::kNoSuchCode);
+    d.reset();
+    d.join_code(format_code(1, "nowhere.example"), {"Nefarious"}, w.now);
+    CHECK(d.end().why == LobbyEnd::Why::kRelayUnreachable);
+}
+
+}  // namespace
+
+int main() {
+    test_codes();
+    test_flow();
+    test_kick_and_close();
+    test_other_relay_and_errors();
+    return finish("net_lobby");
+}
