@@ -173,6 +173,24 @@ machine** (the setup composes the level from the player's disc; the asset pool i
   log) become engine code.
 - The cooker runs as the setup does today (`<game> --setup --level-mods`), and from the editor (section 7).
 
+**The converters, first form (2026-12-10)**: the format-neutral part of L2, in `tools/cook/` (Python alone, so the setup,
+the editor and a modder's machine can all run them; a game's `Cooker` (`rac/content/cook.h`) calls them as steps):
+
+- `textures.py`: MRPT (rac1's texture asset, which rac3's setup also writes for its levels) to one indexed PNG per texture
+  and back. The PNG's palette is in index order (the GS's CSM1 order undone) and its alpha 0..255 (the GS's 0..0x80); the
+  palette words as stored and the smaller mips ride in chunks of their own with a checksum of what the picture shows, so
+  an unchanged picture gives the file back byte for byte, and an edited one (indexed, or RGB / RGBA of 256 colours at most:
+  a paint program's save) gives its pixels, its palette from its colours, its mips made from it by taking every other
+  pixel. An entry that is not a picture of its size (rac1's armor files' 0 x 0 ones) is kept as its bytes.
+- `models.py`: glTF 2.0 (`.gltf`, `.glb`) to the OBJ + .mtl + PNG files the mods' levels use, and OBJ back to glTF (one
+  file: the buffer and the textures inside). glTF's +Y up is the games' +Z up (a glTF (x, y, z) is the game's (x, -z, y)),
+  its v runs down; every node's transform is applied (normals by the inverse transpose, the winding kept under a
+  mirroring scale); triangles only (an OBJ's polygons as fans; its line elements, rails, stay OBJ).
+- `png.py`: PNG written and read with zlib alone (indexed, grey, RGB, RGBA; 1..8-bit palettes; not interlaced).
+- Not yet: rigs and animation in glTF (the MRP's moby meshes are the next source, through their exporter), sounds,
+  a quantizer for pictures of more than 256 colours (refused, with the message saying so), the games' own model formats
+  out to glTF (rac3's world asset, the mobys' `.mrpm`).
+
 ### L3: the registry
 
 Every piece of content gets a stable id `<game>:<level>:<kind>:<name or number>` (`rac1:kalebo:class:1445`,
@@ -243,11 +261,12 @@ rac-engine/
     rac_mod.h               the common C ABI (handles, player and view indices, no addresses); size-prefixed, append-only
     rac_mod.cmake           a plugin with the game's float rules (rac1_mod.cmake generalised; RAC_SDK_GAME picks the profile)
     profiles/rac1_mod.h     rac1's ABI 19 header, moved, with its raw surface (section 3); rac2_mod.h ... as games join
-    wasm/                   (later) the same tables as wasm imports, a toolchain file for clang --target=wasm32
+    wasm/                   the same tables as wasm imports (rac1_mod_wasm.h; section 5)
   src/rac/content/          L0, L1, L3 (module rac::content)
   src/rac/mods/             L4: plugin loading, the tables, the callbacks' dispatch (module rac::mods, after the facades)
-  tools/cook/               L2's format-neutral cooker library and CLI (rac-cook), the games' cookers plugged in
-  tools/editor/             rac-editor (section 7)
+  tools/cook/               L2's format-neutral converters (textures.py, models.py, png.py), the level sources
+                            (level_source.py, rac3_gameplay.py) and the world readers (rac3_world.py); later rac-cook
+  tools/editor/             rac-editor (section 7): level_model.py, gameplay_model.py, viewport.py, rac_editor.py
 ```
 
 Each game keeps `sdk/` as a thin folder that includes the engine's (rac1's `docs/sdk.md` and `examples/` stay its own, and
@@ -406,6 +425,7 @@ byte-identical**; rac3's is every engine object byte-identical while it does not
 | M4 | the level source and the cooker interface. Done on the engine's side: `tools/cook/level_source.py` (level.txt <-> a structured document: entries, blocks, comments kept, arguments as their text; a line it cannot rebuild kept whole), the form the editor stores; `rac/content/cook.h` (the `Cooker` interface a game's cooker implements, `inputs_stamp` / `files_stamp` (rac1's stamps bit for bit), `build_check` in rac1's words, the record's reading left to the game). Left for rac1's thread: its composer and plugin builder behind `Cooker` | the Arena's level.txt (rac1 `39677a71`, 214 lines) through JSON and back byte-identical, no line kept whole; `tests/cook/test_level_source.py`; `tests/content` `cook`: 50 random mods' stamps equal to rac1's own code's, the checks' words; **the installed Arena's real build records** (`assets/generated/mods/night-arena/build.json` `5cd7b796e6d9d76f`, `plugin/plugin.json` `21d5b412d55077e5`) equal to the engine's stamps of `mods/night-arena`; then the Arena's build byte-identical through the interface |
 | M5 | `rac-editor`. First form done: `tools/editor/level_model.py` (the level's entities on the level source: kinds and where their positions are from a schema, rac1's level.txt the first; move, edit a line, add, remove, save; an edit changes its own line only) and `tools/editor/rac_editor.py` (Tk: the level from above, select, drag, edit the line, save). The viewport's first form: `tools/editor/viewport.py` (a scene: the world's shapes and the markers; a PNG with Python alone; the same on the editor's canvas, RAC3's ground under the entities with `--iso`). Next: the game in edit mode drawing the level (section 7), the ties' extent, undo, the cook button through `Cooker` | `tests/editor/test_level_model.py` on a level of its own and on the Arena's level.txt (91 entities): saved with no edit byte-identical; each entity moved changes its own line only and moved back gives the same values; a line added and removed gives the file back; the Tk view driven by a script (a drag of one unit, save): the one line changed; `tests/editor/test_viewport.py` (the same pixels twice, every marker at its pixel in its colour, a move moves its marker and nothing far from it; with the disc, RAC3 level 1's 802 terrain chunks drawn and every tie and shrub placed); the Tk view on RAC3 level 1 with its ground, a drag: one moby's x changed; then a moved object seen in the game |
 | M6 | the extractor on one original level (Veldin), re-cooked unchanged | the build byte-identical to the disc's level |
+| M4b | the asset converters (L2). First form done: `tools/cook/textures.py` (MRPT <-> PNG), `models.py` (glTF <-> OBJ), `png.py`. Next: rigs, sounds, the games' model formats out to glTF, the converters called by a game's `Cooker` | every MRPT file of both games' generated assets through PNG and back byte-identical (rac3 341 files, rac1 94: 35,742 textures); `tests/cook/test_assets.py` (an edited PNG's texture takes the edit and nothing else changes; 256 colours and the size enforced; an OBJ through glTF with the same triangles; a turned and a mirrored glTF node to the expected triangles); the Arena's 24 OBJ models through glTF and back (positions exact, UVs within 5e-7, materials the same); three of them imported by Blender (the same triangle counts) and Blender's own export of them brought back to OBJ with the same triangles and winding |
 | M7 | the WebAssembly host (the same tables), the Arena compiled to wasm. First form done: `rac::script` (opt-in, on the game's `m3`), `sdk/wasm/rac1_mod_wasm.h` with six services (`log`, `bolts`, `bolts_add`, `hud_text`, `random`, `frame_count`) and three callbacks (section 5). Next: the profile's whole table given by the game, the loader, a budget per call; the Arena after M3 | `tests/script`: a mod in C compiled to wasm32 run by a stand-in game for 120 frames twice, the same log; its services reach the game; a pointer past its memory, a string with no end, its own trap, a missing export, a wrong argument count, an export taking or giving an i64 all refused with the game going on (a mutation that lets an unterminated string through fails it); an import nobody gives refused at load; no game's engine objects change. Then tour 08's trace byte-identical with the wasm plugin |
 | M8 | rac3 takes `rac::content` (its first mods: textures, disc files) | rac3's gate (vanilla unchanged) |
 | M9 | RAC3's level source (section 8.1): its gameplay file as a document and back, the editor on it. First form done: `tools/cook/rac3_gameplay.py`, `tools/editor/gameplay_model.py`. Next: rac2's, the registry's ids, the cooker through `Cooker` after M8 | every level of the disc byte-identical through the document (51 of 51) and through the stored WAD LZ stream; moves change their own bytes only (`tests/editor/test_gameplay_model.py` on levels 1 and 28; the Tk editor driven on level 1); `tests/cook/test_rac3_gameplay.py`; then an edited level seen in RAC3 |
