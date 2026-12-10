@@ -190,4 +190,7 @@ in rac1's debug tools drives the same model in a window.
   (a full and a running lobby say so), with the other `tests/net` programs, under GCC with ASan / UBSan and Clang.
 - **Local players after joining**: `set_local_players` / `local_players` / `can_change_local_players` (online.md 9.17).
 - **rac1's Online tab** (testing, rac1's debug tools): section 6, item 2.
+- **rac1 played over it** (testing, rac1 `src/_devtools/dev_net_play.h`, 7c6bb32): after the start, Lockstep with the
+  15-byte record of online-n0.md, a state transfer from the host (the pages that differ, `Session::send_block`), the
+  desync check every 60 frames; rac1's one hero steered by the host's pad or every pad (the lobby's Driver).
 - **Not yet**: the games' menus.
