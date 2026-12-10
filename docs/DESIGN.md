@@ -221,8 +221,7 @@ Forward compatibility comes from the rules below:
   module's instructions stay the same (the first extraction's proof depends on this). It works during static
   initialisation. Because callers name only the suffix, a run-time prefix could replace the macro's body later without
   changing them. `RAC_ENV` is used only in the engine's `.cpp` files, which see `rac_game_config.h`.
-- **The prefix is the description's `RAC_GAME_ENV_PREFIX`**: `RAC1_`, `RAC2_`, `RAC3_`, and for Deadlocked `DL_` proposed in
-  place of the reserved `RAC4_` (section 11.4: Daino's call).
+- **The prefix is the description's `RAC_GAME_ENV_PREFIX`**: `RAC1_`, `RAC2_`, `RAC3_`, and `DL_` for Deadlocked (section 11.4).
 - **No unprefixed and no shared `RAC_` environment variables.** Two games started from the same shell or launcher never read
   each other's settings.
 - **A new engine variable** is named `<MODULE>_<WHAT>` after the prefix. It is listed in the engine's docs, and each game's env
@@ -484,7 +483,7 @@ zero run-time effect. It proves nothing about the env rule or a moved consumer, 
    private submodule, so the engine becomes public when rac1 adds the submodule.
 2. **The licence.** MIT, "Copyright (c) 2026 Daino Selvatico" (the LICENSE here).
 3. **The name.** `rac-engine`, namespace `rac::`, macro prefix `RAC_`.
-4. **Deadlocked's prefix.** `RAC4_`, reserved. *Proposed 2026-12-10, waiting for Daino:* `DL_` instead. Deadlocked's port
+4. **Deadlocked's prefix.** `RAC4_` was reserved; since 2026-12-10 `DL_` instead (a naming choice, easily undone). Deadlocked's port
    already reads `DL_*` everywhere (`DL_LEVEL` ...), and section 6 renames no existing variable; `DL_` is as distinct from
    the others as `RAC4_`, so two games from one shell still never read each other's settings.
 5. **Per-game binaries or one binary.** Still open; this design builds one engine source once per game (section 3).
@@ -513,7 +512,7 @@ in the engine now; each is cheaper now than as an API break later.
    player. Every contract that names "the camera", "the hero" or "the pad" takes a view or player index from its first
    version: the camera's C2 (camera.md), the hero's view, the pad's input. A game's description gives `kMaxViews` (1 for rac1
    to rac3). One view stays the only case run until a game draws two.
-4. **The prefix**: 11.4 above, proposed `DL_`.
+4. **The prefix**: `DL_` (11.4 above).
 5. **Online play stays out**: Deadlocked's port stubs it offline at the SCE-RT boundary; the engine has no network module.
 6. **A4 / A5 read every copy.** The PS2 runtime's inventory reads Deadlocked's `runtime/` too (read only): three or four
    copies to reconcile, not two.
