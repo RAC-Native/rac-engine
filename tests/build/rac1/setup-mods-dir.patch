@@ -1,0 +1,46 @@
+diff -ru a/docs/env-vars.md b/docs/env-vars.md
+--- a/docs/env-vars.md	2026-12-10 19:11:57.236595393 +0100
++++ b/docs/env-vars.md	2026-12-10 19:12:07.933840423 +0100
+@@ -498,7 +498,7 @@
+ | `RAC1_MIRROR_DUMP` | file path; default none | With RAC1_IOP_MIRROR_TEST, writes the mirror's output (48 kHz stereo 16-bit) to the file. |
+ | `RAC1_MOBY_POKE` | `<class>@<frame>:<m\|p\|M\|P><offset>=<value>[,...]` (offset and value hex); unset = off | At that game frame, on any level, writes the values into the first live moby of that class: `m` a word of its record, `p` a word of its pvars, `M` / `P` a byte. Takes a boss's fight to a given state on its own level and in a session alike ([The open engine](open-engine.md#bosses-stage-10)). |
+ | `RAC1_MOBY_WATCH` | `<class>[:<n>[:<offset>]]`; unset = off | Every n frames (default 30), on any level: the first live moby of that class (its state, animation and frame, place, yaw, +0x2c, four words of its pvars at the offset (hex, default 0), its update function) and the hero's place and health: `[watch] frame ...`. A class on its own level and in a session compared frame by frame. |
+-| `RAC1_MODS_DIR` | folder path; default `mods` | Where the mods are looked for (docs/mods.md): the tests of a sample mod. |
++| `RAC1_MODS_DIR` | folder path; default `mods` | Where the mods are looked for (docs/mods.md): the tests of a sample mod; kept for the setup (`--setup`) without the debug tools, for a tool that composes a mods folder of its own. |
+ | `RAC1_MOVIE_AT` | [h]<n>@<frame>; unset = off | At that game frame (in play) starts the game's movie n in its movie mode: the story movie n, as the pause menu plays them, or with `h` the level's help movie n, as a help desk plays them; with RAC1_GOTO later, it tests a level change in the middle of a movie. |
+ | `RAC1_MOVIE_SUBTITLES` | on / off (or 1 / 0); unset = the player's setting (Options > Language > Movie Subtitles; off in headless runs) | Shows or hides the movie subtitles (the files in `assets/movie-subtitles/`, docs/movie-subtitles.md), also in headless runs, in the text language (RAC1_LANGUAGE). |
+ | `RAC1_MOVIE_SUBTITLES_DIR` | folder path; default `assets/movie-subtitles` | Where the movie subtitles are read from (the tests of missing, empty or broken files). |
+diff -ru a/docs/mods.md b/docs/mods.md
+--- a/docs/mods.md	2026-12-10 19:11:57.230595369 +0100
++++ b/docs/mods.md	2026-12-10 19:12:07.933619918 +0100
+@@ -325,7 +325,8 @@
+ - **A headless run is the original.** The tests and the reference checks never look at the mods unless `RAC1_MODS=1`.
+ - **`RAC1_MODS=0`** turns every mod off, and the Mods page is not there in that run.
+ - **`RAC1_TEX_DUMP` and `RAC1_MODS_DIR` need the debug tools** (or a headless run): without them the game removes
+-  them from its environment. `RAC1_MODS` and `RAC1_MODS_FILE` always work.
++  them from its environment. `RAC1_MODS` and `RAC1_MODS_FILE` always work, and so does `RAC1_MODS_DIR` for the setup
++  (`--setup --level-mod <folder>` composes the mod from that folder: what a level editor's cook does).
+ - **The mods folder is relative** to the folder the game is started from.
+ - **The font** has the plain ASCII letters only: a mod's name, author or description in other characters shows `?`.
+ 
+diff -ru a/src/host/orig_main.cpp b/src/host/orig_main.cpp
+--- a/src/host/orig_main.cpp	2026-12-10 19:11:57.227595357 +0100
++++ b/src/host/orig_main.cpp	2026-12-10 19:12:07.933142241 +0100
+@@ -256,9 +256,16 @@
+         if (argv[i] != nullptr && std::strcmp(argv[i], "--debug-tools") == 0) g_debug_tools = true;
+     g_test_switches = g_debug_tools || std::getenv("RAC1_HEADLESS") != nullptr;
+     if (g_test_switches) return;
++    // the setup mode (--setup / -s) keeps RAC1_MODS_DIR: a tool (the engine's editor, its cooker) composes a mods folder
++    // that is not the game's own; the game itself, in a window, still drops it (docs/mods.md)
++    bool setup = false;
++    for (int i = 1; argv != nullptr && i < argc; ++i)
++        if (argv[i] != nullptr && (std::strcmp(argv[i], "--setup") == 0 || std::strcmp(argv[i], "-s") == 0)) setup = true;
+     std::vector<std::string> drop;
+     for (const std::string& name : rac1::platform::environment_names("RAC1_"))
+-        if (std::none_of(std::begin(PLAYER_ENV), std::end(PLAYER_ENV), [&name](const char* n) { return name == n; })) drop.push_back(name);
++        if (std::none_of(std::begin(PLAYER_ENV), std::end(PLAYER_ENV), [&name](const char* n) { return name == n; }) &&
++            !(setup && name == "RAC1_MODS_DIR"))
++            drop.push_back(name);
+     for (const std::string& n : drop) {
+         std::fprintf(stderr, "[orig] %s ignored: testing switches need --debug-tools (or RAC1_DEBUG_TOOLS=1)\n", n.c_str());
+         rac1::platform::unset_environment(n.c_str());

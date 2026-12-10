@@ -25,8 +25,13 @@ rac::content. Two layers, each run on its own or both:
              an original level (Veldin) level 0's gameplay file from the disc as tools/cook/rac3_gameplay.py's rac1
                                         document, through tools/editor/gameplay_model.py, cooked back (rac1_disc_file:
                                         packed, the disc file's size) into a mod's disc/, tour 01 with mods on
+             Veldin, a moby added       rac1_add_moby: a copy of a class 1060 moby 3 units away (its own uid and pvars)
+             Veldin, a tie and a shrub  raised 4 units: found at the new place in the game's memory at frame 550
+                                        (RAC1_RAMDUMP), the trace byte-identical to the baseline's
            Not byte for byte against the baseline (an object moved): the level's first frame against the baseline's holds
-           the same objects, the moved one at its new place.
+           the same objects, the moved one at its new place (the added one beside them). --setup-mods-dir (a game with
+           tests/build/rac1/setup-mods-dir.patch): the setup also run from the game's folder with RAC1_MODS_DIR, the same
+           build.
 
     python3 tools/checks/arena_acceptance.py static --game <rac1 tree> --plugin <mods/night-arena/plugin> --out <scratch>
     python3 tools/checks/arena_acceptance.py tours --game <rac1 tree, built> --assets <its assets> --mods <its mods dir>
@@ -45,6 +50,7 @@ import os
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 
@@ -289,16 +295,123 @@ def editor(a):
     # (level.txt's offset (176 188 104) added; the object settles on the floor, z 104, as in the baseline)
     bad += moved_check(a, MOD_TOURS[0], os.path.join(d, "run"), 16, 500, (188.0, 163.5, 104.0), (190.0, 163.5, 104.0))
 
+    # 1b. (with rac1's setup patch, tests/build/rac1/setup-mods-dir.patch) the setup composes from RAC1_MODS_DIR: from the
+    # game's folder, the edited mods folder named by the variable alone
+    if a.setup_mods_dir:
+        gp = os.path.join(d, "assets", "generated", "mods", "night-arena", "gameplay.bin")
+        with open(gp, "rb") as f:
+            want = f.read()
+        os.remove(gp)
+        r = subprocess.run(lock + [os.path.join(game, "build", "rac1-native"), "--setup", "--level-mod", "night-arena"],
+                           cwd=game, capture_output=True, text=True,
+                           env=dict(os.environ, RAC1_ASSETS=os.path.join(d, "assets"), RAC1_MODS_DIR=mods))
+        got = open(gp, "rb").read() if os.path.exists(gp) else b""
+        bad += say(r.returncode == 0 and got == want, "the setup run from the game's folder with RAC1_MODS_DIR composes the "
+                   "edited mods folder (the same gameplay.bin as from the mods' own folder)")
+
     # 2. an original level: Veldin's gameplay file from the disc, as a document, edited, cooked into a mod's disc file
-    d = os.path.join(out, "editor-veldin")
+    old = (140.92303466796875, 136.709716796875, 42.5)  # (a class 1060 object, in every Veldin frame of the baseline's tour 01)
+
+    def move(gm, data):
+        ent = next(e for e in gm.entities() if e.kind == "moby" and e.record.get("class") == 1060 and e.position() == old)
+        ent.move_by(2, 0, 0)
+        new = ent.position()
+        edited = rac3_gameplay.from_doc(gm.doc)
+        diff = sum(1 for x, y in zip(data, edited) if x != y)
+        ok = say(len(edited) == len(data) and 0 < diff <= 4,
+                 f"Veldin: one object moved in the editor's model, {diff} bytes of the file changed")
+        return ok, lambda run_dir: moved_check(a, "01_veldin_play", run_dir, 0, 1060, old, new)
+
+    def add(gm, data):
+        like = next(e.index for e in gm.entities() if e.kind == "moby" and e.record.get("class") == 1060
+                    and e.position() == old)
+        new = (old[0] + 3, old[1], old[2])
+        n = rac3_gameplay.rac1_add_moby(gm.doc, like, new)
+        edited = rac3_gameplay.from_doc(gm.doc)
+        back = rac3_gameplay.to_doc(edited, 0, "rac1")
+        recs = [r for k, _, r in rac3_gameplay.instances(back) if k == "moby"]
+        ok = say(len(recs) == n + 1 and recs[n]["class"] == 1060 and tuple(recs[n]["position"]) == new
+                 and recs[n]["pvar_index"] != recs[like]["pvar_index"],
+                 f"Veldin: a class 1060 object added beside record {like} (record {n}, uid {recs[n]['uid']}, pvars "
+                 f"{recs[like]['pvar_index']} copied to {recs[n]['pvar_index']}); the file {len(data)} -> {len(edited)} bytes")
+        return ok, lambda run_dir: added_check(a, "01_veldin_play", run_dir, 0, 1060, old, new)
+
+    # a tie and a shrub in the camera's view at frame 550 of tour 01 (a platform beyond Ratchet, a plant beside it)
+    tie_at, shrub_at = (150.8, 127.1, 29.4), (150.8, 121.2, 29.5)
+
+    def near(e, kind, cls, p):
+        q = e.position()
+        return e.kind == kind and e.record.get("class") == cls and q and max(abs(q[i] - p[i]) for i in range(3)) < 0.05
+
+    def ties(gm, data):
+        moved = []
+        for kind, cls, p in (("tie", 2260, tie_at), ("shrub", 467, shrub_at)):
+            ent = next(e for e in gm.entities() if near(e, kind, cls, p))
+            before = ent.position()
+            ent.move_by(0, 0, 4)
+            moved.append((kind, before, ent.position()))
+        edited = rac3_gameplay.from_doc(gm.doc)
+        diff = sum(1 for x, y in zip(data, edited) if x != y)
+        ok = say(len(edited) == len(data) and 0 < diff <= 8,
+                 f"Veldin: a tie and a shrub raised 4 units in the editor's model, {diff} bytes of the file changed")
+        return ok, lambda run_dir: ties_check(a, run_dir, moved)
+
+    for name, what, edit, extra in (("editor-veldin", "one object moved 2 units", move, ""),
+                                    ("editor-veldin-add", "one object added", add, ""),
+                                    ("editor-veldin-ties", "a tie and a shrub raised", ties, "RAMDUMP")):
+        bad += veldin_leg(a, out, name, what, edit, extra)
+    return bad
+
+
+def ties_check(a, run_dir, moved):
+    """The game's memory at frame 550 (RAC1_RAMDUMP): each moved tie's and shrub's position at its new place, none at its
+    old (the load copies the records' matrices into the instances the renderer reads); the trace byte-identical to the
+    baseline's (ties and shrubs change no behaviour: their collision is the level's, in data.wad)."""
+    bad = 0
+    with open(os.path.join(run_dir, "ram550.bin"), "rb") as f:
+        ram = f.read(32 << 20)
+    for kind, before, after in moved:
+        old_at, new_at = ram.find(struct.pack("<3f", *before)), ram.find(struct.pack("<3f", *after))
+        bad += say(new_at >= 0 and old_at < 0, f"01_veldin_play: the {kind}'s position in the game's memory at frame 550 is "
+                   f"the new one ({after[2]:.2f} high, at {new_at:#x}), the old one nowhere")
+    sys.path.insert(0, os.path.join(a.game, "tools", "behav_trace"))
+    import verify_trace
+    same, msg = verify_trace.compare_files(os.path.join(a.baseline, "01_veldin_play.r1bt"),
+                                           os.path.join(run_dir, "01_veldin_play.r1bt"), 0.0, 5)
+    bad += say(same, "01_veldin_play: the trace byte-identical to the baseline's (" + msg.strip().splitlines()[-1][:100] + ")")
+    return bad
+
+
+def added_check(a, tour, run_dir, level, cls, like, new):
+    """The baseline's first frame with the object `like`, in the run: the same objects and one more of its class at `new`."""
+    bad = 0
+    o, n = (cls, tuple(like)), (cls, tuple(new))
+    want_f, want = objects_at(trace_frames(a.game, os.path.join(a.baseline, tour + ".r1bt")), level, has=o)
+    got_f, got = objects_at(trace_frames(a.game, os.path.join(run_dir, tour + ".r1bt")), level, frame=want_f)
+    bad += say(n in got and n not in want and o in got, f"{tour}: the added object at {new} (frame {got_f}), the one it "
+                                                         f"copies still at {like}")
+    rest = list(got)
+    if n in rest:
+        rest.remove(n)
+    bad += say(rest == want, f"{tour}: every other object of that frame where the baseline has it ({len(want)} objects)")
+    for x in sorted(set(rest) ^ set(want))[:8]:
+        print(("  run:      " if x in rest else "  baseline: ") + repr(x))
+    return bad
+
+
+def veldin_leg(a, out, name, what, edit, extra=""):
+    import gameplay_model
+    import rac3_gameplay
+    bad = 0
+    d = os.path.join(out, name)
     os.makedirs(d, exist_ok=True)
     private_assets(a.assets, os.path.join(d, "assets"))
     mods = os.path.join(d, "mods")
     shutil.rmtree(mods, ignore_errors=True)
-    os.makedirs(os.path.join(mods, "editor-veldin"))
-    with open(os.path.join(mods, "editor-veldin", "mod.json"), "w") as f:
+    os.makedirs(os.path.join(mods, name))
+    with open(os.path.join(mods, name, "mod.json"), "w") as f:
         f.write('{"name": "Editor test", "author": "arena_acceptance.py", "version": "1", '
-                '"description": "Veldin with one object moved 2 units, through the engine\'s editor"}\n')
+                f'"description": "Veldin with {what}, through the engine\'s editor"}}\n')
     data = rac3_gameplay.wad_decompress(rac3_gameplay.rac1_gameplay_packed(a.assets, 0))
     doc = rac3_gameplay.to_doc(data, 0, "rac1")
     bad += say(rac3_gameplay.from_doc(doc) == data, "Veldin: its gameplay file as a document and back, byte-identical")
@@ -306,29 +419,27 @@ def editor(a):
     with open(src, "w") as f:
         json.dump(doc, f, indent=1)
     gm = gameplay_model.GameplayModel(src)
-    old = (140.92303466796875, 136.709716796875, 42.5)  # (a class 1060 object, in every Veldin frame of the baseline's tour 01)
-    ent = next(e for e in gm.entities() if e.record.get("class") == 1060 and e.position() == old)
-    ent.move_by(2, 0, 0)
-    new = ent.position()
+    ok, check = edit(gm, data)
+    bad += ok
     gm.save()
-    edited = rac3_gameplay.from_doc(gm.doc)
-    diff = sum(1 for x, y in zip(data, edited) if x != y)
-    bad += say(len(edited) == len(data) and 0 < diff <= 4,
-               f"Veldin: one object moved in the editor's model, {diff} bytes of the file changed")
     rel, disc = rac3_gameplay.rac1_disc_file(a.assets, gm.doc)
-    path = os.path.join(mods, "editor-veldin", "disc", rel)
+    path = os.path.join(mods, name, "disc", rel)
     os.makedirs(os.path.dirname(path))
     with open(path, "wb") as f:
         f.write(disc)
     print(f"      Veldin: cooked into the mod's disc/{rel} ({len(disc)} bytes, the disc's size)")
     run_sh = write_run_sh(a, d, os.path.join(d, "assets"))
+    run_dir = os.path.join(d, "run")
     # (run_tours.py gives RAC1_MODS_DIR to the mod tours only)
-    run_tour(a, run_sh, os.path.join(d, "run"), "01_veldin_play", mods, f"RAC1_MODS=1 RAC1_MODS_DIR={mods}")
-    log = mods_lines(os.path.join(d, "run", "01_veldin_play.log"))
-    used = [x for x in log if f"disc file {rel} from editor-veldin" in x]
+    more = (f" RAC1_RAMHASH={run_dir}/ramhash RAC1_RAMDUMP=550,{run_dir}/ram550.bin" if extra == "RAMDUMP" else "")
+    run_tour(a, run_sh, run_dir, "01_veldin_play", mods, f"RAC1_MODS=1 RAC1_MODS_DIR={mods}{more}")
+    log = mods_lines(os.path.join(run_dir, "01_veldin_play.log"))
+    used = [x for x in log if f"disc file {rel} from {name}" in x]
     bad += say(bool(used), f"01_veldin_play: the log says the mod's file was used ({(used or ['no line'])[0]})")
-    bad += moved_check(a, "01_veldin_play", os.path.join(d, "run"), 0, 1060, old, new)
-    return bad
+    if not os.path.exists(os.path.join(run_dir, "01_veldin_play.r1bt")):
+        tail = open(os.path.join(run_dir, "01_veldin_play.log"), "rb").read().decode("utf-8", "replace").splitlines()
+        return bad + say(False, "01_veldin_play: no trace (" + next((x for x in reversed(tail) if "[fatal]" in x), "?") + ")")
+    return bad + check(run_dir)
 
 
 def main():
@@ -342,6 +453,8 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--lock")
     ap.add_argument("--memory")
+    ap.add_argument("--setup-mods-dir", action="store_true",
+                    help="editor: the game has tests/build/rac1/setup-mods-dir.patch: check its setup honours RAC1_MODS_DIR")
     a = ap.parse_args()
     a.game = os.path.abspath(a.game)
     if a.layer == "static":

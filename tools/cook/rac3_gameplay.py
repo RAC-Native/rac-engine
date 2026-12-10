@@ -93,11 +93,12 @@ FIELDS = {
 KINDS = {"moby": (0x48, 0x4c, 0x88), "tie": (0x30, 0x34, 0x60), "shrub": (0x3c, 0x40, 0x70)}
 
 # rac1's gameplay file (rac1-native-game src/formats/level_gameplay.{h,cpp} at 39677a71: 36 block offsets, the moby
-# instances the block of word 17, 0x78-byte records with their size first): the same document, its mobys only (ties and
-# shrubs kept as bytes). The disc's file is WAD LZ packed as RAC3's.
+# instances the block of word 17, 0x78-byte records with their size first; its ties and shrubs below): the same document. The disc's file is WAD LZ packed as RAC3's.
 RAC1_FIELDS = {
     "moby": {  # 0x78 bytes; the names as rac1's MobyPlacement
         "size": ("0x00", "u", 1),          # 0x78
+        "spawn_flags": ("0x08", "i", 1),   # the spawn rule (level_load.cpp: 1 / 2 / 0x10 by a mission, 4 gone once destroyed)
+        "uid": ("0x0c", "i", 1),
         "class": ("0x18", "i", 1),
         "scale": ("0x1c", "f", 1),
         "draw_distance": ("0x20", "f", 1),
@@ -114,11 +115,118 @@ RAC1_FIELDS = {
         "light": ("0x70", "i", 1),
     },
 }
+# rac1's ties and shrubs (level_load.cpp, "the tie instances" / "the shrub instances": what the load reads of each record;
+# all 19 levels' blocks fit these sizes, every class in its list)
+RAC1_FIELDS["tie"] = {  # 0xe0 bytes
+    "class": ("0x00", "i", 1),
+    "draw_distance": ("0x04", "i", 1),    # (read as an int, made a float)
+    "occlusion_index": ("0x0c", "i", 1),  # (the instance's +0x18)
+    "matrix": ("0x10", "f", 12),          # three rows of four (the rotation and scale)
+    "position": ("0x40", "f", 3),
+    "position_w": ("0x4c", "f", 1),       # (overwritten at the load by the class's value)
+}                                         # +0x50..+0xcf: the static lighting (0x80 bytes), +0xd0: a halfword the load keeps
+RAC1_FIELDS["shrub"] = {  # 0x70 bytes
+    "class": ("0x00", "i", 1),
+    "draw_distance": ("0x04", "f", 1),    # (16 at least, at the load)
+    "matrix": ("0x10", "f", 12),
+    "position": ("0x40", "f", 3),
+    "position_w": ("0x4c", "f", 1),
+    "colour": ("0x50", "i", 3),
+}                                         # +0x60: a halfword the load keeps
 # game -> (the head's words, kind -> (class list word's offset, instances', record size), the fields)
 LAYOUTS = {
     "rac3": (HEAD_WORDS, KINDS, FIELDS),
-    "rac1": (36, {"moby": (0x40, 0x44, 0x78)}, RAC1_FIELDS),
+    "rac1": (36, {"moby": (0x40, 0x44, 0x78), "tie": (0x30, 0x34, 0xe0), "shrub": (0x38, 0x3c, 0x70)}, RAC1_FIELDS),
 }
+
+
+RAC1_GAMEPLAY_GROWTH = 0x10000  # (rac1's composer's budget over its base level's file: level_compose.cpp build_gameplay)
+
+
+def _region(doc, word):
+    at = doc["header"][word]
+    return next((r for r in doc["regions"] if r["at"] == at), None) if at else None
+
+
+def _raw(r):
+    return bytearray(base64.b64decode(r["raw"]))
+
+
+def _set_raw(r, b):
+    b = bytes(b) + bytes((-len(b)) % 16)  # (the next block 16-aligned, as the disc's are)
+    r["raw"] = _b64(b)
+
+
+def _fixup_rows(b):
+    """A fixup block's rows (pvar index, offset) up to the first negative index, and the bytes from it on."""
+    rows, k = [], 0
+    while k + 8 <= len(b):
+        i, o = struct.unpack_from("<2i", b, k)
+        if i < 0:
+            break
+        rows.append((i, o))
+        k += 8
+    return rows, bytes(b[k:])
+
+
+def rac1_add_moby(doc, like, position, rotation=None):
+    """Add a moby to a rac1 gameplay document as rac1's composer places one (level_compose.cpp place_mobys): a copy of the
+    record `like` (its index in the moby block) appended after the others (the moby links and groups name records by their
+    place: appending moves none), a uid of its own (the largest + 1), no spawn rule but "gone once destroyed" kept, no
+    group; its pvars copied into an entry of their own, the words naming another moby none (-1), its pvar pointers and
+    shared pvar pointers given the new entry too. Returns the new record's index."""
+    if doc.get("game") != "rac1":
+        raise ValueError("not a rac1 gameplay source")
+    mob = next(r for r in doc["regions"] if r.get("instances") == "moby")
+    recs = mob["records"]
+    if not 0 <= like < len(recs):
+        raise ValueError(f"no moby record {like}")
+    if len(recs) + 1 + mob["head"][1] > 0x7ff:
+        raise ValueError("too many mobys: the game's per-moby tables hold 0x7ff")
+    r = json.loads(json.dumps(recs[like]))
+    r["uid"] = max(x["uid"] for x in recs) + 1
+    r["position"] = [float(v) for v in position]
+    if rotation is not None:
+        r["rotation"] = [float(v) for v in rotation]
+    f = r["spawn_flags"]
+    r["spawn_flags"] = 4 if f & 4 else 0
+    r["group"] = -1  # (+0x48: the composer's "its moby group", none)
+    pi = r["pvar_index"]
+    if pi >= 0:
+        tr, dr = _region(doc, 21), _region(doc, 22)
+        table, data = _raw(tr), _raw(dr)
+        if pi * 8 + 8 > len(table):
+            raise ValueError(f"record {like}'s pvars are not in the table")
+        off, size = struct.unpack_from("<2i", table, pi * 8)
+        copy = bytearray(data[off:off + size])
+        lr = _region(doc, 20)
+        if lr is not None:
+            for i, o in _fixup_rows(_raw(lr))[0]:
+                if i == pi and 0 <= o and o + 4 <= len(copy):
+                    struct.pack_into("<i", copy, o, -1)
+        ni = len(table) // 8
+        at = len(data)
+        data += copy
+        table += struct.pack("<2i", at, size)
+        _set_raw(tr, table)
+        _set_raw(dr, data)
+        pr = _region(doc, 23)
+        if pr is not None:
+            rows, end = _fixup_rows(_raw(pr))
+            rows += [(ni, o) for i, o in rows if i == pi]
+            _set_raw(pr, b"".join(struct.pack("<2i", *x) for x in rows) + end)
+        sr = _region(doc, 19)
+        if sr is not None:
+            b = _raw(sr)
+            dsize, n = struct.unpack_from("<2i", b, 0)
+            rows = [struct.unpack_from("<2I", b, 0x10 + dsize + 8 * k) for k in range(n)]
+            rows += [((w & 0xffff0000) | ni, o) for w, o in rows if (w & 0xffff) == pi]
+            out = bytearray(b[:0x10 + dsize]) + b"".join(struct.pack("<2I", *x) for x in rows)
+            struct.pack_into("<i", out, 4, len(rows))
+            _set_raw(sr, out)
+        r["pvar_index"] = ni
+    recs.append(r)
+    return len(recs) - 1
 
 
 def layout(game):
@@ -187,8 +295,9 @@ def rac1_disc_file(assets, doc):
     level = doc["level"]
     orig = rac1_gameplay_packed(assets, level)
     data = from_doc(doc)
-    if len(data) > len(wad_decompress(orig)):
-        raise ValueError(f"level {level}: the edited file is larger unpacked than the disc's: not placed")
+    if len(data) > len(wad_decompress(orig)) + RAC1_GAMEPLAY_GROWTH:
+        raise ValueError(f"level {level}: the edited file is more than {RAC1_GAMEPLAY_GROWTH:#x} bytes larger unpacked "
+                         "than the disc's (rac1's composer's budget): not placed")
     packed = wad_compress(data)
     if len(packed) > len(orig):
         raise ValueError(f"level {level}: the edited file packs to {len(packed)} bytes, more than the disc's {len(orig)}")
