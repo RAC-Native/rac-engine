@@ -4,8 +4,8 @@ saved (docs/modding.md, section 7, step M5). Python 3 with Tk alone.
 
     python3 tools/editor/rac_editor.py <level.txt | a RAC3 level's gameplay source, .json> [--iso <RAC3 disc>]
 
-With a RAC3 disc (read only) the map has the level's ground under the entities: its terrain's chunks shaded by height
-(viewport.py, the same scene its headless preview draws).
+The map has the level's ground under the entities, shaded by height (viewport.py, the same scene its headless preview
+draws): a level.txt's own collision OBJ; a RAC3 level's terrain chunks, with its disc (read only).
 
 The map shows the level's entities seen from above (x to the right, y up, the game's units): objects as dots, trigger
 boxes as rectangles, rails and paths as lines, each kind in its colour. Click selects (the list on the right too); drag
@@ -33,6 +33,18 @@ class Editor:
         self.root = root
         self.model = lm.open_model(path)
         self.ground = []  # (x, y, r, colour) under the entities: a RAC3 level's terrain with its disc
+        self.ground_tris = []  # ((x, y) x 3, colour): a level.txt's own ground (its collision OBJ)
+        if iso is None and "entries" in getattr(self.model, "doc", {}):
+            import viewport
+            scene = viewport.Scene()
+            viewport.add_level_ground(scene, self.model, os.path.dirname(os.path.abspath(path)))
+            if scene.tris:
+                tops = [max(p[2] for p in t[:3]) for t in scene.tris]
+                lo, hi = min(tops), max(tops)
+                for top, t in sorted(zip(tops, scene.tris), key=lambda a: a[0]):
+                    shade = 0.35 + 0.65 * (top - lo) / max(hi - lo, 1e-3)
+                    rgb = tuple(min(255, int(255 * c * shade)) for c in viewport.GROUND["collision"])
+                    self.ground_tris.append(([(p[0], p[1]) for p in t[:3]], "#%02x%02x%02x" % rgb))
         if iso is not None:
             import rac3_world
             import viewport
@@ -89,6 +101,8 @@ class Editor:
         pts = [p for e in self.model.entities() if e.section is None for p in e.points()] or [(0, 0, 0)]
         if self.ground:
             pts = [(x + s * r, y + s * r, 0) for x, y, r, _ in self.ground for s in (-1, 1)]
+        elif self.ground_tris:
+            pts = [(p[0], p[1], 0) for t, _ in self.ground_tris for p in t]
         xs, ys = [p[0] for p in pts], [p[1] for p in pts]
         self.cx, self.cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
         span = max(max(xs) - min(xs), max(ys) - min(ys), 10)
@@ -106,6 +120,8 @@ class Editor:
     def redraw(self):
         c = self.canvas
         c.delete("all")
+        for t, colour in self.ground_tris:
+            c.create_polygon(*[v for p in t for v in self.to_screen(*p)], fill=colour, outline="", tags="ground")
         for x, y, r, colour in self.ground:
             (x0, y0), (x1, y1) = self.to_screen(x - r, y + r), self.to_screen(x + r, y - r)
             c.create_oval(x0, y0, x1, y1, fill=colour, outline="", tags="ground")

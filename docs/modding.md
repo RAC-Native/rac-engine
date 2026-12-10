@@ -311,8 +311,10 @@ Python alone (a headless preview: tests, a machine without a GPU, a picture in t
 on its canvas, live, the ground shaded by height under the entities. Not drawn yet: the meshes (they are the world asset
 rac3's setup exports, drawn by the game; section 7's edit mode through `rac::vk` is where they appear) and the ties' and
 shrubs' extent (their classes' spheres give radii 2 to 10 times the terrain's chunks: their units or a scale are not
-understood, so they are dots until a check against the meshes settles them). rac1's level.txt has markers only: its
-ground is its base level's, which the engine's tools do not read yet.
+understood, so they are dots until a check against the meshes settles them). A level.txt's ground is its own collision
+OBJ (main's `collision <file>`, with its `up` and `scale`; its `offset` moves the OBJ and level.txt alike, so the picture
+leaves it out of both): on Daino's Arena, 2,262 triangles, and all 77 markers of its main part on them; its sections are
+worlds elsewhere, outside the view. A base level's own ground (a level.txt on a disc level) is not read yet.
 
 **The Arena as the first test**: open `mods/night-arena` (its level.txt converted to level source and back with no change:
 the cooker's output byte-identical), move an object, cook, reload, see it moved; then tour 08 on the unchanged mod stays
@@ -357,7 +359,7 @@ read it and write it back, so an editor and a cooker can work on RAC3's levels a
   class list and instances (0x60 bytes each), 0x3c / 0x40 the shrubs' (0x70), 0x48 / 0x4c the mobys' (0x88: the class at
   +0x28, the position at +0x40, the rotation at +0x4c, the pvar index at +0x68 ...); each instance block a 16-byte head
   (the count first), the records, then the padding to 16 bytes. Every record's class is in its kind's list, every
-  position finite and inside the level. On level 1: 735 mobys, 1,960 ties, 1,894 shrubs.
+  position finite and under 100,000 units (`survey` checks no more than that). On level 1: 735 mobys, 1,960 ties, 1,894 shrubs.
 - `tools/editor/gameplay_model.py`: the editor's model on that document, with level_model's interface (entities,
   points, move, the record's text as JSON, save); `level_model.open_model()` picks it for a gameplay source, so
   `rac_editor.py` opens a RAC3 level as it opens a level.txt.

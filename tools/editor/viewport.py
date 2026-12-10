@@ -9,7 +9,8 @@ machine without a GPU); rac_editor.py draws the same scene on its canvas, live. 
 through rac::vk (section 7) replaces both later; the scene stays the editor's side of it.
 
     python3 tools/editor/viewport.py <source> <out.png> [--iso <RAC3 iso>] [--size N] [--select ID]
-        <source>: a level.txt or a RAC3 gameplay source (.json); --iso adds a RAC3 level's world (its "level" field's)
+        <source>: a level.txt (its own ground drawn: its collision OBJ) or a RAC3 gameplay source (.json); --iso adds a
+        RAC3 level's world (its "level" field's)
 """
 import math
 import os
@@ -24,7 +25,7 @@ sys.path.insert(0, os.path.join(here, "..", "cook"))
 MARKER = {"moby": (240, 170, 50), "object": (70, 170, 240), "hero": (60, 220, 100), "ship": (60, 220, 100),
           "checkpoint": (220, 70, 220), "entry": (220, 220, 70), "trigger": (230, 70, 70), "rail": (170, 170, 170),
           "path": (130, 200, 200), "tie": (110, 130, 150), "shrub": (80, 170, 80)}
-GROUND = {"tfrag": (0.55, 0.50, 0.42), "tie": (0.48, 0.52, 0.60), "shrub": (0.35, 0.55, 0.32)}
+GROUND = {"collision": (0.55, 0.50, 0.42), "tfrag": (0.55, 0.50, 0.42), "tie": (0.48, 0.52, 0.60), "shrub": (0.35, 0.55, 0.32)}
 BACKGROUND = (28, 28, 34)
 OUTLINED = {"tie", "shrub"}  # drawn as dots at their place, shaded by height: their extent is not known yet (below)
 SELECTED = (255, 255, 255)
@@ -33,19 +34,23 @@ SELECTED = (255, 255, 255)
 class Scene:
     def __init__(self):
         self.discs = []     # (x, y, top_z, r, kind)
+        self.tris = []      # ((x, y, z) x 3, kind): a level's own ground (a level.txt's collision.obj)
         self.markers = []   # (x, y, z, kind, id)
 
     def bounds(self):
         """The ground's discs and the markers (the objects' outlines may reach far past the level: a sky, the sea)."""
         ground = [d for d in self.discs if d[4] not in OUTLINED] or self.discs
         pts = [(d[0] - d[3], d[1] - d[3]) for d in ground] + [(d[0] + d[3], d[1] + d[3]) for d in ground]
-        pts += [(m[0], m[1]) for m in self.markers]
+        if self.tris:  # (a level.txt's own ground: the view is its main part; its sections are worlds elsewhere)
+            pts = [(p[0], p[1]) for t in self.tris for p in t[:3]]
+        else:
+            pts += [(m[0], m[1]) for m in self.markers]
         if not pts:
             return (-1.0, -1.0, 1.0, 1.0)
         return (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
 
     def z_range(self):
-        zs = [d[2] for d in self.discs] or [0.0]
+        zs = [d[2] for d in self.discs] + [max(p[2] for p in t[:3]) for t in self.tris] or [0.0]
         return min(zs), max(zs)
 
 
@@ -97,8 +102,25 @@ def render(scene, size=768, bounds=None, selected=None):
 
     ground = sorted((d for d in scene.discs if d[4] not in OUTLINED), key=lambda d: d[2])
     rings = sorted((d for d in scene.discs if d[4] in OUTLINED), key=lambda d: d[2])
-    zlo, zhi = (min(d[2] for d in ground), max(d[2] for d in ground)) if ground else (zlo, zhi)
+    if ground:
+        zlo, zhi = min(d[2] for d in ground), max(d[2] for d in ground)
     zspan = max(zhi - zlo, 1e-3)
+    for tri in sorted(scene.tris, key=lambda t: max(p[2] for p in t[:3])):  # (lowest first: what is above covers it)
+        rgb = colour(max(p[2] for p in tri[:3]), tri[3])
+        pts = [to_pixel(p[0], p[1]) for p in tri[:3]]
+        ya, yb = max(0, int(min(p[1] for p in pts))), min(size - 1, int(max(p[1] for p in pts)))
+        for row in range(ya, yb + 1):
+            yc = row + 0.5
+            xs = []
+            for k in range(3):
+                (x0, y0), (x1, y1) = pts[k], pts[(k + 1) % 3]
+                if (y0 <= yc < y1) or (y1 <= yc < y0):
+                    xs.append(x0 + (yc - y0) * (x1 - x0) / (y1 - y0))
+            if len(xs) >= 2:
+                xa, xb = max(0, int(min(xs) + 0.5)), min(size - 1, int(max(xs) - 0.5))
+                if xb >= xa:
+                    at = (row * size + xa) * 3
+                    pix[at:at + (xb - xa + 1) * 3] = rgb * (xb - xa + 1)
     for x, y, top, r, kind in ground:
         rgb = colour(top, kind)
         px, py = to_pixel(x, y)
@@ -156,8 +178,31 @@ def scene_for(path, iso=None):
         add_rac3_world(scene, model, rac3_world.read_world(iso, level))
         add_entities(scene, model, kinds={"moby"})
     else:
+        if hasattr(model, "doc") and "entries" in model.doc:
+            add_level_ground(scene, model, os.path.dirname(os.path.abspath(path)))
         add_entities(scene, model)
     return model, scene
+
+
+def add_level_ground(scene, model, level_dir):
+    """A level.txt's own ground: its collision OBJ (main's `collision <file>`, default collision.obj), with its `up` and
+    `scale` (rac1-native-game docs/mods.md, "Level mods"). Its `offset` is added to the OBJ files and to level.txt's
+    coordinates alike (mods.md), so it is left out of both here: the picture is the same."""
+    import models
+    words = {e["key"]: e["args"] for e in model.doc["entries"] if "key" in e and "body" not in e}
+    path = os.path.join(level_dir, (words.get("collision") or ["collision.obj"])[0])
+    if not os.path.exists(path):
+        return
+    up_y = (words.get("up") or ["z"])[0] == "y"
+    k = float((words.get("scale") or ["1"])[0])
+    for t in models.triangles(path):
+        pts = []
+        for c in t:
+            x, y, z = c[0]
+            if up_y:
+                x, y, z = x, -z, y
+            pts.append((x * k, y * k, z * k))
+        scene.tris.append((pts[0], pts[1], pts[2], "collision"))
 
 
 def main(argv):
@@ -174,7 +219,7 @@ def main(argv):
     pix, _ = render(scene, size, selected=int(opts["--select"]) if "--select" in opts else None)
     with open(args[1], "wb") as f:
         f.write(png(size, size, pix))
-    print(f"{args[1]}: {len(scene.discs)} shapes, {len(scene.markers)} markers, {size} x {size}")
+    print(f"{args[1]}: {len(scene.discs)} shapes, {len(scene.tris)} triangles, {len(scene.markers)} markers, {size} x {size}")
     return 0
 
 

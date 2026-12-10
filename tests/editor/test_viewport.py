@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """tests/editor: tools/editor/viewport.py, the headless preview (docs/modding.md, section 7, "The viewport").
 
-    python3 tests/editor/test_viewport.py [<RAC3 NTSC-U iso>]
+    python3 tests/editor/test_viewport.py [<RAC3 NTSC-U iso>] [<a level.txt with its collision OBJ, as the Arena's>]
 
 Without a disc: a small level.txt drawn twice gives the same pixels; each marker is in its kind's colour
 at the pixel its position maps to; an entity moved moves its marker there and changes no pixel far from the two places;
-the PNG's head and its pixels read back. With the disc (read only): level 1's world and entities the same, the ground
+the PNG's head and its pixels read back; a level.txt's own collision OBJ drawn under its markers, the same with `up y`.
+With a level.txt named (Daino's Arena): every marker of its main part on its ground. With the disc (read only): level 1's world and entities the same, the ground
 under the markers, a moby moved to empty ground moves its marker.
 """
 import os
@@ -84,6 +85,43 @@ def small():
         check((w, h, back) == (size, size, pix), "the PNG reads back")
 
 
+def level_ground():
+    """A level.txt with its own collision OBJ: the ground under its markers, the same with `up y` and the OBJ turned."""
+    quad = "v -10 -80 0\nv 40 -80 0\nv 40 20 1\nv -10 20 1\nf 1 2 3 4\n"
+    quad_y = "v -10 0 80\nv 40 0 80\nv 40 1 -20\nv -10 1 -20\nf 1 2 3 4\n"  # (the same, y up: z = -y, y = z)
+    pics = []
+    for up, obj in (("", quad), ("up y\n", quad_y)):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "level.txt"), "w") as f:
+                f.write(up + SMALL)
+            with open(os.path.join(tmp, "collision.obj"), "w") as f:
+                f.write(obj)
+            model, scene = vp.scene_for(os.path.join(tmp, "level.txt"))
+            check(len(scene.tris) == 2, "the quad's two triangles")
+            pix, to_px = vp.render(scene, 128)
+            pics.append(pix)
+            main = [m for m in scene.markers if m[4] in {e.id for e in model.entities() if e.section is None}]
+            ground = vp.Scene()
+            ground.tris = scene.tris
+            gp, _ = vp.render(ground, 128, scene.bounds())
+            on = sum(1 for x, y, z, k, i in main if at(gp, 128, *to_px(x, y)) != vp.BACKGROUND)
+            check(on == len(main), f"every main marker on the ground ({on} of {len(main)})")
+    check(pics[0] == pics[1], "up y and the turned OBJ: the same picture")
+
+
+def arena(path):
+    model, scene = vp.scene_for(path)
+    main = {e.id for e in model.entities() if e.section is None}
+    ground = vp.Scene()
+    ground.tris = scene.tris
+    gp, to_px = vp.render(ground, 768, scene.bounds())
+    marks = [m for m in scene.markers if m[4] in main]
+    on = sum(1 for x, y, z, k, i in marks if 0 <= to_px(x, y)[0] < 768 and 0 <= to_px(x, y)[1] < 768
+             and at(gp, 768, *to_px(x, y)) != vp.BACKGROUND)
+    check(scene.tris and on == len(marks), f"{path}: every main marker on its ground ({on} of {len(marks)})")
+    print(f"{path}: {len(scene.tris)} ground triangles, {on} of {len(marks)} main markers on them")
+
+
 def rac3(iso):
     import json
     import rac3_gameplay as g
@@ -109,8 +147,9 @@ def rac3(iso):
 
 def main(argv):
     small()
-    if len(argv) > 1:
-        rac3(argv[1])
+    level_ground()
+    for a in argv[1:]:
+        arena(a) if a.endswith(".txt") else rac3(a)
     print("all checks passed" if fails == 0 else f"{fails} checks failed")
     return 0 if fails == 0 else 1
 
