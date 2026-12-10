@@ -247,4 +247,10 @@ own drawing matters more than one copy per run. That is the game's choice.
   reads its own textures through a linear sampler (gs_main.glsl `gpu_bilinear`).
 
 Self-test 14: a 2 x 1 texture (red, blue) bound as the frame, nearest then linear: red left and blue right, then the two mixed in the
-middle and red at the clamped edge. Passed on NVIDIA, RADV and llvmpipe under validation; Metal in CI.
+middle and red at the clamped edge. Passed on NVIDIA, RADV and llvmpipe under validation, and on Metal (CI's Intel runner).
+
+A third, found by G2b (rac2's core on the facade against rac2's own device, 2026-12-10): `PipeKey::alpha_op`, the alpha's own blend
+operation (0: `blend_op`'s, as before; else `VkBlendOp + 1`). rac2's pipelines blend the colour with the GS's operation and always
+add the alpha (source one, destination zero); with the alpha tied to a reverse subtract, a 16-bit target's alpha bit came out 0 where
+rac2's is 1. The key's size is the same (it takes a byte of `pad`). Self-test 15: green on white, the colour reverse-subtracted
+(magenta), the alpha added (1); it fails with the alpha tied to the colour's operation.

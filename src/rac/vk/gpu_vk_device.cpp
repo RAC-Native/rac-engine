@@ -985,7 +985,7 @@ VkPipeline VkGpuDevice::graphics(const PipeKey& k) {
     att.colorBlendOp = static_cast<VkBlendOp>(k.blend_op);
     att.srcAlphaBlendFactor = static_cast<VkBlendFactor>(k.src_a);
     att.dstAlphaBlendFactor = static_cast<VkBlendFactor>(k.dst_a);
-    att.alphaBlendOp = static_cast<VkBlendOp>(k.blend_op);
+    att.alphaBlendOp = static_cast<VkBlendOp>(k.alpha_op != 0 ? k.alpha_op - 1 : k.blend_op);
     att.colorWriteMask = k.write_mask & 0xfu;
     auto cb = vk_struct<VkPipelineColorBlendStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);
     cb.attachmentCount = 1;

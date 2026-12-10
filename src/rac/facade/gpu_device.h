@@ -134,7 +134,8 @@ struct PipeKey {
     std::uint8_t provoking_last = 0; // (Caps::provoking_last) flat shading from the last vertex
     std::uint8_t vertex_layout = 0;  // 0: no vertex input (the shaders pull); n: ShaderTable::layouts[n - 1], Bindings::vertices
     std::uint8_t reads_target = 0;   // (Caps::dst_read) the fragment shader reads the target's pixel
-    std::uint8_t pad[2] = {};
+    std::uint8_t alpha_op = 0;       // the alpha's operation: 0 blend_op's; else VkBlendOp + 1 (rac2's GS: add, whatever the colour's)
+    std::uint8_t pad[1] = {};
     std::uint32_t variant = 0;       // the game's own bits (rac2's kGsPipe* shader choices): part of the key, not read by the device
 };
 

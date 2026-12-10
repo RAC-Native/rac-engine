@@ -94,6 +94,9 @@ inline int run_checks(Device& d) {
     Image* target7 = dev->make_image(ImageKind::Target, W, W, 1, 1);
     Image* target8 = dev->make_image(ImageKind::Target, W, W, 1, 1);
     Buffer* rb14[2] = {dev->make_buffer(BufferKind::Readback, W * W * 4), dev->make_buffer(BufferKind::Readback, W * W * 4)};
+    // (15.) the alpha's own blend operation (PipeKey::alpha_op)
+    Image* target9 = dev->make_image(ImageKind::Target, W, W, 1, 1);
+    Buffer* rb15 = dev->make_buffer(BufferKind::Readback, W * W * 4);
     auto* f = reinterpret_cast<float*>(in->ptr);
     for (std::uint32_t i = 0; i < n; ++i) f[i] = static_cast<float>(i) - 300.0f;
     const Vertex v[] = {
@@ -210,6 +213,21 @@ inline int run_checks(Device& d) {
             dev->end_rendering();
         }
     }
+    {  // 15. green on white, the colour reverse-subtracted (white - green: magenta), the alpha added (the source's: 1)
+        const float white[4] = {1, 1, 1, 1};
+        dev->begin_rendering(target9, nullptr, white, nullptr);
+        PipeKey kb = k;
+        kb.blend = 1;
+        kb.blend_op = 2;  // VK_BLEND_OP_REVERSE_SUBTRACT
+        kb.src = kb.dst = 1;  // VK_BLEND_FACTOR_ONE
+        kb.src_a = 1, kb.dst_a = 0;
+        kb.alpha_op = 0 /* VK_BLEND_OP_ADD */ + 1;
+        Bindings b;
+        b.buffers[0] = verts;
+        set_push(b, FragPush{0, 0, 0});
+        check(dev->draw(kb, b, 3, 3), "15. a triangle blended, the alpha's operation its own");
+        dev->end_rendering();
+    }
     {  // 6. a vertex stream with attributes; the winding (cull back: counter-clockwise in Vulkan's framebuffer is the front)
         dev->begin_rendering(target5, nullptr, clear, nullptr);
         Bindings b;
@@ -237,6 +255,7 @@ inline int run_checks(Device& d) {
     dev->read_rect(target3, {W / 2, 8, 4, 4}, rb[5], 0);
     dev->read_image(target7, rb14[0], 0);
     dev->read_image(target8, rb14[1], 0);
+    dev->read_image(target9, rb15, 0);
     dev->submit_slot(0);
     dev->wait_slot(0);
 
@@ -260,6 +279,7 @@ inline int run_checks(Device& d) {
               "14. linear: red and blue mixed in the middle, red at the left edge (clamped)");
         std::printf("[gpu-selftest]   14. linear middle %08x\n", mid);
     }
+    check(pixel(rb15, W, 32, 32) == 0xffff00ffu, "15. white - green = magenta, the alpha added (1), not subtracted (0)");
     check(pixel(rb6, W, 32, 32) == 0xffffff00u, "6. a vertex stream with attributes (cyan)");
     check(pixel(rb7, W, 8, 16) == 0xff000000u && pixel(rb7, W, 40, 16) == 0xff00ff00u, "6. cull back: the left (clockwise on screen) culled, the right kept");
     // (Vulkan: one a pass; Metal: one a command buffer, where its GPU clock is given)
@@ -270,8 +290,8 @@ inline int run_checks(Device& d) {
     std::printf("[gpu-selftest]   pixels %08x %08x | %08x | %08x %08x | %08x %08x\n", pixel(rb[0], W, 10, 10), pixel(rb[0], W, 54, 54), pixel(rb[2], W, 32, 32),
                 pixel(rb[3], W, 10, 32), pixel(rb[3], W, 50, 32), pixel(rb[4], W, 10, 32), pixel(rb[4], W, 50, 32));
     for (Buffer* x : {in, out, verts, staging, rb[0], rb[1], rb[2], rb[3], rb[4], rb[5]}) dev->destroy(x);
-    for (Buffer* x : {stream, rb6, rb7, rb14[0], rb14[1]}) dev->destroy(x);
-    for (Image* x : {target, target2, target3, target4, target5, target6, target7, target8, small, depth, tex, tex1}) dev->destroy(x);
+    for (Buffer* x : {stream, rb6, rb7, rb14[0], rb14[1], rb15}) dev->destroy(x);
+    for (Image* x : {target, target2, target3, target4, target5, target6, target7, target8, target9, small, depth, tex, tex1}) dev->destroy(x);
     return g_failed;
 }
 

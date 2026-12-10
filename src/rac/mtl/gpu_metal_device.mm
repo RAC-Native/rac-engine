@@ -500,7 +500,8 @@ id<MTLRenderPipelineState> MetalGpuDevice::pipeline(const PipeKey& k) {
         ca.destinationRGBBlendFactor = blend_factor(k.dst);
         ca.sourceAlphaBlendFactor = blend_factor(k.src_a);
         ca.destinationAlphaBlendFactor = blend_factor(k.dst_a);
-        ca.rgbBlendOperation = ca.alphaBlendOperation = blend_op(k.blend_op);
+        ca.rgbBlendOperation = blend_op(k.blend_op);
+        ca.alphaBlendOperation = blend_op(k.alpha_op != 0 ? static_cast<std::uint8_t>(k.alpha_op - 1) : k.blend_op);
         ca.writeMask = ((k.write_mask & 1) ? MTLColorWriteMaskRed : 0) | ((k.write_mask & 2) ? MTLColorWriteMaskGreen : 0) |
                        ((k.write_mask & 4) ? MTLColorWriteMaskBlue : 0) | ((k.write_mask & 8) ? MTLColorWriteMaskAlpha : 0);
         pd.depthAttachmentPixelFormat = k.pad[0] != 0 ? MTLPixelFormatDepth32Float : MTLPixelFormatInvalid;
