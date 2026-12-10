@@ -518,12 +518,20 @@ in the engine now; each is cheaper now than as an API break later.
 3. **N players and N views in the contracts.** Split-screen (Deadlocked's co-op and local multiplayer) needs a view per
    player. Every contract that names "the camera", "the hero" or "the pad" takes a view or player index from its first
    version: the camera's C2 (camera.md), the hero's view, the pad's input. A game's description gives `kMaxViews` (1 for rac1
-   to rac3). One view stays the only case run until a game draws two.
+   and rac2; 4 for RAC3, whose multiplayer program is split screen for two to four players: [online.md](online.md) section 1,
+   corrected 2026-12-10). One view stays the only case run until a game draws two. Players, views and pad slots are separate
+   indices ([online.md](online.md) section 4).
 4. **The prefix**: `DL_` (11.4 above).
 5. **Online play stays out**: Deadlocked's port stubs it offline at the SCE-RT boundary; the engine has no network module.
+   The design of a future one, `rac::net`, and what the contracts must allow for it now: [online.md](online.md) (2026-12-10,
+   design only).
 6. **A4 / A5 read every copy.** The PS2 runtime's inventory reads Deadlocked's `runtime/` too (read only): three or four
    copies to reconcile, not two.
 8. **One profiler with lanes (planned after A5).** rac2's profiler is a third design (lanes per thread with self time
    and phases, zones without a token, GPU times pushed by the game, vsync marks, a sampler and a stall dump); rac2 keeps it
    until `rac::profiler` grows a lane model that both rac1 / rac3's frames and rac2's lanes come out of, unchanged. That
    profiler serves Deadlocked and the performance work after the ports.
+9. **The order after the ports' stage A (2026-12-10).** The lane profiler (8), then `rac::net` as [online.md](online.md)
+   proposes (a shared session layer, the games' own protocols on it), after the contracts that take a player or view index
+   (3). Until then every per-view state (the camera's included) is kept per view, so RAC3's split screen (up to four
+   views) and Deadlocked's need no change of contract.

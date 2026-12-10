@@ -37,8 +37,8 @@ Three layers, each with a different owner:
    games.
 
 **Views.** The camera is per view from the first contract: each record, work block and the active camera belong to a view
-index, and a description says how many views it has (`kMaxViews`). rac1 to rac3 have one; Deadlocked's split-screen has one
-per local player. Layers 2 and 3 keep one view's state per index; with one view the code is what it is today.
+index, and a description says how many views it has (`kMaxViews`). rac1 and rac2 have one; RAC3's multiplayer program (split
+screen, two to four players: [online.md](online.md) section 1) and Deadlocked's split-screen have one per local player. Layers 2 and 3 keep one view's state per index; with one view the code is what it is today.
 
 The binding is at compile time, as for every module (DESIGN.md section 3): one game per binary, the description a header the game
 supplies (`<rac_game/camera.h>`), checked by `requires` expressions. A collection binary (all four games in one) would need the
@@ -53,7 +53,7 @@ and addresses only.
 | step | where | what | proof |
 |---|---|---|---|
 | C1 (now) | rac3's repo | RAC3 ports its camera along xmatch pairs **with rac1's file names, function names, signatures and module split** (`src/game/camera/`, `src/game/ovl/camera*.cpp`), a port table row per function (`from rac1 <commit> <file>:<function>`), RAC3's differences behind RAC3-side accessors and hooks (never edits inside a shared body), level data through the `lvd::` names rac1 uses. It identifies its record and work block layouts and records `cam_type` in its trace | rac3's `RAC3_PORT_CHECK` on every level, the oracle, its tours and gate |
-| C2 | engine branch | `src/rac/facade/camera.h`: the contract of layer 1 (the names the logic needs from a description, checked with `requires`), from rac1's `cameras.h` at a pin, once RAC3 has its layouts. Every entry takes a view index (`ViewId`, 0 .. `kMaxViews` - 1; the description's `kMaxViews` is 1 for rac1 to rac3): split-screen (Deadlocked) is then no API change (DESIGN.md 12.3). Both games supply `<rac_game/camera.h>`; nothing uses it yet | `tests/build` compiles each game's description against the contract; every object byte-identical |
+| C2 | engine branch | `src/rac/facade/camera.h`: the contract of layer 1 (the names the logic needs from a description, checked with `requires`), from rac1's `cameras.h` at a pin, once RAC3 has its layouts. Every entry takes a view index (`ViewId`, 0 .. `kMaxViews` - 1; the description's `kMaxViews` is 1 for rac1 and rac2, 4 for RAC3's multiplayer program: online.md section 1): split-screen (Deadlocked) is then no API change (DESIGN.md 12.3). Both games supply `<rac_game/camera.h>`; nothing uses it yet | `tests/build` compiles each game's description against the contract; every object byte-identical |
 | D0 | engine | stage A4 first: `ee_memory`'s accessors (the view reads and writes EE memory through them) and the bridge guard's scopes the storage uses. The camera cannot move before the memory it views | A4's own gates in both games |
 | D1 | engine branch | layer 2: the view and the storage, from rac1 at a pin, generic over the description. rac1 keeps `RAC1_CAMERAS` / `RAC1_CAMERAS_CHECK` through `RAC_ENV`; rac3 gains `RAC3_CAMERAS` (default ee: no change) | rac1: its gate (the 9 tours byte-identical, the `RAC1_CAMERAS=native` runs with `[cameras] differs` 0); rac3: its gate, then a native run with its check |
 | D2 | engine branch | layer 3: the logic, one file at a time (camera.cpp, then follow, look, mods, types), each from rac1 at a pin with rac3's hooks | each game's gate on each file; rac3's port check |
