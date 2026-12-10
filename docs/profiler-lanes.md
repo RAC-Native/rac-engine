@@ -102,3 +102,17 @@ need no new mechanism.
    rac2's zones.def maps them, and the engine's own code (the pacing in `rac::platform`) times them the same way.
 3. The trace's track numbers: rac1 and rac3 use fixed numbers (2 + worker + lane; 9 for frames). Lanes get tracks from 20
    on, so existing traces keep their layout.
+
+### Answers so far (2026-12-10)
+
+- **Q2 (rac2).** Only `kFrameCap` is `kPacing`. It is the window thread's wait for the next picture or the frame-rate cap,
+  like rac1's `pacer.wait`. `kFrameWait` is the frame slot's fence wait plus the swapchain acquire. It becomes `kAcquire`
+  (`RAC_PROF_ACQUIRE 1`) plus a game stage for the fence wait, or stays rac2's own.
+  - rac2 also times the game thread's 1/59.94 s wait, `kGamePacing`, as rac1 does under `kPacing`. With lanes, that is
+    pacing on two lanes.
+  - The engine's id `kPacing` stays the main lane's, the one `rac::platform`'s pacer times.
+  - The game lane's pacing is a game stage (rac2's `kGamePacing`). It is marked `wait` so it counts in that lane's waits.
+  - For rac1, whose game-thread pacing is `kPacing` today, the split is a choice made at L2, without changing its numbers:
+    while rac1 has one lane, both remain `kPacing`.
+- **Q3 (rac2).** No impact today. If rac2 adopts the engine's profiler, its lanes take tracks from 20 on.
+- **Q1 (rac3).** To be asked after its gate.
