@@ -152,6 +152,8 @@ Since then (the device items, 2026-12-10):
 
 The self-test checks all of them (`tests/gpu_vk/checks.h` 6 to 8) and runs twice, the second time with the first's
 pipeline cache. It passes on the RTX 4070 Ti, the 890M and llvmpipe, clean under validation with sync validation.
+On Metal (CI run 48610049568, macos-26-intel) all of them pass too, the winding included, and the `mtl` module builds
+through `tests/build`.
 
 ## 6b. Step 3, a first form: the Metal device (2026-12-10)
 

@@ -243,10 +243,10 @@ public:
         render_ = nil;
     }
     void set_viewport(float x, float y, float w, float h, float zmin, float zmax) override {
-        [render_ setViewport:(MTLViewport){x, y, w, h, zmin, zmax}];
+        [render_ setViewport:MTLViewport{x, y, w, h, zmin, zmax}];
     }
     void set_scissor(Rect r) override {
-        [render_ setScissorRect:(MTLScissorRect){static_cast<NSUInteger>(std::max(0, r.x)), static_cast<NSUInteger>(std::max(0, r.y)), r.w, r.h}];
+        [render_ setScissorRect:MTLScissorRect{static_cast<NSUInteger>(std::max(0, r.x)), static_cast<NSUInteger>(std::max(0, r.y)), r.w, r.h}];
     }
     bool draw(const PipeKey& k, const Bindings& b, std::uint32_t first, std::uint32_t count) override {
         if (!before_draw(k, b)) return false;
@@ -451,8 +451,8 @@ void MetalGpuDevice::blit_image(Image* ms, Rect s, Image* md, Rect d, bool linea
     rp.colorAttachments[0].storeAction = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> e = [cmd_ renderCommandEncoderWithDescriptor:rp];
     [e setRenderPipelineState:blit_pipe_];
-    [e setViewport:(MTLViewport){static_cast<double>(d.x), static_cast<double>(d.y), static_cast<double>(d.w), static_cast<double>(d.h), 0, 1}];
-    [e setScissorRect:(MTLScissorRect){static_cast<NSUInteger>(d.x), static_cast<NSUInteger>(d.y), d.w, d.h}];
+    [e setViewport:MTLViewport{static_cast<double>(d.x), static_cast<double>(d.y), static_cast<double>(d.w), static_cast<double>(d.h), 0, 1}];
+    [e setScissorRect:MTLScissorRect{static_cast<NSUInteger>(d.x), static_cast<NSUInteger>(d.y), d.w, d.h}];
     const BlitPush p{{static_cast<float>(d.x), static_cast<float>(d.y)},
                      {static_cast<float>(d.w), static_cast<float>(d.h)},
                      {static_cast<float>(s.x), static_cast<float>(s.y)},
