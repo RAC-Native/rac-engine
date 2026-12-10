@@ -5,8 +5,9 @@
 // bytes they read, and each drawing kick kept as a primitive with the drawing state it was kicked with. The replica draws no
 // pixels: a host (gs_raster.h, or a GPU core) draws its primitives.
 //
-// From rac2-native-game's runtime/gs/gs_emu (polish 9883cd7), namespace rac2::gs. Left in rac2 (docs/gs.md section 7): the
-// VIF1 chain walk and its skips / substitutes / effects ranges, the MRP's records (ties, tfrags, the sky), the 2D's reader, the
+// From rac2-native-game's runtime/gs/gs_emu (polish 9883cd7), namespace rac2::gs. Left in rac2 (docs/gs.md sections 7, 8): the
+// VIF1 chain's substitutes, skip and effects ranges (the walk is here: its policy through Hooks, the VU1 through Vif1), the MRP's
+// records (ties, tfrags, the sky), the 2D's reader, the
 // wide picture's rules (squeeze_2d), the frame's IMAGE transfers as primitives of type 7. What the game adds reaches the replica
 // through Hooks.
 //
