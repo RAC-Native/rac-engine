@@ -50,9 +50,13 @@ function(rac_engine_check_game)
     # (the engine adds no compile options: it must be added after the game's, so its targets get them. A game lists the ones
     # its exactness depends on in RAC_GAME_REQUIRED_OPTIONS, and they must be in this directory's options)
     get_directory_property(_opts COMPILE_OPTIONS)
-    foreach(o IN LISTS RAC_GAME_REQUIRED_OPTIONS)
+    set(_required ${RAC_GAME_REQUIRED_OPTIONS})
+    if(DEFINED RAC_ENGINE_ARCH AND NOT RAC_ENGINE_ARCH STREQUAL "")  # (rac_engine_arch(): cmake/RacArch.cmake)
+        list(APPEND _required -march=${RAC_ENGINE_ARCH})
+    endif()
+    foreach(o IN LISTS _required)
         if(NOT o IN_LIST _opts)
-            message(FATAL_ERROR "rac-engine: '${o}' (RAC_GAME_REQUIRED_OPTIONS) is not among the compile options the engine inherits: "
+            message(FATAL_ERROR "rac-engine: '${o}' (RAC_GAME_REQUIRED_OPTIONS or rac_engine_arch) is not among the compile options the engine inherits: "
                 "add_subdirectory(engine) must come after the game's add_compile_options.")
         endif()
     endforeach()

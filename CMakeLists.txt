@@ -13,6 +13,7 @@
 #   set(RAC_GAME_MAX_VIEWS 4)          # (optional) the views the sim keeps (view v player v's: split screen); default 1
 #   set(RAC_GAME_MAX_PLAYERS 4)        # (optional) the players in the game here, at least the views; default the views
 #   set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (optional) checked below
+#   include(engine/cmake/RacArch.cmake) and rac_engine_arch()  # (optional, with the options above) -march from a cache variable
 #   set(RAC_GAME_RENDERER_ROW "Options > Graphics > Renderer")   # where its options choose the renderer (vk)
 #   set(RAC_GAME_PROFILER_ZONES <path>/rac_game/profiler_zones.def)  # its profiler's stages (src/rac/profiler/zones.def)
 #   set(RAC_KNOB_COROUTINE 0)          # knobs, integers: each divergence between the games, set to the game's current

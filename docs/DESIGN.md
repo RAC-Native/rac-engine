@@ -175,6 +175,12 @@ What the choice requires:
   - The engine adds no compile options and no `CMAKE_CXX_FLAGS`. It inherits the game's directory options, because the game
     adds it after its `add_compile_options`. rac3 has `-frounding-math -ffp-contract=off -fno-strict-aliasing`; rac1 has its
     own set.
+  - The CPU switch is the same for every game (2026-12-10, from RAC3's `RAC3_ARCH`): `cmake/RacArch.cmake`'s `rac_engine_arch()`,
+    called by the game next to its `add_compile_options`, adds `-march=<value>` from a cache variable (`RAC_ARCH`, or the game's
+    own name: `rac_engine_arch(CACHE_VAR RAC3_ARCH)`). Empty, the default, adds nothing (every object as before; `tests/build`'s
+    flags identical). The float options hold at any `-march`, so the game's state is the same (RAC3, x86-64-v3: ~10 % faster,
+    exact on its RAM and shot checks; rac3 docs/perf.md). `rac_engine_check_game()` fails when the `-march` is not among the
+    inherited options. `tests/build` takes `-DRAC_ARCH=x86-64-v3` (rac3's modules built so: 2026-12-10).
   - No engine target has PUBLIC compile definitions or adds directory-scope include paths.
   - Engine targets are linked PRIVATE by the program and the tools, never by rac3's `rac3_game` or level units. rac3 already
     does the same for Vulkan (`rac3_vk` PRIVATE) so the generated units' flags never change.

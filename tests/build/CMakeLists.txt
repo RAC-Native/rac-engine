@@ -41,6 +41,11 @@ if(DEFINED MODULES)
     set(RAC_GAME_MODULES ${MODULES})
 endif()
 include(${CMAKE_CURRENT_SOURCE_DIR}/${GAME}.cmake)
+# the CPU switch every game has (cmake/RacArch.cmake): -DRAC_ARCH=x86-64-v3 to build the modules for it; unset, nothing added
+if(EXISTS ${ENGINE_DIR}/cmake/RacArch.cmake)
+    include(${ENGINE_DIR}/cmake/RacArch.cmake)
+    rac_engine_arch()
+endif()
 add_subdirectory(${ENGINE_DIR} engine)
 
 # the description as the engine's .cpp files see it (prefix, views, players), checked at compile time (an engine with
