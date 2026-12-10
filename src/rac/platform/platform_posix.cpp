@@ -370,9 +370,20 @@ std::uint64_t thread_id() {
 #endif
 }
 
+// RAC_KNOB_THREAD_NAMES (unset: 0, rac1's and rac3's): 1 rac2's: set_thread_name cuts a name to Linux's 15 characters (a
+// longer one is refused, ERANGE, and RAC2_SAMPLE_THREAD finds threads by name), and process_threads lists macOS's threads
+// (Mach's task_threads) where 0 reads /proc only
+#if !defined(RAC_KNOB_THREAD_NAMES)
+#define RAC_KNOB_THREAD_NAMES 0
+#endif
+
 void set_thread_name(const char* name) {
 #if defined(__APPLE__)
     pthread_setname_np(name);  // (macOS: the calling thread's only)
+#elif RAC_KNOB_THREAD_NAMES
+    char n[16];
+    std::snprintf(n, sizeof n, "%s", name);  // (Linux keeps 15 characters)
+    pthread_setname_np(pthread_self(), n);
 #else
     pthread_setname_np(pthread_self(), name);
 #endif
@@ -451,6 +462,34 @@ int cpu_count() {
     return n > 0 ? static_cast<int>(n) : 1;
 }
 
+#if RAC_KNOB_THREAD_NAMES && defined(__APPLE__)
+bool process_threads(std::vector<ThreadTime>* out) {
+    out->clear();
+    thread_act_array_t threads = nullptr;
+    mach_msg_type_number_t count = 0;
+    if (task_threads(mach_task_self(), &threads, &count) != KERN_SUCCESS) return false;
+    for (mach_msg_type_number_t i = 0; i < count; ++i) {
+        ThreadTime t;
+        thread_identifier_info_data_t id{};
+        mach_msg_type_number_t n = THREAD_IDENTIFIER_INFO_COUNT;
+        if (thread_info(threads[i], THREAD_IDENTIFIER_INFO, reinterpret_cast<thread_info_t>(&id), &n) == KERN_SUCCESS)
+            t.tid = id.thread_id;  // (pthread_threadid_np's: thread_id())
+        thread_basic_info_data_t basic{};
+        n = THREAD_BASIC_INFO_COUNT;
+        if (thread_info(threads[i], THREAD_BASIC_INFO, reinterpret_cast<thread_info_t>(&basic), &n) == KERN_SUCCESS)
+            t.cpu_ms = (basic.user_time.seconds + basic.system_time.seconds) * 1e3 +
+                       (basic.user_time.microseconds + basic.system_time.microseconds) * 1e-3;
+        if (pthread_t p = pthread_from_mach_thread_np(threads[i]); p != nullptr) {
+            char name[64] = {};
+            if (pthread_getname_np(p, name, sizeof name) == 0) t.name = name;
+        }
+        mach_port_deallocate(mach_task_self(), threads[i]);
+        out->push_back(std::move(t));
+    }
+    vm_deallocate(mach_task_self(), reinterpret_cast<vm_address_t>(threads), count * sizeof(thread_act_t));
+    return true;
+}
+#else
 bool process_threads(std::vector<ThreadTime>* out) {
     out->clear();
     DIR* d = opendir("/proc/self/task");
@@ -489,7 +528,9 @@ bool process_threads(std::vector<ThreadTime>* out) {
     closedir(d);
     return true;
 }
+#endif
 
+// (macOS: /proc/self/fdinfo is not there, so false and an empty account, as rac2's own stub)
 bool gpu_client_info(GpuClientInfo* out) {
     *out = GpuClientInfo{};
     DIR* d = opendir("/proc/self/fdinfo");

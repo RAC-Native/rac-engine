@@ -147,12 +147,21 @@ void set_environment(const char* name, const std::string& value);
 
 // The system's id of the calling thread (Linux: gettid; Windows: GetCurrentThreadId).
 std::uint64_t thread_id();
-// The calling thread's name (at most 15 characters; for the debuggers and the sampling profiler)
+// The calling thread's name (at most 15 characters; for the debuggers and the sampling profiler). RAC_KNOB_THREAD_NAMES 1
+// (rac2's): a longer name cut to 15 on Linux (not refused), the thread's description on Windows (none with 0)
 void set_thread_name(const char* name);
 // The calling thread's CPU time, in milliseconds.
 double thread_cpu_ms();
 // `t` as the local time (localtime_r). False on an error.
 bool local_time(std::time_t t, std::tm* out);
+// `t` as UTC (gmtime_r; rac2's). False on an error. (Inline: no game's object changes until it calls it.)
+inline bool utc_time(std::time_t t, std::tm* out) {
+#if defined(_WIN32)
+    return gmtime_s(out, &t) == 0;
+#else
+    return gmtime_r(&t, out) != nullptr;
+#endif
+}
 
 // ---- The host's threads on the CPU's cores (rac3's M39) ----
 // What a thread of the host does, for its place on the cores.

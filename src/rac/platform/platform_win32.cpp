@@ -338,7 +338,20 @@ void set_environment(const char* name, const std::string& value) {
 
 std::uint64_t thread_id() { return static_cast<std::uint64_t>(GetCurrentThreadId()); }
 
+// RAC_KNOB_THREAD_NAMES (unset: 0): 1 rac2's, the name as the thread's description (SetThreadDescription, Windows 10 1607 on:
+// looked up); 0 none, as rac1's and rac3's
+#if !defined(RAC_KNOB_THREAD_NAMES)
+#define RAC_KNOB_THREAD_NAMES 0
+#endif
+#if RAC_KNOB_THREAD_NAMES
+void set_thread_name(const char* name) {
+    using SetDesc = HRESULT(WINAPI*)(HANDLE, PCWSTR);
+    static const SetDesc set_desc = reinterpret_cast<SetDesc>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription")));
+    if (set_desc != nullptr) set_desc(GetCurrentThread(), widen(name).c_str());
+}
+#else
 void set_thread_name(const char*) {}
+#endif
 
 double thread_cpu_ms() {
     FILETIME created, exited, kernel, user;
