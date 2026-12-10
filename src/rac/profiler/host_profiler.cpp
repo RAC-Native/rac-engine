@@ -39,7 +39,11 @@ namespace {
 
 constexpr uint32_t rgb(uint32_t r, uint32_t g, uint32_t b) { return 0xff000000u | (b << 16) | (g << 8) | r; }  // (ImGui's ABGR)
 
+#if RAC_PROF_RENAME
+StageInfo kStages[kStageCount] = {  // (not const: rename_stage)
+#else
 const StageInfo kStages[kStageCount] = {
+#endif
 #define RAC_PROF_STAGE(id, name, wait, gpu, game, r, g, b) {name, wait, gpu, rgb(r, g, b), game},
 #include <rac/profiler/zones.def>
 };
@@ -54,7 +58,11 @@ const char* const kPartNames[kPartCount] = {
 };
 #endif
 #if RAC_PROF_LANES
+#if RAC_PROF_RENAME
+const char* kLaneNames[kLaneCount] = {  // (not const: rename_lane)
+#else
 const char* const kLaneNames[kLaneCount] = {
+#endif
     "main",
 #define RAC_PROF_LANE(id, name) name,
 #include <rac/profiler/zones.def>
@@ -198,6 +206,10 @@ struct GpuEv {
 };
 std::vector<GpuEv> g_gpu_trace;  // (under g_jobs_mutex)
 std::string g_gpu_note;          // (gpu_unavailable; under g_jobs_mutex)
+#if RAC_PROF_GPU_INFO
+GpuInfoFn g_gpu_info = nullptr;  // (set_gpu_info)
+void* g_gpu_info_user = nullptr;
+#endif
 #elif RAC_PROF_VSYNC
 constexpr int kVsyncTrack = 29;
 #endif
@@ -505,6 +517,13 @@ void resources_sample(State& s, bool force) {
     }
     gl_ext_check(s);
     if (g_api != nullptr && g_api->resources != nullptr) g_api->resources(&R);
+#if RAC_PROF_GPU_INFO
+    {
+        std::lock_guard<std::mutex> lk(g_jobs_mutex);
+        R.gpu_note = g_gpu_note;
+    }
+    if (g_gpu_info != nullptr) g_gpu_info(&R, g_gpu_info_user);
+#endif
 #if RAC_KNOB_PROFILER_GL
     if (R.nvx) {
         GLint v = 0;
@@ -735,6 +754,11 @@ bool detail_on() {
 #endif
 
 const StageInfo& stage_info(int s) { return kStages[std::clamp(s, 0, kStageCount - 1)]; }
+#if RAC_PROF_RENAME
+void rename_stage(Stage st, const char* name) {
+    if (st >= 0 && st < kStageCount && name != nullptr) kStages[st].name = name;
+}
+#endif
 const char* worker_name(int w) { return kWorkerNames[std::clamp(w, 0, kWorkerCount - 1)]; }
 #if RAC_PROF_PARTS
 const char* part_name(int p) { return kPartNames[std::clamp(p, 0, kPartCount - 1)]; }
@@ -770,12 +794,23 @@ void gpu_unavailable(const char* why) {
     std::lock_guard<std::mutex> lk(g_jobs_mutex);
     g_gpu_note = why != nullptr ? why : "";
 }
+#if RAC_PROF_GPU_INFO
+void set_gpu_info(GpuInfoFn fn, void* user) {
+    g_gpu_info = fn;
+    g_gpu_info_user = user;
+}
+#endif
 #endif
 #if RAC_PROF_LANES
 void lane_attach(Lane l) {
     if (l > kLaneMain && l < kLaneCount) t_lane = l;
 }
 const char* lane_name(int l) { return kLaneNames[std::clamp(l, 0, kLaneCount - 1)]; }
+#if RAC_PROF_RENAME
+void rename_lane(Lane l, const char* name) {
+    if (l >= 0 && l < kLaneCount && name != nullptr) kLaneNames[l] = name;
+}
+#endif
 int stage_lane(int st) { return kStageLanes.lane[std::clamp(st, 0, kStageCount - 1)]; }
 #endif
 
@@ -1433,6 +1468,10 @@ void dump(std::FILE* f, int frames, bool with_gl_scan) {
     if (R.drm)
         std::fprintf(f, "; %s: this process %.0f MB VRAM + %.0f MB GTT; the device's VRAM %.0f / %.0f MB, GTT %.0f / %.0f MB; GPU busy %.0f %%", R.drm_driver.c_str(), mb(R.drm_vram), mb(R.drm_gtt),
                      mb(R.dev_vram_used), mb(R.dev_vram_total), mb(R.dev_gtt_used), mb(R.dev_gtt_total), R.gpu_busy_pct);
+#if RAC_PROF_GPU_INFO
+    if (!R.gpu_name.empty()) std::fprintf(f, "; the renderer's device %s (%s)", R.gpu_name.c_str(), R.gpu_driver.c_str());
+    if (R.mtl_mem) std::fprintf(f, "; Metal: this process %.0f MB allocated, of a %.0f MB recommended working set", mb(R.mtl_allocated), mb(R.mtl_working_set));
+#endif
     if (R.nvx) std::fprintf(f, "; NVX: dedicated %.0f MB, available %.0f MB, evicted %.0f MB", mb(R.nvx_dedicated), mb(R.nvx_available), mb(R.nvx_evicted));
     if (R.ati) std::fprintf(f, "; ATI meminfo free: textures %.0f MB, buffers %.0f MB", mb(R.ati_tex_free), mb(R.ati_vbo_free));
     std::fprintf(f, "\n");

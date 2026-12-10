@@ -19,8 +19,11 @@ cat > "$W/rac_game_config.h" <<CFG
 #define RAC_KNOB_PROFILER_GL 0
 CFG
 C="${CXX:-g++} -std=c++20 -O1 -pthread"
+# (rac2's native/1.0 on the engine: its rac2::platform an alias of rac::platform, its headers from the engine's)
+A=0; RI=""
+if grep -q 'namespace platform = ::rac::platform' "$R/src/platform/platform.h"; then A=1; RI="-I$W -I$E/src"; fi
 $C -I"$W" -I"$here" -I"$E/src" -include "$here/../fake_clock.h" -c "$E/src/rac/profiler/host_profiler.cpp" -o "$W/e.o"
-$C -I"$R/src" -include "$here/../fake_clock.h" -c "$R/src/profiler/host_profiler.cpp" -o "$W/r.o"
-$C -I"$W" -I"$here" -I"$E/src" -I"$R/src" -c "$here/cmp.cpp" -o "$W/c.o"
+$C $RI -I"$R/src" -include "$here/../fake_clock.h" -c "$R/src/profiler/host_profiler.cpp" -o "$W/r.o"
+$C -DRAC2_PLATFORM_ALIAS=$A -I"$W" -I"$here" -I"$E/src" -I"$R/src" -c "$here/cmp.cpp" -o "$W/c.o"
 $C "$W/e.o" "$W/r.o" "$W/c.o" -o "$W/cmp"
 "$W/cmp" "$N"

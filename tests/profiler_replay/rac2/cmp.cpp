@@ -117,10 +117,16 @@ std::int64_t now_ns() { return g_ns; }
     }                                                                                                                             \
     }
 FAKE_PLATFORM(rac::platform)
+#if RAC2_PLATFORM_ALIAS  // (rac2's native/1.0: its rac2::platform is the engine's, `namespace platform = ::rac::platform`)
+namespace rac::platform {
+void set_thread_name(const char*) {}
+}
+#else
 FAKE_PLATFORM(rac2::platform)
 namespace rac2::platform {
 void set_thread_name(const char*) {}
 }
+#endif
 namespace rac2::prof {
 void sample_thread_named(const char*) {}
 }
@@ -137,6 +143,16 @@ int main(int argc, char** argv) {
         check(std::string(rac2::prof::stage_info(i).name) == rac::prof::stage_info(i).name && rac2::prof::stage_info(i).lane == rac::prof::stage_lane(i) &&
                   rac2::prof::stage_info(i).wait == rac::prof::stage_info(i).wait,
               rac2::prof::stage_info(i).name, 0, i, i);
+    auto info = [](auto* r, void*) {
+        r->gpu_name = "fake GPU";
+        r->gpu_driver = "fake driver";
+        r->mtl_mem = true;
+        r->mtl_allocated = 64ull << 20;
+    };
+    rac2::prof::set_gpu_info([](rac2::prof::Resources* r, void* u) { decltype(info){}(r, u); }, nullptr);
+    rac::prof::set_gpu_info([](rac::prof::Resources* r, void* u) { decltype(info){}(r, u); }, nullptr);
+    rac2::prof::gpu_unavailable("no timestamps here");
+    rac::prof::gpu_unavailable("no timestamps here");
     rac2::prof::set_pinned(true);
     rac::prof::set_pinned(true);
     rac2::prof::thread_name("window (main)");
@@ -194,6 +210,24 @@ int main(int argc, char** argv) {
     }
     for (int g = 0; g < rac2::prof::kGpuLaneCount; ++g) check(std::abs(a.gpu[g] - b.gpu_lane[g]) < 1e-5, "GPU lane", 0, a.gpu[g], b.gpu_lane[g]);
     check(a.bottleneck == b.lane_bound, "the busiest", 0, a.bottleneck, b.lane_bound);
+    {  // (RAC_PROF_GPU_INFO, RAC_PROF_RENAME: rac2's set_gpu_info and name_gs_lane)
+        std::FILE* null = std::fopen("/dev/null", "w");
+        rac2::prof::dump(null, 60);
+        rac::prof::dump(null, 60, false);
+        std::fclose(null);
+        const rac2::prof::Resources& ra = rac2::prof::resources();
+        const rac::prof::Resources& rb = rac::prof::resources();
+        check(ra.gpu_name == rb.gpu_name && rb.gpu_name == "fake GPU" && ra.gpu_driver == rb.gpu_driver && ra.mtl_mem == rb.mtl_mem &&
+                  ra.mtl_allocated == rb.mtl_allocated,
+              "set_gpu_info's resources", 0, 0, 0);
+        check(ra.gpu_note == rb.gpu_note && rb.gpu_note == "no timestamps here", "the GPU note", 0, 0, 0);
+        rac2::prof::name_gs_lane("MRP reader", "MRP reader");
+        rac::prof::rename_lane(rac::prof::kLaneGs, "MRP reader");
+        rac::prof::rename_stage(rac::prof::kGsReplica, "MRP reader");
+        check(std::string(rac2::prof::lane_name(rac2::prof::kLaneGs)) == rac::prof::lane_name(rac::prof::kLaneGs) &&
+                  std::string(rac2::prof::stage_info(rac2::prof::kGsReplica).name) == rac::prof::stage_info(rac::prof::kGsReplica).name,
+              "name_gs_lane / rename_lane + rename_stage", 0, 0, 0);
+    }
     std::printf("rac2 against the engine: %d checks, %d differ; the busiest %d / %d\n", checked, bad, a.bottleneck, b.lane_bound);
     for (Lane* l : lanes) delete l;
     return bad == 0 ? 0 : 1;

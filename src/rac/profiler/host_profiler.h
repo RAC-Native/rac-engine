@@ -54,6 +54,15 @@
 #ifndef RAC_PROF_ACQUIRE
 #define RAC_PROF_ACQUIRE 0
 #endif
+#ifndef RAC_PROF_GPU_INFO
+#define RAC_PROF_GPU_INFO 0
+#endif
+#ifndef RAC_PROF_RENAME
+#define RAC_PROF_RENAME 0
+#endif
+#if RAC_PROF_GPU_INFO && !RAC_PROF_GPU_LANES
+#error "rac-engine: RAC_PROF_GPU_INFO needs RAC_PROF_GPU_LANES (the GPU note is gpu_unavailable's)"
+#endif
 
 // (the API level of the lane work, docs/profiler-lanes.md: 1 end() without a token and Phases; 2 the lanes, RAC_PROF_LANES; 3 the
 // GPU's lanes, RAC_PROF_GPU_LANES, and vsync_mark)
@@ -111,6 +120,15 @@ int stage_lane(int s);  // (RAC_PROF_STAGE_LANE; kLaneMain when not listed)
 // The calling thread records its zones on lane `l`'s own stack (not the main thread, not the game thread): their self time
 // in their stages, any frame they end in (a zone open across a frame_mark is that frame's where it ends, never cut)
 void lane_attach(Lane l);
+#if RAC_PROF_RENAME
+// (RAC_PROF_RENAME) a lane named otherwise at run time, before the threads start (rac2's name_gs_lane: in the MRP's frame its
+// GS replica's lane is the MRP's reader). `name` must outlive the profiler
+void rename_lane(Lane l, const char* name);
+#endif
+#endif
+#if RAC_PROF_RENAME
+// (RAC_PROF_RENAME) a stage named otherwise at run time, before the threads start; `name` must outlive the profiler
+void rename_stage(Stage s, const char* name);
 #endif
 
 #if RAC_PROF_GPU_LANES
@@ -406,8 +424,22 @@ struct Resources {
     // (M23) Vulkan (VK_EXT_memory_budget): the device-local heaps' size, the driver's budget for this process and its use of them
     bool vk_budget = false;
     uint64_t vk_heap_size = 0, vk_heap_budget = 0, vk_heap_usage = 0;
+#if RAC_PROF_GPU_INFO
+    // (RAC_PROF_GPU_INFO) the renderer's own (set_gpu_info): its device and driver; Metal's allocation for this process and the
+    // device's recommended working set; why there are no GPU timings (gpu_unavailable)
+    std::string gpu_name, gpu_driver;
+    bool mtl_mem = false;
+    uint64_t mtl_allocated = 0, mtl_working_set = 0;
+    std::string gpu_note;
+#endif
 };
 const Resources& resources();
+#if RAC_PROF_GPU_INFO
+// (RAC_PROF_GPU_INFO) the renderer's side of the resources (rac2's GpuInfo): called on the thread that samples them (the
+// window's, at frame_mark and dump), after the GpuApi's, to fill the device's names and memory
+using GpuInfoFn = void (*)(Resources* r, void* user);
+void set_gpu_info(GpuInfoFn fn, void* user);
+#endif
 
 // The GL objects counted (a scan of the texture, buffer and renderbuffer names: main thread, a few ms), per owner.
 struct GlOwnerRow {

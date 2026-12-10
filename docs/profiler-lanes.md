@@ -199,3 +199,16 @@ need no new mechanism.
   - `tests/profiler_replay/tools/run.sh <engine>`: the sampler writes its samples, and the stall dump fires, names the
     stopped thread's wait and ends the process with 86.
   - rac2 at its gate: knob 1, then `rac2::stall` -> `rac::stall` and its `profiler/sample_prof.h` include -> the engine's.
+- **What rac2's switch still needed** (on `profiler-l5`, 2026-12-10), each behind a game option that is 0 when unset:
+  - `RAC_PROF_GPU_INFO 1` (needs `RAC_PROF_GPU_LANES`). It adds `set_gpu_info(GpuInfoFn, user)`, rac2's callback, called
+    on the sampling thread after the `GpuApi`'s. It also adds rac2's `Resources` fields: `gpu_name`, `gpu_driver`,
+    `mtl_mem`, `mtl_allocated`, `mtl_working_set`, and `gpu_note` (a copy of `gpu_unavailable`'s note). The dump's GPU
+    line names the renderer's device and Metal's memory.
+  - `RAC_PROF_RENAME 1` adds `rename_lane(Lane, name)` and `rename_stage(Stage, name)`, called before the threads
+    start. rac2's `name_gs_lane(lane, stage)` is `rename_lane(kLaneGs, lane)` + `rename_stage(kGsReplica, stage)`.
+  - Not added: `Summary::vsyncs` / `vsync_rate`. rac2 reads them from the steps.
+  - `tests/profiler_replay/rac2` sets both options and also checks these calls against rac2's own: 15,588 checks, none
+    differ. It builds against rac2's polish tree and against native/1.0, where `rac2::platform` is the engine's (run.sh
+    sees the alias).
+  - rac1's and rac3's `rac_profiler`, `rac_jobs`, `rac_vk` objects (tests/build) and their replays (dump, CSV, trace) are
+    the same bytes as before.
