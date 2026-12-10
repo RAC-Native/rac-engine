@@ -11,6 +11,7 @@
 #   rac/ps2/ee_memory.{h,cpp} the EE's RAM, scratchpad, accessors and journal (A5: rac3's and rac1's union; the .cpp two whole
 #                             definitions for now), rac/ps2/hot_inline.h its forced-inline switch, rac/ps2/ee_journal.h,
 #                             ee_guard.h, ee_read_watch.h (rac3's). The game defines disc_boot_elf_path (and rac1 bridge_guard_init)
+#   rac/ps2/ps2_fpu.h         the EE's float rounding (rac3's, with rac1's, rac2's and Deadlocked's additions)
 # (rac3 56bb808's; rac1's and rac2's are the same code, their comments name rac1's addresses; Deadlocked's ee_thread.cpp
 # also enters the EE's rounding around a run, ps2_fpu.h's EeRounding: an A5 knob when Deadlocked comes.)
 # Their definitions (vu_interpreter.cpp, vu_xgkick.cpp ...) stay in each game until A5. rac2's VU headers differ (its FMAC
@@ -22,6 +23,7 @@ if(NOT "${RAC_GAME_NAMESPACE}" MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")
 endif()
 rac_engine_add_module(ps2 SOURCES ee_thread.cpp ee_timer.cpp vu_xgkick.cpp ee_memory.cpp PRIVATE_DEPS rac::core DEPS rac::platform)
 target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_NS=${RAC_GAME_NAMESPACE})
+target_compile_definitions(rac_ps2 PUBLIC "RAC_PS2_ENV_PREFIX=\"${RAC_GAME_ENV_PREFIX}\"")  # (ps2_fpu.h's variables)
 # ee_memory.h's variants (docs/a5.md): PUBLIC definitions, because the game's units include the header. Unset: rac3's code.
 #   RAC_KNOB_EE_SESSION    0 / 1   rac1's custom-level session RAM, the bridge guard's scratchpad switch, ee_journal_unsaved
 #   RAC_KNOB_EE_ACCESSORS  0 / 1 / 2  ee_read / ee_write: rac3's; rac1's inline with the null error out of line; forced inline
@@ -42,3 +44,17 @@ if(DEFINED RAC_KNOB_EE_ACCESSORS)
         target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_EE_ACCESSORS=${RAC_KNOB_EE_ACCESSORS})
     endif()
 endif()
+# ps2_fpu.h's variants (docs/a5.md), PUBLIC as ee_memory.h's; each 0 / 1, unset: rac3's code
+#   RAC_KNOB_FPU_ARM_FZ        the FPCR's FZ on AArch64 (rac1, rac2, Deadlocked)
+#   RAC_KNOB_FPU_RAW           the helpers' raw forms switched by the environment (rac1)
+#   RAC_KNOB_FPU_NEAREST_ONCE  <PREFIX>FPU_NEAREST read once (Deadlocked)
+foreach(knob FPU_ARM_FZ FPU_RAW FPU_NEAREST_ONCE)
+    if(DEFINED RAC_KNOB_${knob})
+        if(NOT "${RAC_KNOB_${knob}}" MATCHES "^[01]$")
+            message(FATAL_ERROR "rac-engine: RAC_KNOB_${knob} is 0 or 1; it is '${RAC_KNOB_${knob}}'.")
+        endif()
+        if(RAC_KNOB_${knob})
+            target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_${knob}=1)
+        endif()
+    endif()
+endforeach()

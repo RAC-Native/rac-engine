@@ -25,3 +25,6 @@ set(RAC_KNOB_TRACE_FLUSH 0)
 # RAC1_INLINE_HELPERS ON the game passes 2)
 set(RAC_KNOB_EE_SESSION 1)
 set(RAC_KNOB_EE_ACCESSORS 1)
+# ps2 (A5, ps2_fpu.h): the FZ on AArch64 and the raw forms
+set(RAC_KNOB_FPU_ARM_FZ 1)
+set(RAC_KNOB_FPU_RAW 1)
