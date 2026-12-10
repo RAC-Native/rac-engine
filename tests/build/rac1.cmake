@@ -30,3 +30,5 @@ set(RAC_KNOB_FPU_ARM_FZ 1)
 set(RAC_KNOB_FPU_RAW 1)
 # ps2 (A5, ee_interpreter): rac1's interpreter
 set(RAC_KNOB_EE_INTERP 1)
+# ps2 (A5, vu_interpreter.cpp): rac1's VU interpreter
+set(RAC_KNOB_VU_INTERP 1)
