@@ -120,11 +120,11 @@ def normal_matrix(m):
 
 
 def to_game(p):
-    return (p[0], -p[2], p[1])
+    return (p[0] + 0.0, -p[2] + 0.0, p[1] + 0.0)  # (+ 0.0: no -0.0 from the negation)
 
 
 def from_game(p):
-    return (p[0], p[2], -p[1])
+    return (p[0] + 0.0, p[2] + 0.0, -p[1] + 0.0)
 
 
 def gltf_to_obj(path, out_obj):
