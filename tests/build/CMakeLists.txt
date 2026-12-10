@@ -42,3 +42,13 @@ if(DEFINED MODULES)
 endif()
 include(${CMAKE_CURRENT_SOURCE_DIR}/${GAME}.cmake)
 add_subdirectory(${ENGINE_DIR} engine)
+
+# the description as the engine's .cpp files see it (prefix, views, players), checked at compile time (an engine with
+# rac/core/game.h only; -DEXPECT_VIEWS=n -DEXPECT_PLAYERS=m with RAC_GAME_MAX_VIEWS / _PLAYERS given)
+if(EXISTS ${ENGINE_DIR}/src/rac/core/game.h)
+    add_library(rac_description_check OBJECT ${CMAKE_CURRENT_SOURCE_DIR}/description_check.cpp)
+    target_link_libraries(rac_description_check PRIVATE rac_game_config rac::core)
+    if(DEFINED EXPECT_VIEWS)
+        target_compile_definitions(rac_description_check PRIVATE EXPECT_VIEWS=${EXPECT_VIEWS} EXPECT_PLAYERS=${EXPECT_PLAYERS})
+    endif()
+endif()
