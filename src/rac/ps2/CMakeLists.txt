@@ -18,6 +18,8 @@
 #   rac/ps2/vu_cop2.h, vu_efu.h rac3's COP2 table and VU1 EFU; rac/ps2/vu_prof.h the VU programs' timing (rac1's and rac3's)
 #   rac/ps2/vu0.{h,cpp}       VU0: its state, VIF0's MPG, the micro programs beside the EE (rac3's; rac1's without vif0_send
 #                             and run_to_mbit: RAC_KNOB_VU0_INTERLOCK 0, the .cpp's own, unset 1)
+#   rac/ps2/iop_ram, sif_rpc, ee_callback the SIF RPCs to the host's IOP servers (rac3's; rac1's form RAC_KNOB_SIF_FULL 0:
+#                             no end function called back, no state save / restore; the .cpp's own knob, unset 1)
 # (rac3 56bb808's; rac1's and rac2's are the same code, their comments name rac1's addresses; Deadlocked's ee_thread.cpp
 # also enters the EE's rounding around a run, ps2_fpu.h's EeRounding: an A5 knob when Deadlocked comes.)
 # Their definitions (vu_interpreter.cpp, vu_xgkick.cpp ...) stay in each game until A5. rac2's VU headers differ (its FMAC
@@ -27,7 +29,7 @@
 if(NOT "${RAC_GAME_NAMESPACE}" MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")
     message(FATAL_ERROR "rac-engine: ps2 needs RAC_GAME_NAMESPACE (an identifier); it is '${RAC_GAME_NAMESPACE}'.")
 endif()
-rac_engine_add_module(ps2 SOURCES ee_thread.cpp ee_timer.cpp vu_xgkick.cpp ee_memory.cpp ee_interpreter.cpp vu_interpreter.cpp vu0.cpp PRIVATE_DEPS rac::core DEPS rac::platform)
+rac_engine_add_module(ps2 SOURCES ee_thread.cpp ee_timer.cpp vu_xgkick.cpp ee_memory.cpp ee_interpreter.cpp vu_interpreter.cpp vu0.cpp iop_ram.cpp ee_callback.cpp sif_rpc.cpp PRIVATE_DEPS rac::core DEPS rac::platform)
 target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_NS=${RAC_GAME_NAMESPACE})
 target_compile_definitions(rac_ps2 PUBLIC "RAC_PS2_ENV_PREFIX=\"${RAC_GAME_ENV_PREFIX}\"")  # (ps2_fpu.h's variables)
 # ee_memory.h's variants (docs/a5.md): PUBLIC definitions, because the game's units include the header. Unset: rac3's code.
@@ -78,4 +80,7 @@ if(DEFINED RAC_KNOB_VU_INTERP AND NOT "${RAC_KNOB_VU_INTERP}" MATCHES "^[01]$")
 endif()
 if(DEFINED RAC_KNOB_VU0_INTERLOCK AND NOT "${RAC_KNOB_VU0_INTERLOCK}" MATCHES "^[01]$")
     message(FATAL_ERROR "rac-engine: RAC_KNOB_VU0_INTERLOCK is 0 or 1; it is '${RAC_KNOB_VU0_INTERLOCK}'.")
+endif()
+if(DEFINED RAC_KNOB_SIF_FULL AND NOT "${RAC_KNOB_SIF_FULL}" MATCHES "^[01]$")
+    message(FATAL_ERROR "rac-engine: RAC_KNOB_SIF_FULL is 0 or 1; it is '${RAC_KNOB_SIF_FULL}'.")
 endif()
