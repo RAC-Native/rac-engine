@@ -110,17 +110,18 @@ int main(int argc, char** argv) {
     std::printf("[gpu-selftest] on %s (local read %d, provoking vertex %d)\n", vk.name.c_str(), vk.c.local_read, vk.c.provoking_vertex);
     const std::vector<char> comp = load(dir + "/test.comp.spv"), vert = load(dir + "/test.vert.spv"), frag = load(dir + "/test.frag.spv"),
                             attr = load(dir + "/test_attr.vert.spv"), ind = load(dir + "/test_indirect.comp.spv"),
-                            dst = load(dir + "/test_dst.frag.spv");
+                            dst = load(dir + "/test_dst.frag.spv"), dcopy = load(dir + "/test_dst_copy.frag.spv");
     const ShaderBlob blobs[] = {{10, ShaderStage::Compute, comp.data(), comp.size(), "main"},
                                 {20, ShaderStage::Vertex, vert.data(), vert.size(), "main"},
                                 {21, ShaderStage::Vertex, attr.data(), attr.size(), "main"},
                                 {30, ShaderStage::Fragment, frag.data(), frag.size(), "main"},
                                 {11, ShaderStage::Compute, ind.data(), ind.size(), "main"},
-                                {31, ShaderStage::Fragment, dst.data(), dst.size(), "main"}};
+                                {31, ShaderStage::Fragment, dst.data(), dst.size(), "main"},
+                                {32, ShaderStage::Fragment, dcopy.data(), dcopy.size(), "main"}};
     const VertexLayout layouts[] = {gpu_test::attr_layout()};
     int failed = 0;
     for (int run = 0; run < 2; ++run) {  // (the second with the first's pipeline cache)
-        ShaderTable t{blobs, 6, layouts, 1};
+        ShaderTable t{blobs, 7, layouts, 1};
         const std::vector<std::uint8_t> cache = gpu_test::g_cache;
         if (run == 1) {
             std::printf("[gpu-selftest] again, with the pipeline cache's %zu bytes\n", cache.size());

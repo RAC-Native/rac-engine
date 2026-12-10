@@ -5,7 +5,8 @@
 //   upload_texture, ready_texture                upload_image, sample (checks.h 3.)
 //   dispatch, barrier_compute_to_draw            the same (checks.h 1.; 9. below: the draws written by the dispatch)
 //   draw_indirect                                the same (9.)
-//   MrpBindings::reads_target, dst_read()        PipeKey::reads_target, Caps::dst_read (10.)
+//   MrpBindings::reads_target, dst_read()        PipeKey::reads_target, Caps::dst_read (10.); without it, the fallback
+//                                                (10b., every device): the draw's rectangle copied to a Picture, read as the frame
 //   MrpBindings::blend_const, frame              Bindings::blend_const, frame (checks.h 5.)
 //   push-chosen sampling (linear / nearest)      Bindings::sampler
 //   clear_image (a depth image: rgba[0])         clear_image, clear_depth (11.)
@@ -14,7 +15,7 @@
 //                                                the facade (12., gpu-device.md section 3: the GS's rows stay the game's)
 //   set_viewport / set_scissor                   the same: its split screen's views, up to four (13., RAC_GAME_MAX_VIEWS 4)
 //   wrap_image, picture, begin_external          the same calls; not run here (another device's objects: the composite)
-// The shaders: 11 (test_indirect.comp), 31 (test_dst.frag) beside checks.h's.
+// The shaders: 11 (test_indirect.comp), 31 (test_dst.frag), 32 (test_dst_copy.frag) beside checks.h's.
 #pragma once
 
 #include "checks.h"
@@ -55,6 +56,8 @@ inline int run_dl_checks(Device& d) {
     for (Buffer*& r : rb) r = d.make_buffer(BufferKind::Readback, W * W * 4);
     Image* t_ind = d.make_image(ImageKind::Target, W, W, 1, 1);
     Image* t_dst = d.make_image(ImageKind::Target, W, W, 1, 1);
+    Image* t_dst2 = d.make_image(ImageKind::Target, W, W, 1, 1);
+    Image* dst_copy = d.make_image(ImageKind::Picture, W, W, 1, 1);
     Image* t_copy = d.make_image(ImageKind::Target, W, W, 1, 1);
     Image* t_rows = d.make_image(ImageKind::Target, W, W, 1, 1);
     Image* scratch = d.make_image(ImageKind::Target, W, W, 1, 1);
@@ -106,6 +109,25 @@ inline int run_dl_checks(Device& d) {
         check(d.draw(kd, b, 6, 3), "10. the target's pixel read (reads_target)");
         d.end_rendering();
     }
+    {  // 10b. the same draw on any device, without dst_read: the target's pixels under the draw (here the whole target, the
+       // rectangle at 0, 0) copied to a Picture first, read by the shader as the frame at its own position minus the origin
+        d.clear_image(t_dst2, red);
+        const CopyRegion r{0, 0, 0, 0, W, W};
+        d.copy_regions(t_dst2, dst_copy, &r, 1);
+        d.sample(dst_copy);
+        d.begin_rendering(t_dst2, nullptr, nullptr, nullptr);
+        PipeKey kc = k;
+        kc.fs = 32;
+        Bindings b;
+        b.buffers[0] = verts;
+        b.frame = dst_copy;
+        struct {
+            std::int32_t ox, oy;
+        } o{r.dx, r.dy};
+        set_push(b, o);
+        check(d.draw(kc, b, 6, 3), "10b. the target's pixel from a copy (no dst_read)");
+        d.end_rendering();
+    }
     {  // 11. clear_image and clear_depth outside a rendering; copy_regions (MrpCopy)
         const float green[4] = {0, 1, 0, 1};
         d.clear_image(t_copy, black);
@@ -140,6 +162,8 @@ inline int run_dl_checks(Device& d) {
     }
     d.read_image(t_ind, rb[0], 0);
     d.read_image(t_dst, rb[1], 0);
+    Buffer* rb10b = d.make_buffer(BufferKind::Readback, W * W * 4);
+    d.read_image(t_dst2, rb10b, 0);
     d.read_image(t_copy, rb[2], 0);
     d.read_image(t_views, rb[4], 0);
     d.submit_slot(0);
@@ -149,7 +173,9 @@ inline int run_dl_checks(Device& d) {
     check(c[0] == 3 && c[1] == 1 && c[2] == 0 && c[3] == 0 && c[6] == 3, "9. the commands the dispatch wrote");
     check(pixel(rb[0], W, 8, 16) == 0xff0000ffu && pixel(rb[0], W, 40, 16) == 0xff00ff00u, "9. red left, green right (two indirect draws)");
     if (dst_read) check(pixel(rb[1], W, 32, 32) == 0xffff00ffu, "10. red read back and blue added: magenta");
-    else std::printf("[gpu-selftest] 10. not run: %s has no dst_read (Deadlocked's TfragFragmentDst needs its fallback here)\n", d.tag());
+    else std::printf("[gpu-selftest] 10. not run: %s has no dst_read (10b is the fallback)\n", d.tag());
+    check(pixel(rb10b, W, 32, 32) == 0xffff00ffu && (!dst_read || pixel(rb10b, W, 32, 32) == pixel(rb[1], W, 32, 32)),
+          "10b. the copy's fallback: magenta, as 10.");
     check(pixel(rb[2], W, 16, 8) == 0xff00ff00u && pixel(rb[2], W, 23, 11) == 0xff00ff00u && pixel(rb[2], W, 24, 8) == 0xff000000u &&
               pixel(rb[2], W, 15, 8) == 0xff000000u,
           "11. clear_image, then copy_regions: an 8 x 4 green rectangle at (16, 8)");
@@ -171,8 +197,8 @@ inline int run_dl_checks(Device& d) {
     check(views_ok, "13. four views: red, green, blue, yellow quarters");
     std::printf("[gpu-selftest]   indirect %08x %08x | dst %08x | views %08x %08x %08x %08x\n", pixel(rb[0], W, 8, 16), pixel(rb[0], W, 40, 16),
                 pixel(rb[1], W, 32, 32), pixel(rb[4], W, 8, 8), pixel(rb[4], W, 40, 8), pixel(rb[4], W, 8, 40), pixel(rb[4], W, 40, 40));
-    for (Buffer* x : {verts, cmds, rows, rb[0], rb[1], rb[2], rb[3], rb[4], rbd}) d.destroy(x);
-    for (Image* x : {t_ind, t_dst, t_copy, t_rows, scratch, t_views, depth}) d.destroy(x);
+    for (Buffer* x : {verts, cmds, rows, rb[0], rb[1], rb[2], rb[3], rb[4], rbd, rb10b}) d.destroy(x);
+    for (Image* x : {t_dst2, dst_copy, t_ind, t_dst, t_copy, t_rows, scratch, t_views, depth}) d.destroy(x);
     return g_failed;
 }
 

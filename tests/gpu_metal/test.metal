@@ -52,3 +52,10 @@ kernel void test_indirect(device uint* cmds [[buffer(0)]], constant IndPush& pus
 
 // (tests/gpu_vk/test_dst.frag, shader 31) the target's pixel (framebuffer fetch) plus the colour
 fragment float4 test_dst(VOut in [[stage_in]], float4 dst [[color(0)]]) { return float4(dst.rgb + in.colour.rgb, 1.0); }
+
+// (tests/gpu_vk/test_dst_copy.frag, shader 32) without framebuffer fetch: the target's pixel from a copy bound as the frame
+struct CopyPush { int ox; int oy; };
+fragment float4 test_dst_copy(VOut in [[stage_in]], constant CopyPush& push [[buffer(8)]], texture2d<float> frame [[texture(1)]]) {
+    const float4 dst = frame.read(uint2(int2(in.pos.xy) - int2(push.ox, push.oy)));
+    return float4(dst.rgb + in.colour.rgb, 1.0);
+}

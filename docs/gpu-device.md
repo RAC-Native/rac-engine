@@ -204,8 +204,32 @@ What the checks found and fixed in the Vulkan device:
   may not enable. The device now issues one command per draw, as the Metal device already does.
 
 Run on the RTX 4070 Ti, the 890M (RADV) and llvmpipe: all pass, and validation with sync validation reports nothing. On Metal,
-check 10 runs only where `Caps::dst_read` is true (Apple GPUs). Elsewhere (Intel Macs, CI's paravirtual device if it is not
-Apple family 1) Deadlocked's `TfragFragmentDst` needs its fallback, as its own `dst_read()` already allows.
+check 10 runs only where `Caps::dst_read` is true (Apple GPUs); the CI's Apple Paravirtual device (on the Intel runner) has it
+false.
+
+### The fallback for a draw that reads its target (`TfragFragmentDst` without `dst_read`)
+
+What the games do today when the device cannot read the target (read from their code at rac2 `9883cd7`, Deadlocked `8fb60ae`):
+- **Deadlocked's MRP declines the run.** `tfrag_draw.cpp`'s `state_ok` returns false for a run that needs the target's
+  pixel (DATE, or C = Ad on a CT32 frame) when `dst_read()` is false; the GS core draws that run instead, from the replica.
+  Nothing wrong is drawn, only the MRP's speed is lost for those runs.
+- **The GS core approximates or fetches.** rac2's and Deadlocked's `gs_core.cpp`: C = Ad with neither `fetch` nor `dst_read`
+  becomes the fixed-function `DST_ALPHA` factor ("blending with C = Ad: approximated" logged once); DATE needs `fetch`.
+
+The exact fallback on the facade, for any device (check 10b, run on every device, and required to match check 10 where both
+run):
+1. Copy the draw's rectangle of the target into a Picture: `copy_regions(target, copy, {x, y, x0, y0, w, h})`, then
+   `sample(copy)`.
+2. Draw with the target still the target (`begin_rendering(target, ..., nullptr, ...)`: kept, not cleared) and the copy as
+   `Bindings::frame`. The fragment shader reads `texelFetch(frame, ivec2(gl_FragCoord.xy) - origin, 0)` (MSL:
+   `frame.read(uint2(int2(in.pos.xy) - origin))`) where it would have read the target (`subpassLoad` / `[[color(0)]]`).
+   `tests/gpu_vk/test_dst_copy.frag` and `test.metal`'s `test_dst_copy` are the two forms.
+3. **The limit:** every fragment reads the target as it was before the draw. A draw whose primitives overlap must be split
+   where they overlap (one copy per part), as the GS draws them one after the other; tfrag runs whose triangles do not
+   overlap (a strip's neighbours share only edges) need one copy.
+
+For Deadlocked: keep `state_ok`'s refusal as the default (it is exact, through the GS core), and use the copy where the MRP's
+own drawing matters more than one copy per run. That is the game's choice.
 
 ## 7. What is left before a game uses it
 

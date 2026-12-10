@@ -4,7 +4,7 @@
 set -euo pipefail
 E=$(realpath "$1")/src; V=$(realpath "$2"); H=$(realpath "$3"); here=$(dirname "$(realpath "$0")")
 W=$(mktemp -d "${TMPDIR:-/tmp}/gpu_vk.XXXXXX"); trap 'rm -rf "${W:?}"' EXIT
-for s in test.comp test.vert test.frag test_attr.vert test_indirect.comp test_dst.frag; do glslc --target-env=vulkan1.3 "$here/$s" -o "$W/$s.spv"; done
+for s in test.comp test.vert test.frag test_attr.vert test_indirect.comp test_dst.frag test_dst_copy.frag; do glslc --target-env=vulkan1.3 "$here/$s" -o "$W/$s.spv"; done
 C="${CXX:-g++} -std=c++20 -O1 -g -Wall -Wextra -Werror -I$E -I$V -I$H -DVK_NO_PROTOTYPES -DRAC_GPU_VK_STANDALONE"
 ${CC:-cc} -O1 -I"$H" -DVK_NO_PROTOTYPES -c "$V/volk.c" -o "$W/volk.o"
 $C -c "$E/rac/vk/gpu_vk_device.cpp" -o "$W/dev.o"
