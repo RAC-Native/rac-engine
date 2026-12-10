@@ -1,0 +1,748 @@
+// rac::net's Endpoint (endpoint.h): the handshake, the channels, acknowledgements, discovery. The packets' layout is
+// docs/online.md section 9.2; every read of a datagram is bounds-checked, and a datagram that does not parse is dropped
+// and counted, never trusted in part.
+#include "endpoint.h"
+
+#include <algorithm>
+#include <random>
+
+namespace rac::net {
+
+namespace {
+
+constexpr size_t kSentRing = 1024;          // packets remembered for their acknowledgement
+constexpr uint16_t kReceiveWindow = 1024;   // reliable ids buffered ahead of the next expected one
+constexpr uint64_t kCookieBucketUs = 10'000'000;
+constexpr size_t kMaxReliableQueue = 65536;
+constexpr int kDisconnectCopies = 3;
+constexpr uint8_t kDataAcks = 1;  // DATA's flags: the ack fields are valid
+
+void header(Writer& w, PacketKind kind) {
+    w.u32(kMagic);
+    w.u8(static_cast<uint8_t>(kind));
+}
+
+void pad_to(std::vector<uint8_t>& buf, size_t size) {
+    if (buf.size() < size) buf.resize(size, 0);
+}
+
+}  // namespace
+
+struct Endpoint::Peer {
+    enum class State { kConnecting, kConfirming, kConnected };
+    PeerId id = kNoPeer;
+    State state = State::kConnecting;
+    Address address;
+    uint64_t nonce = 0;
+    uint32_t connection = 0;
+    uint64_t cookie_bucket = 0, cookie = 0;
+    uint64_t started = 0, last_heard = 0, last_sent = 0, handshake_sent = 0;
+    Hello hello;
+    Negotiation negotiation;
+    PeerStats stats;
+
+    // sending
+    uint16_t next_seq = 0;
+    struct Sent {
+        bool used = false;
+        bool acked = false;
+        uint16_t seq = 0;
+        uint64_t time = 0;
+        std::vector<uint16_t> reliable;
+    };
+    std::vector<Sent> sent = std::vector<Sent>(kSentRing);
+    uint16_t next_reliable = 0;
+    std::deque<Outgoing> reliable;          // in id order; the acknowledged ones leave from the front
+    std::vector<Outgoing> unreliable;       // this update's kUnreliable and kSequenced
+    std::unordered_map<uint32_t, uint16_t> sequenced_next;
+
+    // receiving
+    bool have_remote = false;
+    uint16_t remote_seq = 0;
+    uint32_t remote_bits = 0;  // bit i: remote_seq - 1 - i received
+    bool ack_owed = false;
+    uint16_t expected_reliable = 0;
+    std::map<uint16_t, std::pair<uint32_t, std::vector<uint8_t>>> reliable_ahead;
+    std::unordered_map<uint32_t, uint16_t> sequenced_last;
+
+    uint64_t resend_delay() const {
+        return stats.rtt_us ? stats.rtt_us + stats.rtt_us / 4 + 15'000 : 200'000;
+    }
+};
+
+Endpoint::Endpoint(std::unique_ptr<Transport> transport, EndpointConfig config)
+    : transport_(std::move(transport)), config_(std::move(config)) {
+    if (!transport_) {
+        error_ = "no transport";
+        return;
+    }
+    std::vector<uint8_t> probe;
+    Writer w(probe);
+    write_hello(w, config_.hello);
+    if (probe.size() > kMaxHelloSize) error_ = "the Hello is " + std::to_string(probe.size()) + " bytes, more than kMaxHelloSize";
+    if (config_.info.size() > kMaxInfoSize) error_ = "the discovery info is larger than kMaxInfoSize";
+    if (config_.reliable_window == 0 || config_.reliable_window > kReceiveWindow / 2) config_.reliable_window = 256;
+    rng_ = config_.seed;
+    if (rng_ == 0) {
+        std::random_device rd;
+        rng_ = (static_cast<uint64_t>(rd()) << 32) ^ rd();
+    }
+    for (int i = 0; i < 16; i += 8) {
+        const uint64_t v = next_random();
+        for (int k = 0; k < 8; ++k) secret_[i + k] = static_cast<uint8_t>(v >> (8 * k));
+    }
+}
+
+Endpoint::~Endpoint() = default;
+
+uint64_t Endpoint::next_random() {
+    uint64_t z = (rng_ += 0x9e3779b97f4a7c15ULL);
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    return z ^ (z >> 31);
+}
+
+Endpoint::Peer* Endpoint::find(const Address& a) {
+    auto it = by_address_.find(a);
+    return it == by_address_.end() ? nullptr : peers_[it->second].get();
+}
+
+// --- the public calls ---
+
+PeerId Endpoint::connect(const Address& to, uint64_t now) {
+    if (!valid() || !to.valid()) return kNoPeer;
+    if (Peer* old = find(to)) return old->id;  // (one connection per address)
+    auto p = std::make_unique<Peer>();
+    p->id = next_peer_++;
+    p->address = to;
+    p->nonce = next_random();
+    p->started = now;
+    p->last_heard = now;
+    const PeerId id = p->id;
+    by_address_[to] = id;
+    peers_[id] = std::move(p);
+    send_handshake(*peers_[id], now);
+    return id;
+}
+
+void Endpoint::disconnect(PeerId id, uint64_t) {
+    auto it = peers_.find(id);
+    if (it == peers_.end()) return;
+    Peer& p = *it->second;
+    if (p.state == Peer::State::kConnected) {
+        std::vector<uint8_t> buf;
+        Writer w(buf);
+        header(w, PacketKind::kDisconnect);
+        w.u32(p.connection);
+        w.u8(static_cast<uint8_t>(Reason::kRemoteClose));
+        for (int i = 0; i < kDisconnectCopies; ++i) transport_->send(p.address, buf.data(), buf.size());
+    }
+    drop(id, Reason::kLocalClose);
+}
+
+bool Endpoint::send(PeerId id, Channel channel, uint32_t type, const void* data, size_t size) {
+    auto it = peers_.find(id);
+    if (it == peers_.end() || it->second->state != Peer::State::kConnected || size > kMaxMessageSize) return false;
+    if (static_cast<uint8_t>(channel) > 2) return false;
+    Peer& p = *it->second;
+    Outgoing m;
+    m.channel = channel;
+    m.type = type;
+    m.data.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + size);
+    if (channel == Channel::kReliable) {
+        if (p.reliable.size() >= kMaxReliableQueue) return false;
+        m.id = p.next_reliable++;
+        p.reliable.push_back(std::move(m));
+        p.stats.reliable_pending = p.reliable.size();
+    } else {
+        if (channel == Channel::kSequenced) m.id = p.sequenced_next[type]++;
+        p.unreliable.push_back(std::move(m));
+    }
+    return true;
+}
+
+void Endpoint::broadcast(Channel channel, uint32_t type, const void* data, size_t size) {
+    for (auto& [id, p] : peers_)
+        if (p->state == Peer::State::kConnected) send(id, channel, type, data, size);
+}
+
+void Endpoint::discover(const Address& where, uint64_t) {
+    const uint64_t nonce = next_random();
+    discover_nonces_.push_back(nonce);
+    if (discover_nonces_.size() > 8) discover_nonces_.erase(discover_nonces_.begin());
+    std::vector<uint8_t> buf;
+    Writer w(buf);
+    header(w, PacketKind::kDiscover);
+    w.u16(kProtocolMajor);
+    w.u16(kProtocolMinor);
+    w.u32(config_.hello.game_id);
+    w.u64(nonce);
+    pad_to(buf, kMinDiscoverSize);
+    transport_->send(where, buf.data(), buf.size());
+}
+
+void Endpoint::update(uint64_t now) {
+    if (!valid()) return;
+    uint8_t buf[kMaxPacketSize + 1];
+    Address from;
+    int n;
+    while ((n = transport_->receive(from, buf, sizeof buf)) >= 0) {
+        if (static_cast<size_t>(n) > kMaxPacketSize) {  // (larger than any packet of ours)
+            ++rejected_;
+            continue;
+        }
+        receive_datagram(from, buf, static_cast<size_t>(n), now);
+    }
+    std::vector<PeerId> ids;
+    for (auto& [id, p] : peers_) ids.push_back(id);
+    for (PeerId id : ids) {
+        auto it = peers_.find(id);
+        if (it == peers_.end()) continue;
+        Peer& p = *it->second;
+        if (now - p.last_heard > config_.timeout_us) {
+            drop(id, Reason::kTimeout);
+            continue;
+        }
+        if (p.state == Peer::State::kConnected) {
+            flush(p, now);
+        } else if (now - p.handshake_sent >= config_.handshake_retry_us) {
+            send_handshake(p, now);
+        }
+    }
+}
+
+bool Endpoint::poll(Event& out) {
+    if (events_.empty()) return false;
+    out = std::move(events_.front());
+    events_.pop_front();
+    return true;
+}
+
+std::vector<PeerId> Endpoint::peers() const {
+    std::vector<PeerId> r;
+    for (auto& [id, p] : peers_)
+        if (p->state == Peer::State::kConnected) r.push_back(id);
+    return r;
+}
+
+bool Endpoint::connected(PeerId id) const {
+    auto it = peers_.find(id);
+    return it != peers_.end() && it->second->state == Peer::State::kConnected;
+}
+
+Address Endpoint::address(PeerId id) const {
+    auto it = peers_.find(id);
+    return it == peers_.end() ? Address{} : it->second->address;
+}
+
+const Negotiation* Endpoint::negotiation(PeerId id) const {
+    return connected(id) ? &peers_.at(id)->negotiation : nullptr;
+}
+
+const Hello* Endpoint::remote_hello(PeerId id) const {
+    return connected(id) ? &peers_.at(id)->hello : nullptr;
+}
+
+const PeerStats* Endpoint::stats(PeerId id) const {
+    auto it = peers_.find(id);
+    return it == peers_.end() ? nullptr : &it->second->stats;
+}
+
+void Endpoint::drop(PeerId id, Reason reason, const std::string& detail) {
+    auto it = peers_.find(id);
+    if (it == peers_.end()) return;
+    Event e;
+    e.kind = Event::Kind::kDisconnected;
+    e.peer = id;
+    e.address = it->second->address;
+    e.reason = reason;
+    e.detail = detail;
+    events_.push_back(std::move(e));
+    by_address_.erase(it->second->address);
+    peers_.erase(it);
+}
+
+// --- the handshake ---
+
+void Endpoint::send_handshake(Peer& p, uint64_t now) {
+    std::vector<uint8_t> buf;
+    Writer w(buf);
+    const bool confirm = p.state == Peer::State::kConfirming;
+    header(w, confirm ? PacketKind::kConfirm : PacketKind::kConnect);
+    // (the frozen prefix: every major's server reads these four values, so it can refuse an old or new client by name)
+    w.u16(kProtocolMajor);
+    w.u16(kProtocolMinor);
+    w.u64(p.nonce);
+    if (confirm) {
+        w.u64(p.cookie_bucket);
+        w.u64(p.cookie);
+    }
+    write_hello(w, config_.hello);
+    pad_to(buf, kMinConnectSize);
+    transport_->send(p.address, buf.data(), buf.size());
+    p.handshake_sent = now;
+}
+
+void Endpoint::send_refuse(const Address& to, uint64_t nonce, Reason reason, const std::string& detail) {
+    std::vector<uint8_t> buf;
+    Writer w(buf);
+    header(w, PacketKind::kRefuse);
+    w.u64(nonce);
+    w.u16(kProtocolMajor);
+    w.u16(kProtocolMinor);
+    w.u8(static_cast<uint8_t>(reason));
+    w.str(std::string_view(detail).substr(0, kMaxDetailSize));
+    transport_->send(to, buf.data(), buf.size());
+}
+
+void Endpoint::receive_datagram(const Address& from, const uint8_t* data, size_t size, uint64_t now) {
+    Reader r(data, size);
+    if (r.u32() != kMagic || !r.ok()) {
+        ++rejected_;
+        return;
+    }
+    const auto kind = static_cast<PacketKind>(r.u8());
+    const uint64_t before = rejected_;
+    switch (kind) {
+        case PacketKind::kConnect: on_connect(from, r, false, now); break;
+        case PacketKind::kChallenge: on_challenge(from, r, now); break;
+        case PacketKind::kConfirm: on_connect(from, r, true, now); break;
+        case PacketKind::kAccept: on_accept(from, r, now); break;
+        case PacketKind::kRefuse: on_refuse(from, r); break;
+        case PacketKind::kData: on_data(from, r, now); break;
+        case PacketKind::kDisconnect: on_disconnect(from, r); break;
+        case PacketKind::kDiscover: on_discover(from, r); break;
+        case PacketKind::kAnnounce: on_announce(from, r); break;
+        default: ++rejected_; return;  // (a kind of a later minor this build does not know)
+    }
+    if (!r.ok() && rejected_ == before) ++rejected_;
+}
+
+void Endpoint::on_connect(const Address& from, Reader& r, bool confirm, uint64_t now) {
+    const uint16_t major = r.u16();
+    const uint16_t minor = r.u16();
+    (void)minor;
+    const uint64_t nonce = r.u64();
+    if (!r.ok()) return;
+    if (r.left() + 4 + 1 + 2 + 2 + 8 < kMinConnectSize) {  // (not padded: an amplification attempt or a broken client)
+        ++rejected_;
+        return;
+    }
+    if (!config_.listen) {
+        send_refuse(from, nonce, Reason::kNotListening, {});
+        return;
+    }
+    if (major != kProtocolMajor) {
+        send_refuse(from, nonce, Reason::kVersion, {});
+        return;
+    }
+    if (!confirm) {
+        // stateless: the cookie proves the address on the confirmation
+        const uint64_t bucket = now / kCookieBucketUs;
+        std::vector<uint8_t> buf;
+        Writer w(buf);
+        header(w, PacketKind::kChallenge);
+        w.u64(nonce);
+        w.u64(bucket);
+        w.u64(handshake_cookie(secret_, from, nonce, bucket));
+        transport_->send(from, buf.data(), buf.size());
+        return;
+    }
+    const uint64_t bucket = r.u64();
+    const uint64_t cookie = r.u64();
+    Hello hello;
+    if (!read_hello(r, hello)) {
+        ++rejected_;
+        return;
+    }
+    const uint64_t current = now / kCookieBucketUs;
+    if ((bucket != current && bucket + 1 != current) || cookie != handshake_cookie(secret_, from, nonce, bucket)) {
+        ++rejected_;
+        return;
+    }
+    auto send_accept = [&](const Peer& p) {
+        std::vector<uint8_t> buf;
+        Writer w(buf);
+        header(w, PacketKind::kAccept);
+        w.u64(p.nonce);
+        w.u32(p.connection);
+        write_hello(w, config_.hello);
+        transport_->send(from, buf.data(), buf.size());
+    };
+    if (Peer* old = find(from)) {
+        if (old->nonce == nonce && old->state == Peer::State::kConnected) {  // (our ACCEPT was lost: again)
+            send_accept(*old);
+            return;
+        }
+        if (old->state == Peer::State::kConnected) {
+            drop(old->id, Reason::kRemoteClose);  // (the same address, a new session: the old one is over)
+        } else {
+            // both sides connecting to each other: the lower nonce's connection wins, the other side's is dropped
+            if (old->nonce < nonce) return;
+            drop(old->id, Reason::kRemoteClose);
+        }
+    }
+    Negotiation n = negotiate(config_.hello, hello);
+    if (!n.ok()) {
+        send_refuse(from, nonce, n.reason, n.detail);
+        return;
+    }
+    if (peers().size() >= config_.max_peers) {
+        send_refuse(from, nonce, Reason::kFull, {});
+        return;
+    }
+    if (config_.accept && !config_.accept(from, hello)) {
+        send_refuse(from, nonce, Reason::kRejected, {});
+        return;
+    }
+    auto p = std::make_unique<Peer>();
+    p->id = next_peer_++;
+    p->state = Peer::State::kConnected;
+    p->address = from;
+    p->nonce = nonce;
+    p->connection = static_cast<uint32_t>(next_random()) | 1u;  // (never 0)
+    p->started = p->last_heard = p->last_sent = now;
+    p->hello = std::move(hello);
+    p->negotiation = std::move(n);
+    send_accept(*p);
+    Event e;
+    e.kind = Event::Kind::kConnected;
+    e.peer = p->id;
+    e.address = from;
+    events_.push_back(std::move(e));
+    by_address_[from] = p->id;
+    peers_[p->id] = std::move(p);
+}
+
+void Endpoint::on_challenge(const Address& from, Reader& r, uint64_t now) {
+    const uint64_t nonce = r.u64();
+    const uint64_t bucket = r.u64();
+    const uint64_t cookie = r.u64();
+    Peer* p = find(from);
+    if (!r.ok() || !p || p->nonce != nonce || p->state == Peer::State::kConnected) {
+        ++rejected_;
+        return;
+    }
+    p->cookie_bucket = bucket;
+    p->cookie = cookie;
+    p->state = Peer::State::kConfirming;
+    p->last_heard = now;
+    send_handshake(*p, now);
+}
+
+void Endpoint::on_accept(const Address& from, Reader& r, uint64_t now) {
+    const uint64_t nonce = r.u64();
+    const uint32_t connection = r.u32();
+    Hello hello;
+    const bool hello_ok = read_hello(r, hello);
+    Peer* p = find(from);
+    if (!r.ok() || !hello_ok || !p || p->nonce != nonce) {
+        ++rejected_;
+        return;
+    }
+    if (p->state == Peer::State::kConnected) return;  // (a copy)
+    Negotiation n = negotiate(config_.hello, hello);
+    if (!n.ok()) {  // (the server agreed and we do not: the same function on both sides, so a bug or a lie)
+        drop(p->id, n.reason, n.detail);
+        return;
+    }
+    p->state = Peer::State::kConnected;
+    p->connection = connection;
+    p->hello = std::move(hello);
+    p->negotiation = std::move(n);
+    p->last_heard = p->last_sent = now;
+    p->ack_owed = true;  // (the first DATA tells the server its ACCEPT arrived)
+    Event e;
+    e.kind = Event::Kind::kConnected;
+    e.peer = p->id;
+    e.address = from;
+    events_.push_back(std::move(e));
+}
+
+void Endpoint::on_refuse(const Address& from, Reader& r) {
+    const uint64_t nonce = r.u64();
+    r.u16();
+    r.u16();
+    const auto reason = static_cast<Reason>(r.u8());
+    std::string detail = r.str(kMaxDetailSize);
+    Peer* p = find(from);
+    if (!r.ok() || !p || p->nonce != nonce || p->state == Peer::State::kConnected) {
+        ++rejected_;
+        return;
+    }
+    drop(p->id, reason == Reason::kNone ? Reason::kRejected : reason, detail);
+}
+
+void Endpoint::on_disconnect(const Address& from, Reader& r) {
+    const uint32_t connection = r.u32();
+    r.u8();
+    Peer* p = find(from);
+    if (!r.ok() || !p || p->state != Peer::State::kConnected || p->connection != connection) {
+        ++rejected_;
+        return;
+    }
+    drop(p->id, Reason::kRemoteClose);
+}
+
+// --- discovery ---
+
+void Endpoint::on_discover(const Address& from, Reader& r) {
+    r.u16();
+    r.u16();
+    const uint32_t game = r.u32();
+    const uint64_t nonce = r.u64();
+    if (!r.ok() || r.left() + 4 + 1 + 2 + 2 + 4 + 8 < kMinDiscoverSize) {
+        ++rejected_;
+        return;
+    }
+    if (!config_.listen || !config_.discoverable || game != config_.hello.game_id) return;
+    std::vector<uint8_t> buf;
+    Writer w(buf);
+    header(w, PacketKind::kAnnounce);
+    w.u64(nonce);
+    w.u16(kProtocolMajor);
+    w.u16(kProtocolMinor);
+    w.u32(config_.hello.game_id);
+    w.str(std::string_view(config_.hello.build).substr(0, kMaxBuildSize));
+    w.u16(static_cast<uint16_t>(std::min<size_t>(peers().size(), 0xffff)));
+    w.u16(static_cast<uint16_t>(std::min<size_t>(config_.max_peers, 0xffff)));
+    w.blob(config_.info.data(), config_.info.size());
+    transport_->send(from, buf.data(), buf.size());
+}
+
+void Endpoint::on_announce(const Address& from, Reader& r) {
+    Event e;
+    e.kind = Event::Kind::kServerFound;
+    e.address = from;
+    const uint64_t nonce = r.u64();
+    e.protocol_major = r.u16();
+    e.protocol_minor = r.u16();
+    e.game_id = r.u32();
+    e.build = r.str(kMaxBuildSize);
+    e.peers = r.u16();
+    e.max_peers = r.u16();
+    const size_t n = r.blob_size(kMaxInfoSize);
+    const uint8_t* info = r.take(n);
+    if (!r.ok() || std::find(discover_nonces_.begin(), discover_nonces_.end(), nonce) == discover_nonces_.end()) {
+        ++rejected_;
+        return;
+    }
+    e.data.assign(info, info + n);
+    events_.push_back(std::move(e));
+}
+
+// --- connected: data ---
+
+void Endpoint::on_data(const Address& from, Reader& r, uint64_t now) {
+    const uint32_t connection = r.u32();
+    const uint16_t seq = r.u16();
+    const uint8_t flags = r.u8();
+    const uint16_t ack = r.u16();
+    const uint32_t ack_bits = r.u32();
+    Peer* p = find(from);
+    if (!r.ok() || !p || p->state != Peer::State::kConnected || p->connection != connection) {
+        ++rejected_;
+        return;
+    }
+    // parse every message first: a packet that does not parse to its end is dropped whole, nothing of it delivered
+    struct In {
+        Channel channel;
+        uint32_t type;
+        uint16_t id;
+        const uint8_t* data;
+        size_t size;
+        bool known;
+    };
+    std::vector<In> in;
+    while (r.left() > 0) {
+        const uint64_t h = r.varint();
+        const size_t len = r.blob_size(kMaxPacketSize);
+        const uint8_t* body = r.take(len);
+        if (!r.ok()) break;
+        In m{};
+        const uint64_t channel = h & 3;
+        const uint64_t type = h >> 2;
+        m.known = channel <= 2 && type <= 0xffffffffu;
+        if (!m.known) {
+            in.push_back(m);
+            continue;
+        }
+        m.channel = static_cast<Channel>(channel);
+        m.type = static_cast<uint32_t>(type);
+        Reader b(body, len);
+        if (m.channel != Channel::kUnreliable) m.id = b.u16();
+        if (!b.ok()) {
+            r.skip(r.left() + 1);  // (fail the packet)
+            break;
+        }
+        m.data = b.cursor();
+        m.size = b.left();
+        if (m.size > kMaxMessageSize) {
+            r.skip(r.left() + 1);
+            break;
+        }
+        in.push_back(m);
+    }
+    if (!r.ok()) {
+        ++rejected_;
+        return;
+    }
+
+    // the packet's own sequence: a copy, or one too old to acknowledge, is dropped whole
+    if (!p->have_remote) {
+        p->have_remote = true;
+        p->remote_seq = seq;
+        p->remote_bits = 0;
+    } else if (seq_newer(seq, p->remote_seq)) {
+        const uint16_t shift = static_cast<uint16_t>(seq - p->remote_seq);
+        p->remote_bits = shift >= 32 ? 0 : (p->remote_bits << shift);
+        if (shift <= 32) p->remote_bits |= 1u << (shift - 1);
+        p->remote_seq = seq;
+    } else {
+        const uint16_t back = static_cast<uint16_t>(p->remote_seq - seq);
+        if (back == 0 || back > 32 || (p->remote_bits & (1u << (back - 1)))) {
+            ++p->stats.packets_duplicate;
+            p->last_heard = now;
+            return;
+        }
+        p->remote_bits |= 1u << (back - 1);
+    }
+    p->last_heard = now;
+    p->ack_owed = true;
+    ++p->stats.packets_received;
+
+    // what the peer acknowledges
+    auto acknowledge = [&](uint16_t s) {
+        Peer::Sent& rec = p->sent[s % kSentRing];
+        if (!rec.used || rec.seq != s || rec.acked) return;
+        rec.acked = true;
+        ++p->stats.packets_acked;
+        const uint64_t sample = now - rec.time;
+        p->stats.rtt_us = p->stats.rtt_us ? (p->stats.rtt_us * 7 + sample) / 8 : std::max<uint64_t>(sample, 1);
+        for (uint16_t id : rec.reliable)
+            for (Outgoing& o : p->reliable)
+                if (o.id == id) {
+                    o.ever_sent = true;
+                    o.last_sent = UINT64_MAX;  // (acknowledged: never sent again)
+                }
+        rec.reliable.clear();
+    };
+    if (flags & kDataAcks) {  // (before the peer has heard from us, its ack fields mean nothing)
+        acknowledge(ack);
+        for (int i = 0; i < 32; ++i)
+            if (ack_bits & (1u << i)) acknowledge(static_cast<uint16_t>(ack - 1 - i));
+    }
+    while (!p->reliable.empty() && p->reliable.front().last_sent == UINT64_MAX) p->reliable.pop_front();
+    p->stats.reliable_pending = p->reliable.size();
+
+    // the messages
+    const PeerId pid = p->id;
+    auto deliver = [&](Channel c, uint32_t type, const uint8_t* data, size_t size) {
+        if (type < kFirstGameMessageType) {  // (the engine's own types: none in protocol 1.0)
+            ++p->stats.messages_unknown;
+            return;
+        }
+        Event e;
+        e.kind = Event::Kind::kMessage;
+        e.peer = pid;
+        e.address = from;
+        e.channel = c;
+        e.type = type;
+        e.data.assign(data, data + size);
+        events_.push_back(std::move(e));
+    };
+    for (const In& m : in) {
+        if (!m.known) {
+            ++p->stats.messages_unknown;
+            continue;
+        }
+        switch (m.channel) {
+            case Channel::kUnreliable: deliver(m.channel, m.type, m.data, m.size); break;
+            case Channel::kSequenced: {
+                auto it = p->sequenced_last.find(m.type);
+                if (it != p->sequenced_last.end() && !seq_newer(m.id, it->second)) break;
+                p->sequenced_last[m.type] = m.id;
+                deliver(m.channel, m.type, m.data, m.size);
+                break;
+            }
+            case Channel::kReliable: {
+                if (m.id == p->expected_reliable) {
+                    deliver(m.channel, m.type, m.data, m.size);
+                    ++p->expected_reliable;
+                    for (auto it = p->reliable_ahead.find(p->expected_reliable); it != p->reliable_ahead.end();
+                         it = p->reliable_ahead.find(p->expected_reliable)) {
+                        deliver(Channel::kReliable, it->second.first, it->second.second.data(), it->second.second.size());
+                        p->reliable_ahead.erase(it);
+                        ++p->expected_reliable;
+                    }
+                } else if (seq_newer(m.id, p->expected_reliable) &&
+                           static_cast<uint16_t>(m.id - p->expected_reliable) < kReceiveWindow) {
+                    p->reliable_ahead.emplace(m.id, std::make_pair(m.type, std::vector<uint8_t>(m.data, m.data + m.size)));
+                }  // (else: delivered already, a copy)
+                break;
+            }
+        }
+    }
+}
+
+void Endpoint::flush(Peer& p, uint64_t now) {
+    // what goes out this update: reliable messages due (never sent, or not acknowledged within the resend delay), within
+    // the window, then this update's unreliable and sequenced ones
+    std::vector<Outgoing*> out;
+    size_t in_window = 0;
+    for (Outgoing& o : p.reliable) {
+        if (in_window++ >= config_.reliable_window) break;
+        if (o.last_sent == UINT64_MAX) continue;
+        if (!o.ever_sent || now - o.last_sent >= p.resend_delay()) {
+            if (o.ever_sent) ++p.stats.messages_resent;
+            out.push_back(&o);
+        }
+    }
+    for (Outgoing& o : p.unreliable) out.push_back(&o);
+    const bool keepalive = now - p.last_sent >= config_.keepalive_us;
+    if (out.empty() && !p.ack_owed && !keepalive) return;
+
+    size_t next = 0;
+    do {
+        std::vector<uint8_t> buf;
+        Writer w(buf);
+        header(w, PacketKind::kData);
+        w.u32(p.connection);
+        const uint16_t seq = p.next_seq++;
+        w.u16(seq);
+        w.u8(p.have_remote ? kDataAcks : 0);  // (other bits: later minors; ignored)
+        w.u16(p.remote_seq);
+        w.u32(p.remote_bits);
+        Peer::Sent& rec = p.sent[seq % kSentRing];
+        if (rec.used && !rec.acked) ++p.stats.packets_lost;
+        rec = Peer::Sent{};
+        rec.used = true;
+        rec.seq = seq;
+        rec.time = now;
+        while (next < out.size()) {
+            Outgoing& o = *out[next];
+            const size_t body = o.data.size() + (o.channel == Channel::kUnreliable ? 0 : 2);
+            std::vector<uint8_t> head;
+            Writer hw(head);
+            hw.varint((static_cast<uint64_t>(o.type) << 2) | static_cast<uint8_t>(o.channel));
+            hw.varint(body);
+            if (buf.size() + head.size() + body > kMaxPacketSize) break;
+            w.bytes(head.data(), head.size());
+            if (o.channel != Channel::kUnreliable) w.u16(o.id);
+            w.bytes(o.data.data(), o.data.size());
+            if (o.channel == Channel::kReliable) {
+                o.ever_sent = true;
+                o.last_sent = now;
+                rec.reliable.push_back(o.id);
+            }
+            ++next;
+        }
+        transport_->send(p.address, buf.data(), buf.size());
+        ++p.stats.packets_sent;
+    } while (next < out.size());
+    p.unreliable.clear();
+    p.ack_owed = false;
+    p.last_sent = now;
+}
+
+}  // namespace rac::net

@@ -232,8 +232,140 @@ when N5 reaches it.
 
 ## 8. Not checked
 
+- `rac::net` on Windows and macOS at run time (section 9.8).
 - Horizon's protocol details, how `deadlocked-patch` reaches the PS2, the original player counts (8 for UYA, 10 for Deadlocked
   as commonly stated): from public descriptions, not read in code.
 - Determinism across OSes and CPU architectures: proven only on one Linux x86-64 machine per port.
 - The cost of a full state snapshot and of re-simulating frames: not measured.
 
+## 9. The protocol: `rac::net` (phase N1, branch `net`)
+
+New code, no game's: `src/rac/net/`, tests in `tests/net/`. The aims, from the user's words: modern, stable, fast, easy to
+extend, and no change may break a peer that does not have it.
+
+### 9.1 What it is
+
+- **UDP, with its own reliability** (the model of modern game transports: sequence numbers, acknowledgement bit fields,
+  resends driven by the measured round trip). Nothing blocks, nothing is threaded, nothing reads a clock: the caller passes the
+  time to `update`, so a session runs the same in a test, a replay or a headless server.
+- **One class, `Endpoint`, for every role**: a dedicated server (listens), a player hosting from the game (listens and plays),
+  a client (connects), peers of a peer-to-peer session (each listens and connects; two peers that connect to each other at the
+  same moment end with one connection, the lower nonce's).
+- **Three channels per connection**: unreliable (may be lost, never duplicated), sequenced (per message type, an older one
+  than the last delivered is dropped: positions, input frames), reliable (every message once, in order).
+- **LAN discovery**: a query to the broadcast address; every listening, discoverable endpoint of the same game answers with
+  its protocol version, build, player count and a blob the game fills (name, mode, map).
+- **Transports**: `UdpTransport` (POSIX sockets and Winsock; IPv4, or a dual-stack IPv6 socket) and `LoopbackNetwork`, a
+  simulated network in the process with latency, jitter (reordering), loss and duplicates drawn from a seed, on which the
+  tests run the same every time.
+- **Opt-in**: a game that leaves `RAC_GAME_MODULES` unset does not get `net` (`RAC_ENGINE_OPT_IN` in `CMakeLists.txt`); it
+  names `net` to have it. No knob, no environment variable, no dependency but the OS (`ws2_32` on Windows).
+
+### 9.2 The packets
+
+Little-endian numbers, LEB128 varints, strings and blobs as a varint length and the bytes. Every packet starts with the magic
+`RACN` (u32) and a kind (u8). At most 1,200 bytes (below IPv6's minimum MTU less the headers).
+
+| kind | from | fields |
+|---|---|---|
+| CONNECT (1) | client | **major u16, minor u16, nonce u64** (the frozen prefix), Hello; padded to 1,000 bytes |
+| CHALLENGE (2) | server | nonce, cookie bucket u64, cookie u64 |
+| CONFIRM (3) | client | the frozen prefix, bucket, cookie, Hello; padded to 1,000 bytes |
+| ACCEPT (4) | server | nonce, connection id u32, the server's Hello |
+| REFUSE (5) | server | nonce, major, minor, reason u8, detail string |
+| DATA (6) | either | connection id u32, sequence u16, flags u8 (bit 0: the acks are valid), ack u16, ack bits u32, then messages |
+| DISCONNECT (7) | either | connection id, reason (sent three times) |
+| DISCOVER (8) | anyone | major, minor, game id u32, nonce; padded to 600 bytes |
+| ANNOUNCE (9) | server | nonce, major, minor, game id, build, players u16, maximum u16, info blob (256 bytes at most) |
+
+A message inside DATA: varint `type << 2 | channel`, varint length, then the body (for sequenced and reliable, a u16 id first,
+then the payload). The length covers the body, so a message of an unknown channel or type is skipped whole. A payload is
+1,024 bytes at most (larger: the block channel, 9.6). The overhead of a DATA packet is 18 bytes, of a message 2 to 7.
+
+Hello: game id u32, build string (64 bytes at most), a count, then each capability: id string (32 at most), version u16,
+flags u8 (bit 0: required). 700 bytes at most in all, so it fits the handshake's packets.
+
+### 9.3 Versions and capabilities: how nothing breaks
+
+- **The protocol's version** (`kProtocolMajor.kProtocolMinor`, 1.0) is the packet layer's. The first four fields of CONNECT
+  never move, so a server of any major can read a client's version and refuse it with REFUSE(version), naming its own: the
+  player is told who must update. A higher **minor** only adds what an older peer skips: new packet kinds (dropped and counted
+  by an older build), new flag bits (ignored), new channels or engine message types (skipped by length).
+- **Capabilities** are the features' versions: each side sends what it speaks (`engine.lockstep` 2, `game.modes` 5, ...) and
+  both compute the same agreed set (`negotiate`, symmetric by construction): the ids both have, at the lower version. A side
+  that cannot play without one marks it required, and the other side's lack of it refuses the connection with its id in the
+  detail. "Same simulation build" (model 1's lockstep needs it) is a required capability that names the build
+  (`sim:<hash>`): two builds that differ simply refuse each other, with a message.
+- **Message types**: 0 .. 255 are the engine's (none used in 1.0: an unknown one is counted and skipped), 256 and up the
+  game's. A type keeps its layout for good; a changed meaning is a new type, or a new capability version that says which
+  layout is spoken. A game adds messages without touching the protocol.
+
+### 9.4 The handshake, and why the server keeps nothing until it is proven
+
+CONNECT, CHALLENGE, CONFIRM, ACCEPT. The server answers CONNECT without remembering it: the cookie is SipHash-2-4 of the
+client's address, its nonce and a 10-second time bucket under the server's random secret, and only a CONFIRM that carries it
+back (from the same address, this bucket or the one before) creates a connection. A spoofed sender cannot fill the server's
+table. The client's packets are padded and every answer to a packet without a connection is smaller than it, so the server
+cannot be used to amplify traffic towards a spoofed address. Then the negotiation (section 9.3), the room left, and an
+optional `accept` hook of the game's (bans, passwords as capabilities, team sizes). Handshake packets are resent every 250 ms;
+a connection with nothing heard for 5 s is gone (keepalives every 100 ms hold an idle one open).
+
+### 9.5 Reliability
+
+Each DATA packet has a sequence number and acknowledges the last 33 packets received (ack and 32 bits). A packet received
+twice, or more than 32 behind, is dropped whole. Reliable messages stay queued until a packet that carried them is
+acknowledged, and are resent after the smoothed round trip plus a quarter and 15 ms (200 ms before the first measurement);
+at most 256 are in flight per connection, and the receiver holds up to 1,024 ahead of the next it expects. Statistics per
+connection: round trip, packets sent, received, acknowledged, lost, duplicated, messages resent, unknown messages, reliable
+messages pending.
+
+### 9.6 Not in N1 (planned, each additive under 9.3's rules)
+
+- **Encryption and authentication of the data** (N2): a key exchange in the handshake (X25519) and an AEAD per packet
+  (ChaCha20-Poly1305), a capability `engine.crypto` so that it is negotiated, not assumed. Until then nothing secret travels.
+- **The block channel** (N2): messages larger than 1,024 bytes (a state transfer for a resync, a custom map) cut into pieces
+  on the reliable channel.
+- **NAT traversal and a relay** (N2), the **matchmaking server** (later, an extra), **congestion control** beyond the
+  window (a send budget from the measured loss and round trip).
+
+### 9.7 How a game uses it (N2 onwards)
+
+```cpp
+rac::net::EndpointConfig cfg;
+cfg.hello = {kGameId, build_name, {{"engine.lockstep", 1, true}, {"sim:" + sim_hash, 1, true}}};
+cfg.listen = hosting;                      // a server, or a player hosting
+auto t = rac::net::UdpTransport::open(port, /*ipv6*/ true);
+rac::net::Endpoint ep(std::move(t), cfg);
+ep.discover(rac::net::UdpTransport::broadcast(port), now);   // LAN: kServerFound events
+ep.connect(address, now);                                    // kConnected, or kDisconnected with a reason
+// each frame: ep.send(peer, Channel::kSequenced, kInputFrame, &input, sizeof input); ep.update(now);
+//             while (ep.poll(event)) ...
+```
+
+### 9.8 The proof (2026-12-10)
+
+- `tests/net` (`cmake -S tests/net -B <dir>`, then `ctest`): 4 programs, all passing with GCC 13 under AddressSanitizer and
+  UndefinedBehaviorSanitizer, and with Clang at -O2.
+  - `net_wire`: numbers and varints round-trip; truncated input, endless and overflowing varints, oversized strings fail
+    without reading past the end; sequence numbers wrap.
+  - `net_protocol`: negotiation (common ids, lower versions, symmetric, required capabilities named the same on both sides,
+    another game); the Hello's every truncation refused; SipHash-2-4's reference vectors; addresses parsed and printed.
+  - `net_endpoint`, on the simulated network: connection and a message each way; refusals (another game, a missing required
+    capability with its id, not listening, full, the accept hook, a client of protocol 2 refused by version, an unpadded
+    request unanswered); three seeds of a bad network (30 ms + up to 40 ms jitter, 20% lost, 10% doubled) with 3,000
+    reliable messages each way all delivered once and in order, sequenced ones never going back, unreliable ones never
+    doubled; an unknown engine message skipped and counted; closing and timeouts; LAN discovery (another game's server and
+    a hidden one silent); two peers connecting to each other at once; 20,000 garbage and damaged datagrams per seed (two
+    seeds) without a crash or a false delivery, the real connection going on; replayed packets from the peer's own address
+    delivered nothing twice.
+  - `net_udp`: the same through the OS on 127.0.0.1, a dual-stack server reached over IPv4; IPv6 (`::1`) where the machine has
+    it (not in this container: skipped, said so).
+- **The games are untouched**: with rac3's description (modules unset) and rac1's (`tests/build/rac1.cmake`), every engine
+  object compiled by `tests/build` is byte-identical before and after this branch (9 and 11 objects), and the chosen modules
+  are the same (`net` is not among them). rac2's description names its modules, so it cannot get `net` either.
+  `tools/checks/game_names.py`: none.
+- **Windows**: compiled with MinGW-w64 (GCC 13, posix threads) at -O2 with no warning; not run (Wine does not start in this
+  container). macOS: not compiled (no SDK here); the code uses POSIX sockets only.
+- The bug the tests found on the way: before a peer has received anything, the ack fields of its packets meant nothing, but
+  were read as acknowledging packet 0, and a reliable message lost in it was never resent (the reliable stream then stopped).
+  Fixed by DATA's flag bit 0 (the acks are valid), part of 1.0's layout.

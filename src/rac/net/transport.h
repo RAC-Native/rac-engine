@@ -1,0 +1,95 @@
+#pragma once
+// rac/net/transport.h - where an Endpoint's datagrams go: the OS's UDP (UdpTransport) or a simulated network inside the
+// process (LoopbackNetwork: latency, jitter, loss, duplicates and reordering, from a seed, on a clock the caller moves), so
+// the protocol is tested without sockets and every test run is the same.
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "address.h"
+
+namespace rac::net {
+
+class Transport {
+public:
+    virtual ~Transport() = default;
+    // false when the datagram could not be handed to the network (it is then lost, as UDP's would be)
+    virtual bool send(const Address& to, const uint8_t* data, size_t size) = 0;
+    // one datagram into buf: its size, or -1 when none is waiting (never blocks)
+    virtual int receive(Address& from, uint8_t* buf, size_t capacity) = 0;
+    virtual Address local_address() const = 0;
+};
+
+// UDP over the OS (POSIX sockets, Winsock). Non-blocking; broadcast allowed (LAN discovery).
+class UdpTransport final : public Transport {
+public:
+    ~UdpTransport() override;
+    // port 0: any free port. ipv6: a dual-stack socket (IPv4 peers appear as IPv4 addresses). Null and a message on failure.
+    static std::unique_ptr<UdpTransport> open(uint16_t port, bool ipv6, std::string* error = nullptr);
+
+    bool send(const Address& to, const uint8_t* data, size_t size) override;
+    int receive(Address& from, uint8_t* buf, size_t capacity) override;
+    Address local_address() const override { return local_; }
+
+    // the IPv4 broadcast address of the local network (255.255.255.255) on port
+    static Address broadcast(uint16_t port) { return Address::ipv4(255, 255, 255, 255, port); }
+
+private:
+    UdpTransport() = default;
+    intptr_t socket_ = -1;
+    bool ipv6_ = false;
+    Address local_;
+};
+
+struct LinkConditions {
+    uint64_t latency_us = 0;  // one way
+    uint64_t jitter_us = 0;   // added, uniform in 0 .. jitter (reorders packets when larger than their spacing)
+    double loss = 0;          // 0 .. 1
+    double duplicate = 0;     // 0 .. 1: the packet is delivered twice (the copy with its own delay)
+};
+
+// A network of endpoints in one process. Every send is delivered (or lost) by the conditions and the seed; receive returns
+// only what has arrived by the network's clock (set_time).
+class LoopbackNetwork {
+public:
+    explicit LoopbackNetwork(uint64_t seed = 1);
+    ~LoopbackNetwork();
+    LoopbackNetwork(const LoopbackNetwork&) = delete;
+    LoopbackNetwork& operator=(const LoopbackNetwork&) = delete;
+
+    // a new endpoint's transport, at Address::loopback(n), n from 1; it must not outlive the network
+    std::unique_ptr<Transport> create();
+    void set_conditions(const LinkConditions& c) { conditions_ = c; }
+    void set_time(uint64_t now_us) { now_ = now_us; }
+    uint64_t sent() const { return sent_; }
+    uint64_t dropped() const { return dropped_; }
+    // the broadcast address: a datagram sent there reaches every other endpoint
+    static Address broadcast() { return Address::loopback(0xffffffffu); }
+
+private:
+    friend class LoopbackTransport;
+    struct Datagram {
+        uint64_t at;
+        uint64_t order;
+        Address from;
+        Address to;
+        std::vector<uint8_t> data;
+    };
+    void post(const Address& from, const Address& to, const uint8_t* data, size_t size);
+    int take(const Address& to, Address& from, uint8_t* buf, size_t capacity);
+    double uniform();
+
+    LinkConditions conditions_;
+    uint64_t rng_;
+    uint64_t now_ = 0;
+    uint64_t order_ = 0;
+    uint64_t sent_ = 0;
+    uint64_t dropped_ = 0;
+    uint32_t next_endpoint_ = 1;
+    std::vector<uint32_t> endpoints_;
+    std::vector<Datagram> in_flight_;
+};
+
+}  // namespace rac::net

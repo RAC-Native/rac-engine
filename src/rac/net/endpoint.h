@@ -1,0 +1,161 @@
+#pragma once
+// rac/net/endpoint.h - one machine's end of rac::net (docs/online.md section 9): its connections, their channels, LAN
+// discovery. The same class is a dedicated server, a player's listen server, a client, or a peer of a peer-to-peer session
+// (each side listens and connects).
+//
+//   Endpoint ep(UdpTransport::open(port, true), config);
+//   ep.connect(address, now);  ep.send(peer, Channel::kReliable, type, data, size);
+//   each frame: ep.update(now); while (ep.poll(event)) ...
+//
+// Time is the caller's (microseconds, any origin, never going back): nothing reads a clock, so a session runs the same in a
+// test, a replay, or a headless server. update() reads every waiting datagram, then resends, acknowledges and sends what
+// send() queued since the last update. Nothing blocks and nothing is threaded: one endpoint belongs to one thread.
+//
+// Channels:
+//   kUnreliable  may be lost, duplicated never (a packet seen twice is dropped whole), any order
+//   kSequenced   may be lost; per message type, an older one than the last delivered is dropped (positions, input frames)
+//   kReliable    every message once, in the order sent, across all reliable types of the connection
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "protocol.h"
+#include "transport.h"
+
+namespace rac::net {
+
+enum class Channel : uint8_t { kUnreliable = 0, kSequenced = 1, kReliable = 2 };
+
+using PeerId = uint32_t;
+inline constexpr PeerId kNoPeer = 0;
+
+// a Hello larger than this does not fit the handshake's packets
+inline constexpr size_t kMaxHelloSize = 700;
+
+struct EndpointConfig {
+    Hello hello;
+    bool listen = false;        // accept connections (a server, a host, a peer)
+    bool discoverable = true;   // when listening: answer LAN discovery
+    std::vector<uint8_t> info;  // when listening: what discovery shows (the game's: name, mode, map ...), kMaxInfoSize at most
+    size_t max_peers = 32;
+    uint64_t timeout_us = 5'000'000;            // nothing heard for this long: the connection is gone
+    uint64_t handshake_retry_us = 250'000;      // a handshake packet sent again after this
+    uint64_t keepalive_us = 100'000;            // an empty packet when nothing else was sent for this long
+    size_t reliable_window = 256;               // reliable messages in flight per connection (more wait, in order)
+    uint64_t seed = 0;                          // the nonces' and the secret's seed; 0: from the OS (tests set it)
+    // optional: a last say on a connection that negotiated (bans, passwords in a capability, a full team ...)
+    std::function<bool(const Address&, const Hello&)> accept;
+};
+
+struct PeerStats {
+    uint64_t rtt_us = 0;            // smoothed round trip (0 before the first sample)
+    uint64_t packets_sent = 0;
+    uint64_t packets_received = 0;
+    uint64_t packets_acked = 0;
+    uint64_t packets_lost = 0;      // sent, and never acknowledged before their slot was reused
+    uint64_t packets_duplicate = 0; // received twice (dropped)
+    uint64_t messages_resent = 0;
+    uint64_t messages_unknown = 0;  // engine types this build does not know, and messages on a channel it does not know
+    size_t reliable_pending = 0;    // reliable messages not yet acknowledged
+};
+
+struct Event {
+    enum class Kind { kConnected, kDisconnected, kMessage, kServerFound };
+    Kind kind = Kind::kMessage;
+    PeerId peer = kNoPeer;
+    Address address;
+    Reason reason = Reason::kNone;    // kDisconnected (and a refused connect)
+    std::string detail;               // kDisconnected: the refusal's detail (a missing capability's id)
+    Channel channel = Channel::kUnreliable;  // kMessage
+    uint32_t type = 0;                       // kMessage
+    std::vector<uint8_t> data;               // kMessage: the payload; kServerFound: the server's info
+    // kServerFound
+    uint16_t protocol_major = 0, protocol_minor = 0;
+    uint32_t game_id = 0;
+    std::string build;
+    uint16_t peers = 0, max_peers = 0;
+};
+
+class Endpoint {
+public:
+    Endpoint(std::unique_ptr<Transport> transport, EndpointConfig config);
+    ~Endpoint();
+    Endpoint(const Endpoint&) = delete;
+    Endpoint& operator=(const Endpoint&) = delete;
+
+    // false when the configuration cannot work (error() says why): a Hello too large, no transport
+    bool valid() const { return error_.empty(); }
+    const std::string& error() const { return error_; }
+
+    PeerId connect(const Address& to, uint64_t now_us);
+    // closes it now (the peer is told, three times); a kDisconnected event follows with kLocalClose
+    void disconnect(PeerId peer, uint64_t now_us);
+    // queues a message (sent at the next update); false: no such connected peer, a payload over kMaxMessageSize, or a
+    // reliable queue of 65,536 messages (the peer is not keeping up)
+    bool send(PeerId peer, Channel channel, uint32_t type, const void* data, size_t size);
+    void broadcast(Channel channel, uint32_t type, const void* data, size_t size);
+    // asks every server of this game on that address (a broadcast address: UdpTransport::broadcast(port)) to announce
+    void discover(const Address& where, uint64_t now_us);
+
+    void update(uint64_t now_us);
+    bool poll(Event& out);
+
+    std::vector<PeerId> peers() const;  // the connected ones
+    bool connected(PeerId peer) const;
+    Address address(PeerId peer) const;
+    const Negotiation* negotiation(PeerId peer) const;
+    const Hello* remote_hello(PeerId peer) const;
+    const PeerStats* stats(PeerId peer) const;
+    Transport& transport() { return *transport_; }
+    const EndpointConfig& config() const { return config_; }
+    // datagrams this endpoint could not read (not ours, malformed, stale): counted, never fatal
+    uint64_t rejected_datagrams() const { return rejected_; }
+
+private:
+    struct Peer;
+    struct Outgoing {
+        Channel channel;
+        uint32_t type;
+        uint16_t id;  // kSequenced: the type's sequence; kReliable: the message id
+        std::vector<uint8_t> data;
+        uint64_t last_sent = 0;
+        bool ever_sent = false;
+    };
+
+    void receive_datagram(const Address& from, const uint8_t* data, size_t size, uint64_t now);
+    void on_connect(const Address& from, Reader& r, bool confirm, uint64_t now);
+    void on_challenge(const Address& from, Reader& r, uint64_t now);
+    void on_accept(const Address& from, Reader& r, uint64_t now);
+    void on_refuse(const Address& from, Reader& r);
+    void on_data(const Address& from, Reader& r, uint64_t now);
+    void on_disconnect(const Address& from, Reader& r);
+    void on_discover(const Address& from, Reader& r);
+    void on_announce(const Address& from, Reader& r);
+
+    void send_handshake(Peer& p, uint64_t now);
+    void send_refuse(const Address& to, uint64_t nonce, Reason reason, const std::string& detail);
+    void flush(Peer& p, uint64_t now);
+    void drop(PeerId id, Reason reason, const std::string& detail = {});
+    Peer* find(const Address& a);
+    uint64_t next_random();
+
+    std::unique_ptr<Transport> transport_;
+    EndpointConfig config_;
+    std::string error_;
+    uint8_t secret_[16] = {};
+    uint64_t rng_ = 0;
+    PeerId next_peer_ = 1;
+    std::map<PeerId, std::unique_ptr<Peer>> peers_;
+    std::unordered_map<Address, PeerId, AddressHash> by_address_;
+    std::deque<Event> events_;
+    std::vector<uint64_t> discover_nonces_;
+    uint64_t rejected_ = 0;
+};
+
+}  // namespace rac::net

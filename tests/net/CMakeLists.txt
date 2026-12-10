@@ -1,0 +1,39 @@
+# tests/net: rac::net's tests (docs/online.md section 9.8). The engine is configured with a neutral test description and
+# only `net`; nothing needs a game, game data or a network beyond the machine (the UDP test uses 127.0.0.1 and ::1).
+#   cmake -S tests/net -B <build dir> [-DCMAKE_BUILD_TYPE=Debug] [-DSANITIZE=ON]
+#   cmake --build <build dir> && ctest --test-dir <build dir> --output-on-failure
+cmake_minimum_required(VERSION 3.24)
+project(rac-net-tests LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+option(SANITIZE "AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+if(MSVC)
+    add_compile_options(/W4)
+else()
+    add_compile_options(-Wall -Wextra -Wpedantic -frounding-math -ffp-contract=off -fno-strict-aliasing)
+endif()
+if(SANITIZE)
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+# a neutral description: no game's values matter to net
+set(RAC_GAME_ID 1)
+set(RAC_GAME_NAME nettest)
+set(RAC_GAME_APP_NAME nettest)
+set(RAC_GAME_ENV_PREFIX RAC9_)
+set(RAC_GAME_NAMESPACE nettest)
+set(RAC_GAME_ENGINE_API 0)
+set(RAC_GAME_MODULES net)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../.. engine)
+
+enable_testing()
+foreach(t wire protocol endpoint udp)
+    add_executable(net_${t} test_${t}.cpp)
+    target_link_libraries(net_${t} PRIVATE rac::net)
+    add_test(NAME net_${t} COMMAND net_${t})
+endforeach()
