@@ -457,6 +457,59 @@ void test_replayed_from_peer_address() {
     CHECK(server.connected(sp));
 }
 
+void test_blocks(uint64_t seed) {
+    // blocks of 0 bytes, one piece, many pieces and 2 MiB, between ordinary reliable messages, on a bad network: each
+    // delivered whole, intact, in its place in the order
+    World w(seed);
+    w.net.set_conditions({20'000, 20'000, 0.1, 0.05});
+    Endpoint server(w.net.create(), server_config(seed + 1));
+    Endpoint client(w.net.create(), client_config(seed + 2));
+    w.eps = {&server, &client};
+    PeerId sp;
+    const PeerId cp = connect_pair(w, server, client, sp);
+    CHECK(client.negotiation(cp) && client.negotiation(cp)->version_of(kCapabilityBlock) == 1);
+    const size_t sizes[] = {0, 100, 1012, 1013, 50'000, 2u << 20};
+    uint32_t marker = 0;
+    for (size_t n : sizes) {
+        std::vector<uint8_t> b(n);
+        for (size_t i = 0; i < n; ++i) b[i] = static_cast<uint8_t>((i * 31 + n) >> 3);
+        CHECK(client.send_block(cp, kType + 1, b.data(), b.size()));
+        CHECK(client.send(cp, Channel::kReliable, kType, &marker, 4));
+        ++marker;
+    }
+    CHECK(!client.send_block(cp, kType, nullptr, kMaxBlockSize + 1));
+    CHECK(!client.send_block(cp, 5, nullptr, 0));  // (an engine type)
+    size_t next_block = 0;
+    uint32_t next_marker = 0;
+    bool ok = true;
+    for (int frame = 0; frame < 6000 && next_marker < marker; ++frame) {
+        w.step();
+        for (const Event& e : drain(server)) {
+            if (e.kind != Event::Kind::kMessage) continue;
+            if (e.type == kType + 1) {
+                // a block comes before the marker sent after it
+                if (next_block != next_marker || next_block >= 6) {
+                    ok = false;
+                    continue;
+                }
+                const size_t n = sizes[next_block++];
+                if (e.data.size() != n) ok = false;
+                for (size_t i = 0; i < n && ok; ++i)
+                    if (e.data[i] != static_cast<uint8_t>((i * 31 + n) >> 3)) ok = false;
+            } else if (e.type == kType) {
+                uint32_t v;
+                std::memcpy(&v, e.data.data(), 4);
+                if (v != next_marker || next_block != next_marker + 1) ok = false;
+                ++next_marker;
+            }
+        }
+        drain(client);
+    }
+    CHECK(ok);
+    CHECK(next_block == 6 && next_marker == marker);
+    CHECK(server.stats(sp)->messages_unknown == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -469,5 +522,6 @@ int main() {
     test_peer_to_peer();
     for (uint64_t seed : {1ull, 2ull}) test_garbage(seed);
     test_replayed_from_peer_address();
+    for (uint64_t seed : {4ull, 5ull}) test_blocks(seed);
     return finish("net_endpoint");
 }

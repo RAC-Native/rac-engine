@@ -14,7 +14,8 @@
 // Channels:
 //   kUnreliable  may be lost, duplicated never (a packet seen twice is dropped whole), any order
 //   kSequenced   may be lost; per message type, an older one than the last delivered is dropped (positions, input frames)
-//   kReliable    every message once, in the order sent, across all reliable types of the connection
+//   kReliable    every message once, in the order sent, across all reliable types of the connection (send_block's
+//                blocks too: a block is pieces on this channel, put together before delivery)
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -97,9 +98,13 @@ public:
     // closes it now (the peer is told, three times); a kDisconnected event follows with kLocalClose
     void disconnect(PeerId peer, uint64_t now_us);
     // queues a message (sent at the next update); false: no such connected peer, a payload over kMaxMessageSize, or a
-    // reliable queue of 65,536 messages (the peer is not keeping up)
+    // reliable queue of 32,768 messages (the peer is not keeping up)
     bool send(PeerId peer, Channel channel, uint32_t type, const void* data, size_t size);
     void broadcast(Channel channel, uint32_t type, const void* data, size_t size);
+    // a message larger than kMaxMessageSize (a state transfer, a custom map), kMaxBlockSize at most, on the reliable channel
+    // in order with the peer's other reliable messages; delivered whole as one kMessage of channel kReliable. false: no such
+    // connected peer, too large, the peer does not speak engine.block, or the reliable queue is full
+    bool send_block(PeerId peer, uint32_t type, const void* data, size_t size);
     // asks every server of this game on that address (a broadcast address: UdpTransport::broadcast(port)) to announce
     void discover(const Address& where, uint64_t now_us);
 

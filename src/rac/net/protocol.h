@@ -35,6 +35,11 @@ inline constexpr size_t kMinDiscoverSize = 600;
 inline constexpr size_t kMaxMessageSize = 1024;  // a message's payload (larger: the block channel, online.md section 9.6)
 inline constexpr uint32_t kFirstGameMessageType = 256;
 
+// The engine's message types (below kFirstGameMessageType), each behind a capability the Endpoint adds to its Hello:
+inline constexpr uint32_t kEngineBlockPart = 1;   // a piece of a block (endpoint.h, send_block): capability engine.block
+inline constexpr const char* kCapabilityBlock = "engine.block";
+inline constexpr size_t kMaxBlockSize = 16u << 20;  // 16 MiB (16,578 pieces: within the reliable queue)
+
 inline constexpr size_t kMaxBuildSize = 64;
 inline constexpr size_t kMaxCapabilities = 64;
 inline constexpr size_t kMaxCapabilityIdSize = 32;

@@ -13,7 +13,7 @@ namespace {
 constexpr size_t kSentRing = 1024;          // packets remembered for their acknowledgement
 constexpr uint16_t kReceiveWindow = 1024;   // reliable ids buffered ahead of the next expected one
 constexpr uint64_t kCookieBucketUs = 10'000'000;
-constexpr size_t kMaxReliableQueue = 65536;
+constexpr size_t kMaxReliableQueue = 32768;  // (below 65,536: a queued id is its index from the front)
 constexpr int kDisconnectCopies = 3;
 constexpr uint8_t kDataAcks = 1;  // DATA's flags: the ack fields are valid
 
@@ -64,6 +64,11 @@ struct Endpoint::Peer {
     uint16_t expected_reliable = 0;
     std::map<uint16_t, std::pair<uint32_t, std::vector<uint8_t>>> reliable_ahead;
     std::unordered_map<uint32_t, uint16_t> sequenced_last;
+    // the block being put together (its pieces come in order on the reliable channel)
+    bool block_open = false;
+    uint32_t block_type = 0;
+    std::vector<uint8_t> block;
+    size_t block_size = 0;
 
     uint64_t resend_delay() const {
         return stats.rtt_us ? stats.rtt_us + stats.rtt_us / 4 + 15'000 : 200'000;
@@ -76,6 +81,10 @@ Endpoint::Endpoint(std::unique_ptr<Transport> transport, EndpointConfig config)
         error_ = "no transport";
         return;
     }
+    // the engine's own capabilities (protocol.h)
+    bool has_block = false;
+    for (const Capability& c : config_.hello.capabilities) has_block = has_block || c.id == kCapabilityBlock;
+    if (!has_block) config_.hello.capabilities.push_back({kCapabilityBlock, 1, false});
     std::vector<uint8_t> probe;
     Writer w(probe);
     write_hello(w, config_.hello);
@@ -164,6 +173,32 @@ bool Endpoint::send(PeerId id, Channel channel, uint32_t type, const void* data,
 void Endpoint::broadcast(Channel channel, uint32_t type, const void* data, size_t size) {
     for (auto& [id, p] : peers_)
         if (p->state == Peer::State::kConnected) send(id, channel, type, data, size);
+}
+
+bool Endpoint::send_block(PeerId id, uint32_t type, const void* data, size_t size) {
+    auto it = peers_.find(id);
+    if (it == peers_.end() || it->second->state != Peer::State::kConnected || size > kMaxBlockSize ||
+        type < kFirstGameMessageType)
+        return false;
+    Peer& p = *it->second;
+    if (p.negotiation.version_of(kCapabilityBlock) == 0) return false;
+    // each piece: the block's type, its whole size and the piece's offset (u32 each), then the bytes
+    constexpr size_t kHead = 12, kPiece = kMaxMessageSize - kHead;
+    const size_t pieces = size == 0 ? 1 : (size + kPiece - 1) / kPiece;
+    if (p.reliable.size() + pieces > kMaxReliableQueue) return false;
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    std::vector<uint8_t> buf;
+    for (size_t i = 0; i < pieces; ++i) {
+        const size_t off = i * kPiece, n = std::min(kPiece, size - off);
+        buf.clear();
+        Writer w(buf);
+        w.u32(type);
+        w.u32(static_cast<uint32_t>(size));
+        w.u32(static_cast<uint32_t>(off));
+        if (n) w.bytes(bytes + off, n);
+        send(id, Channel::kReliable, kEngineBlockPart, buf.data(), buf.size());
+    }
+    return true;
 }
 
 void Endpoint::discover(const Address& where, uint64_t) {
@@ -619,12 +654,15 @@ void Endpoint::on_data(const Address& from, Reader& r, uint64_t now) {
         ++p->stats.packets_acked;
         const uint64_t sample = now - rec.time;
         p->stats.rtt_us = p->stats.rtt_us ? (p->stats.rtt_us * 7 + sample) / 8 : std::max<uint64_t>(sample, 1);
-        for (uint16_t id : rec.reliable)
-            for (Outgoing& o : p->reliable)
-                if (o.id == id) {
-                    o.ever_sent = true;
-                    o.last_sent = UINT64_MAX;  // (acknowledged: never sent again)
-                }
+        // (the queue's ids are consecutive from its front's, so an id is its own index)
+        for (uint16_t id : rec.reliable) {
+            if (p->reliable.empty()) break;
+            const size_t at = static_cast<uint16_t>(id - p->reliable.front().id);
+            if (at < p->reliable.size() && p->reliable[at].id == id) {
+                p->reliable[at].ever_sent = true;
+                p->reliable[at].last_sent = UINT64_MAX;  // (acknowledged: never sent again)
+            }
+        }
         rec.reliable.clear();
     };
     if (flags & kDataAcks) {  // (before the peer has heard from us, its ack fields mean nothing)
@@ -638,7 +676,42 @@ void Endpoint::on_data(const Address& from, Reader& r, uint64_t now) {
     // the messages
     const PeerId pid = p->id;
     auto deliver = [&](Channel c, uint32_t type, const uint8_t* data, size_t size) {
-        if (type < kFirstGameMessageType) {  // (the engine's own types: none in protocol 1.0)
+        if (type == kEngineBlockPart && c == Channel::kReliable && p->negotiation.version_of(kCapabilityBlock)) {
+            Reader b(data, size);
+            const uint32_t btype = b.u32(), total = b.u32(), off = b.u32();
+            const size_t n = b.left();
+            const bool fresh = off == 0;
+            // a piece that does not continue the open block (or opens one with a bad size) closes it: nothing delivered
+            if (!b.ok() || total > kMaxBlockSize || btype < kFirstGameMessageType || static_cast<size_t>(off) + n > total ||
+                (fresh ? false : (!p->block_open || btype != p->block_type || total != p->block_size ||
+                                  off != p->block.size()))) {
+                ++p->stats.messages_unknown;
+                p->block_open = false;
+                p->block.clear();
+                return;
+            }
+            if (fresh) {
+                p->block_open = true;
+                p->block_type = btype;
+                p->block_size = total;
+                p->block.clear();
+                p->block.reserve(total);
+            }
+            p->block.insert(p->block.end(), b.cursor(), b.cursor() + n);
+            if (p->block.size() < p->block_size) return;
+            p->block_open = false;
+            Event e;
+            e.kind = Event::Kind::kMessage;
+            e.peer = pid;
+            e.address = from;
+            e.channel = Channel::kReliable;
+            e.type = btype;
+            e.data = std::move(p->block);
+            p->block.clear();
+            events_.push_back(std::move(e));
+            return;
+        }
+        if (type < kFirstGameMessageType) {  // (an engine type this build does not know)
             ++p->stats.messages_unknown;
             return;
         }
