@@ -386,6 +386,63 @@ def rac1_disc_file(assets, doc):
     return "levels/level%02d/gameplay_ntsc.bin" % level, packed + bytes(len(orig) - len(packed))
 
 
+def rac1_pal_doc(assets, doc):
+    """The PAL gameplay file's document for an edited (NTSC-U) one. The disc has both files per level
+    (levels/levelNN/gameplay_pal.bin, read by the game's 50 Hz mode: level_load.cpp, 0x15ed80 set); they differ only
+    in the pvar data (block 22: values tuned for 50 Hz). The PAL document is the edited one with, in the pvar data,
+    the PAL file's bytes wherever the edit left the NTSC file's as they were: in the original entries, and in an entry
+    an edit added (a copy of an original's, rac1_add_moby) those of the original it was copied from (an entry of the
+    same size whose bytes it has, the moby-link words it set to -1 aside). An edit's own bytes stay."""
+    level = doc["level"]
+    n0 = to_doc(wad_decompress(rac1_gameplay_packed(assets, level)), level, "rac1")
+    with open(os.path.join(assets, "disc", "levels", "level%02d" % level, "gameplay_pal.bin"), "rb") as f:
+        p0 = to_doc(wad_decompress(f.read()), level, "rac1")
+    for w in range(len(n0["header"])):
+        a, b = _region(n0, w), _region(p0, w)
+        if w != 22 and (a or {}).get("raw") != (b or {}).get("raw"):
+            raise ValueError(f"level {level}: the PAL file differs from the NTSC-U one outside the pvar data (block {w})")
+    out = json.loads(json.dumps(doc))
+    er = _region(out, 22)
+    if er is None:
+        return out
+    e, n, p = _raw(er), _raw(_region(n0, 22)), _raw(_region(p0, 22))
+    for i in range(min(len(n), len(e))):
+        if e[i] == n[i]:
+            e[i] = p[i]
+    table, table0 = _raw(_region(doc, 21)), _raw(_region(n0, 21))
+    entries0 = [struct.unpack_from("<2i", table0, 8 * k) for k in range(len(table0) // 8)]
+    for k in range(len(entries0), len(table) // 8):
+        off, size = struct.unpack_from("<2i", table, 8 * k)
+        if off < len(n) or size <= 0:
+            continue
+        copy = _raw(_region(doc, 22))[off:off + size]
+
+        def same(o0):
+            src = n[o0:o0 + size]
+            return len(src) == size and all(copy[i] == src[i] or copy[i:i + 4 - i % 4] == b"\xff" * (4 - i % 4)
+                                            for i in range(size))
+        src = next((o0 for o0, s0 in entries0 if s0 == size and same(o0)), None)
+        if src is None:
+            continue  # (no original it was copied from: its bytes as they are)
+        for i in range(size):
+            if copy[i] == n[src + i]:
+                e[off + i] = p[src + i]
+    _set_raw(er, e[:len(_raw(er))])
+    return out
+
+
+def rac1_pal_disc_file(assets, doc):
+    """An edited rac1 gameplay document's PAL file as a mod's disc file (rac1_pal_doc; packed and padded to the disc's
+    gameplay_pal.bin, as rac1_disc_file does the NTSC-U one)."""
+    level = doc["level"]
+    with open(os.path.join(assets, "disc", "levels", "level%02d" % level, "gameplay_pal.bin"), "rb") as f:
+        orig = f.read()
+    packed = wad_compress(from_doc(rac1_pal_doc(assets, doc)))
+    if len(packed) > len(orig):
+        raise ValueError(f"level {level}: the edited PAL file packs to {len(packed)} bytes, more than the disc's {len(orig)}")
+    return "levels/level%02d/gameplay_pal.bin" % level, packed + bytes(len(orig) - len(packed))
+
+
 def fnv1a64(b):
     """FNV-1a 64 of `b` (the stamp rac::content's SectorOverlay checks a patch's disc with)."""
     h = 0xcbf29ce484222325

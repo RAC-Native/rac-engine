@@ -487,6 +487,9 @@ def editor(a):
                  f"other bytes of the asset data unchanged), data.wad written as an edit writes it")
         return ok, lambda run_dir: relaid_check(a, run_dir), {"levels/level00/data.wad": out}
 
+    if not a.only:
+        bad += pal_files(a)
+
     for name, what, edit, extra in (("editor-veldin", "one object moved 2 units", move, ""),
                                     ("editor-veldin-add", "one object added", add, ""),
                                     ("editor-veldin-remove", "one object removed", remove, "RAMDUMP"),
@@ -501,6 +504,42 @@ def editor(a):
         if a.only and name not in a.only.split(","):
             continue
         bad += veldin_leg(a, out, name, what, edit, extra)
+    return bad
+
+
+def pal_files(a):
+    """The PAL gameplay files (rac1_pal_doc): each level's unedited document gives its disc's gameplay_pal.bin
+    byte-identical; with a moby added (a copy of one whose pvars differ between the two files) and the first removed, the
+    PAL file has the PAL bytes everywhere but the edit's own (the removal's renamed link words, the copy's -1 links), the
+    copy the PAL bytes of its original."""
+    import rac3_gameplay as g
+    bad = 0
+    for level in range(19):
+        packed = g.rac1_gameplay_packed(a.assets, level)
+        with open(os.path.join(a.assets, "disc", "levels", "level%02d" % level, "gameplay_pal.bin"), "rb") as f:
+            pal = g.wad_decompress(f.read())
+        d = g.to_doc(g.wad_decompress(packed), level, "rac1")
+        n0, p0 = g._raw(g._region(d, 22)), g._raw(g._region(g.to_doc(pal, level, "rac1"), 22))
+        same = g.from_doc(g.rac1_pal_doc(a.assets, d)) == pal
+        t0 = g._raw(g._region(d, 21))
+        recs = next(r for r in d["regions"] if r.get("instances") == "moby")["records"]
+        ent = lambda t, i: struct.unpack_from("<2i", t, 8 * i)
+        like = next(i for i, r in enumerate(recs) if r["pvar_index"] >= 0 and i > 0 and
+                    (lambda o, n: n0[o:o + n] != p0[o:o + n])(*ent(t0, r["pvar_index"])))
+        o0, s0 = ent(t0, recs[like]["pvar_index"])
+        k = g.rac1_add_moby(d, like, [1.0, 2.0, 3.0])
+        ni = recs[k]["pvar_index"]
+        g.rac1_remove_moby(d, 0)
+        e, ep = g._raw(g._region(d, 22)), g._raw(g._region(g.rac1_pal_doc(a.assets, d), 22))
+        edited = [i for i in range(len(n0)) if e[i] != n0[i]]
+        rest = all(ep[i] == (e[i] if e[i] != n0[i] else p0[i]) for i in range(len(n0)))
+        off, size = ent(g._raw(g._region(d, 21)), ni)
+        copy = all(ep[off + i] == (e[off + i] if e[off + i] != n0[o0 + i] else p0[o0 + i]) for i in range(s0))
+        diff = sum(1 for i in range(s0) if p0[o0 + i] != n0[o0 + i])
+        bad += say(same and rest and copy and size == s0,
+                   f"level {level:2d}: its PAL file from its document byte-identical; edited (moby {like} copied, its "
+                   f"pvars {diff} bytes apart in the two files; moby 0 removed, {len(edited)} pvar bytes renamed), "
+                   f"the PAL bytes but the edit's")
     return bad
 
 
@@ -706,7 +745,8 @@ def veldin_leg(a, out, name, what, edit, extra=""):
     gm.save()
     rel, disc = rac3_gameplay.rac1_disc_file(a.assets, gm.doc)
     files = [(rel, disc)] + list(more_files[0].items() if more_files else [])
-    for rel_, disc_ in files:
+    pal = rac3_gameplay.rac1_pal_disc_file(a.assets, gm.doc)  # (written for a 50 Hz player; the tours run at 60 Hz)
+    for rel_, disc_ in files + [pal]:
         path = os.path.join(mods, name, "disc", rel_)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "wb") as f:
