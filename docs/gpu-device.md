@@ -238,3 +238,13 @@ own drawing matters more than one copy per run. That is the game's choice.
 2. ~~A Vulkan device on `rac::vk`'s context~~ (section 6). Next on it: the timestamps, vertex input once rac2 has reviewed, the pipeline cache.
 3. A Metal device, from rac2's `metal_gs_device.mm`.
 4. Only then the first shared renderer (stage D). rac1 and rac3 keep calling `rac::vk` until their renderers move.
+
+**rac2's GS on the facade (2026-12-10, design/gs, docs/gs.md G2b).** rac2's core samples three kinds of image through one
+`sampler2D`: its textures (one layer, uploaded whole), its frames' copies and the picture shown. Two changes, both on every device:
+- `Bindings::frame` (binding 9; Metal texture 1) takes a one-layer `Texture` too, its mip 0 and on as one 2D image (Vulkan: a 2D view
+  made with the image; Metal: a 2D texture view). rac2's textures stay `Texture`s, not `Picture`s posing as them.
+- `Bindings::frame_sampler`: the frame's sampler, nearest and clamped unless set (as before: no existing draw changes). rac2's MRP
+  reads its own textures through a linear sampler (gs_main.glsl `gpu_bilinear`).
+
+Self-test 14: a 2 x 1 texture (red, blue) bound as the frame, nearest then linear: red left and blue right, then the two mixed in the
+middle and red at the clamped edge. Passed on NVIDIA, RADV and llvmpipe under validation; Metal in CI.

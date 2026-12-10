@@ -52,6 +52,7 @@ struct VImg final : Image {
     VkImage image = VK_NULL_HANDLE;
     VkDeviceMemory mem = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
+    VkImageView view2d = VK_NULL_HANDLE;  // (a one-layer Texture: a 2D view, for binding 9)
     VkImageLayout own = VK_IMAGE_LAYOUT_UNDEFINED;
     VkImageLayout* layout = &own;  // (a wrapped image's: its owner's)
     bool wrapped = false;
@@ -475,6 +476,13 @@ Image* VkGpuDevice::make_image(ImageKind kind, std::uint32_t w, std::uint32_t h,
         im->view = VK_NULL_HANDLE;
         return fail();
     }
+    if (kind == ImageKind::Texture && im->layers == 1) {
+        vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        if (vkCreateImageView(dev_, &vci, nullptr, &im->view2d) != VK_SUCCESS) {
+            im->view2d = VK_NULL_HANDLE;
+            return fail();
+        }
+    }
     if (kind == ImageKind::Target && c_.local_read && !make_fbset(*im)) return fail();
     return im.release();
 }
@@ -521,6 +529,7 @@ void VkGpuDevice::destroy(Image* mi) {
     if (im == target_) target_ = nullptr;
     if (im->fbset) vkFreeDescriptorSets(dev_, fb_pool_, 1, &im->fbset);
     if (im->view && !im->wrapped) vkDestroyImageView(dev_, im->view, nullptr);
+    if (im->view2d) vkDestroyImageView(dev_, im->view2d, nullptr);
     if (im->image && !im->wrapped) vkDestroyImage(dev_, im->image, nullptr);
     if (im->mem) vkFreeMemory(dev_, im->mem, nullptr);
     delete im;
@@ -796,8 +805,8 @@ bool VkGpuDevice::bind(VkPipelineBindPoint point, VkPipeline pipe, const Binding
     if (pipe == VK_NULL_HANDLE) return false;
     VImg* tex = b.texture != nullptr ? const_cast<VImg*>(vimg(b.texture)) : white_;
     VImg* fr = b.frame != nullptr ? const_cast<VImg*>(vimg(b.frame)) : blank_;
-    if (tex->kind != ImageKind::Texture || fr->kind == ImageKind::Texture) {
-        std::fprintf(stderr, "[gpu-vk] Bindings: the texture must be a Texture, the frame a Target, Picture or Depth\n");
+    if (tex->kind != ImageKind::Texture || (fr->kind == ImageKind::Texture && fr->view2d == VK_NULL_HANDLE)) {
+        std::fprintf(stderr, "[gpu-vk] Bindings: the texture must be a Texture, the frame a Target, Picture, Depth or one-layer Texture\n");
         return false;
     }
     for (VImg* im : {tex, fr})
@@ -821,7 +830,9 @@ bool VkGpuDevice::bind(VkPipelineBindPoint point, VkPipeline pipe, const Binding
         sl.ring_used = at + b.inline_size;
         inl = at;
     }
-    const auto sm = static_cast<std::uint8_t>((b.sampler.linear ? 1 : 0) | (b.sampler.mip_linear ? 2 : 0) | (b.sampler.clamp_u ? 4 : 0) | (b.sampler.clamp_v ? 8 : 0));
+    const auto sm = static_cast<std::uint8_t>((b.sampler.linear ? 1 : 0) | (b.sampler.mip_linear ? 2 : 0) | (b.sampler.clamp_u ? 4 : 0) | (b.sampler.clamp_v ? 8 : 0) |
+                                              (b.frame_sampler.linear ? 16 : 0) | (b.frame_sampler.mip_linear ? 32 : 0) |
+                                              (b.frame_sampler.clamp_u ? 64 : 0) | (b.frame_sampler.clamp_v ? 128 : 0));
     bool same = sl.last != VK_NULL_HANDLE && sl.last_tex == b.texture && sl.last_frame == b.frame && sl.last_sampler == sm && sl.last_inline == inl;
     for (int i = 0; i < kBuffers && same; ++i)
         same = sl.last_buf[static_cast<std::size_t>(i)] == b.buffers[i] && sl.last_off[static_cast<std::size_t>(i)] == b.offsets[i];
@@ -874,7 +885,7 @@ bool VkGpuDevice::bind(VkPipelineBindPoint point, VkPipeline pipe, const Binding
             w.pBufferInfo = &bi[u];
         }
         const VkDescriptorImageInfo ii{sampler(b.sampler), tex->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        const VkDescriptorImageInfo fi{sampler(Sampler{}), fr->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        const VkDescriptorImageInfo fi{sampler(b.frame_sampler), fr->kind == ImageKind::Texture ? fr->view2d : fr->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         for (int k = 0; k < 2; ++k) {
             auto& w = wr[static_cast<std::size_t>(kBuffers + 1 + k)];
             w = vk_struct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);

@@ -153,7 +153,9 @@ struct Bindings {
     std::uint64_t vertex_offset = 0;
     const Image* texture = nullptr;    // a Texture, sampled as an array (binding 8; none: a white 1x1)
     Sampler sampler;
-    const Image* frame = nullptr;      // a Target or a Picture, sampled as one image (binding 9; none: a black 1x1)
+    const Image* frame = nullptr;      // a Target, a Picture or a one-layer Texture (its mip 0 .. ), sampled as one image (binding 9;
+                                       // none: a black 1x1)
+    Sampler frame_sampler;             // (the frame's; nearest and clamped unless set)
     std::uint8_t push[kPushBytes] = {};
     std::uint32_t push_size = 0;
     const void* inline_data = nullptr;  // up to kInlineBytes the device copies into the slot's own memory (a CLUT)

@@ -89,6 +89,11 @@ inline int run_checks(Device& d) {
     Image* small = dev->make_image(ImageKind::Picture, W / 2, W / 2, 1, 1);
     Image* depth = dev->make_image(ImageKind::Depth, W, W, 1, 1);
     Image* tex = dev->make_image(ImageKind::Texture, 4, 4, 2, 3);
+    // (14.) a one-layer texture bound as the frame, nearest and linear (Bindings::frame_sampler)
+    Image* tex1 = dev->make_image(ImageKind::Texture, 2, 1, 1, 1);
+    Image* target7 = dev->make_image(ImageKind::Target, W, W, 1, 1);
+    Image* target8 = dev->make_image(ImageKind::Target, W, W, 1, 1);
+    Buffer* rb14[2] = {dev->make_buffer(BufferKind::Readback, W * W * 4), dev->make_buffer(BufferKind::Readback, W * W * 4)};
     auto* f = reinterpret_cast<float*>(in->ptr);
     for (std::uint32_t i = 0; i < n; ++i) f[i] = static_cast<float>(i) - 300.0f;
     const Vertex v[] = {
@@ -111,6 +116,8 @@ inline int run_checks(Device& d) {
             offs[layer][mip] = off;
             off += 256;
         }
+    const std::uint32_t two[2] = {0xff0000ffu, 0xffff0000u};  // (14.) red, blue
+    std::memcpy(staging->ptr + 2048, two, sizeof two);
     const float inline_colours[2][4] = {{0, 0, 1, 1}, {1, 1, 0, 1}};  // blue, yellow
 
     g_timed = {};
@@ -189,6 +196,20 @@ inline int run_checks(Device& d) {
         check(dev->draw(k, b, 6, 3), "the frame sampled");
         dev->end_rendering();
     }
+    {  // 14. a one-layer texture as the frame: nearest (the default frame_sampler), then linear
+        dev->upload_image(tex1, 0, 0, staging, 2048);
+        dev->sample(tex1);
+        for (int lin = 0; lin < 2; ++lin) {
+            dev->begin_rendering(lin == 0 ? target7 : target8, nullptr, clear, nullptr);
+            Bindings b;
+            b.buffers[0] = verts;
+            b.frame = tex1;
+            b.frame_sampler.linear = static_cast<std::uint8_t>(lin);
+            set_push(b, FragPush{3, 0, 0});
+            check(dev->draw(k, b, 6, 3), lin == 0 ? "14. a texture sampled as the frame (nearest)" : "14. a texture sampled as the frame (linear)");
+            dev->end_rendering();
+        }
+    }
     {  // 6. a vertex stream with attributes; the winding (cull back: counter-clockwise in Vulkan's framebuffer is the front)
         dev->begin_rendering(target5, nullptr, clear, nullptr);
         Bindings b;
@@ -214,6 +235,8 @@ inline int run_checks(Device& d) {
     dev->read_image(target3, rb[3], 0);
     dev->read_image(target4, rb[4], 0);
     dev->read_rect(target3, {W / 2, 8, 4, 4}, rb[5], 0);
+    dev->read_image(target7, rb14[0], 0);
+    dev->read_image(target8, rb14[1], 0);
     dev->submit_slot(0);
     dev->wait_slot(0);
 
@@ -230,6 +253,13 @@ inline int run_checks(Device& d) {
     check(pixel(rb[3], W, 10, 32) == 0xffff0000u && pixel(rb[3], W, 50, 32) == 0xff00ffffu, "4. two views: blue left, yellow right (inline data)");
     check(pixel(rb[4], W, 10, 32) == 0xffff0000u && pixel(rb[4], W, 50, 32) == 0xff00ffffu, "5. the blit to a picture, sampled as the frame");
     check(pixel(rb[5], 4, 0, 0) == 0xff00ffffu && pixel(rb[5], 4, 3, 3) == 0xff00ffffu, "5. a rectangle read back");
+    {
+        const std::uint32_t mid = pixel(rb14[1], W, W / 2, 8), r = mid & 0xff, bl = (mid >> 16) & 0xff;
+        check(pixel(rb14[0], W, 10, 8) == 0xff0000ffu && pixel(rb14[0], W, 50, 8) == 0xffff0000u, "14. nearest: red left, blue right");
+        check(r > 100 && r < 156 && bl > 100 && bl < 156 && (pixel(rb14[1], W, 0, 8) & 0xff) >= 0xf8,
+              "14. linear: red and blue mixed in the middle, red at the left edge (clamped)");
+        std::printf("[gpu-selftest]   14. linear middle %08x\n", mid);
+    }
     check(pixel(rb6, W, 32, 32) == 0xffffff00u, "6. a vertex stream with attributes (cyan)");
     check(pixel(rb7, W, 8, 16) == 0xff000000u && pixel(rb7, W, 40, 16) == 0xff00ff00u, "6. cull back: the left (clockwise on screen) culled, the right kept");
     // (Vulkan: one a pass; Metal: one a command buffer, where its GPU clock is given)
@@ -240,8 +270,8 @@ inline int run_checks(Device& d) {
     std::printf("[gpu-selftest]   pixels %08x %08x | %08x | %08x %08x | %08x %08x\n", pixel(rb[0], W, 10, 10), pixel(rb[0], W, 54, 54), pixel(rb[2], W, 32, 32),
                 pixel(rb[3], W, 10, 32), pixel(rb[3], W, 50, 32), pixel(rb[4], W, 10, 32), pixel(rb[4], W, 50, 32));
     for (Buffer* x : {in, out, verts, staging, rb[0], rb[1], rb[2], rb[3], rb[4], rb[5]}) dev->destroy(x);
-    for (Buffer* x : {stream, rb6, rb7}) dev->destroy(x);
-    for (Image* x : {target, target2, target3, target4, target5, target6, small, depth, tex}) dev->destroy(x);
+    for (Buffer* x : {stream, rb6, rb7, rb14[0], rb14[1]}) dev->destroy(x);
+    for (Image* x : {target, target2, target3, target4, target5, target6, target7, target8, small, depth, tex, tex1}) dev->destroy(x);
     return g_failed;
 }
 

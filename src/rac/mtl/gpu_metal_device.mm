@@ -52,6 +52,7 @@ struct MBuf final : Buffer {
 };
 struct MImg final : Image {
     id<MTLTexture> tex = nil;
+    id<MTLTexture> tex2d = nil;  // (a one-layer Texture: a 2D view, for the frame)
     bool wrapped = false;
     GpuPicture pic;
 };
@@ -405,6 +406,9 @@ Image* MetalGpuDevice::make_image(ImageKind kind, std::uint32_t w, std::uint32_t
         delete im;
         return nullptr;
     }
+    if (kind == ImageKind::Texture && im->layers == 1)
+        im->tex2d = [im->tex newTextureViewWithPixelFormat:MTLPixelFormatRGBA8Unorm textureType:MTLTextureType2D levels:NSMakeRange(0, im->mips)
+                                                    slices:NSMakeRange(0, 1)];
     return im;
 }
 
@@ -541,6 +545,7 @@ template <class Enc>
 void MetalGpuDevice::bind_common(Enc enc, const Bindings& b, bool vertex) {
     const MImg* tex = b.texture != nullptr ? mimg(b.texture) : white_;
     const MImg* fr = b.frame != nullptr ? mimg(b.frame) : blank_;
+    id<MTLTexture> frt = fr->tex2d != nil ? fr->tex2d : fr->tex;  // (a one-layer Texture: its 2D view)
     for (int i = 0; i < kBuffers; ++i) {
         id<MTLBuffer> mb = b.buffers[i] != nullptr ? mbuf(b.buffers[i]) : nil;
         const NSUInteger off = b.buffers[i] != nullptr ? b.offsets[i] : 0;
@@ -560,18 +565,18 @@ void MetalGpuDevice::bind_common(Enc enc, const Bindings& b, bool vertex) {
         [enc setBytes:push length:push_len atIndex:kPushIndex];
         [enc setBytes:inl length:inl_len atIndex:kInlineIndex];
         [enc setTexture:tex->tex atIndex:0];
-        [enc setTexture:fr->tex atIndex:1];
+        [enc setTexture:frt atIndex:1];
         [enc setSamplerState:sampler(b.sampler) atIndex:0];
-        [enc setSamplerState:sampler(Sampler{}) atIndex:1];
+        [enc setSamplerState:sampler(b.frame_sampler) atIndex:1];
     } else {
         [enc setVertexBytes:push length:push_len atIndex:kPushIndex];
         [enc setFragmentBytes:push length:push_len atIndex:kPushIndex];
         [enc setVertexBytes:inl length:inl_len atIndex:kInlineIndex];
         [enc setFragmentBytes:inl length:inl_len atIndex:kInlineIndex];
         [enc setFragmentTexture:tex->tex atIndex:0];
-        [enc setFragmentTexture:fr->tex atIndex:1];
+        [enc setFragmentTexture:frt atIndex:1];
         [enc setFragmentSamplerState:sampler(b.sampler) atIndex:0];
-        [enc setFragmentSamplerState:sampler(Sampler{}) atIndex:1];
+        [enc setFragmentSamplerState:sampler(b.frame_sampler) atIndex:1];
         [enc setBlendColorRed:b.blend_const green:b.blend_const blue:b.blend_const alpha:b.blend_const];
     }
 }
