@@ -19,7 +19,7 @@ Inputs (read only):
 
 The user's goals (2026-12-09 and 2026-12-10): one engine for the four games, a possible collection of all four, content
 crossing between games, mods, an SDK, scripting, a level editor ("RAC Editor"), a fan-made fifth game, and (new on
-2026-12-10) online play.
+2026-12-10) online play ([online.md](online.md)).
 
 Three rules from the user frame everything below:
 
@@ -89,7 +89,7 @@ same results.** This is the user's no-regression rule written as a contract. It 
   `a->ram + addr` with no call into the game. While rac1 keeps its EE memory image (until its stage 10), this works as
   today. After stage 10 there is no image to read.
 
-**A conflict to decide.** rac1's native plan (`rac1-scratch/native/DESIGN.md` 5.2 and decision 4) takes the opposite road: a
+**A conflict, decided.** rac1's native plan (`rac1-scratch/native/DESIGN.md` 5.2 and decision 4) takes the opposite road: a
 clean break, "ABI 18" with typed, offset-free services, no shim, old plugins refused. It predates two facts: ABI 18 and 19
 have since been used (Giant Clank's energy, music tracks), and the user's rule of 2026-12-10. Proposed instead:
 
@@ -105,7 +105,7 @@ have since been used (Giant Clank's energy, music tracks), and the user's rule o
    `RAC1_RAW_MEMORY` in the header): only those run on other games and on the collection (section 8). The raw surface is
    rac1's, by nature: the offsets differ in every game (the class at `+0xa6` in rac1, `+0xaa` in rac3).
 
-Decision for the user: the shim (2) or rac1's clean break. This page recommends the shim, because it is what the rule asks,
+Decided (section 12): the shim (2), not rac1's clean break, because it is what the rule asks,
 it costs a bounded table, and no binary plugin of a third party exists yet to measure it on, so the Arena is its test
 (rac1's plan also names an `examples/custom-level`, not in `native/1.0`'s tree).
 
@@ -272,29 +272,22 @@ Three levels of crossing, in order of cost:
 A fan-made fifth game is a mod set of `kind: "game"` (later): its own levels, its classes from any game's registry, its code
 in plugins, run on one game's program as base (rac1's level mods already run on a chosen base level).
 
-## 9. Online play (new goal, 2026-12-10)
+## 9. Online play and mods
 
-This reverses DESIGN.md 12.5 ("online play stays out"), at the user's request: the engine should be ready for online play,
-the original multiplayer of rac3 and Deadlocked brought up to date, and new modes (missions in co-op, mixed modes). This
-section only lists what modding's contracts must already allow; the investigation itself is its own work (its own page,
-`docs/online.md`).
+Online play has its own design, [online.md](online.md) (2026-12-10; DESIGN.md 12.5 and 12.9 point to it): `rac::net`, a
+session layer with input synchronisation on the deterministic simulation first (online.md model 1), the games' own messages
+(model 2), authoritative replication for new modes after stage D (model 3). Its section 4 lists what the contracts must take
+now. This section says what those items mean for mods and the SDK; it adds no requirement of its own.
 
-What each contract needs now so online is not an API break later:
-
-- **Players, not the player**: every service that names the hero, the pad, the camera or the HUD takes a player or view
-  index (DESIGN.md 12.3 already asks it for the camera, the hero and the pad; the SDK's common table follows it).
-- **Input as a per-player command per tick**, read by the game through one seam: a remote player's commands and a replay's
-  come through the same seam.
-- **A fixed simulation tick, deterministic** given the commands: the games already run the PS2's frame and are proved
-  deterministic by their traces. Mod code that runs in the simulation must be deterministic too: this is why section 5
-  prefers WebAssembly for code that runs online; native plugins stay single-player (or host-only).
-- **Entities by stable, generational handles** (rac1's plan 5.2), the same on every peer, never addresses.
-- **State that can be saved and restored**: rac1's sessions, sections and plugin save blobs already serialise most of it;
-  the shape `save(buf, cap)` / `load(data, size)` extends to snapshots.
-
-To investigate (the online page): the original protocols (Deadlocked's port stubs SCE-RT offline; rac3's multiplayer
-program), the community servers that exist for the PS2 originals (to check, with their licences), lockstep versus
-server-authoritative for a game this physical, NAT traversal, and what a fair `kMaxPlayers` is.
+| online.md section 4 | what it means for mods and the SDK |
+|---|---|
+| 1. `PlayerId`, `ViewId` and the pad slot are three indices (`kMaxPlayers`, `kMaxViews`: RAC3 4 views) | the SDK's common table takes a `PlayerId` where rac1's names the hero, the bolts, the health, the items, the pad (`hero()`, `pad_held()` ...) and a `ViewId` where it names the camera or the HUD (`camera_set`, `hud_text`); rac1's profile keeps its index-free entries as player 0 / view 0 |
+| 2. input is a record per player per frame | a plugin reads input only through that record (`pad_held` / `pad_pressed` / `input_hold` become reads of player 0's record in rac1's profile); a plugin never reads devices |
+| 3. the sim is deterministic by contract | mod code that runs in the sim (callbacks `frame`, `object_update`, the objects' `update`, `trigger`, `rail`, `boss`, `respawn`) keeps to it: no wall clock, no host randomness (`random()` already is the mod's own seeded sequence), no threads. Native plugins are built from source with the game's float flags, so the same build on the same platform computes the same; across platforms that is to prove with a tour's RAM hash, and WebAssembly (section 5) is the form that is deterministic by construction. A mod declares where its code runs (`mod.json` `"code_runs": "sim"` or `"present"`); an online session takes only mods whose sim code every peer has, byte for byte (the mods' stamps compared at the lobby) |
+| 4. sim and presentation are separate steps | rac1's SDK already splits them: `hud` may run twice and writes nothing, and no other callback runs while the renderer replays (`replaying()`). The common table keeps that split: presentation callbacks (`hud`, `camera`'s drawing part) may be skipped or repeated, sim callbacks never |
+| 5. state save and restore | a plugin's state joins the snapshot through the callbacks it already has (`save` / `load`, `session_save` / `session_load`); for rollback a plugin with sim code also gives `snapshot` / `restore` callbacks (appended, so older plugins are refused by an online session, not broken). The legacy raw view (section 3) is refreshed from the sim state, so it needs no state of its own |
+| 6. entities have stable identities (stage D) | the same handles as section 10 item 1: generational, the same on every peer |
+| 7. nothing of the game names a network | nothing of a mod does either: a plugin sees players, never peers or sockets (a mode's rules see `PlayerId`s, local or remote alike) |
 
 ## 10. Contracts that must change early
 
@@ -303,12 +296,12 @@ Ordered by when the work that would freeze them happens. Each is a decision chea
 | # | contract | why now | where |
 |---|---|---|---|
 | 1 | **Entity handles, no addresses**: the SDK's common table names mobys, the hero and level objects by generational handles; fields by typed services (position, rotation, scale, state, flags, colour, class id, pvars by offset within the moby's own pvars) | the Arena's 160 raw accesses are rac1 offsets; rac3's differ; stage B / D facades (`MobyView`, `HeroView`) are about to be written and must offer what the SDK needs | facade, sdk |
-| 2 | **Player and view indices** in every facade and service that names the hero, camera, pad or HUD | split-screen (12.3) and online (9) | facade (camera C2), sdk |
+| 2 | **`PlayerId` and `ViewId`** (two indices, online.md section 4 item 1) in every facade and service that names the hero, the pad, the camera or the HUD | split screen (DESIGN.md 12.3: RAC3 has 4 views) and online (section 9) | facade (camera C2), sdk |
 | 3 | **Content through one file system**: every game's disc layer and generated-data reads go through `rac::content` (paths relative to mounts), never `"assets/..."` literals | four games open files by literal today; a mod, a second disc or a collection needs the lookup in one place | content, each game's `disc.cpp` (an A5-era file: its union should take the mount lookup) |
 | 4 | **Stable content ids** `<game>:<level>:<kind>:<id>` in the registry, the save format and the SDK's string arguments | rac1's saves already key level mods by `level.id`; cross-game imports need the game in the id | content, saves |
 | 5 | **The cooker interface** (sources + the player's disc -> build, with a stamp) | rac1's composer is game code today; the editor and other games need to call one interface | tools/cook, `rac_game/content/` |
 | 6 | **SDK profiles**: a common table plus per-game tables, `rac1_api` the union in its current order | the no-regression rule (3) and code on other games | sdk |
-| 7 | **Determinism of mod code that runs in the simulation** (a mod declares where its code runs; wasm for simulation code online) | online (9); replays and traces | sdk, mods |
+| 7 | **Mod code in the simulation keeps online.md's determinism rules** (a mod declares where its code runs; sim callbacks apart from presentation ones; `snapshot` / `restore` for rollback) | online (section 9); replays and traces | sdk, mods |
 | 8 | **Edit mode in the host** (a debug socket, stop / step / reload a level, overlays) | the editor's only way into a game without re-implementing it | each game's host, later an engine module |
 | 9 | **The description chosen at run time** where it is a compile-time header (only for the collection, level 3 of section 8) | the facades' `requires` checks are written now; keep their header the one place a description is read (camera.md says the same) | facade |
 
@@ -329,16 +322,21 @@ byte-identical**; rac3's is every engine object byte-identical while it does not
 | M6 | the extractor on one original level (Veldin), re-cooked unchanged | the build byte-identical to the disc's level |
 | M7 | the WebAssembly host (the same tables), the Arena compiled to wasm | tour 08's trace byte-identical with the wasm plugin |
 | M8 | rac3 takes `rac::content` (its first mods: textures, disc files) | rac3's gate (vanilla unchanged) |
-| later | the shim of section 3 when rac1 reaches its stage 10; cross-game assets (8.1); online (9) | as each designs |
+| later | the shim of section 3 when rac1 reaches its stage 10; cross-game assets (8.1); the SDK's part of online (section 9) with `rac::net` | as each designs |
 
-## 12. Decisions for the user
+## 12. Decisions (2026-12-10)
 
-1. **The raw memory after rac1's stage 10**: the legacy view (recommended, section 3) or rac1's planned clean break.
-2. **Scripting**: native C plus WebAssembly (recommended), or native C plus Lua, or native C only.
-3. **The editor's shape**: a separate program driving the game (recommended), or an editor built into each game.
-4. **The collection**: a launcher over per-game programs first (recommended), one program later only for behaviour across
-   games in one session.
-5. **Online**: confirm it reverses DESIGN.md 12.5, and whether the investigation (section 9) starts now as its own work.
+Taken on 2026-12-10 under the user's rules (no regression from rac1's SDK; full autonomy on the engine's branches), each easy
+to revisit before its step lands:
+
+1. **The raw memory after rac1's stage 10: the legacy view** (section 3), as the no-regression rule asks. rac1's native plan
+   (`rac1-scratch/native/DESIGN.md` 5.2, decision 4: a clean break) is to follow it: raw-address plugins such as the Arena keep
+   working. rac1's typed services come as ABI 20, an addition.
+2. **Scripting: native C plus WebAssembly** behind the same tables (section 5); Lua not planned.
+3. **The editor: a separate program driving the game** in an edit mode (section 7).
+4. **The collection: a launcher over per-game programs first** (section 8); one program only if behaviour across games is
+   wanted inside one session.
+5. **Online: [online.md](online.md)** owns it; section 9 here maps its contract items onto mods and the SDK.
 
 ## Appendix A: rac1's SDK at ABI 19, the baseline
 
