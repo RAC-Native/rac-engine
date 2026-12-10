@@ -39,6 +39,21 @@ void coroutine_resume();
 // On the coroutine: back to coroutine_resume's caller; the next resume continues from here.
 void coroutine_yield();
 
+// ---- Fibers: any number of stacks on the calling thread (RAC_KNOB_FIBERS 1 only: rac2's kernel's EE threads) ----
+// The thread that calls fiber_switch first is the host fiber (fiber_host()). A fiber's `entry(arg)` must not return.
+// POSIX: the hand-written switch on x86-64 and AArch64 (ctx_switch.h), ucontext elsewhere; each fiber starts with the FPU
+// modes of the thread that switches to it first (the creating thread's on Windows), and keeps its own across switches.
+// Windows: Win32 fibers. From rac2-native-game polish 9883cd7's src/platform/{platform.h, fiber_posix.cpp,
+// platform_win32.cpp} (MIT, Copyright (c) 2026 rac2-native contributors: THIRD_PARTY_NOTICES.md).
+struct Fiber;
+Fiber* fiber_host();
+// A fiber of `bytes` of stack (a guard below it) that will run entry(arg) from its start, with the calling thread's
+// FPU modes, when first switched to. nullptr when the stack cannot be had.
+Fiber* fiber_create(std::size_t bytes, void (*entry)(void*), void* arg);
+void fiber_destroy(Fiber* f);  // (not the running one)
+// Suspends the running fiber `from` and runs `to` (from its start, or where it was suspended).
+void fiber_switch(Fiber* from, Fiber* to);
+
 // ---- Files ----
 
 // std::fopen on a path (on Windows a wide path, so any name works).
@@ -132,12 +147,21 @@ void set_environment(const char* name, const std::string& value);
 
 // The system's id of the calling thread (Linux: gettid; Windows: GetCurrentThreadId).
 std::uint64_t thread_id();
-// The calling thread's name (at most 15 characters; for the debuggers and the sampling profiler)
+// The calling thread's name (at most 15 characters; for the debuggers and the sampling profiler). RAC_KNOB_THREAD_NAMES 1
+// (rac2's): a longer name cut to 15 on Linux (not refused), the thread's description on Windows (none with 0)
 void set_thread_name(const char* name);
 // The calling thread's CPU time, in milliseconds.
 double thread_cpu_ms();
 // `t` as the local time (localtime_r). False on an error.
 bool local_time(std::time_t t, std::tm* out);
+// `t` as UTC (gmtime_r; rac2's). False on an error. (Inline: no game's object changes until it calls it.)
+inline bool utc_time(std::time_t t, std::tm* out) {
+#if defined(_WIN32)
+    return gmtime_s(out, &t) == 0;
+#else
+    return gmtime_r(&t, out) != nullptr;
+#endif
+}
 
 // ---- The host's threads on the CPU's cores (rac3's M39) ----
 // What a thread of the host does, for its place on the cores.

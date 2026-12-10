@@ -86,6 +86,8 @@ What the description contains, by stage:
     - `RAC_KNOB_COROUTINE`: 0 rac3's coroutine (ucontext; on Windows the fiber resumed from the thread that started it),
       1 rac1's (the asm switch on x86-64 / AArch64 with ucontext elsewhere and `<PREFIX>COROUTINE=ucontext` to compare,
       ThreadSanitizer's fiber notes, the Windows fiber resumed from any thread). Since A1, in `platform`;
+    - `RAC_KNOB_COROUTINE_WIN32` (optional, unset: `RAC_KNOB_COROUTINE`'s): Windows' form apart from POSIX's, 0 the fiber
+      resumed from the thread that started it, 1 from any thread (rac2: the asm switch on POSIX, 0 on Windows);
     - `RAC_KNOB_WIN32_THREAD_LIST`: 0 a system snapshot at each sample of `process_threads` (rac3), 1 rac1's snapshot kept
       and taken again on a thread of its own at most every 5 s (Windows only). Since A1, in `platform`;
     - `RAC_KNOB_VK_RAY_TRACING`: 0 off (rac3), 1 read from `RT` (rac1). Since A2, in `vk`;
@@ -95,6 +97,10 @@ What the description contains, by stage:
       features never turned on and each of those switches off unless set to 1. In `vk`;
     - `RAC_GAME_VK_APPLE_SOURCES` (optional): on macOS the game's own implementation of `rac/vk/vk_context.h` (rac1's Metal renderer)
       in place of `vk_context.cpp`;
+    - `RAC_KNOB_PROFILER_GL`, `RAC_KNOB_VK_GLFW`, `RAC_KNOB_VK_IMGUI` (optional, unset: 1, rac1's and rac3's): 0 a game with no
+      OpenGL, GLFW or Dear ImGui (rac2's and Deadlocked's SDL3 with Vulkan / Metal): the profiler's GPU side only through
+      `set_gpu_api`, the window through the game's `rac::vk::WindowSystem` (`set_window_system`, `init_window`), no
+      `render_imgui`; the targets glad, glfw and imgui then not needed. In `profiler` and `vk`;
     - `RAC_KNOB_SIF_END_CALLBACK`: 0 printed and skipped (rac1), 1 run (rac3);
     - `RAC_KNOB_JOBS_ONE_CALLER`: 0 none (rac3), 1 rac1's mutex. Since A2, in `jobs`;
     - `RAC_KNOB_JOBS_PLACED`: 1 the job workers placed on cores (rac3, and the default when unset), 0 never (rac1). In `jobs`;
@@ -525,3 +531,7 @@ in the engine now; each is cheaper now than as an API break later.
    `namespace RAC_PS2_NS` replaced, `ns.h` and the definition removed), proved by each game's full gate with the rebuild of
    its units. It is scheduled before any collection or cross-game build (Daino's goals: one binary with every game,
    content loaded across games), ideally in the audit after the ports. Nothing else may use `RAC_PS2_NS`.
+8. **One profiler with lanes (planned after A5).** rac2's profiler is a third design (lanes per thread with self time
+   and phases, zones without a token, GPU times pushed by the game, vsync marks, a sampler and a stall dump); rac2 keeps it
+   until `rac::profiler` grows a lane model that both rac1 / rac3's frames and rac2's lanes come out of, unchanged. That
+   profiler serves Deadlocked and the performance work after the ports.
