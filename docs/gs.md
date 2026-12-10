@@ -324,6 +324,7 @@ Before rac2 itself draws through the module (step 2), its replica's real input f
   rac2's Vulkan device against the engine's replica and core on the facade device, the same VkDevice; the memory compared at
   every vsync, every read compared.
 
-Level 1, vsyncs 3600 to 3720 (345,335 gif calls, 39 M quadwords, 222 MB compressed): the same on the 890M, every frame.
+Vsyncs 3600 to 3720 of levels 1, 2, 7, 11 and 22 (1.5 M gif calls, 188 M quadwords in all): the same on the 890M, every
+frame; levels 1 and 7 also on the 4070 Ti. None of these windows reads the GS's memory back (0 reads).
 Negative control: the engine's core dropping every fifth sprite makes all 120 frames differ. Not covered by this step: the
 picture (present), which step 2 compares through the tours' pictures.
