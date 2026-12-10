@@ -1,5 +1,7 @@
 // UdpTransport (transport.h): POSIX sockets, or Winsock on Windows.
+#include <cstdlib>
 #include <cstring>
+#include <string>
 
 #include "transport.h"
 
@@ -12,6 +14,7 @@
 using socklen_t = int;
 #else
 #  include <arpa/inet.h>
+#  include <netdb.h>
 #  include <cerrno>
 #  include <fcntl.h>
 #  include <netinet/in.h>
@@ -178,6 +181,60 @@ int UdpTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
         from = from_sockaddr(ss);
         return static_cast<int>(n);
     }
+}
+
+Address UdpTransport::resolve(const std::string& text, uint16_t default_port, std::string* error) {
+    // a number first ("1.2.3.4:5", "[::1]:5", with or without the port), then a name through the OS's resolver
+    Address a = Address::parse(text);
+    if (a.family != Address::Family::kNone) return a;
+    a = Address::parse(text + ":" + std::to_string(default_port));
+    if (a.family != Address::Family::kNone) return a;
+    a = Address::parse("[" + text + "]:" + std::to_string(default_port));
+    if (a.family != Address::Family::kNone) return a;
+    std::string host = text;
+    uint16_t port = default_port;
+    const size_t colon = text.rfind(':');
+    if (colon != std::string::npos && text.find(':') == colon) {  // (one colon: a name and a port)
+        host = text.substr(0, colon);
+        const std::string p = text.substr(colon + 1);
+        char* end = nullptr;
+        const unsigned long v = std::strtoul(p.c_str(), &end, 10);
+        if (p.empty() || *end != 0 || v == 0 || v > 65535) {
+            if (error) *error = "not a port: " + p;
+            return {};
+        }
+        port = static_cast<uint16_t>(v);
+    }
+    if (host.empty() || !winsock_up()) {
+        if (error) *error = host.empty() ? "no host" : "WSAStartup";
+        return {};
+    }
+    addrinfo hints;
+    std::memset(&hints, 0, sizeof hints);
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_DGRAM;
+    addrinfo* list = nullptr;
+    if (getaddrinfo(host.c_str(), nullptr, &hints, &list) != 0 || !list) {
+        if (error) *error = "cannot resolve " + host;
+        return {};
+    }
+    Address found, v6;
+    for (addrinfo* i = list; i; i = i->ai_next) {  // (IPv4 first: every socket reaches it)
+        if (i->ai_family == AF_INET && found.family == Address::Family::kNone) {
+            const auto* sa = reinterpret_cast<const sockaddr_in*>(i->ai_addr);
+            const auto* b = reinterpret_cast<const uint8_t*>(&sa->sin_addr);
+            found = Address::ipv4(b[0], b[1], b[2], b[3], port);
+        } else if (i->ai_family == AF_INET6 && v6.family == Address::Family::kNone) {
+            const auto* sa = reinterpret_cast<const sockaddr_in6*>(i->ai_addr);
+            v6.family = Address::Family::kIpv6;
+            std::memcpy(v6.bytes, &sa->sin6_addr, 16);
+            v6.port = port;
+        }
+    }
+    freeaddrinfo(list);
+    if (found.family == Address::Family::kNone) found = v6;
+    if (found.family == Address::Family::kNone && error) *error = "no address for " + host;
+    return found;
 }
 
 }  // namespace rac::net

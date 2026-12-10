@@ -10,6 +10,9 @@
 //           poll it until ready() (or failed()), then Session::join(std::move(t), config, t_host_address, now)
 //   server: RelayServer relay(UdpTransport::open(port, true), {});  each loop: relay.update(now)
 //
+// Datagrams that are not the relay's wire (not "RACR") pass through both ways with their real addresses, so one socket
+// serves a relayed session and players on the LAN (and its discovery) at once.
+//
 // The wire (its own magic "RACR", little-endian):
 //   REGISTER  (1)  host -> relay:  u64 nonce, padded to 256 bytes           (sent again every 5 s: the keepalive)
 //   REGISTERED(2)  relay -> host:  u64 nonce, u32 code, u32 id
@@ -50,6 +53,7 @@ public:
 
     bool ready() const { return state_ == State::kReady; }
     bool failed() const { return state_ == State::kFailed; }
+    bool refused() const { return refused_; }  // failed because the relay knows no such code (or the session is full)
     uint32_t code() const { return code_; }  // the host's, once ready (to show the players)
     Address host_address() const { return Address::relay(host_id_); }
 
@@ -89,6 +93,7 @@ private:
     uint64_t started_ = 0, last_request_ = 0, last_answer_ = 0, now_ = 0;
     bool timed_ = false;
     bool punching_ = true;
+    bool refused_ = false;
     std::map<uint32_t, Peer> peers_;
     uint64_t fallbacks_ = 0;
 };

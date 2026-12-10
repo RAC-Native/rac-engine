@@ -1,7 +1,7 @@
 // rac/net/relay.h on the simulated network: a host registers and gets a code, guests join with it, a whole Session (lobby,
 // start, messages) runs through the relay with its end-to-end encryption, the relay never sees a plaintext, a wrong code is
 // refused, unpadded requests get no answer, forwards across sessions are dropped, the silent expire, keepalives keep the
-// living, and a relay lost leaves its clients failed.
+// living, a relay lost leaves its clients failed, and a datagram not of the relay's wire passes through both ways.
 #include <rac/net/relay.h>
 #include <rac/net/session.h>
 #include <rac/net/wire.h>
@@ -227,7 +227,10 @@ void test_refusals_and_expiry() {
     while (h1->receive(f, buf, sizeof buf) >= 0) h1_got = h1_got || (f == g1->local_address());
     CHECK(h1_got);
     CHECK(relay.forwarded() == fwd + 1 && relay.rejected() == rej + 2);
-    CHECK(!g1->send(Address::loopback(3), hi, 3));  // (a relayed client only sends to relay addresses)
+    // a direct address goes past the relay (LAN players and a relayed session share one socket): the relay sees nothing
+    const uint64_t fwd2 = relay.forwarded();
+    CHECK(g1->send(Address::loopback(3), hi, 3));
+    CHECK(relay.forwarded() == fwd2);
 
     // h1 goes silent: after the expiry it and its guest are forgotten, h2's session stays
     tick({h2.get()}, 2000);  // (33 s)
@@ -235,10 +238,53 @@ void test_refusals_and_expiry() {
     CHECK(h2->ready());
 }
 
+// one socket, two ways in: a host registered with a relay is joined by one guest through the relay and by another on the
+// LAN, directly at its socket's own address
+void test_passthrough() {
+    LoopbackNetwork net(13);
+    uint64_t now = 1'000'000;
+    RelayConfig rc;
+    rc.seed = 4;
+    RelayServer relay(net.create(), rc);
+    auto inner = net.create();
+    const Address lan_at = inner->local_address();
+    auto ht = RelayTransport::host(std::move(inner), relay.transport().local_address(), 1);
+    RelayTransport* host_t = ht.get();
+    auto host = Session::host(std::move(ht), config({"Ratchet"}, 1));
+    std::vector<Session*> all{host.get()};
+    std::unique_ptr<RelayTransport> keep;
+    auto frames = [&](int n, RelayTransport* waiting = nullptr) {
+        for (int i = 0; i < n; ++i) {
+            now += kStep;
+            net.set_time(now);
+            relay.update(now);
+            if (waiting) waiting->poll(now);
+            for (Session* x : all) {
+                x->update(now);
+                SessionEvent e;
+                while (x->poll(e)) {}
+            }
+        }
+    };
+    frames(10);
+    CHECK(host_t->ready());
+    auto gt = RelayTransport::join(net.create(), relay.transport().local_address(), host_t->code(), 2);
+    RelayTransport* g = gt.get();
+    frames(10, g);
+    CHECK(g->ready());
+    auto by_relay = Session::join(std::move(gt), config({"Clank"}, 2), g->host_address(), now);
+    auto on_lan = Session::join(net.create(), config({"Qwark"}, 3), lan_at, now);
+    all = {host.get(), by_relay.get(), on_lan.get()};
+    frames(60);
+    CHECK(by_relay->member() != kNoMember && on_lan->member() != kNoMember);
+    CHECK(host->roster().players.size() == 3);
+}
+
 }  // namespace
 
 int main() {
     test_session_through_relay();
     test_refusals_and_expiry();
+    test_passthrough();
     return finish("net_relay");
 }

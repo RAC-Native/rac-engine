@@ -37,6 +37,9 @@ public:
 
     // the IPv4 broadcast address of the local network (255.255.255.255) on port
     static Address broadcast(uint16_t port) { return Address::ipv4(255, 255, 255, 255, port); }
+    // "1.2.3.4[:port]", "[::1][:port]", "name[:port]" (the OS's resolver: it may block for a moment); an empty Address and a
+    // message when it is none of them
+    static Address resolve(const std::string& text, uint16_t default_port, std::string* error = nullptr);
 
 private:
     UdpTransport() = default;

@@ -187,6 +187,7 @@ Address RelayTransport::peer_public_address(const Address& peer) const {
 }
 
 bool RelayTransport::send(const Address& to, const uint8_t* data, size_t size) {
+    if (to.family != Address::Family::kRelay) return inner_->send(to, data, size);  // (a direct address: past the relay)
     if (!ready() || to.family != Address::Family::kRelay || size > kMaxRelayed) return false;
     const uint32_t id = relay_id(to);
     std::vector<uint8_t> buf;
@@ -215,7 +216,16 @@ int RelayTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
         const int n = inner_->receive(src, in, sizeof in);
         if (n < 0) return -1;
         Reader r(in, static_cast<size_t>(n));
-        if (r.u32() != kRelayMagic) continue;
+        const bool relay_wire = r.u32() == kRelayMagic && r.ok();
+        if (!relay_wire) {
+            if (src == relay_) continue;
+            // anyone else's own datagram (a LAN player reaching a relayed host directly, its discovery): as it came. A
+            // rac::net packet starts with its own magic, "RACN", never "RACR".
+            from = src;
+            const size_t size = std::min(static_cast<size_t>(n), capacity);
+            if (size) std::memcpy(buf, in, size);
+            return static_cast<int>(size);
+        }
         const uint8_t kind = r.u8();
         if (src != relay_) {  // a peer, directly: probes and direct datagrams only
             if (!ready() || !punching_) continue;
@@ -277,6 +287,7 @@ int RelayTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
             host_id_ = r.u32();
         } else if (kind == kNoJoin && !host_) {
             state_ = State::kFailed;
+            refused_ = true;
             continue;
         } else {
             continue;

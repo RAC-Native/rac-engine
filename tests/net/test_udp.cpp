@@ -115,6 +115,13 @@ bool session(bool server_v6, const Address& loopback_of_server) {
 }  // namespace
 
 int main() {
+    // names and numbers to addresses (UdpTransport::resolve)
+    CHECK(UdpTransport::resolve("127.0.0.1", 47110) == Address::ipv4(127, 0, 0, 1, 47110));
+    CHECK(UdpTransport::resolve("127.0.0.1:5", 47110) == Address::ipv4(127, 0, 0, 1, 5));
+    CHECK(UdpTransport::resolve("[::1]", 7).family == Address::Family::kIpv6);
+    CHECK(UdpTransport::resolve("localhost:47111", 47110) == Address::ipv4(127, 0, 0, 1, 47111));
+    std::string err;
+    CHECK(UdpTransport::resolve("localhost:99999", 47110, &err).family == Address::Family::kNone && !err.empty());
     CHECK(session(false, Address::ipv4(127, 0, 0, 1, 0)));
     // a dual-stack server reached over IPv4, then over IPv6 (where the machine has IPv6)
     if (session(true, Address::ipv4(127, 0, 0, 1, 0))) {
