@@ -54,7 +54,7 @@ Branches of parallel work, not in `engine-1.0` (the user, 2026-12-10: merged lat
 | branch | for | what it changes | checked here |
 |---|---|---|---|
 | `design/online` (on `engine-1.0`) | online play's design | docs only: [online.md](online.md); RAC3's `kMaxViews` 4 in DESIGN.md 12.3 and camera.md | nothing to compile |
-| `net` (on `design/online`) | online and LAN play's protocol (online.md section 9, phase N1) | the module `rac::net` (opt-in: `RAC_ENGINE_OPT_IN`, not chosen when `RAC_GAME_MODULES` is unset), `tests/net` | rac1's and rac3's descriptions: the same modules chosen and every object byte-identical to `engine-1.0`'s (11 and 9); `tests/net` passes (GCC with ASan / UBSan, Clang -O2); MinGW compiles it without warning, not run; macOS not compiled |
+| `net` (on `design/online`) | online and LAN play (online.md section 9: N1, N2 in part, N5's engine part) | the module `rac::net` (opt-in: `RAC_ENGINE_OPT_IN`, not chosen when `RAC_GAME_MODULES` is unset): protocol, blocks, sessions, encryption (Monocypher 4.0.2 vendored in `third_party/monocypher`), lockstep; `tests/net` | rac1's and rac3's descriptions: the same modules chosen and every object byte-identical to `engine-1.0`'s (11 and 9), last checked with lockstep; `tests/net`'s 7 programs pass (GCC with ASan / UBSan, Clang); MinGW compiles them without warning, not run; macOS not compiled |
 
 Pending removals (an old path kept until every attached game has switched): none.
 

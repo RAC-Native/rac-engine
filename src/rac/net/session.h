@@ -95,7 +95,7 @@ public:
     bool start(uint64_t seed);  // false unless every member is ready (the host's own readiness included)
     bool kick(uint8_t member);
 
-    // a game message (type >= kFirstGameMessageType) to one member or kAllMembers; a guest's to another guest goes through
+    // a game message (type >= kFirstGameMessageType; a service's, 16 .. 31, as lockstep.h's) to one member or kAllMembers; a guest's to another guest goes through
     // the host (kSequenced is then delivered as kUnreliable: a relayed message has the relay's type)
     bool send(uint8_t to, Channel channel, uint32_t type, const void* data, size_t size);
     void leave(uint64_t now_us);

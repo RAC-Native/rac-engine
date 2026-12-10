@@ -1,0 +1,109 @@
+#pragma once
+// rac/net/lockstep.h - input synchronisation on a started Session (docs/online.md section 9.11; model 1 of section 5).
+//
+// Every machine runs the whole simulation; only the players' inputs travel. Each tick, every player's input record (a fixed
+// size the game chooses: its pad record, section 4 item 2) is known on every machine before that tick is simulated, so a
+// deterministic sim gives the same state everywhere.
+//
+//   - Inputs are delayed: what a machine submits now is for tick() + delay, which hides the round trip (ticks below the delay
+//     are all-zero inputs, known to all).
+//   - The host is the authority on the input stream: guests send their players' inputs to the host, the host completes each
+//     tick (every member's inputs) and sends the complete ticks to every guest. A guest simulates only what the host sent; a
+//     member who leaves gets zero inputs from the tick the host chose, so nobody stalls for good and everybody agrees.
+//   - Inputs travel unreliable and redundant (every tick not yet acknowledged, in each message), acknowledged by tick.
+//   - Desync detection: the game reports a hash of its state every checksum_interval ticks; the host compares them and every
+//     machine is told of a mismatch (the tick and the member).
+//
+//   cfg: the session's Hello must carry the capability kCapabilityLockstep (protocol.h), required, before the session starts.
+//   Lockstep ls(session, {input_size, delay});
+//   each frame: ls.update(now);
+//               if (ls.needs_input()) ls.submit(local inputs, by local index);
+//               while (ls.advance(inputs)) { sim.step(inputs); if (ls.checksum_due(t)) ls.report_checksum(t, sim.hash()); }
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "session.h"
+
+namespace rac::net {
+
+struct LockstepConfig {
+    size_t input_size = 0;            // bytes per player per tick, 1 .. 255
+    uint32_t delay = 3;               // ticks between a submit and the tick it is for
+    uint32_t checksum_interval = 60;  // ticks between state hashes (0: none)
+};
+
+struct LockstepStats {
+    uint64_t stalls = 0;           // advance() calls that had to wait for inputs
+    uint64_t messages_sent = 0;
+    uint64_t messages_received = 0;
+};
+
+class Lockstep {
+public:
+    // on a session that has started (its table is final)
+    Lockstep(Session& session, LockstepConfig config);
+    bool valid() const { return error_.empty(); }
+    const std::string& error() const { return error_; }
+
+    uint32_t tick() const { return tick_; }              // the next tick advance() gives
+    uint32_t input_tick() const { return input_tick_; }  // the tick the next submit() is for
+    bool needs_input() const { return input_tick_ <= tick_ + config_.delay; }
+    size_t slot_count() const { return slots_; }         // inputs are slot_count() * input_size bytes, by slot
+
+    // this machine's players' inputs for input_tick(): local_count() records of input_size, by local index
+    bool submit(const void* inputs);
+    size_t local_count() const { return local_slots_.size(); }
+
+    // every player's inputs for tick(), then the next tick; false when they are not all known yet
+    bool advance(std::vector<uint8_t>& inputs);
+
+    bool checksum_due(uint32_t tick) const { return config_.checksum_interval && tick % config_.checksum_interval == 0; }
+    void report_checksum(uint32_t tick, uint64_t hash);
+    // a mismatch the host found: the tick and the member whose hash differed from the host's
+    bool poll_desync(uint32_t& tick, uint8_t& member);
+
+    // the session's update; its events that are not lockstep's come out of poll()
+    void update(uint64_t now_us);
+    bool poll(SessionEvent& out);
+
+    const LockstepStats& stats() const { return stats_; }
+
+private:
+    struct Remote {         // the host's view of a guest
+        uint8_t member;
+        std::vector<uint8_t> slots;            // its slots, by local index
+        std::map<uint32_t, std::vector<uint8_t>> inputs;  // by tick: its players' records
+        uint32_t next_needed;                 // the first tick of its inputs not yet here
+        uint32_t acked;                       // the first complete tick it does not have
+        bool gone = false;
+        uint32_t gone_from = 0;               // ticks from here: zero inputs
+    };
+    void on_message(const SessionEvent& e);
+    void host_complete();
+    void send_inputs();
+    void trim();
+
+    Session& session_;
+    LockstepConfig config_;
+    std::string error_;
+    bool host_;
+    size_t slots_ = 0;
+    std::vector<uint8_t> local_slots_;
+    uint32_t tick_ = 0;
+    uint32_t input_tick_ = 0;
+    std::map<uint32_t, std::vector<uint8_t>> complete_;  // ticks whose every input is known
+    uint32_t complete_upto_ = 0;                         // the first tick not complete here
+    std::map<uint32_t, std::vector<uint8_t>> own_;       // this machine's submitted records (a guest's: until acked)
+    uint32_t host_acked_ = 0;                            // a guest: the first tick of its inputs the host lacks
+    std::vector<Remote> remotes_;                        // the host's
+    std::map<uint32_t, uint64_t> host_hashes_;
+    std::map<uint32_t, std::vector<std::pair<uint8_t, uint64_t>>> guest_hashes_;
+    std::deque<std::pair<uint32_t, uint8_t>> desyncs_;
+    std::deque<SessionEvent> events_;
+    LockstepStats stats_;
+};
+
+}  // namespace rac::net

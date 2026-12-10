@@ -43,6 +43,11 @@ inline constexpr size_t kMaxBlockSize = 16u << 20;  // 16 MiB (16,578 pieces: wi
 inline constexpr uint32_t kFirstSessionMessageType = 2;
 inline constexpr uint32_t kLastSessionMessageType = 15;
 inline bool is_session_message_type(uint32_t t) { return t >= kFirstSessionMessageType && t <= kLastSessionMessageType; }
+// 16 .. 31: the session's services (lockstep.h: 16 .. 19), carried by Session like a game's messages, delivered by the
+// Endpoint only on a connection that agreed engine.lockstep
+inline constexpr uint32_t kFirstServiceMessageType = 16;
+inline constexpr uint32_t kLastServiceMessageType = 31;
+inline constexpr const char* kCapabilityLockstep = "engine.lockstep";
 
 inline constexpr size_t kMaxBuildSize = 64;
 inline constexpr size_t kMaxCapabilities = 64;

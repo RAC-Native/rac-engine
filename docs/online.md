@@ -199,10 +199,10 @@ touches a game waits for that game's quiet point.
 |---|---|---|---|
 | N0 | the contracts of section 4: `PlayerId` / `ViewId` / pad slot in camera C2 and the first stage-B facades; RAC3's `kMaxViews` 4; the pad record; the determinism rules written into DESIGN.md | nothing | the descriptions compile against the contracts; every object byte-identical (as camera C2) |
 | **N1 (done, branch `net`)** | `rac::net`'s protocol and transport: packets, versions, capabilities, the three channels, the handshake, LAN discovery, UDP on POSIX / Winsock, a simulated network (section 9) | nothing | `tests/net`: 4 programs, under ASan / UBSan; rac1's and rac3's objects byte-identical (section 9.8) |
-| N2 | the session layer on N1: lobbies (a host's player list, ready, start), the player table (`PlayerId` to peer), clock and frame agreement, encryption, NAT traversal and a relay; a headless `rac-net-server` program in this repository | N1 | loopback and LAN tests; NAT behind two routers |
+| N2 (in progress, branch `net`) | the session layer on N1. **Done**: blocks (9.6b), the session with its lobby and player table (9.9), encryption (9.10). **Left**: NAT traversal and a relay, a headless `rac-net-server` program in this repository | N1 | `tests/net`; later NAT behind two routers |
 | N3 | determinism across machines: the same tour on Linux / Windows / macOS, x86-64 / AArch64, RAM hash compared every frame; streaming sync where it is not yet | N0 | identical RAM hashes on every platform |
 | N4 | local multiplayer in the ports: RAC3's second program (multiplayer.md section 0, steps 1 to 4) and its split screen; Deadlocked's phase 8 (Matteo's repository, his timing). The pads per slot through the record; one view drawn full screen | the ports' own stages | each game's gate; a split-screen tour as a golden |
-| N5 | model 1, delay-based lockstep: remote players as local slots, desync detection by RAM hash, a resync by state transfer | N2, N3, N4, state save (section 4 item 5, first form) | a two-machine tour whose traces equal a local two-pad tour's golden |
+| N5 | model 1, delay-based lockstep: remote players as local slots, desync detection by RAM hash, a resync by state transfer. **The engine's part is done** (9.11: `Lockstep`, proven on a toy simulation); left: a game driving it (its pad record, its RAM hash), the resync | N2, N3, N4, state save (section 4 item 5, first form) | a two-machine tour whose traces equal a local two-pad tour's golden |
 | N6 | state save incremental, sim / presentation split, rollback | N5, the performance work | rollback of 8 frames within the frame budget on the target machines |
 | N7 | model 2 per game: the DME / Medius boundary reversed (RAC3's `I5BOOTN` core, Deadlocked's core), D3's stand-ins given the session layer, native lobby menus | N2, N4 | an original online mode with 8 players across machines |
 | N8 | model 3 after stage D: replicated entities, a headless authoritative server, new modes, more players; rac1 / rac2 co-op as new game code | stage D | to define then |
@@ -428,3 +428,29 @@ Proof: `net_crypto` (the OS's random bytes; both sides derive the same keys, ano
 refused; a sealed text opens with its key and counter only, never after any bit of it, its header or its counter changed);
 `net_endpoint`'s encrypted test (endpoints keyed by the OS connect; a 200-byte message and a 5,000-byte block cannot be
 found in any datagram on the wire), and every other test of `tests/net` now runs encrypted.
+
+### 9.11 Lockstep: input synchronisation (model 1, the engine's part of N5)
+
+`Lockstep` (`rac/net/lockstep.h`) runs on a started Session: every machine simulates every tick with every player's input,
+and only inputs travel.
+
+- **The input record**: a fixed size per player per tick, the game's (its pad record: section 4, item 2), up to 255 bytes.
+  The game gets all players' records for a tick by slot, and steps its sim with them; it never reads a device inside the sim.
+- **Delay**: what a machine submits now is for `tick() + delay`; the ticks below the delay have all-zero inputs, known to all.
+  The delay hides the round trip (rollback, N6, will hide it without delay).
+- **The host is the authority on the input stream**: guests send their players' records to the host; the host completes a
+  tick when it has every member's records and sends complete ticks to every guest. A guest simulates only what the host
+  sent. So a member who leaves cannot stall the others: the host gives its players zero inputs from the first tick of theirs
+  it lacked, and every machine follows the host's stream, so they agree on that tick too.
+- **On the wire**: service message types 16 .. 19 on the Session (the capability `engine.lockstep`, which the game requires in
+  its Hello, with its own `sim:<build>` capability so that only identical simulations meet). Inputs are unreliable and
+  redundant: each message carries every tick the other side has not acknowledged (as many as fit), and acknowledges by tick,
+  so a lost packet costs nothing but the next one.
+- **Desync detection**: the game reports a hash of its state every `checksum_interval` ticks (a port: the RAM hash, section 2);
+  guests send theirs to the host, which compares and tells every machine the tick and the member that differed.
+
+Proof: `net_lockstep`, a toy simulation (positions, health and a random state that every input stirs) on three machines and
+four players (one machine with two), over a network of 30 ms + up to 20 ms jitter, 10% loss and 5% doubled, three seeds:
+every machine's state hash equals, at every one of 600 ticks, a single-machine run fed the inputs each player gave. A machine
+whose state goes wrong after tick 290 is reported at the checksum of tick 300, on all three machines, naming it. A member
+who leaves at tick 200: the other two go on to tick 500 in agreement, and up to tick 200 they match the reference.

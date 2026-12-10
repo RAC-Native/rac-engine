@@ -232,7 +232,7 @@ bool Session::kick(uint8_t member) {
 }
 
 bool Session::send(uint8_t to, Channel channel, uint32_t type, const void* data, size_t size) {
-    if (ended_ || type < kFirstGameMessageType || to == member_) return false;
+    if (ended_ || type < kFirstServiceMessageType || to == member_) return false;
     if (host_) {
         bool any = false;
         for (const Member& m : members_)
@@ -340,7 +340,7 @@ void Session::on_message(const Event& e) {
 
 void Session::host_message(Member& m, const Event& e) {
     Reader r(e.data.data(), e.data.size());
-    if (e.type >= kFirstGameMessageType) {
+    if (e.type >= kFirstServiceMessageType) {
         if (!m.joined) return;
         SessionEvent g;
         g.kind = SessionEvent::Kind::kMessage;
@@ -385,7 +385,7 @@ void Session::host_message(Member& m, const Event& e) {
             const uint8_t to = r.u8();
             const uint8_t channel = r.u8();
             const uint32_t type = r.u32();
-            if (!r.ok() || !m.joined || type < kFirstGameMessageType || channel > 2) return;
+            if (!r.ok() || !m.joined || type < kFirstServiceMessageType || channel > 2) return;
             const uint8_t* payload = r.cursor();
             const size_t size = r.left();
             if (to == kAllMembers || to == kHostMember) {
@@ -414,7 +414,7 @@ void Session::host_message(Member& m, const Event& e) {
 void Session::guest_message(const Event& e) {
     Reader r(e.data.data(), e.data.size());
     SessionEvent g;
-    if (e.type >= kFirstGameMessageType) {
+    if (e.type >= kFirstServiceMessageType) {
         if (member_ == kNoMember) return;
         g.kind = SessionEvent::Kind::kMessage;
         g.member = kHostMember;
@@ -455,7 +455,7 @@ void Session::guest_message(const Event& e) {
         case kRelayed: {
             const uint8_t from = r.u8();
             const uint32_t type = r.u32();
-            if (!r.ok() || member_ == kNoMember || type < kFirstGameMessageType) return;
+            if (!r.ok() || member_ == kNoMember || type < kFirstServiceMessageType) return;
             g.kind = SessionEvent::Kind::kMessage;
             g.member = from;
             g.channel = e.channel;
