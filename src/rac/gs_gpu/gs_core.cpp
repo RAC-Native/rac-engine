@@ -15,6 +15,7 @@
 //     a primitive whose alpha (the vertices', the texture's) passes or fails the test throughout is one half only.
 #include <rac/gs_gpu/gs_core.h>
 
+#include <rac/core/env.h>
 #include <rac/gs_gpu/gs_hooks.h>
 
 #include <rac/gs/gs_raster.h>
@@ -67,14 +68,14 @@ std::uint32_t bits(std::uint64_t v, int lo, int n) { return static_cast<std::uin
 // template (TieTemplate::draw_base / draw_ref) for the core that found them, not looked up in tie_bases_ / tie_refs_ per primitive
 [[maybe_unused]] bool tie_tpl_cache() {
     static const bool on = [] {
-        const char* e = std::getenv("RAC2_MRP_TIE_TPL_CACHE");
+        const char* e = std::getenv(RAC_ENV("MRP_TIE_TPL_CACHE"));
         return e == nullptr || std::atoi(e) != 0;
     }();
     return on;
 }
 bool draw_fast() {
     static const bool on = [] {
-        const char* e = std::getenv("RAC2_MRP_DRAW_FAST");
+        const char* e = std::getenv(RAC_ENV("MRP_DRAW_FAST"));
         return e == nullptr || std::atoi(e) != 0;
     }();
     return on;
@@ -398,7 +399,7 @@ private:
     bool mrp_pass_kept_ = false;  // (the last draw was such a strip)
     // (RAC2_RENDERER=mrp, on a device that draws it: caps().mrp)
     bool mrp_ = [] {
-        const char* r = std::getenv("RAC2_RENDERER");
+        const char* r = std::getenv(RAC_ENV("RENDERER"));
         return r != nullptr && std::string(r) == "mrp";
     }();
     std::unordered_map<std::uint32_t, MrpTarget> mrp_targets_;
@@ -426,7 +427,7 @@ private:
     // RAC2_MRP_2D=native (the default with the MRP): a target the 3D is drawn into at the 3D's scale, the others -- the shown buffer:
     // the 3D's copy and the 2D -- at the window's; replica (or 0): every target at the 3D's (the 2D at the Render Resolution)
     const bool mrp_2d_native_ = [] {
-        const char* e = std::getenv("RAC2_MRP_2D");
+        const char* e = std::getenv(RAC_ENV("MRP_2D"));
         return e == nullptr || (std::string(e) != "replica" && std::string(e) != "0");
     }();
     // (the MRP's 2D drawn as rac1-native's mrp_2d: the GS's own targets at the window's scale, the glyphs in their cells -- with the
@@ -440,13 +441,13 @@ private:
     std::uint64_t st_mrp_again_ = 0, st_mrp_replica_ = 0;
     // (the MRP's full textures and its mip from the screen: Texture Detail, unless RAC2_MRP_MIP=faithful)
     bool mrp_full() const {
-        static const bool faithful = std::getenv("RAC2_MRP_MIP") != nullptr && std::strcmp(std::getenv("RAC2_MRP_MIP"), "faithful") == 0;
+        static const bool faithful = std::getenv(RAC_ENV("MRP_MIP")) != nullptr && std::strcmp(std::getenv(RAC_ENV("MRP_MIP")), "faithful") == 0;
         return !faithful && mrp_full_tex_.load(std::memory_order_relaxed);
     }
     float rt_sx(const Rt& r) const { return r.sx > 0 ? r.sx : static_cast<float>(scale_); }
     float rt_sy(const Rt& r) const { return r.sy > 0 ? r.sy : static_cast<float>(scale_); }
     bool tie_gpu_ = false;
-    const bool tie_verify_ = std::getenv("RAC2_MRP_TIE_VERIFY") != nullptr;  // (testing: the shader's vertices against the CPU's)
+    const bool tie_verify_ = std::getenv(RAC_ENV("MRP_TIE_VERIFY")) != nullptr;  // (testing: the shader's vertices against the CPU's)
     GsBuffer* tie_tpl_ = nullptr;
     std::uint64_t tie_tpl_off_ = 0;
     std::unordered_map<const void*, std::uint32_t> tie_bases_;
@@ -457,11 +458,11 @@ private:
     bool tie_tpl_full_ = false;
     // (testing: RAC2_MRP_TIE_TPL_MB its size, 64 MB by default; RAC2_MRP_TIE_TPL_EMPTY=0 never emptied, as before)
     static std::uint64_t tie_tpl_bytes() {
-        const char* e = std::getenv("RAC2_MRP_TIE_TPL_MB");
+        const char* e = std::getenv(RAC_ENV("MRP_TIE_TPL_MB"));
         return static_cast<std::uint64_t>(e != nullptr && std::atoi(e) > 0 ? std::atoi(e) : 64) << 20;
     }
     const bool tie_tpl_empty_on_ = [] {
-        const char* e = std::getenv("RAC2_MRP_TIE_TPL_EMPTY");
+        const char* e = std::getenv(RAC_ENV("MRP_TIE_TPL_EMPTY"));
         return e == nullptr || std::atoi(e) != 0;
     }();
     std::uint64_t tie_tpl_emptied_ = 0, st_tie_tpl_empties_ = 0;
@@ -593,7 +594,7 @@ private:
     bool batch_open_ = false;
     GsDrawKey bk1_{}, bk2_{};
     bool b_two_ = false;
-    const bool two_exact_ = std::getenv("RAC2_TWO_EXACT") != nullptr;  // (testing: AFAIL's halves primitive by primitive)
+    const bool two_exact_ = std::getenv(RAC_ENV("TWO_EXACT")) != nullptr;  // (testing: AFAIL's halves primitive by primitive)
     // the pixels the batch's primitives cover (AFAIL's halves: see cover), a bit each, kCovWords words a row; its rows marked
     static constexpr std::uint32_t kCovWords = 32;
     std::vector<std::uint64_t> cov_ = std::vector<std::uint64_t>(kCovWords * kRtRows);
@@ -631,8 +632,8 @@ private:
     GpuPicture latest_{};
 
     // stats (RAC2_GPU_STATS; RAC2_CORE_STATS: these only, the GS stages' threads kept)
-    bool stats_ = std::getenv("RAC2_GPU_STATS") != nullptr || std::getenv("RAC2_CORE_STATS") != nullptr;
-    bool no_rt16_ = std::getenv("RAC2_NO_RT16_TEX") != nullptr;  // (testing) 16-bit textures inside 16-bit frames downloaded
+    bool stats_ = std::getenv(RAC_ENV("GPU_STATS")) != nullptr || std::getenv(RAC_ENV("CORE_STATS")) != nullptr;
+    bool no_rt16_ = std::getenv(RAC_ENV("NO_RT16_TEX")) != nullptr;  // (testing) 16-bit textures inside 16-bit frames downloaded
     std::uint64_t st_fence_us_ = 0, st_lock_us_ = 0;  // (stats) the game thread's waits on the GPU
     std::uint64_t st_frame_decodes_ = 0;  // the textures left to a frame (p.tex_frame) decoded at the draw all the same
     std::uint64_t st_break_[9] = {};
@@ -733,9 +734,9 @@ void GsCore::trash(GsImage*& im) {
 }
 
 bool GsCore::init(std::string& error) {
-    if (const char* s = std::getenv("RAC2_SCALE")) scale_ = std::clamp(std::atoi(s), 1, kMaxScale);
+    if (const char* s = std::getenv(RAC_ENV("SCALE"))) scale_ = std::clamp(std::atoi(s), 1, kMaxScale);
     // (the MRP's ties) tie.vert, its buffers; RAC2_MRP_TIE_GPU=0: their triangles made here
-    const char* e = std::getenv("RAC2_MRP_TIE_GPU");
+    const char* e = std::getenv(RAC_ENV("MRP_TIE_GPU"));
     tie_gpu_ = e == nullptr || std::atoi(e) != 0;
     if (!dev_->init(tie_gpu_, tie_verify_, error)) return false;
     caps_ = dev_->caps();
@@ -980,8 +981,8 @@ Rt* GsCore::target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32
 void GsCore::mrp_ao(MrpTarget& t) {
     t.ao_due = false;
     t.ao_done = true;
-    static const int env_mode = std::getenv("RAC2_AO") != nullptr ? std::atoi(std::getenv("RAC2_AO")) : -1;  // (wins: 0, 1, 2)
-    static const int env_int = std::getenv("RAC2_AO_INTENSITY") != nullptr ? std::atoi(std::getenv("RAC2_AO_INTENSITY")) : -1;  // (percent)
+    static const int env_mode = std::getenv(RAC_ENV("AO")) != nullptr ? std::atoi(std::getenv(RAC_ENV("AO"))) : -1;  // (wins: 0, 1, 2)
+    static const int env_int = std::getenv(RAC_ENV("AO_INTENSITY")) != nullptr ? std::atoi(std::getenv(RAC_ENV("AO_INTENSITY"))) : -1;  // (percent)
     const int mode = env_mode >= 0 ? env_mode : ao_mode_.load(std::memory_order_relaxed);
     if (mode <= 0 || t.rt == nullptr || t.depth == nullptr || !caps_.ao) return;
     const float tx = hooks().view_tan_x(), ty = hooks().view_tan_y();
@@ -1001,8 +1002,8 @@ void GsCore::mrp_ao(MrpTarget& t) {
     // (the depth's distances in world units: the MRP's 1 / w runs in sixteenths of the world's -- measured: Ratchet 90 of them away
     // at the size on the screen a 5.6 units' distance gives him --, so MXAO's reach is rac1-native's, 2.5 units)
     a.depth = kMrpDepth / 16.0f;
-    a.show = std::getenv("RAC2_AO_SHOW") != nullptr;  // (testing: the occlusion itself, grey)
-    static const int env_radius = std::getenv("RAC2_AO_RADIUS") != nullptr ? std::atoi(std::getenv("RAC2_AO_RADIUS")) : -1;  // (testing: percent of a unit)
+    a.show = std::getenv(RAC_ENV("AO_SHOW")) != nullptr;  // (testing: the occlusion itself, grey)
+    static const int env_radius = std::getenv(RAC_ENV("AO_RADIUS")) != nullptr ? std::atoi(std::getenv(RAC_ENV("AO_RADIUS"))) : -1;  // (testing: percent of a unit)
     if (env_radius > 0) a.radius = static_cast<float>(env_radius) / 100.0f;
     a.strength = 2.8f * static_cast<float>(env_int >= 0 ? env_int : ao_intensity_.load(std::memory_order_relaxed)) / 100.0f;
     pass_outside(3, &r);
@@ -1022,7 +1023,7 @@ Rt* GsCore::mrp_target(const Rt& like) {
     // the MRP's target holds kMrpRows of the GS's 1024: half the memory -- 5120 x 3545 a target at 32:9 before, its copy and depth as
     // large, the 2 GB of a Radeon 890M nearly full -- and of what a whole target's clear and copy cost. RAC2_MRP_ROWS=1024: as before)
     static const std::uint32_t mrp_rows = [] {
-        const char* e = std::getenv("RAC2_MRP_ROWS");
+        const char* e = std::getenv(RAC_ENV("MRP_ROWS"));
         return e != nullptr && std::atoi(e) > 0 ? std::min<std::uint32_t>(kRtRows, static_cast<std::uint32_t>(std::atoi(e))) : kMrpRows;
     }();
     // (the scale as the whole 1024 rows' image had it -- the same pixels --, the image only its first rows)
@@ -1072,7 +1073,7 @@ Rt* GsCore::mrp_target(const Rt& like) {
         // validation layer's VUID-vkCmdClearColorImage-renderpass; docs/mrp-performance.md, the ninth round). The next draw begins
         // its target's rendering again
         static const bool outside = [] {
-            const char* e = std::getenv("RAC2_MRP_CLEAR_OUTSIDE");
+            const char* e = std::getenv(RAC_ENV("MRP_CLEAR_OUTSIDE"));
             return e == nullptr || std::atoi(e) != 0;
         }();
         if (cur_rt_ == t.rt.get() || (outside && rendering_)) {
@@ -1330,7 +1331,7 @@ GsImage* GsCore::mip_atlas(const gs::Primitive& p, std::uint32_t& w, std::uint32
     w = bw + right;
     h = std::max(bh, col);
     static const bool by_id = [] {  // (testing, RAC2_MRP_ATLAS_BY_ID=1: an atlas by its decodes only, as before)
-        const char* e = std::getenv("RAC2_MRP_ATLAS_BY_ID");
+        const char* e = std::getenv(RAC_ENV("MRP_ATLAS_BY_ID"));
         return e != nullptr && std::atoi(e) != 0;
     }();
     if (by_id) {
@@ -1423,7 +1424,7 @@ GsImage* GsCore::mrp_full_texture(const gs::TexImage& t, std::uint32_t& w0, std:
     if (cls != nullptr && cls_mip < 0) {
         ++st_cls_tex_[1];
         ++st_cls_kind_[kind][1];
-        static const bool check = std::getenv("RAC2_MRP_WORLD_TEX_CHECK") != nullptr;
+        static const bool check = std::getenv(RAC_ENV("MRP_WORLD_TEX_CHECK")) != nullptr;
         if (check && st_cls_tex_[1] <= 12) {
             int cm = 0;
             std::uint64_t cid = 0;
@@ -1451,7 +1452,7 @@ GsImage* GsCore::mrp_full_texture(const gs::TexImage& t, std::uint32_t& w0, std:
                 if (!same) {
                     ++st_cls_tex_[3];
                     ++st_cls_kind_[kind][2];
-                    static const bool check = std::getenv("RAC2_MRP_WORLD_TEX_CHECK") != nullptr;
+                    static const bool check = std::getenv(RAC_ENV("MRP_WORLD_TEX_CHECK")) != nullptr;
                     if (check && st_cls_tex_[3] <= 8)
                         std::fprintf(stderr, "[mrp-world] a group's class texture (%dx%d, its mip %d) is not the GS's decode\n", cls->width, cls->height, cls_mip);
                 }
@@ -1633,7 +1634,7 @@ void GsCore::record_indexed(const GsDrawKey& k, const GsBuffer* vb, const GsBuff
 // references and the triangles' indices into them (docs/mrp-world.md, "The ties' and shrubs' GPU pass")
 bool GsCore::tie_indexed() const {
     static const bool on = [] {
-        const char* e = std::getenv("RAC2_MRP_TIE_INDEXED");
+        const char* e = std::getenv(RAC_ENV("MRP_TIE_INDEXED"));
         return e == nullptr || std::atoi(e) != 0;
     }();
     return on && dev_->caps().indexed && !tie_verify_;
@@ -1641,7 +1642,7 @@ bool GsCore::tie_indexed() const {
 
 [[maybe_unused]] bool GsCore::tie_inst() const {
     static const bool on = [] {
-        const char* e = std::getenv("RAC2_MRP_TIE_INST");
+        const char* e = std::getenv(RAC_ENV("MRP_TIE_INST"));
         return e == nullptr || std::atoi(e) != 0;
     }();
     return on && !tie_inst_failed_ && dev_->caps().instanced && tie_indexed();
@@ -2465,7 +2466,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         // (one by one only when the texture is read from the target being drawn -- each triangle's texels after the triangles before
         // it, through the copy --: read from another target, one copy or read of it serves the whole run. RAC2_MRP_SPLIT_ANY=1: any
         // texture in a target's memory, as before)
-        static const bool split_any = std::getenv("RAC2_MRP_SPLIT_ANY") != nullptr;
+        static const bool split_any = std::getenv(RAC_ENV("MRP_SPLIT_ANY")) != nullptr;
         const Rt* src = rt_at(bits(s.tex0, 0, 14) * 256);
         if (src != nullptr && (split_any || src->fbp == bits(s.frame, 0, 9) * 32)) {
             draw_split(gs, p);
@@ -2517,7 +2518,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     // full-screen passes one at a time)
     static const std::vector<std::pair<std::uint32_t, std::uint32_t>> skip2d = [] {
         std::vector<std::pair<std::uint32_t, std::uint32_t>> v;
-        const char* e = std::getenv("RAC2_MRP_SKIP2D");
+        const char* e = std::getenv(RAC_ENV("MRP_SKIP2D"));
         for (const char* q = e; q != nullptr && *q != 0;) {
             unsigned a = 0, b = 0;
             if (std::sscanf(q, "%x/%x", &a, &b) == 2) v.emplace_back(a, b);
@@ -2537,7 +2538,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         // tested against its depth, the water, the effects, still the 3D's)
         MrpTarget& mt = mrp_targets_[fbp];
         if (mrp_3d) {
-            static const bool ao_env = std::getenv("RAC2_AO") != nullptr;  // (once: a getenv a primitive was 3 % of this thread)
+            static const bool ao_env = std::getenv(RAC_ENV("AO")) != nullptr;  // (once: a getenv a primitive was 3 % of this thread)
             mt.ao_due = !mt.ao_done && (ao_mode_.load(std::memory_order_relaxed) != 0 || ao_env);
             mt.ao_cx = 2048.0f - static_cast<float>(bits(s.xyoffset, 0, 16)) / 16.0f;
             mt.ao_cy = 2048.0f - static_cast<float>(bits(s.xyoffset, 32, 16)) / 16.0f;
@@ -2685,7 +2686,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                     // own image, made a texture until it is next drawn, not from a copy of it made first: the copy is only for a target that
                     // reads itself. RAC2_MRP_READ_COPY=1: the copy always, testing)
                     static const bool read_copy = [] {
-                        const char* e = std::getenv("RAC2_MRP_READ_COPY");
+                        const char* e = std::getenv(RAC_ENV("MRP_READ_COPY"));
                         return e != nullptr && std::atoi(e) != 0;
                     }();
                     direct = mrp_draw && src != rt && src->sx > 0 && !fetch && !read_copy && src->color->kind == GsImageKind::MrpTarget;
@@ -2702,7 +2703,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                         // depth and alpha tests writing the colour whatever they decide; the pixels it covers exact, no centre on its edges.
                         // Its strips read the target as the pass began, as pass_on's)
                         static const bool pp_on = [] {
-                            const char* e = std::getenv("RAC2_MRP_SELF_PASS");
+                            const char* e = std::getenv(RAC_ENV("MRP_SELF_PASS"));
                             return e == nullptr || std::atoi(e) != 0;
                         }();
                         const std::uint32_t t_atst = bits(s.test, 1, 3), t_ztst = bits(s.test, 17, 2);
@@ -2957,7 +2958,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             }
         }
         // mipmapped (TEX1 MXL > 0, MMIN 2..5): the levels the pixels may pick in one image (mip_atlas)
-        static const bool no_mip_env = std::getenv("RAC2_NO_MIP") != nullptr;
+        static const bool no_mip_env = std::getenv(RAC_ENV("NO_MIP")) != nullptr;
         const bool no_mip = no_mip_env || g_tex_detail.load(std::memory_order_relaxed) >= 1;  // (the debug tools' texture detail)
         const std::uint32_t mmin_m = bits(s.tex1, 6, 3), mxl_m = std::min(bits(s.tex1, 2, 3), 3u);
         const bool mipped = !from_rt && !no_mip && img == p.tex.get() && mxl_m != 0 && mmin_m >= 2 && mmin_m <= 5 && bits(s.prim, 8, 1) == 0;
@@ -2978,7 +2979,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             // its content; not with REGION_REPEAT's masks, nor with UV coordinates)
             std::uint32_t full_w = 0, full_h = 0, full_more = 0;
             int full_mip = 0;
-            static const bool no_full = std::getenv("RAC2_MRP_NO_FULL") != nullptr;  // (testing: the screen's mip without the exported textures)
+            static const bool no_full = std::getenv(RAC_ENV("MRP_NO_FULL")) != nullptr;  // (testing: the screen's mip without the exported textures)
 #if RAC_GS_GPU_MRP
             if (ti == nullptr && img != nullptr && mrp_3d && mrp_assets_ && mrp_full() && !no_full && (tpsm == 0x13 || tpsm == 0x1b) &&
                 bits(tex0, 51, 4) == 0 && bits(tex0, 55, 1) == 0 && bits(s.prim, 8, 1) == 0 && bits(s.clamp, 0, 2) != 3 && bits(s.clamp, 2, 2) != 3) {
@@ -3025,14 +3026,14 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         // atlas -- sampled only inside its own rectangle. The GS drew them 1:1, at its texels' centres; scaled up, the bilinear's outer
         // half texel took in the neighbours' edges in the texture: specks above and under the letters. Not a frame's copy, nor a
         // rectangle that leaves the texture or wraps)
-        static const bool no_cells = std::getenv("RAC2_MRP_GLYPH_CELLS") != nullptr && std::atoi(std::getenv("RAC2_MRP_GLYPH_CELLS")) == 0;
+        static const bool no_cells = std::getenv(RAC_ENV("MRP_GLYPH_CELLS")) != nullptr && std::atoi(std::getenv(RAC_ENV("MRP_GLYPH_CELLS"))) == 0;
         cells = mrp_ && mrp_2d_rac1_ && !mrp_3d && !p.vu && !from_rt && !fetch && full_tex_mip == 0 && !no_cells && pu.tsize[2] <= 1 && pu.tsize[3] <= 1;
         // (the cells in the vertices, in the fog's place: not a fogged primitive's; testing, RAC2_MRP_CELL_VERTEX=0: in the draw's state)
-        static const bool cell_vertex_env = std::getenv("RAC2_MRP_CELL_VERTEX") == nullptr || std::atoi(std::getenv("RAC2_MRP_CELL_VERTEX")) != 0;
+        static const bool cell_vertex_env = std::getenv(RAC_ENV("MRP_CELL_VERTEX")) == nullptr || std::atoi(std::getenv(RAC_ENV("MRP_CELL_VERTEX"))) != 0;
         cell_vertex = cells && cell_vertex_env && caps_.cell_vertex && bits(s.prim, 5, 1) == 0;
         // (the crisp magnification, gs_main.glsl's crisp(): the 2D's textures the game does not stretch, magnified by the window
         // (crisp_scale). RAC2_MRP_2D_CRISP=0: the bilinear as the GS's)
-        static const bool crisp_env = std::getenv("RAC2_MRP_2D_CRISP") == nullptr || std::atoi(std::getenv("RAC2_MRP_2D_CRISP")) != 0;
+        static const bool crisp_env = std::getenv(RAC_ENV("MRP_2D_CRISP")) == nullptr || std::atoi(std::getenv(RAC_ENV("MRP_2D_CRISP"))) != 0;
         const bool native2d = mrp_ && mrp_2d_rac1_ && !mrp_3d && !p.vu && !from_rt && !fetch && full_tex_mip == 0 && caps_.cell_vertex;
         crisp_on = native2d && crisp_env;
         crisp_sx = rt_sx(*rt), crisp_sy = rt_sy(*rt);
@@ -3096,7 +3097,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         if (bits(tex0, 34, 1) != 0) pu.flags |= 16u;
         // TEX1's filters (bilinear; no mipmaps: the base level's filter); not the textures read pixel by pixel (a T8 one
         // inside a frame too: the shader's bilinear reads its four texels through the CLUT, as the GS)
-        static const bool nearest_env = std::getenv("RAC2_NEAREST") != nullptr;
+        static const bool nearest_env = std::getenv(RAC_ENV("NEAREST")) != nullptr;
         const bool nearest = nearest_env || g_tex_detail.load(std::memory_order_relaxed) >= 2;
         const std::uint64_t t1 = s.tex1;
         const std::uint32_t mmag = bits(t1, 5, 1), mmin = bits(t1, 6, 3);
@@ -3115,7 +3116,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         // (RAC2_MRP_FRAME_TAPS, 1 by default; 0: as before) a scaled frame's bilinear in gs_main.glsl reads only the taps whose weight is
         // not zero (the game's full-screen copies sample its pixels' centres: one or two of the four)
         static const bool frame_taps = [] {
-            const char* e = std::getenv("RAC2_MRP_FRAME_TAPS");
+            const char* e = std::getenv(RAC_ENV("MRP_FRAME_TAPS"));
             return e == nullptr || std::atoi(e) != 0;
         }();
         if (frame_taps && (pu.filter & 1u) != 0) pu.filter |= 1u << 20;
@@ -3130,7 +3131,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     // write the same RGB, so one pass without the test draws each shell in triangle order)
     const bool ate = bits(s.test, 0, 1) != 0;
     const std::uint32_t atst = bits(s.test, 1, 3), aref = bits(s.test, 4, 8), afail = bits(s.test, 12, 2);
-    static const bool sky_two = std::getenv("RAC2_MRP_SKY_TWO") != nullptr && std::atoi(std::getenv("RAC2_MRP_SKY_TWO")) != 0;
+    static const bool sky_two = std::getenv(RAC_ENV("MRP_SKY_TWO")) != nullptr && std::atoi(std::getenv(RAC_ENV("MRP_SKY_TWO"))) != 0;
     const bool ate_on = ate && atst != 1 && !(p.clip && !sky_two && atst != 0 && (afail == 1 || afail == 3));
     bool two = false;
     if (ate_on) {
@@ -3189,7 +3190,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     }
     // (testing, RAC2_MRP_PROGS=1: every 600 vsyncs, per VU1 program and records, the 3D's primitives, their depth test and write,
     // and how far their Q is from what their GS Z says through the tfrags' fit -- a program with another projection stands out)
-    static const bool progs_stats = std::getenv("RAC2_MRP_PROGS") != nullptr;
+    static const bool progs_stats = std::getenv(RAC_ENV("MRP_PROGS")) != nullptr;
     if (progs_stats && mrp_draw && !mrp_3d && p.type == 6 && p.v.size() >= 2) {  // (keys 3: the EE's 3D sprites, 4: the 2D's)
         ProgStat& ps = prog_stats_[mrp_eez ? 3 : 4];
         const float dx = std::fabs(p.v[1].x - p.v[0].x) * rt_sx(*rt), dy = std::fabs(p.v[1].y - p.v[0].y) * rt_sy(*rt);
@@ -3286,11 +3287,11 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     }
     // (the MRP's textures: the mip from the screen, RAC2_MRP_MIP=faithful the GS's)
     if ((mrp_3d || mrp_eez) && mrp_full()) {
-        static const bool no_screen = std::getenv("RAC2_MRP_NO_SCREEN_MIP") != nullptr, no_smooth = std::getenv("RAC2_MRP_NO_SMOOTH") != nullptr;  // (testing)
+        static const bool no_screen = std::getenv(RAC_ENV("MRP_NO_SCREEN_MIP")) != nullptr, no_smooth = std::getenv(RAC_ENV("MRP_NO_SMOOTH")) != nullptr;  // (testing)
         if (!no_screen && full_tex_drawn) pu.flags |= 1u << 26;  // (the GS's own levels keep its LOD: its atlases' levels are not always a chain)
         if (!no_smooth) pu.flags |= 1u << 27;
         static const bool own_bilinear = [] {  // (testing, RAC2_MRP_GPU_BILINEAR=0: the bilinear filter always gs_main.glsl's own, four fetches)
-            const char* e = std::getenv("RAC2_MRP_GPU_BILINEAR");
+            const char* e = std::getenv(RAC_ENV("MRP_GPU_BILINEAR"));
             return e != nullptr && std::atoi(e) == 0;
         }();
         if (own_bilinear) pu.flags |= 1u << 30;
@@ -3298,7 +3299,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     // (a moby's primitives from its VU1 program, not a record -- the clipping program's --: their Q's numerator is their own
     // moby's, not the last record's, so their depth from their GS Z through the frame's fit, as the EE's 3D: the GS's Z is
     // the world's and the mobys' alike. With the last record's numerator, crates showed through the walls in front of them)
-    static const bool moby_q = std::getenv("RAC2_MRP_MOBY_Q") != nullptr;  // (testing: the last record's numerator, as before)
+    static const bool moby_q = std::getenv(RAC_ENV("MRP_MOBY_Q")) != nullptr;  // (testing: the last record's numerator, as before)
     // (and any VU1 primitive whose Q is not the world's 1 / w -- its Q over the Q its GS Z gives through the fit outside 0.8 ..
     // 1.25: another projection, the sky's shells and their mountains (Q 270 to 840 times the world's: drawn in front of
     // everything) --: the GS's Z is what the PS2 compared them by)
@@ -3315,7 +3316,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         q_foreign = n == 0 || r < 0.8 * n || r > 1.25 * n;
     }
     // (testing, RAC2_MRP_DEPTH=z: every VU1 primitive's depth from its GS Z, =q: from its Q, the mobys' and the foreign ones' too)
-    static const char* const depth_env = std::getenv("RAC2_MRP_DEPTH");
+    static const char* const depth_env = std::getenv(RAC_ENV("MRP_DEPTH"));
     static const int depth_mode = depth_env == nullptr ? 0 : depth_env[0] == 'z' ? 1 : depth_env[0] == 'q' ? 2 : 0;
     const bool moby_z = mrp_3d && !tie && !p.clip && mrp_zfit_ && zte && !moby_q && depth_mode != 2 && (depth_mode == 1 || mrp_moby || q_foreign);
     if (mrp_3d && !moby_z) {
@@ -3327,7 +3328,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             // (RAC2_MRP_TIE_VS_FAST, 1 by default; 0: as before) tie_main.glsl's world vertex without the GS's position (bit 29: the sky's
             // in gs_vert.glsl, never a tie's)
             static const bool vs_fast = [] {
-                const char* e = std::getenv("RAC2_MRP_TIE_VS_FAST");
+                const char* e = std::getenv(RAC_ENV("MRP_TIE_VS_FAST"));
                 return e == nullptr || std::atoi(e) != 0;
             }();
             if (vs_fast && !tie_verify_) pu.flags |= 1u << 29;
@@ -3336,7 +3337,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         // (a moby record's -- the native mobys' too --: its depth from its GS Z through the fit, as the VU1 mobys' (moby_z), not from
         // its w: its w is not the world's (num / w is its Q), and the tfrags' depth is their Q's -- the glass floors over the
         // mobys, the sky's mountains through them. RAC2_MRP_MOBY_DEPTH=w: from its w, as before)
-        [[maybe_unused]] static const bool moby_w = std::getenv("RAC2_MRP_MOBY_DEPTH") != nullptr && std::getenv("RAC2_MRP_MOBY_DEPTH")[0] == 'w';
+        [[maybe_unused]] static const bool moby_w = std::getenv(RAC_ENV("MRP_MOBY_DEPTH")) != nullptr && std::getenv(RAC_ENV("MRP_MOBY_DEPTH"))[0] == 'w';
 #if RAC_GS_GPU_MRP
         if (tie && p.tie->t != nullptr && p.tie->t->moby && mrp_zfit_ && !moby_w) {
             pu.flags |= 1u << 31;
@@ -3372,12 +3373,12 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
 
     // the fragments' alpha bounded (the vertices', the texture's): a test all of them pass, or all fail, is one half only
     int one_half = 0;  // 1 the passing one, 2 the failing one
-    static const bool no_one_half = std::getenv("RAC2_NO_ONE_HALF") != nullptr;  // (testing)
+    static const bool no_one_half = std::getenv(RAC_ENV("NO_ONE_HALF")) != nullptr;  // (testing)
     // (ATST NEVER: every fragment fails, whatever its alpha -- the failing half only, even with a texture whose alpha is not known: the
     // game's full-screen copy of its 3D onto itself, a frame read as a texture, drew a whole screen of fragments all discarded first.
     // RAC2_MRP_NEVER_HALF=0: both halves, as before)
     static const bool never_half = [] {
-        const char* e = std::getenv("RAC2_MRP_NEVER_HALF");
+        const char* e = std::getenv(RAC_ENV("MRP_NEVER_HALF"));
         return e == nullptr || std::atoi(e) != 0;
     }();
     if (ate_on && !no_one_half && never_half && atst == 0) one_half = 2;
@@ -3461,14 +3462,14 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         k.push.flags &= ~64u;
     }
     static const bool early_z_on = [] {
-        const char* e = std::getenv("RAC2_MRP_EARLY_Z");
+        const char* e = std::getenv(RAC_ENV("MRP_EARLY_Z"));
         return e == nullptr || std::atoi(e) != 0;
     }();
     const std::uint32_t ez = early_z_on && caps_.early_z && (k.push.flags & 64u) == 0 && !fetch && !dstread ? kGsPipeEarlyZ : 0u;
     // (the MRP's precision, 27, and no frame read as a texture nor a T8 inside one -- 20, 21, 24 --, at scale 1: gs_simple.frag, the same
     // pixels from a shader without those kinds. RAC2_MRP_SIMPLE_FRAG=0: gs.frag always, testing)
     static const bool simple_on = [] {
-        const char* e = std::getenv("RAC2_MRP_SIMPLE_FRAG");
+        const char* e = std::getenv(RAC_ENV("MRP_SIMPLE_FRAG"));
         return e == nullptr || std::atoi(e) != 0;
     }();
     constexpr std::int32_t kOne = 0x3f800000;  // (1.0f's bits: toff's scale)
@@ -3478,7 +3479,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     k.pipe = pkey | ez | (simple ? kGsPipeSimple : 0u) | (mask1 << 13);
     if (two && simple) k2.pipe |= kGsPipeSimple;  // (AFAIL's other half: the same texture)
 
-    static const bool no_cover = std::getenv("RAC2_NO_COVER") != nullptr;  // (testing)
+    static const bool no_cover = std::getenv(RAC_ENV("NO_COVER")) != nullptr;  // (testing)
     // (a tie's strips whose pixels must be checked against the batch's -- cover: their triangles made here for the coverage, drawn
     // by tie.vert; not AFAIL's two halves in the MRP's 3D, which has a depth buffer of its own: the batch's halves drawn one after
     // the other, as rac1-native's)
@@ -3489,7 +3490,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     // over the box of the alpha written since, nothing where none was -- 0.5 ms a vsync at 5120 x 1440, all but the shadows' pixels
     // failing the test. RAC2_MRP_DATE_BOX=0: the whole primitive, as before)
     static const bool date_box = [] {
-        const char* e = std::getenv("RAC2_MRP_DATE_BOX");
+        const char* e = std::getenv(RAC_ENV("MRP_DATE_BOX"));
         return e == nullptr || std::atoi(e) != 0;
     }();
     if (date_box && fpsm == CT32) {
@@ -3818,7 +3819,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         };
         // (RAC2_MRP_MOBY_INDEXED, 1 by default; 0: as before) a moby's group drawn indexed too, its references once (the mobys' own path)
         static const bool moby_indexed = [] {
-            const char* e = std::getenv("RAC2_MRP_MOBY_INDEXED");
+            const char* e = std::getenv(RAC_ENV("MRP_MOBY_INDEXED"));
             return e == nullptr || std::atoi(e) != 0;
         }();
         if (!tie_cov && cull == nullptr && !chk && unit == 8 && (!d.t->moby || moby_indexed) && tie_indexed()) {  // (RAC2_MRP_TIE_INDEXED: as
@@ -4170,7 +4171,7 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
     pp_end();
     flush_batch();
     end_rendering();
-    static const char* const scale_at = std::getenv("RAC2_SCALE_AT");  // (testing) <vsync>:<n>: set_scale(n) at that vsync
+    static const char* const scale_at = std::getenv(RAC_ENV("SCALE_AT"));  // (testing) <vsync>:<n>: set_scale(n) at that vsync
     if (scale_at != nullptr && std::strtoull(scale_at, nullptr, 10) == vsyncs_)
         if (const char* c = std::strchr(scale_at, ':')) set_scale(std::atoi(c + 1));
     if (const int n = want_scale_.exchange(0); n != 0 && n != scale_) rescale(gs, n);
@@ -4189,10 +4190,10 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
             if (r->fbp == fbp && r->rows != 0) rt = r.get();
         if (w > 0 && h > 0 && w <= 2048 && h <= 2048) {
             if (mrp_) {  // (the MRP's frame: its targets' scale, the window's picture box over the display's; a new box once it holds)
-                static const char* const out_env = std::getenv("RAC2_MRP_OUTPUT");  // (testing, no window: <w>x<h>)
+                static const char* const out_env = std::getenv(RAC_ENV("MRP_OUTPUT"));  // (testing, no window: <w>x<h>)
                 if (out_env != nullptr)
                     if (const char* x = std::strchr(out_env, 'x')) set_output_size(std::atoi(out_env), std::atoi(x + 1));
-                static const char* const pc_env = std::getenv("RAC2_MRP_RENDER_SCALE");  // (testing, no window: the Render Resolution, percent)
+                static const char* const pc_env = std::getenv(RAC_ENV("MRP_RENDER_SCALE"));  // (testing, no window: the Render Resolution, percent)
                 if (pc_env != nullptr) set_render_scale(static_cast<float>(std::atoi(pc_env)) / 100.0f);
                 const std::uint32_t pc = want_pc_.load();
                 const std::uint64_t out = (want_out_.load() | static_cast<std::uint64_t>(w) << 32 | static_cast<std::uint64_t>(h) << 48) ^ static_cast<std::uint64_t>(pc) << 56;
@@ -4210,7 +4211,7 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                     // (4 at 1440 lines): at the replica's whole multiple of 448 lines a menu drawn into a target and scaled onto a 5120 x
                     // 1440 window was pixelated. RAC2_MRP_RT_SCALE=<n> (testing) another)
                     if (mrp_2d_rac1_) {
-                        static const char* const rt_env = std::getenv("RAC2_MRP_RT_SCALE");
+                        static const char* const rt_env = std::getenv(RAC_ENV("MRP_RT_SCALE"));
                         const int n = rt_env != nullptr ? std::clamp(std::atoi(rt_env), 1, 8)
                                                         : std::clamp(static_cast<int>(std::ceil(mrp_sy_ - 0.001f)), 1, 4);
                         if (n != scale_) want_scale_.store(n);
@@ -4246,10 +4247,10 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                 // (the MRP's target the picture itself, present_view: at the picture's place and width, as tall or taller, a device whose
                 // window samples its top rows. RAC2_MRP_PRESENT_VIEW=0: copied, as before)
                 static const bool view_on = [] {
-                    const char* e = std::getenv("RAC2_MRP_PRESENT_VIEW");
+                    const char* e = std::getenv(RAC_ENV("MRP_PRESENT_VIEW"));
                     return e == nullptr || std::atoi(e) != 0;
                 }();
-                static const bool clear_shown = std::getenv("RAC2_MRP_CLEAR_SHOWN") != nullptr;
+                static const bool clear_shown = std::getenv(RAC_ENV("MRP_CLEAR_SHOWN")) != nullptr;
                 Present* view = nullptr;
                 if (view_on && caps_.present_view && !clear_shown && mrp_shown != nullptr && dbx == 0 && dby == 0 && w * scale_ <= static_cast<std::int32_t>(rt->color->w) &&
                     h * scale_ <= static_cast<std::int32_t>(rt->color->h) && mrp_shown->rt->color->w == pw && mrp_shown->rt->color->h >= ph)
@@ -4313,7 +4314,7 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                     }
                     std::fill(std::begin(mrp_fit_), std::end(mrp_fit_), 0.0);
                     // (RAC2_MRP_STATS: every 300 vsyncs, the MRP frame's primitives and its fit)
-                    static const bool mrp_stats = std::getenv("RAC2_MRP_STATS") != nullptr;
+                    static const bool mrp_stats = std::getenv(RAC_ENV("MRP_STATS")) != nullptr;
                     if (mrp_ && vsyncs_ % 300 == 0) {  // (published for the debug tools, printed with RAC2_MRP_STATS)
                         g_gs_stats.mrp_draws = st_mrp_draws_, g_gs_stats.mrp_3d = st_mrp_3d_, g_gs_stats.mrp_eez = st_mrp_eez_;
                         g_gs_stats.mrp_again = st_mrp_again_, g_gs_stats.mrp_replica = st_mrp_replica_, g_gs_stats.mrp_vsync = vsyncs_;
@@ -4356,10 +4357,10 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                     }
                     if (mrp_) mrp_shown_fbps_.insert(fbp);  // (this frame buffer's primitives the MRP's from now on)
                     // (testing, RAC2_DUMP_PICTURE=<dir>: the published picture every RAC2_DUMP_EVERY-th vsync, as a PPM)
-                    static const char* const pic_env = std::getenv("RAC2_DUMP_PICTURE");  // (RAC2_DUMP_FROM: from that vsync)
+                    static const char* const pic_env = std::getenv(RAC_ENV("DUMP_PICTURE"));  // (RAC2_DUMP_FROM: from that vsync)
                     const char* pic_dir = pic_env;
-                    static const long pic_every = std::getenv("RAC2_DUMP_EVERY") != nullptr ? std::max(1L, std::atol(std::getenv("RAC2_DUMP_EVERY"))) : 60;
-                    static const unsigned long long pic_from = std::getenv("RAC2_DUMP_FROM") != nullptr ? std::strtoull(std::getenv("RAC2_DUMP_FROM"), nullptr, 10) : 0;
+                    static const long pic_every = std::getenv(RAC_ENV("DUMP_EVERY")) != nullptr ? std::max(1L, std::atol(std::getenv(RAC_ENV("DUMP_EVERY")))) : 60;
+                    static const unsigned long long pic_from = std::getenv(RAC_ENV("DUMP_FROM")) != nullptr ? std::strtoull(std::getenv(RAC_ENV("DUMP_FROM")), nullptr, 10) : 0;
                     if (vsyncs_ < pic_from) pic_dir = nullptr;
                     const std::uint64_t pic_bytes = std::uint64_t{shown->img->w} * shown->img->h * 4;  // (the whole image: present_view's taller)
                     if (pic_dir != nullptr && vsyncs_ % static_cast<std::uint64_t>(pic_every) == 0 && pic_bytes > readback_->size) {
@@ -4436,7 +4437,7 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
 
     // (testing, RAC2_MRP_TIE_STATS=1) the world's ties and shrubs drawn by tie.vert, every 600 vsyncs: batch primitives, their instances,
     // one-instance primitives, draws
-    static const bool tie_stats = std::getenv("RAC2_MRP_TIE_STATS") != nullptr;
+    static const bool tie_stats = std::getenv(RAC_ENV("MRP_TIE_STATS")) != nullptr;
     if (tie_stats && vsyncs_ % 600 == 0) {
         std::fprintf(stderr, "[%s] vsync %llu, the world's ties and shrubs over 600 vsyncs: %llu batch primitives (%llu instances), %llu of one instance; "
                      "%llu draws in all\n", tag_, (unsigned long long)vsyncs_, (unsigned long long)st_tie_batches_, (unsigned long long)st_tie_batched_,

@@ -296,3 +296,11 @@ compared with the reference after every transfer's reads and at every scene's en
 Result on the 890M (RADV), 150 scenes × 2 seeds, `G2B_EACH=1`: "the engine's core on the facade against it: the same" (and rac2's
 core on the facade still the same). Negative control: the engine's core dropping every fifth sprite makes 24 of 40 scenes differ,
 the other sides unchanged.
+
+### 10.2 Step 3: the module in CMake (2026-12-10)
+
+`gs_gpu` is an engine module (`src/rac/gs_gpu/CMakeLists.txt`), opt-in like `gs` and needing it: a game names `gs;gs_gpu`;
+nothing else changes for a game that does not (rac3's default list is unchanged). It needs no Vulkan or Metal header: the device
+comes in as `rac::gpu::Device`. Its 62 `getenv`s take the game's prefix (`RAC_ENV`), so rac2's names stay `RAC2_*`. Compiled
+with rac2's description and the build test's flags (`-Wall -Wextra -Wpedantic`) without a warning. The profiler's zones
+(`RAC2_PROF_ZONE`) are empty for now; they map onto `rac::profiler` when a game draws through the module.

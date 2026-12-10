@@ -59,13 +59,14 @@ set(RAC_ENGINE_MODULES
     mtl       # the GPU device on Metal (rac::gpu::Device, docs/gpu-device.md; macOS, RAC_KNOB_MTL_GPU_DEVICE)
     verify    # stage A3 (the behaviour trace's file, the bridge guard's core)
     gs        # the PS2 GS replica shared by rac2 and Deadlocked (docs/gs.md; opt-in, below)
+    gs_gpu    # the GS drawn on rac::gpu::Device: rac2's GPU core (docs/gs.md section 10; opt-in, below)
     ps2       # stage A4 / A5 (the PS2 runtime)
     facade    # stage B (contracts the games implement)
     engine    # stage D (shared game code on the description)
 )
 # The modules a game gets only by naming them in RAC_GAME_MODULES: with RAC_GAME_MODULES unset ("all of them") these are
 # left out, so a game's build stays what it was when one is added (docs/modding.md, section 11, M0).
-set(RAC_ENGINE_OPT_IN_MODULES gs)
+set(RAC_ENGINE_OPT_IN_MODULES gs gs_gpu)
 # What a module needs of the others (core: every one's), for a game that chooses its modules. The same as the DEPS and
 # PRIVATE_DEPS of src/rac/<module>/CMakeLists.txt.
 set(RAC_ENGINE_NEEDS_io platform)
@@ -74,6 +75,7 @@ set(RAC_ENGINE_NEEDS_jobs profiler)
 set(RAC_ENGINE_NEEDS_vk_safety platform)
 set(RAC_ENGINE_NEEDS_vk profiler vk_safety)
 set(RAC_ENGINE_NEEDS_verify platform)
+set(RAC_ENGINE_NEEDS_gs_gpu gs)
 rac_engine_choose_modules(RAC_ENGINE_CHOSEN)
 foreach(_rac_m IN LISTS RAC_ENGINE_CHOSEN)
     if(_rac_m STREQUAL "vk_safety")
