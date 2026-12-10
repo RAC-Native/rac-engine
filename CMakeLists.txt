@@ -17,7 +17,7 @@
 #   set(RAC_KNOB_WIN32_THREAD_LIST 0)  # behaviour (DESIGN.md section 3; a module lists the knobs it needs, and refuses to
 #   set(RAC_KNOB_JOBS_ONE_CALLER 0)    # configure without them: src/rac/<module>/CMakeLists.txt)
 #   set(RAC_KNOB_VK_RAY_TRACING 0)
-#   set(RAC_GAME_MODULES pad platform) # (optional) the modules it uses, the ones they need added; unset: all of them
+#   set(RAC_GAME_MODULES pad platform) # (optional) the modules it uses, the ones they need added; unset: all but net
 #   add_subdirectory(engine)           # the submodule; -DRAC_ENGINE_DIR=<checkout> for local engine work
 #
 # Then link the modules it uses, PRIVATE, by the program and tools only (never by the game's generated units):
@@ -53,6 +53,7 @@ set(RAC_ENGINE_MODULES
     vk_safety # stage A1 (the Vulkan safety net; in src/rac/vk)
     vk        # stage A2 (the device context)
     verify    # stage A3 (the behaviour trace's file, the bridge guard's core)
+    net       # online / LAN play (docs/online.md section 9); opt-in, below
     ps2       # stage A4 / A5 (the PS2 runtime)
     facade    # stage B (contracts the games implement)
     engine    # stage D (shared game code on the description)
@@ -65,6 +66,9 @@ set(RAC_ENGINE_NEEDS_jobs profiler)
 set(RAC_ENGINE_NEEDS_vk_safety platform)
 set(RAC_ENGINE_NEEDS_vk profiler vk_safety)
 set(RAC_ENGINE_NEEDS_verify platform)
+# Opt-in modules: not chosen for a game that leaves RAC_GAME_MODULES unset (it keeps the set it was proven with); a game names
+# them to have them.
+set(RAC_ENGINE_OPT_IN net)
 rac_engine_choose_modules(RAC_ENGINE_CHOSEN)
 foreach(_rac_m IN LISTS RAC_ENGINE_CHOSEN)
     if(_rac_m STREQUAL "vk_safety")
