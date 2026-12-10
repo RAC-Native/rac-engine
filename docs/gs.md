@@ -304,3 +304,10 @@ nothing else changes for a game that does not (rac3's default list is unchanged)
 comes in as `rac::gpu::Device`. Its 62 `getenv`s take the game's prefix (`RAC_ENV`), so rac2's names stay `RAC2_*`. Compiled
 with rac2's description and the build test's flags (`-Wall -Wextra -Wpedantic`) without a warning. The profiler's zones
 (`RAC2_PROF_ZONE`) are empty for now; they map onto `rac::profiler` when a game draws through the module.
+
+### 10.3 G2b stage 2 in CI
+
+`.github/workflows/gpu.yml`'s Vulkan job fetches rac2's public repository at 9883cd7 and runs G2b on llvmpipe (60 scenes): the
+reference twice, rac2's core and the engine's core on the facade, all the same (run 48656405435). Metal is not covered yet: the
+GS shaders need a Metal translation (SPIR-V to MSL) and a reference on the same machine (rac2 has none on macOS); until then the
+facade's Metal self-test (checks 1 to 15) is what stands for it.
