@@ -1,5 +1,6 @@
 # src/rac/platform: the host's operating system behind one interface (stage A1, docs/DESIGN.md section 7; docs/inventory.md
 # "platform"): rac/platform/platform.h, platform_posix.cpp (Linux, macOS) or platform_win32.cpp; namespace rac::platform.
+# The Wii U (CMAKE_SYSTEM_NAME CafeOS): platform_wiiu.cpp and coroutine_ppc.S, from rac1-native-game port/wiiu.
 # The union of rac1's (native/1.0 c49b96ba) and rac3's (508d412) platform, each divergence a knob the game sets
 # (docs/DESIGN.md section 3; there is no default, a missing knob is an error):
 #   RAC_KNOB_COROUTINE          0 rac3's: ucontext on POSIX, the fiber resumed from the thread that started it on Windows;
@@ -36,7 +37,15 @@ endif()
 if(DEFINED RAC_KNOB_FIBERS AND NOT "${RAC_KNOB_FIBERS}" MATCHES "^[01]$")
     message(FATAL_ERROR "rac-engine: RAC_KNOB_FIBERS is '${RAC_KNOB_FIBERS}' (0 or 1: src/rac/platform/CMakeLists.txt).")
 endif()
-if(WIN32)
+if(CMAKE_SYSTEM_NAME STREQUAL "CafeOS")
+    # The Wii U (devkitPro's WiiU.cmake toolchain, wut): platform_wiiu.cpp, the hand-written switch on 32-bit PowerPC
+    # (coroutine_ppc.S) whatever RAC_KNOB_COROUTINE is (newlib has no ucontext); no fibers yet (RAC_KNOB_FIBERS 1 refused).
+    if(RAC_KNOB_FIBERS)
+        message(FATAL_ERROR "rac-engine: RAC_KNOB_FIBERS 1 has no Wii U form yet (src/rac/platform/CMakeLists.txt).")
+    endif()
+    enable_language(ASM)
+    rac_engine_add_module(platform SOURCES platform_wiiu.cpp coroutine_ppc.S PRIVATE_DEPS rac::core)
+elseif(WIN32)
     set(_rac_platform_sources platform_win32.cpp)
     if(RAC_KNOB_FIBERS)
         list(APPEND _rac_platform_sources fiber_win32.cpp)
