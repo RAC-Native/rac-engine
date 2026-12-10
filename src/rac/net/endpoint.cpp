@@ -4,7 +4,10 @@
 #include "endpoint.h"
 
 #include <algorithm>
+#include <cstring>
 #include <random>
+
+#include "crypto.h"
 
 namespace rac::net {
 
@@ -16,6 +19,9 @@ constexpr uint64_t kCookieBucketUs = 10'000'000;
 constexpr size_t kMaxReliableQueue = 32768;  // (below 65,536: a queued id is its index from the front)
 constexpr int kDisconnectCopies = 3;
 constexpr uint8_t kDataAcks = 1;  // DATA's flags: the ack fields are valid
+// an encrypted packet: magic, kind, connection id, counter (the associated data), then the cipher text and its MAC
+constexpr size_t kSealedHeader = 4 + 1 + 4 + 8;
+constexpr size_t kMaxPlain = kMaxPacketSize - kSealedHeader - crypto::kMacSize;
 
 void header(Writer& w, PacketKind kind) {
     w.u32(kMagic);
@@ -40,6 +46,17 @@ struct Endpoint::Peer {
     Hello hello;
     Negotiation negotiation;
     PeerStats stats;
+
+    // the key exchange (online.md 9.10): this side's key pair for the handshake, then the connection's two keys
+    crypto::KeyPair keys{};
+    uint8_t peer_pub[crypto::kKeySize] = {};
+    uint8_t tx_key[crypto::kKeySize] = {}, rx_key[crypto::kKeySize] = {};
+    uint64_t tx_counter = 0;
+    ~Peer() {
+        crypto::wipe(&keys, sizeof keys);
+        crypto::wipe(tx_key, sizeof tx_key);
+        crypto::wipe(rx_key, sizeof rx_key);
+    }
 
     // sending
     uint16_t next_seq = 0;
@@ -96,10 +113,52 @@ Endpoint::Endpoint(std::unique_ptr<Transport> transport, EndpointConfig config)
         std::random_device rd;
         rng_ = (static_cast<uint64_t>(rd()) << 32) ^ rd();
     }
-    for (int i = 0; i < 16; i += 8) {
+    random_secret(secret_, sizeof secret_);
+}
+
+// Secrets (the cookie key, the key pairs): the OS's random source, or with a seed the seed's sequence (tests only: a seeded
+// endpoint's keys are predictable)
+void Endpoint::random_secret(uint8_t* out, size_t size) {
+    if (config_.seed == 0 && crypto::random_bytes(out, size)) return;
+    if (config_.seed == 0) error_ = "the OS's random source failed";
+    for (size_t i = 0; i < size; i += 8) {
         const uint64_t v = next_random();
-        for (int k = 0; k < 8; ++k) secret_[i + k] = static_cast<uint8_t>(v >> (8 * k));
+        for (size_t k = 0; k < 8 && i + k < size; ++k) out[i + k] = static_cast<uint8_t>(v >> (8 * k));
     }
+}
+
+void Endpoint::new_keypair(crypto::KeyPair& k) {
+    uint8_t secret[crypto::kKeySize];
+    random_secret(secret, sizeof secret);
+    crypto::make_keypair(k, secret);
+    crypto::wipe(secret, sizeof secret);
+}
+
+void Endpoint::send_sealed(Peer& p, PacketKind kind, const uint8_t* plain, size_t size) {
+    std::vector<uint8_t> buf;
+    Writer w(buf);
+    header(w, kind);
+    w.u32(p.connection);
+    w.u64(p.tx_counter++);
+    const size_t at = buf.size();
+    buf.resize(at + size + crypto::kMacSize);
+    crypto::seal(p.tx_key, p.tx_counter - 1, buf.data(), at, plain, size, buf.data() + at);
+    transport_->send(p.address, buf.data(), buf.size());
+}
+
+// the peer, and the packet's plain text, of a sealed packet whose connection id and counter r has just read; null when it
+// is not this connection's or not authentic
+Endpoint::Peer* Endpoint::open_sealed(const Address& from, const uint8_t* packet, Reader& r, std::vector<uint8_t>& plain) {
+    const uint32_t connection = r.u32();
+    const uint64_t counter = r.u64();
+    Peer* p = find(from);
+    if (!r.ok() || !p || p->state != Peer::State::kConnected || p->connection != connection ||
+        r.left() < crypto::kMacSize)
+        return nullptr;
+    const size_t size = r.left() - crypto::kMacSize;
+    plain.resize(size);
+    if (!crypto::open(p->rx_key, counter, packet, kSealedHeader, r.cursor(), size, plain.data())) return nullptr;
+    return p;
 }
 
 Endpoint::~Endpoint() = default;
@@ -125,6 +184,7 @@ PeerId Endpoint::connect(const Address& to, uint64_t now) {
     p->id = next_peer_++;
     p->address = to;
     p->nonce = next_random();
+    new_keypair(p->keys);
     p->started = now;
     p->last_heard = now;
     const PeerId id = p->id;
@@ -139,12 +199,8 @@ void Endpoint::disconnect(PeerId id, uint64_t) {
     if (it == peers_.end()) return;
     Peer& p = *it->second;
     if (p.state == Peer::State::kConnected) {
-        std::vector<uint8_t> buf;
-        Writer w(buf);
-        header(w, PacketKind::kDisconnect);
-        w.u32(p.connection);
-        w.u8(static_cast<uint8_t>(Reason::kRemoteClose));
-        for (int i = 0; i < kDisconnectCopies; ++i) transport_->send(p.address, buf.data(), buf.size());
+        const uint8_t reason = static_cast<uint8_t>(Reason::kRemoteClose);
+        for (int i = 0; i < kDisconnectCopies; ++i) send_sealed(p, PacketKind::kDisconnect, &reason, 1);
     }
     drop(id, Reason::kLocalClose);
 }
@@ -312,6 +368,7 @@ void Endpoint::send_handshake(Peer& p, uint64_t now) {
     if (confirm) {
         w.u64(p.cookie_bucket);
         w.u64(p.cookie);
+        w.bytes(p.keys.pub, crypto::kKeySize);
     }
     write_hello(w, config_.hello);
     pad_to(buf, kMinConnectSize);
@@ -345,8 +402,8 @@ void Endpoint::receive_datagram(const Address& from, const uint8_t* data, size_t
         case PacketKind::kConfirm: on_connect(from, r, true, now); break;
         case PacketKind::kAccept: on_accept(from, r, now); break;
         case PacketKind::kRefuse: on_refuse(from, r); break;
-        case PacketKind::kData: on_data(from, r, now); break;
-        case PacketKind::kDisconnect: on_disconnect(from, r); break;
+        case PacketKind::kData: on_data(from, data, r, now); break;
+        case PacketKind::kDisconnect: on_disconnect(from, data, r); break;
         case PacketKind::kDiscover: on_discover(from, r); break;
         case PacketKind::kAnnounce: on_announce(from, r); break;
         default: ++rejected_; return;  // (a kind of a later minor this build does not know)
@@ -386,8 +443,9 @@ void Endpoint::on_connect(const Address& from, Reader& r, bool confirm, uint64_t
     }
     const uint64_t bucket = r.u64();
     const uint64_t cookie = r.u64();
+    const uint8_t* client_pub = r.take(crypto::kKeySize);
     Hello hello;
-    if (!read_hello(r, hello)) {
+    if (!read_hello(r, hello) || !client_pub) {
         ++rejected_;
         return;
     }
@@ -402,6 +460,7 @@ void Endpoint::on_connect(const Address& from, Reader& r, bool confirm, uint64_t
         header(w, PacketKind::kAccept);
         w.u64(p.nonce);
         w.u32(p.connection);
+        w.bytes(p.keys.pub, crypto::kKeySize);
         write_hello(w, config_.hello);
         transport_->send(from, buf.data(), buf.size());
     };
@@ -440,6 +499,13 @@ void Endpoint::on_connect(const Address& from, Reader& r, bool confirm, uint64_t
     p->started = p->last_heard = p->last_sent = now;
     p->hello = std::move(hello);
     p->negotiation = std::move(n);
+    new_keypair(p->keys);
+    std::memcpy(p->peer_pub, client_pub, crypto::kKeySize);
+    if (!crypto::derive_keys(p->keys.secret, client_pub, client_pub, p->keys.pub, nonce, p->rx_key, p->tx_key)) {
+        ++rejected_;  // (a low-order public key: no connection)
+        return;
+    }
+    crypto::wipe(p->keys.secret, crypto::kKeySize);  // (kept: the public key, for a repeated ACCEPT)
     send_accept(*p);
     Event e;
     e.kind = Event::Kind::kConnected;
@@ -469,10 +535,11 @@ void Endpoint::on_challenge(const Address& from, Reader& r, uint64_t now) {
 void Endpoint::on_accept(const Address& from, Reader& r, uint64_t now) {
     const uint64_t nonce = r.u64();
     const uint32_t connection = r.u32();
+    const uint8_t* server_pub = r.take(crypto::kKeySize);
     Hello hello;
     const bool hello_ok = read_hello(r, hello);
     Peer* p = find(from);
-    if (!r.ok() || !hello_ok || !p || p->nonce != nonce) {
+    if (!r.ok() || !hello_ok || !server_pub || !p || p->nonce != nonce) {
         ++rejected_;
         return;
     }
@@ -482,6 +549,12 @@ void Endpoint::on_accept(const Address& from, Reader& r, uint64_t now) {
         drop(p->id, n.reason, n.detail);
         return;
     }
+    if (!crypto::derive_keys(p->keys.secret, server_pub, p->keys.pub, server_pub, nonce, p->tx_key, p->rx_key)) {
+        ++rejected_;
+        return;
+    }
+    crypto::wipe(p->keys.secret, crypto::kKeySize);
+    std::memcpy(p->peer_pub, server_pub, crypto::kKeySize);
     p->state = Peer::State::kConnected;
     p->connection = connection;
     p->hello = std::move(hello);
@@ -509,11 +582,10 @@ void Endpoint::on_refuse(const Address& from, Reader& r) {
     drop(p->id, reason == Reason::kNone ? Reason::kRejected : reason, detail);
 }
 
-void Endpoint::on_disconnect(const Address& from, Reader& r) {
-    const uint32_t connection = r.u32();
-    r.u8();
-    Peer* p = find(from);
-    if (!r.ok() || !p || p->state != Peer::State::kConnected || p->connection != connection) {
+void Endpoint::on_disconnect(const Address& from, const uint8_t* packet, Reader& r) {
+    std::vector<uint8_t> plain;
+    Peer* p = open_sealed(from, packet, r, plain);
+    if (!p || plain.size() != 1) {
         ++rejected_;
         return;
     }
@@ -569,17 +641,18 @@ void Endpoint::on_announce(const Address& from, Reader& r) {
 
 // --- connected: data ---
 
-void Endpoint::on_data(const Address& from, Reader& r, uint64_t now) {
-    const uint32_t connection = r.u32();
+void Endpoint::on_data(const Address& from, const uint8_t* packet, Reader& outer, uint64_t now) {
+    std::vector<uint8_t> plain;
+    Peer* p = open_sealed(from, packet, outer, plain);
+    if (!p) {
+        ++rejected_;
+        return;
+    }
+    Reader r(plain.data(), plain.size());
     const uint16_t seq = r.u16();
     const uint8_t flags = r.u8();
     const uint16_t ack = r.u16();
     const uint32_t ack_bits = r.u32();
-    Peer* p = find(from);
-    if (!r.ok() || !p || p->state != Peer::State::kConnected || p->connection != connection) {
-        ++rejected_;
-        return;
-    }
     // parse every message first: a packet that does not parse to its end is dropped whole, nothing of it delivered
     struct In {
         Channel channel;
@@ -781,10 +854,8 @@ void Endpoint::flush(Peer& p, uint64_t now) {
 
     size_t next = 0;
     do {
-        std::vector<uint8_t> buf;
+        std::vector<uint8_t> buf;  // (the plain text: sealed below)
         Writer w(buf);
-        header(w, PacketKind::kData);
-        w.u32(p.connection);
         const uint16_t seq = p.next_seq++;
         w.u16(seq);
         w.u8(p.have_remote ? kDataAcks : 0);  // (other bits: later minors; ignored)
@@ -803,7 +874,7 @@ void Endpoint::flush(Peer& p, uint64_t now) {
             Writer hw(head);
             hw.varint((static_cast<uint64_t>(o.type) << 2) | static_cast<uint8_t>(o.channel));
             hw.varint(body);
-            if (buf.size() + head.size() + body > kMaxPacketSize) break;
+            if (buf.size() + head.size() + body > kMaxPlain) break;
             w.bytes(head.data(), head.size());
             if (o.channel != Channel::kUnreliable) w.u16(o.id);
             w.bytes(o.data.data(), o.data.size());
@@ -814,7 +885,7 @@ void Endpoint::flush(Peer& p, uint64_t now) {
             }
             ++next;
         }
-        transport_->send(p.address, buf.data(), buf.size());
+        send_sealed(p, PacketKind::kData, buf.data(), buf.size());
         ++p.stats.packets_sent;
     } while (next < out.size());
     p.unreliable.clear();

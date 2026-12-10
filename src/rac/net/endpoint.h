@@ -26,6 +26,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "crypto.h"
 #include "protocol.h"
 #include "transport.h"
 
@@ -49,7 +50,7 @@ struct EndpointConfig {
     uint64_t handshake_retry_us = 250'000;      // a handshake packet sent again after this
     uint64_t keepalive_us = 100'000;            // an empty packet when nothing else was sent for this long
     size_t reliable_window = 256;               // reliable messages in flight per connection (more wait, in order)
-    uint64_t seed = 0;                          // the nonces' and the secret's seed; 0: from the OS (tests set it)
+    uint64_t seed = 0;  // 0: secrets and keys from the OS's random source. Else from this seed: tests only (predictable keys)
     // optional: a last say on a connection that negotiated (bans, passwords in a capability, a full team ...)
     std::function<bool(const Address&, const Hello&)> accept;
 };
@@ -127,7 +128,7 @@ private:
     struct Outgoing {
         Channel channel;
         uint32_t type;
-        uint16_t id;  // kSequenced: the type's sequence; kReliable: the message id
+        uint16_t id = 0;  // kSequenced: the type's sequence; kReliable: the message id
         std::vector<uint8_t> data;
         uint64_t last_sent = 0;
         bool ever_sent = false;
@@ -138,12 +139,16 @@ private:
     void on_challenge(const Address& from, Reader& r, uint64_t now);
     void on_accept(const Address& from, Reader& r, uint64_t now);
     void on_refuse(const Address& from, Reader& r);
-    void on_data(const Address& from, Reader& r, uint64_t now);
-    void on_disconnect(const Address& from, Reader& r);
+    void on_data(const Address& from, const uint8_t* packet, Reader& r, uint64_t now);
+    void on_disconnect(const Address& from, const uint8_t* packet, Reader& r);
     void on_discover(const Address& from, Reader& r);
     void on_announce(const Address& from, Reader& r);
 
     void send_handshake(Peer& p, uint64_t now);
+    void random_secret(uint8_t* out, size_t size);
+    void new_keypair(crypto::KeyPair& k);
+    void send_sealed(Peer& p, PacketKind kind, const uint8_t* plain, size_t size);
+    Peer* open_sealed(const Address& from, const uint8_t* packet, Reader& r, std::vector<uint8_t>& plain);
     void send_refuse(const Address& to, uint64_t nonce, Reason reason, const std::string& detail);
     void flush(Peer& p, uint64_t now);
     void drop(PeerId id, Reason reason, const std::string& detail = {});

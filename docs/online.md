@@ -270,17 +270,17 @@ Little-endian numbers, LEB128 varints, strings and blobs as a varint length and 
 |---|---|---|
 | CONNECT (1) | client | **major u16, minor u16, nonce u64** (the frozen prefix), Hello; padded to 1,000 bytes |
 | CHALLENGE (2) | server | nonce, cookie bucket u64, cookie u64 |
-| CONFIRM (3) | client | the frozen prefix, bucket, cookie, Hello; padded to 1,000 bytes |
-| ACCEPT (4) | server | nonce, connection id u32, the server's Hello |
+| CONFIRM (3) | client | the frozen prefix, bucket, cookie, the client's X25519 public key (32 bytes), Hello; padded to 1,000 bytes |
+| ACCEPT (4) | server | nonce, connection id u32, the server's X25519 public key, the server's Hello |
 | REFUSE (5) | server | nonce, major, minor, reason u8, detail string |
-| DATA (6) | either | connection id u32, sequence u16, flags u8 (bit 0: the acks are valid), ack u16, ack bits u32, then messages |
-| DISCONNECT (7) | either | connection id, reason (sent three times) |
+| DATA (6) | either | connection id u32, counter u64, then sealed (9.10): sequence u16, flags u8 (bit 0: the acks are valid), ack u16, ack bits u32, the messages; the 16-byte MAC |
+| DISCONNECT (7) | either | connection id, counter, then sealed: the reason u8; the MAC (sent three times) |
 | DISCOVER (8) | anyone | major, minor, game id u32, nonce; padded to 600 bytes |
 | ANNOUNCE (9) | server | nonce, major, minor, game id, build, players u16, maximum u16, info blob (256 bytes at most) |
 
 A message inside DATA: varint `type << 2 | channel`, varint length, then the body (for sequenced and reliable, a u16 id first,
 then the payload). The length covers the body, so a message of an unknown channel or type is skipped whole. A payload is
-1,024 bytes at most (larger: blocks, 9.6b). The overhead of a DATA packet is 18 bytes, of a message 2 to 7.
+1,024 bytes at most (larger: blocks, 9.6b). The overhead of a DATA packet is 42 bytes (17 of header, 9 sealed, the MAC), of a message 2 to 7.
 
 Hello: game id u32, build string (64 bytes at most), a count, then each capability: id string (32 at most), version u16,
 flags u8 (bit 0: required). 700 bytes at most in all, so it fits the handshake's packets.
@@ -321,8 +321,9 @@ messages pending.
 
 ### 9.6 Not in N1 (planned, each additive under 9.3's rules)
 
-- **Encryption and authentication of the data** (N2): a key exchange in the handshake (X25519) and an AEAD per packet
-  (ChaCha20-Poly1305), a capability `engine.crypto` so that it is negotiated, not assumed. Until then nothing secret travels.
+- **The server's identity** (later): the key exchange (9.10) is anonymous, so a machine on the path between client and
+  server could stand in for both. A server key that clients pin, or that the matchmaking server vouches for, closes that;
+  additive (a capability).
 - **NAT traversal and a relay** (N2), the **matchmaking server** (later, an extra), **congestion control** beyond the
   window (a send budget from the measured loss and round trip).
 
@@ -403,3 +404,27 @@ fifth player refused (full); settings, readiness, a start refused until all are 
 unchanged; a join to a running session refused; messages host to guest, guest to host, guest to guest (relayed), guest to
 all; a guest leaving (its players gone everywhere); the host leaving (the session over for the guest); and a table of 64
 players with 32-byte names and 512 bytes of settings (a block) the same on nine guests.
+
+### 9.10 Encryption (N2)
+
+Every connection is encrypted and authenticated from protocol 1.0: there is no plain mode to forget to turn on.
+
+- **Key exchange in the handshake**: the client sends a fresh X25519 public key in CONFIRM, the server a fresh one (per
+  connection) in ACCEPT. Each side computes the shared secret and from it two keys, client to server and server to client:
+  BLAKE2b-512 keyed by the shared secret, of a label, both public keys and the client's nonce. A peer whose public key gives an
+  all-zero secret (a low-order point) is refused. The secret halves are wiped once the keys exist; the keys when the
+  connection goes.
+- **Each DATA and DISCONNECT packet** is XChaCha20-Poly1305: the header (magic, kind, connection id, a 64-bit counter that
+  never repeats for a key) is authenticated, the rest encrypted. A packet that does not open is dropped and counted; so a
+  closing can no longer be forged by a third party. Replays open, and are then dropped as copies by the sequence numbers (9.5).
+- **Random**: the OS's (`getrandom`, `arc4random_buf`, `BCryptGenRandom`) for the keys and the cookie's secret. An endpoint
+  given a seed (`EndpointConfig::seed`) takes them from the seed instead: tests only, its keys are predictable.
+- **Library**: Monocypher 4.0.2, vendored unchanged in `third_party/monocypher/` (BSD-2-Clause or CC0, THIRD_PARTY_NOTICES.md),
+  compiled with the game's flags; only `src/rac/net/crypto.cpp` includes it.
+- Not covered: the server's identity (9.6) and the handshake packets themselves (they carry nothing secret: versions,
+  nonces, public keys, Hellos).
+
+Proof: `net_crypto` (the OS's random bytes; both sides derive the same keys, another nonce other keys, a low-order point
+refused; a sealed text opens with its key and counter only, never after any bit of it, its header or its counter changed);
+`net_endpoint`'s encrypted test (endpoints keyed by the OS connect; a 200-byte message and a 5,000-byte block cannot be
+found in any datagram on the wire), and every other test of `tests/net` now runs encrypted.

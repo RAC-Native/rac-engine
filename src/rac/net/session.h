@@ -131,7 +131,6 @@ private:
     bool ended_ = false;
     PeerId host_peer_ = kNoPeer;
     std::vector<Member> members_;  // the host's: the guests
-    uint8_t next_member_ = 1;
     Roster roster_;
     std::deque<SessionEvent> events_;
 };

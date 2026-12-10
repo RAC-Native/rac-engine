@@ -510,6 +510,36 @@ void test_blocks(uint64_t seed) {
     CHECK(server.stats(sp)->messages_unknown == 0);
 }
 
+void test_encrypted() {
+    // nothing a game sends can be read on the wire, and endpoints keyed by the OS (seed 0) connect as seeded ones do
+    World w;
+    auto rec = std::make_unique<Recording>(w.net.create());
+    Recording* r = rec.get();
+    EndpointConfig sc = server_config(), cc = client_config();
+    sc.seed = 0;
+    cc.seed = 0;
+    Endpoint server(w.net.create(), sc);
+    Endpoint client(std::move(rec), cc);
+    CHECK(server.valid() && client.valid());
+    w.eps = {&server, &client};
+    PeerId sp;
+    const PeerId cp = connect_pair(w, server, client, sp);
+    CHECK(client.connected(cp) && server.connected(sp));
+    std::vector<uint8_t> secret(200);
+    for (size_t i = 0; i < secret.size(); ++i) secret[i] = static_cast<uint8_t>("Gadgetron"[i % 9]);
+    client.send(cp, Channel::kReliable, kType, secret.data(), secret.size());
+    client.send_block(cp, kType + 1, std::vector<uint8_t>(5000, 'Q').data(), 5000);
+    w.step(10);
+    auto ev = drain(server);
+    CHECK(ev.size() == 2 && ev[0].data == secret && ev[1].data.size() == 5000);
+    const std::string needle = "Gadgetron";
+    for (const auto& d : r->sent) {
+        const std::string s(d.begin(), d.end());
+        CHECK(s.find(needle) == std::string::npos);
+        CHECK(s.find(std::string(16, 'Q')) == std::string::npos);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -523,5 +553,6 @@ int main() {
     for (uint64_t seed : {1ull, 2ull}) test_garbage(seed);
     test_replayed_from_peer_address();
     for (uint64_t seed : {4ull, 5ull}) test_blocks(seed);
+    test_encrypted();
     return finish("net_endpoint");
 }
