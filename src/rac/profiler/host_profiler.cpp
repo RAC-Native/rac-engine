@@ -3,8 +3,21 @@
 
 #include <rac/core/env.h>
 
+// RAC_KNOB_PROFILER_GL (unset: 1): OpenGL's side, its timestamp queries, memory figures and object scan (glad, GLFW's
+// loader). 0: none of it, the GPU side only through set_gpu_api (a game drawing with Vulkan or Metal and no GLFW: rac2,
+// Deadlocked); without it the frames carry no GPU times
+#if !defined(RAC_KNOB_PROFILER_GL)
+#define RAC_KNOB_PROFILER_GL 1
+#endif
+#if RAC_KNOB_PROFILER_GL
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
+#else
+#include <cstdint>
+using GLint = int;
+using GLuint = unsigned int;
+using GLuint64 = std::uint64_t;
+#endif
 
 #include <rac/platform/platform.h>
 
@@ -234,9 +247,12 @@ bool slot_read(State& s, Slot& sl, bool drop_if_not_ready) {
     std::vector<GLuint64> ts(static_cast<size_t>(sl.nq), 0);
     if (g_api != nullptr) {  // (Vulkan: the slot's timestamps all at once, when the last is there)
         if (sl.nq > 0 && g_api->read(static_cast<int>(&sl - s.slots), sl.nq, ts.data())) avail = 1;
-    } else if (sl.nq > 0) {
+    }
+#if RAC_KNOB_PROFILER_GL
+    else if (sl.nq > 0) {
         glGetQueryObjectiv(sl.q[sl.nq - 1], GL_QUERY_RESULT_AVAILABLE, &avail);
     }
+#endif
     if (avail == 0 && !drop_if_not_ready) return false;
     sl.pending = false;
     FrameRec* r = hist_find(s, sl.frame);
@@ -247,8 +263,10 @@ bool slot_read(State& s, Slot& sl, bool drop_if_not_ready) {
     }
     ++s.gpu_read;
     s.gpu_age_sum += s.frame_index - sl.frame;
+#if RAC_KNOB_PROFILER_GL
     if (g_api == nullptr)
         for (int i = 0; i < sl.nq; ++i) glGetQueryObjectui64v(sl.q[i], GL_QUERY_RESULT, &ts[static_cast<size_t>(i)]);
+#endif
     auto ms = [&ts](int a, int b) { return static_cast<double>(static_cast<int64_t>(ts[static_cast<size_t>(b)] - ts[static_cast<size_t>(a)])) * 1e-6; };
     double gpu[kStageCount] = {};
     double busy = 0;
@@ -326,6 +344,7 @@ void gl_ext_check(State& s) {
     if (s.gl_ext_checked) return;
     s.gl_ext_checked = true;
     if (g_api != nullptr) return;  // (Vulkan: its own names, GpuApi::resources)
+#if RAC_KNOB_PROFILER_GL
     GLint n = 0;
     glGetIntegerv(GL_NUM_EXTENSIONS, &n);
     for (GLint i = 0; i < n; ++i) {
@@ -336,6 +355,7 @@ void gl_ext_check(State& s) {
     }
     if (const GLubyte* r = glGetString(GL_RENDERER)) s.res.gl_renderer = reinterpret_cast<const char*>(r);
     if (const GLubyte* v = glGetString(GL_VENDOR)) s.res.gl_vendor = reinterpret_cast<const char*>(v);
+#endif
 }
 
 void resources_sample(State& s, bool force) {
@@ -393,6 +413,7 @@ void resources_sample(State& s, bool force) {
     }
     gl_ext_check(s);
     if (g_api != nullptr && g_api->resources != nullptr) g_api->resources(&R);
+#if RAC_KNOB_PROFILER_GL
     if (R.nvx) {
         GLint v = 0;
         glGetIntegerv(0x9047, &v);  // GPU_MEMORY_INFO_DEDICATED_VIDMEM_NVX (KiB)
@@ -413,6 +434,7 @@ void resources_sample(State& s, bool force) {
         glGetIntegerv(0x87FD, v);  // RENDERBUFFER_FREE_MEMORY_ATI
         R.ati_rb_free = static_cast<uint64_t>(v[0]) * 1024;
     }
+#endif
 }
 
 // a boundary of the GPU's segments: one timestamp, the open segment's end and the next one's start (given to `stage`;
@@ -422,6 +444,9 @@ void resources_sample(State& s, bool force) {
 // empty and the segments are its work
 void gpu_boundary(State& s, int stage) {
     if (s.cur < 0) return;
+#if !RAC_KNOB_PROFILER_GL
+    if (g_api == nullptr) return;  // (no GPU side: no timestamps, the slot never pending)
+#endif
     Slot& sl = s.slots[s.cur];
     if (sl.done) return;
     if (sl.nq >= kQueries) {
@@ -430,7 +455,9 @@ void gpu_boundary(State& s, int stage) {
     }
     const int q = sl.nq++;
     if (g_api != nullptr) g_api->write(s.cur, q);
+#if RAC_KNOB_PROFILER_GL
     else glQueryCounter(sl.q[q], GL_TIMESTAMP);
+#endif
     if (!sl.segs.empty() && sl.segs.back().q1 < 0) sl.segs.back().q1 = q;
     if (stage == -2 || sl.nq + 2 >= kQueries) {  // (the frame's end, or no queries left: the rest not timed)
         sl.done = true;
@@ -705,8 +732,10 @@ void frame_mark() {
     s.want_prev = true;
     if (!s.gl_ready) {
         if (g_api != nullptr) g_api_ok = g_api->alloc(kSlots, kQueries);
+#if RAC_KNOB_PROFILER_GL
         else
             for (Slot& sl : s.slots) glGenQueries(kQueries, sl.q);
+#endif
         s.gl_ready = true;
     }
     s.rec = true;
@@ -739,11 +768,14 @@ void frame_mark() {
     if (s.trace_frame) {  // (the GPU's clock against the CPU's: its timestamps placed on the trace's time line)
         if (g_api != nullptr) {
             sl.calib = g_api->now_ms != nullptr ? now_ms() - g_api->now_ms() : 0.0;
-        } else {
+        }
+#if RAC_KNOB_PROFILER_GL
+        else {
             GLint64 g = 0;
             glGetInteger64v(GL_TIMESTAMP, &g);
             sl.calib = now_ms() - static_cast<double>(g) * 1e-6;
         }
+#endif
     }
     resources_sample(s, false);
     if (dump_due) dump(stdout, s.dump_every, true);
@@ -910,6 +942,7 @@ void gl_scan(std::vector<GlOwnerRow>* out) {
         if (g_api->scan != nullptr) g_api->scan(out);
         return;
     }
+#if RAC_KNOB_PROFILER_GL
     // (GL 4.5's direct-state queries: not in the 3.3 loader, looked up)
     using PfnTexParam = void(APIENTRYP)(GLuint, GLenum, GLint*);
     using PfnTexLevelParam = void(APIENTRYP)(GLuint, GLint, GLenum, GLint*);
@@ -1015,6 +1048,7 @@ void gl_scan(std::vector<GlOwnerRow>* out) {
         out->push_back(r);
     }
     std::sort(out->begin(), out->end(), [](const GlOwnerRow& a, const GlOwnerRow& b) { return a.tex_bytes + a.buf_bytes + a.rb_bytes > b.tex_bytes + b.buf_bytes + b.rb_bytes; });
+#endif
 }
 
 // ---- Exports ----

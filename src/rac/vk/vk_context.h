@@ -106,7 +106,22 @@ struct GraphicsPipelineDesc {
 };
 
 // Lifecycle
+// window: the game's window, an opaque handle passed back to the window system's calls (GLFW's, or the game's WindowSystem
+// with RAC_KNOB_VK_GLFW 0: init_window); nullptr or headless: no surface, no swapchain.
 bool init(GLFWwindow* window, bool vsync, bool headless = false);
+// The window system of a game without GLFW (built with RAC_KNOB_VK_GLFW 0; the GLFW build has no set_window_system): the
+// instance's extensions for a surface, the surface, the framebuffer's size in pixels, and whether the window is on Wayland
+// (no FIFO when vsync is off: an occluded window blocks it). Given before init; init_window then takes the game's own window.
+struct WindowSystem {
+    const char* const* (*instance_extensions)(uint32_t* count) = nullptr;
+    bool (*create_surface)(VkInstance instance, void* window, VkSurfaceKHR* surface) = nullptr;
+    void (*framebuffer_size)(void* window, int* w, int* h) = nullptr;
+    bool (*is_wayland)() = nullptr;
+};
+void set_window_system(const WindowSystem& ws);
+inline bool init_window(void* window, bool vsync, bool headless = false) {
+    return init(static_cast<GLFWwindow*>(window), vsync, headless);
+}
 // The game's build has no shaders (no glslc when it was built): called instead of init. The log's line and init's failure
 // (InitFailure::kNoShaders) noted as init's own; always false. (The shaders are the game's: the engine cannot see them.)
 bool init_no_shaders();
@@ -155,7 +170,7 @@ void take_present_times(std::vector<std::chrono::steady_clock::time_point>& out)
 
 // Frame boundaries
 void begin_frame(int win_w, int win_h, float clear_r, float clear_g, float clear_b, float clear_a = 1.0f);
-void render_imgui(ImDrawData* draw_data);
+void render_imgui(ImDrawData* draw_data);  // (not with RAC_KNOB_VK_IMGUI 0)
 void end_frame();
 void flush_cmd();
 // (M36) the frame's commands so far submitted without a wait, the recording continued in a new command buffer (vk::cmd() changes;

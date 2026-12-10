@@ -95,6 +95,10 @@ What the description contains, by stage:
       features never turned on and each of those switches off unless set to 1. In `vk`;
     - `RAC_GAME_VK_APPLE_SOURCES` (optional): on macOS the game's own implementation of `rac/vk/vk_context.h` (rac1's Metal renderer)
       in place of `vk_context.cpp`;
+    - `RAC_KNOB_PROFILER_GL`, `RAC_KNOB_VK_GLFW`, `RAC_KNOB_VK_IMGUI` (optional, unset: 1, rac1's and rac3's): 0 a game with no
+      OpenGL, GLFW or Dear ImGui (rac2's and Deadlocked's SDL3 with Vulkan / Metal): the profiler's GPU side only through
+      `set_gpu_api`, the window through the game's `rac::vk::WindowSystem` (`set_window_system`, `init_window`), no
+      `render_imgui`; the targets glad, glfw and imgui then not needed. In `profiler` and `vk`;
     - `RAC_KNOB_SIF_END_CALLBACK`: 0 printed and skipped (rac1), 1 run (rac3);
     - `RAC_KNOB_JOBS_ONE_CALLER`: 0 none (rac3), 1 rac1's mutex. Since A2, in `jobs`;
     - `RAC_KNOB_JOBS_PLACED`: 1 the job workers placed on cores (rac3, and the default when unset), 0 never (rac1). In `jobs`;
