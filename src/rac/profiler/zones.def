@@ -23,6 +23,8 @@
 //   RAC_PROF_LANE(id, name)                  (RAC_PROF_LANES) a host thread with stages of its own, after kLaneMain (enum Lane;
 //                                            docs/profiler-lanes.md): a thread calls lane_attach(id)
 //   RAC_PROF_STAGE_LANE(stage, lane)         (RAC_PROF_LANES) the stage's lane (unlisted: kLaneMain)
+//   RAC_PROF_LANE_PIPELINE(lane)             (RAC_PROF_LANES) a lane of the game's pipeline: the summary's busiest lane is one of
+//                                            them, or the GPU (none listed: every lane, and the GPU too with GPU lanes)
 //   RAC_PROF_GPU_LANE(id, name)              (RAC_PROF_GPU_LANES) what the GPU runs, timed by the game: its command buffers'
 //                                            times pushed with gpu_time (enum GpuLane)
 //
@@ -85,6 +87,9 @@
 #ifndef RAC_PROF_STAGE_LANE
 #define RAC_PROF_STAGE_LANE(stage, lane)
 #endif
+#ifndef RAC_PROF_LANE_PIPELINE
+#define RAC_PROF_LANE_PIPELINE(lane)
+#endif
 #ifndef RAC_PROF_GPU_LANE
 #define RAC_PROF_GPU_LANE(id, name)
 #endif
@@ -100,3 +105,4 @@
 #undef RAC_PROF_LANE
 #undef RAC_PROF_STAGE_LANE
 #undef RAC_PROF_GPU_LANE
+#undef RAC_PROF_LANE_PIPELINE

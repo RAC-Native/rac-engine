@@ -356,7 +356,7 @@ struct Summary {
 #endif
 #if RAC_PROF_LANES
     double lane_busy[kLaneCount] = {}, lane_wait[kLaneCount] = {};
-    int lane_bound = -1;  // the lane with the most work a frame (-1: none)
+    int lane_bound = -1;  // the lane with the most work a frame (RAC_PROF_LANE_PIPELINE's; kLaneCount: the GPU's lanes; -1: none)
 #endif
     Bound bound = Bound::None;
     std::string bound_text;

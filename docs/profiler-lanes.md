@@ -163,3 +163,17 @@ need no new mechanism.
   - Left for L4, with rac2's renderer: `set_gpu_info` (rac2's `Resources` fields for Metal and the Vulkan budget, which
     the engine's struct lacks; changing that struct changes every game's units that read it, so it waits for rac2's
     switch), and the dump's GPU wording for pushed lanes ("frames read back").
+- **L4's proof, ready before rac2 switches** (on `profiler-l3`): `tests/profiler_replay/rac2/`.
+  - `rac_game/profiler_zones.def` is a draft of rac2's zones.def: its 20 stages in its order (kFrameCap as `kPacing`), its
+    lanes and GPU lanes, `kGameThreadWait` and `kProfiler` after them, and `RAC_PROF_LANE_PIPELINE` for the four lanes
+    rac2's bottleneck looks at.
+  - `run.sh <engine> <rac2 tree>` builds rac2's own `src/profiler/host_profiler.cpp` (read only, 6e2013c) and the
+    engine's into one program. The same events go to both on the same threads: every lane's nested zones, vsyncs and
+    pushed command buffers.
+  - It compares each frame's period, stage times, GPU lanes, command buffers and vsyncs, then the summaries (fps, p99,
+    1 % low, each lane's work and waits, the GPU lanes, the busiest). Result: 15,585 checks, none differ.
+  - What it took in the engine: a lane's self time and a GPU lane's time are cut to whole nanoseconds / microseconds as
+    rac2 cuts them, and the busiest lane follows rac2's rule (`RAC_PROF_LANE_PIPELINE`, then the GPU,
+    `Summary::lane_bound == kLaneCount`).
+  - Not compared: rac2's text (its dump and `bound_text`, which speak of vsyncs a second), `name_gs_lane`, `set_gpu_info`
+    and the sampler / stall dump (L5). Those are rac2's switch, at its gate.

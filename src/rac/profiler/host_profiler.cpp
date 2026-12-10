@@ -605,7 +605,7 @@ void zone_end(int idx) {
         while (t_ldepth > d) {
             const LaneOpen& z = t_lstack[--t_ldepth];
             const double incl = t1 - z.t0;
-            g_lane_ns[z.stage].fetch_add(std::llround(std::max(0.0, incl - z.child) * 1e6), std::memory_order_relaxed);
+            g_lane_ns[z.stage].fetch_add(static_cast<int64_t>(std::max(0.0, incl - z.child) * 1e6), std::memory_order_relaxed);  // (rac2's rounding)
             if (t_ldepth > 0) t_lstack[t_ldepth - 1].child += incl;
             if (g_trace_on.load(std::memory_order_relaxed)) {
                 std::lock_guard<std::mutex> lk(g_jobs_mutex);
@@ -743,7 +743,7 @@ uint64_t vsyncs_total() { return g_vsync_total.load(std::memory_order_relaxed); 
 const char* gpu_lane_name(int g) { return kGpuLaneNames[std::clamp(g, 0, kGpuLaneCount - 1)]; }
 void gpu_time(GpuLane g, double begin_ms, double end_ms, double submit_ms) {
     if (!on() || g < 0 || g >= kGpuLaneCount) return;
-    g_gpu_lane_us[g].fetch_add(std::llround(std::max(0.0, end_ms - begin_ms) * 1000.0), std::memory_order_relaxed);
+    g_gpu_lane_us[g].fetch_add(static_cast<int64_t>(std::max(0.0, end_ms - begin_ms) * 1000.0), std::memory_order_relaxed);  // (rac2's rounding)
     g_gpu_lane_n[g].fetch_add(1, std::memory_order_relaxed);
     if (g_trace_on.load(std::memory_order_relaxed)) {
         std::lock_guard<std::mutex> lk(g_jobs_mutex);
@@ -1056,7 +1056,6 @@ Summary summarize(int frames) {
     for (int l = 0; l < kLaneCount; ++l) {
         m.lane_busy[l] *= inv;
         m.lane_wait[l] *= inv;
-        if (m.lane_busy[l] > 0.0 && (m.lane_bound < 0 || m.lane_busy[l] > m.lane_busy[m.lane_bound])) m.lane_bound = l;
     }
 #endif
 #if RAC_PROF_PARTS
@@ -1129,6 +1128,21 @@ Summary summarize(int frames) {
         std::snprintf(t, sizeof t, "No single bottleneck (main thread work %.2f, GPU %.2f, waits %.2f of %.2f ms)", m.main_work, gpu_load, m.waits, P);
     }
     m.bound_text = t;
+#if RAC_PROF_LANES
+    {  // the busiest of the pipeline's lanes (RAC_PROF_LANE_PIPELINE; none listed: every lane) and the GPU's lanes (rac2's rule)
+        bool pipe[kLaneCount] = {}, any = false;
+#define RAC_PROF_LANE_PIPELINE(ln) pipe[ln] = any = true;
+#include <rac/profiler/zones.def>
+        double top = 0;
+        for (int l = 0; l < kLaneCount; ++l)
+            if ((pipe[l] || !any) && m.lane_busy[l] > top) top = m.lane_busy[l], m.lane_bound = l;
+#if RAC_PROF_GPU_LANES
+        double gl = 0;
+        for (int g = 0; g < kGpuLaneCount; ++g) gl += m.gpu_lane[g];
+        if ((m.gpu_kernel >= 0 ? m.gpu_kernel : gl) > top) m.lane_bound = kLaneCount;
+#endif
+    }
+#endif
     return m;
 }
 
@@ -1329,6 +1343,7 @@ void dump(std::FILE* f, int frames, bool with_gl_scan) {
     for (int l = 0; l < kLaneCount; ++l)
         std::fprintf(f, "[profiler]   lane %-31s work %.3f ms/frame, waits %.3f ms/frame%s\n", kLaneNames[l], m.lane_busy[l], m.lane_wait[l],
                      l == m.lane_bound ? " (the busiest)" : "");
+    if (m.lane_bound == kLaneCount) std::fprintf(f, "[profiler]   the busiest: the GPU\n");
 #endif
 #if RAC_PROF_GPU_LANES
     for (int g = 0; g < kGpuLaneCount; ++g)
