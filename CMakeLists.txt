@@ -18,6 +18,7 @@
 #   set(RAC_KNOB_JOBS_ONE_CALLER 0)    # configure without them: src/rac/<module>/CMakeLists.txt)
 #   set(RAC_KNOB_VK_RAY_TRACING 0)
 #   set(RAC_GAME_MODULES pad platform) # (optional) the modules it uses, the ones they need added; unset: all of them
+#   set(RAC_GAME_OPT_IN content)       # (optional, with RAC_GAME_MODULES unset) the opt-in modules it takes besides them
 #   add_subdirectory(engine)           # the submodule; -DRAC_ENGINE_DIR=<checkout> for local engine work
 #
 # Then link the modules it uses, PRIVATE, by the program and tools only (never by the game's generated units):
@@ -74,6 +75,7 @@ set(RAC_ENGINE_NEEDS_ps2 platform)
 if(RAC_KNOB_EE_SESSION)  # (rac1's ee_memory: rac::verify's guard)
     list(APPEND RAC_ENGINE_NEEDS_ps2 verify)
 endif()
+set(RAC_ENGINE_NEEDS_content platform)  # (cook_tools: run_quiet, python_program)
 rac_engine_choose_modules(RAC_ENGINE_CHOSEN)
 foreach(_rac_m IN LISTS RAC_ENGINE_CHOSEN)
     if(_rac_m STREQUAL "vk_safety")

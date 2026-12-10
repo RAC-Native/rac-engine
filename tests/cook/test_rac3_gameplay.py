@@ -90,6 +90,10 @@ def main(argv):
     for n in [0, 1, 2, 3, 4, 17, 18, 19, 273, 274, 4093, 4094, 4095, 4096, 4097, 70000] + [rnd.randrange(1, 20000) for _ in range(300)]:
         d = bytes(rnd.randrange(256) for _ in range(n))
         check(g.wad_decompress(g.wad_compress_stored(d)) == d, f"stored WAD LZ of {n} bytes")
+        # (matches: few symbols, runs, far copies past 0x4000 and 0x8000, long ones)
+        a = max(1, rnd.randrange(1, 8))
+        m = bytes(rnd.randrange(a) for _ in range(n // 2)) + bytes([7]) * (n // 7) + d[: n // 3] + d[: n // 5]
+        check(g.wad_decompress(g.wad_compress(m)) == m, f"WAD LZ with matches of {len(m)} bytes")
     if len(argv) > 1:
         iso = argv[1]
         check(g.survey(iso) == 0, "survey on the disc")

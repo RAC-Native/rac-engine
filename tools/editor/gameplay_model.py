@@ -24,8 +24,9 @@ def _f32(v):
 
 
 class Instance:
-    def __init__(self, eid, kind, index, record):
+    def __init__(self, eid, kind, index, record, game="rac3"):
         self.id = eid
+        self.game = game          # its file's layout (rac3_gameplay.LAYOUTS)
         self.kind = kind
         self.index = index        # its place in its kind's block
         self.record = record      # the document's record (edited in place)
@@ -65,8 +66,8 @@ class Instance:
         rec = json.loads(line)
         if not isinstance(rec, dict):
             raise ValueError("a record is a JSON object")
-        size = rac3_gameplay.KINDS[self.kind][2]
-        rac3_gameplay.encode_record(self.kind, size, rec)  # (refuses a field it does not know before anything changes)
+        size = rac3_gameplay.layout(self.game)[1][self.kind][2]
+        rac3_gameplay.encode_record(self.kind, size, rec, self.game)  # (refuses a field it does not know before anything changes)
         self.record.clear()
         self.record.update(rec)
 
@@ -82,7 +83,7 @@ class GameplayModel:
     def entities(self, all_lines=False):
         out = []
         for kind, i, rec in rac3_gameplay.instances(self.doc):
-            out.append(Instance(len(out) + 1, kind, i, rec))
+            out.append(Instance(len(out) + 1, kind, i, rec, self.doc["game"]))
         return out
 
     def entity(self, eid):
