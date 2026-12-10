@@ -199,7 +199,7 @@ touches a game waits for that game's quiet point.
 |---|---|---|---|
 | N0 | the contracts of section 4: `PlayerId` / `ViewId` / pad slot in camera C2 and the first stage-B facades; RAC3's `kMaxViews` 4; the pad record; the determinism rules written into DESIGN.md | nothing | the descriptions compile against the contracts; every object byte-identical (as camera C2) |
 | **N1 (done, branch `net`)** | `rac::net`'s protocol and transport: packets, versions, capabilities, the three channels, the handshake, LAN discovery, UDP on POSIX / Winsock, a simulated network (section 9) | nothing | `tests/net`: 4 programs, under ASan / UBSan; rac1's and rac3's objects byte-identical (section 9.8) |
-| N2 (in progress, branch `net`) | the session layer on N1. **Done**: blocks (9.6b), the session with its lobby and player table (9.9), encryption (9.10). **Left**: NAT traversal and a relay, a headless `rac-net-server` program in this repository | N1 | `tests/net`; later NAT behind two routers |
+| N2 (in progress, branch `net`) | the session layer on N1. **Done**: blocks (9.6b), the session with its lobby and player table (9.9), encryption (9.10), the relay (9.12), the LAN list (9.13), the dedicated host and `rac-net-server` (9.14). **Left**: NAT hole punching over the relay (planned in 9.15) | N1 | `tests/net`; later NAT behind two routers |
 | N3 | determinism across machines: the same tour on Linux / Windows / macOS, x86-64 / AArch64, RAM hash compared every frame; streaming sync where it is not yet | N0 | identical RAM hashes on every platform |
 | N4 | local multiplayer in the ports: RAC3's second program (multiplayer.md section 0, steps 1 to 4) and its split screen; Deadlocked's phase 8 (Matteo's repository, his timing). The pads per slot through the record; one view drawn full screen | the ports' own stages | each game's gate; a split-screen tour as a golden |
 | N5 | model 1, delay-based lockstep: remote players as local slots, desync detection by RAM hash, a resync by state transfer. **The engine's part is done** (9.11: `Lockstep`, proven on a toy simulation); left: a game driving it (its pad record, its RAM hash), the resync | N2, N3, N4, state save (section 4 item 5, first form) | a two-machine tour whose traces equal a local two-pad tour's golden |
@@ -454,3 +454,102 @@ four players (one machine with two), over a network of 30 ms + up to 20 ms jitte
 every machine's state hash equals, at every one of 600 ticks, a single-machine run fed the inputs each player gave. A machine
 whose state goes wrong after tick 290 is reported at the checksum of tick 300, on all three machines, naming it. A member
 who leaves at tick 200: the other two go on to tick 500 in agreement, and up to tick 200 they match the reference.
+
+**A dedicated host** (no player of its own: 9.14) runs the same host side: it completes each tick from the guests' records
+only and relays it, and never submits. It has no hash of its own, so it compares the guests' hashes among themselves once
+every live guest has reported a tick: the members outside the majority are named; on a tie (two guests that differ) all of
+them are, since nothing says which one is right. `LockstepConfig::lead` sets how far ahead of `tick()` input may be
+submitted (default: the delay); rollback (N6) raises it by its prediction window.
+
+### 9.12 The relay: through any NAT (N2)
+
+Most players are behind a home router (a NAT) and cannot accept a connection; a relay is the way that always works.
+`RelayServer` (`rac/net/relay.h`) is a small program anyone can run (`rac-net-server --relay`, 9.14) on a machine with an
+open UDP port; `RelayTransport` is a Transport over the player's own UDP socket, so a Session or an Endpoint runs over it
+unchanged:
+
+- **The host registers** and gets a **session code** (32 bits, random) to give its friends; **a guest joins with the code**
+  and learns the host's relay address (`Address::relay(id)`, shown as `relay:<id>`). The guest's Session then joins that
+  address as it would an IP.
+- **Forwarding**: a client's datagram to `relay:<id>` goes to the relay, which delivers it to that client, only within the
+  same session; anything else is dropped and counted.
+- **End to end**: the Endpoints' handshake and encryption (9.10) run through the relay. The relay sees sealed packets, their
+  sizes and who talks to whom, never a plaintext (the test checks every byte the relay received).
+- **No amplification, no state for free**: requests are padded to 256 bytes and every answer is smaller; one datagram in is
+  at most one out. A client is forgotten after 30 s of silence (a host's session with it); clients send a keepalive every
+  5 s. A client whose relay stops answering for 30 s fails (`failed()`): the game says so.
+- **Its own wire** (magic `RACR`), outside the protocol's version prefix: a relay knows nothing of games, so any build of any
+  game can use any relay. Changes to it follow 9.3's rules (new kinds are added; an unknown kind is dropped).
+
+Left for later, each additive: codes shown as short words (now a number), a relay list in the launcher, rate limits per
+address, a relay that forwards over IPv6 to IPv4 clients.
+
+Proof: `net_relay`: a host and two guests run a whole Session (lobby, ready, start, a guest-to-guest message) through a
+relay on the simulated network; nothing the relay received contains the message or a player's name; 40 s of play keep
+everyone registered; a wrong code is refused, an unpadded request gets no answer, a forward to another session's host or from
+a stranger is dropped; a silent host and its guest expire and another session stays; a host whose relay is gone fails.
+
+### 9.13 The LAN list (N2)
+
+`LanBrowser` (`rac/net/lan.h`) is what a "join a game" menu reads: every second it asks the LAN (the broadcast address, or
+one address) which servers of this game are there (9.2's DISCOVER and ANNOUNCE) and keeps each answer: its address, round
+trip, players and limit, its info (the game's blob: a name, a mode, a map), its protocol version and build, and two flags,
+`compatible` (the same protocol major: it can be joined) and `same_build`. A server silent for 3.5 s leaves the list;
+`revision()` changes whenever the list does, so a menu redraws only then. Servers of other games do not answer at all (the
+game id is in the query).
+
+Proof: `net_lan`: two servers of the game and one of another, 10 ms each way: both found (not the other), their info, a
+round trip of two legs, the build difference shown; a client joining one is followed at the next query; a server gone is
+dropped after the expiry.
+
+### 9.14 The dedicated host and `rac-net-server` (N2)
+
+`DedicatedHost` (`rac/net/dedicated.h`) hosts a game without playing in it: it opens a lobby (a Session host with no local
+player, discoverable on the LAN with its name as the info), starts the game when at least `min_players` are in and all of
+them have stayed ready for `start_delay`, runs Lockstep's host side (9.11's dedicated form) and logs desyncs, and opens a
+fresh lobby when every guest has left. A game can embed it ("host without playing"); `rac-net-server` is the program:
+
+```
+rac-net-server --relay [--port 47110]
+rac-net-server --dedicated --game-id 3 --sim <the build's sim id> --name "Dinos Arena" [--port 47100]
+               [--min-players 2] [--max-players 4] [--input-size 16] [--delay 3] [--checksum 60] [--start-delay 2000]
+               [--via-relay relay.example.org:47110]      (behind a NAT: register with a relay, print the code)
+```
+
+It is built on its own (`cmake -S tools/net_server -B <dir>`), with a neutral description and only `net`, so it carries no
+game code and no game data: one binary serves any game, which it tells apart by `--game-id` and `--sim` (only builds that
+require the same `sim:<id>` capability can join, 9.3). Linux, Windows and macOS like the engine. What it does not do yet:
+run a game's simulation (it cannot: it has none; model 3, N8, will need a game's server build), a config file, a status
+page.
+
+Proof: `net_dedicated`: one ready guest does not start a game (the minimum); two do, after the delay and not before; both
+run 200 ticks of lockstep through the host with equal inputs, each slot's records the player's own; when both leave, a fresh
+lobby opens and a new guest joins it. The program itself was run on 127.0.0.1: a relay, a dedicated host on an open port, and
+one through the relay (it printed its code).
+
+### 9.15 NAT traversal: the plan (N2, next)
+
+The relay (9.12) always works but costs a server's bandwidth and a detour. Most home NATs let two players talk directly if
+both send first ("hole punching"); the plan adds that on top of the relay without changing it:
+
+1. **Rendezvous on the relay.** The relay already sees each client's public address (the source of its requests). A new
+   request kind, *PUNCH-INFO*, asks the relay for the other client's public address and the local addresses it reported
+   (LAN IPs, for two players behind the same router). Old relays ignore it (an unknown kind), and the clients stay relayed.
+2. **Punching.** Both clients send small padded *PROBE* datagrams to every candidate address of the other, a few times over
+   a second, from the same socket the relay knows them by (so the NAT's mapping is the one the relay saw). The first probe
+   answered gives a direct path.
+3. **Switching paths under the session.** `RelayTransport` keeps the peer's virtual address (`relay:<id>`) and only changes
+   how it reaches it: direct when a path is proven, the relay otherwise. The Endpoint above sees no change; its encryption
+   already authenticates every packet, so a probe cannot inject traffic. Keepalives keep the direct mapping open; when the
+   direct path goes quiet the transport falls back to the relay at once.
+4. **When it fails** (symmetric NATs, some mobile networks): the game stays relayed, which is correct, only slower. The
+   launcher can show "direct" or "relayed" per player.
+5. **STUN** in its standard form (RFC 8489) is not needed: the relay's view of the address is the same information. A game
+   that wants to host on an open port can ask a relay "what is my public address and does my port answer" (a *REFLECT*
+   kind) to tell its players the address to type; UPnP / NAT-PMP port mapping on the host's router is a later extra (it is
+   often off).
+6. **IPv6**: two players with global IPv6 addresses connect directly with no NAT; the relay offers its IPv6 address as a
+   candidate too.
+
+Proof planned: the simulated network gains NAT models (full cone, restricted, port-restricted, symmetric), and a test
+punches through each pair that allows it and falls back for the rest; then two real routers.
