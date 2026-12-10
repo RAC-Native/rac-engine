@@ -190,3 +190,12 @@ need no new mechanism.
   the main lane's stage `kProfiler`; rac2's never did. On a real tour the main lane's work is therefore higher by the
   profiler's own time. In the replay the clock does not move inside `frame_mark`, so it is 0 there. The busiest lane is
   not affected, because rac2's rule leaves the main lane out.
+- **L5, the tools** (branch `profiler-l5`, 2026-12-10): rac2's sampler and stall dump are in the engine
+  (`rac/profiler/sample_prof.{h,cpp}`, `rac/profiler/stall_dump.{h,cpp}`, namespace `rac::stall`), from rac2-native-game
+  6e2013c with `rac2::` -> `rac::` and `RAC2_` -> the game's prefix (`RAC_ENV`).
+  - Opt-in: `RAC_KNOB_PROFILER_TOOLS 1` compiles them and has `thread_name` start the sampler. The sampler needs
+    `RAC_PROF_VSYNC 1`.
+  - Unset (rac1, rac3): no new unit, and `host_profiler.cpp` is still engine-1.0's object with both games' flags.
+  - `tests/profiler_replay/tools/run.sh <engine>`: the sampler writes its samples, and the stall dump fires, names the
+    stopped thread's wait and ends the process with 86.
+  - rac2 at its gate: knob 1, then `rac2::stall` -> `rac::stall` and its `profiler/sample_prof.h` include -> the engine's.

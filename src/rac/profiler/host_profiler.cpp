@@ -20,6 +20,9 @@ using GLuint64 = std::uint64_t;
 #endif
 
 #include <rac/platform/platform.h>
+#if RAC_KNOB_PROFILER_TOOLS
+#include <rac/profiler/sample_prof.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -777,8 +780,16 @@ int stage_lane(int st) { return kStageLanes.lane[std::clamp(st, 0, kStageCount -
 #endif
 
 void thread_name(const char* name) {
+#if RAC_KNOB_PROFILER_TOOLS
+    {
+        std::lock_guard<std::mutex> lk(g_jobs_mutex);
+        g_thread_names[platform::thread_id()] = name;
+    }
+    sample_thread_named(name);  // (<prefix>SAMPLE_PROF: sample_prof.h)
+#else
     std::lock_guard<std::mutex> lk(g_jobs_mutex);
     g_thread_names[platform::thread_id()] = name;
+#endif
 }
 
 void request() { S().requested = true; }
