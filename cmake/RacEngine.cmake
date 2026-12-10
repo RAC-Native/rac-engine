@@ -3,7 +3,7 @@
 #   rac_engine_check_game()      the description's variables are set and sane, the API levels match, the game's options are in
 #   rac_engine_write_config()    rac_game_config.h (build dir) and the INTERFACE target rac_game_config (linked PRIVATE)
 #   rac_engine_choose_modules(<var>)   the modules to add, in RAC_ENGINE_MODULES' order: RAC_GAME_MODULES and what they need
-#                                (RAC_ENGINE_NEEDS_<module>), or all when the game does not set it
+#                                (RAC_ENGINE_NEEDS_<module>), or all but RAC_ENGINE_OPT_IN_MODULES when the game does not set it
 #   rac_engine_add_module(<name> [SOURCES ...] [DEPS ...] [PRIVATE_DEPS ...])   a module's target rac_<name>, alias rac::<name>:
 #                                static with SOURCES, else header-only (INTERFACE); DEPS are PUBLIC (its headers need them),
 #                                PRIVATE_DEPS only its .cpp files (a static library passes them on to the link alone)
@@ -89,7 +89,22 @@ endfunction()
 
 function(rac_engine_choose_modules out)
     if(NOT DEFINED RAC_GAME_MODULES)
-        set(${out} ${RAC_ENGINE_MODULES} PARENT_SCOPE)
+        set(_all ${RAC_ENGINE_MODULES})
+        if(RAC_ENGINE_OPT_IN_MODULES)
+            list(REMOVE_ITEM _all ${RAC_ENGINE_OPT_IN_MODULES})  # (opt-in modules: only when named)
+        endif()
+        foreach(_m IN LISTS RAC_GAME_OPT_IN)  # (a game on "all of them" that takes some opt-in ones too: rac3's content, M8)
+            if(NOT _m IN_LIST RAC_ENGINE_OPT_IN_MODULES)
+                message(FATAL_ERROR "rac-engine: RAC_GAME_OPT_IN names '${_m}'; the opt-in modules are: ${RAC_ENGINE_OPT_IN_MODULES}.")
+            endif()
+        endforeach()
+        set(_chosen "")
+        foreach(_m IN LISTS RAC_ENGINE_MODULES)
+            if(_m IN_LIST _all OR _m IN_LIST RAC_GAME_OPT_IN)
+                list(APPEND _chosen ${_m})
+            endif()
+        endforeach()
+        set(${out} ${_chosen} PARENT_SCOPE)
         return()
     endif()
     set(_want core)

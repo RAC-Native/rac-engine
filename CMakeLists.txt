@@ -20,6 +20,7 @@
 #   set(RAC_KNOB_JOBS_ONE_CALLER 0)    # configure without them: src/rac/<module>/CMakeLists.txt)
 #   set(RAC_KNOB_VK_RAY_TRACING 0)
 #   set(RAC_GAME_MODULES pad platform) # (optional) the modules it uses, the ones they need added; unset: all of them
+#   set(RAC_GAME_OPT_IN content)       # (optional, with RAC_GAME_MODULES unset) the opt-in modules it takes besides them
 #   add_subdirectory(engine)           # the submodule; -DRAC_ENGINE_DIR=<checkout> for local engine work
 #
 # Then link the modules it uses, PRIVATE, by the program and tools only (never by the game's generated units):
@@ -56,10 +57,14 @@ set(RAC_ENGINE_MODULES
     vk        # stage A2 (the device context)
     mtl       # the GPU device on Metal (rac::gpu::Device, docs/gpu-device.md; macOS, RAC_KNOB_MTL_GPU_DEVICE)
     verify    # stage A3 (the behaviour trace's file, the bridge guard's core)
+    gs        # the PS2 GS replica shared by rac2 and Deadlocked (docs/gs.md; opt-in, below)
     ps2       # stage A4 / A5 (the PS2 runtime)
     facade    # stage B (contracts the games implement)
     engine    # stage D (shared game code on the description)
 )
+# The modules a game gets only by naming them in RAC_GAME_MODULES: with RAC_GAME_MODULES unset ("all of them") these are
+# left out, so a game's build stays what it was when one is added (docs/modding.md, section 11, M0).
+set(RAC_ENGINE_OPT_IN_MODULES gs)
 # What a module needs of the others (core: every one's), for a game that chooses its modules. The same as the DEPS and
 # PRIVATE_DEPS of src/rac/<module>/CMakeLists.txt.
 set(RAC_ENGINE_NEEDS_io platform)

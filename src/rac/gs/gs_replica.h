@@ -1,0 +1,315 @@
+#pragma once
+// rac/gs/gs_replica.h -- the PS2's Graphics Synthesizer as the games' native ports keep it (docs/gs.md): the GS registers, the
+// GIF paths' tags (PACKED / REGLIST / IMAGE), the 4 MB local memory with its page / block / column layouts, the host <-> local
+// transfers, the textures decoded as the memory holds them at each kick (CLUT, TEXA, the mip levels' TEX0) with a cache by the
+// bytes they read, and each drawing kick kept as a primitive with the drawing state it was kicked with. The replica draws no
+// pixels: a host (gs_raster.h, or a GPU core) draws its primitives.
+//
+// From rac2-native-game's runtime/gs/gs_emu (polish 9883cd7), namespace rac2::gs. Left in rac2 (docs/gs.md section 7): the
+// VIF1 chain walk and its skips / substitutes / effects ranges, the MRP's records (ties, tfrags, the sky), the 2D's reader, the
+// wide picture's rules (squeeze_2d), the frame's IMAGE transfers as primitives of type 7, the VU programs' triangle tags made at
+// once (packed_tris: the same primitives as the register path, faster). What the game adds reaches the replica through Hooks.
+//
+// Env (RAC_ENV): GS_CHECK (testing: 1 the texture decode's fast loops against texel(), 2 the uploads' against write_pixel),
+// NO_TEX_CONTENT (testing: no decode taken by content), TEX_STATS (testing: decode counts on stderr).
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace rac::gs {
+
+constexpr uint32_t kVram = 4u * 1024 * 1024;
+
+struct Vertex {
+    float x = 0, y = 0;  // pixels, XYOFFSET removed
+    uint32_t z = 0;
+    uint8_t r = 0, g = 0, b = 0, a = 0;
+    float q = 1.0f, s = 0, t = 0;  // ST / Q
+    float u = 0, v = 0;            // UV, texels
+    uint8_t fog = 0;
+};
+
+// The drawing state a primitive was kicked with (raw GS register values, the context's).
+struct DrawState {
+    uint64_t prim = 0, tex0 = 0, tex1 = 0, clamp = 0, alpha = 0, test = 0, scissor = 0;
+    uint64_t texa = 0, fba = 0, frame = 0, zbuf = 0, colclamp = 0, pabe = 0, fogcol = 0, dthe = 0;
+    uint64_t miptbp1 = 0;   // MIPTBP1: the mip levels 1..3's bases / widths
+    uint64_t xyoffset = 0;  // XYOFFSET of the context: the kicked X / Y are the vertices' x / y x 16 + its x / y
+};
+
+// A texture as the local memory held it when a primitive sampled it (TEX0's size, CLUT and TEXA applied, RGBA with the raw
+// alpha): the memory is rewritten during a frame, so a texture is read at its draw, as the GS does.
+struct TexImage {
+    uint64_t id = 0;    // unique per decode
+    uint64_t prev = 0;  // the decode of the same TEX0/TEXA this one replaces (its memory changed), 0 none
+    int w = 0, h = 0;
+    std::vector<uint32_t> px;
+};
+
+struct Primitive {
+    // 0 point, 1 line, 2 line strip, 3 triangle, 4 strip, 5 fan, 6 sprite (assembled: 1 line, 3 triangle, 6 sprite). The
+    // game's own kinds from 7 on (rac2: 7 a frame's picture, 8 the host's 3D, 9 a tie group, 10 a tfrag group): `record`,
+    // `group`, `n`, `b0` are theirs.
+    int type = 0;
+    DrawState st;
+    std::vector<Vertex> v;                // 2 (line, sprite) or 3 (triangle); a run of triangles: 3n
+    std::shared_ptr<const TexImage> tex;  // textured: its texture at the kick (mipmapped: level mip_lo)
+    bool tex_frame = false;               // textured, `tex` not decoded: the host reads it from a frame it holds (Hooks::tex_frame)
+    // mipmapped (TEX1 MXL > 0): the levels mip_lo + 1 .. mip_lo + mip_n its pixels may sample, their TEX0
+    int mip_lo = 0, mip_n = 0;
+    uint64_t mip_tex0[3] = {};
+    std::shared_ptr<const TexImage> mip_tex[3];
+    bool vu = false;        // kicked by a VU1 program (XGKICK, PATH1)
+    uint32_t vu_start = 0;  // the micro address of the VU1 program that kicked it
+    bool clip = false;      // (the game's) the vertices in clip space, the GPU clips them (rac2's sky)
+    // (the game's, Hooks::kick) its marks: a run of triangles (set_batch_runs) is one primitive only while they are the same
+    // (rac2: moby, sub, wide, fx, fx_id)
+    uint64_t marks = 0;
+    // (the game's kinds) its record, held as long as the primitive; its group; the instances drawn and the first
+    std::shared_ptr<const void> record;
+    uint32_t group = 0, n = 1, b0 = 0;
+};
+
+class Gs;
+
+// What a game adds to the replica. Every call is on the replica's thread, in the GIF data's order. The defaults: nothing.
+struct Hooks {
+    virtual ~Hooks() = default;
+    // A drawing kick's primitive, its state, vertices and textures made, before the sink (`marks` 0): the game's marks and
+    // rules; false: not drawn
+    virtual bool kick(Gs& gs, Primitive& p) { (void)gs, (void)p; return true; }
+    // A register written: by the GIF data (`gif`), or by the game (a record's A+D writes, write_reg outside gif())
+    virtual void reg(Gs& gs, uint32_t r, uint64_t v, bool gif) { (void)gs, (void)r, (void)v, (void)gif; }
+    // A GIF transfer, before the replica reads it
+    virtual void gif(Gs& gs, const uint8_t* p, uint32_t qwc) { (void)gs, (void)p, (void)qwc; }
+    // A host -> local transfer starts (TRXDIR 0): its destination rectangle (BITBLTBUF's DBP / DBW / DPSM, TRXPOS's DSAX /
+    // DSAY, TRXREG's RRW / RRH); its last pixel written
+    virtual void upload(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+        (void)bp, (void)bw, (void)psm, (void)x, (void)y, (void)w, (void)h;
+    }
+    virtual void upload_done() {}
+    // A local -> host transfer reads the memory at block `bp`: the host may put there what the GS would hold (its frame)
+    virtual void store_image(uint32_t bp, uint32_t bw, uint32_t psm) { (void)bp, (void)bw, (void)psm; }
+    // Whether the host reads TEX0's texture from a frame it holds (not decoded)
+    virtual bool tex_frame(uint64_t tex0) { (void)tex0; return false; }
+    // An upload changed `n` bytes at `a`, `before` as they were; whether uploads may take the fast loops (false: pixel by pixel,
+    // each change seen here)
+    virtual void pixel_changed(uint32_t a, uint32_t n, const uint8_t* before) { (void)a, (void)n, (void)before; }
+    virtual bool fast_upload() { return true; }
+    // (gif_chain_end) path `path`'s IMAGE tag waiting for data dropped by the game's own reader; whether there was one
+    virtual bool drop_image(int path) { (void)path; return false; }
+    // (testing) a texture decoded anew
+    virtual void decoded(uint64_t tex0, const TexImage& img) { (void)tex0, (void)img; }
+};
+
+class Gs {
+public:
+    Gs();
+    void set_hooks(Hooks* h) { hooks_ = h; }
+    void reset_frame() { prims_.clear(); tag_left_ = 0; }
+    // A GS register write (A+D / REGLIST / the PACKED forms' results).
+    void write_reg(uint32_t reg, uint64_t value);
+    // GIF packets of `qwc` quadwords at `p`, on the path gif_kicked / set_path chose (PATH3 by default).
+    void gif(const uint8_t* p, uint32_t qwc);
+    // The same from a path: `vu` a VU1 program's kick (PATH1, the program at micro address `start`), else VIF1's DIRECT
+    // (PATH2) when `start` is kGifPath2, else the GIF channel (PATH3). Each path keeps its own tag in progress.
+    static constexpr uint32_t kGifPath2 = 0xffffffffu;
+    void gif_kicked(const uint8_t* p, uint32_t qwc, bool vu, uint32_t start) {
+        vu_kick_ = vu;
+        vu_start_ = start;
+        gif_path_ = !vu && start == kGifPath2 ? 1 : 2;
+        gif(p, qwc);
+        gif_path_ = 2;
+        vu_kick_ = false;
+    }
+    int gif_tag_path() const { return vu_kick_ ? 0 : gif_path_; }
+    // A VIF1 chain ended: PATH2's IMAGE tag still waiting for its data is dropped; whether there was one
+    bool gif_chain_end();
+
+    const std::vector<Primitive>& primitives() const { return prims_; }
+    // Each primitive handed to `sink` at its kick instead of kept (drawn there and then: a later texture read sees it). The
+    // sink may move its contents out: the replica fills it again at the next kick
+    using PrimitiveSink = std::function<void(Primitive&)>;
+    void set_primitive_sink(PrimitiveSink sink) { prim_sink_ = std::move(sink); }
+    // (with a sink) consecutive triangles of the same state and marks handed on as one primitive (type 3, 3n vertices) within
+    // one gif() call
+    void set_batch_runs(bool on) { batch_runs_ = on; }
+
+    // A drawing changed the local memory's bytes [lo, hi): the textures read from them are decoded again
+    void note_drawn(uint32_t lo, uint32_t hi);
+    // A texel of the texture TEX0 `tex0` (CLUT applied, TEXA for 16/24 bit): RGBA, alpha raw (0x80 = 1).
+    uint32_t texel(uint64_t tex0, uint64_t texa, int x, int y) const;
+    uint8_t* vram() { return vram_.data(); }
+    const uint8_t* vram() const { return vram_.data(); }
+    uint64_t reg(uint32_t r) const { return regs_[r & 0x7f]; }
+    static constexpr uint32_t kRegs = 0x80;
+    void regs_get(uint64_t* out) const { std::memcpy(out, regs_, sizeof regs_); }
+    void regs_set(const uint64_t* in) { std::memcpy(regs_, in, sizeof regs_); }
+    uint64_t generation() const { return gen_; }  // bumped by every upload into the local memory
+    // Local memory addressing (bytes; PSMT4: half bytes) of pixel (x, y) in a buffer at block `bp` of width `bw` (x 64).
+    static uint32_t addr32(uint32_t bp, uint32_t bw, uint32_t x, uint32_t y);
+    static uint32_t addr16(uint32_t bp, uint32_t bw, uint32_t x, uint32_t y, bool s);
+    static uint32_t addr8(uint32_t bp, uint32_t bw, uint32_t x, uint32_t y);
+    static uint32_t addr4(uint32_t bp, uint32_t bw, uint32_t x, uint32_t y);  // half bytes
+    uint32_t read_pixel(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y) const;
+    // (another thread's: the drawing's) the same, the read not noted for the texture decode in progress
+    uint32_t read_pixel_untracked(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y) const;
+    // n pixels of row y from x0 on, as read_pixel_untracked would read them, the swizzle worked out once a block's row
+    void read_row(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t y, uint32_t x0, uint32_t n, uint32_t* out) const;
+    // read_row's rows from another copy of the local memory, `mem` (4 MiB: a GPU core's own)
+    static void read_row_in(const uint8_t* mem, uint32_t psm, uint32_t bp, uint32_t bw, uint32_t y, uint32_t x0, uint32_t n, uint32_t* out);
+    void write_pixel(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y, uint32_t v);
+    void write_pixel_raw(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y, uint32_t v);
+    // A w x h CT32 picture written at block bp (bw x 64 wide) at once, the memory's change noted once
+    void write_ct32_rect(uint32_t bp, uint32_t bw, uint32_t w, uint32_t h, const uint32_t* px);
+    std::shared_ptr<const TexImage> texture_at_kick(uint64_t tex0, uint64_t texa);
+    bool decode_fast(uint64_t tex0, uint64_t texa, TexImage& img) const;  // (texel()'s loops by format, with the read ranges)
+    // A primitive's textures at its kick (mipmapped: its levels'); `frame_hook`: Hooks::tex_frame asked
+    void kick_textures(Primitive& p, bool frame_hook = true);
+    // The drawing state of context `ctx` for PRIM `prim` and XYOFFSET `off`
+    void fill_state(DrawState& s, uint64_t prim, int ctx, uint64_t off) const;
+    static bool mipmapped(const DrawState& s);
+    static bool mip_two(uint64_t tex1);
+    int mip_level(uint64_t tex1, float q);
+    // mip_level's arithmetic with TEX1's fields worked out once (for many Qs of one state: no memo)
+    struct LodConst {
+        uint64_t tex1 = 0;
+        uint32_t mxl = 0;
+        float k = 0, scale = 1;
+        bool two = false, fixed = false;
+    };
+    static LodConst lod_const(uint64_t tex1);
+    static int mip_level_c(const LodConst& c, float q);
+    static uint64_t mip_level_tex0(const DrawState& s, int level);
+    void mip_textures(Primitive& p, int lo, int hi);
+
+    // The local -> host transfer (TRXDIR 1): the pixels of BITBLTBUF's source rectangle, packed as its format packs them.
+    bool image_read_pending() const { return rd_left_ != 0; }
+    uint32_t read_image(uint8_t* dst, uint32_t qwc);  // up to `qwc` quadwords of it into `dst`; the quadwords given
+    uint64_t finish_count() const { return finish_count_; }  // FINISH's writes so far
+
+private:
+    template <bool kTrack>
+    uint32_t read_pixel_t(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y) const;
+    void vertex_kick(const Vertex& v, bool draw);
+    void sink_prim(Primitive& p);
+    void packed(const uint8_t* q, uint32_t reg);
+    void image_data(const uint8_t* p, uint32_t bytes);
+    bool image_data_fast(const uint8_t* p, uint32_t bytes);  // (image_data's loops by format; false: not one of them)
+    void start_image_read();
+    void end_upload();
+
+    Hooks* hooks_ = nullptr;
+    std::vector<uint8_t> vram_;
+    uint64_t regs_[0x80] = {};
+    Vertex cur_;  // RGBAQ / ST / UV / FOG accumulated
+    std::vector<Vertex> queue_;
+    // the host -> local transfer in progress
+    bool xfer_ = false;
+    uint32_t xx_ = 0, xy_ = 0;
+    std::vector<uint8_t> xpend_;  // partial pixels between packets (24 bit)
+    // the local -> host transfer in progress: its pixels packed, the bytes not yet read
+    std::vector<uint8_t> rd_;
+    size_t rd_pos_ = 0, rd_left_ = 0;
+    uint64_t finish_count_ = 0;
+    std::vector<Primitive> prims_;
+    PrimitiveSink prim_sink_;
+    uint64_t tex_uses_ = 0, draw_uses_ = 0;  // (note_drawn: a texture read since the last drawing starts a new log entry)
+    bool draw_open_ = false;
+    // the GIF tag in progress (its data left: quadwords, or REGLIST double words)
+    uint32_t tag_left_ = 0, tag_flg_ = 0, tag_nreg_ = 1, tag_reg_ = 0;
+    uint64_t tag_regs_ = 0;
+    // (the tags of the paths not being read: tag_* above are path tag_path_'s; gif() swaps them)
+    struct PathTag {
+        uint32_t left = 0, flg = 0, nreg = 1, reg = 0;
+        uint64_t regs = 0;
+    };
+    PathTag path_tags_[3];
+    int tag_path_ = 2, gif_path_ = 2;
+    void gif_switch_path(int path) {
+        if (path == tag_path_) return;
+        path_tags_[tag_path_] = {tag_left_, tag_flg_, tag_nreg_, tag_reg_, tag_regs_};
+        const PathTag& t = path_tags_[path];
+        tag_left_ = t.left, tag_flg_ = t.flg, tag_nreg_ = t.nreg, tag_reg_ = t.reg, tag_regs_ = t.regs;
+        tag_path_ = path;
+    }
+    bool vu_kick_ = false;       // the GIF data being read comes from the VU1 (path 1)
+    uint32_t vu_start_ = 0;      // (its program's micro address)
+    bool reading_gif_ = false;   // (inside gif(): its register writes are the data's)
+    Primitive kick_;             // (vertex_kick's primitive, handed to the sink)
+    Primitive run_;              // (batch_runs_: the triangles of one state so far, not handed on yet)
+    bool run_open_ = false, batch_runs_ = false;
+    static constexpr size_t kRunMax = 3 * 256;  // (a run's vertices at most)
+    void flush_run() {
+        if (!run_open_) return;
+        run_open_ = false;
+        prim_sink_(run_);
+    }
+    // (vertex_kick's last LODs, by TEX1 and Q's bits: a strip's vertices come back in the next kicks)
+    struct LodMemo {
+        uint64_t tex1 = ~0ull;
+        uint32_t q = 0;
+        int level = 0;  // the level the LOD picks (MMIN 3 / 5: its floor)
+    };
+    LodMemo lod_memo_[4];
+    unsigned lod_next_ = 0;
+    uint64_t gen_ = 0;
+    // the textures read since the memory last changed (TEX0 without CLD, TEXA) -> image, valid while the local memory it read,
+    // [rd_lo, rd_hi), has not changed since `seq`
+    struct TexSnap {
+        uint64_t gen = ~0ull;
+        std::shared_ptr<const TexImage> img;
+        uint64_t seq = 0;
+        uint32_t rd_lo[2] = {0, 0}, rd_hi[2] = {0, 0};  // the texture's bytes, and its CLUT's
+    };
+    struct TexKeyHash {
+        size_t operator()(const std::pair<uint64_t, uint64_t>& k) const { return static_cast<size_t>((k.first * 0x9e3779b97f4a7c15ull) ^ (k.second + (k.first >> 29))); }
+    };
+    std::unordered_map<std::pair<uint64_t, uint64_t>, TexSnap, TexKeyHash> tex_snaps_;
+    TexSnap* last_snap_ = nullptr;  // (the last lookup's; the map's nodes do not move)
+    uint64_t last_snap_tex0_ = 0, last_snap_texa_ = 0;
+    uint64_t tex_ids_ = 0;
+    // decodes by content: (TEX0 without CLD, TEXA, a hash of the bytes they read) -> image
+    struct TexByContent {
+        std::shared_ptr<const TexImage> img;
+        uint64_t last = 0;  // tex_uses_ when last taken
+    };
+    std::unordered_map<uint64_t, TexByContent> tex_content_;
+    // (texture_at_kick's caches: the replica's thread and the drawing one, a texture decoded again, both decode)
+    struct TexMutex : std::recursive_mutex {  // (a copy of the replica: a mutex of its own)
+        TexMutex() = default;
+        TexMutex(const TexMutex&) : std::recursive_mutex() {}
+        TexMutex& operator=(const TexMutex&) { return *this; }
+    };
+    TexMutex tex_mu_;
+    uint64_t tex_content_px_ = 0;  // texels held by tex_content_
+    uint64_t content_key(uint64_t tex0, uint64_t texa, const uint32_t lo[2], const uint32_t hi[2]) const;  // 0: too wide to hash
+    void content_put(uint64_t key, const std::shared_ptr<const TexImage>& img);
+    // the writes that changed the local memory's bytes: [lo, hi) per run of changes, numbered
+    struct WrRange {
+        uint64_t seq;
+        uint32_t lo, hi;
+    };
+    std::vector<WrRange> wr_log_;
+    uint64_t wr_seq_ = 0;    // the last number given
+    uint64_t wr_floor_ = 0;  // the log is complete after this number
+    bool wr_open_ = false;   // the last entry still takes changes
+    void note_change(uint32_t a, uint32_t n);
+    bool snap_stale(const TexSnap& s) const;
+    mutable bool rd_track_ = false;  // a texture decode notes the bytes it reads
+    mutable uint32_t rd_lo_[2] = {0xffffffffu, 0xffffffffu}, rd_hi_[2] = {0, 0};
+    mutable int rd_slot_ = 0;  // 0: the texture's pixels, 1: its CLUT
+};
+
+// The local memory's bytes [first, second) a transfer's rectangle writes: from its blocks (the whole pages' rows, for the depth
+// formats), not wrapping past the memory's end
+std::pair<uint32_t, uint32_t> transfer_bytes(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+
+}  // namespace rac::gs

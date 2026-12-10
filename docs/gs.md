@@ -101,8 +101,11 @@ the rest of the MRP. A gap found while porting is a facade change, made first an
 | Step | What | Proof |
 |---|---|---|
 | G0 | this design | |
-| G1 | `src/rac/gs/`: the replica from rac2 at a pin; the core without the MRP (its branches behind `Hooks`, null); the shaders on the facade's bindings; the row and present helpers | builds with rac2's flags; the selftests (gpu_vk, gpu_metal) unchanged |
-| G2 | `tests/gs`: the game-free reference test (section 4.1) | every Vulkan device here and on CI, Metal on CI |
+| G1a | `src/rac/gs/gs_replica`: the replica from rac2 at a pin, the game's parts behind `rac::gs::Hooks` (section 8) | **done**: builds with gcc, clang, devkitPPC; rac1 and rac3 objects unchanged |
+| G1b | `src/rac/gs/gs_raster`: the software GS, the reference | **done** (its depth buffers per replica) |
+| G2a | `tests/gs`: the engine's replica and raster against rac2's, the same GIF data (section 8) | **done**: the same, byte for byte |
+| G1c | the core without the MRP (its branches behind `Hooks`, null); the shaders on the facade's bindings; the row and present helpers | builds with rac2's flags; the selftests (gpu_vk, gpu_metal) unchanged |
+| G2b | `tests/gs`: the core on the facade against gs_raster (section 4.1) | every Vulkan device here and on CI, Metal on CI |
 | G3 | the A/B on rac2's headless GS and its tours | pictures and traces byte-identical, or each difference reported |
 | G4 | rac2's MRP behind the hooks (rac2's code, in the scratch copy first) | the same A/B, MRP on |
 | G5 | Deadlocked's additions (section 6) as module calls or hooks | Deadlocked's own checks, when it attaches |
@@ -140,3 +143,50 @@ The replica carries the MRP as well as the core does, so G1 carves both.
 - **The environment.** The replica's and core's own testing switches (`RAC2_GS_CHECK`, `RAC2_NO_TEX_CONTENT`,
   `RAC2_TEX_STATS`, `RAC2_PACKED_TRIS`, `RAC2_NEAREST`, `RAC2_NO_MIP`, `RAC2_SCALE`) become `RAC_ENV("GS_CHECK")` and so on:
   `RAC2_*` for rac2, `DL_*` for Deadlocked, the same names. The `RAC2_MRP_*` ones stay the game's.
+
+## 8. G1a, G1b and G2a: the replica in the engine (2026-12-10)
+
+**The module.** `src/rac/gs` is opt-in (`RAC_ENGINE_OPT_IN_MODULES`, design/modding's mechanism, its lines the same so the
+branches merge): a game gets `rac::gs` only by naming it in `RAC_GAME_MODULES` or `RAC_GAME_OPT_IN`. rac1's and rac3's builds
+(tests/build) choose the same modules as before and their objects are byte-identical (rac1 12, rac3 10).
+
+- `gs_replica.{h,cpp}` is rac2's `runtime/gs/gs_emu` at 9883cd7, function by function, namespace `rac::gs`. It keeps the
+  registers, the GIF paths' tags, PACKED / REGLIST / IMAGE, the uploads (with their fast loops), the local -> host transfer,
+  the texture decode and its caches (by snapshot, by content), the mip levels, the sink and the runs of triangles. Its
+  testing switches read `RAC_ENV`: `GS_CHECK`, `NO_TEX_CONTENT`, `TEX_STATS`.
+- `gs_raster.{h,cpp}` is rac2's `gs_raster` with one change: the depth buffers are kept per replica, not one set in the process
+  (two replicas: the collection, Deadlocked's views). `raster_forget(gs)` frees a replica's set. `RAC_ENV`: `NEAREST`, `NO_MIP`.
+- `Primitive` keeps the GS's fields. The game's own come as `marks` (a run of triangles is one primitive only while they are
+  equal: rac2's moby, sub, wide, fx, fx_id fit in its 64 bits), `clip`, and for the game's kinds from 7 on a `record` held by
+  `std::shared_ptr<const void>` (a tfrag record lives as long as its primitive, as in rac2), `group`, `n`, `b0`.
+- `Hooks` (one per replica, `Gs::set_hooks`) carries what rac2 had as globals or as its own members: `kick` (its marks and the
+  wide picture's 2D, or not drawn: the 2D's reader), `reg` (the reader's register writes), `gif` (the mirror, the world's register
+  file, the reader's data), `upload` / `upload_done` / `store_image` / `tex_frame` (rac2's process-wide hooks), `pixel_changed` and
+  `fast_upload` (the substitutes' undo), `drop_image`, `decoded`.
+- Not in the module yet, rac2's still: the VIF1 chain walk (`vif1_chain`, the captures, the skips, the substitutes, the effects
+  ranges) and the VU1 it calls; the MRP's records (`tie_draw`, `tie_draw_batch`, `tfrag_draw`, `sky_mark`, the moby checks); the
+  2D's reader; the wide picture's rules (`squeeze_2d`, the HUD's sides); the frame's IMAGE transfers as type 7 (`set_screen_area`);
+  and `packed_tris`, the VU programs' triangle tags made at once (the same primitives as the register path, faster: rac2's when it
+  attaches, behind `packed_ok`). The chain walk and `packed_tris` are GS-side and come next, with the VIF1 behind a hook.
+- No SSE (PPC, AArch64): the T8 upload's column shuffle and its compare take scalar forms with the same bytes (rac2's AArch64
+  used sse2neon). A big-endian host still reads the local memory as little-endian words (`r32`, `memcpy`): the Wii U port needs
+  the local memory's accessors as `RAC_KNOB_EE_WORDS_BE` gave the EE's, when it draws through this module.
+
+**G2a, the proof.** `tests/gs/run.sh` takes rac2's `runtime/` and `src/` by `git archive` at the pin (its checkout only read),
+builds rac2's `gs_emu.cpp` and `gs_raster.cpp` with rac2's options and a stub file for the 20 symbols of the rest of rac2 they
+link to (EE memory, VU1, the MRP: none on the tested path, each stub aborts if reached), and links both replicas into one test,
+`tests/gs/g2_replica.cpp`. It makes GIF streams at random from a seed: uploads in the nine formats an upload writes, CLUTs,
+textures in every format with TEXA and CSM1, mipmaps (MIPTBP1, LCM 0 / 1, MMIN), every primitive type, IIP, FST, CTXT, PRMODECONT,
+XYOFFSET, scissor, the alpha / destination alpha / depth tests, blending, fog, FBA, frames CT32 / CT24 / CT16 / CT16S and
+depth Z32 / Z24 / Z16 / Z16S; PACKED with every register form (A+D, NOP, the no-kick bit), REGLIST with its padding, IMAGE split
+over tags and transfers; the local -> host transfer, FINISH. Three runs per seed: drawn (each primitive drawn by both rasters at
+its kick, render to texture seen by later kicks), batched (the runs of triangles), and the three paths interleaved (each path's
+tag in progress kept apart). After each transfer: the primitives (type, state, vertices bit for bit, texture and mip texels with
+their ids, marks), the whole local memory, the registers, FINISH and the generation, the transfer's bytes; at the end the
+PCRTC's picture.
+
+Result, 2026-12-10: 6 seeds, 30,211 transfers, 22,669 primitives (13,584 textures, 678 mip levels): the same. With
+`RAC2_GS_CHECK=1` and `=2` (the fast loops against the per-pixel ones, in both replicas): the same, no difference reported. The
+test catches a fault: three made on purpose in a copy of the module, each one found (a vertex 1/16 pixel off: 6,877
+differences; one T4HH texel read: 1, the transfer; the depth test's GEQUAL as GREATER: 1,692).
+
