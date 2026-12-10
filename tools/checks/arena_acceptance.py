@@ -32,6 +32,10 @@ rac::content. Two layers, each run on its own or both:
                                         (RAC1_RAMDUMP), the trace byte-identical to the baseline's
              Veldin, a tie and a shrub  copies added above their originals: the game's counts and both copies in
                added                    its memory at frame 550, the trace byte-identical to the baseline's
+             Veldin, collision moved    its collision block moved to the asset data's end, nothing changed: the
+                                        game's mobys laid out further by the growth, the trace byte-identical
+             Veldin, a pad added with   a copy of the landing pad 0.5 above it, its faces copied (the block too large
+               collision                for its room: moved to the end): Ratchet 0.5 higher in every frame on it
              Veldin, collision relaid   the whole collision block laid out again, nothing moved: the trace
                                         byte-identical to the baseline's
              Veldin, the pad's collision the landing pad raised 0.5 with its collision faces (data.wad): Ratchet
@@ -396,30 +400,74 @@ def editor(a):
     # the tie Ratchet stands on at the start of tour 01 (class 2260, the landing pad's), raised 0.5 with its collision
     pad_at = (130.8, 117.4, 31.2)
 
-    def tie_collision(gm, data):
+    def tie_collision(gm, data, dz=0.5):
         import rac1_collision
         ent = next(e for e in gm.entities() if near(e, "tie", 2260, pad_at) or
                    (e.kind == "tie" and e.record.get("class") == 2260 and e.position() and
                     max(abs(e.position()[i] - pad_at[i]) for i in range(3)) < 0.1))
         before = (list(ent.record["matrix"]), list(ent.position()))
-        ent.move_by(0, 0, 0.5)
+        ent.move_by(0, 0, dz)
         after = (list(ent.record["matrix"]), list(ent.position()))
         raw = open(os.path.join(a.assets, "disc", "levels", "level00", "data.wad"), "rb").read()
         moved = []
 
         def edit(coll, dw):
             moved.extend(rac1_collision.move_tie_collision(coll, dw.tie_class_points()[2260], before, after))
-        out, _ = rac1_collision.edit_data_wad(raw, edit)
+        out, _ = rac1_collision.edit_data_wad(raw, edit, level=0)
         back = rac1_collision.DataWad(out)
         start, size = back.collision_span()
+        where = ("laid out again in its room" if start == rac1_collision.DataWad(raw).collision_span()[0] else
+                 f"too large for its room: moved to the asset data's end ({start:#x}, {size} bytes; the asset data "
+                 f"{len(back.data) - len(rac1_collision.DataWad(raw).data)} bytes larger)")
         coll = rac1_collision.Collision(back.data[start:start + size])
         on = rac1_collision.tie_faces_on(back.tie_class_points()[2260], *after)
         raised = [f for f, _ in coll.faces() if all(on(p) for p in f)]
         ok = say(len(out) == len(raw) and len(moved) > 0 and len(raised) >= len(moved),
-                 f"Veldin: the landing pad's tie raised 0.5 in the editor's model and its {len(moved)} collision faces with it "
-                 f"(data.wad: the collision block laid out again in its room, the asset data packed again, {len(out)} bytes, "
+                 f"Veldin: the landing pad's tie {'raised' if dz > 0 else 'lowered'} {abs(dz)} in the editor's model and its {len(moved)} collision faces with it "
+                 f"(data.wad: the collision block {where}, the asset data packed again, {len(out)} bytes, "
                  f"the disc's size; {len(raised)} faces where the tie now is)")
-        return ok, lambda run_dir: pad_check(a, run_dir, before[1]), {"levels/level00/data.wad": out}
+        return ok, lambda run_dir: pad_check(a, run_dir, before[1], dz), {"levels/level00/data.wad": out}
+
+    def tie_added_collision(gm, data):
+        import rac1_collision
+        like = next(e for e in gm.entities() if e.kind == "tie" and e.record.get("class") == 2260 and e.position() and
+                    max(abs(e.position()[i] - pad_at[i]) for i in range(3)) < 0.1)
+        q = list(like.position())
+        orig = (list(like.record["matrix"]), q)
+        n = rac3_gameplay.rac1_add_static(gm.doc, "tie", like.index, (q[0], q[1], q[2] + 0.5))
+        at = (list(orig[0]), [q[0], q[1], q[2] + 0.5])
+        raw = open(os.path.join(a.assets, "disc", "levels", "level00", "data.wad"), "rb").read()
+        copied = []
+
+        def edit(coll, dw):
+            copied.extend(rac1_collision.copy_tie_collision(coll, dw.tie_class_points()[2260], orig, at))
+        out, _ = rac1_collision.edit_data_wad(raw, edit, level=0)
+        back = rac1_collision.DataWad(out)
+        start, size = back.collision_span()
+        coll = rac1_collision.Collision(back.data[start:start + size])
+        on_new = rac1_collision.tie_faces_on(back.tie_class_points()[2260], *at)
+        on_old = rac1_collision.tie_faces_on(back.tie_class_points()[2260], *orig)
+        new = [f for f, _ in coll.faces() if all(on_new(p) for p in f)]
+        old = [f for f, _ in coll.faces() if all(on_old(p) for p in f)]
+        ok = say(len(copied) > 0 and len(new) >= len(copied) and len(old) >= len(copied),
+                 f"Veldin: a copy of the landing pad (tie record {n}) 0.5 above it, its {len(copied)} collision faces "
+                 f"copied with it ({len(new)} faces where the copy is, {len(old)} where the original is; the block at the "
+                 f"asset data's end, {size} bytes)")
+        return ok, lambda run_dir: pad_check(a, run_dir, q, 0.5), {"levels/level00/data.wad": out}
+
+    def collision_moved(gm, data):
+        import rac1_collision
+        raw = open(os.path.join(a.assets, "disc", "levels", "level00", "data.wad"), "rb").read()
+        out, _ = rac1_collision.edit_data_wad(raw, lambda coll, dw: None, level=0, relocate=True)
+        dw, back = rac1_collision.DataWad(raw), rac1_collision.DataWad(out)
+        (s0, n0), (s1, n1) = dw.collision_span(), back.collision_span()
+        same = sorted(rac1_collision.Collision(dw.data[s0:s0 + n0]).faces()) == \
+            sorted(rac1_collision.Collision(back.data[s1:s1 + n1]).faces())
+        grow = len(back.data) - len(dw.data)
+        ok = say(same and s1 > s0 and s1 + n1 == len(back.data),
+                 f"Veldin: its collision block moved, nothing changed, from {s0:#x} to the asset data's end ({s1:#x}): the "
+                 f"asset data {grow} bytes larger (its room {rac1_collision.growth_room(0)})")
+        return ok, lambda run_dir: collision_moved_check(a, run_dir, grow), {"levels/level00/data.wad": out}
 
     def relaid(gm, data):
         import rac1_collision
@@ -445,8 +493,13 @@ def editor(a):
                                     ("editor-veldin-ties", "a tie and a shrub raised", ties, "RAMDUMP"),
                                     ("editor-veldin-add-static", "a tie and a shrub added", add_static, "RAMDUMP"),
                                     ("editor-veldin-collision-relaid", "its collision laid out again", relaid, ""),
+                                    ("editor-veldin-collision-moved", "its collision moved to the end", collision_moved, ""),
+                                    ("editor-veldin-tie-added-collision", "a pad added 0.5 above with collision",
+                                     tie_added_collision, ""),
                                     ("editor-veldin-tie-collision", "the landing pad raised with its collision",
                                      tie_collision, "")):
+        if a.only and name not in a.only.split(","):
+            continue
         bad += veldin_leg(a, out, name, what, edit, extra)
     return bad
 
@@ -554,8 +607,29 @@ def relaid_check(a, run_dir):
                + msg.strip().splitlines()[-1][:100] + ")")
 
 
-def pad_check(a, run_dir, pad):
-    """Ratchet where the baseline has him, 0.5 higher in every frame where he stands on the pad (within 3 units of it)."""
+def collision_moved_check(a, run_dir, grow):
+    """The game laid out after the larger asset data (its log's moby range further by the growth, 64-aligned), the
+    trace byte-identical to the baseline's: the game finds the collision by the index alone."""
+    sys.path.insert(0, os.path.join(a.game, "tools", "behav_trace"))
+    import verify_trace
+
+    def mobys(path):
+        for line in open(path, "rb").read().decode("utf-8", "replace").splitlines():
+            m = re.search(r"level 0 started: mode \d+, mobys ([0-9a-f]+)\.\.([0-9a-f]+)", line)
+            if m:
+                return int(m.group(1), 16), int(m.group(2), 16)
+    b, r = mobys(os.path.join(a.baseline, "01_veldin_play.log")), mobys(os.path.join(run_dir, "01_veldin_play.log"))
+    bad = say(b and r and r[0] - b[0] == r[1] - b[1] and 0 < r[0] - b[0] and abs((r[0] - b[0]) - grow) < 64,
+              f"01_veldin_play: the game's mobys {b[0]:#x}..{b[1]:#x} -> {r[0]:#x}..{r[1]:#x} ({r[0] - b[0]} bytes further, "
+              f"the asset data {grow} larger)" if b and r else "01_veldin_play: no moby range in the log")
+    same, msg = verify_trace.compare_files(os.path.join(a.baseline, "01_veldin_play.r1bt"),
+                                           os.path.join(run_dir, "01_veldin_play.r1bt"), 0.0, 5)
+    return bad + say(same, "01_veldin_play on the moved collision: the trace byte-identical to the baseline's ("
+                     + msg.strip().splitlines()[-1][:100] + ")")
+
+
+def pad_check(a, run_dir, pad, dz=0.5):
+    """Ratchet where the baseline has him, `dz` higher in every frame where he stands on the pad (within 3 units of it)."""
     sys.path.insert(0, os.path.join(a.game, "tools", "behav_trace"))
     import verify_trace
     with open(os.path.join(a.baseline, "01_veldin_play.r1bt"), "rb") as fa, \
@@ -563,10 +637,10 @@ def pad_check(a, run_dir, pad):
         base = list(verify_trace.iter_frames(fa, "baseline"))
         run = list(verify_trace.iter_frames(fb, "run"))
     on_pad = [(x, y) for x, y in zip(base, run) if math.dist(x.hero_pos[:2], pad[:2]) < 3.0]
-    higher = [1 for x, y in on_pad if abs(y.hero_pos[2] - x.hero_pos[2] - 0.5) < 0.02 and
+    higher = [1 for x, y in on_pad if abs(y.hero_pos[2] - x.hero_pos[2] - dz) < 0.02 and
               max(abs(y.hero_pos[i] - x.hero_pos[i]) for i in range(2)) < 0.02]
     return say(len(base) == len(run) and on_pad and len(higher) == len(on_pad),
-               f"01_veldin_play: Ratchet stands 0.5 higher on the raised pad in {len(higher)} of the {len(on_pad)} frames "
+               f"01_veldin_play: Ratchet stands {abs(dz)} {'higher' if dz > 0 else 'lower'} on the {'raised' if dz > 0 else 'lowered'} pad in {len(higher)} of the {len(on_pad)} frames "
                f"the baseline has him on it (z {on_pad[0][0].hero_pos[2]:.3f} -> {on_pad[0][1].hero_pos[2]:.3f})" if on_pad else
                "01_veldin_play: Ratchet on the pad in no frame")
 
@@ -664,6 +738,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--lock")
     ap.add_argument("--memory")
+    ap.add_argument("--only", help="editor: only these Veldin legs (comma-separated names), the rest skipped")
     ap.add_argument("--setup-mods-dir", action="store_true",
                     help="editor: the game has tests/build/rac1/setup-mods-dir.patch: check its setup honours RAC1_MODS_DIR")
     a = ap.parse_args()

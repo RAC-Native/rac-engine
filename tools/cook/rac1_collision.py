@@ -85,8 +85,8 @@ class DataWad:
             out[cid] = _tie_points(bytes(self.data[data_at:end]))
         return out
 
-    def with_data(self, data):
-        """The file with the asset data `data` (its size the original's at most), packed again in part 10's room."""
+    def with_data(self, data, collision_at=None):
+        """The file with the asset data `data`, packed again in part 10's room (the index's +0x14 `collision_at`)."""
         at, _ = self.parts[10]
         packed = rac3_gameplay.wad_compress(bytes(data))
         if at + len(packed) > len(self.raw):
@@ -98,6 +98,8 @@ class DataWad:
         struct.pack_into("<i", out, 8 * 10 + 4, len(packed))
         ia = self.parts[2][0]
         struct.pack_into("<ii", out, ia + 0x88, len(packed), len(data))
+        if collision_at is not None:
+            struct.pack_into("<i", out, ia + 0x14, collision_at)
         return bytes(out)
 
 
@@ -418,17 +420,69 @@ def move_tie_collision(coll, points, before, after):
     return moved
 
 
-def edit_data_wad(raw, edit):
-    """data.wad with its collision edited by `edit(collision, data_wad)`; the block in its own room, the file its size."""
+def copy_tie_collision(coll, points, like, at):
+    """The faces of a tie (`like`: (matrix, position)) copied to another tie of its class (`at`), e.g. one added with
+    `rac1_add_static`; the original's stay. Returns the faces copied."""
+    faces = [(f, t) for f, t in coll.faces() if all(tie_faces_on(points, *like)(p) for p in f)]
+    for face, type_ in faces:
+        coll.add_face(tuple(_place(at[0], at[1], _inverse_place(like[0], like[1], p)) for p in face), type_)
+    return faces
+
+
+# The room a level's asset data has to grow (North American disc). The game unpacks it at a fixed address and lays
+# the level's other memory (the texture remaps, the armor, the gameplay heap, the mobys last) after its end
+# (level_setup.cpp level_setup_body: `end`, `after`). Each level's moby array ends where the game's log says
+# (`[orig] level N started: ..., mobys X..Y`, rac1 39677a71, measured 2026-12-10); Gemlik (level 15) ends highest,
+# at 0x1f57cc0, so the game is known to run with its memory taken up to there. A level's asset data may grow by
+# the distance from its own end to Gemlik's, less a margin.
+VANILLA_UNPACKED = (16766912, 23908288, 20684480, 22492032, 20755968, 24005248, 24708864, 20033152, 19630144, 20717504,
+                    20509568, 23314432, 22259008, 23905536, 23768512, 24059968, 22441664, 20673088, 22639168)
+MOBYS_END = (0x1858680, 0x1ed4580, 0x1d1ad80, 0x1f0ab40, 0x1bdd400, 0x1f41c80, 0x1f4a600, 0x1b61b40, 0x1bff840, 0x1cef6c0,
+             0x1c23080, 0x1e4a100, 0x1ec93c0, 0x1f1a640, 0x1ecb600, 0x1f57cc0, 0x1e509c0, 0x1bc0140, 0x1f05ac0)
+HIGHEST_END, MARGIN = 0x1f57cc0, 0x10000
+
+
+def growth_room(level):
+    """How many bytes level `level`'s asset data may grow past the disc's (0 for the fullest levels)."""
+    return max(0, HIGHEST_END - MOBYS_END[level] - MARGIN)
+
+
+def edit_data_wad(raw, edit, level=None, relocate=False):
+    """data.wad with its collision edited by `edit(collision, data_wad)`. The block is laid out in its own room; when
+    it does not fit there (or `relocate`), it goes to the end of the asset data instead (64-aligned, the index's +0x14
+    pointing at it; the old place zeroed, unused), the asset data growing within `growth_room(level)`. A block already
+    last is laid out again in place, at any size. The file keeps its size."""
     dw = DataWad(raw)
     start, size = dw.collision_span()
     coll = Collision(dw.data[start:start + size])
     info = edit(coll, dw)
-    if not coll.edited:
+    if not coll.edited and not relocate:
         return raw, info
     data = bytearray(dw.data)
-    data[start:start + size] = coll.encode(size)
-    return dw.with_data(data), info
+    at = start
+    if start + size == len(data):  # (already last: any size)
+        block = coll.encode()
+        data[start:] = block
+    else:
+        try:
+            if relocate:
+                raise ValueError("asked to")
+            data[start:start + size] = coll.encode(size)
+            return dw.with_data(data), info
+        except ValueError as e:
+            if "past its block" not in str(e) and str(e) != "asked to":
+                raise
+        block = coll.encode()
+        data[start:start + size] = bytes(size)  # (the old place unused: zeros, which pack to almost nothing)
+        at = (len(data) + 63) & ~63
+        data += bytes(at - len(data)) + block
+    if len(data) > dw.head(0x8c):
+        if level is None:
+            raise ValueError("the asset data grows: its level is needed to check the game's memory")
+        if len(data) > VANILLA_UNPACKED[level] + growth_room(level):
+            raise ValueError(f"the asset data grows to {len(data)} bytes: past level {level}'s room "
+                             f"({VANILLA_UNPACKED[level]} + {growth_room(level)})")
+    return dw.with_data(data, collision_at=at), info
 
 
 def check(assets):
