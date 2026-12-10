@@ -1,6 +1,6 @@
 # The GPU device facade (DESIGN.md 12.2): a sketch
 
-Status: **sketch**, on branch `design/gpu-device` (from `engine-1.0`), 2026-12-10. No game includes it, and no device
+Status: **sketch** plus a Vulkan device (section 6), on branch `design/gpu-device` (from `engine-1.0`), 2026-12-10. No game includes it, and no device
 implements it. `tests/facade/run.sh <engine>` compiles `src/rac/facade/gpu_device.h` with a recording null device and
 checks the calls of a small two-view renderer. It passes with g++, clang++ and MinGW, warnings as errors. Nothing a game
 builds changes.
@@ -92,10 +92,58 @@ The shared renderer that draws "the world for view *v*" takes `ViewId` exactly a
 `kMaxViews` 4 (RAC3's split screen, Deadlocked's co-op and local multiplayer), the null-device test draws two views of one
 target.
 
-## 6. What is left before a game uses it
+## 6. Step 2 done: the Vulkan device (2026-12-10)
+
+`src/rac/vk/gpu_vk_device.{h,cpp}`, built only with `RAC_KNOB_VK_GPU_DEVICE 1`. It is ported from Deadlocked's
+`vk_mrp_device.cpp` (8fb60ae, read only) and adapted to the facade's terms:
+
+- the game's shader table;
+- separate alpha blend factors;
+- the provoking vertex;
+- a sampler per `Sampler`;
+- the inline data, as a per-slot ring at binding 10;
+- `upload_rect` / `read_rect` / `blit_image` / `clear_depth`;
+- slots counted at init.
+
+It runs on any Vulkan 1.3 device that has dynamic rendering and synchronization2:
+
+- `rac::vk`'s own device, through `gpu_context_from_rac_vk(queue_mutex)`;
+- a game's own device (rac2's and Deadlocked's `VkContext` have the same fields);
+- a test's headless device.
+
+**Proof.** `tests/gpu_vk/run.sh <engine> <volk-src> <Vulkan headers>` runs a self-test that carries over Deadlocked's three
+`--mrp-selftest` checks with its numbers:
+
+- a dispatch;
+- the depth test and depth read back;
+- a texture array's layer 1, mip 1.
+
+It adds the facade's own checks:
+
+- the inline data;
+- two views by viewport and scissor;
+- a blit down to a Picture, sampled as the frame;
+- a rectangle read back.
+
+Results:
+
+- It passes on all three of the machine's Vulkan devices: RTX 4070 Ti (NVIDIA), Radeon 890M (RADV) and llvmpipe.
+- It runs clean under the Khronos validation layer with synchronization validation: no messages.
+- `tests/build` builds rac3's `rac_vk` with the knob on.
+- The file compiles with clang++ and with MinGW, warnings as errors.
+- With the knob unset, no game compiles anything new.
+
+Not in it yet:
+
+- Vertex input with attributes (`PipeKey::vertex_stride` other than 0). For now the shaders pull their vertices from a
+  storage buffer, as Deadlocked's do. This is to settle with rac2's review.
+- The GPU's timestamps (`pass_begin` / `pass_end` into `rac::prof::gpu_time`).
+- A pipeline cache (`warm_pipelines`).
+
+## 7. What is left before a game uses it
 
 1. Review this sketch with rac2 and Deadlocked: do the PipeKey and Bindings fields cover each game's draws? Compare against
    rac2's `vk_gs_device.cpp` and Deadlocked's `vk_mrp_device.cpp` draw by draw.
-2. A Vulkan device on `rac::vk`'s context. Proof: Deadlocked's `--mrp-selftest`, ported, run on it headless.
+2. ~~A Vulkan device on `rac::vk`'s context~~ (section 6). Next on it: the timestamps, vertex input once rac2 has reviewed, the pipeline cache.
 3. A Metal device, from rac2's `metal_gs_device.mm`.
 4. Only then the first shared renderer (stage D). rac1 and rac3 keep calling `rac::vk` until their renderers move.

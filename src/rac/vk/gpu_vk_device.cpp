@@ -1,0 +1,1027 @@
+// rac::gpu::Device on Vulkan (rac/vk/gpu_vk_device.h). From deadlocked-native-game 8fb60ae src/render/vk/vk_mrp_device.cpp
+// (VkMrpDevice, read only), on the facade's terms: the game's shader table in place of MrpShader's, the alpha's own blend
+// factors, the provoking vertex, a sampler per Sampler, the inline data, rectangles uploaded and read back, blits, the depth
+// cleared to a value, a slot count chosen at init. (Deadlocked's upload_rows / read_rows, the GS's: the games', docs/gpu-device.md 3.)
+//
+// The objects:
+// - mapped buffers (host-visible, coherent);
+// - images with their mips and layers (a Texture's view an array, the others' 2D);
+// - one descriptor set layout for every shader (gpu_device.h's Bindings), one pipeline layout with kPushBytes of push
+//   constants; set 1: a target's pixel as an input attachment (local read: PipeKey::reads_target);
+// - a compute pipeline per compute shader, a graphics pipeline per PipeKey.
+// Each slot has a command buffer, a fence, a descriptor pool reset when the slot begins (a set per draw or dispatch, shared by
+// draws binding the same) and a ring for the inline data. Rendering is dynamic. An image's layout is tracked for all of its
+// subresources at once.
+#include <rac/vk/gpu_vk_device.h>
+#ifndef RAC_GPU_VK_STANDALONE  // (tests/gpu_vk builds this file alone, on its own headless device)
+#include <rac/vk/vk_context.h>
+#endif
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <unordered_map>
+#include <vector>
+
+namespace rac::vk {
+
+namespace {
+
+using namespace rac::gpu;
+
+constexpr VkFormat kColorFormat = VK_FORMAT_R8G8B8A8_UNORM;
+constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
+constexpr std::uint32_t kSetsPerSlot = 4096;
+constexpr std::uint32_t kTextureBinding = kBuffers, kFrameBinding = kBuffers + 1, kInlineBinding = kBuffers + 2;
+constexpr std::uint64_t kInlineRing = 4u << 20;  // a slot's inline data (4 MiB: 4096 draws of a 1 KiB CLUT)
+
+template <class T>
+T vk_struct(VkStructureType type) {
+    T t{};
+    t.sType = type;
+    return t;
+}
+
+struct VBuf final : Buffer {
+    VkBuffer buf = VK_NULL_HANDLE;
+    VkDeviceMemory mem = VK_NULL_HANDLE;
+};
+struct VImg final : Image {
+    VkImage image = VK_NULL_HANDLE;
+    VkDeviceMemory mem = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    VkImageLayout own = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImageLayout* layout = &own;  // (a wrapped image's: its owner's)
+    bool wrapped = false;
+    VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    VkDescriptorSet fbset = VK_NULL_HANDLE;  // (a target, with local read: its pixels as set 1's input attachment)
+    GpuPicture pic;
+};
+const VBuf* vbuf(const Buffer* b) { return static_cast<const VBuf*>(b); }
+VImg* vimg(Image* i) { return static_cast<VImg*>(i); }
+const VImg* vimg(const Image* i) { return static_cast<const VImg*>(i); }
+
+static_assert(sizeof(PipeKey) == 28, "PipeKey has no padding (its hash and == read its bytes)");
+struct KeyHash {
+    std::size_t operator()(const PipeKey& k) const {
+        std::uint64_t h = 0xcbf29ce484222325ull;
+        const auto* p = reinterpret_cast<const std::uint8_t*>(&k);
+        for (std::size_t i = 0; i < sizeof k; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
+        return static_cast<std::size_t>(h);
+    }
+};
+struct KeyEq {
+    bool operator()(const PipeKey& a, const PipeKey& b) const { return std::memcmp(&a, &b, sizeof a) == 0; }
+};
+
+class VkGpuDevice final : public Device {
+public:
+    explicit VkGpuDevice(const GpuContext& c) : c_(c), dev_(c.device) {}
+    ~VkGpuDevice() override;
+
+    bool init(const ShaderTable& shaders, int slots, std::string& error) override;
+    const Caps& caps() const override { return caps_; }
+    const char* tag() const override { return "gpu-vk"; }
+
+    Buffer* make_buffer(BufferKind kind, std::uint64_t size) override;
+    void destroy(Buffer* b) override;
+    Image* make_image(ImageKind kind, std::uint32_t w, std::uint32_t h, std::uint32_t layers, std::uint32_t mips) override;
+    void destroy(Image* im) override;
+    Image* wrap_image(ImageKind kind, std::uint32_t w, std::uint32_t h, const void* native) override;
+    const void* picture(Image* mi) override {
+        VImg& im = *vimg(mi);
+        im.pic = GpuPicture{im.image, im.view};
+        return &im.pic;
+    }
+
+    void wait_slot(int slot) override;
+    void begin_slot(int slot) override;
+    std::uint64_t submit_slot(int slot) override;
+    void wait_idle() override;
+    void begin_external(const void* cmd, int slot, bool fresh) override;
+    void end_external() override { cmd_ = VK_NULL_HANDLE; }
+
+    void upload_image(Image* im, std::uint32_t layer, std::uint32_t mip, const Buffer* src, std::uint64_t off) override;
+    void upload_rect(Image* im, Rect r, const Buffer* src, std::uint64_t off) override;
+    void clear_image(Image* im, const float rgba[4]) override;
+    void clear_depth(Image* depth, float value) override;
+    void copy_regions(Image* src, Image* dst, const CopyRegion* r, std::uint32_t n) override;
+    void blit_image(Image* src, Rect s, Image* dst, Rect d, bool linear) override;
+    void read_image(Image* im, Buffer* dst, std::uint64_t off) override;
+    void read_rect(Image* im, Rect r, Buffer* dst, std::uint64_t off) override;
+    void sample(Image* im) override { to_layout(*vimg(im), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL); }
+
+    void dispatch(ShaderId cs, const Bindings& b, std::uint32_t gx, std::uint32_t gy, std::uint32_t gz) override;
+    void barrier_compute_to_draw() override;
+
+    void begin_rendering(Image* target, Image* depth, const float* clear_rgba, const float* clear_depth) override;
+    void end_rendering() override {
+        vkCmdEndRendering(cmd_);
+        rendering_ = false;
+    }
+    void set_viewport(float x, float y, float w, float h, float zmin, float zmax) override;
+    void set_scissor(Rect r) override;
+    bool draw(const PipeKey& k, const Bindings& b, std::uint32_t first, std::uint32_t count) override;
+    bool draw_indexed(const PipeKey& k, const Bindings& b, const Buffer* ib, std::uint32_t first, std::uint32_t count, std::int32_t vbase) override;
+    bool draw_instanced(const PipeKey& k, const Bindings& b, const Buffer* ib, std::uint32_t first, std::uint32_t count, std::int32_t vbase,
+                        std::uint32_t first_inst, std::uint32_t ninst) override;
+    bool draw_indirect(const PipeKey& k, const Bindings& b, const Buffer* cmds, std::uint64_t off, std::uint32_t n) override;
+
+private:
+    struct Slot {
+        VkCommandPool pool = VK_NULL_HANDLE;
+        VkCommandBuffer cmd = VK_NULL_HANDLE;
+        VkFence fence = VK_NULL_HANDLE;
+        VkDescriptorPool sets = VK_NULL_HANDLE;
+        std::vector<VkDescriptorPool> more;  // (pools added when `sets` runs out; reset with it)
+        std::size_t more_used = 0;
+        bool submitted = false;
+        VBuf* ring = nullptr;  // the inline data
+        std::uint64_t ring_used = 0;
+        // the last set made in the slot and what it binds: draws with the same share it
+        VkDescriptorSet last = VK_NULL_HANDLE;
+        std::array<const Buffer*, kBuffers> last_buf{};
+        std::array<std::uint64_t, kBuffers> last_off{};
+        const Image* last_tex = nullptr;
+        const Image* last_frame = nullptr;
+        std::uint8_t last_sampler = 0xff;
+        std::uint64_t last_inline = UINT64_MAX;
+    };
+    VkDescriptorPool make_pool();
+    void reset_sets(Slot& s);
+    void ready_defaults();
+    std::uint32_t memory_type(std::uint32_t bits, VkMemoryPropertyFlags want) const;
+    void to_layout(VImg& im, VkImageLayout to);
+    VkSampler sampler(const Sampler& s);
+    VkPipeline graphics(const PipeKey& k);
+    VkPipeline compute(ShaderId cs);
+    VkShaderModule module(ShaderId id, ShaderStage want) const;
+    bool make_fbset(VImg& im);
+    bool bind(VkPipelineBindPoint point, VkPipeline pipe, const Bindings& b);
+    bool before_draw(const PipeKey& k, const Bindings& b);
+    void set_blend_const(float c) {
+        const float bc[4] = {c, c, c, c};
+        vkCmdSetBlendConstants(cmd_, bc);
+    }
+
+    GpuContext c_;
+    VkDevice dev_;
+    Caps caps_;
+    VkPhysicalDeviceMemoryProperties memprops_{};
+    VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout fb_layout_ = VK_NULL_HANDLE;
+    VkDescriptorPool fb_pool_ = VK_NULL_HANDLE;
+    VkImageLayout att_layout_ = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    VImg* target_ = nullptr;
+    VkPipelineLayout layout_ = VK_NULL_HANDLE;
+    std::array<VkSampler, 16> samplers_{};
+    struct Module {
+        VkShaderModule module = VK_NULL_HANDLE;
+        ShaderStage stage = ShaderStage::Vertex;
+        const char* entry = "main";
+        VkPipeline compute = VK_NULL_HANDLE;
+    };
+    std::unordered_map<ShaderId, Module> modules_;
+    std::unordered_map<PipeKey, VkPipeline, KeyHash, KeyEq> pipes_;
+    std::vector<Slot> slots_;
+    VkCommandBuffer cmd_ = VK_NULL_HANDLE;
+    int slot_i_ = 0;
+    VBuf* dummy_ = nullptr;  // (a binding left unset)
+    VImg* white_ = nullptr;  // (no texture: a 1x1 white array)
+    VImg* blank_ = nullptr;  // (no frame: a 1x1 picture)
+    bool defaults_ready_ = false;
+    bool rendering_ = false;
+};
+
+VkGpuDevice::~VkGpuDevice() {
+    if (dev_ == VK_NULL_HANDLE) return;
+    if (c_.queue_mutex != nullptr) wait_idle();
+    destroy(dummy_);
+    destroy(white_);
+    destroy(blank_);
+    for (Slot& s : slots_) {
+        destroy(s.ring);
+        if (s.fence) vkDestroyFence(dev_, s.fence, nullptr);
+        if (s.sets) vkDestroyDescriptorPool(dev_, s.sets, nullptr);
+        for (VkDescriptorPool p : s.more) vkDestroyDescriptorPool(dev_, p, nullptr);
+        if (s.pool) vkDestroyCommandPool(dev_, s.pool, nullptr);
+    }
+    for (auto& [k, p] : pipes_)
+        if (p) vkDestroyPipeline(dev_, p, nullptr);
+    for (auto& [id, m] : modules_) {
+        if (m.compute) vkDestroyPipeline(dev_, m.compute, nullptr);
+        if (m.module) vkDestroyShaderModule(dev_, m.module, nullptr);
+    }
+    for (VkSampler s : samplers_)
+        if (s) vkDestroySampler(dev_, s, nullptr);
+    if (layout_) vkDestroyPipelineLayout(dev_, layout_, nullptr);
+    if (fb_pool_) vkDestroyDescriptorPool(dev_, fb_pool_, nullptr);
+    if (fb_layout_) vkDestroyDescriptorSetLayout(dev_, fb_layout_, nullptr);
+    if (set_layout_) vkDestroyDescriptorSetLayout(dev_, set_layout_, nullptr);
+}
+
+std::uint32_t VkGpuDevice::memory_type(std::uint32_t bits, VkMemoryPropertyFlags want) const {
+    for (std::uint32_t i = 0; i < memprops_.memoryTypeCount; ++i)
+        if ((bits >> i & 1u) != 0 && (memprops_.memoryTypes[i].propertyFlags & want) == want) return i;
+    return UINT32_MAX;
+}
+
+bool VkGpuDevice::init(const ShaderTable& shaders, int slots, std::string& error) {
+    if (slots < 1 || slots > kMaxSlots || c_.queue_mutex == nullptr) {
+        error = "init: 1 .. kMaxSlots slots and a queue mutex wanted";
+        return false;
+    }
+    vkGetPhysicalDeviceMemoryProperties(c_.physical, &memprops_);
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(c_.physical, &props);
+    caps_.dst_read = c_.local_read;
+    caps_.indexed = caps_.instanced = caps_.indirect = caps_.compute = true;
+    caps_.provoking_last = c_.provoking_vertex;
+    caps_.timestamps = false;  // (pass_begin / pass_end: next, with rac::prof::gpu_time)
+    caps_.max_image = props.limits.maxImageDimension2D;
+
+    std::array<VkDescriptorSetLayoutBinding, kBuffers + 3> bindings{};
+    for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(bindings.size()); ++i) {
+        bindings[i].binding = i;
+        bindings[i].descriptorType = i == kTextureBinding || i == kFrameBinding ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        bindings[i].descriptorCount = 1;
+        bindings[i].stageFlags = VK_SHADER_STAGE_ALL;
+    }
+    auto sli = vk_struct<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
+    sli.bindingCount = static_cast<std::uint32_t>(bindings.size());
+    sli.pBindings = bindings.data();
+    if (vkCreateDescriptorSetLayout(dev_, &sli, nullptr, &set_layout_) != VK_SUCCESS) {
+        error = "vkCreateDescriptorSetLayout failed";
+        return false;
+    }
+    if (c_.local_read) att_layout_ = VK_IMAGE_LAYOUT_RENDERING_LOCAL_READ_KHR;
+    const VkDescriptorSetLayoutBinding fbb{0, VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    auto fli = vk_struct<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
+    fli.bindingCount = 1;
+    fli.pBindings = &fbb;
+    const VkDescriptorPoolSize fbsize{VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 512};
+    auto fpi = vk_struct<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
+    fpi.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+    fpi.maxSets = 512;
+    fpi.poolSizeCount = 1;
+    fpi.pPoolSizes = &fbsize;
+    if (vkCreateDescriptorSetLayout(dev_, &fli, nullptr, &fb_layout_) != VK_SUCCESS || vkCreateDescriptorPool(dev_, &fpi, nullptr, &fb_pool_) != VK_SUCCESS) {
+        error = "the target's input attachment set could not be made";
+        return false;
+    }
+    const VkDescriptorSetLayout sets[2] = {set_layout_, fb_layout_};
+    const VkPushConstantRange pcr{VK_SHADER_STAGE_ALL, 0, kPushBytes};
+    auto pli = vk_struct<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
+    pli.setLayoutCount = 2;
+    pli.pSetLayouts = sets;
+    pli.pushConstantRangeCount = 1;
+    pli.pPushConstantRanges = &pcr;
+    if (vkCreatePipelineLayout(dev_, &pli, nullptr, &layout_) != VK_SUCCESS) {
+        error = "vkCreatePipelineLayout failed";
+        return false;
+    }
+    for (std::uint32_t i = 0; i < shaders.count; ++i) {
+        const ShaderBlob& sb = shaders.blobs[i];
+        auto mci = vk_struct<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
+        mci.codeSize = static_cast<std::size_t>(sb.size);
+        mci.pCode = static_cast<const std::uint32_t*>(sb.code);
+        Module m;
+        m.stage = sb.stage;
+        m.entry = sb.entry != nullptr ? sb.entry : "main";
+        if (modules_.count(sb.id) != 0 || vkCreateShaderModule(dev_, &mci, nullptr, &m.module) != VK_SUCCESS) {
+            error = "shader " + std::to_string(sb.id) + ": twice in the table, or vkCreateShaderModule failed";
+            return false;
+        }
+        modules_.emplace(sb.id, m);
+    }
+    slots_.resize(static_cast<std::size_t>(slots));
+    for (Slot& s : slots_) {
+        auto cpi = vk_struct<VkCommandPoolCreateInfo>(VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO);
+        cpi.queueFamilyIndex = c_.queue_family;
+        auto cbi = vk_struct<VkCommandBufferAllocateInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO);
+        cbi.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        cbi.commandBufferCount = 1;
+        auto fci = vk_struct<VkFenceCreateInfo>(VK_STRUCTURE_TYPE_FENCE_CREATE_INFO);
+        if (vkCreateCommandPool(dev_, &cpi, nullptr, &s.pool) != VK_SUCCESS || (cbi.commandPool = s.pool, false) ||
+            vkAllocateCommandBuffers(dev_, &cbi, &s.cmd) != VK_SUCCESS || vkCreateFence(dev_, &fci, nullptr, &s.fence) != VK_SUCCESS ||
+            (s.sets = make_pool()) == VK_NULL_HANDLE || (s.ring = static_cast<VBuf*>(make_buffer(BufferKind::Storage, kInlineRing))) == nullptr) {
+            error = "the slots' objects could not be made";
+            return false;
+        }
+    }
+    dummy_ = static_cast<VBuf*>(make_buffer(BufferKind::Storage, 256));
+    white_ = static_cast<VImg*>(make_image(ImageKind::Texture, 1, 1, 1, 1));
+    blank_ = static_cast<VImg*>(make_image(ImageKind::Picture, 1, 1, 1, 1));
+    if (dummy_ == nullptr || white_ == nullptr || blank_ == nullptr) {
+        error = "the default binding objects could not be made";
+        return false;
+    }
+    return true;
+}
+
+VkShaderModule VkGpuDevice::module(ShaderId id, ShaderStage want) const {
+    const auto it = modules_.find(id);
+    if (it == modules_.end() || it->second.stage != want) {
+        std::fprintf(stderr, "[gpu-vk] shader %u: not in the table, or not that stage\n", static_cast<unsigned>(id));
+        return VK_NULL_HANDLE;
+    }
+    return it->second.module;
+}
+
+Buffer* VkGpuDevice::make_buffer(BufferKind kind, std::uint64_t size) {
+    VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    switch (kind) {
+    case BufferKind::Vertex: usage |= VK_BUFFER_USAGE_VERTEX_BUFFER_BIT; break;
+    case BufferKind::Index: usage |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT; break;
+    case BufferKind::Indirect: usage |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT; break;
+    case BufferKind::Storage:
+    case BufferKind::Staging:
+    case BufferKind::Readback: break;
+    }
+    auto b = std::make_unique<VBuf>();
+    b->kind = kind;
+    auto bci = vk_struct<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
+    bci.size = size;
+    bci.usage = usage;
+    if (vkCreateBuffer(dev_, &bci, nullptr, &b->buf) != VK_SUCCESS) return nullptr;
+    VkMemoryRequirements req;
+    vkGetBufferMemoryRequirements(dev_, b->buf, &req);
+    auto mai = vk_struct<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
+    mai.allocationSize = req.size;
+    mai.memoryTypeIndex = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    if (mai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(dev_, &mai, nullptr, &b->mem) != VK_SUCCESS) {
+        b->mem = VK_NULL_HANDLE;
+        destroy(b.release());
+        return nullptr;
+    }
+    vkBindBufferMemory(dev_, b->buf, b->mem, 0);
+    void* p = nullptr;
+    vkMapMemory(dev_, b->mem, 0, VK_WHOLE_SIZE, 0, &p);
+    b->ptr = static_cast<std::uint8_t*>(p);
+    b->size = size;
+    return b.release();
+}
+
+void VkGpuDevice::destroy(Buffer* mb) {
+    if (mb == nullptr) return;
+    auto* b = static_cast<VBuf*>(mb);
+    if (b->buf) vkDestroyBuffer(dev_, b->buf, nullptr);
+    if (b->mem) vkFreeMemory(dev_, b->mem, nullptr);
+    delete b;
+}
+
+Image* VkGpuDevice::make_image(ImageKind kind, std::uint32_t w, std::uint32_t h, std::uint32_t layers, std::uint32_t mips) {
+    auto im = std::make_unique<VImg>();
+    im->kind = kind;
+    im->w = w;
+    im->h = h;
+    im->layers = kind == ImageKind::Texture ? std::max(1u, layers) : 1;
+    im->mips = kind == ImageKind::Texture ? std::max(1u, mips) : 1;
+    VkFormat fmt = kColorFormat;
+    VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    switch (kind) {
+    case ImageKind::Target:
+        usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | (c_.local_read ? VkImageUsageFlags{VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT} : VkImageUsageFlags{0});
+        break;
+    case ImageKind::Depth:
+        fmt = kDepthFormat;
+        usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        im->aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+        break;
+    case ImageKind::Texture:
+    case ImageKind::Picture: usage |= VK_IMAGE_USAGE_SAMPLED_BIT; break;
+    }
+    auto ici = vk_struct<VkImageCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
+    ici.imageType = VK_IMAGE_TYPE_2D;
+    ici.format = fmt;
+    ici.extent = {w, h, 1};
+    ici.mipLevels = im->mips;
+    ici.arrayLayers = im->layers;
+    ici.samples = VK_SAMPLE_COUNT_1_BIT;
+    ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ici.usage = usage;
+    auto fail = [&]() -> Image* {
+        destroy(im.release());
+        return nullptr;
+    };
+    if (vkCreateImage(dev_, &ici, nullptr, &im->image) != VK_SUCCESS) {
+        im->image = VK_NULL_HANDLE;
+        return fail();
+    }
+    VkMemoryRequirements req;
+    vkGetImageMemoryRequirements(dev_, im->image, &req);
+    auto mai = vk_struct<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
+    mai.allocationSize = req.size;
+    mai.memoryTypeIndex = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (mai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(dev_, &mai, nullptr, &im->mem) != VK_SUCCESS) {
+        im->mem = VK_NULL_HANDLE;
+        return fail();
+    }
+    vkBindImageMemory(dev_, im->image, im->mem, 0);
+    auto vci = vk_struct<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
+    vci.image = im->image;
+    vci.viewType = kind == ImageKind::Texture ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+    vci.format = fmt;
+    vci.subresourceRange = {im->aspect, 0, im->mips, 0, im->layers};
+    if (vkCreateImageView(dev_, &vci, nullptr, &im->view) != VK_SUCCESS) {
+        im->view = VK_NULL_HANDLE;
+        return fail();
+    }
+    if (kind == ImageKind::Target && c_.local_read && !make_fbset(*im)) return fail();
+    return im.release();
+}
+
+bool VkGpuDevice::make_fbset(VImg& im) {
+    auto ai = vk_struct<VkDescriptorSetAllocateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO);
+    ai.descriptorPool = fb_pool_;
+    ai.descriptorSetCount = 1;
+    ai.pSetLayouts = &fb_layout_;
+    if (vkAllocateDescriptorSets(dev_, &ai, &im.fbset) != VK_SUCCESS) {
+        im.fbset = VK_NULL_HANDLE;
+        return false;
+    }
+    VkDescriptorImageInfo di{VK_NULL_HANDLE, im.view, att_layout_};
+    auto wr = vk_struct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
+    wr.dstSet = im.fbset;
+    wr.dstBinding = 0;
+    wr.descriptorCount = 1;
+    wr.descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
+    wr.pImageInfo = &di;
+    vkUpdateDescriptorSets(dev_, 1, &wr, 0, nullptr);
+    return true;
+}
+
+Image* VkGpuDevice::wrap_image(ImageKind kind, std::uint32_t w, std::uint32_t h, const void* native) {
+    if (kind == ImageKind::Texture || native == nullptr) return nullptr;
+    const auto& si = *static_cast<const GpuSharedImage*>(native);
+    auto im = std::make_unique<VImg>();
+    im->kind = kind;
+    im->w = w;
+    im->h = h;
+    im->image = si.image;
+    im->view = si.view;
+    if (si.layout != nullptr) im->layout = si.layout;
+    im->wrapped = true;
+    if (kind == ImageKind::Depth) im->aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+    if (kind == ImageKind::Target && c_.local_read && !make_fbset(*im)) return nullptr;
+    return im.release();
+}
+
+void VkGpuDevice::destroy(Image* mi) {
+    if (mi == nullptr) return;
+    VImg* im = vimg(mi);
+    if (im == target_) target_ = nullptr;
+    if (im->fbset) vkFreeDescriptorSets(dev_, fb_pool_, 1, &im->fbset);
+    if (im->view && !im->wrapped) vkDestroyImageView(dev_, im->view, nullptr);
+    if (im->image && !im->wrapped) vkDestroyImage(dev_, im->image, nullptr);
+    if (im->mem) vkFreeMemory(dev_, im->mem, nullptr);
+    delete im;
+}
+
+void VkGpuDevice::to_layout(VImg& im, VkImageLayout to) {
+    if (*im.layout == to) return;
+    auto b = vk_struct<VkImageMemoryBarrier2>(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2);
+    b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+    b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    b.oldLayout = *im.layout;
+    b.newLayout = to;
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image = im.image;
+    b.subresourceRange = {im.aspect, 0, im.mips, 0, im.layers};
+    auto di = vk_struct<VkDependencyInfo>(VK_STRUCTURE_TYPE_DEPENDENCY_INFO);
+    di.imageMemoryBarrierCount = 1;
+    di.pImageMemoryBarriers = &b;
+    vkCmdPipelineBarrier2(cmd_, &di);
+    *im.layout = to;
+}
+
+VkDescriptorPool VkGpuDevice::make_pool() {
+    const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kSetsPerSlot * (kBuffers + 1)},
+                                          {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * kSetsPerSlot}};
+    auto dpi = vk_struct<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
+    dpi.maxSets = kSetsPerSlot;
+    dpi.poolSizeCount = 2;
+    dpi.pPoolSizes = sizes;
+    VkDescriptorPool p = VK_NULL_HANDLE;
+    if (vkCreateDescriptorPool(dev_, &dpi, nullptr, &p) != VK_SUCCESS) return VK_NULL_HANDLE;
+    return p;
+}
+
+void VkGpuDevice::reset_sets(Slot& s) {
+    vkResetDescriptorPool(dev_, s.sets, 0);
+    for (std::size_t i = 0; i < s.more_used; ++i) vkResetDescriptorPool(dev_, s.more[i], 0);
+    s.more_used = 0;
+    s.last = VK_NULL_HANDLE;
+    s.ring_used = 0;
+}
+
+void VkGpuDevice::ready_defaults() {  // (the white texture's and the blank picture's pixel, from the dummy buffer's first word)
+    if (defaults_ready_) return;
+    std::memset(dummy_->ptr, 0xff, 4);
+    upload_image(white_, 0, 0, dummy_, 0);
+    to_layout(*white_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    const float black[4] = {0, 0, 0, 1};
+    clear_image(blank_, black);
+    to_layout(*blank_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    defaults_ready_ = true;
+}
+
+void VkGpuDevice::wait_slot(int slot) {
+    Slot& s = slots_[static_cast<std::size_t>(slot)];
+    if (!s.submitted) return;
+    vkWaitForFences(dev_, 1, &s.fence, VK_TRUE, UINT64_MAX);
+    vkResetFences(dev_, 1, &s.fence);
+    s.submitted = false;
+}
+
+void VkGpuDevice::begin_slot(int slot) {
+    wait_slot(slot);
+    slot_i_ = slot;
+    Slot& s = slots_[static_cast<std::size_t>(slot)];
+    vkResetCommandPool(dev_, s.pool, 0);
+    reset_sets(s);
+    auto bi = vk_struct<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(s.cmd, &bi);
+    cmd_ = s.cmd;
+    ready_defaults();
+}
+
+std::uint64_t VkGpuDevice::submit_slot(int slot) {
+    Slot& s = slots_[static_cast<std::size_t>(slot)];
+    vkEndCommandBuffer(s.cmd);
+    auto si = vk_struct<VkSubmitInfo>(VK_STRUCTURE_TYPE_SUBMIT_INFO);
+    si.commandBufferCount = 1;
+    si.pCommandBuffers = &s.cmd;
+    const auto t0 = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lock(*c_.queue_mutex);
+    const auto waited = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+    if (VkResult r = vkQueueSubmit(c_.queue, 1, &si, s.fence); r != VK_SUCCESS)
+        std::fprintf(stderr, "[gpu-vk] vkQueueSubmit failed (%d)\n", static_cast<int>(r));
+    s.submitted = true;
+    cmd_ = VK_NULL_HANDLE;
+    return static_cast<std::uint64_t>(waited);
+}
+
+void VkGpuDevice::wait_idle() {
+    std::lock_guard<std::mutex> lock(*c_.queue_mutex);
+    vkQueueWaitIdle(c_.queue);
+}
+
+void VkGpuDevice::begin_external(const void* cmd, int slot, bool fresh) {
+    slot_i_ = slot;
+    Slot& s = slots_[static_cast<std::size_t>(slot)];
+    if (fresh) reset_sets(s);
+    s.last = VK_NULL_HANDLE;
+    cmd_ = static_cast<VkCommandBuffer>(const_cast<void*>(cmd));
+    ready_defaults();
+}
+
+void VkGpuDevice::upload_image(Image* mt, std::uint32_t layer, std::uint32_t mip, const Buffer* src, std::uint64_t off) {
+    VImg& t = *vimg(mt);
+    to_layout(t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkBufferImageCopy r{};
+    r.bufferOffset = off;
+    r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, layer, 1};
+    r.imageExtent = {std::max(1u, t.w >> mip), std::max(1u, t.h >> mip), 1};
+    vkCmdCopyBufferToImage(cmd_, vbuf(src)->buf, t.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+}
+
+void VkGpuDevice::upload_rect(Image* mt, Rect rc, const Buffer* src, std::uint64_t off) {
+    if (rc.w == 0 || rc.h == 0) return;
+    VImg& t = *vimg(mt);
+    to_layout(t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkBufferImageCopy r{};
+    r.bufferOffset = off;
+    r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    r.imageOffset = {rc.x, rc.y, 0};
+    r.imageExtent = {rc.w, rc.h, 1};
+    vkCmdCopyBufferToImage(cmd_, vbuf(src)->buf, t.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+}
+
+void VkGpuDevice::clear_image(Image* mi, const float rgba[4]) {
+    VImg& im = *vimg(mi);
+    if (im.aspect == VK_IMAGE_ASPECT_DEPTH_BIT) return clear_depth(mi, rgba[0]);
+    to_layout(im, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    const VkImageSubresourceRange range{im.aspect, 0, im.mips, 0, im.layers};
+    VkClearColorValue c{};
+    for (int i = 0; i < 4; ++i) c.float32[i] = rgba[i];
+    vkCmdClearColorImage(cmd_, im.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &c, 1, &range);
+}
+
+void VkGpuDevice::clear_depth(Image* mi, float value) {
+    VImg& im = *vimg(mi);
+    to_layout(im, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    const VkImageSubresourceRange range{im.aspect, 0, im.mips, 0, im.layers};
+    const VkClearDepthStencilValue z{value, 0};
+    vkCmdClearDepthStencilImage(cmd_, im.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &z, 1, &range);
+}
+
+void VkGpuDevice::copy_regions(Image* ms, Image* md, const CopyRegion* r, std::uint32_t n) {
+    if (n == 0) return;
+    VImg &src = *vimg(ms), &dst = *vimg(md);
+    to_layout(src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    to_layout(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    std::vector<VkImageCopy> regions(n);
+    for (std::uint32_t i = 0; i < n; ++i) {
+        VkImageCopy& c = regions[i];
+        c.srcSubresource = {src.aspect, 0, 0, 1};
+        c.dstSubresource = {dst.aspect, 0, 0, 1};
+        c.srcOffset = {r[i].sx, r[i].sy, 0};
+        c.dstOffset = {r[i].dx, r[i].dy, 0};
+        c.extent = {r[i].w, r[i].h, 1};
+    }
+    vkCmdCopyImage(cmd_, src.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, n, regions.data());
+}
+
+void VkGpuDevice::blit_image(Image* ms, Rect s, Image* md, Rect d, bool linear) {
+    if (s.w == 0 || s.h == 0 || d.w == 0 || d.h == 0) return;
+    VImg &src = *vimg(ms), &dst = *vimg(md);
+    to_layout(src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    to_layout(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkImageBlit b{};
+    b.srcSubresource = {src.aspect, 0, 0, 1};
+    b.dstSubresource = {dst.aspect, 0, 0, 1};
+    b.srcOffsets[0] = {s.x, s.y, 0};
+    b.srcOffsets[1] = {s.x + static_cast<std::int32_t>(s.w), s.y + static_cast<std::int32_t>(s.h), 1};
+    b.dstOffsets[0] = {d.x, d.y, 0};
+    b.dstOffsets[1] = {d.x + static_cast<std::int32_t>(d.w), d.y + static_cast<std::int32_t>(d.h), 1};
+    vkCmdBlitImage(cmd_, src.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
+                   linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+}
+
+void VkGpuDevice::read_image(Image* mi, Buffer* dst, std::uint64_t off) { read_rect(mi, {0, 0, mi->w, mi->h}, dst, off); }
+
+void VkGpuDevice::read_rect(Image* mi, Rect rc, Buffer* dst, std::uint64_t off) {
+    if (rc.w == 0 || rc.h == 0) return;
+    VImg& im = *vimg(mi);
+    const VkImageLayout back = *im.layout;
+    to_layout(im, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    VkBufferImageCopy r{};
+    r.bufferOffset = off;
+    r.imageSubresource = {im.aspect, 0, 0, 1};
+    r.imageOffset = {rc.x, rc.y, 0};
+    r.imageExtent = {rc.w, rc.h, 1};
+    vkCmdCopyImageToBuffer(cmd_, im.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, static_cast<VBuf*>(dst)->buf, 1, &r);
+    // (the copy visible to the CPU once the slot is done)
+    auto mb = vk_struct<VkMemoryBarrier2>(VK_STRUCTURE_TYPE_MEMORY_BARRIER_2);
+    mb.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    mb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+    mb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    auto di = vk_struct<VkDependencyInfo>(VK_STRUCTURE_TYPE_DEPENDENCY_INFO);
+    di.memoryBarrierCount = 1;
+    di.pMemoryBarriers = &mb;
+    vkCmdPipelineBarrier2(cmd_, &di);
+    if (back != VK_IMAGE_LAYOUT_UNDEFINED) to_layout(im, back);
+}
+
+VkSampler VkGpuDevice::sampler(const Sampler& s) {
+    const unsigned i = (s.linear ? 1u : 0u) | (s.mip_linear ? 2u : 0u) | (s.clamp_u ? 4u : 0u) | (s.clamp_v ? 8u : 0u);
+    VkSampler& p = samplers_[i];
+    if (p != VK_NULL_HANDLE) return p;
+    auto sci = vk_struct<VkSamplerCreateInfo>(VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO);
+    sci.magFilter = sci.minFilter = s.linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+    sci.mipmapMode = s.mip_linear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    sci.addressModeU = s.clamp_u ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    sci.addressModeV = s.clamp_v ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sci.maxLod = VK_LOD_CLAMP_NONE;
+    if (vkCreateSampler(dev_, &sci, nullptr, &p) != VK_SUCCESS) p = VK_NULL_HANDLE;
+    return p;
+}
+
+bool VkGpuDevice::bind(VkPipelineBindPoint point, VkPipeline pipe, const Bindings& b) {
+    if (pipe == VK_NULL_HANDLE) return false;
+    VImg* tex = b.texture != nullptr ? const_cast<VImg*>(vimg(b.texture)) : white_;
+    VImg* fr = b.frame != nullptr ? const_cast<VImg*>(vimg(b.frame)) : blank_;
+    if (tex->kind != ImageKind::Texture || fr->kind == ImageKind::Texture) {
+        std::fprintf(stderr, "[gpu-vk] Bindings: the texture must be a Texture, the frame a Target, Picture or Depth\n");
+        return false;
+    }
+    for (VImg* im : {tex, fr})
+        if (*im->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+            if (rendering_) {  // (no barrier inside a rendering: sample() before it)
+                std::fprintf(stderr, "[gpu-vk] an image sampled inside a rendering without sample() before it\n");
+                return false;
+            }
+            to_layout(*im, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
+    Slot& sl = slots_[static_cast<std::size_t>(slot_i_)];
+    std::uint64_t inl = UINT64_MAX;
+    if (b.inline_size != 0) {
+        if (b.inline_size > kInlineBytes || b.inline_data == nullptr) return false;
+        const std::uint64_t at = (sl.ring_used + 255) & ~std::uint64_t{255};
+        if (at + b.inline_size > sl.ring->size) {
+            std::fprintf(stderr, "[gpu-vk] out of inline data in a slot\n");
+            return false;
+        }
+        std::memcpy(sl.ring->ptr + at, b.inline_data, b.inline_size);
+        sl.ring_used = at + b.inline_size;
+        inl = at;
+    }
+    const auto sm = static_cast<std::uint8_t>((b.sampler.linear ? 1 : 0) | (b.sampler.mip_linear ? 2 : 0) | (b.sampler.clamp_u ? 4 : 0) | (b.sampler.clamp_v ? 8 : 0));
+    bool same = sl.last != VK_NULL_HANDLE && sl.last_tex == b.texture && sl.last_frame == b.frame && sl.last_sampler == sm && sl.last_inline == inl;
+    for (int i = 0; i < kBuffers && same; ++i)
+        same = sl.last_buf[static_cast<std::size_t>(i)] == b.buffers[i] && sl.last_off[static_cast<std::size_t>(i)] == b.offsets[i];
+    VkDescriptorSet set = sl.last;
+    if (!same) {
+        auto ai = vk_struct<VkDescriptorSetAllocateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO);
+        ai.descriptorPool = sl.more_used == 0 ? sl.sets : sl.more[sl.more_used - 1];
+        ai.descriptorSetCount = 1;
+        ai.pSetLayouts = &set_layout_;
+        if (vkAllocateDescriptorSets(dev_, &ai, &set) != VK_SUCCESS) {  // (the slot's pool full: another one)
+            if (sl.more_used == sl.more.size()) {
+                const VkDescriptorPool p = make_pool();
+                if (p == VK_NULL_HANDLE) {
+                    std::fprintf(stderr, "[gpu-vk] out of descriptor sets in a slot\n");
+                    return false;
+                }
+                sl.more.push_back(p);
+            }
+            ai.descriptorPool = sl.more[sl.more_used++];
+            if (vkAllocateDescriptorSets(dev_, &ai, &set) != VK_SUCCESS) {
+                std::fprintf(stderr, "[gpu-vk] out of descriptor sets in a slot\n");
+                return false;
+            }
+        }
+        sl.last = set;
+        sl.last_tex = b.texture;
+        sl.last_frame = b.frame;
+        sl.last_sampler = sm;
+        sl.last_inline = inl;
+        for (int i = 0; i < kBuffers; ++i) {
+            sl.last_buf[static_cast<std::size_t>(i)] = b.buffers[i];
+            sl.last_off[static_cast<std::size_t>(i)] = b.offsets[i];
+        }
+        std::array<VkDescriptorBufferInfo, kBuffers + 1> bi{};
+        std::array<VkWriteDescriptorSet, kBuffers + 3> wr{};
+        for (int i = 0; i <= kBuffers; ++i) {
+            const auto u = static_cast<std::size_t>(i);
+            if (i < kBuffers) {
+                const VBuf* mb = b.buffers[i] != nullptr ? vbuf(b.buffers[i]) : dummy_;
+                bi[u] = {mb->buf, b.buffers[i] != nullptr ? b.offsets[i] : 0, VK_WHOLE_SIZE};
+            } else {
+                bi[u] = inl != UINT64_MAX ? VkDescriptorBufferInfo{sl.ring->buf, inl, kInlineBytes} : VkDescriptorBufferInfo{dummy_->buf, 0, VK_WHOLE_SIZE};
+            }
+            auto& w = wr[u];
+            w = vk_struct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
+            w.dstSet = set;
+            w.dstBinding = i < kBuffers ? static_cast<std::uint32_t>(i) : kInlineBinding;
+            w.descriptorCount = 1;
+            w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            w.pBufferInfo = &bi[u];
+        }
+        const VkDescriptorImageInfo ii{sampler(b.sampler), tex->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        const VkDescriptorImageInfo fi{sampler(Sampler{}), fr->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        for (int k = 0; k < 2; ++k) {
+            auto& w = wr[static_cast<std::size_t>(kBuffers + 1 + k)];
+            w = vk_struct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
+            w.dstSet = set;
+            w.dstBinding = k == 0 ? kTextureBinding : kFrameBinding;
+            w.descriptorCount = 1;
+            w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            w.pImageInfo = k == 0 ? &ii : &fi;
+        }
+        vkUpdateDescriptorSets(dev_, static_cast<std::uint32_t>(wr.size()), wr.data(), 0, nullptr);
+    }
+    vkCmdBindPipeline(cmd_, point, pipe);
+    vkCmdBindDescriptorSets(cmd_, point, layout_, 0, 1, &set, 0, nullptr);
+    if (b.push_size != 0) vkCmdPushConstants(cmd_, layout_, VK_SHADER_STAGE_ALL, 0, std::min(b.push_size, kPushBytes), b.push);
+    return true;
+}
+
+VkPipeline VkGpuDevice::compute(ShaderId cs) {
+    const auto it = modules_.find(cs);
+    if (it == modules_.end() || it->second.stage != ShaderStage::Compute) {
+        std::fprintf(stderr, "[gpu-vk] compute shader %u: not in the table\n", static_cast<unsigned>(cs));
+        return VK_NULL_HANDLE;
+    }
+    VkPipeline& p = it->second.compute;
+    if (p != VK_NULL_HANDLE) return p;
+    auto ci = vk_struct<VkComputePipelineCreateInfo>(VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO);
+    ci.stage = vk_struct<VkPipelineShaderStageCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO);
+    ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    ci.stage.module = it->second.module;
+    ci.stage.pName = it->second.entry;
+    ci.layout = layout_;
+    if (vkCreateComputePipelines(dev_, VK_NULL_HANDLE, 1, &ci, nullptr, &p) != VK_SUCCESS) {
+        std::fprintf(stderr, "[gpu-vk] compute pipeline %u failed\n", static_cast<unsigned>(cs));
+        p = VK_NULL_HANDLE;
+    }
+    return p;
+}
+
+VkPipeline VkGpuDevice::graphics(const PipeKey& k) {
+    if (auto it = pipes_.find(k); it != pipes_.end()) return it->second;
+    VkPipeline p = VK_NULL_HANDLE;
+    const VkShaderModule vs = module(k.vs, ShaderStage::Vertex), fs = module(k.fs, ShaderStage::Fragment);
+    if (vs == VK_NULL_HANDLE || fs == VK_NULL_HANDLE || k.vertex_stride != 0 || (k.provoking_last && !caps_.provoking_last) ||
+        (k.reads_target && !caps_.dst_read)) {
+        // (a vertex stream with attributes: not yet, the shaders pull their vertices from a storage buffer; docs/gpu-device.md 6)
+        std::fprintf(stderr, "[gpu-vk] a pipeline this device cannot make (shaders %u, %u)\n", static_cast<unsigned>(k.vs), static_cast<unsigned>(k.fs));
+        pipes_.emplace(k, p);
+        return p;
+    }
+    VkPipelineShaderStageCreateInfo st[2];
+    for (int i = 0; i < 2; ++i) {
+        st[i] = vk_struct<VkPipelineShaderStageCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO);
+        st[i].stage = i == 0 ? VK_SHADER_STAGE_VERTEX_BIT : VK_SHADER_STAGE_FRAGMENT_BIT;
+        st[i].module = i == 0 ? vs : fs;
+        st[i].pName = modules_.at(i == 0 ? k.vs : k.fs).entry;
+    }
+    auto vi = vk_struct<VkPipelineVertexInputStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO);
+    auto ia = vk_struct<VkPipelineInputAssemblyStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
+    static constexpr VkPrimitiveTopology kTopo[] = {VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP,
+                                                    VK_PRIMITIVE_TOPOLOGY_LINE_LIST, VK_PRIMITIVE_TOPOLOGY_POINT_LIST};
+    ia.topology = kTopo[k.topology < 4 ? k.topology : 0];
+    auto vp = vk_struct<VkPipelineViewportStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO);
+    vp.viewportCount = vp.scissorCount = 1;
+    auto rs = vk_struct<VkPipelineRasterizationStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO);
+    rs.polygonMode = VK_POLYGON_MODE_FILL;
+    rs.cullMode = k.cull == 1 ? VK_CULL_MODE_BACK_BIT : k.cull == 2 ? VK_CULL_MODE_FRONT_BIT : VK_CULL_MODE_NONE;
+    rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    rs.lineWidth = 1.0f;
+    auto pv = vk_struct<VkPipelineRasterizationProvokingVertexStateCreateInfoEXT>(
+        VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_PROVOKING_VERTEX_STATE_CREATE_INFO_EXT);
+    pv.provokingVertexMode = VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT;
+    if (k.provoking_last) rs.pNext = &pv;
+    auto ms = vk_struct<VkPipelineMultisampleStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO);
+    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    auto ds = vk_struct<VkPipelineDepthStencilStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);
+    ds.depthTestEnable = k.depth_test != 0;
+    ds.depthWriteEnable = k.depth_write != 0;
+    ds.depthCompareOp = k.depth_test != 0 ? static_cast<VkCompareOp>(k.depth_test - 1) : VK_COMPARE_OP_ALWAYS;
+    VkPipelineColorBlendAttachmentState att{};
+    att.blendEnable = k.blend != 0;
+    att.srcColorBlendFactor = static_cast<VkBlendFactor>(k.src);
+    att.dstColorBlendFactor = static_cast<VkBlendFactor>(k.dst);
+    att.colorBlendOp = static_cast<VkBlendOp>(k.blend_op);
+    att.srcAlphaBlendFactor = static_cast<VkBlendFactor>(k.src_a);
+    att.dstAlphaBlendFactor = static_cast<VkBlendFactor>(k.dst_a);
+    att.alphaBlendOp = static_cast<VkBlendOp>(k.blend_op);
+    att.colorWriteMask = k.write_mask & 0xfu;
+    auto cb = vk_struct<VkPipelineColorBlendStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);
+    cb.attachmentCount = 1;
+    cb.pAttachments = &att;
+    const VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_BLEND_CONSTANTS};
+    auto dy = vk_struct<VkPipelineDynamicStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO);
+    dy.dynamicStateCount = 3;
+    dy.pDynamicStates = dyn;
+    auto ri = vk_struct<VkPipelineRenderingCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO);
+    ri.colorAttachmentCount = 1;
+    ri.pColorAttachmentFormats = &kColorFormat;
+    ri.depthAttachmentFormat = kDepthFormat;
+    auto gp = vk_struct<VkGraphicsPipelineCreateInfo>(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);
+    gp.pNext = &ri;
+    gp.stageCount = 2;
+    gp.pStages = st;
+    gp.pVertexInputState = &vi;
+    gp.pInputAssemblyState = &ia;
+    gp.pViewportState = &vp;
+    gp.pRasterizationState = &rs;
+    gp.pMultisampleState = &ms;
+    gp.pDepthStencilState = &ds;
+    gp.pColorBlendState = &cb;
+    gp.pDynamicState = &dy;
+    gp.layout = layout_;
+    if (vkCreateGraphicsPipelines(dev_, VK_NULL_HANDLE, 1, &gp, nullptr, &p) != VK_SUCCESS) {
+        std::fprintf(stderr, "[gpu-vk] graphics pipeline failed\n");
+        p = VK_NULL_HANDLE;
+    }
+    pipes_.emplace(k, p);
+    return p;
+}
+
+void VkGpuDevice::dispatch(ShaderId cs, const Bindings& b, std::uint32_t gx, std::uint32_t gy, std::uint32_t gz) {
+    if (bind(VK_PIPELINE_BIND_POINT_COMPUTE, compute(cs), b)) vkCmdDispatch(cmd_, gx, gy, gz);
+}
+
+void VkGpuDevice::barrier_compute_to_draw() {
+    auto mb = vk_struct<VkMemoryBarrier2>(VK_STRUCTURE_TYPE_MEMORY_BARRIER_2);
+    mb.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    mb.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    mb.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_2_HOST_BIT;
+    mb.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_HOST_READ_BIT;
+    auto di = vk_struct<VkDependencyInfo>(VK_STRUCTURE_TYPE_DEPENDENCY_INFO);
+    di.memoryBarrierCount = 1;
+    di.pMemoryBarriers = &mb;
+    vkCmdPipelineBarrier2(cmd_, &di);
+}
+
+void VkGpuDevice::begin_rendering(Image* mt, Image* md, const float* clear_rgba, const float* clear_depth) {
+    VImg& t = *vimg(mt);
+    target_ = &t;
+    const VkImageLayout lay = t.fbset != VK_NULL_HANDLE ? att_layout_ : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    to_layout(t, lay);
+    auto ca = vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
+    ca.imageView = t.view;
+    ca.imageLayout = lay;
+    ca.loadOp = clear_rgba != nullptr ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+    ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    if (clear_rgba != nullptr) std::memcpy(ca.clearValue.color.float32, clear_rgba, 16);
+    auto da = vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
+    if (md != nullptr) {
+        VImg& d = *vimg(md);
+        to_layout(d, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+        da.imageView = d.view;
+        da.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+        da.loadOp = clear_depth != nullptr ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+        da.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        if (clear_depth != nullptr) da.clearValue.depthStencil.depth = *clear_depth;
+    }
+    auto ri = vk_struct<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
+    ri.renderArea = {{0, 0}, {t.w, t.h}};
+    ri.layerCount = 1;
+    ri.colorAttachmentCount = 1;
+    ri.pColorAttachments = &ca;
+    ri.pDepthAttachment = md != nullptr ? &da : nullptr;
+    vkCmdBeginRendering(cmd_, &ri);
+    rendering_ = true;
+    set_viewport(0.0f, 0.0f, static_cast<float>(t.w), static_cast<float>(t.h), 0.0f, 1.0f);
+    set_scissor({0, 0, t.w, t.h});
+}
+
+void VkGpuDevice::set_viewport(float x, float y, float w, float h, float zmin, float zmax) {
+    const VkViewport v{x, y, w, h, zmin, zmax};
+    vkCmdSetViewport(cmd_, 0, 1, &v);
+}
+
+void VkGpuDevice::set_scissor(Rect r) {
+    const VkRect2D s{{r.x, r.y}, {r.w, r.h}};
+    vkCmdSetScissor(cmd_, 0, 1, &s);
+}
+
+bool VkGpuDevice::before_draw(const PipeKey& k, const Bindings& b) {
+    if (!bind(VK_PIPELINE_BIND_POINT_GRAPHICS, graphics(k), b)) return false;
+    if (k.reads_target) {
+        if (target_ == nullptr || target_->fbset == VK_NULL_HANDLE) return false;
+        auto mb = vk_struct<VkMemoryBarrier>(VK_STRUCTURE_TYPE_MEMORY_BARRIER);  // (after what was drawn before, pixel by pixel)
+        mb.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        mb.dstAccessMask = VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
+        vkCmdPipelineBarrier(cmd_, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_DEPENDENCY_BY_REGION_BIT, 1, &mb,
+                             0, nullptr, 0, nullptr);
+        vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 1, 1, &target_->fbset, 0, nullptr);
+    }
+    set_blend_const(b.blend_const);
+    return true;
+}
+
+bool VkGpuDevice::draw(const PipeKey& k, const Bindings& b, std::uint32_t first, std::uint32_t count) {
+    if (!before_draw(k, b)) return false;
+    vkCmdDraw(cmd_, count, 1, first, 0);
+    return true;
+}
+
+bool VkGpuDevice::draw_indexed(const PipeKey& k, const Bindings& b, const Buffer* ib, std::uint32_t first, std::uint32_t count, std::int32_t vbase) {
+    if (ib == nullptr || !before_draw(k, b)) return false;
+    vkCmdBindIndexBuffer(cmd_, vbuf(ib)->buf, 0, VK_INDEX_TYPE_UINT32);
+    vkCmdDrawIndexed(cmd_, count, 1, first, vbase, 0);
+    return true;
+}
+
+bool VkGpuDevice::draw_instanced(const PipeKey& k, const Bindings& b, const Buffer* ib, std::uint32_t first, std::uint32_t count, std::int32_t vbase,
+                                 std::uint32_t first_inst, std::uint32_t ninst) {
+    if (!before_draw(k, b)) return false;
+    if (ib != nullptr) {
+        vkCmdBindIndexBuffer(cmd_, vbuf(ib)->buf, 0, VK_INDEX_TYPE_UINT32);
+        vkCmdDrawIndexed(cmd_, count, ninst, first, vbase, first_inst);
+    } else {
+        vkCmdDraw(cmd_, count, ninst, first, first_inst);
+    }
+    return true;
+}
+
+bool VkGpuDevice::draw_indirect(const PipeKey& k, const Bindings& b, const Buffer* cmds, std::uint64_t off, std::uint32_t n) {
+    if (cmds == nullptr || !before_draw(k, b)) return false;
+    vkCmdDrawIndirect(cmd_, vbuf(cmds)->buf, off, n, sizeof(VkDrawIndirectCommand));
+    return true;
+}
+
+}  // namespace
+
+#ifndef RAC_GPU_VK_STANDALONE
+GpuContext gpu_context_from_rac_vk(std::mutex* queue_mutex) {
+    GpuContext c;
+    c.instance = instance();
+    c.physical = physical_device();
+    c.device = device();
+    c.queue_family = graphics_queue_family();
+    c.queue = graphics_queue();
+    c.queue_mutex = queue_mutex;
+    c.local_read = has_local_read();
+    c.provoking_vertex = false;  // (rac::vk does not turn VK_EXT_provoking_vertex on)
+    return c;
+}
+#endif
+
+std::unique_ptr<rac::gpu::Device> create_gpu_device(const GpuContext& c) {
+    if (c.device == VK_NULL_HANDLE) return nullptr;
+    return std::make_unique<VkGpuDevice>(c);
+}
+
+}  // namespace rac::vk

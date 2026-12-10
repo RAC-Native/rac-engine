@@ -104,7 +104,7 @@ void draw_views(rac::gpu::Device& d, rac::gpu::Image* target, rac::gpu::Image* d
 int main() {
     NullDevice d;
     std::string err;
-    const rac::gpu::ShaderBlob blobs[2] = {{1, nullptr, 0, "main"}, {2, nullptr, 0, "main"}};
+    const rac::gpu::ShaderBlob blobs[2] = {{1, rac::gpu::ShaderStage::Vertex, nullptr, 0, "main"}, {2, rac::gpu::ShaderStage::Fragment, nullptr, 0, "main"}};
     if (!d.init({blobs, 2}, 3, err)) return 1;
     auto* t = d.make_image(rac::gpu::ImageKind::Target, 1280, 720, 1, 1);
     auto* z = d.make_image(rac::gpu::ImageKind::Depth, 1280, 720, 1, 1);

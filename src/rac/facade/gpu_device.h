@@ -74,8 +74,10 @@ struct CopyRegion {
 // Shaders by number: the game's table (its SPIR-V for Vulkan, its MSL for Metal), handed to init. The engine's shared
 // renderers will add theirs to the game's table (docs/gpu-device.md section 4).
 using ShaderId = std::uint32_t;
+enum class ShaderStage : std::uint8_t { Vertex, Fragment, Compute };
 struct ShaderBlob {
     ShaderId id = 0;
+    ShaderStage stage = ShaderStage::Vertex;
     const void* code = nullptr;  // SPIR-V words or MSL source, by the device's API
     std::uint64_t size = 0;
     const char* entry = "main";
@@ -110,15 +112,17 @@ struct Sampler {
     std::uint8_t linear = 0, mip_linear = 0, clamp_u = 1, clamp_v = 1;
 };
 
-// What a draw or a dispatch binds besides its pipeline
+// What a draw or a dispatch binds besides its pipeline. The shaders see set 0: storage buffers at bindings 0 .. kBuffers - 1,
+// the texture array at 8, the frame at 9, the inline data at 10 (a storage buffer); the push constants (kPushBytes); set 1
+// binding 0, with PipeKey::reads_target, the target's pixel (an input attachment)
 struct Bindings {
     const Buffer* buffers[kBuffers] = {};
     std::uint64_t offsets[kBuffers] = {};
     const Buffer* vertices = nullptr;  // (PipeKey::vertex_stride) the vertex stream
     std::uint64_t vertex_offset = 0;
-    const Image* texture = nullptr;    // a Texture or a Target (none: a white 1x1)
+    const Image* texture = nullptr;    // a Texture, sampled as an array (binding 8; none: a white 1x1)
     Sampler sampler;
-    const Image* frame = nullptr;      // a second image readable by the shaders (a Picture or a Target; none: a black 1x1)
+    const Image* frame = nullptr;      // a Target or a Picture, sampled as one image (binding 9; none: a black 1x1)
     std::uint8_t push[kPushBytes] = {};
     std::uint32_t push_size = 0;
     const void* inline_data = nullptr;  // up to kInlineBytes the device copies into the slot's own memory (a CLUT)
