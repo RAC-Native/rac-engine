@@ -1,7 +1,8 @@
 #pragma once
 // rac/content/content_fs.h — the content file system: which file a relative content path means once mods are mounted
 // (docs/modding.md, section 4, "L0"). A first form of what rac1-native-game's runtime/kernel/mods.cpp does for its disc
-// files and textures (mods_disc_file, mods_files; native/1.0 39677a71), made general, with the same rules:
+// files and textures (mods_disc_file, mods_files; native/1.0 39677a71), made general, with the same order (its log's
+// wording and its index of the disc files differ: docs/modding.md section 4, "M0 against rac1"):
 //   - the mounts in load order: the higher priority first, equal priorities by name (alphabetical); the first one that gives
 //     a path wins, and a conflict (a later mount giving the same path) is logged once;
 //   - a policy per subtree: kReplace (any file), kSameSize (only a file of the size the caller expects: a disc's file found by

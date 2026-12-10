@@ -32,7 +32,8 @@ Three rules from the user frame everything below:
 
 What the Arena already proves today: it is one of rac1's nine tours, `08_mod_night_arena` (1800 frames, `RAC1_MODS=1`,
 `RAC1_MOD_CODE=1`, `RAC1_GOTO=night-arena@60`, `RAC1_MOD_TEST=arena_rail`), and rac1's gate w76 on the engine
-(`native/1.0` pinned to `engine-1.0`) passed it byte-identical in all five of its modes (`gate_w76.log`, 2026-12-10 05:29).
+(rac1 `9ac87129` on the engine's `rac1-a2` `4d203c4`, whose code `engine-1.0` holds) passed it byte-identical 19 times, in every
+mode the gate runs it in (`rac1-scratch/native/orch/w0/gate_w76.log`, 2026-12-10 05:29).
 So **the Arena runs on the engine now**. What would break it is later: rac1's native stage 10 removes the PS2 memory image the
 plugin reads (section 3).
 
@@ -130,12 +131,20 @@ What rac1's `mods_disc_file` and `mods_files` do, made general:
   mod, highest priority first. A lookup of a relative path (`disc/levels/level03/data.wad`, `textures/3f2a...png`) returns
   the winner and who gave it; `list(sub)` returns every name under a folder with its winner (rac1's `mods_files`).
 - **Policies per subtree**, given by the game: `replace` (any file), `same_size` (rac1's disc files: the sectors), `keyed`
-  (a name that is a content hash: textures), `deny` (a mod may not give it: the program, the oracle's data). A file a
+  (a name that is a content hash: textures; from M1), `deny` (a mod may not give it: the program, the oracle's data). A file a
   policy refuses is not used and is logged, as rac1 does.
 - **Conflicts** logged once (`[mods] conflict: <path>: <winner> over <loser>`), the same words as rac1.
 - **Vanilla by default**: a headless run mounts nothing but the base unless `<PREFIX>MODS=1` (`RAC_ENV("MODS")`, so rac1
   keeps `RAC1_MODS`, `RAC1_MODS_DIR`, `RAC1_MODS_FILE`), so every game's goldens stay what they are.
 - No per-frame lookups: paths are resolved where a file is opened (rac1's rule for `asset_path`).
+- **M0 against rac1** (`runtime/kernel/mods.cpp` at `39677a71`): the same order and the same fall-through (a mod's disc file of
+  the wrong size is skipped and the next mod's is tried, then the disc's). What differs, for M1 to close with rac1's gate and
+  log as its proof: rac1's lines name the priorities (`[mods] conflict: <path> from <a> (priority 0) over <b> (priority 0)`,
+  `[mods] <path>: <mod>'s file is N bytes, the disc's M: not used ...`) and print `[mods] disc file <path> from <mod>` on use,
+  where M0's are shorter and said once; rac1 indexes the mods' disc files once at the first lookup, M0 asks the file system at
+  each lookup; the `keyed` policy (textures by hash, an upper-case name read too: `src/game/render/texture_mods.cpp`) is not in
+  M0, which has `replace`, `same_size` and `deny`. M1 takes rac1's wording and index as the module's (a knob only if another
+  game wants other words).
 
 ### L1: packages
 
@@ -313,7 +322,7 @@ byte-identical**; rac3's is every engine object byte-identical while it does not
 |---|---|---|
 | M0 (this branch) | this page; `rac::content`'s resolver as an opt-in module (no game builds it unless it names it) and its test | rac1's and rac3's `tests/build` descriptions: every engine object byte-identical to `engine-1.0`'s; `tools/checks/game_names.py`; the resolver's test |
 | M1 | rac1 moves `mods_disc_file` / `mods_files` / `asset_paths` onto `rac::content` (its knobs: rac1's policies, its env names) | rac1's gate, tour 08 byte-identical; `RAC1_MODS=0` and headless runs unchanged |
-| M2 | SDK profiles: `sdk/rac_mod.h` common table + `profiles/rac1_mod.h` (today's header, moved); rac1's `sdk/` forwards | the Arena's plugin and `examples/` rebuilt from the moved header: the same machine code; tour 08 |
+| M2 | SDK profiles: `sdk/rac_mod.h` common table + `profiles/rac1_mod.h` (today's header, moved); rac1's `sdk/` forwards | every name of appendix A at its position in the moved header's tables; the Arena's plugin rebuilt from it: the same machine code; tour 08 |
 | M3 | ABI 20: the typed services (rac1's plan 5.2) appended; the Arena moved to them, one group at a time | tour 08 byte-identical after each group |
 | M4 | the cooker interface; rac1's composer behind it; `level.txt` <-> level source converter | the Arena's build byte-identical through the interface and after a round trip of its source |
 | M5 | `rac-editor` first version on the Arena (open, select, move, cook, reload) | the round trip of M4; a moved object seen in the game |
@@ -330,3 +339,33 @@ byte-identical**; rac3's is every engine object byte-identical while it does not
 4. **The collection**: a launcher over per-game programs first (recommended), one program later only for behaviour across
    games in one session.
 5. **Online**: confirm it reverses DESIGN.md 12.5, and whether the investigation (section 9) starts now as its own work.
+
+## Appendix A: rac1's SDK at ABI 19, the baseline
+
+From `sdk/rac1_mod.h` at rac1 `native/1.0` `39677a71` (`main` `cb99b233` has the same file). Section 3's rule keeps every entry
+below, at its position, in rac1's profile; M2's proof checks them one by one. What each does: rac1's `docs/sdk.md`.
+
+| # | ABI | services of `rac1_api`, in table order |
+|---|---|---|
+| 1..30 | 1 | `log`, `mod_path`, `ov`, `sw`, `sh`, `sb`, `swf`, `ee_alloc`, `replaying`, `moby_by_uid`, `moby_spawn`, `moby_remove`, `moby_moved`, `moby_link`, `moby_set_link`, `collide_line`, `hero`, `hero_place`, `bolts`, `bolts_add`, `health`, `sound`, `music`, `smoke`, `hud_text`, `camera_position`, `pad_held`, `pad_pressed`, `random`, `call_port` |
+| 31..58 | 2 | `class_define`, `class_find`, `object_spawn`, `object_remove`, `object_moby`, `object_of_moby`, `object_class`, `object_state`, `object_param`, `object_named`, `object_place`, `object_show`, `object_solid`, `object_count`, `object_at`, `collide_ray`, `objects_near`, `mobys_near`, `hero_damage`, `hit_send`, `hit_take`, `sfx_find`, `sfx_play`, `sfx_stop`, `sfx_active`, `trigger_find`, `trigger_inside`, `frame_count` |
+| 59..61 | 3 | `base_spawn`, `base_moby`, `base_free` |
+| 62..68 | 4 | `vendor_open`, `input_hold`, `hud_rect`, `hud_text_ex`, `hud_text_width`, `base_hunt`, `light_add` |
+| 69..74 | 5 | `base_option`, `base_handle`, `weapons_owned`, `weapon_equip`, `weapon_allow`, `ammo_fill` |
+| 75..78 | 6 | `import_class`, `import_spawn`, `import_load`, `import_release` |
+| 79..94 | 11 (in ABI 7's room) | `rail_find`, `hero_rail`, `rail_point`, `rail_enable`, `hero_rail_attach`, `rail_speed`, `item_visit`, `fade`, `camera_set`, `camera_release`, `hazard_add`, `hazard_set`, `object_follow_path`, `object_path_at`, `rail_info`, `fade_active` |
+| 95..100 | 8 | `path_find`, `path_create`, `object_bind_path`, `object_bind`, `group_create`, `object_slots` |
+| 101..105 | 9 | `session_on`, `checkpoint_set`, `checkpoint_at`, `checkpoint_get`, `respawn_policy` |
+| 106..111 | 10 | `section_load`, `section_ready`, `section_enter`, `section_unload`, `section_current`, `section_policy` |
+| 112..115 | 12 | `hero_build`, `hero_build_now`, `hero_mode`, `hero_mode_now` |
+| 116..117 | 13 | `boss_set`, `boss_beaten` |
+| 118..118 | 14 | `hud_width` |
+| 119..120 | 15 | `game_save`, `game_saving` |
+| 121..124 | 16 | `board_rule`, `board_return`, `board_fall`, `board_touching` |
+| 125..125 | 17 | `section_reset` |
+| 126..126 | 18 | `hero_energy` |
+| 127..128 | 19 | `music_track`, `music_track_now` |
+
+Callbacks of `rac1_mod`, in table order (19): `level_start`, `level_end`, `frame`, `hud`, `camera`, `object_update`, `new_game`, `save`, `load`, `test`, `shutdown`, `trigger`, `respawn`, `session_save`, `session_load`, `section_leave`, `section_enter`, `rail`, `boss`.
+
+Data members besides the tables: `rac1_api`'s `abi`, `size`, `ram` (no size of the memory: the inline reads `rac1_lw` .. `rac1_lwf` copy from `ram + addr` unchecked); `rac1_mod`'s `size`, `user`.
