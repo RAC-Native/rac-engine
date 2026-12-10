@@ -160,6 +160,9 @@ The facade gains two things for Metal:
 device and runs those checks on the machine's Metal device. It cannot be compiled on Linux, so the gpu workflow
 (`.github/workflows/gpu.yml`) does that on macOS. The same workflow also runs the Vulkan self-test on Ubuntu's llvmpipe.
 
+**Result (CI run 48608523120, 5e85f93):** all 13 checks passed on macos-26-intel's Metal device (Apple Paravirtual device).
+The arm64 runner was not picked up for capacity. The Vulkan job (llvmpipe) passed in the same run.
+
 Still to verify: the facade's counter-clockwise front face under Metal's winding with the y flip. No current test culls.
 It is not yet a CMake module.
 
