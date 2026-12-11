@@ -1064,6 +1064,9 @@ def editmode(a):
       game or the plugin added);
     - arena_play: the same run held, stepped, asked for its entities, held again, then played to a frame: its behaviour
       trace byte-identical to the run without --edit (an edit session does not change the game);
+    - arena_draw (E3): held, the picture drawn from the edit view (two views, two pictures; the same view, the same
+      picture), and the overlay over it: a screenshot with it against one without differs only on its lines, which the
+      game sends, and the gizmo stands where this check's own view puts the selected moby;
     - veldin_entities: Veldin's mobys against its gameplay file (tools/cook/rac3_gameplay.py): each uid there, at its
       place or named."""
     sys.path.insert(0, os.path.join(ENGINE, "tools", "editor"))
@@ -1288,6 +1291,9 @@ def editmode(a):
         link.request("play", until="level", id="night-arena")
         link.wait_event("paused")
         link.request("entities")
+        # (E3: the picture drawn from the edit view and the overlay over it while held: the game the same once it plays)
+        link.request("camera", pos=[0.0, 0.0, 40.0], yaw=30.0, pitch=-45.0)
+        link.request("select", ids=["hero"])
         time.sleep(1.0)  # (held: host frames drawn, no game frame)
         link.request("step", n=3)
         link.wait_event("paused")
@@ -1306,6 +1312,9 @@ def editmode(a):
         bad += say(same and held == 7 and end.get("frame") == frames,
                    f"arena_play: held at {held} after step 7, held twice in the level, played to {end.get('frame')}: "
                    f"trace against the run without --edit: {msg}")
+
+    if not only or "arena_draw" in only:
+        bad += draw_leg(session, os.path.join(d, "draw"), arena, edit_link)
 
     if not only or "veldin_entities" in only:
         doc = os.path.join(d, "veldin.json")
@@ -1357,6 +1366,111 @@ def editmode(a):
         if moved or gone:
             print(f"NOTE  veldin_entities: moved by class {dict(moved_classes)}; not in play "
                   f"{gone[:12]}{' ...' if len(gone) > 12 else ''}", flush=True)
+    return bad
+
+
+def draw_leg(session, out, arena, edit_link):
+    """E3 (docs/editor.md): the Arena held at its start; the edit view drives the picture; the overlay's lines and nothing
+    else differ between a screenshot with it and one without."""
+    import numpy as np
+    os.makedirs(out, exist_ok=True)
+    p, log, tr, link = session("arena_draw", arena)
+    link.request("play", until="level", id="night-arena")
+    link.wait_event("paused")
+    ents = [e for e in link.request("entities").get("entities", []) if e.get("state", 0) >= 0]
+    hero = next(e for e in ents if e["kind"] == "hero")
+    # (the selection: the hero, the nearest object and moby to it, a trigger and a path when the level has them)
+    def dist(e):
+        return sum((a - b) ** 2 for a, b in zip(e["pos"], hero["pos"]))
+    pick = [hero]
+    for kind in ("object", "moby", "trigger", "path"):
+        near_ones = sorted((e for e in ents if e["kind"] == kind and e["id"]), key=dist)
+        if near_ones:
+            pick.append(near_ones[0])
+    ids = [e["id"] for e in pick]
+    moby = next((e for e in pick if e["kind"] in ("moby", "object")), hero)
+    shots = {}
+
+    def shot(name):
+        f = os.path.join(out, name + ".ppm")
+        if os.path.exists(f):
+            os.remove(f)
+        link.request("shot", file=f)
+        ev = link.wait_event("shot")
+        w, h, rgb = edit_link.read_ppm(f)
+        shots[name] = np.frombuffer(rgb, dtype=np.uint8).reshape(h, w, 3).astype(np.int16)
+        return ev
+
+    # view A: from behind and above the hero, looking at the selected moby; view B: turned 90 degrees
+    c = moby["pos"]
+    import math
+    yaw = math.degrees(math.atan2(c[1] - hero["pos"][1], c[0] - hero["pos"][0])) if moby is not hero else 0.0
+    pitch = -25.0
+    back = 9.0
+    cam_a = [c[0] - back * math.cos(math.radians(pitch)) * math.cos(math.radians(yaw)),
+             c[1] - back * math.cos(math.radians(pitch)) * math.sin(math.radians(yaw)),
+             c[2] - back * math.sin(math.radians(pitch))]
+    link.request("overlay", on=False)
+    ans = link.request("camera", pos=cam_a, yaw=yaw, pitch=pitch)
+    aspect = ans.get("picture", {}).get("aspect") or 16 / 9
+    time.sleep(0.3)
+    shot("a1")
+    time.sleep(0.3)
+    shot("a2")
+    link.request("camera", pos=cam_a, yaw=yaw + 90.0, pitch=pitch)
+    time.sleep(0.3)
+    shot("b")
+    link.request("camera", pos=cam_a, yaw=yaw, pitch=pitch)
+    sel = link.request("select", ids=ids)
+    link.request("overlay", on=True)
+    time.sleep(0.3)
+    ev = shot("o")
+    ov = link.request("overlay")
+    link.request("overlay", on=False)
+    time.sleep(0.3)
+    shot("a3")
+    link.request("quit")
+    link.close()
+    p.wait()
+
+    bad = 0
+    same_a = np.array_equal(shots["a1"], shots["a2"]) and np.array_equal(shots["a1"], shots["a3"])
+    moved = int(np.count_nonzero(np.any(shots["a1"] != shots["b"], axis=2)))
+    h, w = shots["a1"].shape[:2]
+    bad += say(same_a and moved * 10 > w * h,
+               f"arena_draw: held, the picture from the edit view: the same view three times the same picture "
+               f"({same_a}), the view turned 90 degrees {moved * 100 // (w * h)}% of the pixels other")
+    lines = ov.get("lines", [])
+    # (the overlay's pixels: within its lines' half width and 2 pixels of each; the rest of the picture the same)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    mask = np.zeros((h, w), dtype=bool)
+    for x0, y0, x1, y1, lw, _ in lines:
+        lo_x, hi_x = int(max(0, min(x0, x1) - lw - 3)), int(min(w, max(x0, x1) + lw + 4))
+        lo_y, hi_y = int(max(0, min(y0, y1) - lw - 3)), int(min(h, max(y0, y1) + lw + 4))
+        if lo_x >= hi_x or lo_y >= hi_y:
+            continue
+        px, py = xx[lo_y:hi_y, lo_x:hi_x] + 0.5, yy[lo_y:hi_y, lo_x:hi_x] + 0.5
+        dx, dy = x1 - x0, y1 - y0
+        L = dx * dx + dy * dy
+        t = np.clip(((px - x0) * dx + (py - y0) * dy) / L, 0, 1) if L > 0 else 0
+        dd = np.hypot(px - (x0 + t * dx), py - (y0 + t * dy))
+        mask[lo_y:hi_y, lo_x:hi_x] |= dd <= lw / 2 + 2.0
+    diff = np.any(shots["a1"] != shots["o"], axis=2)
+    outside = int(np.count_nonzero(diff & ~mask))
+    inside = int(np.count_nonzero(diff & mask))
+    covered = inside / max(1, int(np.count_nonzero(mask)))
+    bad += say(ev.get("overlay") is True and lines and outside == 0 and covered > 0.3,
+               f"arena_draw: the overlay ({len(lines)} lines, {len(sel.get('selected', []))} selected {sel.get('selected')}): "
+               f"{inside} pixels other on its lines ({covered:.0%} of them), {outside} other off them")
+    # (the gizmo where this check's view puts the selected moby: its arrows start at its place)
+    pt = edit_link.view_point(cam_a, yaw, pitch, 60.0, aspect, moby["pos"])
+    want = None if pt is None else ((pt[0] * 0.5 + 0.5) * w, (0.5 - pt[1] * 0.5) * h)
+    ends = [(l[0], l[1]) for l in lines] + [(l[2], l[3]) for l in lines]
+    off = min((math.hypot(x - want[0], y - want[1]) for x, y in ends), default=1e9) if want else 1e9
+    bad += say(off <= 2.0, f"arena_draw: the gizmo of {moby['id']} at {off:.2f} pixels from where this check's own view "
+               f"(60 degrees, aspect {aspect:.4f}) puts it")
+    if bad:
+        print(f"NOTE  arena_draw: the screenshots in {out}", flush=True)
     return bad
 
 

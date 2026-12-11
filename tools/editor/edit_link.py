@@ -113,6 +113,43 @@ def view_ray(yaw, pitch, fov, aspect, x, y):
     return [v / n for v in d]
 
 
+def view_point(pos, yaw, pitch, fov, aspect, p):
+    """Where the point p falls in a view at `pos` (view_ray's): (x, y) in -1..1 (right, up), None behind the view."""
+    import math
+    cy, sy = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+    cp, sp = math.cos(math.radians(pitch)), math.sin(math.radians(pitch))
+    f, r, u = (cp * cy, cp * sy, sp), (sy, -cy, 0.0), (-sp * cy, -sp * sy, cp)
+    v = [p[k] - pos[k] for k in range(3)]
+    z = sum(v[k] * f[k] for k in range(3))
+    if z <= 1e-6:
+        return None
+    t = math.tan(math.radians(fov) / 2)
+    return (sum(v[k] * r[k] for k in range(3)) / (z * t * aspect), sum(v[k] * u[k] for k in range(3)) / (z * t))
+
+
+def read_ppm(path):
+    """A binary PPM (P6, 8 bits): (width, height, the rows' bytes, RGB)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    fields, i = [], 0
+    while len(fields) < 4:
+        while data[i:i + 1].isspace():
+            i += 1
+        if data[i:i + 1] == b"#":
+            while data[i:i + 1] not in (b"\n", b""):
+                i += 1
+            continue
+        j = i
+        while not data[j:j + 1].isspace():
+            j += 1
+        fields.append(data[i:j])
+        i = j
+    if fields[0] != b"P6" or int(fields[3]) != 255:
+        raise ValueError(f"{path}: not an 8-bit P6")
+    w, h = int(fields[1]), int(fields[2])
+    return w, h, data[i + 1:i + 1 + w * h * 3]
+
+
 def hit(origin, d, entity):
     """Where the ray from `origin` along `d` meets an `entities` entry's shape (its box, else its sphere) from outside, None if
     not (or the origin is inside the sphere)."""

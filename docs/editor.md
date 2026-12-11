@@ -114,8 +114,9 @@ Cook, then reload, makes the level from the source again: what you see then is w
   shrub, or level.txt entity (an object, a trigger box, a checkpoint, a rail point), returned as the editor's entity id.
   `collide_ray` and `mobys_near` (ABI 2) are the starting point.
 - **Drawing**: the selection's outline, a move gizmo (three arrows and a plane square), trigger boxes, rails and paths as
-  lines, checkpoints and entries as arrows. Drawn after the frame, through the renderer's debug lines (`rac::vk`), never
-  into the game's memory.
+  lines, checkpoints and entries as arrows. Drawn after the frame, never into the game's memory: the engine's
+  `rac::edit::Overlay` makes the lines, the game paints them (rac1: its debug menu's ImGui foreground list; the engine has
+  no debug-line pass in `rac::vk`).
 - **Live edits**: through the typed services (ABI 20): `moby_set_pos`, `moby_set_yaw`, `moby_moved`; a tie or shrub moved
   in the renderer's instance list only (its collision follows at the cook). Each live edit is undone on `reload`.
 - **Reload**: after a cook, `reload` loads the level again from the new build without leaving the game (rac1's sessions
@@ -166,7 +167,7 @@ running. Not yet: ships, checkpoints, rails and entries in `entities` (the Arena
 
 **E2 done (2026-12-11).** rac1's side is `tests/build/rac1/m6-pick.patch` (over m5-edit). The edit view is the editor's
 own camera, kept by the edit mode: `camera {pos, yaw, pitch, fov, aspect}` (yaw about +z from +x, pitch up, fov the
-vertical angle) moves nothing of the game's and draws nothing yet (E3), so a pick asks about any place of the level, seen
+vertical angle) moves nothing of the game's (E3 draws the picture from it while held), so a pick asks about any place of the level, seen
 or not. `pick {x, y}` (-1..1, right and up) casts the view's ray against each entity's shape: a moby's or an object's
 bounding sphere (the moby's words +0x00..+0x0c, in 1/1024 units, the ones the game's own collision test reads), a
 trigger's box, a path's first point (0.5), the hero (1.0); `entities` now lists each shape. Of the shapes the ray meets it
@@ -177,6 +178,22 @@ nothing is met from outside. The answer: the id, the kind, the distance, the poi
 entity's centre falls at a point of the picture of its own (the view turned another way each time), and picks there:
 the Arena's 219 entities and Veldin's 289 each picked; a pick 0.6 of its size to its side the same as the check's own pick
 over every shape, on all of them; the sky from above the level nothing. The legs of E1 pass unchanged.
+
+**E3 done (2026-12-11).** rac1's side is `tests/build/rac1/m7-draw.patch` (over m6-pick). While held, the picture is
+drawn from the edit view (the renderer's host view, as the debug menu's free camera: 60 degrees high, the picture's aspect,
+which `camera` answers as `picture` and takes when it is given none); the game's camera comes back when it plays.
+`rac::edit::Overlay` (`src/rac/edit/edit_overlay.{h,cpp}`, tested in `tests/edit`) turns boxes, spheres, paths and the
+move gizmo into segments in the picture's pixels, cut at the near plane and the picture's edges, from the view-projection
+the picture was drawn with. Over the held picture: trigger boxes (orange) and paths (blue, every point: `entities` now
+lists a path's `points`) always; the selection white, a sphere's three circles or a box's edges, and the gizmo at its
+place (x red, y green, z blue, the xy square yellow) about the same size on the picture however far. New requests:
+`select {ids}`, `overlay [{on}]` (its lines last drawn, `[x0, y0, x1, y1, width, colour]`), `shot {file}` (the next
+picture as a PPM, then the event `shot`). A build without the debug menu (`RAC1_DEVTOOLS` off) draws nothing and says so
+(`drawn: false`). `arena_acceptance.py editmode`'s `arena_draw`, on the iGPU: the same view three times the same picture
+and the view turned 99% of the pixels other; with the overlay against without, 3568 pixels other, all on its 85 lines
+(within half their width and 2 pixels) and none off them; the gizmo of the selected object at 0.00 pixels from where the
+check's own view maths puts it. `arena_play` now sets the camera and a selection while held: its trace is still
+byte-identical to the run without `--edit`. Not yet: rails, checkpoints and entries (not in `entities` yet, E1).
 
 ### Risks
 
