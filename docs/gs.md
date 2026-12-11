@@ -451,3 +451,24 @@ Level 7's differences are the engine's core's warm-up, not a fault: a window fro
 had drawn the level since its start (its templates' buffer, filled every 120 vsyncs, `kTieTplEvery`, the likeliest). So with the
 MRP on, records and all, the engine's core draws rac2's pictures: levels 2 and 11 from their third picture, level 7 once warm.
 G4.3 closed; G4.4 is the MRP in the facade (its device's `init_mrp`), so a game's build needs no device of rac2's.
+
+**G4.4a: the MRP's frame on the facade device (2026-12-11).** `gs_facade_device.cpp` draws the MRP's frame over
+`rac::gpu::Device`: `init_mrp` (with `mrp_gs.vert` and `mrp_gsz.vert` among the shader blobs, ids `kMrpGs` / `kMrpGsz`;
+`facade_shaders.py` and `run_g2b.sh` carry them), MrpTarget / MrpDepth images (the facade's Target and Depth), the two vertex
+shaders by `kGsPipeMrp` / `kGsPipeMrpZ`, `clear_target`, `copy_image`, `blit_image`, `sample` / `sampled` (tracked per image: its
+last use a `sample()`), `present_begin` / `present_end`, and `cell_vertex` (rac2's shaders have the 2D's glyph cells). Not yet:
+the ties' and tfrags' GPU paths, the ambient occlusion, instanced draws, `present_view`. G2b: the same.
+
+Checked live (`G3_LIVE_SHADERS` with the two shaders, `G3_LIVE_MRP` unset), both sides configured alike: `RAC2_`/`G3E_` each of
+`MRP_SIMPLE_FRAG=0 MRP_TIE_GPU=0 MRP_TIE_INST=0 MRP_TIE_INDEXED=0 MRP_TFRAG_GPU=0 AO=0 RENDERER=mrp`, rac2 `GS_THREAD=1
+DRAW_THREAD=0`. Levels 2 (from 3400, 260 vsyncs) and 11 (3400, 260) every picture the same after the warm-up (2 and about 105);
+level 7 (3300, 360) the same as the core on rac2's device (`G3_LIVE_MRP=1`, the control): 290 of 360 each, all after the warm-up.
+
+Two findings on the way:
+- **rac2's MRP reads an unbound input attachment.** A DATE (destination alpha test) on an MrpTarget is a fetch draw (`gs_fetch.frag`
+  reads the target's pixel), but rac2's MrpTarget images have no input attachment unless `RAC2_VK_MRP_INPUT_ATT=1`: the shadow
+  under Ratchet on level 7 came out lighter than the GS draws it. The facade reads the real pixel; the reference runs need
+  `RAC2_VK_MRP_INPUT_ATT=1` (rac2's own bug, for its owner).
+- **The draw bisection.** `G3_LIVE_PROXY_VS=<v>` puts the device behind a proxy logging vsync v's draws (key, push constants, count)
+  to `G3_LIVE_PROXY_LOG`; `G3_LIVE_PROXY_N=<n>` drops those after the n-th. The facade's and rac2's logs parted at draw 887 of
+  vsync 149: the 2D's glyph-cell filter bits, the facade then without `cell_vertex` (a ±2 on the sun's glow).

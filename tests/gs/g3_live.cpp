@@ -12,6 +12,7 @@
 
 #include <rac/gs_gpu/gs_hooks.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdio>
 #include <fstream>
@@ -49,6 +50,100 @@ std::uint64_t g3_live_record_sum(int type, const void* rec, std::uint32_t group,
 namespace {
 
 namespace A = rac::gs;
+
+// (G3_LIVE_PROXY_VS=<v>, testing: the device behind a proxy that logs the draws of the window's vsync v -- from its previous vsync
+// to its own --, one line each, to G3_LIVE_PROXY_LOG, and with G3_LIVE_PROXY_N=<n> drops those after its n-th: the first draw at
+// which two devices' pictures part, by bisection on n)
+std::atomic<long> g_proxy_at{-1};  // (the window's vsyncs done)
+struct ProxyDevice final : rac::gs_gpu::GsDevice {
+    std::unique_ptr<rac::gs_gpu::GsDevice> d;
+    long vs = -1, n = -1, count = 0;
+    std::FILE* log = nullptr;
+    explicit ProxyDevice(std::unique_ptr<rac::gs_gpu::GsDevice> inner) : d(std::move(inner)) {
+        vs = std::atol(std::getenv("G3_LIVE_PROXY_VS"));
+        if (const char* e = std::getenv("G3_LIVE_PROXY_N")) n = std::atol(e);
+        if (const char* e = std::getenv("G3_LIVE_PROXY_LOG")) log = std::fopen(e, "w");
+    }
+    bool pass(const char* what, const rac::gs_gpu::GsDrawKey& k, std::uint32_t count_v, std::uint32_t inst) {
+        if (g_proxy_at.load() != vs) return true;
+        const long i = count++;
+        if (log != nullptr) {
+            const std::uint32_t* pw = reinterpret_cast<const std::uint32_t*>(&k.push);
+            std::fprintf(log, "%ld %s pipe %x pad %x tex %s cmp %u dw %u bc %a sc %d,%d %ux%u n %u i %u push", i, what, k.pipe, k.pad,
+                         k.tex == nullptr ? "-" : k.tex == target_ ? "rt" : "img", k.cmp, k.dwrite, static_cast<double>(k.bconst), k.sc.x, k.sc.y,
+                         k.sc.w, k.sc.h, count_v, inst);
+            for (std::size_t w = 0; w < sizeof(k.push) / 4; ++w) std::fprintf(log, " %x", pw[w]);
+            std::fputc('\n', log);
+        }
+        return n < 0 || i < n;
+    }
+    bool init(bool tie, bool tv, std::string& e) override { return d->init(tie, tv, e); }
+    const rac::gs_gpu::GsCaps& caps() const override { return d->caps(); }
+    const char* tag() const override { return d->tag(); }
+    rac::gs_gpu::GsBuffer* make_buffer(rac::gs_gpu::GsBufferKind k, std::uint64_t s) override { return d->make_buffer(k, s); }
+    void destroy(rac::gs_gpu::GsBuffer* b) override { d->destroy(b); }
+    rac::gs_gpu::GsImage* make_image(rac::gs_gpu::GsImageKind k, std::uint32_t w, std::uint32_t h) override { return d->make_image(k, w, h); }
+    void destroy(rac::gs_gpu::GsImage* im) override { d->destroy(im); }
+    const void* picture(rac::gs_gpu::GsImage* p) override { return d->picture(p); }
+    bool set_tie_buffers(int s, rac::gs_gpu::GsBuffer* a, rac::gs_gpu::GsBuffer* b, rac::gs_gpu::GsBuffer* c) override { return d->set_tie_buffers(s, a, b, c); }
+    void use_tie(bool on) override { d->use_tie(on); }
+    void wait_slot(int s) override { d->wait_slot(s); }
+    void begin_slot(int s) override { d->begin_slot(s); }
+    std::uint64_t submit_slot(int s) override {
+        if (log != nullptr) std::fflush(log);
+        return d->submit_slot(s);
+    }
+    void wait_idle() override { d->wait_idle(); }
+    void clear_texture(rac::gs_gpu::GsImage* t) override { d->clear_texture(t); }
+    void clear_depth(rac::gs_gpu::GsImage* t) override { d->clear_depth(t); }
+    void upload_rows(rac::gs_gpu::GsImage* t, rac::gs_gpu::GsImage* c, const rac::gs_gpu::GsBuffer* s, std::uint64_t o, std::uint32_t w, std::uint32_t y0,
+                     std::uint32_t y1, float sx, float sy) override {
+        d->upload_rows(t, c, s, o, w, y0, y1, sx, sy);
+    }
+    void copy_regions(rac::gs_gpu::GsImage* t, rac::gs_gpu::GsImage* c, const std::vector<rac::gs_gpu::GsRect>& r) override { d->copy_regions(t, c, r); }
+    void read_rows(rac::gs_gpu::GsImage* t, rac::gs_gpu::GsImage* c, std::uint32_t w, std::uint32_t y0, std::uint32_t y1, float sx, float sy,
+                   rac::gs_gpu::GsBuffer* b) override {
+        d->read_rows(t, c, w, y0, y1, sx, sy, b);
+    }
+    void upload_texture(rac::gs_gpu::GsImage* t, const rac::gs_gpu::GsBuffer* s, std::uint64_t o) override { d->upload_texture(t, s, o); }
+    void begin_rendering(rac::gs_gpu::GsImage* t, rac::gs_gpu::GsImage* z) override {
+        target_ = t;
+        d->begin_rendering(t, z);
+    }
+    void end_rendering() override { d->end_rendering(); }
+    bool draw(const rac::gs_gpu::GsDrawKey& k, const rac::gs_gpu::GsBuffer* vb, std::uint32_t f, std::uint32_t c, const std::uint32_t* pal) override {
+        return !pass("draw", k, c, 1) || d->draw(k, vb, f, c, pal);
+    }
+    bool draw_indexed(const rac::gs_gpu::GsDrawKey& k, const rac::gs_gpu::GsBuffer* vb, const rac::gs_gpu::GsBuffer* ib, std::uint32_t f, std::uint32_t c,
+                      const std::uint32_t* pal) override {
+        return !pass("indexed", k, c, 1) || d->draw_indexed(k, vb, ib, f, c, pal);
+    }
+    bool draw_instanced(const rac::gs_gpu::GsDrawKey& k, const rac::gs_gpu::GsBuffer* r, const rac::gs_gpu::GsBuffer* ib, const rac::gs_gpu::GsBuffer* in,
+                        std::uint32_t f, std::uint32_t c, std::int32_t vb, std::uint32_t fi, std::uint32_t ni, const std::uint32_t* pal) override {
+        return !pass("instanced", k, c, ni) || d->draw_instanced(k, r, ib, in, f, c, vb, fi, ni, pal);
+    }
+    void present_copy(rac::gs_gpu::GsImage* t, rac::gs_gpu::GsImage* s, std::int32_t x, std::int32_t y, std::int32_t w, std::int32_t h) override {
+        d->present_copy(t, s, x, y, w, h);
+    }
+    void present_upload(rac::gs_gpu::GsImage* s, const rac::gs_gpu::GsBuffer* b, std::uint64_t o) override { d->present_upload(s, b, o); }
+    void read_image(rac::gs_gpu::GsImage* i, rac::gs_gpu::GsBuffer* b) override { d->read_image(i, b); }
+    bool init_mrp(bool tv, std::string& e) override { return d->init_mrp(tv, e); }
+    rac::gs_gpu::GsTfrag* tfrag() override { return d->tfrag(); }
+    void warm_pipelines() override { d->warm_pipelines(); }
+    void clear_target(rac::gs_gpu::GsImage* t) override { d->clear_target(t); }
+    void copy_image(rac::gs_gpu::GsImage* s, rac::gs_gpu::GsRect r, rac::gs_gpu::GsImage* t, std::int32_t x, std::int32_t y) override { d->copy_image(s, r, t, x, y); }
+    void blit_image(rac::gs_gpu::GsImage* s, rac::gs_gpu::GsRect a, rac::gs_gpu::GsImage* t, rac::gs_gpu::GsRect b, bool l) override { d->blit_image(s, a, t, b, l); }
+    void sample(rac::gs_gpu::GsImage* i) override { d->sample(i); }
+    bool sampled(const rac::gs_gpu::GsImage* i) const override { return d->sampled(i); }
+    bool ambient_occlusion(rac::gs_gpu::GsImage* c, rac::gs_gpu::GsImage* z, const rac::gs_gpu::GsAo& a) override { return d->ambient_occlusion(c, z, a); }
+    void present_begin(rac::gs_gpu::GsImage* s, bool c) override { d->present_begin(s, c); }
+    void present_end(rac::gs_gpu::GsImage* s) override { d->present_end(s); }
+    rac::gs_gpu::GsImage* target_ = nullptr;
+};
+std::unique_ptr<rac::gs_gpu::GsDevice> proxied(std::unique_ptr<rac::gs_gpu::GsDevice> d) {
+    if (std::getenv("G3_LIVE_PROXY_VS") == nullptr) return d;
+    return std::make_unique<ProxyDevice>(std::move(d));
+}
 
 // (G3_LIVE_MARKS=1, G4) a primitive's fingerprint: its kind, state, marks and vertices -- rac2's and the engine's compared per vsync
 struct PrimSum {
@@ -179,10 +274,10 @@ struct Live {
                 g3e::Device& d = g3e::g_dev;
                 void* dev = g3_live_rac2_gs_device(d.instance, d.physical, d.device, d.family, d.queue, d.qm, d.local_read);
                 // (rac2's GsDevice, the same declaration as the module's in its namespace: g3_live.sh compares them)
-                core = rac::gs_gpu::create_gs_core(std::unique_ptr<rac::gs_gpu::GsDevice>(static_cast<rac::gs_gpu::GsDevice*>(dev)), error);
+                core = rac::gs_gpu::create_gs_core(proxied(std::unique_ptr<rac::gs_gpu::GsDevice>(static_cast<rac::gs_gpu::GsDevice*>(dev))), error);
 #endif
             } else {
-                core = g3e::make_engine(error);
+                core = g3e::make_engine(error, proxied);
             }
             if (!core) return fail(error);
         }
@@ -315,11 +410,12 @@ void g3_live_vsync(const std::uint8_t* vram, const std::uint64_t* regs, const st
             std::lock_guard<std::mutex> lock(l.pic_mu);
             l.core->vsync(l.eng->gs, c);
         }
+        g_proxy_at = l.done + 1;
         if (l.marks) l.compare();
         if (++l.done >= l.vsyncs) l.finish();
     }
     ++l.vs;
-    if (!l.on && !l.over && l.vs >= l.from && l.start(vram, regs)) l.on = true;
+    if (!l.on && !l.over && l.vs >= l.from && l.start(vram, regs)) l.on = true, g_proxy_at = 0;
 }
 
 // (G3_LIVE_SHOW=1, rac2's create_vulkan_gs) the engine's GS on the window renderer's device, its picture shown in rac2's place

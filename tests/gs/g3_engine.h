@@ -144,10 +144,12 @@ inline std::vector<rac::gpu::ShaderBlob> facade_shaders() {
     return v;
 }
 inline std::unique_ptr<rac::gpu::Device> g_engine_dev;
-inline std::unique_ptr<rac::gs_gpu::GsRenderer> make_engine(std::string& error) {
+inline std::unique_ptr<rac::gs_gpu::GsRenderer> make_engine(
+    std::string& error, std::unique_ptr<rac::gs_gpu::GsDevice> (*wrap)(std::unique_ptr<rac::gs_gpu::GsDevice>) = nullptr) {
     g_engine_dev = facade_device(error);
     if (!g_engine_dev) return nullptr;
-    return rac::gs_gpu::create_gs_core(rac::gs_gpu::facade::make_device(*g_engine_dev, facade_shaders()), error);
+    auto d = rac::gs_gpu::facade::make_device(*g_engine_dev, facade_shaders());
+    return rac::gs_gpu::create_gs_core(wrap != nullptr ? wrap(std::move(d)) : std::move(d), error);
 }
 
 // ---- the engine's side: its replica's hooks carry the transfers to its core (as rac2's global hooks do on the others) ----

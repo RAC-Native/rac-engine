@@ -80,6 +80,7 @@ public:
         caps_.palette = true;
         caps_.early_z = true;
         caps_.indexed = d_.caps().indexed;
+        caps_.cell_vertex = true;  // (rac2's shaders: gs_vert.glsl / gs_main.glsl's v_cell and the crisp filter)
         return true;
     }
     const R::GsCaps& caps() const override { return caps_; }
