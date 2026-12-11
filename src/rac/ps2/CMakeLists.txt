@@ -102,6 +102,14 @@ rac_engine_add_module(ps2 SOURCES ${_ps2_sources} PRIVATE_DEPS rac::core DEPS ra
 if(_ps2_form_dirs)
     target_include_directories(rac_ps2 PUBLIC ${_ps2_form_dirs})
 endif()
+# (group iop) the IOP's sound servers run on OpenGOAL's 989snd: the game's target opengoal_989snd (its third_party/989snd), made
+# before the engine, as glad and volk are
+if("iop" IN_LIST _ps2_seen)
+    if(NOT TARGET opengoal_989snd)
+        message(FATAL_ERROR "rac-engine: ps2 group iop needs the game's target opengoal_989snd (OpenGOAL's 989snd), made before the engine.")
+    endif()
+    target_link_libraries(rac_ps2 PRIVATE opengoal_989snd)
+endif()
 target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_NS=${RAC_GAME_NAMESPACE})
 target_compile_definitions(rac_ps2 PUBLIC "RAC_PS2_ENV_PREFIX=\"${RAC_GAME_ENV_PREFIX}\"")  # (ps2_fpu.h's variables)
 # ee_memory.h's variants (docs/a5.md): PUBLIC definitions, because the game's units include the header. Unset: rac3's code.

@@ -1,0 +1,1629 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index be0772f..83d6f7e 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -58,7 +58,7 @@ set(RAC_KNOB_COROUTINE 0)          # (the game's coroutine: ucontext; Windows: t
+ set(RAC_KNOB_WIN32_THREAD_LIST 0)  # (Windows: the profiler's thread list a system snapshot at each sample)
+ set(RAC_KNOB_JOBS_ONE_CALLER 0)    # (the job pool: no mutex for two callers at once)
+ set(RAC_KNOB_VK_RAY_TRACING 0)     # (the device's ray queries left off: RAC3 has no Water Reflections)
+-set(RAC_GAME_PS2_GROUPS xgkick ee_memory ee_interp vu_interp vu0 sif gs_state=rac3 ee_hw=rac3 ee_kernel=rac3 vu1=rac3)  # (A5: the engine's PS2 definitions RAC3 takes, engine docs/a5.md "Groups")
++set(RAC_GAME_PS2_GROUPS xgkick ee_memory ee_interp vu_interp vu0 sif gs_state=rac3 ee_hw=rac3 ee_kernel=rac3 vu1=rac3 iop=rac3)  # (A5: the engine's PS2 definitions RAC3 takes, engine docs/a5.md "Groups")
+ # (local engine work: -DRAC_ENGINE_DIR=<a rac-engine checkout> instead of the submodule; tools/native/gate.sh refuses it)
+ set(RAC_ENGINE_DIR "" CACHE PATH "a rac-engine checkout to build instead of the submodule engine/ (local engine work only)")
+ if(RAC_ENGINE_DIR)
+@@ -127,9 +127,6 @@ add_dependencies(rac3_vk rac3_vk_shaders)
+ # ---- runtime/ : the PS2 hardware layer only (EE / VU / GS), no game logic ----
+ add_library(rac3_runtime STATIC
+     runtime/kernel/disc.cpp
+-    runtime/iop/iop_modules.cpp
+-    runtime/iop/snd989_iop.cpp
+-    runtime/iop/snd989_stream.cpp
+     runtime/ipu/movie_hw.cpp
+     runtime/gs/gs_emu.cpp
+     runtime/gs/gs_store.cpp
+diff --git a/runtime/iop/iop_modules.cpp b/runtime/iop/iop_modules.cpp
+deleted file mode 100644
+index a2ec1c5..0000000
+--- a/runtime/iop/iop_modules.cpp
++++ /dev/null
+@@ -1,175 +0,0 @@
+-#include <runtime/iop/iop_modules.h>
+-
+-#include <runtime/iop/iop_ram.h>
+-#include <runtime/iop/snd989_iop.h>
+-#include <runtime/iop/snd989_stream.h>
+-
+-#include <runtime/kernel/disc.h>
+-#include <runtime/kernel/ee_memory.h>
+-#include <runtime/sif/sif_rpc.h>
+-
+-#include <cstdio>
+-#include <ctime>
+-#include <cstring>
+-#include <cstdlib>
+-
+-namespace rac3 {
+-
+-namespace {
+-bool sif_log() {
+-    static const bool on = std::getenv("RAC3_SIF_LOG") != nullptr;
+-    return on;
+-}
+-
+-// a server not modelled yet: the call logged, the receive buffer left as it is
+-SifRpcServer unmodelled(uint32_t sid) {
+-    return [sid](uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint32_t rsize) {
+-        if (sif_log()) {
+-            std::fprintf(stderr, "[iop] server 0x%08x fno 0x%x send 0x%08x (%u) recv 0x%08x (%u):", sid, fno, send, ssize, recv, rsize);
+-            for (uint32_t k = 0; k < ssize && k < 32; k += 4) std::fprintf(stderr, " %08x", ee_read<uint32_t>((send & 0x1fffffffu) + k));
+-            std::fprintf(stderr, "\n");
+-        }
+-    };
+-}
+-void reply32(uint32_t recv, uint32_t rsize, uint32_t v) {
+-    if (recv != 0 && rsize >= 4) ee_write<uint32_t>(recv & 0x1fffffffu, v);
+-}
+-
+-// cdvdfsv's servers (the EE's libcdvd: sceCdInit 0x12b300, sceCdDiskReady 0x12b800, sceCdMmode, sceCdGetDiskType
+-// 0x12b000, sceCdRead 0x12ba20): the disc is the code disc (runtime/kernel/disc.h), read at once
+-void cdvd_init(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint32_t rsize) {
+-    (void)fno; (void)send; (void)ssize;
+-    // sceCdInit's answer (16 bytes): sceCdInit reads +4 and +8 (>> 8 below 2: an old module, it returns 2) and +0xc
+-    // (0xff / 0xfe: no check, a debug flag). *Hypothesis*: +4 / +8 the two modules' versions (2.x), +0xc 0; to check on
+-    // a PCSX2 dump (0x140b00..0x140b10 after the boot)
+-    if (recv != 0 && rsize >= 16) {
+-        const uint32_t r = recv & 0x1fffffffu;
+-        ee_write<uint32_t>(r, 1);
+-        ee_write<uint32_t>(r + 4, 0x0200);
+-        ee_write<uint32_t>(r + 8, 0x0200);
+-        ee_write<uint32_t>(r + 0xc, 0);
+-    }
+-}
+-void cdvd_ready(uint32_t, uint32_t, uint32_t, uint32_t recv, uint32_t rsize) { reply32(recv, rsize, 2); }  // SCECdComplete: ready
+-void cdvd_scmd(uint32_t fno, uint32_t send, uint32_t, uint32_t recv, uint32_t rsize) {
+-    switch (fno) {
+-    case 0x22:  // sceCdMmode(media): set
+-        reply32(recv, rsize, 1);
+-        break;
+-    case 0x04:  // sceCdGetError: 0, no error (the game polls it while its reads go through the sound driver)
+-        reply32(recv, rsize, 0);
+-        break;
+-    case 0x01: {  // sceCdReadClock: {result, sceCdCLOCK {stat, second, minute, hour, pad, day, month, year}}, the fields in BCD:
+-        // the host's local time (RAC3_CLOCK=<unix seconds>, testing: that time, fixed, so that two runs read the same clock: level
+-        // 16's state depends on it, docs/renderer-port.md M11)
+-        reply32(recv, rsize, 1);
+-        if (recv != 0 && rsize >= 12) {
+-            static const char* fixed = std::getenv("RAC3_CLOCK");
+-            const std::time_t now = fixed != nullptr ? static_cast<std::time_t>(std::strtoll(fixed, nullptr, 10)) : std::time(nullptr);
+-            std::tm t{};
+-            localtime_r(&now, &t);
+-            auto bcd = [](int v) { return static_cast<uint8_t>(((v / 10) % 10) << 4 | (v % 10)); };
+-            const uint8_t c[8] = {0, bcd(t.tm_sec), bcd(t.tm_min), bcd(t.tm_hour), 0, bcd(t.tm_mday), bcd(t.tm_mon + 1), bcd(t.tm_year % 100)};
+-            for (int k = 0; k < 8; ++k) ee_write<uint8_t>((recv & 0x1fffffffu) + 4 + static_cast<uint32_t>(k), c[k]);
+-        }
+-        break;
+-    }
+-    default:
+-        std::fprintf(stderr, "[iop] cdvd S-command 0x%x not modelled (send 0x%08x)\n", fno, send);
+-        reply32(recv, rsize, 0);
+-        break;
+-    }
+-}
+-void cdvd_ncmd(uint32_t fno, uint32_t send, uint32_t, uint32_t recv, uint32_t rsize) {
+-    switch (fno) {
+-    case 0x01: {  // sceCdRead {lsn, sectors, EE buffer, mode (trycount, spindlctrl, datapattern), ...}: 2048-byte sectors
+-        const uint32_t sp = send & 0x1fffffffu;
+-        const uint32_t lsn = ee_read<uint32_t>(sp), n = ee_read<uint32_t>(sp + 4), buf = ee_read<uint32_t>(sp + 8) & 0x1fffffffu;
+-        const uint32_t pattern = ee_read<uint8_t>(sp + 0xe);
+-        if (pattern != 0) std::fprintf(stderr, "[iop] sceCdRead with data pattern %u not modelled\n", pattern);
+-        if (!disc_read_ee(buf, lsn, n)) std::fprintf(stderr, "[iop] sceCdRead: sectors 0x%x + %u past the disc\n", lsn, n);
+-        ee_write<uint32_t>(ee_read<uint32_t>(sp + 0x14) & 0x1fffffffu, 0);  // the read's result word (0x140ac0): no error
+-        break;
+-    }
+-    case 0x0e:  // sceCdGetDiskType: a PS2 DVD
+-        reply32(recv, rsize, 0x14);
+-        break;
+-    default:
+-        std::fprintf(stderr, "[iop] cdvd N-command 0x%x not modelled (send 0x%08x)\n", fno, send);
+-        reply32(recv, rsize, 0);
+-        break;
+-    }
+-}
+-// The sound driver (989snd): its command server 0x123456 and its loader 0x123457, on OpenGOAL's 989snd
+-// (runtime/iop/snd989_iop.h).
+-}  // namespace
+-
+-// What the oracle puts back before each run of a case: the sound driver's game reads in flight (the 989snd players'
+-// own state, the voices and the banks, is not in it: a case that plays a sound would leave it played)
+-struct IopState {
+-    Snd989ReadState reads;
+-};
+-
+-namespace {
+-// The game's IOP_stash_daemon (server 0x11, the IOP module at 0x1059fc0 of the module package the boot sends): a buffer
+-// in IOP RAM the EE parks data in. Its start allocates 0x89800 bytes when its option bit 0x20000000 is set (its code
+-// +0x12c); function 2 answers {buffer, 0x64000, buffer + 0x64000 (+0x790), 0} (+0x470). *Hypothesis*: the option set
+-// (the module is of no use without its buffer, as rac1-native-game's had it); the buffer's IOP address is the host's
+-// choice (the console's allocator decided it). To check on a PCSX2 dump (0x1d4b00 / 0x1d4b04 / 0x1d4b38 after the boot).
+-constexpr uint32_t kStashBuffer = 0x00100000u;
+-void stash_server(uint32_t fno, uint32_t send, uint32_t, uint32_t recv, uint32_t rsize) {
+-    const uint32_t r = recv & 0x1fffffffu;
+-    if (fno == 1) {  // the data parked in IOP RAM (by the EE's SIF DMA, sceSifSetDma) back: rsize bytes from the IOP address
+-        // in the send buffer's first word, to the EE's receive buffer (the level's files, 0x4ad678)
+-        const uint32_t from = ee_read<uint32_t>(send & 0x1fffffffu) & (kIopRamSize - 1);
+-        for (uint32_t i = 0; i < rsize; ++i) ee_write<uint8_t>(r + i, iop_ram()[(from + i) & (kIopRamSize - 1)]);
+-        return;
+-    }
+-    if (fno == 2) {
+-        const uint32_t w[4] = {kStashBuffer, 0x64000, kStashBuffer + 0x64000, 0};
+-        for (uint32_t i = 0; i < rsize && i < 16; i += 4) ee_write<uint32_t>(r + i, w[i / 4]);
+-        return;
+-    }
+-    std::fprintf(stderr, "[iop] the stash's function %u not modelled\n", fno);
+-}
+-}  // namespace
+-
+-void iop_advance() {
+-    // the driver's reads in flight, done: the data and the status block (snd989_stream.cpp)
+-    snd989_game_read_finish();
+-}
+-
+-bool iop_busy() { return snd989_game_read_pending(); }
+-
+-// the driver's 1/60 s: its voices and streams played on, the sound of that 1/60 s made (snd989_iop.h)
+-void iop_vsync() { snd989_iop_vsync(); }
+-
+-std::shared_ptr<IopState> iop_state_save() {
+-    auto s = std::make_shared<IopState>();
+-    s->reads = snd989_read_state_save();
+-    return s;
+-}
+-
+-void iop_state_restore(const std::shared_ptr<IopState>& s) { snd989_read_state_restore(s ? s->reads : Snd989ReadState{}); }
+-
+-void iop_modules_start() {
+-    for (uint32_t sid : {0x80000001u, 0x80000003u, 0x80000006u, 0x80000100u, 0x80000101u, 0x80000400u, 0x80000592u, 0x80000593u,
+-                         0x80000595u, 0x8000059au, 0x8000059cu, 0x80000900u, 0x00123456u, 0x00123457u, 0x00000011u})
+-        sif_rpc_register(sid, unmodelled(sid));
+-    auto logged = [](uint32_t sid, SifRpcServer f) {
+-        return [sid, f](uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint32_t rsize) {
+-            unmodelled(sid)(fno, send, ssize, recv, rsize);  // (the log)
+-            f(fno, send, ssize, recv, rsize);
+-        };
+-    };
+-    sif_rpc_register(0x80000592u, logged(0x80000592u, cdvd_init));
+-    sif_rpc_register(0x80000593u, logged(0x80000593u, cdvd_scmd));
+-    sif_rpc_register(0x80000595u, logged(0x80000595u, cdvd_ncmd));
+-    sif_rpc_register(0x8000059cu, logged(0x8000059cu, cdvd_ready));
+-    sif_rpc_register(0x00000011u, logged(0x00000011u, stash_server));
+-    snd989_iop_start();  // (a fresh driver: no banks, no voices, no streams)
+-    sif_rpc_register(0x00123456u, logged(0x00123456u, snd989_cmd_server));
+-    sif_rpc_register(0x00123457u, logged(0x00123457u, snd989_loader_server));
+-}
+-
+-}  // namespace rac3
+diff --git a/runtime/iop/iop_modules.h b/runtime/iop/iop_modules.h
+index 25dbb01..c911322 100644
+--- a/runtime/iop/iop_modules.h
++++ b/runtime/iop/iop_modules.h
+@@ -1,31 +1,3 @@
+-// The IOP's modules as host servers (runtime/sif/sif_rpc.h): what the game's EE code asks of them over SIF RPC, answered
+-// at once. The IOP is not emulated; each server does what the EE can observe of its module's answer.
+-//
+-// The servers by id (the ids the game binds, docs/reversing/iop.md): 0x80000592..0x8000059c the CD / DVD (cdvdfsv),
+-// 0x80000400 the memory card (mcserv), 0x80000100 / 0x80000101 the pad (padman), 0x80000001 / 0x80000003 /
+-// 0x80000006 the IOP's file, heap and module loading services, 0x123456 / 0x123457 the sound driver (989snd), 0x11 the
+-// game's own module. RAC3_SIF_LOG=1 prints every call.
++// (A5) the engine's rac/ps2/iop_modules.h (engine/src/rac/ps2/forms/iop/rac3; its .cpp the module rac::ps2's), in RAC3's namespace through RAC_PS2_NS
+ #pragma once
+-
+-#include <memory>
+-
+-namespace rac3 {
+-
+-// Registers every module's server (a fresh IOP: once at start, and by the oracle).
+-void iop_modules_start();
+-
+-// The IOP's own time (docs/decisions.md, decision 15): what the EE asks of the IOP that takes time on the PS2 (a read of
+-// the disc through the sound driver) is queued, and done when the IOP's time moves on: when the EE lets time pass (its
+-// delay loops and DelayThread, src/game/lib/libhw.h; later the vsyncs). Never inside the call that asked for it: the EE
+-// sees it in flight, as on the PS2.
+-void iop_advance();
+-bool iop_busy();  // work queued
+-// A vsync of the game: the IOP's 1/60 s (the sound driver's streams play on)
+-void iop_vsync();
+-
+-// The modules' state as a whole (the oracle puts it back before each run of a case).
+-struct IopState;
+-std::shared_ptr<IopState> iop_state_save();
+-void iop_state_restore(const std::shared_ptr<IopState>& s);
+-
+-}  // namespace rac3
++#include <rac/ps2/iop_modules.h>
+diff --git a/runtime/iop/snd989_iop.cpp b/runtime/iop/snd989_iop.cpp
+deleted file mode 100644
+index afd8351..0000000
+--- a/runtime/iop/snd989_iop.cpp
++++ /dev/null
+@@ -1,642 +0,0 @@
+-// The IOP side of 989snd (see snd989_iop.h). The command ids are the IRX's table (RAC3's driver: 107 entries at
+-// 0x1d044 of the module 989snd_Library, at 0x102fd00 of the module package the boot unpacks); the ones rac1's driver
+-// has are the same ids (rac1-native-game's runtime/iop/snd989_iop.cpp matched them by how the game uses them):
+-//   0x11 play (bank, sound, vol, pan, pitch mod, pitch bend) -> the sound's handle, 0 if none
+-//   0x21 set (handle, flags 1 vol / 2 pan / 4 auto pan / 8 pitch mod / 0x10 pitch bend, vol, pan, pm, pb)
+-//        -> the handle while it plays, else 0
+-//   0x19 still playing (handle) -> the handle or 0;  0x13 / 0x14 pause / continue;  0x15 stop (handle);  0x16 / 0x17
+-//   pause / continue a group;  0x18 stop all;  0x09 master volume (group, vol);  0x0b playback mode (stereo / mono);
+-//   0x0d mixer mode;  0x10 auto reverb;  0x4e a group's voice range;  0x50 reverb;  0x51 pan mode;  0x06 unload bank
+-//   (handle);  0x08 resolve cross references
+-// What RAC3's driver adds (its handlers read by disassembly):
+-//   0x60 (0x17d8 -> 0x1bd48): a ducker {index, source group, target group mask, level, attack, release} (or off when the
+-//        second word is -1): while a sound of the source group plays, the target groups' volume goes down to the level
+-//        (snd::VoiceManager::SetDucker / DuckerTick). The game sends (0, 6, 0x3b, ..): group 6 ducks groups 0, 1, 3, 4, 5.
+-//   0x64 (0x5bc -> 0xd278): core 1's MMIX bits 0..1 set (1) or cleared (0): core 0's output into core 1's reverb.
+-// The VAG streams' commands (0x00, 0x2a..0x38, 0x4f; 0x13 / 0x14 / 0x15 / 0x19 / 0x21 on a stream handle) go to
+-// snd989_stream.cpp. Commands not matched yet answer 0 and are reported once. The loader: 0x57 the bank at an EE
+-// address, 3 the bank on the disc (sector, byte offset), 0x59 the bank in IOP memory -> its handle.
+-//
+-// The host's mirror (decision 13): the game's IOP records what it is given (each command's argument words and its
+-// reply, each bank loaded, the end of each batch, each vsync) into a queue the audio thread replays on a second 989snd.
+-// Played in the same order at the same vsyncs, the mirror's output is the game's IOP's, sample for sample
+-// (RAC3_IOP_VERIFY=1 compares them). When the game's thread stalls the audio thread renders the mirror alone
+-// (snd989_mirror_alone): its time then runs ahead of the game's, and the game's later commands reach it that much
+-// later, as they reached a PS2's IOP after a long EE frame. Its handles can then differ from the game's (a stream that
+-// ended while it ran alone frees its slot earlier): the commands' handles are translated (game -> mirror; equal until
+-// then).
+-#include <runtime/iop/snd989_iop.h>
+-
+-#include <runtime/iop/iop_ram.h>
+-#include <runtime/iop/snd989_stream.h>
+-#include <runtime/ipu/movie_hw.h>
+-#include <runtime/kernel/disc.h>
+-#include <runtime/kernel/ee_memory.h>
+-
+-#include "game/sound/989snd/player.h"
+-#include "game/sound/989snd/util.h"
+-
+-#include <algorithm>
+-#include <atomic>
+-#include <chrono>
+-#include <condition_variable>
+-#include <cstdio>
+-#include <cstdlib>
+-#include <cstring>
+-#include <deque>
+-#include <map>
+-#include <memory>
+-#include <mutex>
+-#include <set>
+-#include <vector>
+-
+-namespace rac3 {
+-
+-float g_snd989_gain = 1.0f;
+-bool g_snd989_trace = std::getenv("RAC3_SND_TRACE") != nullptr;
+-// (M26) the behaviour trace's view of the game's commands (snd989_set_command_hook)
+-Snd989CommandHook g_command_hook = nullptr;
+-void snd989_set_command_hook(Snd989CommandHook hook) { g_command_hook = hook; }
+-
+-namespace {
+-constexpr int kArgWords = 16;  // (the longest command, 0x2c, has 7)
+-constexpr int kFrames = 800;   // 1/60 s at 48 kHz
+-
+-// One IOP's 989snd: the game's, or the host's mirror.
+-struct Iop {
+-    explicit Iop(bool m) : mirror(m) {}
+-    bool mirror = false;
+-    std::unique_ptr<snd::Player> player;
+-    std::map<uint32_t, snd::BankHandle> banks;  // the handles the EE sees -> the driver's banks (the mirror: the game's handles)
+-    uint32_t next_bank = 0x00100000;
+-    std::set<uint32_t> reported;
+-    Snd989Streams* streams = nullptr;
+-    std::mutex render_lock;  // the player's lifetime against the renders
+-    std::map<uint32_t, uint32_t> handles;  // the mirror: the game's sound / stream handles -> its own
+-};
+-Iop& game() {
+-    static Iop i(false);
+-    return i;
+-}
+-Iop& mirror() {
+-    static Iop i(true);
+-    return i;
+-}
+-
+-Snd989Sink g_sink = nullptr;
+-uint64_t g_vsyncs = 0;  // (the trace) the game's IOP's vsyncs
+-// (M20) what the game's IOP's vsync also renders for the sink (snd989_set_extras): the speakers (2: none, 6 / 8), the float mix
+-std::atomic<int> g_extra_channels{2};
+-std::atomic<bool> g_extra_hp{false};
+-
+-bool trace() { return g_snd989_trace; }
+-
+-snd::BankHandle bank_of(Iop& io, uint32_t h) {
+-    const auto it = io.banks.find(h);
+-    return it == io.banks.end() ? nullptr : it->second;
+-}
+-
+-// orig: (none) the IRX's command dispatch (its table 0x1d044), on the argument words copied from the EE
+-int32_t command(Iop& io, uint32_t id, const uint32_t* a) {
+-    snd::Player& p = *io.player;
+-    if (trace() && !io.mirror && id != 0x19 && id != 0x21 && id != 0x30 && id != 0x31 && id != 0x32 && id != 0x4f)
+-        std::fprintf(stderr, "[989snd] v%llu cmd 0x%x %08x %08x %08x %08x %08x %08x %08x\n", static_cast<unsigned long long>(g_vsyncs), id, a[0], a[1], a[2], a[3], a[4],
+-                     a[5], a[6]);
+-    {  // the VAG streams (snd989_stream): their commands and those on a stream handle
+-        std::scoped_lock lock(io.render_lock);
+-        int32_t r = 0;
+-        if (snd989_stream_command(io.streams, p, id, a, r)) return r;
+-        if (id == 0x16 || id == 0x17) snd989_stream_group_pause(io.streams, a[0], id == 0x16);
+-    }
+-    auto s = [&](int i) { return static_cast<int32_t>(a[i]); };
+-    switch (id) {
+-    case 0x11: {
+-        snd::BankHandle b = bank_of(io, a[0]);
+-        if (b == nullptr) return 0;
+-        return static_cast<int32_t>(p.PlaySound(b, a[1], s(2), s(3), s(4), s(5)));
+-    }
+-    case 0x21: {
+-        const uint32_t h = a[0];
+-        uint32_t f = a[1];
+-        if (!p.SoundStillActive(h)) return 0;
+-        if ((f & 6) == 6) f &= ~2u;
+-        if ((f & 3) != 0) p.SetSoundVolPan(static_cast<s32>(h), (f & 1) ? s(2) : snd::VOLUME_DONT_CHANGE, (f & 2) ? s(3) : snd::PAN_DONT_CHANGE);
+-        if ((f & 4) != 0) p.AutoPan(static_cast<s32>(h), s(3), 0, 0x1e, 4);  // (rac1's IRX 0xb4c4: snd_AutoPan(h, pan, 0, 30, 4))
+-        if ((f & 8) != 0) p.SetSoundPmod(static_cast<s32>(h), s(4));
+-        if ((f & 0x10) != 0) p.SetSoundPBend(static_cast<s32>(h), s(5));
+-        return static_cast<int32_t>(h);
+-    }
+-    case 0x19: return p.SoundStillActive(a[0]) ? s(0) : 0;
+-    case 0x13: p.PauseSound(s(0)); return 0;
+-    case 0x14: p.ContinueSound(s(0)); return 0;
+-    case 0x15: p.StopSound(a[0]); return 0;
+-    case 0x16: p.PauseAllSoundsInGroup(static_cast<u8>(a[0])); return 0;
+-    case 0x17: p.ContinueAllSoundsInGroup(static_cast<u8>(a[0])); return 0;
+-    case 0x18: p.StopAllSounds(); return 0;
+-    case 0x09: {
+-        p.SetMasterVolume(a[0], s(1));
+-        std::scoped_lock lock(io.render_lock);
+-        snd989_stream_group_volume(io.streams, a[0] < 32 ? 1u << a[0] : 0u);
+-        return 0;
+-    }
+-    case 0x0b: p.SetPlaybackMode(s(0)); return 0;
+-    case 0x0d: p.SetMixerMode(s(0), s(1)); return 0;
+-    case 0x10: p.AutoReverb(static_cast<s16>(s(1)), s(2), s(3)); return 0;
+-    case 0x4e: p.SetGroupVoiceRange(s(0), s(1), s(2)); return 0;
+-    case 0x50:
+-        p.SetReverbMode(s(1), s(3), s(4));
+-        p.SetReverbDepth(static_cast<s16>(s(2)), static_cast<s16>(s(2)));
+-        return 0;
+-    case 0x51: return 0;  // snd_SetPanMode
+-    case 0x60: {          // a ducker (0x17d8): the record's words, or off (its second word -1)
+-        const s32 rec[6] = {s(1), s(2), s(3), s(4), s(5), s(6)};
+-        p.SetDucker(s(0), s(1) == -1 ? nullptr : rec);
+-        return 0;
+-    }
+-    case 0x64: p.SetCore0Reverb(a[0] != 0); return 0;  // (0xd278: core 1's MMIX bits 0..1)
+-    case 0x06: {
+-        snd::BankHandle b = bank_of(io, a[0]);
+-        if (b != nullptr) p.UnloadBank(b);
+-        io.banks.erase(a[0]);
+-        return 0;
+-    }
+-    case 0x08: return 0;  // banks reference no others here
+-    default:
+-        if (!io.mirror && io.reported.insert(id).second)
+-            std::fprintf(stderr, "[989snd] command 0x%x not handled (args %08x %08x %08x %08x)\n", id, a[0], a[1], a[2], a[3]);
+-        return 0;
+-    }
+-}
+-
+-// ---- the record for the mirror (written by the game's thread, read by the audio thread) ----
+-
+-struct Op {
+-    enum Kind : uint8_t { Cmd, Bank, Batch, Vsync } kind = Cmd;
+-    uint32_t id = 0;
+-    uint32_t w[kArgWords] = {};
+-    int32_t reply = 0;
+-    std::shared_ptr<std::vector<u8>> bank;  // Bank: its bytes (w[0] its handle)
+-    std::vector<int16_t> movie;             // Vsync: the movie's raw samples
+-    float gl = 1.0f, gr = 1.0f;
+-    std::vector<int16_t> game_pcm;  // Vsync, RAC3_IOP_VERIFY: the game's mix
+-};
+-Op op_of(Op::Kind k) {
+-    Op op;
+-    op.kind = k;
+-    return op;
+-}
+-struct Record {
+-    std::atomic<bool> on{false};
+-    std::mutex m;
+-    std::condition_variable cv;
+-    std::deque<Op> ops;
+-    int vsyncs = 0;  // the Vsync ops queued
+-    // the audio thread's counters
+-    uint64_t rendered = 0, alone = 0, verify_equal = 0, verify_differ = 0, verify_first_differ = 0;
+-    bool verify = std::getenv("RAC3_IOP_VERIFY") != nullptr;
+-} g_rec;
+-
+-void record(Op&& op) {
+-    {
+-        std::scoped_lock lock(g_rec.m);
+-        if (op.kind == Op::Vsync) ++g_rec.vsyncs;
+-        g_rec.ops.push_back(std::move(op));
+-    }
+-    g_rec.cv.notify_one();
+-}
+-
+-// The mirror's command: the game's handles translated to its own (equal until it ran alone). The commands that only
+-// read (0x19, 0x30..0x32, 0x4f) and those whose effect is the EE's (0x00 the status word, 0x38 a disc read into the
+-// EE's RAM, 0x36 / 0x37 the reader's waits) change nothing in the mirror: skipped.
+-// orig: (none) decision 13
+-void mirror_command(Op& op) {
+-    Iop& m = mirror();
+-    auto tr = [&](uint32_t& h) {  // false: a handle the mirror has no sound for
+-        const auto it = m.handles.find(h);
+-        if (it != m.handles.end()) h = it->second;
+-        return h != 0;
+-    };
+-    uint32_t* w = op.w;
+-    const uint32_t queued_to = w[5];
+-    switch (op.id) {
+-    case 0x00: case 0x19: case 0x30: case 0x31: case 0x32: case 0x36: case 0x37: case 0x38: case 0x4f: return;
+-    case 0x13: case 0x14: case 0x15: case 0x21: case 0x2d: case 0x2e: case 0x2f:
+-        if (!tr(w[0])) return;
+-        break;
+-    case 0x2c:  // play / queue after a stream: the stream the mirror has for it (else one it cannot find)
+-        if (w[5] != 0 && !tr(w[5])) w[5] = 0x04ff0000u;
+-        break;
+-    default: break;
+-    }
+-    const int32_t r = command(m, op.id, w);
+-    const uint32_t gr = static_cast<uint32_t>(op.reply), mr = static_cast<uint32_t>(r);
+-    if (op.id == 0x11 && gr != 0) m.handles[gr] = mr;
+-    if (op.id == 0x2c) {
+-        if (snd989_is_stream_handle(gr)) m.handles[gr] = mr;
+-        else if (gr == 1 && queued_to != 0 && snd989_is_stream_handle(mr)) m.handles[queued_to] = mr;  // (queued for the game, a new stream here)
+-    }
+-    while (m.handles.size() > 4096) m.handles.erase(m.handles.begin());  // (the sound handles only grow: the oldest long gone)
+-}
+-
+-// orig: (none) one recorded op applied to the mirror (the audio thread)
+-void mirror_apply(Op& op) {
+-    Iop& m = mirror();
+-    switch (op.kind) {
+-    case Op::Cmd: mirror_command(op); break;
+-    case Op::Bank: {
+-        std::vector<u8> d = *op.bank;  // (the driver keeps its own copy)
+-        snd::BankHandle b = m.player->LoadBank(d);
+-        if (b != nullptr) m.banks[op.w[0]] = b;
+-        break;
+-    }
+-    case Op::Batch: {
+-        std::scoped_lock lock(m.render_lock);
+-        snd989_stream_update(m.streams);
+-        break;
+-    }
+-    case Op::Vsync: break;
+-    }
+-}
+-
+-// orig: (none) 1/60 s of an IOP's output: the voices' mix, then its streams' reader (the halves played refilled) and
+-// the voices of the groups whose duck moved given their volume again. (M20, rac1's) `multi`: also the 5.1 / 7.1 speakers'
+-// output (`channels` 6 / 8 per frame; Synth::Tick), else nullptr; `hp` / `hp_multi`: also the high-precision mix's (float,
+-// stereo / `channels` per frame), else nullptr. The extras change nothing of the driver's state or of `out`.
+-void render(Iop& io, int16_t* out, int frames, int16_t* multi = nullptr, int channels = 2, float* hp = nullptr, float* hp_multi = nullptr) {
+-    std::scoped_lock lock(io.render_lock);
+-    if (multi == nullptr && hp_multi == nullptr) channels = 2;
+-    if (!io.player) {
+-        std::memset(out, 0, static_cast<size_t>(frames) * 4);
+-        if (multi != nullptr) std::memset(multi, 0, static_cast<size_t>(frames * channels) * 2);
+-        if (hp != nullptr) std::fill(hp, hp + frames * 2, 0.0f);
+-        if (hp_multi != nullptr) std::fill(hp_multi, hp_multi + frames * channels, 0.0f);
+-        return;
+-    }
+-    io.player->Tick(reinterpret_cast<snd::s16Output*>(out), frames, multi, channels, hp, hp_multi);
+-    if (const uint32_t ducked = io.player->TakeDuckChanges(); ducked != 0) {
+-        snd989_stream_group_volume(io.streams, ducked);
+-        static uint64_t logged = ~0ull;  // (the trace: a ducker moving, once a vsync)
+-        if (trace() && !io.mirror && logged != g_vsyncs) std::fprintf(stderr, "[989snd] v%llu groups %#x ducked\n", static_cast<unsigned long long>(g_vsyncs), ducked);
+-        logged = g_vsyncs;
+-    }
+-    snd989_stream_update(io.streams);
+-    const float gain = g_snd989_gain;
+-    if (gain != 1.0f) {
+-        auto scale = [gain](int16_t* b, int n) {
+-            for (int i = 0; i < n; ++i) {
+-                const float v = static_cast<float>(b[i]) * gain;
+-                b[i] = static_cast<int16_t>(std::clamp(v, -32768.0f, 32767.0f));
+-            }
+-        };
+-        scale(out, frames * 2);
+-        if (multi != nullptr) scale(multi, frames * channels);
+-        auto scale_f = [gain](float* b, int n) {
+-            for (int i = 0; i < n; ++i) b[i] *= gain;
+-        };
+-        if (hp != nullptr) scale_f(hp, frames * 2);
+-        if (hp_multi != nullptr) scale_f(hp_multi, frames * channels);
+-    }
+-}
+-
+-// orig: (none) (M20, rac1's) the movie's sound in a 5.1 / 7.1 output: on the front left / right (its stereo mix's samples)
+-void movie_add_multi(int16_t* multi, int channels, const int16_t* movie, int movie_frames, float gl, float gr) {
+-    int16_t st[kFrames * 2] = {};
+-    const int n = std::min(movie_frames, kFrames);
+-    movie_hw_audio_add(st, movie, n, gl, gr);
+-    for (int i = 0; i < n; ++i)
+-        for (int c = 0; c < 2; ++c) {
+-            int16_t& o = multi[i * channels + c];
+-            o = static_cast<int16_t>(std::clamp(o + st[i * 2 + c], -32768, 32767));
+-        }
+-}
+-
+-// orig: (none) (M20) the movie's samples added to the extras an IOP rendered (as to its s16 mix)
+-void movie_add_extras(int16_t* multi, int channels, float* hp, float* hp_multi, const int16_t* movie, int movie_frames, float gl, float gr) {
+-    if (movie_frames <= 0) return;
+-    const int n = std::min(movie_frames, kFrames);
+-    if (multi != nullptr) movie_add_multi(multi, channels, movie, n, gl, gr);
+-    if (hp != nullptr) movie_hw_audio_add_f(hp, 2, movie, n, gl, gr);
+-    if (hp_multi != nullptr) movie_hw_audio_add_f(hp_multi, channels, movie, n, gl, gr);
+-}
+-
+-// The movie's sound at the volume the driver gives a stream's voices with volume 127, pan 0, in the group's master
+-// volume (the movie player's voices, rac1-native-game's IRX 0xa2c0: group 5). *Hypothesis* for RAC3: the same group;
+-// its EE player (0x3a8d80..) is host code here (src/game/lib/libmovie.h), which sends no sound command.
+-// orig: (none) the IRX's volumes of the movie's voices
+-void movie_gain(float& left, float& right) {
+-    Iop& io = game();
+-    left = right = 1.0f;
+-    if (!io.player) return;
+-    const int32_t v = 127 * 258;  // (snd_MakeVolume of volume 127)
+-    const snd::VolPair pan = snd::normalPanTable[90];
+-    const int16_t l = io.player->AdjustVolToGroup(static_cast<int16_t>(pan.left * v / 0x3fff), 5) >> 1;
+-    const int16_t r = io.player->AdjustVolToGroup(static_cast<int16_t>(pan.right * v / 0x3fff), 5) >> 1;
+-    // (the SPU2's non-sweep voice volume: register << 1, / 0x8000; then the voices' envelope: the stream voices' ADSR
+-    // 0x000f / 0x1fc0, attack to 0x7fff, then one decay step of shift 0, -16384 * level / 0x8000, before the sustain
+-    // level 0x8000 is reached: it holds at 0x3fff, as the synth's ADSR and the SPU2's do, half the attack's level)
+-    constexpr float kAdsr = static_cast<float>(0x3fff) / 32768.0f;
+-    left = static_cast<float>(l) / 16384.0f * kAdsr;
+-    right = static_cast<float>(r) / 16384.0f * kAdsr;
+-}
+-
+-// The command server: 0x4d a batch (word 0 the count, then u16 id, u16 size, the data padded to words), its replies
+-// [-1, results..., -1]; any other function one command, reply [-1, r, -1].
+-// orig: (none) the IRX's RPC server (the EE's client 0x13c578: 0x13b8b0 / 0x13b818 wait for both -1)
+-void cmd_server(uint32_t fno, uint32_t send, uint32_t, uint32_t recv, uint32_t) {
+-    Iop& io = game();
+-    send &= 0x1fffffffu;
+-    recv &= 0x1fffffffu;
+-    const bool rec = g_rec.on.load(std::memory_order_relaxed);
+-    struct Refill {  // the streams' reader after the call (each frame's batch)
+-        Iop& io;
+-        bool rec;
+-        ~Refill() {
+-            {
+-                std::scoped_lock lock(io.render_lock);
+-                snd989_stream_update(io.streams);
+-            }
+-            if (rec) record(op_of(Op::Batch));
+-        }
+-    } refill{io, rec};
+-    // one command: its argument words copied from the EE's buffer, run, recorded with its reply
+-    auto one = [&](uint32_t id, uint32_t at) {
+-        Op op;
+-        op.id = id;
+-        for (uint32_t i = 0; i < kArgWords; ++i) op.w[i] = ee_read<uint32_t>(at + i * 4);
+-        op.reply = command(io, id, op.w);
+-        const int32_t r = op.reply;
+-        if (g_command_hook != nullptr) g_command_hook(id, op.w, r);
+-        if (rec) record(std::move(op));
+-        return r;
+-    };
+-    if (fno == 0x4d) {
+-        const uint32_t n = ee_read<uint32_t>(send);
+-        uint32_t p = send + 4;
+-        for (uint32_t i = 0; i < n; ++i) {
+-            const uint32_t id = ee_read<uint16_t>(p), size = ee_read<uint16_t>(p + 2);
+-            ee_write<uint32_t>(recv + 4 + i * 4, static_cast<uint32_t>(one(id, p + 4)));
+-            p += 4 + ((size + 3) & ~3u);
+-        }
+-        ee_write<uint32_t>(recv, 0xffffffffu);
+-        ee_write<uint32_t>(recv + 4 + n * 4, 0xffffffffu);
+-        return;
+-    }
+-    ee_write<uint32_t>(recv + 4, static_cast<uint32_t>(one(fno, send)));
+-    ee_write<uint32_t>(recv, 0xffffffffu);
+-    ee_write<uint32_t>(recv + 8, 0xffffffffu);
+-}
+-
+-// A bank handed to the driver (a 989snd file: type, chunk count, {offset, size} per chunk): its handle, 0 when it is
+-// not a bank. Recorded for the mirror.
+-uint32_t bank_load(std::vector<u8> d, const char* where, uint32_t at) {
+-    Iop& io = game();
+-    snd::BankHandle b = io.player->LoadBank(d);  // the driver keeps its own copy
+-    if (b == nullptr) {
+-        std::fprintf(stderr, "[989snd] no bank at %s 0x%08x\n", where, at);
+-        return 0;
+-    }
+-    const uint32_t handle = io.next_bank++;
+-    io.banks[handle] = b;
+-    if (trace()) {
+-        uint32_t chunk0 = 0, chunks = 0;
+-        char magic[5] = {};
+-        if (d.size() >= 16) std::memcpy(&chunks, &d[4], 4), std::memcpy(&chunk0, &d[8], 4);
+-        if (chunk0 + 4 <= d.size()) std::memcpy(magic, &d[chunk0], 4);
+-        std::fprintf(stderr, "[989snd] bank %08x loaded from %s 0x%08x (%zu bytes, %s, %u chunks)\n", handle, where, at, d.size(), magic, chunks);
+-    }
+-    if (g_rec.on.load(std::memory_order_relaxed)) {
+-        Op op = op_of(Op::Bank);
+-        op.w[0] = handle;
+-        op.bank = std::make_shared<std::vector<u8>>(std::move(d));
+-        record(std::move(op));
+-    }
+-    return handle;
+-}
+-
+-// A bank's size from its header (a word reader at its start): the end of its last chunk
+-// orig: (none)
+-template <class Word>
+-uint32_t bank_size(Word word) {
+-    const uint32_t chunks = word(4);
+-    uint32_t end = 8 + chunks * 8;
+-    for (uint32_t i = 0; i < chunks && i < 8; ++i) end = std::max(end, word(8 + i * 8) + word(12 + i * 8));
+-    return end;
+-}
+-
+-// The loader: 0x57 the bank at the EE address in the send buffer (snd_BankLoadFromEE: the level's banks, from its
+-// WAD in EE memory); 3 the bank on the disc at the sector and byte offset in the send buffer (snd_BankLoadByLoc, the
+-// front end's bank); 0x59 the bank in IOP memory (snd_BankLoadFromIOP, put there by SIF DMA); its handle to the receive
+-// buffer, 0 when it is not a bank.
+-// orig: (none) the IRX's loader server
+-void loader_server(uint32_t fno, uint32_t send, uint32_t, uint32_t recv, uint32_t) {
+-    send &= 0x1fffffffu;
+-    recv &= 0x1fffffffu;
+-    uint32_t handle = 0;
+-    auto word = [](uint32_t a) { return ee_read<uint32_t>(a); };
+-    if (fno == 3) {
+-        const uint32_t lsn = word(send), off = word(send + 4);
+-        std::vector<u8> head(2048 * 2);
+-        if (disc_read(lsn + off / 2048, 2, head.data())) {
+-            const uint32_t o = off % 2048;
+-            const uint32_t end = bank_size([&](uint32_t k) {
+-                uint32_t v = 0;
+-                if (o + k + 4 <= head.size()) std::memcpy(&v, &head[o + k], 4);
+-                return v;
+-            });
+-            std::vector<u8> all(((o + end + 2047) / 2048) * 2048);
+-            if (disc_read(lsn + off / 2048, static_cast<uint32_t>(all.size() / 2048), all.data()))
+-                handle = bank_load(std::vector<u8>(all.begin() + o, all.begin() + o + end), "sector", lsn);
+-        }
+-    } else if (fno == 0x57) {
+-        const uint32_t addr = word(send) & 0x1fffffffu;
+-        const uint32_t end = bank_size([&](uint32_t k) { return word(addr + k); });
+-        std::vector<u8> d(end);
+-        for (uint32_t i = 0; i < end; ++i) d[i] = ee_read<uint8_t>(addr + i);
+-        handle = bank_load(d, "EE", addr);
+-    } else if (fno == 0x59) {
+-        const uint32_t addr = word(send);
+-        const uint8_t* ram = iop_ram();
+-        const uint32_t end = bank_size([&](uint32_t k) {
+-            uint32_t v = 0;
+-            if (addr + k + 4 <= kIopRamSize) std::memcpy(&v, ram + addr + k, 4);
+-            return v;
+-        });
+-        if (addr < kIopRamSize && end <= kIopRamSize - addr) handle = bank_load(std::vector<u8>(ram + addr, ram + addr + end), "IOP", addr);
+-        else std::fprintf(stderr, "[989snd] no bank at IOP 0x%08x\n", addr);
+-    } else if (game().reported.insert(0x10000 | fno).second) {
+-        std::fprintf(stderr, "[989snd] loader function 0x%x not handled\n", fno);
+-    }
+-    ee_write<uint32_t>(recv, handle);
+-}
+-
+-void make(Iop& io) {
+-    std::scoped_lock lock(io.render_lock);
+-    if (!io.player) io.player = std::make_unique<snd::Player>();
+-    if (io.streams == nullptr) io.streams = snd989_streams(io.mirror);
+-}
+-}  // namespace
+-
+-void snd989_iop_start() {
+-    snd989_iop_stop();
+-    make(game());
+-    if (g_rec.on.load()) make(mirror());
+-}
+-
+-void snd989_cmd_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint32_t rsize) { cmd_server(fno, send, ssize, recv, rsize); }
+-void snd989_loader_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint32_t rsize) { loader_server(fno, send, ssize, recv, rsize); }
+-
+-void snd989_iop_stop() {
+-    for (Iop* io : {&game(), &mirror()}) {
+-        std::scoped_lock lock(io->render_lock);
+-        if (io->streams != nullptr) snd989_stream_reset(io->streams);
+-        io->player.reset();
+-        io->banks.clear();
+-        io->handles.clear();
+-        io->next_bank = 0x00100000;
+-    }
+-}
+-
+-void snd989_set_sink(Snd989Sink sink) { g_sink = sink; }
+-
+-void snd989_set_extras(int channels, bool hp) {
+-    g_extra_channels.store(channels == 6 || channels == 8 ? channels : 2, std::memory_order_relaxed);
+-    g_extra_hp.store(hp, std::memory_order_relaxed);
+-}
+-
+-// orig: (none) the IOP's 1/60 s at a vsync of the game (decision 13: the game's IOP; the mirror records it)
+-void snd989_iop_vsync() {
+-    Iop& io = game();
+-    static int16_t pcm[kFrames * 2];
+-    // (M20) the sink's extras: the speakers' s16 (5.1 / 7.1), the float mix (and its speakers)
+-    static int16_t multi[kFrames * 8];
+-    static float fpcm[kFrames * 2], fmulti[kFrames * 8];
+-    const int ch = g_extra_channels.load(std::memory_order_relaxed);
+-    const bool hp = g_extra_hp.load(std::memory_order_relaxed);
+-    int16_t* const mp = ch > 2 ? multi : nullptr;
+-    float* const fp = hp ? fpcm : nullptr;
+-    float* const fmp = hp && ch > 2 ? fmulti : nullptr;
+-    ++g_vsyncs;
+-    render(io, pcm, kFrames, mp, ch, fp, fmp);
+-    {
+-        std::scoped_lock lock(io.render_lock);
+-        snd989_stream_vsync(io.streams);
+-    }
+-    float gl = 1.0f, gr = 1.0f;
+-    movie_gain(gl, gr);
+-    static int16_t movie[kFrames * 2];
+-    const int movie_frames = movie_hw_audio_take(movie, kFrames);
+-    movie_hw_audio_add(pcm, movie, movie_frames, gl, gr);
+-    movie_add_extras(mp, ch, fp, fmp, movie, movie_frames, gl, gr);
+-    if (g_sink != nullptr) g_sink(Snd989Out{pcm, mp, ch > 2 ? ch : 2, fp, fmp}, kFrames);
+-    if (g_rec.on.load(std::memory_order_relaxed)) {
+-        Op op = op_of(Op::Vsync);
+-        if (movie_frames > 0) op.movie.assign(movie, movie + movie_frames * 2);
+-        op.gl = gl;
+-        op.gr = gr;
+-        if (g_rec.verify) op.game_pcm.assign(pcm, pcm + kFrames * 2);
+-        record(std::move(op));
+-    }
+-}
+-
+-int snd989_iop_active_sounds() {
+-    Iop& io = game();
+-    std::scoped_lock lock(io.render_lock);
+-    return io.player ? io.player->ActiveSounds() : 0;
+-}
+-
+-// ---- the mirror ----
+-
+-// orig: (none) decision 13
+-void snd989_mirror_enable() {
+-    make(mirror());
+-    g_rec.on.store(true);
+-}
+-
+-void snd989_mirror_disable() {
+-    g_rec.on.store(false);
+-    std::scoped_lock lock(g_rec.m);
+-    g_rec.ops.clear();
+-    g_rec.vsyncs = 0;
+-}
+-
+-bool snd989_mirror_enabled() { return g_rec.on.load(std::memory_order_relaxed); }
+-
+-int snd989_mirror_queued() {
+-    std::scoped_lock lock(g_rec.m);
+-    return g_rec.vsyncs;
+-}
+-
+-bool snd989_mirror_wait(double ms) {
+-    std::unique_lock lock(g_rec.m);
+-    return g_rec.cv.wait_for(lock, std::chrono::duration<double, std::milli>(ms), [] { return g_rec.vsyncs > 0; });
+-}
+-
+-// orig: (none) decision 13: the mirror's next vsync
+-bool snd989_mirror_next(int16_t* out, int16_t* multi, int channels, float* hp, float* hp_multi) {
+-    std::deque<Op> ops;
+-    {
+-        std::scoped_lock lock(g_rec.m);
+-        if (g_rec.vsyncs == 0) return false;
+-        while (!g_rec.ops.empty()) {
+-            const bool v = g_rec.ops.front().kind == Op::Vsync;
+-            ops.push_back(std::move(g_rec.ops.front()));
+-            g_rec.ops.pop_front();
+-            if (v) break;
+-        }
+-        --g_rec.vsyncs;
+-    }
+-    for (Op& op : ops) mirror_apply(op);
+-    Op& v = ops.back();
+-    Iop& m = mirror();
+-    render(m, out, kFrames, multi, channels, hp, hp_multi);
+-    {
+-        std::scoped_lock lock(m.render_lock);
+-        snd989_stream_vsync(m.streams);
+-    }
+-    if (!v.movie.empty()) {
+-        movie_hw_audio_add(out, v.movie.data(), static_cast<int>(v.movie.size() / 2), v.gl, v.gr);
+-        movie_add_extras(multi, channels, hp, hp_multi, v.movie.data(), static_cast<int>(v.movie.size() / 2), v.gl, v.gr);
+-    }
+-    ++g_rec.rendered;
+-    if (!v.game_pcm.empty() && g_rec.alone == 0) {
+-        if (std::memcmp(v.game_pcm.data(), out, kFrames * 4) == 0) {
+-            ++g_rec.verify_equal;
+-        } else if (g_rec.verify_differ++ == 0) {
+-            g_rec.verify_first_differ = g_rec.rendered;
+-        }
+-    }
+-    return true;
+-}
+-
+-// orig: (none) decision 13: the IOP running while the EE is busy
+-void snd989_mirror_alone(int16_t* out, int16_t* multi, int channels, float* hp, float* hp_multi) {
+-    std::deque<Op> ops;
+-    {
+-        std::scoped_lock lock(g_rec.m);
+-        while (!g_rec.ops.empty() && g_rec.ops.front().kind != Op::Vsync) {  // (a vsync queued meanwhile: the game is back)
+-            ops.push_back(std::move(g_rec.ops.front()));
+-            g_rec.ops.pop_front();
+-        }
+-    }
+-    for (Op& op : ops) mirror_apply(op);
+-    render(mirror(), out, kFrames, multi, channels, hp, hp_multi);
+-    ++g_rec.alone;
+-}
+-
+-std::string snd989_streams_describe(bool of_mirror) {
+-    Iop& io = of_mirror ? mirror() : game();
+-    std::scoped_lock lock(io.render_lock);
+-    return io.streams != nullptr ? snd989_stream_describe(io.streams) : std::string();
+-}
+-
+-void snd989_mirror_report() {
+-    if (!g_rec.on.load()) return;
+-    std::fprintf(stderr, "[audio] the IOP's mirror: %llu vsyncs of the game played, %llu frames played alone (the game's thread stalled)",
+-                 static_cast<unsigned long long>(g_rec.rendered), static_cast<unsigned long long>(g_rec.alone));
+-    if (g_rec.verify)
+-        std::fprintf(stderr, "; RAC3_IOP_VERIFY: %llu vsyncs equal to the game's IOP, %llu not (the first at vsync %llu)", static_cast<unsigned long long>(g_rec.verify_equal),
+-                     static_cast<unsigned long long>(g_rec.verify_differ), static_cast<unsigned long long>(g_rec.verify_first_differ));
+-    std::fprintf(stderr, "\n");
+-}
+-
+-}  // namespace rac3
+diff --git a/runtime/iop/snd989_iop.h b/runtime/iop/snd989_iop.h
+index 4fcf4c2..d09526d 100644
+--- a/runtime/iop/snd989_iop.h
++++ b/runtime/iop/snd989_iop.h
+@@ -1,81 +1,3 @@
+-// The IOP side of 989snd, on the host: the command server (0x123456) and the bank loader (0x123457) the game's EE
+-// library (989snd.c, linked in the game: its client 0x13c578) calls by SIF RPC, run on OpenGOAL's 989snd
+-// reimplementation (third_party/989snd, as rac1-native-game adapted it, with what RAC3's driver adds).
+-//
+-// Two copies of it run (decision 13, as in rac1-native-game):
+-// - the game's IOP: the one the EE talks to. Its replies and its state (a sound still playing, a stream's time left)
+-//   are what the game reads; it advances 1/60 s at each of the game's vsyncs, on the game's thread.
+-// - the host's mirror: a second 989snd fed with the same commands and bank loads, in the same order, at the same
+-//   vsyncs, on the host's audio thread. Its output is what is heard. When the game's thread stalls (a load), the mirror
+-//   goes on alone, as the PS2's IOP, a processor of its own, played the music and the sounds already started while the
+-//   EE was busy: the game's IOP, and what the game reads, stays on the game's vsyncs. The mirror writes nothing the game
+-//   reads.
++// (A5) the engine's rac/ps2/snd989_iop.h (engine/src/rac/ps2/forms/iop/rac3; its .cpp the module rac::ps2's), in RAC3's namespace through RAC_PS2_NS
+ #pragma once
+-
+-#include <cstdint>
+-#include <string>
+-
+-namespace rac3 {
+-
+-void snd989_iop_start();  // a fresh driver (no banks, no voices, no streams)
+-void snd989_iop_stop();   // every sound stopped and bank unloaded
+-// The servers, registered with the SIF RPC layer by iop_modules_start (runtime/sif/sif_rpc.h): 0x123456 the commands,
+-// 0x123457 the bank loader.
+-void snd989_cmd_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint32_t rsize);
+-void snd989_loader_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint32_t rsize);
+-
+-// A vsync of the game (iop_vsync): the game's IOP renders its 1/60 s (800 frames at 48 kHz, stereo s16), the streams'
+-// reader runs, the movie's samples of that 1/60 s are taken and mixed in (at the IRX's movie voices' volumes), the
+-// result is handed to the sink, and the vsync is recorded for the mirror.
+-void snd989_iop_vsync();
+-// The host's sink of each vsync's mix (the game's IOP's output and the movie's: 800 stereo frames), on the game's
+-// thread: the WAV dump (RAC3_AUDIO_WAV), the device's queue without the mirror. Null: none.
+-// (M20, rac1's Mix and 5.1 / 7.1) With the mix the extras asked for (snd989_set_extras): `multi` the output on 5.1 / 7.1 speakers
+-// (`channels` 6 / 8 per frame, the WAVE order FL FR FC LFE, then SL SR / BL BR SL SR; the voices placed by Synth::Tick), `hp` /
+-// `hp_multi` the high-precision mix (Synth::Tick: the voices, volumes, reverb and master volume summed in float on the s16 scale,
+-// without the SPU2's 16-bit clamps), stereo / `channels` per frame; each null when not asked for. Nothing the game reads changes:
+-// only these outputs (every voice's state, the s16 mix and the driver's replies are the same with or without them).
+-struct Snd989Out {
+-    const int16_t* pcm;
+-    const int16_t* multi;
+-    int channels;  // (multi's and hp_multi's; 2 without them)
+-    const float* hp;
+-    const float* hp_multi;
+-};
+-using Snd989Sink = void (*)(const Snd989Out& out, int frames);
+-void snd989_set_sink(Snd989Sink sink);
+-// (M20) What the game's IOP's vsync also renders for the sink: `channels` 6 / 8 the speakers' output (2: none), `hp` the float mix.
+-void snd989_set_extras(int channels, bool hp);
+-
+-// Host knobs: the output's gain (0 mutes), the command trace (RAC3_SND_TRACE).
+-extern float g_snd989_gain;
+-extern bool g_snd989_trace;
+-int snd989_iop_active_sounds();
+-
+-// The host's mirror (see above). Enabled before the first command (snd989_iop_start), when an audio device plays it.
+-void snd989_mirror_enable();
+-void snd989_mirror_disable();  // (no device after all: nothing recorded any more, the queue dropped)
+-bool snd989_mirror_enabled();
+-// The audio thread: the vsyncs queued.
+-int snd989_mirror_queued();
+-// The audio thread: wait (at most `ms`) for a vsync to be queued; true when one is.
+-bool snd989_mirror_wait(double ms);
+-// The audio thread: the commands up to the next queued vsync applied and its 800 frames rendered into `out` (the
+-// movie's samples of that vsync added); false (nothing done) when no vsync is queued.
+-// (M20) `multi` / `hp` / `hp_multi`: also the extras (as the sink's, Snd989Out), else nullptr.
+-bool snd989_mirror_next(int16_t* out, int16_t* multi = nullptr, int channels = 2, float* hp = nullptr, float* hp_multi = nullptr);
+-// The audio thread: the game's thread is stalled. The commands it already sent applied, then 800 frames rendered by the
+-// mirror alone, its streams' reader run after them (the IRX's reader reads on whatever the EE does).
+-void snd989_mirror_alone(int16_t* out, int16_t* multi = nullptr, int channels = 2, float* hp = nullptr, float* hp_multi = nullptr);
+-// The mirror's counters, printed at exit: vsyncs rendered, frames rendered alone, (RAC3_IOP_VERIFY) vsyncs equal / not
+-// equal to the game's mix before the first frame alone.
+-void snd989_mirror_report();
+-// (testing) the game's IOP's live streams, or the mirror's, as text (snd989_stream_describe)
+-std::string snd989_streams_describe(bool of_mirror);
+-
+-// (M26) each command the game's IOP is given (the cmd server's, on the game's thread; never the host's mirror's): its id, its
+-// argument words (16) and its reply, after it ran; for the behaviour trace (src/host/behav_trace.h). nullptr: none.
+-using Snd989CommandHook = void (*)(uint32_t id, const uint32_t* args, int32_t reply);
+-void snd989_set_command_hook(Snd989CommandHook hook);
+-
+-}  // namespace rac3
++#include <rac/ps2/snd989_iop.h>
+diff --git a/runtime/iop/snd989_stream.cpp b/runtime/iop/snd989_stream.cpp
+deleted file mode 100644
+index 4688dd9..0000000
+--- a/runtime/iop/snd989_stream.cpp
++++ /dev/null
+@@ -1,581 +0,0 @@
+-// The IOP side of 989snd's VAG streams on the host (see snd989_stream.h). What the IRX does (rac1-native-game's
+-// 989snd.irx, analysed by disassembly; RAC3's driver, the module 989snd_Library at 0x102fd00 of the boot's module
+-// package, has the same command table entries, 0x1d044):
+-//   - 0x2a: `n` streams, a buffer of `size` bytes each (a multiple of 0x1000, read in halves of size / 2), the reader
+-//     threads; answers non-zero when up. RAC3 sends {7, 0xa000, 0, 1} (0x13ca30); its answer non-zero is the EE's flag
+-//     0x1d4dac: the game's own disc reads then go through the driver (0x38).
+-//   - 0x2c: play the VAG at sector loc1 (+ offset; loc2 non-zero: a stereo pair, loc2 the right channel's VAG, as
+-//     rac2-native-game found): a stream record with the handle 0x04000000 | index << 16 | serial, volume vol * 127 >> 10,
+-//     the volume group; flag 1 starts it paused, 4 loops it, `queue` != 0 appends it to that stream (the answer 1);
+-//     the reader reads the 0x30-byte "VAGp" header (big endian: +0xc the data size, +0x10 the rate; the voice's pitch
+-//     rate * 4096 / 48000) and the data after it.
+-//   - 0x2d pause (the voices' volume and pitch to 0), 0x2e continue, 0x2f stop, also 0x13 / 0x14 / 0x15 on a stream
+-//     handle; 0x21 on one sets its volume / pan.
+-//   - 0x30 / 0x31 / 0x32: played / total / left time in 1/1024 s.
+-//   - 0x4f: the record's flag 8 (its first buffer in, keyed on), -1 when no stream.
+-//   - 0x38: a disc read for the game (sector, count, EE address) by the reader, then the status word given by command
+-//     0 cleared and its error at +0x10. In RAC3 the boot's and the front end's reads come this way: done in the IOP's
+-//     time (decision 15, snd989_game_read_finish), never inside the call that asked for it.
+-// The host model: the disc read at once (the ISO), the SPU buffer of each stream a host array played by an SPU voice of
+-// OpenGOAL's synth (its ADPCM decoder, interpolation, envelope), the halves refilled when the voice has left them (the
+-// IRX's SPU interrupt), on the thread of the IOP the stream belongs to.
+-#include <runtime/iop/snd989_stream.h>
+-
+-#include <runtime/kernel/disc.h>
+-#include <runtime/kernel/ee_memory.h>
+-
+-#include "game/sound/989snd/player.h"
+-#include "game/sound/989snd/util.h"
+-#include "game/sound/common/voice.h"
+-
+-#include <array>
+-#include <cstdio>
+-#include <cstring>
+-#include <deque>
+-#include <memory>
+-#include <string>
+-#include <vector>
+-
+-namespace rac3 {
+-
+-extern bool g_snd989_trace;
+-
+-namespace {
+-constexpr uint32_t kSector = 2048;
+-
+-struct Part {
+-    uint32_t lsn = 0, offset = 0;
+-    bool loop = false;
+-};
+-
+-struct Stream {
+-    uint32_t handle = 0;  // 0: free
+-    uint16_t serial = 0;
+-    bool paused = false;        // the record's flag 2 (0x2c flag 1, 0x2d / 0x2e, 0x13 / 0x14)
+-    bool group_paused = false;  // paused by group mask (0x16 / 0x17)
+-    bool started = false;       // flag 8: its first buffer in (here: at the vsync after the play)
+-    int32_t vol = 0, pan = 0, group = 0;
+-    std::deque<Part> queue;
+-    Part part;
+-    uint32_t rate = 0, pitch = 0, size = 0;  // the playing part's header
+-    uint32_t cursor = 0;                     // its data bytes copied to the SPU buffer
+-    bool data_end = false;                   // the end block written
+-    std::vector<uint16_t> spu;               // the SPU buffer: two halves
+-    int half = 0;                            // the half the voice plays
+-    uint64_t played = 0;                     // ADPCM bytes played (whole halves)
+-    uint64_t copied = 0;                     // ADPCM bytes copied to the SPU buffer
+-    uint64_t part_base = 0;                  // `copied` when the playing part's first block was copied
+-    std::shared_ptr<snd::Voice> voice;
+-    // a stereo stream: the right channel's VAG, read and played alongside by a second voice (its record: no handle of
+-    // its own; this one then plays the left channel only)
+-    std::shared_ptr<Stream> right;
+-};
+-
+-}  // namespace
+-
+-// One IOP's streams (decision 13: the game's, and the host's mirror on the audio thread).
+-struct Snd989Streams {
+-    bool mirror = false;  // the host's mirror: no EE writes, no log
+-    bool up = false;
+-    uint32_t size = 0;  // the buffer per stream
+-    std::vector<Stream> streams;
+-    snd::Player* player = nullptr;  // the 989snd the voices play on (its group volumes)
+-    uint32_t status_addr = 0;       // command 0: the EE word cleared when a game read is done
+-    struct Read {
+-        uint32_t lsn, n, dst;
+-    };
+-    std::vector<Read> reads;  // the game's reads (0x38) in flight
+-    uint32_t cached = 0xffffffffu;  // disc_bytes' sector
+-    uint8_t sec[kSector];
+-};
+-
+-namespace {
+-// The instance the calls of this thread work on (set by the entry points below; the game's by default).
+-Snd989Streams& game_streams() {
+-    static Snd989Streams s;
+-    return s;
+-}
+-thread_local Snd989Streams* t_cur = nullptr;
+-Snd989Streams& st() { return t_cur != nullptr ? *t_cur : game_streams(); }
+-struct Use {
+-    Snd989Streams* prev;
+-    explicit Use(Snd989Streams* s) : prev(t_cur) { t_cur = s; }
+-    ~Use() { t_cur = prev; }
+-};
+-bool quiet() { return st().mirror; }
+-
+-uint32_t be32(const uint8_t* p) { return (uint32_t{p[0]} << 24) | (uint32_t{p[1]} << 16) | (uint32_t{p[2]} << 8) | p[3]; }
+-
+-// orig: (none) bytes of the disc from byte `pos`, read a sector at a time (the IRX: sceCdRead)
+-bool disc_bytes(uint64_t pos, uint8_t* dst, uint32_t n) {
+-    uint32_t& cached = st().cached;
+-    uint8_t* sec = st().sec;
+-    while (n != 0) {
+-        const uint32_t lba = static_cast<uint32_t>(pos / kSector), o = static_cast<uint32_t>(pos % kSector);
+-        if (lba != cached) {
+-            if (!disc_read(lba, 1, sec)) return false;
+-            cached = lba;
+-        }
+-        const uint32_t k = std::min(n, kSector - o);
+-        std::memcpy(dst, sec + o, k);
+-        dst += k;
+-        pos += k;
+-        n -= k;
+-    }
+-    return true;
+-}
+-
+-// The voice's volume pair: 989snd's snd_MakeVolume (OpenGOAL's VoiceManager::MakeVolume: the IRX's 0x1ae20 the same)
+-// and the group's master volume and duck (RAC3's IRX 0x1b82c: Player::AdjustVolToGroup), >> 1.
+-// orig: (none) the IRX's stream voices' volumes (0x16e90: 0x1b82c on the base volume)
+-snd::VolPair stream_volume(const Stream& s) {
+-    int32_t v = 127 * 258;
+-    v = v * s.vol / 0x7f;
+-    v = v * 127 / 0x7f;
+-    if (v == 0) return {0, 0};
+-    int pan = s.pan;
+-    while (pan >= 360) pan -= 360;
+-    while (pan < 0) pan += 360;
+-    pan = pan >= 270 ? pan - 270 : pan + 90;
+-    int32_t l, r;
+-    if (pan < 180) {
+-        l = snd::normalPanTable[pan].left * v / 0x3fff;
+-        r = snd::normalPanTable[pan].right * v / 0x3fff;
+-    } else {
+-        r = snd::normalPanTable[pan - 180].left * v / 0x3fff;
+-        l = snd::normalPanTable[pan - 180].right * v / 0x3fff;
+-    }
+-    snd::Player* p = st().player;
+-    auto group = [&](int32_t in) -> int16_t { return p != nullptr ? p->AdjustVolToGroup(static_cast<int16_t>(in), s.group) : static_cast<int16_t>(in); };
+-    return {static_cast<int16_t>(group(l) >> 1), static_cast<int16_t>(group(r) >> 1)};
+-}
+-
+-// the voice's volume and pitch: 0 while paused (0xf5bc), else the stream's (0xf7ec); a stereo stream's first voice
+-// the left volume only, its second the right one (as the IRX's 0xa2c0 sets a movie's two voices)
+-// orig: (none) the IRX's sceSdSetParam of VOLL / VOLR / PITCH
+-void voice_apply(Stream& s) {
+-    if (!s.voice) return;
+-    Stream* r = s.right.get();
+-    if (s.paused || s.group_paused) {
+-        s.voice->SetVolume(0, 0);
+-        s.voice->SetPitch(0);
+-        if (r != nullptr && r->voice) r->voice->SetVolume(0, 0), r->voice->SetPitch(0);
+-        return;
+-    }
+-    const snd::VolPair v = stream_volume(s);
+-    if (r == nullptr) {
+-        s.voice->SetVolume(static_cast<uint16_t>(v.left), static_cast<uint16_t>(v.right));
+-        // (M20, rac1's) in 5.1 / 7.1 the speech on the centre speaker, its pan towards the front left / right: the dialogue
+-        // (group 2) and RAC3's announcer (group 6, the stream the ducker is keyed on); the others on the front left / right.
+-        // Only the speakers' output reads it (Synth::Tick's `multi`)
+-        s.voice->SetPlace(s.group == 2 || s.group == 6 ? snd::Voice::Place::Centre : snd::Voice::Place::Front, s.pan);
+-    } else {
+-        s.voice->SetVolume(static_cast<uint16_t>(v.left), 0);
+-        if (r->voice) r->voice->SetVolume(0, static_cast<uint16_t>(v.right)), r->voice->SetPitch(static_cast<uint16_t>(r->pitch));
+-    }
+-    s.voice->SetPitch(static_cast<uint16_t>(s.pitch));
+-}
+-
+-// The part's 0x30-byte header: "VAGp", big endian size (+0xc) and rate (+0x10); the pitch as the IRX computes it
+-// (rate << 12, times 0x057619f1, >> 42: rate * 4096 / 48000).
+-// orig: (none) the reader's header parse
+-bool part_open(Stream& s, const Part& p) {
+-    uint8_t h[0x30];
+-    if (!disc_bytes(uint64_t{p.lsn} * kSector + p.offset, h, sizeof h) || std::memcmp(h, "VAGp", 4) != 0) {
+-        if (!quiet()) std::fprintf(stderr, "[989snd] stream: no VAGp header at sector 0x%x + %u\n", p.lsn, p.offset);
+-        return false;
+-    }
+-    s.part = p;
+-    s.size = be32(h + 0xc);
+-    s.rate = be32(h + 0x10);
+-    s.pitch = static_cast<uint32_t>((uint64_t{s.rate << 12} * 0x057619f1u) >> 42);
+-    s.cursor = 0;
+-    s.part_base = s.copied;
+-    if (!quiet() && g_snd989_trace) {
+-        const uint64_t samples = uint64_t{s.size} / 16 * 28;
+-        std::fprintf(stderr, "[989snd] stream %08x: VAGp at sector 0x%x, %u bytes, %u Hz, %.2f s%s\n", s.handle, p.lsn, s.size, s.rate,
+-                     s.rate != 0 ? static_cast<double>(samples) / s.rate : 0.0, p.loop ? ", looped" : "");
+-    }
+-    return true;
+-}
+-
+-// One half of the SPU buffer filled with the next 16-byte ADPCM blocks: a part's end goes on to its loop or the queued
+-// part; with none an end block (flag 1) stops the voice. The data blocks' own flags cleared; the buffer's first block
+-// loop start (4), its last loop end + repeat (3).
+-// orig: (none) the reader's SPU transfers and the buffer loop of the play command
+-void fill_half(Stream& s, int h) {
+-    const uint32_t words = static_cast<uint32_t>(s.spu.size()) / 2;
+-    uint16_t* dst = s.spu.data() + static_cast<size_t>(h) * words;
+-    uint8_t blk[16];
+-    for (uint32_t w = 0; w < words; w += 8) {
+-        bool end_block = false;
+-        if (s.data_end) {
+-            std::memset(blk, 0, sizeof blk);
+-        } else {
+-            while (s.cursor + 16 > s.size) {
+-                if (s.part.loop) {
+-                    s.cursor = 0;
+-                    s.part_base = s.copied;
+-                    if (s.size < 16) break;
+-                } else if (!s.queue.empty()) {
+-                    const Part next = s.queue.front();
+-                    s.queue.pop_front();
+-                    if (!part_open(s, next)) break;
+-                } else {
+-                    break;
+-                }
+-            }
+-            if (s.cursor + 16 > s.size || !disc_bytes(uint64_t{s.part.lsn} * kSector + s.part.offset + 0x30 + s.cursor, blk, 16)) {
+-                std::memset(blk, 0, sizeof blk);
+-                blk[1] = 1;
+-                s.data_end = true;
+-                end_block = true;
+-            } else {
+-                blk[1] = 0;
+-                s.cursor += 16;
+-                s.copied += 16;
+-            }
+-        }
+-        if (!end_block) {
+-            if (h == 0 && w == 0) blk[1] |= 4;
+-            if (h == 1 && w + 8 >= words) blk[1] |= 3;
+-        }
+-        std::memcpy(dst + w, blk, 16);
+-    }
+-}
+-
+-// the stream record of a handle (type 4, index in bits 16..23, the record's handle equal)
+-// orig: (none) as the IRX's handle lookup
+-Stream* find(uint32_t h) {
+-    if (!snd989_is_stream_handle(h)) return nullptr;
+-    const uint32_t i = (h >> 16) & 0xff;
+-    if (i >= st().streams.size()) return nullptr;
+-    Stream& s = st().streams[i];
+-    return s.handle == h ? &s : nullptr;
+-}
+-
+-// the record freed, its voices stopped (the handle no longer found: 0x19 answers 0)
+-// orig: (none) the end of a stream in the IRX (stop, or the reader at the data's end)
+-void stream_free(Stream& s, const char* why) {
+-    if (s.voice) s.voice->Stop();
+-    s.voice.reset();
+-    if (s.right) {
+-        if (s.right->voice) s.right->voice->Stop();
+-        s.right.reset();
+-    }
+-    if (s.handle != 0 && !quiet() && g_snd989_trace)
+-        std::fprintf(stderr, "[989snd] stream %08x freed (%s): %llu ADPCM bytes queued, %llu played\n", s.handle, why,
+-                     static_cast<unsigned long long>(s.copied), static_cast<unsigned long long>(s.played));
+-    s.handle = 0;
+-    s.queue.clear();
+-}
+-
+-// 0x2c: play / queue
+-// orig: (none) the IRX's play command
+-int32_t stream_play(snd::Player& p, const uint32_t* args) {
+-    const uint32_t loc1 = args[0], loc2 = args[1], w2 = args[2], w3 = args[3];
+-    const int32_t group = static_cast<int32_t>(args[4]);
+-    const uint32_t queue = args[5], flags = args[6];
+-    const int32_t vol = static_cast<int16_t>(w2 >> 16), pan = static_cast<int16_t>(w3 >> 16);
+-    const Part part = {loc1, w2 & 0xffff, (flags & 4) != 0};
+-    if (!st().up) return 0;
+-    if (queue != 0) {
+-        Stream* s = find(queue);
+-        if (s == nullptr && (flags & 0x10) != 0) return 0;  // (else it starts as a new stream)
+-        if (s != nullptr) {
+-            s->queue.push_back(part);
+-            if (s->right) s->right->queue.push_back({loc2 != 0 ? loc2 : loc1, part.offset, part.loop});
+-            if (g_snd989_trace && !quiet()) std::fprintf(stderr, "[989snd] stream %08x: sector 0x%x queued (flags %x)\n", queue, loc1, flags);
+-            return 1;
+-        }
+-    }
+-    Stream* s = nullptr;
+-    for (size_t i = 0; i < st().streams.size(); ++i) {
+-        if (st().streams[i].handle == 0) {
+-            s = &st().streams[i];
+-            s->handle = 0x04000000u | static_cast<uint32_t>(i) << 16 | ++s->serial;
+-            break;
+-        }
+-    }
+-    if (s == nullptr) return 0;
+-    s->vol = (vol * 128 - vol) >> 10;
+-    s->pan = (static_cast<uint32_t>(pan + 2) < 2u) ? 0 : pan;
+-    s->group = group;
+-    s->paused = (flags & 1) != 0;
+-    s->group_paused = false;
+-    s->started = false;
+-    s->data_end = false;
+-    s->played = s->copied = 0;
+-    s->queue.clear();
+-    if (!part_open(*s, part)) {
+-        s->handle = 0;
+-        return 0;
+-    }
+-    s->right.reset();
+-    if (loc2 != 0) {
+-        auto r = std::make_shared<Stream>();
+-        r->handle = s->handle;  // (for the log: it is not in the stream table, so never found by it)
+-        if (part_open(*r, {loc2, part.offset, part.loop})) s->right = r;
+-    }
+-    auto start = [&p, group, flags](Stream& x) {
+-        x.spu.assign(st().size / 2 / 2, 0);  // half the stream's buffer, in 16-bit words
+-        fill_half(x, 0);
+-        fill_half(x, 1);
+-        x.half = 0;
+-        x.voice = std::make_shared<snd::Voice>();
+-        x.voice->SetAsdr1(0x000f);  // the IRX's stream voices
+-        x.voice->SetAsdr2(0x1fc0);
+-        x.voice->SetSample(x.spu.data());
+-        x.voice->SetReverb((flags & 2) != 0);  // (the record's VMIXE)
+-        p.AllocVoice(*x.voice, group, 0x7f);   // (its SPU2 voice: the group's range; its core)
+-        x.voice->KeyOn();
+-    };
+-    start(*s);
+-    if (s->right) start(*s->right);
+-    voice_apply(*s);
+-    std::shared_ptr<snd::Voice> v = s->voice;
+-    p.SubmitVoice(v);
+-    if (s->right) {
+-        std::shared_ptr<snd::Voice> rv = s->right->voice;
+-        p.SubmitVoice(rv);
+-    }
+-    if (!quiet() && g_snd989_trace)
+-        std::fprintf(stderr, "[989snd] stream %08x play: sector 0x%x%s vol %d pan %d group %d flags %x%s\n", s->handle, loc1, s->right ? " (stereo)" : "", s->vol,
+-                     s->pan, group, flags, s->paused ? " (paused)" : "");
+-    return static_cast<int32_t>(s->handle);
+-}
+-
+-// time in 1/1024 s of `samples` at the part's rate
+-// orig: (none) the arithmetic of the IRX's played / total time
+-int32_t time_of(uint64_t samples, uint32_t rate) {
+-    if (rate == 0) return 0;
+-    const uint32_t s = static_cast<uint32_t>(samples);
+-    return static_cast<int32_t>((s / rate << 10) + ((s % rate) << 10) / rate);
+-}
+-// the samples played of the part: the ADPCM bytes the voice has left behind (the whole halves and its position in the
+-// current one) since the part's first block
+-// orig: (none)
+-uint64_t played_samples(const Stream& s) {
+-    uint64_t consumed = s.played;
+-    if (s.voice && !s.spu.empty()) {
+-        const uint32_t half_words = static_cast<uint32_t>(s.spu.size()) / 2;
+-        const uint32_t nax = s.voice->GetNax() % static_cast<uint32_t>(s.spu.size());
+-        consumed += uint64_t{nax % half_words} * 2;
+-    }
+-    if (consumed < s.part_base) return 0;
+-    uint64_t b = consumed - s.part_base;
+-    if (s.size != 0 && b > s.size) b = s.size;
+-    return b / 16 * 28;
+-}
+-}  // namespace
+-
+-// orig: (none) the streams of an IOP: the game's, or a new one for the host's mirror
+-Snd989Streams* snd989_streams(bool mirror) {
+-    if (!mirror) return &game_streams();
+-    Snd989Streams* s = new Snd989Streams;
+-    s->mirror = true;
+-    return s;
+-}
+-
+-// orig: (none) the IRX's handle type (bits 24..28)
+-bool snd989_is_stream_handle(uint32_t h) { return h != 0xffffffffu && ((h >> 24) & 0x1f) == 4; }
+-
+-// orig: (none) a group's master volume (0x09) or duck (the duckers, 0x60) changed: the stream voices follow
+-void snd989_stream_group_volume(Snd989Streams* io, uint32_t groups) {
+-    Use use(io);
+-    for (Stream& s : st().streams)
+-        if (s.handle != 0 && s.group >= 0 && s.group < 32 && ((groups >> s.group) & 1u) != 0) voice_apply(s);
+-}
+-
+-// orig: (none) 989snd's group pause / continue (commands 0x16 / 0x17) applied to the stream voices
+-void snd989_stream_group_pause(Snd989Streams* io, uint32_t mask, bool pause) {
+-    Use use(io);
+-    for (Stream& s : st().streams) {
+-        if (s.handle != 0 && s.group >= 0 && s.group < 32 && ((mask >> s.group) & 1u) != 0) {
+-            s.group_paused = pause;
+-            voice_apply(s);
+-        }
+-    }
+-}
+-
+-// The stream commands (see the file's head).
+-// orig: (none) the IRX's command dispatch for the stream ids
+-bool snd989_stream_command(Snd989Streams* io, snd::Player& p, uint32_t id, const uint32_t* args, int32_t& result) {
+-    Use use(io);
+-    st().player = &p;
+-    auto a = [&](int i) { return args[i]; };
+-    result = 0;
+-    switch (id) {
+-    case 0x00:  // the driver's start: the EE's status block (0x1d4980: +0 busy, +0x10 the error)
+-        st().status_addr = a(0) & 0x1fffffffu;
+-        return true;
+-    case 0x2a: {  // streams, buffer size
+-        const uint32_t n = a(0);
+-        uint32_t size = a(1) / 0x1000;
+-        if (size < 2) size = 2;
+-        st().size = size * 0x1000;
+-        for (Stream& s : st().streams) stream_free(s, "init");
+-        st().streams.assign(n < 64 ? n : 64, Stream{});
+-        st().up = true;
+-        if (!quiet()) std::fprintf(stderr, "[989snd] streams up: %u of 0x%x bytes\n", n, st().size);
+-        result = 1;
+-        return true;
+-    }
+-    case 0x2c: result = stream_play(p, args); return true;
+-    case 0x13:
+-    case 0x14:
+-        if (!snd989_is_stream_handle(a(0))) return false;
+-        [[fallthrough]];
+-    case 0x2d:
+-    case 0x2e: {  // pause / continue
+-        if (Stream* s = find(a(0))) {
+-            s->paused = id == 0x2d || id == 0x13;
+-            voice_apply(*s);
+-            if (g_snd989_trace && !quiet()) std::fprintf(stderr, "[989snd] stream %08x %s\n", s->handle, s->paused ? "paused" : "continued");
+-        }
+-        return true;
+-    }
+-    case 0x2f:
+-    case 0x15:  // stop (0x15 on a stream handle)
+-        if (id == 0x15 && !snd989_is_stream_handle(a(0))) return false;
+-        if (Stream* s = find(a(0))) stream_free(*s, id == 0x15 ? "0x15" : "0x2f");
+-        return true;
+-    case 0x19:  // still playing: the handle while the record has it
+-        if (!snd989_is_stream_handle(a(0))) return false;
+-        result = find(a(0)) != nullptr ? static_cast<int32_t>(a(0)) : 0;
+-        return true;
+-    case 0x21: {  // set volume / pan
+-        if (!snd989_is_stream_handle(a(0))) return false;
+-        Stream* s = find(a(0));
+-        if (s == nullptr) return true;
+-        uint32_t f = a(1);
+-        if ((f & 6) == 6) f &= ~2u;
+-        if ((f & 1) != 0) {
+-            const int32_t v = static_cast<int32_t>(a(2));
+-            s->vol = v < 0 ? -v : ((v * 128 - v) >> 10);
+-            if (s->vol > 0x7f) s->vol = 0x7f;
+-        }
+-        if ((f & 2) != 0) s->pan = static_cast<int32_t>(a(3)) == -1 ? 0 : static_cast<int32_t>(a(3));
+-        voice_apply(*s);
+-        result = static_cast<int32_t>(s->handle);
+-        return true;
+-    }
+-    case 0x30:
+-    case 0x31:
+-    case 0x32: {  // played / length / left, 1/1024 s
+-        Stream* s = find(a(0));
+-        if (s == nullptr || s->rate == 0) return true;
+-        const int32_t played = time_of(played_samples(*s), s->rate), total = time_of(uint64_t{s->size} / 16 * 28, s->rate);
+-        result = id == 0x30 ? played : id == 0x31 ? total : total - played;
+-        return true;
+-    }
+-    case 0x34:  // stop all
+-        for (Stream& s : st().streams) stream_free(s, "0x34");
+-        return true;
+-    case 0x36: result = 1; return true;  // the reader idle (the host reads the streams at once)
+-    case 0x37: return true;              // a read broken off
+-    case 0x38:  // a disc read for the game {sector, sectors, EE address}: queued, done in the IOP's time (decision 15)
+-        if (!st().mirror) {
+-            st().reads.push_back({a(0), a(1), a(2) & 0x1fffffffu});  // (the EE's RAM is the game's IOP's to write)
+-            disc_will_need(a(0), a(1));  // (M53, RAC3_PERF_DISC_PREFETCH: the system asked to read the sectors ahead; nothing else changes)
+-        }
+-        return true;
+-    case 0x4f: {  // started
+-        Stream* s = find(a(0));
+-        result = s == nullptr ? -1 : (s->started ? 1 : 0);
+-        return true;
+-    }
+-    default: return false;
+-    }
+-}
+-
+-// orig: (none) the IRX's SPU interrupt at a half's end waking the reader
+-void snd989_stream_update(Snd989Streams* io) {
+-    Use use(io);
+-    uint32_t sounding = 0;  // (the groups of the streams playing: the duckers' sources, Player::SetStreamSounding)
+-    for (Stream& s : st().streams) {
+-        if (s.handle == 0 || !s.voice) continue;
+-        if (s.voice->Dead()) {  // the end block played: the stream is over
+-            stream_free(s, "ended");
+-            continue;
+-        }
+-        const uint32_t half_words = static_cast<uint32_t>(s.spu.size()) / 2;
+-        const int h = s.voice->GetNax() >= half_words ? 1 : 0;
+-        if (h != s.half) {
+-            fill_half(s, s.half);
+-            if (s.right) fill_half(*s.right, s.half);  // (keyed on together, the same rate: the same half)
+-            s.played += half_words * 2;
+-            s.half = h;
+-        }
+-        if (!s.paused && !s.group_paused && s.group >= 0 && s.group < 32) sounding |= 1u << s.group;
+-    }
+-    if (st().player != nullptr) st().player->SetStreamSounding(sounding);
+-}
+-
+-// orig: (none) the reader's first buffer in: the streams started before this vsync keyed on (0x4f answers 1)
+-void snd989_stream_vsync(Snd989Streams* io) {
+-    Use use(io);
+-    for (Stream& s : st().streams)
+-        if (s.handle != 0) s.started = true;
+-}
+-
+-// orig: (none)
+-void snd989_stream_reset(Snd989Streams* io) {
+-    Use use(io);
+-    for (Stream& s : st().streams) stream_free(s, "reset");
+-    st().streams.clear();
+-    st().up = false;
+-    st().reads.clear();
+-}
+-
+-// orig: (none)
+-int snd989_stream_active(Snd989Streams* io) {
+-    Use use(io);
+-    int n = 0;
+-    for (const Stream& s : st().streams) n += s.handle != 0 ? 1 : 0;
+-    return n;
+-}
+-
+-// (testing) the streams playing, as text: "group:sector[p]" per live stream (p: paused), in slot order
+-std::string snd989_stream_describe(Snd989Streams* io) {
+-    Use use(io);
+-    std::string out;
+-    char b[48];
+-    for (const Stream& s : st().streams) {
+-        if (s.handle == 0) continue;
+-        std::snprintf(b, sizeof b, "%s%d:%x%s", out.empty() ? "" : " ", s.group, s.part.lsn, (s.paused || s.group_paused) ? "p" : "");
+-        out += b;
+-    }
+-    return out;
+-}
+-
+-bool snd989_game_read_pending() { return !game_streams().reads.empty(); }
+-
+-// orig: (none) the reader's game reads done (decision 15): the data, then the status block (+0 not busy, +0x10 the
+-// error: 0 none; *hypothesis* 1 on a failure, as rac3-native's first model had it)
+-void snd989_game_read_finish() {
+-    Snd989Streams& io = game_streams();
+-    for (const Snd989Streams::Read& r : io.reads) {
+-        const bool ok = disc_read_ee(r.dst, r.lsn, r.n);
+-        if (io.status_addr != 0) {
+-            ee_write<uint32_t>(io.status_addr, 0);
+-            ee_write<uint32_t>(io.status_addr + 0x10, ok ? 0 : 1);
+-        }
+-    }
+-    io.reads.clear();
+-}
+-
+-Snd989ReadState snd989_read_state_save() {
+-    Snd989ReadState s;
+-    s.status_addr = game_streams().status_addr;
+-    for (const Snd989Streams::Read& r : game_streams().reads) s.reads.push_back({r.lsn, r.n, r.dst});
+-    return s;
+-}
+-
+-void snd989_read_state_restore(const Snd989ReadState& s) {
+-    game_streams().status_addr = s.status_addr;
+-    game_streams().reads.clear();
+-    for (const auto& r : s.reads) game_streams().reads.push_back({r[0], r[1], r[2]});
+-}
+-
+-}  // namespace rac3
+diff --git a/runtime/iop/snd989_stream.h b/runtime/iop/snd989_stream.h
+index 5420b0c..7480577 100644
+--- a/runtime/iop/snd989_stream.h
++++ b/runtime/iop/snd989_stream.h
+@@ -1,57 +1,3 @@
+-// The IOP side of 989snd's VAG streams on the host (the music and the dialogue): the stream commands of the EE library
+-// (0x2a init, 0x2c play, 0x2d pause, 0x2e continue, 0x2f stop, 0x30 / 0x31 / 0x32 elapsed / length / time left, 0x34
+-// stop all, 0x36 / 0x37 the reader, 0x38 a disc read for the game, 0x4f started; 0x13 / 0x14 / 0x15 / 0x19 / 0x21 on a
+-// stream handle), the stream read from the disc into an SPU double buffer played by an SPU voice of OpenGOAL's 989snd
+-// synth (third_party/989snd). A stereo stream (0x2c's second sector) plays its right channel on a second voice.
+-//
+-// From rac1-native-game's runtime/iop/snd989_stream.cpp (its IRX read by disassembly), with rac2-native-game's stereo
+-// streams; what RAC3's driver adds is in the .cpp's head.
++// (A5) the engine's rac/ps2/snd989_stream.h (engine/src/rac/ps2/forms/iop/rac3; its .cpp the module rac::ps2's), in RAC3's namespace through RAC_PS2_NS
+ #pragma once
+-
+-#include <array>
+-#include <cstdint>
+-#include <string>
+-#include <vector>
+-
+-namespace snd {
+-class Player;
+-}
+-
+-namespace rac3 {
+-
+-// One IOP's streams: the game's (`snd989_streams(false)`, the one the EE talks to), or a host mirror's
+-// (`snd989_streams(true)`, a new one: no writes to the EE, no log; decision 13).
+-struct Snd989Streams;
+-Snd989Streams* snd989_streams(bool mirror);
+-
+-// A stream handle (type 4 in bits 24..28, as the IRX's handles)?
+-bool snd989_is_stream_handle(uint32_t h);
+-// The command `id` with its argument words `args` (copied from the EE's RPC buffer, at least 8) if it is a stream
+-// command (or one on a stream handle): true and its result in `result`. The caller holds the render lock.
+-bool snd989_stream_command(Snd989Streams* io, snd::Player& p, uint32_t id, const uint32_t* args, int32_t& result);
+-// The volumes of the streams in `groups` (bit g = group g) again: their group's master volume or duck changed.
+-void snd989_stream_group_volume(Snd989Streams* io, uint32_t groups);
+-// Pause (command 0x16) or continue (0x17) all streams whose volume group is in `mask` (bit g = group g).
+-void snd989_stream_group_pause(Snd989Streams* io, uint32_t mask, bool pause);
+-// The reader: the SPU halves the voices have left refilled from the disc, ended streams freed. After each command
+-// batch and each vsync's render, with the render lock held.
+-void snd989_stream_update(Snd989Streams* io);
+-// A vsync of the game (after its render): the streams started since the last one have their first buffer in (0x4f).
+-void snd989_stream_vsync(Snd989Streams* io);
+-void snd989_stream_reset(Snd989Streams* io);
+-int snd989_stream_active(Snd989Streams* io);  // a debug count
+-// (testing) the live streams as text, "group:sector" each ("p" when paused), in slot order
+-std::string snd989_stream_describe(Snd989Streams* io);
+-
+-// The game's disc reads through the driver (0x38) in flight (decision 15): done when the IOP's time moves on.
+-bool snd989_game_read_pending();
+-void snd989_game_read_finish();
+-// (the oracle) the game's reads in flight and the status block's address, saved and put back (iop_state_save)
+-struct Snd989ReadState {
+-    uint32_t status_addr = 0;
+-    std::vector<std::array<uint32_t, 3>> reads;  // {sector, sectors, EE address}
+-};
+-Snd989ReadState snd989_read_state_save();
+-void snd989_read_state_restore(const Snd989ReadState& s);
+-
+-}  // namespace rac3
++#include <rac/ps2/snd989_stream.h>
