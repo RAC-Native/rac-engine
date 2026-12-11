@@ -134,6 +134,15 @@ if("movie" IN_LIST _ps2_seen)
         target_compile_definitions(rac_ps2 PRIVATE RAC_PS2_MOVIE_AVCODEC=1)
     endif()
 endif()
+# (group gs_emu, form rac1) its GS chain worker times itself on the game's profiler: rac::profiler (the zones the game's
+# RAC_GAME_PROFILER_ZONES; the engine's CMakeLists.txt adds the module). Big-endian hosts: RAC_KNOB_EE_WORDS_BE (its local
+# memory's 32-bit pixels little-endian, its uploads read from EE words)
+if("gs_emu=rac1" IN_LIST _ps2_groups)
+    if(NOT TARGET rac::profiler)
+        message(FATAL_ERROR "rac-engine: ps2 group gs_emu=rac1 needs the module profiler (RAC_GAME_PROFILER_ZONES).")
+    endif()
+    target_link_libraries(rac_ps2 PRIVATE rac::profiler)
+endif()
 target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_NS=${RAC_GAME_NAMESPACE})
 target_compile_definitions(rac_ps2 PUBLIC "RAC_PS2_ENV_PREFIX=\"${RAC_GAME_ENV_PREFIX}\"")  # (ps2_fpu.h's variables)
 # ee_memory.h's variants (docs/a5.md): PUBLIC definitions, because the game's units include the header. Unset: rac3's code.
