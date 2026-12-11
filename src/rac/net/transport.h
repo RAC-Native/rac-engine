@@ -53,6 +53,9 @@ struct LinkConditions {
     uint64_t jitter_us = 0;   // added, uniform in 0 .. jitter (reorders packets when larger than their spacing)
     double loss = 0;          // 0 .. 1
     double duplicate = 0;     // 0 .. 1: the packet is delivered twice (the copy with its own delay)
+    // datagrams waiting at an endpoint, arrived and not yet received, beyond which new arrivals are dropped (an OS socket
+    // buffer: about 100 datagrams of 1 KB at Linux's default 208 KB); 0: no limit
+    size_t queue_limit = 0;
 };
 
 // A network of endpoints in one process. Every send is delivered (or lost) by the conditions and the seed; receive returns
@@ -70,6 +73,7 @@ public:
     void set_time(uint64_t now_us) { now_ = now_us; }
     uint64_t sent() const { return sent_; }
     uint64_t dropped() const { return dropped_; }
+    uint64_t overflowed() const { return overflowed_; }  // of those, dropped by a full queue (queue_limit)
     // the broadcast address: a datagram sent there reaches every other endpoint (not those behind a NAT)
     static Address broadcast() { return Address::loopback(0xffffffffu); }
 
@@ -94,6 +98,8 @@ private:
         Address from;
         Address to;
         std::vector<uint8_t> data;
+        bool queued = false;  // (arrived and kept in its endpoint's queue: queue_limit)
+        bool lost = false;    // (arrived to a full queue)
     };
     void post(const Address& from, const Address& to, const uint8_t* data, size_t size);
     int take(const Address& to, Address& from, uint8_t* buf, size_t capacity);
@@ -105,6 +111,7 @@ private:
     uint64_t order_ = 0;
     uint64_t sent_ = 0;
     uint64_t dropped_ = 0;
+    uint64_t overflowed_ = 0;
     uint32_t next_endpoint_ = 1;
     std::vector<uint32_t> endpoints_;
     std::vector<Datagram> in_flight_;

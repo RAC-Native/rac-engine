@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstring>
 #include <random>
+#include <string>
 
 #include "crypto.h"
 
@@ -13,12 +14,17 @@ namespace rac::net {
 
 namespace {
 
-constexpr size_t kSentRing = 1024;          // packets remembered for their acknowledgement
+constexpr size_t kSentRing = 4096;          // packets remembered for their acknowledgement
 constexpr uint16_t kReceiveWindow = 1024;   // reliable ids buffered ahead of the next expected one
 constexpr uint64_t kCookieBucketUs = 10'000'000;
 constexpr size_t kMaxReliableQueue = 32768;  // (below 65,536: a queued id is its index from the front)
 constexpr int kDisconnectCopies = 3;
 constexpr uint8_t kDataAcks = 1;  // DATA's flags: the ack fields are valid
+constexpr uint8_t kDataCumulative = 2;  // DATA's flags: a u16 follows the ack fields, the next reliable id expected
+                                        // (only to a peer that agreed engine.cumulative_ack: an older one would misread it)
+constexpr int kAckEvery = 16;           // packets received from a peer in one update before an ack goes back at once
+constexpr int kMaxBackoffShift = 1;     // a reliable message sent again waits twice the resend delay
+constexpr uint64_t kMaxResendDelayUs = 500'000;
 // an encrypted packet: magic, kind, connection id, counter (the associated data), then the cipher text and its MAC
 constexpr size_t kSealedHeader = 4 + 1 + 4 + 8;
 constexpr size_t kMaxPlain = kMaxPacketSize - kSealedHeader - crypto::kMacSize;
@@ -86,6 +92,7 @@ struct Endpoint::Peer {
     uint16_t remote_seq = 0;
     uint32_t remote_bits = 0;  // bit i: remote_seq - 1 - i received
     bool ack_owed = false;
+    int received_unacked = 0;  // (packets received since the last packet sent to it: kAckEvery)
     uint16_t expected_reliable = 0;
     std::map<uint16_t, std::pair<uint32_t, std::vector<uint8_t>>> reliable_ahead;
     std::unordered_map<uint32_t, uint16_t> sequenced_last;
@@ -110,6 +117,9 @@ Endpoint::Endpoint(std::unique_ptr<Transport> transport, EndpointConfig config)
     bool has_block = false;
     for (const Capability& c : config_.hello.capabilities) has_block = has_block || c.id == kCapabilityBlock;
     if (!has_block) config_.hello.capabilities.push_back({kCapabilityBlock, 1, false});
+    bool has_cumulative = false;  // (a Hello that lists it already, at version 0 too, keeps its own: tests of older peers)
+    for (const Capability& c : config_.hello.capabilities) has_cumulative = has_cumulative || c.id == kCapabilityCumulativeAck;
+    if (!has_cumulative) config_.hello.capabilities.push_back({kCapabilityCumulativeAck, 1, false});
     std::vector<uint8_t> probe;
     Writer w(probe);
     write_hello(w, config_.hello);
@@ -292,6 +302,10 @@ void Endpoint::update(uint64_t now) {
             continue;
         }
         receive_datagram(from, buf, static_cast<size_t>(n), now);
+        // (a peer that sent many packets since the last update is answered now, not after the whole batch: the packet
+        // acks name the last 33 packets only, docs/online.md 9.19)
+        for (auto& [id, q] : peers_)
+            if (q->state == Peer::State::kConnected && q->received_unacked >= kAckEvery) flush(*q, now);
     }
     std::vector<PeerId> ids;
     for (auto& [id, p] : peers_) ids.push_back(id);
@@ -300,7 +314,10 @@ void Endpoint::update(uint64_t now) {
         if (it == peers_.end()) continue;
         Peer& p = *it->second;
         if (now - p.last_heard > config_.timeout_us) {
-            drop(id, Reason::kTimeout);
+            // (the detail says how long the peer was silent, by this update's clock: a clock that went back shows here)
+            const int64_t silent_ms = (static_cast<int64_t>(now) - static_cast<int64_t>(p.last_heard)) / 1000;
+            drop(id, Reason::kTimeout, "heard " + std::to_string(silent_ms) + " ms ago; packets received " +
+                                           std::to_string(p.stats.packets_received));
             continue;
         }
         if (p.state == Peer::State::kConnected) {
@@ -662,6 +679,8 @@ void Endpoint::on_data(const Address& from, const uint8_t* packet, Reader& outer
     const uint8_t flags = r.u8();
     const uint16_t ack = r.u16();
     const uint32_t ack_bits = r.u32();
+    const bool has_cumulative = (flags & kDataCumulative) != 0;  // (self-describing: read whenever the bit is set)
+    const uint16_t cumulative = has_cumulative ? r.u16() : 0;
     // parse every message first: a packet that does not parse to its end is dropped whole, nothing of it delivered
     struct In {
         Channel channel;
@@ -727,6 +746,7 @@ void Endpoint::on_data(const Address& from, const uint8_t* packet, Reader& outer
     }
     p->last_heard = now;
     p->ack_owed = true;
+    ++p->received_unacked;
     ++p->stats.packets_received;
 
     // what the peer acknowledges
@@ -752,6 +772,16 @@ void Endpoint::on_data(const Address& from, const uint8_t* packet, Reader& outer
         acknowledge(ack);
         for (int i = 0; i < 32; ++i)
             if (ack_bits & (1u << i)) acknowledge(static_cast<uint16_t>(ack - 1 - i));
+    }
+    // every reliable id before the peer's next expected one arrived: acknowledged, whichever packets carried it (the
+    // packet acks above cover only the last 33 packets the peer saw when it answered; a burst larger than that, or an
+    // answer that comes late, left messages it had received unacknowledged, sent again for ever: docs/online.md 9.19)
+    if (has_cumulative && (flags & kDataAcks)) {
+        for (Outgoing& o : p->reliable) {
+            if (!seq_newer(cumulative, o.id)) break;  // (in id order: the first not before it ends the run)
+            o.ever_sent = true;
+            o.last_sent = UINT64_MAX;
+        }
     }
     while (!p->reliable.empty() && p->reliable.front().last_sent == UINT64_MAX) p->reliable.pop_front();
     p->stats.reliable_pending = p->reliable.size();
@@ -850,8 +880,15 @@ void Endpoint::flush(Peer& p, uint64_t now) {
     for (Outgoing& o : p.reliable) {
         if (in_window++ >= config_.reliable_window) break;
         if (o.last_sent == UINT64_MAX) continue;
-        if (!o.ever_sent || now - o.last_sent >= p.resend_delay()) {
-            if (o.ever_sent) ++p.stats.messages_resent;
+        // (a message already sent again waits twice the resend delay, at most 0.5 s unless the round trip
+        // itself is longer: a peer that cannot take a burst is not flooded with the same messages every round trip)
+        const uint64_t base = p.resend_delay();
+        const uint64_t wait = std::max(base, std::min(base << std::min<int>(o.resends, kMaxBackoffShift), kMaxResendDelayUs));
+        if (!o.ever_sent || now - o.last_sent >= wait) {
+            if (o.ever_sent) {
+                ++p.stats.messages_resent;
+                if (o.resends < 255) ++o.resends;
+            }
             out.push_back(&o);
         }
     }
@@ -865,9 +902,11 @@ void Endpoint::flush(Peer& p, uint64_t now) {
         Writer w(buf);
         const uint16_t seq = p.next_seq++;
         w.u16(seq);
-        w.u8(p.have_remote ? kDataAcks : 0);  // (other bits: later minors; ignored)
+        const bool cumulative = p.have_remote && p.negotiation.version_of(kCapabilityCumulativeAck) != 0;
+        w.u8(static_cast<uint8_t>((p.have_remote ? kDataAcks : 0) | (cumulative ? kDataCumulative : 0)));  // (other bits: later minors)
         w.u16(p.remote_seq);
         w.u32(p.remote_bits);
+        if (cumulative) w.u16(p.expected_reliable);
         Peer::Sent& rec = p.sent[seq % kSentRing];
         if (rec.used && !rec.acked) ++p.stats.packets_lost;
         rec = Peer::Sent{};
@@ -897,6 +936,7 @@ void Endpoint::flush(Peer& p, uint64_t now) {
     } while (next < out.size());
     p.unreliable.clear();
     p.ack_owed = false;
+    p.received_unacked = 0;
     p.last_sent = now;
 }
 

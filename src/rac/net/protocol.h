@@ -38,6 +38,9 @@ inline constexpr uint32_t kFirstGameMessageType = 256;
 // The engine's message types (below kFirstGameMessageType), each behind a capability the Endpoint adds to its Hello:
 inline constexpr uint32_t kEngineBlockPart = 1;   // a piece of a block (endpoint.h, send_block): capability engine.block
 inline constexpr const char* kCapabilityBlock = "engine.block";
+// DATA's cumulative reliable acknowledgement (endpoint.cpp, docs/online.md 9.19): with it agreed, a DATA packet may carry
+// flag bit 1 and, after the ack fields, the next reliable id its sender expects: every id before it arrived
+inline constexpr const char* kCapabilityCumulativeAck = "engine.cumulative_ack";
 inline constexpr size_t kMaxBlockSize = 16u << 20;  // 16 MiB (16,578 pieces: within the reliable queue)
 // 2 .. 15: Session's (session.h), delivered by the Endpoint only on a connection that agreed engine.session
 inline constexpr uint32_t kFirstSessionMessageType = 2;

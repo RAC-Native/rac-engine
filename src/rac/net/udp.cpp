@@ -125,6 +125,12 @@ std::unique_ptr<UdpTransport> UdpTransport::open(uint16_t port, bool ipv6, std::
     }
     int on = 1;
     setsockopt(s, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&on), sizeof on);
+    // (larger socket buffers, best effort: the OS caps them (Linux at net.core.rmem_max / wmem_max). The defaults hold
+    // only some tens of full packets on Linux and fewer on Windows; a block's burst past that is dropped before the
+    // game reads it: docs/online.md 9.19)
+    int buffer = 4 << 20;
+    setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&buffer), sizeof buffer);
+    setsockopt(s, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&buffer), sizeof buffer);
     if (!set_nonblocking(s)) return fail("non-blocking");
     sockaddr_storage ss;
     std::memset(&ss, 0, sizeof ss);

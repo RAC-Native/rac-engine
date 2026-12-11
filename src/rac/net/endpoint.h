@@ -133,6 +133,7 @@ private:
         std::vector<uint8_t> data;
         uint64_t last_sent = 0;
         bool ever_sent = false;
+        uint8_t resends = 0;  // (kReliable: times sent again; each waits twice as long, docs/online.md 9.19)
     };
 
     void receive_datagram(const Address& from, const uint8_t* data, size_t size, uint64_t now);

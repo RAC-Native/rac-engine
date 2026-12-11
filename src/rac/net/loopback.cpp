@@ -139,6 +139,31 @@ void LoopbackNetwork::post(const Address& from_in, const Address& to_in, const u
 }
 
 int LoopbackNetwork::take(const Address& to, Address& from, uint8_t* buf, size_t capacity) {
+    if (conditions_.queue_limit != 0) {
+        // the arrivals since the endpoint last received, in arrival order, kept while its queue has room: the rest dropped
+        // (the endpoint does not receive between them, so its queue only grows meanwhile)
+        size_t queued = 0;
+        std::vector<Datagram*> arrived;
+        for (Datagram& d : in_flight_) {
+            if (d.to != to || d.at > now_) continue;
+            if (d.queued) ++queued;
+            else arrived.push_back(&d);
+        }
+        std::sort(arrived.begin(), arrived.end(),
+                  [](const Datagram* a, const Datagram* b) { return a->at != b->at ? a->at < b->at : a->order < b->order; });
+        for (Datagram* d : arrived) {
+            if (queued < conditions_.queue_limit) {
+                d->queued = true;
+                ++queued;
+            } else {
+                d->lost = true;  // (erased below)
+                ++dropped_;
+                ++overflowed_;
+            }
+        }
+        in_flight_.erase(std::remove_if(in_flight_.begin(), in_flight_.end(), [](const Datagram& d) { return d.lost; }),
+                         in_flight_.end());
+    }
     auto best = in_flight_.end();
     for (auto it = in_flight_.begin(); it != in_flight_.end(); ++it) {
         if (it->to != to || it->at > now_) continue;
