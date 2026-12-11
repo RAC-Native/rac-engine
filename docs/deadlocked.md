@@ -98,7 +98,7 @@ its owner.
 | E1 | engine | the `ViewId` in `gs_gpu`'s view hooks (section 3.3), `kMaxViews 1` unchanged | the other games' objects identical; RAC3 split screen later |
 | E2 | engine, after G6 | the composite as a `gs_gpu` option (3.2), from `8fb60ae` | `tests/gs` with Deadlocked's composite compare, off for the others |
 | E3 (done 2026-12-11, branch `dl/e3-ps2-groups`) | engine | `tests/build/deadlocked.cmake` names its groups (section 2) and the FPU knobs (`RAC_KNOB_FPU_ARM_FZ 1`, `RAC_KNOB_FPU_NEAREST_ONCE 1`) | the build test (below) |
-| E4 | engine | the MMI halfword ops and the VU self-check compared and joined where they differ | the oracle batches of rac1 / rac3; their gates |
+| E4 (done 2026-12-11, branch `dl/e4-mmi-half`) | engine | the MMI halfword ops as `RAC_KNOB_EE_MMI_HALF` (section 8); the VU self-check read: nothing to join | rac3's 22 PS2 objects identical with the knob unset; Deadlocked's oracle at D2 |
 | D0 | Deadlocked | the gate (section 4) and its goldens at `8fb60ae` | itself |
 | D1 | Deadlocked | `engine/` submodule; `platform`, `io`, `jobs`, `profiler` (lanes, rac2's `.def`), `pad` (SDL GUIDs, DESIGN 12.1) | the gate |
 | D2 | Deadlocked | the PS2 groups of section 2, its `runtime/` removed | the gate, the oracle |
@@ -126,3 +126,20 @@ high-precision mix); Deadlocked's copy of 989snd is older (`player.h`, `synth.*`
 headers (`GAME_DIR` pointed at rac3 for the third-party headers only) the group compiles. So at its step D2 Deadlocked takes rac3's
 989snd with the `iop` group, or the group gets a knob for the older `Tick`; the first is simpler (989snd is vendored and the same
 library). Its sound is then checked by the gate's tours (WAV).
+
+## 8. E4: the MMI halfword ops and the VU (2026-12-11)
+
+**The ops.** Deadlocked's interpreter (rac3's of 2026-10-25 plus its own lines) has seven MMI instructions the engine's rac3 side
+lacks: PCGTH, PADDSH, PSUBSH (MMI0 0x06, 0x14, 0x15), PCEQH, PADDUH, PSUBUH (MMI1 0x06, 0x14, 0x15) and PMFHL.LH (sa 3).
+Without them its level 1 stops on `unsupported` in the oracle. They are R5900 instructions, so they belong to every game, but
+adding them would change rac3's object: they enter behind `RAC_KNOB_EE_MMI_HALF` (PRIVATE to `rac_ps2`, unset 0), on rac3's side
+only (rac1's side, `RAC_KNOB_EE_INTERP 1`, is untouched). Deadlocked's description sets 1. The code is Deadlocked's, with the
+same formulas, written in the engine's one-line form. Proof here: with rac3's description the 22 objects of `rac_ps2` are
+byte-identical to the branch's base (tests/build, gcc, Release). With Deadlocked's they compile. Their run is Deadlocked's oracle
+at D2. When rac1 and rac3 converge their interpreters, the knob goes and the ops stay.
+
+**The VU.** Deadlocked's own lines in `vu0.cpp` and `vu1.cpp` (30 and 38) are testing switches (`DL_VU1_CAPTURE*`,
+`DL_VU1_PKTDUMP`, `DL_VU0_DUMP_SETS`, `DL_VU_FALLBACK`, `DL_VU1_SKIP`, `DL_VU*_INTERP`) and a portable profiler clock in place
+of `rdtsc`. The engine's `vu0.cpp` already has the portable clock (`prof_ticks`, nanoseconds off x86-64). The switches are the
+port's tools. They stay in the game, or join the engine later as `<PREFIX>` options if another game wants them. Nothing to join
+now. The self-check (`DL_VU_SELFCHECK`) is game code in both ports.
