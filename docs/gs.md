@@ -107,7 +107,7 @@ the rest of the MRP. A gap found while porting is a facade change, made first an
 | G1c | the core without the MRP (its branches behind `Hooks`, null); the shaders on the facade's bindings; the row and present helpers | builds with rac2's flags; the selftests (gpu_vk, gpu_metal) unchanged |
 | G2b | `tests/gs`: the core on the facade against rac2's core on rac2's device (section 9; gs_raster informative) | stage 1 **done** (rac2's core on the facade: the same on RADV, llvmpipe, NVIDIA); stage 2 the engine's core, Vulkan here, Metal on CI |
 | G3 | the A/B on rac2's headless GS and its tours | pictures and traces byte-identical, or each difference reported |
-| G4 | rac2's MRP behind the hooks (rac2's code, in the scratch copy first) | the same A/B, MRP on |
+| G4 | rac2's MRP behind the hooks (rac2's code, in the scratch copy first) | **done** but the AO (section 13): the same A/B, MRP on, rac2's device and the facade's; levels 2, 7, 11 |
 | G5 | Deadlocked's additions (section 6) as module calls or hooks | Deadlocked's own checks, when it attaches |
 | G6 | a game switches (rac2 first), its own gate | the game's thread decides |
 
