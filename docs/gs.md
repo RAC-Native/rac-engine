@@ -109,7 +109,7 @@ the rest of the MRP. A gap found while porting is a facade change, made first an
 | G3 | the A/B on rac2's headless GS and its tours | pictures and traces byte-identical, or each difference reported |
 | G4 | rac2's MRP behind the hooks (rac2's code, in the scratch copy first) | **done** but the AO (section 13): the same A/B, MRP on, rac2's device and the facade's; levels 2, 7, 11 |
 | G5 | Deadlocked's additions (section 6) as module calls or hooks | Deadlocked's own checks, when it attaches |
-| G6 | a game switches (rac2 first), its own gate | the game's thread decides |
+| G6 | a game switches (rac2 first), its own gate | the game's thread decides; the plan: docs/gs-g6.md |
 
 ## 6. Later: Deadlocked's additions
 
