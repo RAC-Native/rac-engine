@@ -31,7 +31,7 @@ inline constexpr size_t kMaxNameSize = 32;
 inline constexpr size_t kMaxSettingsSize = 512;
 inline constexpr const char* kCapabilitySession = "engine.session";
 // 1: the lobby of online.md 9.9; 2: also a member's local players change in the lobby (set_local_players)
-inline constexpr uint16_t kSessionVersion = 2;
+inline constexpr uint16_t kSessionVersion = 3;  // 2: set_local_players; 3: send_block between guests (through the host)
 
 struct SessionPlayer {
     uint8_t slot = 0;         // the game's player index
@@ -114,9 +114,13 @@ public:
     // the host (kSequenced is then delivered as kUnreliable: a relayed message has the relay's type)
     bool send(uint8_t to, Channel channel, uint32_t type, const void* data, size_t size);
     // a game message larger than kMaxMessageSize (a state transfer), up to kMaxBlockSize, on the reliable channel in order with
-    // the other reliable messages; it arrives as one kMessage. Direct connections only: the host to one member, a guest to
-    // the host (a guest's block to another guest is refused: nothing relays blocks). false: refused, or the peer cannot.
+    // the other reliable messages; it arrives as one kMessage. The host to one member, a guest to the host, and (engine.
+    // session 3, can_relay_block) a guest to another guest, passed on by the host. false: refused, or the peer cannot.
     bool send_block(uint8_t to, uint32_t type, const void* data, size_t size);
+    // a guest: its blocks may go to another guest (passed on by the host, engine.session 3 agreed with the host; the host
+    // passes it only to a guest that agreed 3 too, otherwise it is dropped there). A room's host that is a guest sends its
+    // room's state this way (online.md 9.21, F4)
+    bool can_relay_block() const;
     void leave(uint64_t now_us);
 
     void update(uint64_t now_us);

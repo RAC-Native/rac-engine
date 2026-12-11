@@ -209,7 +209,8 @@ void test_big_table() {
 }  // namespace
 
 void test_blocks() {
-    // a game's large message (a state transfer) both ways between the host and a guest; not to another guest, not to all
+    // a game's large message (a state transfer) both ways between the host and a guest; a guest's to another guest through
+    // the host (engine.session 3); not to all
     World w;
     auto host = Session::host(w.net.create(), config({"H"}, 1));
     const Address at = host->endpoint().transport().local_address();
@@ -224,13 +225,19 @@ void test_blocks() {
     for (size_t i = 0; i < back.size(); ++i) back[i] = static_cast<uint8_t>(i * 13);
     CHECK(host->send_block(a->member(), kType + 1, big.data(), big.size()));
     CHECK(a->send_block(kHostMember, kType + 2, back.data(), back.size()));
-    CHECK(!a->send_block(b->member(), kType + 2, back.data(), back.size()));
+    CHECK(a->can_relay_block());
+    CHECK(a->send_block(b->member(), kType + 3, back.data(), back.size()));
+    CHECK(!a->send_block(kAllMembers, kType + 3, back.data(), back.size()));
     CHECK(!host->send_block(kAllMembers, kType + 1, big.data(), big.size()));
     CHECK(!host->send_block(a->member(), 20, big.data(), big.size()));  // (a service's type: not a game's)
     w.take(0);
     w.take(1);
+    w.take(2);
     w.step(240);
-    bool got_big = false, got_back = false;
+    bool got_big = false, got_back = false, got_relayed = false;
+    for (const auto& e : w.take(2))
+        if (e.kind == SessionEvent::Kind::kMessage && e.type == kType + 3) got_relayed = e.data == back && e.member == a->member();
+    CHECK(got_relayed);
     for (const auto& e : w.take(1))
         if (e.kind == SessionEvent::Kind::kMessage && e.type == kType + 1) got_big = e.data == big && e.member == kHostMember;
     for (const auto& e : w.take(0))
@@ -238,9 +245,29 @@ void test_blocks() {
     CHECK(got_big && got_back);
 }
 
+void test_relay_block_old_host() {
+    // a host of engine.session 2 does not pass blocks on: the guest knows it (can_relay_block) and its send is refused
+    World w;
+    SessionConfig hc = config({"H"}, 1);
+    hc.endpoint.hello.capabilities.push_back({kCapabilitySession, 2, true});
+    auto host = Session::host(w.net.create(), hc);
+    const Address at = host->endpoint().transport().local_address();
+    auto a = Session::join(w.net.create(), config({"A"}, 2), at, w.now);
+    auto b = Session::join(w.net.create(), config({"B"}, 3), at, w.now);
+    w.add(host.get());
+    w.add(a.get());
+    w.add(b.get());
+    w.step(30);
+    std::vector<uint8_t> x(5000, 7);
+    CHECK(a->member() != kNoMember);
+    CHECK(!a->can_relay_block());
+    CHECK(!a->send_block(b->member(), kType + 3, x.data(), x.size()));
+}
+
 int main() {
     test_lobby();
     test_blocks();
+    test_relay_block_old_host();
     test_big_table();
     return finish("net_session");
 }

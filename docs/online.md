@@ -759,3 +759,156 @@ newcomer's Lockstep is `waiting()` until its own slot event, then starts at T. A
 advance on ticks the host completes. Test: `net_lockstep`'s `test_drop_in`, a fourth machine joining at about tick 300 of
 600 under loss and jitter, once into a free slot (hashes equal to the single-machine reference) and once into the slot
 of a member that left at 150 (every machine equal); a machine without drop-in is refused with "running".
+
+### 9.21 Two multiplayer modes: synced and free (design, 2026-12-11)
+
+Daino's direction (2026-12-11): every game offers two modes. The game-side design for RAC1 is rac1
+`docs/multiplayer-modes.md`; this section is what the engine provides.
+
+**Synced.** One world, all players on one level, everything shared (progress, and in RAC1 also weapons, ammo and bolts).
+A pause or a shop opened by anyone is seen by everyone. Mainly local split screen; over the network it is today's model:
+`Lockstep` (9.11) with drop-in (9.20). Nothing new is needed from the engine.
+
+**Free.** Progress is shared, but nobody waits for anyone: players can be on different levels at once, and what one
+unlocks is unlocked for all. No menu pauses the world, and a cutscene plays in the world for the others instead of
+stopping them. The engine's part:
+
+1. **The state in three parts**, named by the game (the state registry the games already have, rac1
+   `src/host/sim_state.h`, grows a part tag): *progress* (the campaign: only grows), *player* (the player's own:
+   position, health, in free mode weapons and money), *world* (the level being played). The modes are rules over the
+   parts: synced keeps all three in one lockstep world; free keeps one world per level and merges progress.
+2. **Rooms.** A room is the members on one level. Each room is its own `Lockstep` over a subset of the session's
+   members, with drop-in for arrivals and the normal leave. A member alone on a level is a room of one and runs without
+   waiting. Engine work: a lockstep over a member subset, several per session (the room id in each Lockstep message;
+   the host relays between members as now), and moving a member between rooms (leave one, drop into the other).
+   A room's host is its first member; when it leaves, the room is formed again from its state at one tick.
+3. **Progress events.** `rac::net::Progress`: an event is (kind, id, value) with a merge rule per kind given by the game
+   (flag OR, counter max, set union), so events never conflict and never need ordering for correctness. Members send
+   events to the session host; it numbers them, keeps the log (the game stores it in its save), and sends each to every
+   member. A joining member gets the merged state first. Inside a room an event is applied at a tick every member of
+   the room agrees on: it is carried in the room's stream as a world record, so the room stays deterministic. The game
+   detects events (watching its progress ranges after each frame) and applies them (to the save, and to the live level
+   where it has an applier).
+4. **Presence.** Who is in which room on which level, for the menus (a small reliable message on each move).
+5. **Per-player modes inside a room.** Menus and cutscenes are the game's, but the engine's record carries a per-player
+   state byte (in a menu, in a scene, playing) so every machine of a room knows which player's records to ignore while
+   that player is busy, at the same tick.
+
+**What carries over:** Session, encryption, relay, NAT punching, LAN list (9.9-9.15) unchanged; Lockstep and drop-in
+become the room's machinery; the state transfer at a join (the game's) is the room's join. Rollback (9.16) stays
+possible per room later.
+
+**Steps (engine):** F1 progress events with a toy game test (four machines, random events, equal merged state);
+F2 rooms (two rooms, a member moving between them, hashes per room equal to single-machine references). The game's
+steps (F0 progress map, F3-F7) are in rac1 `docs/multiplayer-modes.md` 9.
+
+**Built (F1, 2026-12-11): `rac::net::Progress`** (`src/rac/net/progress.h`, test `tests/net/test_progress.cpp`).
+- An event is (kind u16, id u32, value u64). The game gives each kind its rule (`Merge::kOr`, `Merge::kMax`); 0 is every
+  rule's nothing and is never stored. Merging is commutative, associative and idempotent, so no order is needed.
+- `record()` merges at once on the machine that did it (true when it changed something) and reports it to the host. The
+  host merges each report; every event that changed its state is appended to its log (`log()`, for the game's save) and
+  sent to every member with the merged value. `poll()` gives a machine the events from others that changed its state.
+- A member asks the host for its state when its Progress starts (at the start, or after a drop-in): the merged state as
+  events, then "synced" with the log's length (`synced()`, `log_seen()`).
+- On the wire: service message types 24 .. 27 (report, events, ask, synced), all reliable, behind the capability
+  `engine.progress` (required in the Hello; the Endpoint carries 24 .. 27 only where it was agreed). Lockstep now takes
+  only 16 .. 23 from the session and passes 24 .. 31 on, so the game feeds both: `while (ls.poll(e)) if
+  (!progress.on_event(e)) ...`. The game says its kinds and rules match with a capability of its own.
+- Guards: an unknown kind, a malformed message and more than `max_entries` (kind, id) pairs are refused and counted.
+- Tests: four machines record random events of both rules (some the same event on two machines in one frame) over a
+  lossy network: every machine's state, and the game's own merge of its records plus its polls, equal the merge of all
+  events on one machine, and the host's log replays to it; a member that drops in after 300 frames of events is synced
+  with the state at its join and then follows; Progress beside a Lockstep on one session. ctest 16/16.
+
+Not yet (later steps): the log handed to the next host when the host leaves (F2's rooms decide who keeps the campaign),
+events applied at a tick inside a room (the game carries them in its records), and presence (item 4).
+
+**Built (F2, first form, 2026-12-11): rooms in `Lockstep`** (`LockstepConfig::room`, test `tests/net/test_rooms.cpp`).
+- A room is a `Lockstep` over some of the session's members: `room` (1 .. 255; 0 is the session's own stream as before),
+  `room_host` (the member that completes its ticks: any member, not only the session's host), `room_members` (at its
+  start). Each machine runs one room at a time; a session holds as many as its members form.
+- Its messages are wrapped in service type 23 (u8 room, u8 the inner type 16 .. 22, its body), so rooms never mix; a
+  room's messages between two guests pass through the session's host (Session's relay, as every guest-to-guest message).
+- Slots are the session's (`capacity` required): a player keeps its slot in every room, the slots of members not in the
+  room are zeros.
+- Moving: the old room's host calls `dismiss(member)` (zeros from its first missing tick, as a member leaving the
+  session); the member makes a new Lockstep with `room_join` (waiting, as a drop-in); the new room's host calls
+  `admit(member)`: its slot from the first tick not complete, held there (`holding()`) until the game handed the room's
+  state to it and called `release()` (9.20's transfer). A member leaving the session leaves its room the same way.
+- Tests: four machines, two rooms at once (one hosted by a guest), lossy network; each room equal to a one-machine run
+  of its own members' inputs; then a member moves from one room to the other and both rooms go on, every machine of a
+  room the same, no desync. ctest 17/17.
+
+Not yet: a room's host leaving (the room formed again from one member's state), and the clock's round trip for a room
+host that is not the session's host (measured to the session's host today).
+
+**Built (presence, 2026-12-11): `rac::net::Presence`** (`src/rac/net/presence.h`, test `tests/net/test_presence.cpp`).
+- The session's directory of who is where, for the menus and for the game's choice of room at a move: one entry per
+  member (its room, 0 none; its level, -1 none; a state byte of the game's: playing, menu, scene, loading; up to 32 bytes
+  of the game's own), set by that member only (`set()`).
+- The session's host keeps the table: its own entry at once, a guest's by a reliable message (type 28) sent at the next
+  `update()` and only when it changed; at each `update()` where the table changed (an entry, a member leaving, a member
+  coming) the whole table goes to every member (type 29, numbered: `version()`). A guest's Presence asks for the table
+  once (type 30), since it may be made after the host's last table came (a drop-in). A member that leaves is taken out.
+- Capability `engine.presence` (required in the Hello), types 28 .. 30; the Endpoint carries them only where it was
+  agreed; Lockstep passes them on as it passes Progress's.
+- Guards: a guest's entry naming another member, malformed messages: refused and counted.
+- Tests: four machines over a lossy network (with and without a Lockstep beside it): every table the same, each entry
+  as its member last set it; setting the same entry again sends nothing; a member leaving is taken out everywhere; a
+  member dropping in has the others' entries before it sets its own, then everyone has its. ctest 18/18.
+
+Not yet: the game's use (rac1 `docs/multiplayer-modes.md` 12: the Online tab's list, a move choosing its room).
+
+**Built (blocks between guests, 2026-12-11): engine.session 3.** A room's host may be a guest (F2), and a newcomer to
+its room needs the room's state, which is a block (a state transfer, up to 16 MiB). Until now only the session's host
+and a guest could exchange blocks. Now `Session::send_block` from a guest to another guest goes to the session's host as
+a block of its own (session type 10: u8 to, u32 type, payload) and the host sends it on as a block (type 11: u8 from,
+u32 type, payload): it arrives as one kMessage from the sender. Only with engine.session 3 agreed by both ends
+(`can_relay_block()` tells the sender about its link to the host; the host passes it only to a guest that agreed 3).
+Tests: a 70 KB block from one guest to another through the host; refused with a host of version 2. ctest 18/18.
+
+### 9.22 Co-op for N players: the engine's model (design, 2026-12-11)
+
+Daino, 2026-12-11: the synced mode of 9.21 is the games' co-op: Deadlocked's co-op brought to the other chapters,
+played in split screen and online alike, and sized for more than two players from the start. RAC1, RAC2 and RAC3
+get it built new; Deadlocked's own co-op is adapted onto it later, keeping its original experience for two players and
+allowing more.
+
+**What the engine owns** (one model for every game):
+- **The players.** A table of N players (default cap 4; the cap is the game's: memory, screen parts). Each player has a
+  slot in the lockstep stream (9.11), whether its pad is on this machine (split screen) or another (online): local and
+  network players are the same thing to the game. Drop-in and leave (9.20) add and remove players mid-game.
+- **The views.** One view per local player, 1 to 4 parts of the screen; online, each machine shows its own players'
+  views. The view list and its layouts are the engine's; each view's camera and HUD are the game's, per player.
+- **The rules, as a policy the game fills in.** For each kind of state: shared or per player (RAC1 synced: one
+  inventory, health per hero; Deadlocked: as its co-op is). Deaths: the countdown (a lost player back beside a living
+  one when it ends, the level's soft reset when everyone is down; times per game). Menus: a pause or a shop opened by
+  anyone is everyone's. Targeting: each enemy aims at the nearest living player. Pickups: the player who takes it
+  (shared state then fills the one copy). Scenes: played for everyone.
+- **The game's side**, an interface each game implements: where its player count lives (a count word, or the engine's
+  table for a game built new), make player k's state current (rac1 today swaps contexts
+  around its one-hero code; a native game holds players as values), the nearest living player to a point, put player
+  k back beside player j, restart the level from its checkpoint, and per player: its camera, its HUD, its pad.
+
+**Deadlocked.** Its co-op already has two heroes in the game's own code. What it assumes about two (arrays of two
+players, the split screen's two halves, the HUD's layout, spawn points, the death countdown, the Gladiator missions'
+scripts) is being asked of the Deadlocked thread; each assumption becomes either an engine table sized N or a game
+change that keeps two players exactly as the original.
+
+**What the Deadlocked thread found so far** (rac-engine `docs/deadlocked.md` 9, branch `dl/coop` 73689ec; first
+notes, nothing measured yet):
+- Story co-op is the same code as the story's ids 1..15, run as ids 21..35 with a mode set (the trigger `f_4ca8e8`;
+  mode words 0x21edd4 / 0x21edd8 or 0x21ee18). The +20 maps have their own map data.
+- The front end keeps a per-player settings table of 8 (0x1dfab0).
+- The original multiplayer image (ids 41..74) handles more than two players (up to 10 online, 4 local by public
+  sources, not yet checked in the code). Medius/DME is stubbed and replaced by rac::net, so no network code is fixed at 2.
+- To measure, each classed as a count word or table, or a fixed pair: the hero array, the views (split halves), pads,
+  HUD, the death countdown / revive / soft reset, spawn points, mission scripts naming player 0 / 1, the camera per
+  player.
+- Their proposal, taken into the model: a game declares where its player count lives (an EE word; default the
+  original's value, 2). Fixed pairs become ported loops, proved at count 2 against the original. Deadlocked's first
+  milestone: online, two players, one view per machine (no split screen).
+
+**Steps:** C1 the player table and the views over Lockstep (rac1's players.cpp is the first user: its contexts, its
+split screen, its drop-in); C2 the policy table and the deaths' countdown in the engine (rac1 S2 moves there); C3
+Deadlocked's co-op on it for two players (the original's behaviour, byte-checked), then more than two.
