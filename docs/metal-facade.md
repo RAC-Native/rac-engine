@@ -1,6 +1,10 @@
 # What the Metal device needs for the facade (design, 2026-12-11)
 
-Status: design only, nothing implemented. The facade (`src/rac/gs_gpu/gs_facade_device.cpp`, docs/gs-g6.md) runs rac2's GS core
+Status: step 1 of the order below written (2026-12-11, design/gs): the Metal device's Color images, `make_mips`, `frame1` and
+the pipeline key's colour format (sections 2 to 4), `Caps::target_picture` and the facade's `Options::picture_rows`, which
+leaves `present_view` off on Metal (section 6). The self-test's check 17 (tests/gpu_vk/checks.h, both devices) passes on
+NVIDIA, RADV and llvmpipe under validation; the Metal half is not compiled yet (no macOS runner while GitHub's billing blocks
+Actions): CI's Metal self-test is its first proof. The rest is still design. The facade (`src/rac/gs_gpu/gs_facade_device.cpp`, docs/gs-g6.md) runs rac2's GS core
 on `rac::gpu::Device`. On Vulkan it now has the MRP's ambient occlusion (G4.4d, docs/gs.md section 13) and `present_view`
 (6badb42). The Metal device (`src/rac/mtl/gpu_metal_device.mm`, docs/gpu-device.md section 6b) passes the self-test's 13 checks,
 but it lacks what those two features use. This note lists each gap, where it is in the code, and the proposed change. The

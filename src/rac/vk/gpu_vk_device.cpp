@@ -407,6 +407,7 @@ bool VkGpuDevice::init(const ShaderTable& shaders, int slots, std::string& error
     caps_.provoking_last = c_.provoking_vertex;
     caps_.dynamic_depth = true;  // (Vulkan 1.3: extended dynamic state is core)
     caps_.color_formats = true;
+    caps_.target_picture = true;  // (a Target's image and view, as a Picture's)
     {
         std::uint32_t nq = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(c_.physical, &nq, nullptr);

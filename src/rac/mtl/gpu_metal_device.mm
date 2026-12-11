@@ -47,6 +47,18 @@ struct BlitPush {
     float dst0[2], dst_size[2], src0[2], src_size[2], src_dim[2];
 };
 
+// a colour image's format by its kind, and its index in a pipeline's key (PipeKey::pad[0]'s low bits; 0x80: no depth), as the
+// Vulkan device's
+constexpr MTLPixelFormat kColorFormats[] = {MTLPixelFormatRGBA8Unorm, MTLPixelFormatRGBA16Float, MTLPixelFormatR8Unorm, MTLPixelFormatRG16Float};
+constexpr std::uint8_t format_index(ImageKind k) {
+    return k == ImageKind::ColorF16 ? 1 : k == ImageKind::ColorR8 ? 2 : k == ImageKind::ColorRG16F ? 3 : 0;
+}
+constexpr bool color_kind(ImageKind k) { return k == ImageKind::ColorF16 || k == ImageKind::ColorR8 || k == ImageKind::ColorRG16F; }
+constexpr NSUInteger texel_bytes(ImageKind k) {
+    return k == ImageKind::ColorF16 ? 8 : k == ImageKind::ColorR8 ? 1 : 4;  // (RG16F, RGBA8, Depth32F: 4)
+}
+constexpr std::uint8_t kNoDepth = 0x80;
+
 struct MBuf final : Buffer {
     id<MTLBuffer> buf = nil;
 };
@@ -170,9 +182,9 @@ public:
     }
     void warm_pipelines(const PipeKey* keys, std::uint32_t n) override {
         for (std::uint32_t i = 0; i < n; ++i)
-            for (std::uint8_t depth = 0; depth < 2; ++depth) {
+            for (std::uint8_t depth = 0; depth < 2; ++depth) {  // (an RGBA8 target, with and without depth)
                 PipeKey k = keys[i];
-                k.pad[0] = depth;
+                k.pad[0] = depth != 0 ? 0 : kNoDepth;
                 pipeline(k);
             }
     }
@@ -208,13 +220,14 @@ public:
 
     void upload_image(Image* im, std::uint32_t layer, std::uint32_t mip, const Buffer* src, std::uint64_t off) override {
         MImg& t = *mimg(im);
-        const NSUInteger w = std::max(1u, t.w >> mip), h = std::max(1u, t.h >> mip);
-        [blit() copyFromBuffer:mbuf(src) sourceOffset:off sourceBytesPerRow:w * 4 sourceBytesPerImage:w * h * 4 sourceSize:MTLSizeMake(w, h, 1)
+        const NSUInteger w = std::max(1u, t.w >> mip), h = std::max(1u, t.h >> mip), tb = texel_bytes(t.kind);
+        [blit() copyFromBuffer:mbuf(src) sourceOffset:off sourceBytesPerRow:w * tb sourceBytesPerImage:w * h * tb sourceSize:MTLSizeMake(w, h, 1)
                      toTexture:t.tex destinationSlice:layer destinationLevel:mip destinationOrigin:MTLOriginMake(0, 0, 0)];
     }
     void upload_rect(Image* im, Rect r, const Buffer* src, std::uint64_t off) override {
         if (r.w == 0 || r.h == 0) return;
-        [blit() copyFromBuffer:mbuf(src) sourceOffset:off sourceBytesPerRow:r.w * 4 sourceBytesPerImage:r.w * r.h * 4 sourceSize:MTLSizeMake(r.w, r.h, 1)
+        const NSUInteger tb = texel_bytes(im->kind);
+        [blit() copyFromBuffer:mbuf(src) sourceOffset:off sourceBytesPerRow:r.w * tb sourceBytesPerImage:r.w * r.h * tb sourceSize:MTLSizeMake(r.w, r.h, 1)
                      toTexture:mimg(im)->tex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(static_cast<NSUInteger>(r.x), static_cast<NSUInteger>(r.y), 0)];
     }
     void clear_image(Image* im, const float rgba[4]) override;
@@ -229,11 +242,17 @@ public:
     void read_image(Image* im, Buffer* dst, std::uint64_t off) override { read_rect(im, {0, 0, im->w, im->h}, dst, off); }
     void read_rect(Image* im, Rect r, Buffer* dst, std::uint64_t off) override {
         if (r.w == 0 || r.h == 0) return;
+        const NSUInteger tb = texel_bytes(im->kind);
         [blit() copyFromTexture:mimg(im)->tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(static_cast<NSUInteger>(r.x), static_cast<NSUInteger>(r.y), 0)
-                     sourceSize:MTLSizeMake(r.w, r.h, 1) toBuffer:mbuf(dst) destinationOffset:off destinationBytesPerRow:r.w * 4
-          destinationBytesPerImage:r.w * r.h * 4];
+                     sourceSize:MTLSizeMake(r.w, r.h, 1) toBuffer:mbuf(dst) destinationOffset:off destinationBytesPerRow:r.w * tb
+          destinationBytesPerImage:r.w * r.h * tb];
     }
     void sample(Image*) override {}  // (Metal tracks the resources)
+    // (Caps::color_formats) mips 1 .. from mip 0: the blit encoder's, its filter the driver's (a box in practice; Vulkan's linear
+    // blits may differ in the last bits: docs/metal-facade.md section 2)
+    void make_mips(Image* im) override {
+        if (im != nullptr && im->mips > 1) [blit() generateMipmapsForTexture:mimg(im)->tex];
+    }
 
     void dispatch(ShaderId cs, const Bindings& b, std::uint32_t gx, std::uint32_t gy, std::uint32_t gz) override;
     void barrier_compute_to_draw() override { end_encoders(); }  // (a new encoder: Metal orders the dispatches' writes before it)
@@ -305,6 +324,7 @@ private:
     void bind_common(Enc enc, const Bindings& b, bool vertex);
     bool before_draw(const PipeKey& k, const Bindings& b);
     void fill(MImg& im, bool depth, const float* rgba, float z);
+    id<MTLRenderPipelineState> blit_pipe(std::uint8_t format);
 
     id<MTLDevice> dev_;
     id<MTLCommandQueue> queue_;
@@ -323,7 +343,9 @@ private:
     MImg* depth_ = nullptr;
     MImg* white_ = nullptr;  // (no texture)
     MImg* blank_ = nullptr;  // (no frame)
-    id<MTLRenderPipelineState> blit_pipe_ = nil;
+    id<MTLRenderPipelineState> blit_pipes_[4] = {nil, nil, nil, nil};  // (blit_image's, by the destination's format: blit_pipe)
+    id<MTLFunction> blit_vs_ = nil, blit_fs_ = nil;
+    std::uint8_t rt_key_ = 0;  // (the rendering's formats, a pipeline key's pad[0]: begin_rendering's)
     int slot_i_ = 0;
     bool external_ = false;
     std::vector<VertexLayout> layouts_;
@@ -350,6 +372,8 @@ bool MetalGpuDevice::init(const ShaderTable& shaders, int slots, std::string& er
     caps_.timestamps = true;  // (a command buffer's GPUStartTime / GPUEndTime: one segment a slot)
     caps_.dynamic_depth = true;  // (the depth's state its own object, depth_state: never in the pipeline's key)
     caps_.max_image = 16384;
+    caps_.color_formats = true;   // (RGBA16F, R8, RG16F: renderable, filterable and blendable on every Metal GPU)
+    caps_.target_picture = true;  // (picture() of a Target: its texture)
     layouts_.assign(shaders.layouts, shaders.layouts + shaders.layout_count);
     for (std::uint32_t i = 0; i < shaders.count; ++i) {
         const ShaderBlob& sb = shaders.blobs[i];
@@ -369,14 +393,11 @@ bool MetalGpuDevice::init(const ShaderTable& shaders, int slots, std::string& er
     }
     NSError* err = nil;
     id<MTLLibrary> lib = [dev_ newLibraryWithSource:@(kInternalMsl) options:[MTLCompileOptions new] error:&err];
-    MTLRenderPipelineDescriptor* pd = [MTLRenderPipelineDescriptor new];
-    pd.vertexFunction = [lib newFunctionWithName:@"blit_vert"];
-    pd.fragmentFunction = [lib newFunctionWithName:@"blit_frag"];
-    pd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
-    blit_pipe_ = lib != nil ? [dev_ newRenderPipelineStateWithDescriptor:pd error:&err] : nil;
+    blit_vs_ = lib != nil ? [lib newFunctionWithName:@"blit_vert"] : nil;
+    blit_fs_ = lib != nil ? [lib newFunctionWithName:@"blit_frag"] : nil;
     white_ = mimg(make_image(ImageKind::Texture, 1, 1, 1, 1));
     blank_ = mimg(make_image(ImageKind::Picture, 1, 1, 1, 1));
-    if (blit_pipe_ == nil || white_ == nullptr || blank_ == nullptr) {
+    if (blit_pipe(0) == nil || white_ == nullptr || blank_ == nullptr) {
         error = std::string("the device's own objects: ") + (err != nil ? err.localizedDescription.UTF8String : "?");
         return false;
     }
@@ -387,15 +408,15 @@ bool MetalGpuDevice::init(const ShaderTable& shaders, int slots, std::string& er
 }
 
 Image* MetalGpuDevice::make_image(ImageKind kind, std::uint32_t w, std::uint32_t h, std::uint32_t layers, std::uint32_t mips) {
-    if (kind != ImageKind::Target && kind != ImageKind::Depth && kind != ImageKind::Texture && kind != ImageKind::Picture)
-        return nullptr;  // (the Color* images: not yet, Caps::color_formats false)
+    if (kind != ImageKind::Target && kind != ImageKind::Depth && kind != ImageKind::Texture && kind != ImageKind::Picture && !color_kind(kind))
+        return nullptr;
     auto* im = new MImg;
     im->kind = kind, im->w = w, im->h = h;
     im->layers = kind == ImageKind::Texture ? std::max(1u, layers) : 1;
-    im->mips = kind == ImageKind::Texture ? std::max(1u, mips) : 1;
+    im->mips = kind == ImageKind::Texture || color_kind(kind) ? std::max(1u, mips) : 1;
     MTLTextureDescriptor* td = [MTLTextureDescriptor new];
     td.textureType = kind == ImageKind::Texture ? MTLTextureType2DArray : MTLTextureType2D;
-    td.pixelFormat = kind == ImageKind::Depth ? MTLPixelFormatDepth32Float : MTLPixelFormatRGBA8Unorm;
+    td.pixelFormat = kind == ImageKind::Depth ? MTLPixelFormatDepth32Float : kColorFormats[format_index(kind)];
     td.width = w;
     td.height = h;
     td.arrayLength = im->layers;
@@ -458,7 +479,12 @@ void MetalGpuDevice::blit_image(Image* ms, Rect s, Image* md, Rect d, bool linea
     rp.colorAttachments[0].loadAction = MTLLoadActionLoad;
     rp.colorAttachments[0].storeAction = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> e = [cmd_ renderCommandEncoderWithDescriptor:rp];
-    [e setRenderPipelineState:blit_pipe_];
+    id<MTLRenderPipelineState> bp = blit_pipe(format_index(dst.kind));
+    if (bp == nil) {
+        [e endEncoding];
+        return;
+    }
+    [e setRenderPipelineState:bp];
     [e setViewport:MTLViewport{static_cast<double>(d.x), static_cast<double>(d.y), static_cast<double>(d.w), static_cast<double>(d.h), 0, 1}];
     [e setScissorRect:MTLScissorRect{static_cast<NSUInteger>(d.x), static_cast<NSUInteger>(d.y), d.w, d.h}];
     const BlitPush p{{static_cast<float>(d.x), static_cast<float>(d.y)},
@@ -473,6 +499,18 @@ void MetalGpuDevice::blit_image(Image* ms, Rect s, Image* md, Rect d, bool linea
     [e setFragmentSamplerState:sampler(sm) atIndex:0];
     [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [e endEncoding];
+}
+
+id<MTLRenderPipelineState> MetalGpuDevice::blit_pipe(std::uint8_t format) {
+    __strong id<MTLRenderPipelineState>& p = blit_pipes_[format & 3u];
+    if (p != nil || blit_vs_ == nil || blit_fs_ == nil) return p;
+    MTLRenderPipelineDescriptor* pd = [MTLRenderPipelineDescriptor new];
+    pd.vertexFunction = blit_vs_;
+    pd.fragmentFunction = blit_fs_;
+    pd.colorAttachments[0].pixelFormat = kColorFormats[format & 3u];
+    NSError* err = nil;
+    p = [dev_ newRenderPipelineStateWithDescriptor:pd error:&err];
+    return p;
 }
 
 id<MTLSamplerState> MetalGpuDevice::sampler(const Sampler& s) {
@@ -498,7 +536,7 @@ id<MTLRenderPipelineState> MetalGpuDevice::pipeline(const PipeKey& k) {
         pd.vertexFunction = vs->second.fn;
         pd.fragmentFunction = fs->second.fn;
         MTLRenderPipelineColorAttachmentDescriptor* ca = pd.colorAttachments[0];
-        ca.pixelFormat = MTLPixelFormatRGBA8Unorm;
+        ca.pixelFormat = kColorFormats[k.pad[0] & 3u];
         ca.blendingEnabled = k.blend != 0;
         ca.sourceRGBBlendFactor = blend_factor(k.src);
         ca.destinationRGBBlendFactor = blend_factor(k.dst);
@@ -508,7 +546,7 @@ id<MTLRenderPipelineState> MetalGpuDevice::pipeline(const PipeKey& k) {
         ca.alphaBlendOperation = blend_op(k.alpha_op != 0 ? static_cast<std::uint8_t>(k.alpha_op - 1) : k.blend_op);
         ca.writeMask = ((k.write_mask & 1) ? MTLColorWriteMaskRed : 0) | ((k.write_mask & 2) ? MTLColorWriteMaskGreen : 0) |
                        ((k.write_mask & 4) ? MTLColorWriteMaskBlue : 0) | ((k.write_mask & 8) ? MTLColorWriteMaskAlpha : 0);
-        pd.depthAttachmentPixelFormat = k.pad[0] != 0 ? MTLPixelFormatDepth32Float : MTLPixelFormatInvalid;
+        pd.depthAttachmentPixelFormat = (k.pad[0] & kNoDepth) == 0 ? MTLPixelFormatDepth32Float : MTLPixelFormatInvalid;
         if (k.vertex_layout != 0) {
             static constexpr MTLVertexFormat kFmt[] = {MTLVertexFormatFloat,      MTLVertexFormatFloat2, MTLVertexFormatFloat3, MTLVertexFormatFloat4,
                                                        MTLVertexFormatUChar4Normalized, MTLVertexFormatUInt, MTLVertexFormatUInt2, MTLVertexFormatUInt4};
@@ -555,6 +593,8 @@ void MetalGpuDevice::bind_common(Enc enc, const Bindings& b, bool vertex) {
     const MImg* tex = b.texture != nullptr ? mimg(b.texture) : white_;
     const MImg* fr = b.frame != nullptr ? mimg(b.frame) : blank_;
     id<MTLTexture> frt = fr->tex2d != nil ? fr->tex2d : fr->tex;  // (a one-layer Texture: its 2D view)
+    const MImg* fr1 = b.frame1 != nullptr ? mimg(b.frame1) : blank_;  // (Bindings::frame1, binding 11: texture and sampler 2)
+    id<MTLTexture> fr1t = fr1->tex2d != nil ? fr1->tex2d : fr1->tex;
     for (int i = 0; i < kBuffers; ++i) {
         id<MTLBuffer> mb = b.buffers[i] != nullptr ? mbuf(b.buffers[i]) : nil;
         const NSUInteger off = b.buffers[i] != nullptr ? b.offsets[i] : 0;
@@ -575,6 +615,8 @@ void MetalGpuDevice::bind_common(Enc enc, const Bindings& b, bool vertex) {
         [enc setBytes:inl length:inl_len atIndex:kInlineIndex];
         [enc setTexture:tex->tex atIndex:0];
         [enc setTexture:frt atIndex:1];
+        [enc setTexture:fr1t atIndex:2];
+        [enc setSamplerState:sampler(b.frame1_sampler) atIndex:2];
         [enc setSamplerState:sampler(b.sampler) atIndex:0];
         [enc setSamplerState:sampler(b.frame_sampler) atIndex:1];
     } else {
@@ -587,6 +629,8 @@ void MetalGpuDevice::bind_common(Enc enc, const Bindings& b, bool vertex) {
         }
         [enc setFragmentTexture:tex->tex atIndex:0];
         [enc setFragmentTexture:frt atIndex:1];
+        [enc setFragmentTexture:fr1t atIndex:2];
+        [enc setFragmentSamplerState:sampler(b.frame1_sampler) atIndex:2];
         [enc setFragmentSamplerState:sampler(b.sampler) atIndex:0];
         [enc setFragmentSamplerState:sampler(b.frame_sampler) atIndex:1];
         [enc setBlendColorRed:b.blend_const green:b.blend_const blue:b.blend_const alpha:b.blend_const];
@@ -618,6 +662,7 @@ void MetalGpuDevice::begin_rendering(Image* mt, Image* md, const float* clear_rg
     end_encoders();
     target_ = mimg(mt);
     depth_ = md != nullptr ? mimg(md) : nullptr;
+    rt_key_ = static_cast<std::uint8_t>(format_index(target_->kind) | (depth_ == nullptr ? kNoDepth : 0));
     MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
     rp.colorAttachments[0].texture = target_->tex;
     rp.colorAttachments[0].loadAction = clear_rgba != nullptr ? MTLLoadActionClear : MTLLoadActionLoad;
@@ -638,7 +683,7 @@ void MetalGpuDevice::begin_rendering(Image* mt, Image* md, const float* clear_rg
 bool MetalGpuDevice::before_draw(const PipeKey& k, const Bindings& b) {
     if (render_ == nil) return false;
     PipeKey key = k;
-    key.pad[0] = depth_ != nullptr ? 1 : 0;  // (the pipeline's depth format: part of its key here)
+    key.pad[0] = rt_key_;  // (the rendering's formats: begin_rendering's, part of the pipeline's key here)
     key.depth_test = key.depth_write = 0;    // (the depth's state: depth_state's, Caps::dynamic_depth)
     id<MTLRenderPipelineState> p = pipeline(key);
     if (p == nil) return false;

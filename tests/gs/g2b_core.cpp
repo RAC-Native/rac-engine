@@ -47,7 +47,10 @@ namespace rac2::render {
 std::unique_ptr<GsRenderer> create_vulkan_gs(const VkContext& c, std::string& error);  // (vk_gs_device.cpp)
 }
 namespace rac2::render::facade {  // (rac2_facade_device.cpp: the engine's device source, for rac2's GsDevice)
-std::unique_ptr<GsDevice> make_device(rac::gpu::Device& d, std::vector<rac::gpu::ShaderBlob> blobs);
+struct Options {  // (gs_facade_device.h's)
+    int picture_rows = -1;
+};
+std::unique_ptr<GsDevice> make_device(rac::gpu::Device& d, std::vector<rac::gpu::ShaderBlob> blobs, Options opt = {});
 }
 
 namespace {

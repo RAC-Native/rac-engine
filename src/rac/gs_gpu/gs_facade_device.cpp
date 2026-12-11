@@ -43,6 +43,9 @@ enum : rac::gpu::ShaderId {  // (gs_facade_device.h's)
     kVert = 1, kFrag = 2, kEarly = 3, kFetch = 4, kDst = 5, kMrpGs = 6, kMrpGsz = 7, kTie = 8, kMrpTie = 9, kMrpTieInst = 10, kTfragComp = 11,
     kSimple = 12, kSimpleEarly = 13, kMrpAo = 14, kMrpMxaoPyr = 15, kMrpMxao = 16, kMrpAoBlur = 17
 };
+struct Options {  // (gs_facade_device.h's)
+    int picture_rows = -1;
+};
 }
 #endif
 
@@ -277,9 +280,9 @@ private:
 
 class FacadeGsDevice final : public R::GsDevice {
 public:
-    FacadeGsDevice(G::Device& d, std::vector<G::ShaderBlob> blobs) : d_(d), blobs_(std::move(blobs)) {}
-    FacadeGsDevice(std::unique_ptr<G::Device> own, std::vector<G::ShaderBlob> blobs)
-        : own_(std::move(own)), d_(*own_), blobs_(std::move(blobs)) {}
+    FacadeGsDevice(G::Device& d, std::vector<G::ShaderBlob> blobs, Options opt) : d_(d), blobs_(std::move(blobs)), opt_(opt) {}
+    FacadeGsDevice(std::unique_ptr<G::Device> own, std::vector<G::ShaderBlob> blobs, Options opt)
+        : own_(std::move(own)), d_(*own_), blobs_(std::move(blobs)), opt_(opt) {}
     ~FacadeGsDevice() override {
         for (AoSet& st : ao_sets_)
             for (G::Image* im : {st.pyr, st.occ, st.tmp}) d_.destroy(im);
@@ -533,8 +536,13 @@ public:
         caps_.instanced = caps_.tie && !tie_verify && has(kMrpTieInst) && d_.caps().instanced;
         caps_.ao = has(kMrpAo) && has(kMrpMxaoPyr) && has(kMrpMxao) && has(kMrpAoBlur) && d_.caps().color_formats;
         // (present_view: an MrpTarget published as the picture, its top rows shown -- the window's renderer samples GpuPicture::v1 of
-        // it; picture() of a Target is its image and view, present_end samples it)
-        caps_.present_view = std::getenv(RAC_ENV("FACADE_PRESENT_VIEW")) == nullptr || std::atoi(std::getenv(RAC_ENV("FACADE_PRESENT_VIEW"))) != 0;
+        // it; picture() of a Target is its image and view, present_end samples it). Only where the device can show a Target and
+        // the game's renderer reads v1 (Options::picture_rows; docs/metal-facade.md section 6)
+        {
+            const bool rows = opt_.picture_rows >= 0 ? opt_.picture_rows != 0 : std::strcmp(d_.tag(), "gpu-vk") == 0;
+            const char* e = std::getenv(RAC_ENV("FACADE_PRESENT_VIEW"));
+            caps_.present_view = d_.caps().target_picture && (e != nullptr ? std::atoi(e) != 0 : rows);
+        }
 #if RAC_GS_GPU_MRP
         const char* e = std::getenv(RAC_ENV("MRP_TFRAG_GPU"));
         if ((e == nullptr || std::atoi(e) != 0) && has(kTfragComp) && d_.caps().prologue && d_.caps().compute) {
@@ -753,6 +761,7 @@ private:
     std::unique_ptr<G::Device> own_;  // (the owning make_device's: declared first, destroyed last)
     G::Device& d_;
     std::vector<G::ShaderBlob> blobs_;
+    Options opt_;
     G::VertexLayout layouts_[3];
 #if RAC_GS_GPU_MRP
     std::unique_ptr<FacadeTfrag> tfrag_;  // (declared after d_: destroyed before it)
@@ -768,13 +777,13 @@ private:
 
 }  // namespace
 
-std::unique_ptr<R::GsDevice> make_device(G::Device& d, std::vector<G::ShaderBlob> blobs) {
-    return std::make_unique<FacadeGsDevice>(d, std::move(blobs));
+std::unique_ptr<R::GsDevice> make_device(G::Device& d, std::vector<G::ShaderBlob> blobs, Options opt) {
+    return std::make_unique<FacadeGsDevice>(d, std::move(blobs), opt);
 }
 
-std::unique_ptr<R::GsDevice> make_device(std::unique_ptr<G::Device> d, std::vector<G::ShaderBlob> blobs) {
+std::unique_ptr<R::GsDevice> make_device(std::unique_ptr<G::Device> d, std::vector<G::ShaderBlob> blobs, Options opt) {
     if (!d) return nullptr;
-    return std::make_unique<FacadeGsDevice>(std::move(d), std::move(blobs));
+    return std::make_unique<FacadeGsDevice>(std::move(d), std::move(blobs), opt);
 }
 
 }  // namespace RAC_GS_GPU_DEVICE_NS::facade

@@ -32,10 +32,12 @@ vertex VOut test_vert_attr(AttrIn v [[stage_in]]) {  // (rac::gpu::VertexLayout 
 struct FragPush { uint mode; uint layer; float lod; };
 fragment float4 test_frag(VOut in [[stage_in]], constant FragPush& push [[buffer(8)]], constant float4* inl [[buffer(10)]],
                           texture2d_array<float> tex [[texture(0)]], sampler ts [[sampler(0)]],
-                          texture2d<float> frame [[texture(1)]], sampler fs [[sampler(1)]]) {
+                          texture2d<float> frame [[texture(1)]], sampler fs [[sampler(1)]],
+                          texture2d<float> frame1 [[texture(2)]], sampler f1s [[sampler(2)]]) {
     if (push.mode == 1u) return in.colour * tex.sample(ts, in.uv, push.layer, level(push.lod));
     if (push.mode == 2u) return inl[push.layer];
     if (push.mode == 3u) return frame.sample(fs, in.uv);
+    if (push.mode == 4u) return frame1.sample(f1s, in.uv, level(push.lod));
     return in.colour;
 }
 

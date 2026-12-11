@@ -38,12 +38,20 @@ enum : rac::gpu::ShaderId {
     kMrpAoBlur = 17,   // mrp_ao_blur.frag (the blurs, and the last multiplying the target)
 };
 
+// What the game tells the facade about its window's renderer
+struct Options {
+    // the renderer shows a picture's top rows only (GpuPicture's v1, rac2's draw_picture_quad): present_view may hand it the MRP's
+    // target itself. -1: as the device's API (Vulkan yes -- rac2's vk_renderer reads v1 --, Metal no until its renderer does);
+    // RAC_FACADE_PRESENT_VIEW overrides both
+    int picture_rows = -1;
+};
+
 // The device over `d` (made, not initialised: the core does it, with the shaders `blobs`, ids above, and one vertex layout).
 // `d` outlives it.
-std::unique_ptr<GsDevice> make_device(rac::gpu::Device& d, std::vector<rac::gpu::ShaderBlob> blobs);
+std::unique_ptr<GsDevice> make_device(rac::gpu::Device& d, std::vector<rac::gpu::ShaderBlob> blobs, Options opt = {});
 // The same owning `d` (destroyed after it): a game's switch to the facade in one line (docs/gs-g6.md layer 2, step 4), e.g. on
 // Vulkan create_gs_core(make_device(rac::vk::create_gpu_device(its context), embedded_shaders()), error) -- the shaders from
 // <rac/gs_gpu/gs_facade_shaders.h>. A null `d`: null.
-std::unique_ptr<GsDevice> make_device(std::unique_ptr<rac::gpu::Device> d, std::vector<rac::gpu::ShaderBlob> blobs);
+std::unique_ptr<GsDevice> make_device(std::unique_ptr<rac::gpu::Device> d, std::vector<rac::gpu::ShaderBlob> blobs, Options opt = {});
 
 }  // namespace rac::gs_gpu::facade

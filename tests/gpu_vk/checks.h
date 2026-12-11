@@ -115,6 +115,17 @@ inline int run_checks(Device& d) {
     Image* depth16 = dev->make_image(ImageKind::Depth, W, W, 1, 1);
     Buffer* rb16[3] = {dev->make_buffer(BufferKind::Readback, W * W * 4), dev->make_buffer(BufferKind::Readback, W * W * 4),
                        dev->make_buffer(BufferKind::Readback, W * W * 4)};
+    // (17., Caps::color_formats) the Color images drawn into, make_mips, and sampled as the second frame (Bindings::frame1)
+    const bool colors = dev->caps().color_formats;
+    Image* c17[3] = {};  // RGBA16F 4x4 with 3 mips, R8, RG16F
+    Image* t17[4] = {};
+    Buffer* rb17[4] = {};
+    if (colors) {
+        c17[0] = dev->make_image(ImageKind::ColorF16, 4, 4, 1, 3);
+        c17[1] = dev->make_image(ImageKind::ColorR8, 4, 4, 1, 1);
+        c17[2] = dev->make_image(ImageKind::ColorRG16F, 4, 4, 1, 1);
+        for (int i = 0; i < 4; ++i) t17[i] = dev->make_image(ImageKind::Target, W, W, 1, 1), rb17[i] = dev->make_buffer(BufferKind::Readback, W * W * 4);
+    }
     {
         const std::uint32_t rg[2] = {0xff0000ffu, 0xff00ff00u};  // red, green
         std::memcpy(inst->ptr, rg, sizeof rg);
@@ -306,6 +317,30 @@ inline int run_checks(Device& d) {
         check(dev->draw(kc, bc, 9, 6), "the two windings drawn, back faces culled");
         dev->end_rendering();
     }
+    if (colors) {  // 17. green into the RGBA16F image's left half, its mips made; white into the R8 and RG16F images; each sampled
+        for (int i = 0; i < 3; ++i) {
+            dev->begin_rendering(c17[i], nullptr, clear, nullptr);
+            if (i == 0) dev->set_viewport(0, 0, 2, 4, 0, 1);
+            Bindings b;
+            b.buffers[0] = verts;
+            set_push(b, FragPush{0, 0, 0});
+            check(dev->draw(k, b, i == 0 ? 3 : 6, 3), "17. a Color image drawn into");
+            dev->end_rendering();
+            if (i == 0) dev->make_mips(c17[0]);
+            dev->sample(c17[i]);
+        }
+        const Image* src[4] = {c17[0], c17[0], c17[1], c17[2]};
+        const float lod[4] = {0, 2, 0, 0};
+        for (int i = 0; i < 4; ++i) {
+            dev->begin_rendering(t17[i], nullptr, clear, nullptr);
+            Bindings b;
+            b.buffers[0] = verts;
+            b.frame1 = src[i];
+            set_push(b, FragPush{4, 0, lod[i]});
+            check(dev->draw(k, b, 6, 3), "17. a Color image sampled as the second frame");
+            dev->end_rendering();
+        }
+    }
     dev->pass_begin(2, "copies");
     Buffer* rb6 = dev->make_buffer(BufferKind::Readback, W * W * 4);
     Buffer* rb7 = dev->make_buffer(BufferKind::Readback, W * W * 4);
@@ -321,6 +356,8 @@ inline int run_checks(Device& d) {
     dev->read_image(target8, rb14[1], 0);
     dev->read_image(target9, rb15, 0);
     for (int i = 0; i < 3; ++i) dev->read_image(t16[i], rb16[i], 0);
+    if (colors)
+        for (int i = 0; i < 4; ++i) dev->read_image(t17[i], rb17[i], 0);
     dev->submit_slot(0);
     dev->wait_slot(0);
 
@@ -350,6 +387,17 @@ inline int run_checks(Device& d) {
     check(pixel(rb16[2], W, 10, 32) == 0xffff0000u && pixel(rb16[2], W, 50, 32) == 0xff00ffffu, "16. the inline id: the first data kept (blue, yellow)");
     std::printf("[gpu-selftest]   16. %08x %08x %08x %08x\n", pixel(rb16[0], W, 32, 32), pixel(rb16[1], W, 10, 10), pixel(rb16[2], W, 10, 32),
                 pixel(rb16[2], W, 50, 32));
+    if (colors) {
+        const std::uint32_t m = pixel(rb17[1], W, 32, 32), g = (m >> 8) & 0xff;
+        check(pixel(rb17[0], W, 10, 32) == 0xff00ff00u && pixel(rb17[0], W, 50, 32) == 0xff000000u, "17. RGBA16F: green left, black right (mip 0)");
+        check((m & 0xff) == 0 && ((m >> 16) & 0xff) == 0 && g >= 120 && g <= 136, "17. make_mips: mip 2 the mean, half green");
+        check(pixel(rb17[2], W, 32, 32) == 0xff0000ffu, "17. R8: white drawn, sampled as red");
+        check(pixel(rb17[3], W, 32, 32) == 0xff00ffffu, "17. RG16F: white drawn, sampled as yellow");
+        std::printf("[gpu-selftest]   17. %08x %08x | %08x | %08x %08x\n", pixel(rb17[0], W, 10, 32), pixel(rb17[0], W, 50, 32), m,
+                    pixel(rb17[2], W, 32, 32), pixel(rb17[3], W, 32, 32));
+    } else {
+        std::printf("[gpu-selftest]   17. (no Caps::color_formats: not run)\n");
+    }
     check(pixel(rb6, W, 32, 32) == 0xffffff00u, "6. a vertex stream with attributes (cyan)");
     check(pixel(rb7, W, 8, 16) == 0xff000000u && pixel(rb7, W, 40, 16) == 0xff00ff00u, "6. cull back: the left (clockwise on screen) culled, the right kept");
     // (Vulkan: one a pass; Metal: one a command buffer, where its GPU clock is given)
@@ -362,6 +410,10 @@ inline int run_checks(Device& d) {
     for (Buffer* x : {in, out, verts, staging, rb[0], rb[1], rb[2], rb[3], rb[4], rb[5]}) dev->destroy(x);
     for (Buffer* x : {stream, rb6, rb7, rb14[0], rb14[1], rb15, inst, rb16[0], rb16[1], rb16[2]}) dev->destroy(x);
     for (Image* x : {t16[0], t16[1], t16[2], depth16}) dev->destroy(x);
+    for (Image* x : c17)
+        if (x != nullptr) dev->destroy(x);
+    for (int i = 0; i < 4; ++i)
+        if (t17[i] != nullptr) dev->destroy(t17[i]), dev->destroy(rb17[i]);
     for (Image* x : {target, target2, target3, target4, target5, target6, target7, target8, target9, small, depth, tex, tex1}) dev->destroy(x);
     return g_failed;
 }

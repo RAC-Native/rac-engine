@@ -231,6 +231,17 @@ run):
 For Deadlocked: keep `state_ok`'s refusal as the default (it is exact, through the GS core), and use the copy where the MRP's
 own drawing matters more than one copy per run. That is the game's choice.
 
+## 6d. The Color images on Metal, a second frame, Target pictures (2026-12-11)
+
+docs/metal-facade.md's step 1. The Metal device makes the `Color*` images (RGBA16F, R8, RG16F, with mips), `make_mips`
+(`generateMipmaps`), binds `Bindings::frame1` at texture and sampler 2, and keys its pipelines by the target's colour format
+and the depth as the Vulkan device does (`PipeKey::pad[0]`: the format's index, `0x80` no depth); `blit_image` has a pipeline
+per destination format. `Caps::target_picture` (last in `Caps`, so the fields before keep their places): `picture()` of a
+Target can be shown, true on both devices. The self-test's check 17, run when `Caps::color_formats`: green into an RGBA16F
+image's left half, its mips made, mip 0 and mip 2 (the mean, half green) sampled through `frame1`; white into R8 and RG16F,
+sampled as red and yellow. Passed on the RTX 4070 Ti, the 890M (RADV, under validation) and llvmpipe; on Metal, at the next CI
+run with a macOS runner (the .mm is not compiled on Linux).
+
 ## 7. What is left before a game uses it
 
 1. Review this sketch with rac2 and Deadlocked: do the PipeKey and Bindings fields cover each game's draws? Compare against

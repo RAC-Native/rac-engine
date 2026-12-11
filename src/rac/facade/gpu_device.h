@@ -198,6 +198,8 @@ struct Caps {
     bool dynamic_depth = false;   // PipeKey's depth_test / depth_write set per draw, the same pipeline for any of them (Vulkan 1.3's
                                   // extended dynamic state; Metal's depth-stencil state)
     std::uint32_t max_image = 8192;  // the largest image's side
+    bool target_picture = false;  // picture() of a Target: the window's renderer can show it (the facade's present_view; last, so
+                                  // the fields before keep their places)
 };
 
 class Device {
@@ -214,7 +216,8 @@ public:
     virtual void destroy(Image* im) = 0;
     // An image the window's renderer (or another API object) owns, seen as one of ours: a VkImage / MTLTexture
     virtual Image* wrap_image(ImageKind kind, std::uint32_t w, std::uint32_t h, const void* native) = 0;
-    // What the window's renderer shows for a Picture (its own type: rac2's VkPicture / MtlPicture)
+    // What the window's renderer shows for a Picture, or a Target with Caps::target_picture (its own type: rac2's VkPicture /
+    // MtlPicture)
     virtual const void* picture(Image* im) = 0;
     // (optional) these pipelines made now, not at their first draw (with ShaderTable::pipeline_cache: fast)
     virtual void warm_pipelines(const PipeKey* /*keys*/, std::uint32_t /*n*/) {}
