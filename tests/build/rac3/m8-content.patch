@@ -1,0 +1,229 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 8178619..6845aaf 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -58,6 +58,7 @@ set(RAC_KNOB_COROUTINE 0)          # (the game's coroutine: ucontext; Windows: t
+ set(RAC_KNOB_WIN32_THREAD_LIST 0)  # (Windows: the profiler's thread list a system snapshot at each sample)
+ set(RAC_KNOB_JOBS_ONE_CALLER 0)    # (the job pool: no mutex for two callers at once)
+ set(RAC_KNOB_VK_RAY_TRACING 0)     # (the device's ray queries left off: RAC3 has no Water Reflections)
++set(RAC_GAME_OPT_IN content)       # (the mods: the engine's rac::content, opt-in; runtime/kernel/mods.cpp, M8 of its docs/modding.md)
+ # (local engine work: -DRAC_ENGINE_DIR=<a rac-engine checkout> instead of the submodule; tools/native/gate.sh refuses it)
+ set(RAC_ENGINE_DIR "" CACHE PATH "a rac-engine checkout to build instead of the submodule engine/ (local engine work only)")
+ if(RAC_ENGINE_DIR)
+@@ -127,6 +128,7 @@ add_dependencies(rac3_vk rac3_vk_shaders)
+ add_library(rac3_runtime STATIC
+     runtime/kernel/ee_memory.cpp
+     runtime/kernel/disc.cpp
++    runtime/kernel/mods.cpp  # (M8 of the engine's docs/modding.md: the mods' builds through rac::content)
+     runtime/kernel/ee_hw.cpp
+     runtime/kernel/ee_kernel.cpp
+     runtime/kernel/ee_callback.cpp
+@@ -152,6 +154,7 @@ add_library(rac3_runtime STATIC
+ target_include_directories(rac3_runtime PUBLIC ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src)
+ target_link_libraries(rac3_runtime PUBLIC rac3_platform glad glfw glm_headers OpenGL::GL opengoal_989snd)
+ target_link_libraries(rac3_runtime PRIVATE rac::platform)  # (A1: the engine's include path for runtime/'s own .cpp files, never its users')
++target_link_libraries(rac3_runtime PRIVATE rac::content)  # (the mods: runtime/kernel/mods.cpp)
+ # (M23: the GS replica's drawing with Vulkan, gs_draw.cpp; PRIVATE: nothing of it reaches the game's units' flags. A2: the device
+ # context and the profiler are the engine's)
+ target_link_libraries(rac3_runtime PRIVATE rac3_vk rac::vk rac::profiler)
+diff --git a/runtime/kernel/disc.cpp b/runtime/kernel/disc.cpp
+index 1fc8b61..e09216e 100644
+--- a/runtime/kernel/disc.cpp
++++ b/runtime/kernel/disc.cpp
+@@ -1,6 +1,7 @@
+ #include "disc.h"
+ 
+ #include "ee_memory.h"
++#include "mods.h"
+ 
+ #include <platform/platform.h>
+ 
+@@ -138,11 +139,17 @@ bool disc_open(const std::string& path) {
+ 
+ bool disc_is_open() { return g_iso != nullptr; }
+ 
+-bool disc_read(uint32_t lba, uint32_t sectors, void* dst) {
++bool disc_read_image(uint32_t lba, uint32_t sectors, void* dst) {
+     if (g_iso == nullptr && !disc_open()) return false;
+     return read_sectors(g_iso, lba, sectors, dst);
+ }
+ 
++bool disc_read(uint32_t lba, uint32_t sectors, void* dst) {
++    if (!disc_read_image(lba, sectors, dst)) return false;
++    mods_disc_sectors(lba, sectors, dst);  // (the mods' sectors over the image's: none without a mod built)
++    return true;
++}
++
+ void disc_will_need(uint32_t lba, uint32_t sectors) {
+     // (M53) RAC3_PERF_DISC_PREFETCH: 1 (default) the hint given (a game's disc read queued to the IOP: its sectors in the system's cache by
+     // the time the IOP's time comes to read them - level 23's 1.2 MB WAD read at its frame 8166 met a cold cache, ~3 ms off the CPU); 0 none
+diff --git a/runtime/kernel/disc.h b/runtime/kernel/disc.h
+index 84c0ae2..8c45331 100644
+--- a/runtime/kernel/disc.h
++++ b/runtime/kernel/disc.h
+@@ -38,6 +38,8 @@ bool disc_open(const std::string& path = "");
+ bool disc_is_open();
+ // Reads `sectors` sectors from `lba` of the code disc to the host buffer `dst`. False past the end of the image.
+ bool disc_read(uint32_t lba, uint32_t sectors, void* dst);
++// The same from the image alone, never through the mods (runtime/kernel/mods.h: their patches checked against it).
++bool disc_read_image(uint32_t lba, uint32_t sectors, void* dst);
+ // Reads to EE memory at `ee_dst`.
+ bool disc_read_ee(uint32_t ee_dst, uint32_t lba, uint32_t sectors);
+ // The host asks its OS to read these sectors ahead (into its page cache, in the background).
+diff --git a/runtime/kernel/mods.cpp b/runtime/kernel/mods.cpp
+new file mode 100644
+index 0000000..d07682c
+--- /dev/null
++++ b/runtime/kernel/mods.cpp
+@@ -0,0 +1,76 @@
++// See mods.h.
++#include "mods.h"
++
++#include "disc.h"
++
++#include <rac/content/content_fs.h>
++#include <rac/content/sector_overlay.h>
++
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <filesystem>
++#include <mutex>
++#include <vector>
++
++namespace rac3 {
++
++namespace {
++namespace fs = std::filesystem;
++
++struct Mods {
++    rac::content::SectorOverlay sectors;
++    rac::content::ContentFs files;
++    bool any = false;
++};
++
++// orig: (none) — enhancement: the mods' builds, found once (immutable after: the disc's reads may come from any thread)
++const Mods& mods() {
++    static Mods m;
++    static std::once_flag once;
++    std::call_once(once, [] {
++        const char* off = std::getenv("RAC3_MODS");
++        if (off != nullptr && std::string(off) == "0") return;
++        const char* d = std::getenv("RAC3_MODS_DIR");
++        const fs::path dir = d != nullptr ? d : "assets/generated/mods";
++        std::error_code ec;
++        if (!fs::is_directory(dir, ec)) return;
++        std::vector<fs::path> builds;
++        for (const auto& e : fs::directory_iterator(dir, ec))
++            if (e.is_directory()) builds.push_back(e.path());
++        std::sort(builds.begin(), builds.end());
++        const auto disc_bytes = fs::file_size(disc_path(), ec);
++        if (!ec) m.sectors.set_disc_sectors(disc_bytes / 2048);
++        m.sectors.set_log([](const std::string& s) { std::fprintf(stderr, "[mods] %s\n", s.c_str()); });
++        // (each patch taken only when the sectors it replaces are this disc's as it was made from: another region's are not)
++        m.sectors.set_disc_reader([](std::uint64_t lba, std::uint64_t n, void* dst) {
++            return lba + n <= 0xffffffffu && disc_read_image(static_cast<uint32_t>(lba), static_cast<uint32_t>(n), dst);
++        });
++        m.files.set_base("assets/generated");
++        m.files.set_log([](rac::content::LogLevel, const std::string& s) { std::fprintf(stderr, "%s\n", s.c_str()); });
++        int priority = static_cast<int>(builds.size());
++        for (const fs::path& b : builds) {
++            const std::string name = b.filename().string();
++            m.sectors.add_build(b, name);
++            m.files.add_mount(rac::content::Mount{name, b, priority--});
++            std::fprintf(stderr, "[mods] %s\n", name.c_str());
++        }
++        m.any = !builds.empty();
++    });
++    return m;
++}
++}  // namespace
++
++void mods_disc_sectors(uint32_t lba, uint32_t sectors, void* dst) {
++    const Mods& m = mods();
++    if (!m.sectors.empty()) m.sectors.apply(lba, sectors, dst);
++}
++
++std::string mods_file(const std::string& sub, const std::string& rel, const std::string& fallback) {
++    const Mods& m = mods();
++    if (!m.any) return fallback;
++    const rac::content::Resolved r = m.files.resolve(sub, rel);
++    return r.from != nullptr ? r.path.string() : fallback;
++}
++
++}  // namespace rac3
+diff --git a/runtime/kernel/mods.h b/runtime/kernel/mods.h
+new file mode 100644
+index 0000000..10ddf14
+--- /dev/null
++++ b/runtime/kernel/mods.h
+@@ -0,0 +1,23 @@
++// The mods (docs/mods.md): the builds the setup cooked from them, read by the game where it reads the disc and its texture
++// tables. The engine's rac::content does the lookups (its docs/modding.md, step M8): SectorOverlay for the disc's sectors,
++// ContentFs for the files. With no mod built, or RAC3_MODS=0, nothing is looked up and every read is what it was.
++//
++// A mod's build: assets/generated/mods/<mod>/ (RAC3_MODS_DIR for another folder), in the order of the folders' names:
++//   sectors/<first sector, 8 hex digits>.bin   the disc's sectors it replaces (an edited level: tools/cook/rac3_gameplay.py),
++//                                              with its .orig: taken only when this disc's sectors are the ones it replaces
++//   textures/<path under assets/generated>     a texture table in place of the setup's (mrp/world/level1/textures_tie.mrpt)
++#pragma once
++
++#include <cstdint>
++#include <string>
++
++namespace rac3 {
++
++// The disc's read of `sectors` sectors from `lba` into `dst` (what the image gave), the mods' sectors copied over it. The mods
++// are found once, at the first call (any thread).
++void mods_disc_sectors(uint32_t lba, uint32_t sectors, void* dst);
++// The file to read for `rel` under the subtree `sub` ("textures", "mrp/world/level1/textures_tie.mrpt"): a mod's when one
++// has it, else `fallback` (the game's own path).
++std::string mods_file(const std::string& sub, const std::string& rel, const std::string& fallback);
++
++}  // namespace rac3
+diff --git a/src/render/mrp_moby_renderer.cpp b/src/render/mrp_moby_renderer.cpp
+index ba8bf51..214324a 100644
+--- a/src/render/mrp_moby_renderer.cpp
++++ b/src/render/mrp_moby_renderer.cpp
+@@ -8,6 +8,7 @@
+ #include <formats/mrp_textures.h>
+ #include <mrp/moby_assets.h>
+ #include <mrp/moby_trace.h>
++#include <runtime/kernel/mods.h>
+ 
+ #include <algorithm>
+ #include <chrono>
+@@ -234,7 +235,8 @@ const MobyAssets* moby_assets_for(int level) {
+             ok[i] = t.width != 0 && t.height != 0 && !t.mips.empty() && t.mips[0].size() >= static_cast<size_t>(t.width) * t.height ? 1 : 0;
+         }
+     };
+-    add_table(kTableMoby, root / mrp::moby_level_dir(level) / "textures.mrpt");
++    add_table(kTableMoby, mods_file("textures", "mrp/moby/" + mrp::moby_level_dir(level) + "/textures.mrpt",  // (a mod's first)
++                                    (root / mrp::moby_level_dir(level) / "textures.mrpt").string()));
+     auto load_dir = [&](int dir_level, int table_of_file) {
+         const fs::path d = root / mrp::moby_level_dir(dir_level);
+         for (const auto& [num, path] : numbered(d, ".mrpm")) {
+diff --git a/src/render/mrp_world_renderer.cpp b/src/render/mrp_world_renderer.cpp
+index 83b1d10..d0f8620 100644
+--- a/src/render/mrp_world_renderer.cpp
++++ b/src/render/mrp_world_renderer.cpp
+@@ -22,6 +22,7 @@
+ #include <runtime/vk/vk_shaders.h>
+ #include <runtime/gs/gs_emu.h>
+ #include <runtime/vu/vu_native.h>
++#include <runtime/kernel/mods.h>
+ 
+ #include <glad/glad.h>
+ #define GLFW_INCLUDE_NONE
+@@ -91,7 +92,10 @@ Level g_level;
+ std::vector<std::pair<int, std::string>> level_texture_files(int level) {
+     static const char* names[3] = {"tfrag", "tie", "shrub"};
+     std::vector<std::pair<int, std::string>> out;
+-    for (int k = 0; k < 3; ++k) out.emplace_back(k, world_asset_dir() + "/" + level_dir_name(level) + "/textures_" + names[k] + ".mrpt");
++    for (int k = 0; k < 3; ++k) {
++        const std::string file = level_dir_name(level) + "/textures_" + names[k] + ".mrpt";
++        out.emplace_back(k, mods_file("textures", "mrp/world/" + file, world_asset_dir() + "/" + file));  // (a mod's table first)
++    }
+     if (const mrpm::MobyAssets* MA = mrpm::moby_assets_for(level))
+         for (const auto& t : MA->textures) out.push_back(t);
+     return out;

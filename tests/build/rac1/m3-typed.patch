@@ -1,0 +1,270 @@
+--- a/sdk/rac1_mod.h
++++ b/sdk/rac1_mod.h
+@@ -57,8 +57,11 @@
+    bosses: boss_set, boss_beaten; the boss callback); 14: the HUD's width (hud_width); 15: saving from a plugin (game_save,
+    game_saving); 16: the hoverboard outside a race (board_rule, board_return, board_fall, board_touching); 17: a section put back
+    as at its first entry (section_reset; level.txt's `fresh`); 18: Giant Clank's energy (hero_energy); 19: the mod's other music
+-   (music_track, music_track_now; level.txt's music_track lines) (docs/sdk.md lists what each version added). */
+-#define RAC1_MOD_ABI 19
++   (music_track, music_track_now; level.txt's music_track lines); 20: typed reads and writes of what plugins read through
++   api->ram (a moby's fields and its class's values, the hero's state and item, the items owned, the game's texts and
++   language, the level's grind rails and paths: moby_pos .. level_path; rac-engine docs/modding.md, section 13) (docs/sdk.md
++   lists what each version added). */
++#define RAC1_MOD_ABI 20
+ 
+ #if defined(_WIN32)
+ #define RAC1_MOD_EXPORT __declspec(dllexport)
+@@ -158,6 +161,13 @@
+     uint32_t object;    /* the level object it moves with (its volume relative to the object's place), 0 none */
+ } rac1_hazard;
+ 
++/* (ABI 20) moby_set_pos's axes, and moby_flags's bit for a moby not drawn */
++#define RAC1_AXIS_X 1u
++#define RAC1_AXIS_Y 2u
++#define RAC1_AXIS_Z 4u
++#define RAC1_AXIS_ALL 7u
++#define RAC1_MOBY_HIDDEN 0x1u
++
+ /* (ABI 11) object_follow_path's modes */
+ #define RAC1_PATH_ONCE 0      /* to its last point, then it stops */
+ #define RAC1_PATH_LOOP 1      /* from its last point to its first, round again */
+@@ -694,6 +704,76 @@
+     int32_t (*music_track)(const char* name, int32_t fade_frames);
+     /* the music_track playing (as named in level.txt), NULL none */
+     const char* (*music_track_now)(void);
++
++    /* ======== ABI 20 (test RAC1_API_HAS(api, moby_pos)) ======== */
++    /* -- typed reads and writes (rac-engine docs/modding.md, section 13): what a plugin read and wrote through api->ram and
++       sw / sb / swf at fixed places, named. Each does the same reads and the same writes, in the same order, as the raw
++       access it names (the writes journaled as sw's are); a game whose memory is laid out otherwise gives the same answers
++       from its own. An address the game's memory does not hold: reads give 0, writes do nothing. A moby is any address of
++       a moby (not checked to be a live one, as the raw access was not) -- */
++    /* a moby's position (+0x10 x y z) into `out`: 1, 0 a bad address */
++    int32_t (*moby_pos)(uint32_t moby, float out[3]);
++    /* a moby's position set on the axes in `axes` (RAC1_AXIS_*), written x, y, z in that order; nothing else changes
++       (call moby_moved for its matrix where the raw writes did) */
++    void (*moby_set_pos)(uint32_t moby, const float p[3], uint32_t axes);
++    /* its facing (+0x48, radians) */
++    float (*moby_yaw)(uint32_t moby);
++    void (*moby_set_yaw)(uint32_t moby, float yaw);
++    /* its state (+0x20, a signed byte: below 0 dying, as its class's code says) */
++    int32_t (*moby_state)(uint32_t moby);
++    void (*moby_set_state)(uint32_t moby, int32_t state);
++    /* its flags (+0x34, 16 bits: RAC1_MOBY_HIDDEN) */
++    uint32_t (*moby_flags)(uint32_t moby);
++    /* its class (+0xa6) and uid (+0xb2) as the 16 bits stored: (int16_t) gives -1 for 0xffff */
++    uint32_t (*moby_class)(uint32_t moby);
++    uint32_t (*moby_uid)(uint32_t moby);
++    /* 1 when it has its class's values (the pvars, +0x78), 0 none */
++    int32_t (*moby_has_pvars)(uint32_t moby);
++    /* the word / float at `off` of its class's values (0 when it has none); set: nothing when it has none */
++    uint32_t (*moby_pvar)(uint32_t moby, uint32_t off);
++    float (*moby_pvarf)(uint32_t moby, uint32_t off);
++    void (*moby_set_pvar)(uint32_t moby, uint32_t off, uint32_t v);
++    void (*moby_set_pvarf)(uint32_t moby, uint32_t off, float v);
++    /* -- the hero -- */
++    /* his state (the game's hero state number: 0x2b his swing on a rail, ...) */
++    uint32_t (*hero_state)(void);
++    /* the item in his hand (0 none) */
++    uint32_t (*hero_item)(void);
++    /* his health set (as the game stores it; health() reads it) */
++    void (*hero_set_health)(int32_t health);
++    /* -- the items -- */
++    /* 1 when item `item` (0 .. 0x3f) is owned, 0 not; set: owned (1) or not (0), as a plugin's raw byte write did (no HUD
++       message, no weapon given: weapon_allow / weapon_equip for those) */
++    int32_t (*item_owned)(int32_t item);
++    void (*item_set_owned)(int32_t item, int32_t owned);
++    /* 1 when its gold version is owned */
++    int32_t (*item_gold)(int32_t item);
++    /* the id of its name in the game's texts (its gold version's with `gold`), sign-extended; text_find reads it */
++    int32_t (*item_text_id)(int32_t item, int32_t gold);
++    /* -- the game's texts (the level's text table) -- */
++    /* the game's language: 1 English, 2 French, 3 German, 4 Spanish, 5 Italian (others: the game's own numbers) */
++    int32_t (*game_language)(void);
++    /* the records of the text table */
++    int32_t (*text_count)(void);
++    /* record `index`: its id into *id (may be NULL), its bytes as the game stores them (not ASCII: the game's accented
++       letters are 0x80..0xac) into out, at most cap - 1 of them, then a 0: their count; a record with no text 0; -1 no
++       such record */
++    int32_t (*text_at)(int32_t index, int32_t* id, uint8_t* out, int32_t cap);
++    /* the first record with id `id` and a text, as text_at: its count, -1 none */
++    int32_t (*text_find)(int32_t id, uint8_t* out, int32_t cap);
++    /* -- the level's data -- */
++    /* the game's level number now (0 .. 18; a level mod's: its base level's) */
++    int32_t (*level_current)(void);
++    /* the level's own grind rails (the game's, not level.txt's: rail_find for those) */
++    int32_t (*grind_rail_count)(void);
++    /* rail `index`: its centre and reach into head (x y z reach, may be NULL), its loop word into *loop (may be NULL), its
++       points as x y z w (w: the segment's length to the next) into pts, at most max_pts: the count of its points (0 none);
++       -1 no such rail */
++    int32_t (*grind_rail)(int32_t index, float head[4], int32_t* loop, float* pts, int32_t max_pts);
++    /* the level's paths (the game's own, as the base level's classes follow them) */
++    int32_t (*level_path_count)(void);
++    /* path `index`'s points as x y z w into pts, at most max_pts: their count (0 none); -1 no such path */
++    int32_t (*level_path)(int32_t index, float* pts, int32_t max_pts);
+ } rac1_api;
+ 
+ #define RAC1_API_HAS(api, field) ((api)->size >= offsetof(rac1_api, field) + sizeof((api)->field))
+@@ -777,6 +857,10 @@
+ /* The ABI the plugin was built with (rac1_mod_abi): put RAC1_MOD_DECLARE_ABI() once in a source file */
+ #define RAC1_MOD_DECLARE_ABI() \
+     RAC1_MOD_EXPORT unsigned rac1_mod_abi(void) { return RAC1_MOD_ABI; }
++/* (ABI 20) instead of RAC1_MOD_DECLARE_ABI: the oldest ABI the plugin runs on, for a plugin that tests RAC1_API_HAS before
++   each newer service and does without it (a game of an older ABI loads it; rac1_mod is unchanged since ABI 13) */
++#define RAC1_MOD_DECLARE_ABI_MIN(n) \
++    RAC1_MOD_EXPORT unsigned rac1_mod_abi(void) { return (unsigned)(n); }
+ 
+ #ifdef __cplusplus
+ }
+--- a/src/game/enhance/mod_code.cpp
++++ b/src/game/enhance/mod_code.cpp
+@@ -290,6 +290,112 @@
+     swc1(a, v);
+ }
+ 
++// (ABI 20) the typed reads and writes (sdk/rac1_mod.h; rac-engine docs/modding.md, section 13): each the read or the write a
++// plugin made through api->ram and api_sw / api_sb / api_swf at that place, nothing more (the same journaled writes, in the
++// same order); a read the game's memory does not hold gives 0
++uint32_t rd_w(uint32_t a) { return addr_ok(a, 4) ? lwu(a) : 0; }
++uint32_t rd_h(uint32_t a) { return addr_ok(a, 2) ? static_cast<uint32_t>(lhu(a)) : 0; }
++uint32_t rd_b(uint32_t a) { return addr_ok(a, 1) ? static_cast<uint32_t>(lbu(a)) : 0; }
++float rd_f(uint32_t a) { return addr_ok(a, 4) ? lwc1(a) : 0.0f; }
++constexpr uint32_t ITEMS_OWNED = 0x0013d4c0, ITEMS_GOLD = 0x0013e520, HERO_STATE_W = 0x001413d4, HERO_ITEM_W = 0x00140408,
++                   HEALTH_W = 0x001415f8, LANGUAGE_W = 0x0015ed88, LEVEL_W = 0x0015ed84;
++
++int32_t api_moby_pos(uint32_t m, float out[3]) {
++    if (!addr_ok(m + 0x10, 12)) return 0;
++    for (uint32_t i = 0; i < 3; ++i) out[i] = lwc1(m + 0x10 + 4 * i);
++    return 1;
++}
++void api_moby_set_pos(uint32_t m, const float p[3], uint32_t axes) {
++    for (uint32_t i = 0; i < 3; ++i)
++        if (axes & (1u << i)) api_swf(m + 0x10 + 4 * i, p[i]);
++}
++float api_moby_yaw(uint32_t m) { return rd_f(m + 0x48); }
++void api_moby_set_yaw(uint32_t m, float yaw) { api_swf(m + 0x48, yaw); }
++int32_t api_moby_state(uint32_t m) { return static_cast<int8_t>(rd_b(m + 0x20)); }
++void api_moby_set_state(uint32_t m, int32_t st) { api_sb(m + 0x20, static_cast<uint32_t>(st)); }
++uint32_t api_moby_flags(uint32_t m) { return rd_h(m + 0x34); }
++uint32_t api_moby_class(uint32_t m) { return rd_h(m + 0xa6); }
++uint32_t api_moby_uid(uint32_t m) { return rd_h(m + 0xb2); }
++int32_t api_moby_has_pvars(uint32_t m) { return rd_w(m + 0x78) != 0 ? 1 : 0; }
++uint32_t api_moby_pvar(uint32_t m, uint32_t off) {
++    const uint32_t pv = rd_w(m + 0x78);
++    return pv != 0 ? rd_w(pv + off) : 0;
++}
++float api_moby_pvarf(uint32_t m, uint32_t off) {
++    const uint32_t pv = rd_w(m + 0x78);
++    return pv != 0 ? rd_f(pv + off) : 0.0f;
++}
++void api_moby_set_pvar(uint32_t m, uint32_t off, uint32_t v) {
++    const uint32_t pv = rd_w(m + 0x78);
++    if (pv != 0) api_sw(pv + off, v);
++}
++void api_moby_set_pvarf(uint32_t m, uint32_t off, float v) {
++    const uint32_t pv = rd_w(m + 0x78);
++    if (pv != 0) api_swf(pv + off, v);
++}
++uint32_t api_hero_state() { return rd_w(HERO_STATE_W); }
++uint32_t api_hero_item() { return rd_w(HERO_ITEM_W); }
++void api_hero_set_health(int32_t h) { api_sw(HEALTH_W, static_cast<uint32_t>(h)); }
++int32_t api_item_owned(int32_t item) { return item >= 0 && item < 0x40 && rd_b(ITEMS_OWNED + static_cast<uint32_t>(item)) != 0 ? 1 : 0; }
++void api_item_set_owned(int32_t item, int32_t owned) {
++    if (item >= 0 && item < 0x40) api_sb(ITEMS_OWNED + static_cast<uint32_t>(item), owned != 0 ? 1u : 0u);
++}
++int32_t api_item_gold(int32_t item) { return item >= 0 && item < 0x40 && rd_b(ITEMS_GOLD + static_cast<uint32_t>(item)) != 0 ? 1 : 0; }
++int32_t api_item_text_id(int32_t item, int32_t gold) {
++    if (item < 0 || item >= 0x40) return -1;
++    return static_cast<int16_t>(rd_h(api_ov(0x00179ac0) + 0x4cu * static_cast<uint32_t>(item) + (gold ? 0x48u : 0x46u)));
++}
++int32_t api_game_language() { return static_cast<int32_t>(rd_w(LANGUAGE_W)); }
++int32_t api_text_count() { return static_cast<int32_t>(rd_w(api_ov(0x0017943c))); }
++int32_t text_bytes(uint32_t str, uint8_t* out, int32_t cap) {
++    int32_t k = 0;
++    if (out == nullptr || cap <= 0) return 0;
++    for (; str != 0 && k + 1 < cap; ++k) {
++        const uint8_t c = static_cast<uint8_t>(rd_b(str + static_cast<uint32_t>(k)));
++        if (c == 0) break;
++        out[k] = c;
++    }
++    out[k] = 0;
++    return k;
++}
++int32_t api_text_at(int32_t i, int32_t* id, uint8_t* out, int32_t cap) {
++    const uint32_t list = rd_w(api_ov(0x0015f660));
++    if (list == 0 || i < 0 || i >= api_text_count()) return -1;
++    if (id != nullptr) *id = static_cast<int32_t>(rd_w(list + 16u * static_cast<uint32_t>(i) + 4));
++    return text_bytes(rd_w(list + 16u * static_cast<uint32_t>(i)), out, cap);
++}
++int32_t api_text_find(int32_t id, uint8_t* out, int32_t cap) {
++    const uint32_t list = rd_w(api_ov(0x0015f660));
++    const int32_t n = api_text_count();
++    for (int32_t i = 0; list != 0 && i < n; ++i)
++        if (static_cast<int32_t>(rd_w(list + 16u * static_cast<uint32_t>(i) + 4)) == id) {
++            const uint32_t str = rd_w(list + 16u * static_cast<uint32_t>(i));
++            if (str != 0) return text_bytes(str, out, cap);
++        }
++    if (out != nullptr && cap > 0) out[0] = 0;
++    return -1;
++}
++int32_t api_level_current() { return static_cast<int32_t>(rd_w(LEVEL_W)); }
++int32_t api_grind_rail_count() { return static_cast<int32_t>(rd_w(api_ov(0x0015f710))); }
++int32_t points_of(uint32_t path, float* pts, int32_t max) {
++    const int32_t n = path != 0 ? static_cast<int32_t>(rd_w(path)) : 0;
++    for (int32_t k = 0; pts != nullptr && k < n && k < max; ++k)
++        for (uint32_t c = 0; c < 4; ++c) pts[4 * k + static_cast<int32_t>(c)] = rd_f(path + 0x10 + 16u * static_cast<uint32_t>(k) + 4 * c);
++    return n;
++}
++int32_t api_grind_rail(int32_t i, float head[4], int32_t* loop, float* pts, int32_t max) {
++    if (i < 0 || i >= api_grind_rail_count()) return -1;
++    const uint32_t e = rd_w(api_ov(0x0015f70c)) + 0x20u * static_cast<uint32_t>(i);
++    for (uint32_t c = 0; head != nullptr && c < 4; ++c) head[c] = rd_f(e + 4 * c);
++    if (loop != nullptr) *loop = static_cast<int32_t>(rd_w(e + 0x14));
++    return points_of(rd_w(e + 0x10), pts, max);
++}
++int32_t api_level_path_count() { return static_cast<int32_t>(rd_w(api_ov(0x00160104))); }
++int32_t api_level_path(int32_t i, float* pts, int32_t max) {
++    if (i < 0 || i >= api_level_path_count()) return -1;
++    return points_of(rd_w(api_ov(0x001b04b0) + 4u * static_cast<uint32_t>(i)), pts, max);
++}
++
+ uint32_t api_ee_alloc(uint32_t size) {
+     const uint32_t at = (g_heap + 15) & ~15u;
+     if (size == 0 || size > HEAP_END - at) {
+@@ -1852,6 +1958,36 @@
+     g_api.hero_energy = api_hero_energy;      // (ABI 18)
+     g_api.music_track = api_music_track;      // (ABI 19)
+     g_api.music_track_now = api_music_track_now;
++    g_api.moby_pos = api_moby_pos;  // (ABI 20: typed reads and writes)
++    g_api.moby_set_pos = api_moby_set_pos;
++    g_api.moby_yaw = api_moby_yaw;
++    g_api.moby_set_yaw = api_moby_set_yaw;
++    g_api.moby_state = api_moby_state;
++    g_api.moby_set_state = api_moby_set_state;
++    g_api.moby_flags = api_moby_flags;
++    g_api.moby_class = api_moby_class;
++    g_api.moby_uid = api_moby_uid;
++    g_api.moby_has_pvars = api_moby_has_pvars;
++    g_api.moby_pvar = api_moby_pvar;
++    g_api.moby_pvarf = api_moby_pvarf;
++    g_api.moby_set_pvar = api_moby_set_pvar;
++    g_api.moby_set_pvarf = api_moby_set_pvarf;
++    g_api.hero_state = api_hero_state;
++    g_api.hero_item = api_hero_item;
++    g_api.hero_set_health = api_hero_set_health;
++    g_api.item_owned = api_item_owned;
++    g_api.item_set_owned = api_item_set_owned;
++    g_api.item_gold = api_item_gold;
++    g_api.item_text_id = api_item_text_id;
++    g_api.game_language = api_game_language;
++    g_api.text_count = api_text_count;
++    g_api.text_at = api_text_at;
++    g_api.text_find = api_text_find;
++    g_api.level_current = api_level_current;
++    g_api.grind_rail_count = api_grind_rail_count;
++    g_api.grind_rail = api_grind_rail;
++    g_api.level_path_count = api_level_path_count;
++    g_api.level_path = api_level_path;
+     {
+         SetpiecesHost h;
+         h.hero_damage = api_hero_damage;
