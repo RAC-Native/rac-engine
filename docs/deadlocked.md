@@ -1,0 +1,128 @@
+# Deadlocked on the engine: the attachment plan (2026-12-11)
+
+Deadlocked's port (`deadlocked-native-game`, Matteo's) is paused at `8fb60ae` (2026-11-10, the same as `origin/main`) and is
+not attached. This page says what the engine still needs before it can take the game, in what order, and what each step proves.
+Its code is only read here, never written: every step below that changes the port waits for its owner. DESIGN.md section 12
+already holds the decisions Deadlocked forced (no GLFW, the thin device, N views, `DL_`, online out); this page builds on them
+and does not repeat them.
+
+## 1. What the port is made of
+
+Measured on 2026-12-11. Each file was compared, ignoring whitespace, with every commit of its source repository up to
+2026-11-05, and the closest commit taken as the fork point. "Own lines" is the diff against that commit: what Deadlocked
+changed itself. The figures in [a5.md](a5.md) are against rac3 at a later pin, so they mix Deadlocked's changes with rac3's
+own since the copy; the two sets of figures are not in conflict.
+
+| part | source and fork point | own lines | what the own lines are |
+|---|---|---|---|
+| `src/platform` | rac1 (asm coroutine, x86-64 / AArch64) | (not split) | the same files as `rac::platform`; `RAC_KNOB_COROUTINE 1` |
+| `runtime/` (52 files) | rac3, 2026-10-20 .. 10-28 (`0588d5b`, `2e21960`, `858a12e`, `c611112`, ...) | 4 .. 12 in 39 files (the namespace) | renames only |
+| `runtime/gs/gs_emu.{cpp,h}` | rac3 `c611112` (10-28) | 152 + 58 | Deadlocked's own: the CT PSMs mapped to their colour types (`ct_of`), upload hooks for the GPU core, the mip levels' TEX0 for the dry pictures, `DL_TEX_VERIFY` (testing) |
+| `runtime/ee/ps2_fpu.h` | rac3 `0588d5b` | 93 | the AArch64 path (FPCR's FZ for macOS arm64) and the testing switch read once |
+| `runtime/iop/iop_modules.cpp` | rac3 `50a5ca2` | 65 | Deadlocked's IRX list (its loadfile and heap servers) |
+| `runtime/ee/ee_interpreter.cpp` | rac3 `6422364` | 57 | the MMI halfword ops (PADDSH .. PMFHL.LH, status.md "Level 1") |
+| `runtime/vu/vu1.cpp`, `vu0.cpp`, `vu_prof.h` | rac3 `858a12e` / `2e21960` | 38, 30, 26 | the VU self-check (`DL_VU_SELFCHECK`), programs by hash |
+| `runtime/kernel/ee_kernel.cpp`, `ipu/movie_hw.cpp`, `iop/snd989_iop.cpp` | rac3 | 18, 18, 14 | small fixes |
+| `src/render/gs/gs_core.*`, `gs_device.h` | rac2 `6f4143d` (2026-10-27, "Metal: native Metal on macOS ...") | 1280, 73 | the composite: the MRP draws the 2D (Deadlocked's D2, no replica in the picture) |
+| `src/render/vk/*`, `src/render/mrp/*` | new (rac2's Vulkan GS device as a start) | (all) | the MRP device; already drawn on `rac::gpu::Device` by `tests/gpu_vk/dl_checks.h` (checks 9 .. 13) |
+| `src/game/lib/*` | rac1 / rac3 pattern | (all) | libkernel, libpad, libmc, libmovie (the player ported by hand), libsif, libhw |
+
+So the PS2 runtime is **rac3's of late October** with a few hundred lines of Deadlocked's own, not a third design. Where rac3's
+form of a group (A5) differs from Deadlocked's file, almost all of the difference is rac3's own work since the fork, which
+Deadlocked gains by taking the form. One check against an easy reading: `vu1.cpp` is nearer the engine's rac1 form (195 lines)
+than its rac3 form (435), but its own lines against rac3's October file are 38; the distance to the rac3 form is rac3's later
+work (M-series), not a sign that Deadlocked is rac1's.
+
+## 2. The PS2 runtime: which form each group takes
+
+The groups as `RAC_GAME_PS2_GROUPS` names them ([a5.md](a5.md), chain up to `a5-gs-emu` `e90a446`). Deadlocked would set:
+
+| group | form | Deadlocked's own lines to carry | how |
+|---|---|---|---|
+| `xgkick`, `sif`, `ee_callback`, `iop_ram`, `vif_unpack` | shared | renames | none |
+| `ee_memory` | shared, rac3's variants | 8 + 10 | none: the header's compile definitions as rac3's |
+| `ee_fpu` | shared | 93 | the engine's `ps2_fpu.h` already has `EeRounding` and the AArch64 FZ path (`RAC_PS2_FPU_ARM_FZ`, rac1's): set to 1; compare the two FZ paths line by line |
+| `ee_interp` | rac3's side | 57 | the MMI halfword ops join the engine's interpreter for every game (they are R5900 instructions, not game behaviour); oracle batch |
+| `vu_interp`, `vu0`, `vu1` | rac3's | 10, 30, 38 | the self-check (`DL_VU_SELFCHECK`, as rac3's `RAC3_VU_SELFCHECK`) stays in the game, as rac3's does; its own lines in `vu0` / `vu1` are read against rac3's forms first |
+| `ee_hw`, `ee_kernel` | rac3 forms | 12, 18 | rac3's form is the later version of the same file (Deadlocked's own lines are 12 and 18): read them against it |
+| `iop` | rac3 form | 65 + 14 | the IRX list is game data: a table in Deadlocked's description, not engine code |
+| `movie` | rac3 form | 18 | the player (`libmovie`) stays the game's; `RAC_KNOB_MOVIE_DECODER` as rac3's |
+| `gs_emu`, `gs_state` | rac3 form, with additions | 152 + 58 | see section 3: this is the open question |
+
+Nothing here needs a Deadlocked form directory (`forms/<group>/deadlocked/`). Every own change is either an R5900 / VU
+correctness fix that belongs to all games, or game data for the description.
+
+## 3. The renderer: the open question
+
+Deadlocked draws through two GS pieces of different origin: rac3's replica (`gs_emu`, the A5 form `gs_emu/rac3`) for the
+local memory the game reads back, and rac2's GPU core (`gs_core`, now the engine's `rac::gs_gpu`) for the picture. The engine has
+two replicas today: the A5 form and `rac::gs` (rac2's `gs_emu` / `gs_raster`, which `gs_gpu` is typed against and rac2's G6
+aliases). To decide with the engine thread:
+
+1. **Which replica feeds `gs_gpu` for Deadlocked.** Either Deadlocked moves to `rac::gs` (as rac2 does in G6; its `gs_emu` own
+   lines move into `rac::gs::Hooks`), or `gs_gpu` takes a second input from the `gs_emu/rac3` form. The first leaves one GPU
+   path; the second keeps rac3's replica, which rac3 also needs. Recommendation: `rac::gs` for the picture (one GPU path), the
+   A5 form only where a game's generated code reads the GS's local memory, until the two replicas converge.
+2. **Where the composite goes.** Deadlocked's ~1280 lines (the MRP draws the 2D, `DL_MRP_COMPOSITE*`, 0 differ on level 1) are
+   an addition rac2 does not have. They fit `gs_gpu` as an option off by default (`RAC_KNOB_GS_GPU_COMPOSITE`, rac2 and rac3
+   unchanged), proved by Deadlocked's own composite check, after G6 lands in rac2.
+3. **The MRP frame per view.** `gs_gpu`'s MRP frame (`init_mrp`, `present_view`, the `view_tan` hook) knows one view.
+   Split screen needs the view's tangents and projection per `ViewId` (rac/core/views.h). The facade already has
+   `set_viewport` per view (gpu-device.md section 5). The change: the hooks that give the frame's view take a `ViewId`, and
+   `kMaxViews == 1` compiles to today's code. RAC3's multiplayer (up to four views) is the first game that can prove it.
+
+## 4. What Deadlocked lacks to be attached: a gate
+
+Every engine bump needs the game's gate (DESIGN.md section 5, rule 1). Deadlocked has the checks, not the gate that runs them.
+A first gate, from what the port already has:
+
+| row | what | from |
+|---|---|---|
+| build | configure and build with `DL_NO_GENERATED=OFF`, 0 warnings new | CMakeLists.txt |
+| VU | level 1, 9500 frames, `DL_VU_SELFCHECK=1`: 0 differ | status.md "The VU programs as C++" |
+| walker | `DL_MRP_WALK_CHECK=2` on level 1: 0 differ | status.md "The MRP" |
+| composite | level 1, 8700 frames, mode 2: 0 differ, the published pictures 0 differ | status.md |
+| tours | `DL_PAD_SCRIPT` runs (the boot to level 1; `DL_LEVEL` on each of the 11 story levels), RAM hashes and `DL_VK_SHOT` pictures against goldens | status.md "Phase 1" |
+| oracle | the R5900 batches the port has | tests (to list) |
+
+The goldens are taken once at `8fb60ae`, before any engine code enters. The gate is the port's to write. This page proposes
+it.
+
+## 5. Order
+
+Each step is a branch. Engine steps keep rac1, rac2 and rac3 byte-identical (their usual proof); Deadlocked steps wait for
+its owner.
+
+| step | where | what | proof |
+|---|---|---|---|
+| E1 | engine | the `ViewId` in `gs_gpu`'s view hooks (section 3.3), `kMaxViews 1` unchanged | the other games' objects identical; RAC3 split screen later |
+| E2 | engine, after G6 | the composite as a `gs_gpu` option (3.2), from `8fb60ae` | `tests/gs` with Deadlocked's composite compare, off for the others |
+| E3 (done 2026-12-11, branch `dl/e3-ps2-groups`) | engine | `tests/build/deadlocked.cmake` names its groups (section 2) and the FPU knobs (`RAC_KNOB_FPU_ARM_FZ 1`, `RAC_KNOB_FPU_NEAREST_ONCE 1`) | the build test (below) |
+| E4 | engine | the MMI halfword ops and the VU self-check compared and joined where they differ | the oracle batches of rac1 / rac3; their gates |
+| D0 | Deadlocked | the gate (section 4) and its goldens at `8fb60ae` | itself |
+| D1 | Deadlocked | `engine/` submodule; `platform`, `io`, `jobs`, `profiler` (lanes, rac2's `.def`), `pad` (SDL GUIDs, DESIGN 12.1) | the gate |
+| D2 | Deadlocked | the PS2 groups of section 2, its `runtime/` removed | the gate, the oracle |
+| D3 | Deadlocked | the renderer on `gs_gpu` and the facade device (section 3) | the gate's composite and pictures |
+
+E1 .. E4 can start now: none needs Deadlocked's repository. D0 .. D3 come after RAC1 and RAC3 finish their native
+porting (the user's order, 2026-12-10), and need Matteo.
+
+## 6. Not the engine's
+
+Missions (the 0xc68-byte level header, 256 mission slots), the bots, the weapon mods, the vehicles and DreadZone's presentation
+are game code and stay in Deadlocked. Its 14 code images and the co-op ids (+20) belong in its description (stage D's level
+table). Online play stays out (DESIGN.md 12.5; [online.md](online.md) for a later `rac::net`).
+
+## 7. E3's build test (2026-12-11)
+
+`tests/build` with `GAME=deadlocked`, `NO_GL=ON`, the modules `io platform pad profiler jobs vk ps2` and the groups of
+section 2, on `a5-gs-emu` `e90a446` merged with `engine-1.0` `edabd0f` (branch `dl/e3-ps2-groups`): every object compiles
+(gcc, `-Wall -Wextra -Wpedantic`), the PS2 library's 255 functions in namespace `dl`, no new warning beyond the ones rac3's
+description gives (`__int128` in `ee_interpreter.cpp`, one unused variable in `vu_interpreter.cpp`).
+
+One finding: the group `iop`'s rac3 form does not compile against **Deadlocked's own 989snd** (`third_party/989snd` at
+`8fb60ae`). rac3's form calls `snd::Player::Tick(out, frames, multi, channels, hp, hp_multi)` (rac3's multichannel and
+high-precision mix); Deadlocked's copy of 989snd is older (`player.h`, `synth.*`, `voice.*` differ). With rac3's 989snd as the
+headers (`GAME_DIR` pointed at rac3 for the third-party headers only) the group compiles. So at its step D2 Deadlocked takes rac3's
+989snd with the `iop` group, or the group gets a knob for the older `Tick`; the first is simpler (989snd is vendored and the same
+library). Its sound is then checked by the gate's tours (WAV).

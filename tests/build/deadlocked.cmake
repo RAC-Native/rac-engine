@@ -25,3 +25,11 @@ set(RAC_KNOB_FIBERS 1)
 set(RAC_KNOB_THREAD_NAMES 1)
 set(RAC_KNOB_JOBS_ONE_CALLER 0)
 set(RAC_KNOB_VK_RAY_TRACING 0)
+# The PS2 runtime (A5, docs/deadlocked.md section 2): Deadlocked's runtime/ is rac3's of 2026-10-20 .. 28 with few lines of its
+# own, so it takes rac3's forms; its FPU differences are the engine's knobs (the AArch64 FZ as rac1 / rac2, the testing switch
+# read once). Proposals until its gate runs them.
+if(NOT DEFINED RAC_GAME_PS2_GROUPS)
+    set(RAC_GAME_PS2_GROUPS xgkick ee_memory ee_interp vu_interp vu0 sif gs_state=rac3 ee_hw=rac3 ee_kernel=rac3 vu1=rac3 iop=rac3 movie=rac3 gs_emu=rac3)
+endif()
+set(RAC_KNOB_FPU_ARM_FZ 1)
+set(RAC_KNOB_FPU_NEAREST_ONCE 1)
