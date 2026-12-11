@@ -102,6 +102,38 @@ rac_engine_add_module(ps2 SOURCES ${_ps2_sources} PRIVATE_DEPS rac::core DEPS ra
 if(_ps2_form_dirs)
     target_include_directories(rac_ps2 PUBLIC ${_ps2_form_dirs})
 endif()
+# (group iop) the IOP's sound servers run on OpenGOAL's 989snd: the game's target opengoal_989snd (its third_party/989snd), made
+# before the engine, as glad and volk are
+if("iop" IN_LIST _ps2_seen)
+    if(NOT TARGET opengoal_989snd)
+        message(FATAL_ERROR "rac-engine: ps2 group iop needs the game's target opengoal_989snd (OpenGOAL's 989snd), made before the engine.")
+    endif()
+    target_link_libraries(rac_ps2 PRIVATE opengoal_989snd)
+endif()
+# (group movie) the movies' MPEG-2 pictures (docs/a5-gs-movie.md section 1):
+#   RAC_KNOB_MOVIE_DECODER  0 / 1   none (a movie cannot be opened: the game's "Can't Open movie" path); FFmpeg's libavcodec, the
+#                                   game's target ffmpeg_avcodec (libavcodec and libavutil), made before the engine. Unset: 1
+#                                   when that target exists, else 0 (the games' "when pkg-config finds it"). (2, a built-in
+#                                   decoder, rac1's Wii U: later)
+if("movie" IN_LIST _ps2_seen)
+    if(NOT DEFINED RAC_KNOB_MOVIE_DECODER)
+        if(TARGET ffmpeg_avcodec)
+            set(RAC_KNOB_MOVIE_DECODER 1)
+        else()
+            set(RAC_KNOB_MOVIE_DECODER 0)
+        endif()
+    endif()
+    if(NOT "${RAC_KNOB_MOVIE_DECODER}" MATCHES "^[01]$")
+        message(FATAL_ERROR "rac-engine: RAC_KNOB_MOVIE_DECODER is 0 or 1; it is '${RAC_KNOB_MOVIE_DECODER}'.")
+    endif()
+    if(RAC_KNOB_MOVIE_DECODER EQUAL 1)
+        if(NOT TARGET ffmpeg_avcodec)
+            message(FATAL_ERROR "rac-engine: RAC_KNOB_MOVIE_DECODER 1 needs the game's target ffmpeg_avcodec (libavcodec, libavutil), made before the engine.")
+        endif()
+        target_link_libraries(rac_ps2 PRIVATE ffmpeg_avcodec)
+        target_compile_definitions(rac_ps2 PRIVATE RAC_PS2_MOVIE_AVCODEC=1)
+    endif()
+endif()
 target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_NS=${RAC_GAME_NAMESPACE})
 target_compile_definitions(rac_ps2 PUBLIC "RAC_PS2_ENV_PREFIX=\"${RAC_GAME_ENV_PREFIX}\"")  # (ps2_fpu.h's variables)
 # ee_memory.h's variants (docs/a5.md): PUBLIC definitions, because the game's units include the header. Unset: rac3's code.
