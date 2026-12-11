@@ -801,3 +801,34 @@ possible per room later.
 **Steps (engine):** F1 progress events with a toy game test (four machines, random events, equal merged state);
 F2 rooms (two rooms, a member moving between them, hashes per room equal to single-machine references). The game's
 steps (F0 progress map, F3-F7) are in rac1 `docs/multiplayer-modes.md` 9.
+
+### 9.22 Co-op for N players: the engine's model (design, 2026-12-11)
+
+Daino, 2026-12-11: the synced mode of 9.21 is the games' co-op: Deadlocked's co-op brought to the other chapters,
+played in split screen and online alike, and sized for more than two players from the start. RAC1, RAC2 and RAC3
+get it built new; Deadlocked's own co-op is adapted onto it later, keeping its original experience for two players and
+allowing more.
+
+**What the engine owns** (one model for every game):
+- **The players.** A table of N players (default cap 4; the cap is the game's: memory, screen parts). Each player has a
+  slot in the lockstep stream (9.11), whether its pad is on this machine (split screen) or another (online): local and
+  network players are the same thing to the game. Drop-in and leave (9.20) add and remove players mid-game.
+- **The views.** One view per local player, 1 to 4 parts of the screen; online, each machine shows its own players'
+  views. The view list and its layouts are the engine's; each view's camera and HUD are the game's, per player.
+- **The rules, as a policy the game fills in.** For each kind of state: shared or per player (RAC1 synced: one
+  inventory, health per hero; Deadlocked: as its co-op is). Deaths: the countdown (a lost player back beside a living
+  one when it ends, the level's soft reset when everyone is down; times per game). Menus: a pause or a shop opened by
+  anyone is everyone's. Targeting: each enemy aims at the nearest living player. Pickups: the player who takes it
+  (shared state then fills the one copy). Scenes: played for everyone.
+- **The game's side**, an interface each game implements: make player k's state current (rac1 today swaps contexts
+  around its one-hero code; a native game holds players as values), the nearest living player to a point, put player
+  k back beside player j, restart the level from its checkpoint, and per player: its camera, its HUD, its pad.
+
+**Deadlocked.** Its co-op already has two heroes in the game's own code. What it assumes about two (arrays of two
+players, the split screen's two halves, the HUD's layout, spawn points, the death countdown, the Gladiator missions'
+scripts) is being asked of the Deadlocked thread; each assumption becomes either an engine table sized N or a game
+change that keeps two players exactly as the original.
+
+**Steps:** C1 the player table and the views over Lockstep (rac1's players.cpp is the first user: its contexts, its
+split screen, its drop-in); C2 the policy table and the deaths' countdown in the engine (rac1 S2 moves there); C3
+Deadlocked's co-op on it for two players (the original's behaviour, byte-checked), then more than two.
