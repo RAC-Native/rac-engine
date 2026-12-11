@@ -28,13 +28,19 @@ git -C "$rac2" archive "$commit" runtime src | tar -x -C "$w/rac2"
 for f in "$w"/rac2/src/render/vk/shaders/*.vert "$w"/rac2/src/render/vk/shaders/*.frag "$w"/rac2/src/render/vk/shaders/*.comp; do
     glslc --target-env=vulkan1.2 -O -mfmt=num "$f" -o "$w/spv/$(basename "$f").spv.inc"
 done
+# (rac2 since 6f99b2a: the GS fragment shaders a second time without the CLUT, cmake/spirv.cmake's NOPAL_SOURCES)
+if grep -q 'nopal.spv.inc' "$w/rac2/src/render/vk/vk_gs_device.cpp"; then
+    for f in gs.frag gs_early.frag gs_simple.frag gs_simple_early.frag gs_fetch.frag gs_dst.frag; do
+        glslc --target-env=vulkan1.2 -O -mfmt=num -DNO_PAL "$w/rac2/src/render/vk/shaders/$f" -o "$w/spv/$f.nopal.spv.inc"
+    done
+fi
 python3 "$here/facade_shaders.py" "$w/rac2/src/render/vk/shaders" "$w/fsh"
 for f in gs.vert gs.frag gs_early.frag gs_fetch.frag gs_dst.frag mrp_gs.vert mrp_gsz.vert tie.vert mrp_tie.vert mrp_tie_inst.vert mrp_tfrag.comp gs_simple.frag gs_simple_early.frag; do
     glslc --target-env=vulkan1.3 -O "$w/fsh/$f" -o "$w/fsh/$f.spv"
 done
 # (rac2's options: tests/build/rac2.cmake's RAC_GAME_REQUIRED_OPTIONS)
 opts="-std=c++20 -O2 -ffp-contract=off -fno-strict-aliasing -frounding-math -DNDEBUG"
-inc="-I$w/rac2 -I$w/rac2/src -I$w/spv -I$VOLK -I$VK_HEADERS -DVK_NO_PROTOTYPES -include volk.h"
+inc="-I$w/rac2 -I$w/rac2/src -I$engine/src -I$w/spv -I$VOLK -I$VK_HEADERS -DVK_NO_PROTOTYPES -include volk.h"
 objs=""
 for f in runtime/gs/gs_emu.cpp runtime/gs/gs_raster.cpp src/render/gs/gs_core.cpp src/render/vk/vk_gs_device.cpp src/render/vk/vk_tfrag.cpp; do
     o="$w/o/rac2_$(basename "$f" .cpp).o"
