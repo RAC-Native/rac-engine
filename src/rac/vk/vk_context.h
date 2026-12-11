@@ -145,7 +145,8 @@ const std::vector<GpuInfo>& list_gpus();
 std::string device_name();
 // The GPU the player chose (name and UUID, from the preferences; both empty: Automatic), read by init: the device is tried first,
 // and when it is not there or cannot run the renderer the automatic choice is used, with the reason in the log's [gpu] lines.
-// <PREFIX>GPU=<index|name part|auto> overrides it
+// <PREFIX>GPU=<index|name part|UUID part|auto> overrides it; with RAC_KNOB_VK_GPU_CHOICE 2 also =integrated or =discrete (the
+// first device of that kind in the driver's list), and set_gpu_choice("integrated" or "discrete", "") the same
 void set_gpu_choice(const std::string& name, const std::string& uuid);
 // The host's hook called once when the device is lost (VK_ERROR_DEVICE_LOST), with where it was seen
 void set_device_lost_hook(void (*fn)(const char* where));

@@ -92,7 +92,10 @@ What the description contains, by stage:
       and taken again on a thread of its own at most every 5 s (Windows only). Since A1, in `platform`;
     - `RAC_KNOB_VK_RAY_TRACING`: 0 off (rac3), 1 read from `RT` (rac1). Since A2, in `vk`;
     - `RAC_KNOB_VK_GPU_CHOICE`: 0 the Automatic choice only (rac3, and the default when unset), 1 rac1's GPU row (`list_gpus`,
-      `set_gpu_choice`, `device_name`, `<PREFIX>GPU`, the `[gpu]` lines). In `vk`;
+      `set_gpu_choice`, `device_name`, `<PREFIX>GPU`, the `[gpu]` lines), 2 as 1 and a kind too (`<PREFIX>GPU=integrated` or
+      `=discrete`, `set_gpu_choice("integrated", "")`: the first device of that kind; for a machine whose integrated GPU is the
+      performance target while a discrete eGPU is kept for other work). Unpicked, every value keeps the Automatic choice
+      (discrete 100, integrated 50). In `vk`;
     - `RAC_KNOB_VK_PERF`: 1 rac3's M34 .. M58 as rac3 has them (the default when unset), 0 rac1's device and frames: the extra
       features never turned on and each of those switches off unless set to 1. In `vk`;
     - `RAC_GAME_VK_APPLE_SOURCES` (optional): on macOS the game's own implementation of `rac/vk/vk_context.h` (rac1's Metal renderer)

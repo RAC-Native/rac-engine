@@ -10,7 +10,8 @@
 #                             when the GPU is lost
 # and two with rac3's value when unset:
 #   RAC_KNOB_VK_GPU_CHOICE    0 the Automatic choice only (rac3); 1 rac1's GPU row: list_gpus, set_gpu_choice, device_name, <PREFIX>GPU
-#                             and the log's [gpu] lines (vk_context.h)
+#                             and the log's [gpu] lines (vk_context.h); 2 as 1, and also a kind: <PREFIX>GPU=integrated or =discrete,
+#                             set_gpu_choice("integrated" or "discrete", "") (the first device of that kind; the default stays Automatic)
 #   RAC_KNOB_VK_PERF          1 rac3's M34 .. M58 (its docs/performance.md) as rac3 has them: the device's extra features turned on
 #                             where it has them (vertexPipelineStoresAndAtomics, drawIndirectCount, dynamic rendering local read,
 #                             image compression control, and color write enable unless PERF_WORLD_DYN=0), and the switches
@@ -30,7 +31,10 @@ endif()
 if("${RAC_GAME_RENDERER_ROW}" STREQUAL "" OR "${RAC_GAME_RENDERER_ROW}" MATCHES "[%\"\\]")  # (it goes into a printf format)
     message(FATAL_ERROR "rac-engine: vk needs RAC_GAME_RENDERER_ROW (where the game's options choose the renderer, plain words: src/rac/vk/CMakeLists.txt).")
 endif()
-foreach(knob RAC_KNOB_VK_GPU_CHOICE RAC_KNOB_VK_PERF RAC_KNOB_VK_GLFW RAC_KNOB_VK_IMGUI)
+if(DEFINED RAC_KNOB_VK_GPU_CHOICE AND NOT "${RAC_KNOB_VK_GPU_CHOICE}" MATCHES "^[012]$")
+    message(FATAL_ERROR "rac-engine: RAC_KNOB_VK_GPU_CHOICE is '${RAC_KNOB_VK_GPU_CHOICE}' (0, 1 or 2: src/rac/vk/CMakeLists.txt).")
+endif()
+foreach(knob RAC_KNOB_VK_PERF RAC_KNOB_VK_GLFW RAC_KNOB_VK_IMGUI)
     if(DEFINED ${knob} AND NOT "${${knob}}" MATCHES "^[01]$")
         message(FATAL_ERROR "rac-engine: ${knob} is '${${knob}}' (0 or 1: src/rac/vk/CMakeLists.txt).")
     endif()
