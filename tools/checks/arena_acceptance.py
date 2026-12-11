@@ -67,15 +67,19 @@ run holds that file's lock (flock), as rac1's gate runs do, one game at a time o
 compiler (static), the game's tools/behav_trace (tours), systemd-run where --memory is given.
 """
 import argparse
+import atexit
+import collections
 import filecmp
 import json
 import math
 import os
 import re
 import shutil
+import signal
 import stat
 import struct
 import subprocess
+import time
 import sys
 
 ENGINE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -1050,9 +1054,242 @@ def parity(a):
     return bad
 
 
+def editmode(a):
+    """The game's edit mode (docs/editor.md, "The in-game edit mode", step E1) on a game built with it
+    (tests/build/rac1/m5-edit.patch): the Arena composed by the game's setup, then the game with --edit, driven through
+    tools/editor/edit_link.py:
+    - arena_entities: held at the first frame after the Arena's start, what the game lists against the level source
+      (level.txt through tools/editor/level_model.py, its offset added): every object, moby, trigger of the level's main
+      part and the hero at its place; the rest named (a section's, not loaded; kinds the game does not list yet; what the
+      game or the plugin added);
+    - arena_play: the same run held, stepped, asked for its entities, held again, then played to a frame: its behaviour
+      trace byte-identical to the run without --edit (an edit session does not change the game);
+    - veldin_entities: Veldin's mobys against its gameplay file (tools/cook/rac3_gameplay.py): each uid there, at its
+      place or named."""
+    sys.path.insert(0, os.path.join(ENGINE, "tools", "editor"))
+    sys.path.insert(0, os.path.join(ENGINE, "tools", "cook"))
+    import edit_link  # noqa: E402
+    import level_model  # noqa: E402
+    out = os.path.abspath(a.out)
+    os.makedirs(out, exist_ok=True)
+    sys.path.insert(0, os.path.join(a.game, "tools", "behav_trace"))
+    import verify_trace  # noqa: E402  (the game's)
+    d = os.path.join(out, "game")
+    private_assets(a.assets, os.path.join(d, "assets"))
+    mods = os.path.join(d, "mods")
+    shutil.rmtree(mods, ignore_errors=True)
+    shutil.copytree(os.path.join(os.path.abspath(a.mods), "night-arena"), os.path.join(mods, "night-arena"))
+    src = os.path.abspath(a.engine_arena) if a.engine_arena else os.path.join(mods, "night-arena", "plugin")
+    tmp = os.path.join(out, "plugin-src")
+    shutil.rmtree(tmp, ignore_errors=True)
+    shutil.copytree(src, tmp, ignore=shutil.ignore_patterns("prebuilt"))
+    lib = build_plugin(tmp, PROFILE, os.path.join(out, "plugin"))
+    pdir = os.path.join(mods, "night-arena", "plugin")
+    shutil.rmtree(pdir)
+    os.makedirs(os.path.join(pdir, "prebuilt"))
+    shutil.copyfile(lib, os.path.join(pdir, "prebuilt", os.path.basename(lib)))
+    r = subprocess.run(f"cd {a.game} && env RAC1_DEBUG_TOOLS=1 RAC1_ASSETS={d}/assets RAC1_MODS_DIR={mods} "
+                       f"./build/rac1-native --setup --level-mods", shell=True, capture_output=True, text=True)
+    bad = say(r.returncode == 0, "the Arena composed by the game's setup")
+    scope = f"systemd-run --user --scope -q -p MemoryMax={a.memory} -p MemorySwapMax=0 " if a.memory else ""
+    lock = f"flock {a.lock} " if a.lock else ""
+    base = (f"RAC1_HEADLESS=1 RAC1_NO_MOVIES=1 RAC1_DEBUG_TOOLS=1 RAC1_ASSETS={d}/assets RAC1_MODS_DIR={mods} ")
+    arena = "RAC1_MODS=1 RAC1_MOD_CODE=1 RAC1_GOTO=night-arena@60 RAC1_SECTION_SYNC=1 "
+    only = set(a.only.split(",")) if a.only else None
+
+    games = []
+    atexit.register(lambda: [os.killpg(g.pid, signal.SIGKILL) for g in games if g.poll() is None])
+
+    def start(name, env, edit=True, frames=None):
+        log = os.path.join(d, name + ".log")
+        if os.path.exists(log):
+            os.remove(log)
+        tr = os.path.join(d, name + ".r1bt")
+        # (an edit session ends when the editor says; RAC1_FRAMES bounds it all the same, should the check stop first)
+        cmd = (f"cd {a.game} && exec {lock}{scope}env {base}{env}RAC1_BEHAV_TRACE={tr} "
+               + f"RAC1_FRAMES={frames or 30000} " + "./build/rac1-native" + (" --edit 0" if edit else "")
+               + f" > {log} 2>&1")
+        p = subprocess.Popen(cmd, shell=True, start_new_session=True)  # (its own group: killed whole should the check stop)
+        games.append(p)
+        return p, log, tr
+
+    def session(name, env):
+        p, log, tr = start(name, env)
+        link = edit_link.GameLink(edit_link.port_from_log(log), timeout=900)
+        return p, log, tr, link
+
+    def near(p, q, eps=2e-3):
+        return all(abs(x - y) <= eps for x, y in zip(p, q))
+
+    if not only or "arena_entities" in only:
+        p, log, tr, link = session("arena_entities", arena)
+        hello = link.request("hello")
+        early = link.request("entities")
+        link.request("play", until="level", id="night-arena")
+        ev = link.wait_event("paused")
+        got = link.request("entities")
+        link.request("quit")
+        link.close()
+        p.wait()
+        with open(os.path.join(d, "arena_entities.json"), "w") as f:
+            json.dump(got, f, indent=1)
+        bad += say(hello.get("ok") and hello.get("game") == "rac1" and hello.get("frame") == 0 and hello.get("paused"),
+                   f"hello: held at frame {hello.get('frame')}, {hello.get('game')}")
+        bad += say(early.get("ok") is True, "entities answered while held before the first frame")
+        model = level_model.LevelModel(os.path.join(mods, "night-arena", "level", "level.txt"))
+        off = level_offset(os.path.join(mods, "night-arena", "level", "level.txt"))
+        ents = got.get("entities", [])
+        used = set()
+        present, settled, missing, section, unlisted = [], [], [], [], {}
+        for e in model.entities():
+            kind = e.kind
+            if e.section is not None:
+                section.append(e)
+                continue
+            if kind not in ("object", "moby", "trigger", "hero"):
+                unlisted[kind] = unlisted.get(kind, 0) + 1
+                continue
+            pts = e.points() if hasattr(e, "points") else []
+            where = [v + o for v, o in zip(pts[0], off)] if pts else None
+            want_name = None
+            if kind == "object":
+                for arg in e.args:
+                    if arg.startswith("name="):
+                        want_name = arg[5:]
+            if kind == "trigger":
+                want_name = e.args[0]
+                lo = [min(u, v) for u, v in zip(where, [v + o for v, o in zip(pts[1], off)])]
+
+            def matches(g, eps):
+                if kind == "trigger":
+                    return g["id"] == want_name and near(g["pos"], lo, eps)
+                if kind == "object" and want_name is not None:
+                    return g["id"] == want_name and near(g["pos"], where, eps)
+                if kind in ("object", "moby"):
+                    return g["class"] == e.args[0] and near(g["pos"], where, eps) and not (kind == "object" and g["id"])
+                return near(g["pos"], where, eps)
+
+            hit = None
+            # (exact first; then within a unit: placed where the source says, then moved by the game's code at its load -
+            # a crate settled on the ground, the hero put at the level's arrival)
+            for eps in (2e-3, 1.0):
+                hit = next((i for i, g in enumerate(ents) if i not in used and g["kind"] == kind and matches(g, eps)), None)
+                if hit is not None:
+                    break
+            if hit is None:
+                missing.append(f"{e.id} {kind} {' '.join(e.args[:4])}")
+            else:
+                used.add(hit)
+                if eps > 2e-3 and not near(ents[hit]["pos"], where if kind != "trigger" else ents[hit]["pos"]):
+                    d3 = [round(g - w, 3) for g, w in zip(ents[hit]["pos"], where)]
+                    settled.append(f"{e.id} {kind} {e.args[0] if e.args else ''} by {d3}")
+                else:
+                    present.append(e)
+        extra = {}
+        for i, g in enumerate(ents):
+            if i not in used and not (g["kind"] == "moby" and g.get("state", 0) < 0):
+                extra[g["kind"]] = extra.get(g["kind"], 0) + 1
+        bad += say(ev.get("frame", 0) > 0 and not missing,
+                   f"arena_entities: held at frame {ev.get('frame')} (the level's start); of the level source's main "
+                   f"part {len(present)} at their place, {len(settled)} moved by their code at the load"
+                   + (f", MISSING: {missing}" if missing else ""))
+        if settled:
+            print(f"NOTE  arena_entities: moved by their code at the load: {settled}", flush=True)
+        print(f"NOTE  arena_entities: not in the main part ({len(section)}, a section's: loaded when entered); kinds "
+              f"not listed yet {unlisted}; the game's beside them {extra} (the plugin's and the code's, the pools)",
+              flush=True)
+
+    if not only or "arena_play" in only:
+        frames = 2200
+        p, log, tr0 = start("arena_play_plain", arena, edit=False, frames=frames)
+        p.wait()
+        p, log, tr, link = session("arena_play", arena)
+        link.request("step", n=7)
+        link.wait_event("paused")
+        held = link.request("hello")["frame"]
+        link.request("play", until="level", id="night-arena")
+        link.wait_event("paused")
+        link.request("entities")
+        time.sleep(1.0)  # (held: host frames drawn, no game frame)
+        link.request("step", n=3)
+        link.wait_event("paused")
+        link.request("entities")
+        time.sleep(1.0)
+        link.request("play", until=frames)
+        end = link.wait_event("paused")
+        link.request("quit")
+        link.close()
+        p.wait()
+        try:
+            same, msg = verify_trace.compare_files(tr0, tr, 0.0, 5)
+            msg = msg.strip().splitlines()[-1][:70]
+        except ValueError as e:
+            same, msg = False, str(e)[:70]
+        bad += say(same and held == 7 and end.get("frame") == frames,
+                   f"arena_play: held at {held} after step 7, held twice in the level, played to {end.get('frame')}: "
+                   f"trace against the run without --edit: {msg}")
+
+    if not only or "veldin_entities" in only:
+        doc = os.path.join(d, "veldin.json")
+        subprocess.run([sys.executable, os.path.join(ENGINE, "tools", "cook", "rac3_gameplay.py"), "rac1-to-json",
+                        os.path.join(d, "assets"), "0", doc], check=True, capture_output=True)
+        import gameplay_model  # noqa: E402
+        want = {e.record["uid"]: (e.record["class"], e.position())
+                for e in gameplay_model.GameplayModel(doc).entities() if e.kind == "moby"}
+        p, log, tr, link = session("veldin_entities", "RAC1_MODS=0 RAC1_GOTO=0@80 ")
+        link.request("play", until="level", id=0)
+        ev = link.wait_event("paused")
+        got = link.request("entities")
+        link.request("quit")
+        link.close()
+        p.wait()
+        with open(os.path.join(d, "veldin_entities.json"), "w") as f:
+            json.dump(got, f, indent=1)
+        # (the level's mobys by their id, "moby:<uid>"; the code's spawned ones are "moby@<slot>")
+        by_uid = {int(g["id"].split(":")[1]): g for g in got.get("entities", [])
+                  if g["kind"] == "moby" and g["id"].startswith("moby:")}
+        spawned = sum(1 for g in got.get("entities", []) if g["kind"] == "moby" and g["id"].startswith("moby@")
+                      and g.get("state", 0) >= 0)
+        # (held the frame after the level's start: its mobys' code has run once. A crate or a bolt box drops onto the
+        # ground (its x and y kept, its z by up to 2); birds, the ship, the debris move on their own)
+        at, settled, moved, gone, wrong = 0, 0, [], [], []
+        moved_classes = collections.Counter()
+        for uid, (cls, pos) in sorted(want.items()):
+            g = by_uid.get(uid)
+            if g is None or g.get("state", 0) < 0:
+                gone.append(uid)
+            elif str(cls) != g["class"]:
+                wrong.append(uid)
+            elif near(g["pos"], pos):
+                at += 1
+            elif near(g["pos"][:2], pos[:2]) and abs(g["pos"][2] - pos[2]) <= 2.1:
+                settled += 1
+            else:
+                moved.append(f"{uid} (class {cls})")
+                moved_classes[cls] += 1
+        extra = sum(1 for uid, g in by_uid.items() if uid not in want and g.get("state", 0) >= 0) + spawned
+        bad += say(ev.get("frame", 0) > 0 and not wrong and not gone and (at + settled) * 3 >= len(want) * 2,
+                   f"veldin_entities: {len(want)} mobys in the gameplay file, each found by its uid with its class: {at} at "
+                   f"their place, {settled} dropped to the ground, {len(moved)} moved by their code, {len(gone)} not in "
+                   f"play, {len(wrong)} of another class; {extra} the game's beside them")
+        if moved or gone:
+            print(f"NOTE  veldin_entities: moved by class {dict(moved_classes)}; not in play "
+                  f"{gone[:12]}{' ...' if len(gone) > 12 else ''}", flush=True)
+    return bad
+
+
+def level_offset(path):
+    """level.txt's `offset x y z` (added to every coordinate by the composer), else 0 0 0."""
+    for line in open(path, encoding="utf-8"):
+        w = line.split("#", 1)[0].split()
+        if len(w) == 4 and w[0] == "offset":
+            return tuple(float(v) for v in w[1:])
+    return (0.0, 0.0, 0.0)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("layer", choices=("static", "tours", "editor", "levels", "parity"))
+    ap.add_argument("layer", choices=("static", "tours", "editor", "levels", "parity", "editmode"))
     ap.add_argument("--game", required=True)
     ap.add_argument("--plugin")
     ap.add_argument("--assets")
@@ -1075,6 +1312,10 @@ def main():
         if not a.plugin:
             ap.error("static needs --plugin")
         bad = static(a)
+    elif a.layer == "editmode":
+        if not (a.assets and a.mods):
+            ap.error("editmode needs --assets and --mods")
+        bad = editmode(a)
     elif a.layer == "parity":
         if not (a.assets and a.mods and a.reference_game and a.reference_assets):
             ap.error("parity needs --assets, --mods, --reference-game and --reference-assets")

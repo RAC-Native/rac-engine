@@ -151,6 +151,19 @@ and RAC2 and Deadlocked later.
 | E5 | the editor drives it: select in either window, drag the gizmo, Save, Cook, reload | `arena_acceptance.py editor`'s legs run through the edit mode: the cooked level the same bytes as today's path |
 | E6 | RAC3 | after M8 and RAC3's own `--edit` |
 
+**E1 done (2026-12-11).** The engine's side is `rac::edit` (`src/rac/edit`: the link, JSON lines on 127.0.0.1, and the
+clock that holds, steps and plays the game; opt-in module `edit`, `tests/edit` with a stand-in game) and
+`tools/editor/edit_link.py` (the editor's end). rac1's side is `tests/build/rac1/m5-edit.patch` (over m3-typed and
+m4-cooker; `src/host/edit_mode.{h,cpp}`, `--edit [port]`), for rac1's thread and its gate. Ids: a level.txt object by its
+name, a trigger or path by its name, a level moby `moby:<uid>`, a moby the game's code spawned `moby@<slot>`.
+`arena_acceptance.py editmode` passes: held at frame 0 and answering; the Arena held at its start (frame 1469) with the
+level source's 73 main-part entities found, 62 at their place and 11 moved by their code at the load (crates and the hero
+set on the ground); held, stepped, played to 2200 frames with a trace byte-identical to the same run without `--edit`;
+Veldin's 296 mobys each found by uid with its class, 112 at their place, 116 dropped to the ground the frame after the
+start, 68 moved by their own code (birds, the ship, debris). A headless game with no editor for 120 s quits, one whose
+editor's link closes holds, and the check kills its games as a process group, so a driver that dies leaves nothing
+running. Not yet: ships, checkpoints, rails and entries in `entities` (the Arena's 9 of them).
+
 ### Risks
 
 - **Replays and the journal**: rac1's renderer replays code inside a journal of memory. Live edits are made paused and

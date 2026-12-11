@@ -1,0 +1,443 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -102,7 +102,7 @@
+ set(RAC_GAME_TRACE_ID 0)            # (the behaviour trace's header word: the goldens hold 0)
+ set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (checked by the engine)
+ # (the modules taken from the engine so far; the rest of the description comes with each later module)
+-set(RAC_GAME_MODULES pad platform io audio vk_safety profiler jobs vk verify content)  # (M1: content, engine docs/modding.md)
++set(RAC_GAME_MODULES pad platform io audio vk_safety profiler jobs vk verify content edit)  # (M1: content, engine docs/modding.md)
+ # (the profiler's stages, workers, parts and options: R&C1's file, also on the game's include path as <rac_game/...>)
+ set(RAC_GAME_PROFILER_ZONES ${CMAKE_CURRENT_SOURCE_DIR}/src/rac_game/profiler_zones.def)
+ # (the knobs, RAC1's behaviour where rac3-native-game's differs: the engine's src/rac/<module>/CMakeLists.txt)
+@@ -510,6 +510,7 @@
+     src/host/host_input.cpp
+     src/host/host_language.cpp
+     src/host/sim_script.cpp
++    src/host/edit_mode.cpp
+     src/host/sim_autopilot.cpp
+     src/host/update_check.cpp
+     src/host/progress.cpp
+@@ -530,6 +531,7 @@
+     add_executable(rac1-native ${RAC1_HOST_SOURCES})
+ endif()
+ target_link_libraries(rac1-native PRIVATE rac1_runtime rac1_game rac1_setup miniaudio_headers)
++target_link_libraries(rac1-native PRIVATE $<LINK_ONLY:rac::edit>)  # (E1: the edit mode's link, src/host/edit_mode.cpp; the engine's docs/editor.md)
+ target_link_libraries(rac1-native PRIVATE rac::pad)  # (the engine's: the gamepad's rumble and a DualSense's report; src/host/rumble.h, dualsense.h forward)
+ target_link_libraries(rac1-native PRIVATE rac::platform)  # (the engine's: the operating system; src/platform/platform.h forwards)
+ target_link_libraries(rac1-native PRIVATE rac::audio)  # (the engine's: the high-precision mix's limiter; src/host/audio_limiter.h forwards)
+--- a/src/host/orig_main.cpp
++++ b/src/host/orig_main.cpp
+@@ -93,6 +93,7 @@
+ #include <game/enhance/hero_modes.h>
+ #include <host/level_slots.h>
+ #include <host/mod_code.h>
++#include <host/edit_mode.h>
+ #include <host/host_window.h>
+ #include <host/host_gpu_watch.h>
+ #include <game/enhance/controls.h>
+@@ -1638,6 +1639,7 @@
+         overlay_entry_start();
+     }
+     std::printf("[orig] level %d started: mode %d, mobys %08x..%08x\n", level, lw(OV(0x0015f5c4)), lwu(OV(0x0015ffd8)), lwu(OV(0x0015ffdc)));
++    rac1::edit_mode::level_started(level);  // (the edit mode's level_loaded: nothing when it is off)
+     return true;
+ }
+ 
+@@ -2586,6 +2588,10 @@
+         return 1;
+     }
+     const bool headless = std::getenv("RAC1_HEADLESS") != nullptr;
++    // the edit mode (edit_mode.h): --edit [port], the engine's editor's view; off, nothing of it runs
++    int edit_port = 0;
++    const bool edit = rac1::edit_mode::wanted(argc, argv, edit_port);
++    if (edit && !rac1::edit_mode::start(edit_port)) return 1;
+     // the game's own start (the boot module): by default in a window when no level is
+     // asked for; RAC1_BOOT=0 / 1 decides
+     bool boot = !headless && !level_asked;
+@@ -2609,7 +2615,7 @@
+     rac1::update_check::start(headless);
+     rac1::progress::start(headless);  // (the launcher's progress.json: host/progress.h)
+     if (const char* ck = std::getenv("RAC1_CLOCK")) g_host_clock_fixed = static_cast<std::time_t>(std::strtoll(ck, nullptr, 0));
+-    const uint64_t max_frames = std::getenv("RAC1_FRAMES") ? std::strtoull(std::getenv("RAC1_FRAMES"), nullptr, 10) : (headless ? 300 : 0);
++    const uint64_t max_frames = std::getenv("RAC1_FRAMES") ? std::strtoull(std::getenv("RAC1_FRAMES"), nullptr, 10) : (headless && !edit ? 300 : 0);  // (an edit session ends when the editor says)
+ 
+     // EE memory with the base ELF image; the level overlay's image (what the base ELF's loader
+     // reads from the disc).
+@@ -3071,6 +3077,7 @@
+                 std::printf("[camera] %u type %d (id %d) trigger %u prio %u pos %.1f %.1f %.1f\n", i, lh(c + 0x8c), lh(c + 0x86), lwu(c + 0x74), lbu(c + 0x7c), lwc1(c + 0x30), lwc1(c + 0x34), lwc1(c + 0x38));
+         }
+     std::printf("[orig] level %d started: mode %d, mobys %08x..%08x\n", level, lw(OV(0x0015f5c4)), lwu(OV(0x0015ffd8)), lwu(OV(0x0015ffdc)));
++    rac1::edit_mode::level_started(level);  // (the edit mode's level_loaded: nothing when it is off)
+     if (std::getenv("RAC1_MUSIC_ON") != nullptr) {  // testing: the music's pause lifted at once (0x265860), as a menu
+         music_volumes_default();                      // closing or the end of a landing (0x290960) does
+         std::printf("[orig] RAC1_MUSIC_ON: the music unpaused (0x265860)\n");
+@@ -3321,6 +3328,15 @@
+                 steps = std::min(steps, 8);
+             }
+         }
++        if (edit) {  // (the edit mode: the editor's requests answered, its clock decides this host frame's game frames)
++            steps = rac1::edit_mode::host_frame(steps, frame);
++            if (rac1::edit_mode::quit_asked()) running = false;
++            if (steps == 0) {  // (held: as the debug menu's pause, the frames still drawn)
++                host_paused = true;
++                iop_alone = false;
++                game_time = 0.0;
++            }
++        }
+         audio_out_set_alone(iop_alone);
+         g_last_steps_ms = 0.0;
+         fprof.begin();
+--- a/src/host/mod_code.h
++++ b/src/host/mod_code.h
+@@ -101,6 +101,25 @@
+ // true (the music not changed); false when no track plays (the switch's own)
+ bool mod_code_music_defer(const uint32_t w[15]);
+ 
++// orig: (none) — enhancement: the edit mode's view of the level (src/host/edit_mode.h; the engine's docs/editor.md, "The
++// in-game edit mode"): what the game has placed, as the editor names it
++struct EditEntity {
++    const char* kind = "";   // "object", "trigger", "path", "moby"
++    std::string key;         // the editor's id: an object's or a trigger's or a path's name, a moby's "moby:<uid>"
++    std::string cls;         // an object's class name, a moby's class number
++    float pos[3] = {};       // where it is (a trigger: its low corner; a path: its first point)
++    float hi[3] = {};        // a trigger's high corner
++    bool box = false;
++    int32_t section = 0;     // (an object) the section it is in (0 main's)
++    int32_t uid = -1;        // (a moby) its uid
++    int32_t state = 0;       // (a moby) its state (signed: < 0 not in play)
++    int32_t placed = -1;     // (an object) its object line in level.sdk, -1 spawned
++};
++// orig: (none) — enhancement: the level's objects, triggers and paths (a level mod's), and its mobys (any level's) now
++void mod_code_edit_entities(std::vector<EditEntity>& out);
++// orig: (none) — enhancement: how many levels have started (the plugins' level_start) since the game began
++uint64_t mod_code_level_starts();
++
+ }  // namespace rac1
+ 
+ #endif
+--- a/src/game/enhance/mod_code.cpp
++++ b/src/game/enhance/mod_code.cpp
+@@ -215,6 +215,7 @@
+ Plugin* g_cur = nullptr;   // the plugin whose callback runs (its log's name, its files, its allocations)
+ bool g_tried = false;
+ bool g_in_hud = false;
++uint64_t g_level_starts = 0;  // (the edit mode: levels started, mod_code_level_starts)
+ bool g_started = true;     // the current level's start given (false: at its next frame)
+ int g_level_slot = -1;     // the level the plugins were last told of (its slot)
+ uint32_t g_heap = HEAP;
+@@ -2287,6 +2288,7 @@
+ // the level the plugins see now
+ void level_started() {
+     g_started = true;
++    ++g_level_starts;
+     const int slot = level_slot();
+     g_level_slot = slot;
+     const ModInfo* lm = slot >= kFirstLevelSlot ? mods_level_at_slot(slot) : nullptr;
+@@ -2616,4 +2618,62 @@
+     save_system::item_owner_add(o);
+ }
+ 
++// orig: (none) — enhancement (mod_code.h)
++uint64_t mod_code_level_starts() { return g_level_starts; }
++
++// orig: (none) — enhancement (mod_code.h): read only, the game's memory as it is (the edit mode asks while the game is held)
++void mod_code_edit_entities(std::vector<EditEntity>& out) {
++    out.clear();
++    if (g_sdk.on) {
++        for (size_t i = 0; i < g_sdk.objs.size(); ++i) {
++            const Obj& o = g_sdk.objs[i];
++            if (!o.live) continue;
++            EditEntity e;
++            e.kind = "object";
++            std::string name;
++            if (o.placed >= 0 && param_of(g_sdk.placed[static_cast<size_t>(o.placed)].params, "name", name)) e.key = name;
++            e.cls = o.cls >= 0 && static_cast<size_t>(o.cls) < g_sdk.classes.size() ? g_sdk.classes[static_cast<size_t>(o.cls)].name : "?";
++            for (uint32_t k = 0; k < 3; ++k) e.pos[k] = rd_f(o.moby + 0x10 + 4 * k);
++            e.section = o.section;
++            e.placed = o.placed;
++            out.push_back(std::move(e));
++        }
++        for (const SdkTrigger& t : g_sdk.triggers) {
++            EditEntity e;
++            e.kind = "trigger";
++            e.key = t.name;
++            e.box = true;
++            for (int k = 0; k < 3; ++k) e.pos[k] = t.lo[k], e.hi[k] = t.hi[k];
++            out.push_back(std::move(e));
++        }
++        for (const SdkPath& pa : g_sdk.paths) {
++            if (pa.pts.empty()) continue;
++            EditEntity e;
++            e.kind = "path";
++            e.key = pa.name;
++            for (int k = 0; k < 3; ++k) e.pos[k] = pa.pts[0][static_cast<size_t>(k)];
++            out.push_back(std::move(e));
++        }
++    }
++    const uint32_t base = moby_base();
++    if (base == 0) return;
++    // (the level's mobys come first, in their records' order; a moby the game's code spawned carries no uid of its own
++    // (0, as the level's first record): the first moby with a uid takes "moby:<uid>", a later one "moby@<slot>")
++    std::vector<bool> uid_seen;
++    for (uint32_t m = base; addr_ok(m, 0x100) && lbu(m + 0x20) != 0xff && m < 0x01fe0000u; m += 0x100) {
++        if (obj_of_moby(m) >= 0) continue;  // (an object's carrier: listed as the object)
++        EditEntity e;
++        e.kind = "moby";
++        e.uid = lh(m + 0xb2);
++        const size_t u = static_cast<uint16_t>(e.uid);
++        if (u >= uid_seen.size()) uid_seen.resize(u + 1, false);
++        e.key = uid_seen[u] ? "moby@" + std::to_string((m - base) / 0x100) : "moby:" + std::to_string(e.uid);
++        uid_seen[u] = true;
++        e.cls = std::to_string(lh(m + 0xa6));
++        e.state = static_cast<int8_t>(lbu(m + 0x20));
++        for (uint32_t k = 0; k < 3; ++k) e.pos[k] = lwc1(m + 0x10 + 4 * k);
++        out.push_back(std::move(e));
++    }
++}
++
+ }  // namespace rac1
+--- a/src/host/edit_mode.h
++++ b/src/host/edit_mode.h
+@@ -0,0 +1,39 @@
++// The edit mode (`--edit [port]`): the game as the engine's editor's view (the engine's docs/editor.md, "The in-game edit
++// mode", step E1). The game opens a socket on 127.0.0.1 (rac::edit::Link; the port printed: "[edit] listening on
++// 127.0.0.1:<port>"), starts held before its first game frame, and runs game frames only when the editor asks:
++//   {"cmd":"hello"}                          the game, its level, its frame, the kinds of entity it lists
++//   {"cmd":"pause"} / {"cmd":"play"}         held / running ({"until": <frame>} or {"until": "level"[, "id": <level_id or
++//                                            number>]}: held again at that frame, or at the first frame after (that)
++//                                            level's start)
++//   {"cmd":"step","n":<n>}                   n game frames, one a host frame, then held
++//   {"cmd":"entities"}                       (held only) what the level has placed, each with its kind, its id, its place
++//   {"cmd":"quit"}                           the game ends
++// Each answer is one line of JSON ({"ok":true,...} or {"ok":false,"error":...}); the game also sends events:
++// {"event":"paused","frame":F} when a step or a play's until ends, {"event":"level_loaded",...} with the level's start.
++// Without --edit nothing here runs: the game is what it was (the engine's parity and tours check it).
++#ifndef RAC1_HOST_EDIT_MODE_H
++#define RAC1_HOST_EDIT_MODE_H
++
++#include <cstdint>
++
++namespace rac1::edit_mode {
++
++// orig: (host) `--edit [port]` among the arguments (a player's switch, as --setup: not a testing one): true, the port
++// (0: a free one)
++bool wanted(int argc, char** argv, int& port);
++// orig: (host) the link opened; false (said) when it cannot be
++bool start(int port);
++// orig: (host) the edit mode is on
++bool on();
++// orig: (host) once a host frame, before its game frames: the frames run since the last call counted (events sent),
++// the editor's requests answered; the game frames to run now when the game would run `wanted`, its frame `frame`
++int host_frame(int wanted, uint64_t frame);
++// orig: (host) a level started (its setup done: the game's "[orig] level N started"); the edit mode's level_loaded is
++// sent once its mobys are placed (a level mod's: once its objects are, the plugins' level_start)
++void level_started(int level);
++// orig: (host) the editor asked the game to end
++bool quit_asked();
++
++}  // namespace rac1::edit_mode
++
++#endif
+--- a/src/host/edit_mode.cpp
++++ b/src/host/edit_mode.cpp
+@@ -0,0 +1,200 @@
++// See edit_mode.h.
++#include "edit_mode.h"
++
++#include <game/hero/hero.h>
++#include <host/level_slots.h>
++#include <host/mod_code.h>
++#include <runtime/kernel/ee_memory.h>
++#include <runtime/kernel/mods.h>
++
++#if __has_include(<rac/edit/edit_link.h>)
++#include <rac/edit/edit_link.h>
++#else
++#include "../../engine/src/rac/edit/edit_link.h"
++#endif
++
++#include <json.hpp>  // (nlohmann::json, bundled with TinyGLTF)
++
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <string>
++#include <thread>
++#include <vector>
++
++namespace rac1::edit_mode {
++
++namespace {
++
++bool g_on = false;
++bool g_quit = false;
++rac::edit::Link g_link;
++rac::edit::Clock g_clock(true);
++uint64_t g_last_frame = 0;
++bool g_until_level = false;
++std::string g_until_id;  // (play until a level: its level_id, or its number; empty: any)
++uint64_t g_starts_seen = 0;   // (the plugins' level starts seen, mod_code_level_starts)
++bool g_level_pending = false;  // (a level started, its level_loaded not sent yet)
++int g_level_started = -1;      // (that level's number)
++int g_clients_seen = 0;        // (the editor's clients at the last host frame: the link lost, the game held)
++// (a headless game with no editor for so long quits: a driver that died leaves no game behind)
++constexpr auto kHeadlessAlone = std::chrono::seconds(120);
++std::chrono::steady_clock::time_point g_alone_since = std::chrono::steady_clock::now();
++
++using nlohmann::json;
++
++json level_json() {
++    json j;
++    j["level"] = static_cast<int32_t>(lw(0x0015ed84));
++    const int slot = level_slot();
++    j["slot"] = slot;
++    const ModInfo* lm = slot >= kFirstLevelSlot ? mods_level_at_slot(slot) : nullptr;
++    j["mod"] = lm != nullptr ? lm->folder : "";
++    j["level_id"] = lm != nullptr ? lm->level_id : "";
++    return j;
++}
++
++json pos_json(const float p[3]) { return json::array({p[0], p[1], p[2]}); }
++
++std::string err(const std::string& why) { return json{{"ok", false}, {"error", why}}.dump(); }
++
++std::string answer(const std::string& line, uint64_t frame) {
++    const json q = json::parse(line, nullptr, false);
++    if (q.is_discarded() || !q.is_object() || !q.contains("cmd") || !q["cmd"].is_string()) return err("not a request: {\"cmd\": ...}");
++    const std::string cmd = q["cmd"];
++    json a{{"ok", true}, {"frame", frame}};
++    if (cmd == "hello") {
++        a["game"] = "rac1";
++        a["protocol"] = 1;
++        a.update(level_json());
++        a["paused"] = g_clock.paused() && g_clock.pending() == 0;
++        a["kinds"] = json::array({"hero", "object", "trigger", "path", "moby"});
++    } else if (cmd == "pause") {
++        g_clock.pause();
++        g_until_level = false;
++    } else if (cmd == "play") {
++        g_until_level = false;
++        if (!q.contains("until")) {
++            g_clock.play();
++        } else if (q["until"].is_string() && q["until"] == "level") {
++            g_clock.play();
++            g_until_level = true;
++            g_until_id = q.contains("id") && q["id"].is_string() ? q["id"].get<std::string>()
++                         : q.contains("id") && q["id"].is_number_integer() ? std::to_string(q["id"].get<int>()) : "";
++        } else if (q["until"].is_number_unsigned()) {
++            g_clock.play_until(q["until"].get<uint64_t>());
++        } else {
++            return err("until: a frame, or \"level\"");
++        }
++    } else if (cmd == "step") {
++        const uint64_t n = q.contains("n") && q["n"].is_number_unsigned() ? q["n"].get<uint64_t>() : 1;
++        g_clock.step(n);
++        g_until_level = false;
++    } else if (cmd == "entities") {
++        if (!g_clock.paused() || g_clock.pending() != 0) return err("pause first: the game's memory is read while it is held");
++        a.update(level_json());
++        json list = json::array();
++        {
++            float hp[3] = {hero_view().pos.x, hero_view().pos.y, hero_view().pos.z};
++            list.push_back({{"kind", "hero"}, {"id", "hero"}, {"pos", pos_json(hp)}});
++        }
++        std::vector<EditEntity> es;
++        mod_code_edit_entities(es);
++        for (const EditEntity& e : es) {
++            json j{{"kind", e.kind}, {"id", e.key}, {"class", e.cls}, {"pos", pos_json(e.pos)}};
++            if (e.box) j["hi"] = pos_json(e.hi);
++            if (std::strcmp(e.kind, "object") == 0) j["section"] = e.section, j["placed"] = e.placed;
++            if (std::strcmp(e.kind, "moby") == 0) j["uid"] = e.uid, j["state"] = e.state;
++            list.push_back(std::move(j));
++        }
++        a["entities"] = std::move(list);
++    } else if (cmd == "quit") {
++        g_quit = true;
++    } else {
++        return err("unknown cmd: " + cmd);
++    }
++    return a.dump();
++}
++
++}  // namespace
++
++bool wanted(int argc, char** argv, int& port) {
++    for (int i = 1; argv != nullptr && i < argc; ++i) {
++        const std::string a = argv[i];
++        if (a == "--edit") {
++            port = i + 1 < argc && argv[i + 1][0] >= '0' && argv[i + 1][0] <= '9' ? std::atoi(argv[i + 1]) : 0;
++            return true;
++        }
++        if (a.rfind("--edit=", 0) == 0) {
++            port = std::atoi(a.c_str() + 7);
++            return true;
++        }
++    }
++    return false;
++}
++
++bool start(int port) {
++    std::string why;
++    if (port < 0 || port > 65535 || !g_link.open(static_cast<uint16_t>(port), why)) {
++        std::fprintf(stderr, "[edit] the edit mode cannot start: %s\n", why.empty() ? "a port is 0..65535" : why.c_str());
++        return false;
++    }
++    g_on = true;
++    g_alone_since = std::chrono::steady_clock::now();
++    std::printf("[edit] listening on 127.0.0.1:%u (held before the first game frame)\n", static_cast<unsigned>(g_link.port()));
++    std::fflush(stdout);
++    return true;
++}
++
++bool on() { return g_on; }
++void level_started(int level) {
++    if (!g_on) return;
++    g_level_pending = true;
++    g_level_started = level;
++    g_starts_seen = mod_code_level_starts();
++}
++bool quit_asked() { return g_quit; }
++
++int host_frame(int wanted, uint64_t frame) {
++    const int ran = static_cast<int>(frame - g_last_frame);
++    g_last_frame = frame;
++    bool stopped = g_clock.ran(ran, frame);
++    // (a level mod's level is loaded once its objects are placed: the plugins' level_start, the frame after the game's)
++    const bool objects_due = g_mod_code_any && level_slot() >= kFirstLevelSlot;
++    if (ran > 0 && g_level_pending && (!objects_due || mod_code_level_starts() != g_starts_seen)) {
++        g_level_pending = false;
++        g_starts_seen = mod_code_level_starts();
++        json ev{{"event", "level_loaded"}, {"frame", frame}};
++        ev.update(level_json());
++        ev["level"] = g_level_started;  // (the level the game started: its number, as the game's log says it)
++        g_link.broadcast(ev.dump());
++        const bool match = g_until_id.empty() || ev["level_id"] == g_until_id || std::to_string(g_level_started) == g_until_id;
++        std::printf("[edit] level_loaded at frame %llu: level %d \"%s\"%s\n", static_cast<unsigned long long>(frame), g_level_started,
++                    ev["level_id"].get<std::string>().c_str(), g_until_level && match ? ", held" : "");
++        if (g_until_level && match) {
++            g_until_level = false;
++            g_clock.pause();
++            stopped = true;
++        }
++    }
++    if (stopped) g_link.broadcast(json{{"event", "paused"}, {"frame", frame}}.dump());
++    g_link.poll([frame](int, const std::string& line) { return answer(line, frame); });
++    if (g_link.clients() < g_clients_seen && g_link.clients() == 0 && !g_clock.paused()) {
++        g_clock.pause();  // (the editor gone while the game played: held, not running on alone)
++        g_until_level = false;
++        std::printf("[edit] the editor's link closed: held at frame %llu\n", static_cast<unsigned long long>(frame));
++    }
++    g_clients_seen = g_link.clients();
++    if (g_clients_seen > 0) {
++        g_alone_since = std::chrono::steady_clock::now();
++    } else if (std::getenv("RAC1_HEADLESS") != nullptr && std::chrono::steady_clock::now() - g_alone_since > kHeadlessAlone) {
++        std::printf("[edit] no editor for %lld s in a headless run: quitting\n", static_cast<long long>(kHeadlessAlone.count()));
++        g_quit = true;
++    }
++    const int steps = g_clock.steps(wanted, frame);
++    if (steps == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));  // (held: the host frame's loop does not spin)
++    return steps;
++}
++
++}  // namespace rac1::edit_mode
