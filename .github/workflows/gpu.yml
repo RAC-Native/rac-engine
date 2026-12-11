@@ -1,0 +1,58 @@
+# The GPU device facade's tests (docs/gpu-device.md): the null device everywhere; the Vulkan device's self-test on Linux on
+# Mesa's llvmpipe; the Metal device built and its self-test run on macOS (run where the machine has a Metal device; built only
+# where it has none). macos-latest is arm64; macos-26-intel a second chance when the arm64 job is not picked up.
+name: gpu
+on:
+  push:
+    branches: [design/gpu-device, design/deadlocked, 'ci/**']
+  workflow_dispatch:
+jobs:
+  vulkan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: llvmpipe, glslc, the loader
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 vulkan-tools vulkan-validationlayers glslc
+      - name: volk and the Vulkan headers at rac1's versions
+        run: |
+          mkdir -p ../deps && cd ../deps
+          get() { mkdir -p "$1-src"; curl -fsSL "$2" | tar xz --strip-components=1 -C "$1-src"; }
+          get vulkan_headers https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.3.296.tar.gz
+          get volk https://github.com/zeux/volk/archive/refs/tags/vulkan-sdk-1.3.296.0.tar.gz
+      - name: the null device
+        run: tests/facade/run.sh .
+      - name: the Vulkan device's self-test
+        run: VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation tests/gpu_vk/run.sh . ../deps/volk-src ../deps/vulkan_headers-src/include
+      - name: G2b, the GS on the GPU against rac2's own (docs/gs.md sections 9 and 10; rac2's public repository at native/1.0 6a7b4f1; docs/gs-g6.md 0d)
+        run: |
+          git init -q ../rac2 && git -C ../rac2 fetch -q --depth 1 https://github.com/RAC-Native/rac2-native-game.git 6a7b4f1996c784c3c25a3d86330723b9a93b505f
+          VOLK=../deps/volk-src VK_HEADERS=../deps/vulkan_headers-src/include tests/gs/run_g2b.sh ../rac2 FETCH_HEAD 60 1
+      - name: G4, the GS core and its facade device built with rac2's MRP (docs/gs.md section 13; syntax only, rac2 at 6a7b4f1)
+        run: |
+          mkdir -p ../r2 ../cfg && git -C ../rac2 archive FETCH_HEAD | tar x -C ../r2
+          echo '#define RAC_GAME_ENV_PREFIX "RAC2_"' > ../cfg/rac_game_config.h
+          for f in gs_core gs_facade_device; do
+            g++ -std=c++20 -fsyntax-only -Wall -Wextra -Werror -DRAC_GS_GPU_MRP=1 -Isrc -I../cfg -Itests/gs/g4 -I../r2 -I../r2/src src/rac/gs_gpu/$f.cpp
+          done
+      - name: the facade's shaders by the engine's CMake function, embedded, against the same compiled by hand (docs/gs-g6.md layer 2, step 3)
+        run: |
+          python3 src/rac/gs_gpu/facade_shaders.py ../r2/src/render/vk/shaders ../fsh
+          for f in ../fsh/*.vert ../fsh/*.frag ../fsh/*.comp; do glslc --target-env=vulkan1.3 -O "$f" -o "$f.spv"; done
+          cmake -S tests/gs/facade_shaders_check -B ../fsc -DRAC2_SHADERS=$PWD/../r2/src/render/vk/shaders
+          cmake --build ../fsc -j4 && ../fsc/facade_shaders_check ../fsh
+  metal:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: the null device
+        run: CXX=clang++ tests/facade/run.sh .
+      - name: the Metal device's self-test
+        run: tests/gpu_metal/run.sh .
+      - name: the mtl module built (tests/build, RAC_KNOB_MTL_GPU_DEVICE 1)
+        run: |
+          cmake -S tests/build -B ../bm -DGAME=rac1 -DGAME_DIR=$PWD/../none -DDEPS_DIR=$PWD/../none -DNO_GL=ON -DMODULES=mtl -DRAC_KNOB_MTL_GPU_DEVICE=1
+          cmake --build ../bm -j 3

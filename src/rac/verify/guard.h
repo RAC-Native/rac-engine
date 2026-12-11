@@ -71,6 +71,13 @@ void guard_access(uint32_t addr, uint32_t size, GuardAccess kind, const void* ca
 struct GuardRange {
     uint32_t lo, hi;  // [lo, hi)
 };
+// (GuardExtra::derive_named) a derived piece under a range name of its own: the census counts it as that range, made the
+// first time the name comes (and added to the file's names), so one name can stand for the same word of every object a table
+// holds (a moby's field on every moby); empty: the table's range (`name@ table`'s name)
+struct GuardNamedRange {
+    uint32_t lo, hi;  // [lo, hi)
+    std::string name;
+};
 
 // a mode of the game's own, BRIDGE_GUARD=<name>[:<file>]: no ranges; its file is the census's with its own magic, version, slots
 // and names, which the game fills
@@ -96,6 +103,8 @@ struct GuardExtra {
     void (*derive)(const std::string& table, std::vector<GuardRange>& pieces, std::vector<GuardRange>& sources) = nullptr;
     void (*accessors)(void (*add)(const void* function)) = nullptr;      // accessors known by address, besides the named ones
     const GuardMode* mode = nullptr;                                     // (kept by the game)
+    // (optional) as derive, each piece with its range's name: used instead of derive when given
+    void (*derive_named)(const std::string& table, std::vector<GuardNamedRange>& pieces, std::vector<GuardRange>& sources) = nullptr;
 };
 bool guard_init(const GuardGame& game, const GuardExtra& extra);
 
