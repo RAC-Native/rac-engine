@@ -43,6 +43,7 @@ bool type_agreed(const Negotiation& n, uint32_t type) {
     if (type >= kFirstGameMessageType) return true;
     if (is_session_message_type(type)) return n.version_of("engine.session") != 0;
     if (type >= kFirstProgressMessageType && type <= kLastProgressMessageType) return n.version_of(kCapabilityProgress) != 0;
+    if (type >= kFirstPresenceMessageType && type <= kLastPresenceMessageType) return n.version_of(kCapabilityPresence) != 0;
     if (type >= kFirstServiceMessageType && type <= kLastServiceMessageType) return n.version_of(kCapabilityLockstep) != 0;
     return false;
 }

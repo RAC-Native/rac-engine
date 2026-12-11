@@ -839,9 +839,25 @@ events applied at a tick inside a room (the game carries them in its records), a
   of its own members' inputs; then a member moves from one room to the other and both rooms go on, every machine of a
   room the same, no desync. ctest 17/17.
 
-Not yet: who is in which room (presence, item 4: the game decides and tells; a directory on the session's host is
-next), a room's host leaving (the room formed again from one member's state), and the clock's round trip for a room
+Not yet: a room's host leaving (the room formed again from one member's state), and the clock's round trip for a room
 host that is not the session's host (measured to the session's host today).
+
+**Built (presence, 2026-12-11): `rac::net::Presence`** (`src/rac/net/presence.h`, test `tests/net/test_presence.cpp`).
+- The session's directory of who is where, for the menus and for the game's choice of room at a move: one entry per
+  member (its room, 0 none; its level, -1 none; a state byte of the game's: playing, menu, scene, loading; up to 32 bytes
+  of the game's own), set by that member only (`set()`).
+- The session's host keeps the table: its own entry at once, a guest's by a reliable message (type 28) sent at the next
+  `update()` and only when it changed; at each `update()` where the table changed (an entry, a member leaving, a member
+  coming) the whole table goes to every member (type 29, numbered: `version()`). A guest's Presence asks for the table
+  once (type 30), since it may be made after the host's last table came (a drop-in). A member that leaves is taken out.
+- Capability `engine.presence` (required in the Hello), types 28 .. 30; the Endpoint carries them only where it was
+  agreed; Lockstep passes them on as it passes Progress's.
+- Guards: a guest's entry naming another member, malformed messages: refused and counted.
+- Tests: four machines over a lossy network (with and without a Lockstep beside it): every table the same, each entry
+  as its member last set it; setting the same entry again sends nothing; a member leaving is taken out everywhere; a
+  member dropping in has the others' entries before it sets its own, then everyone has its. ctest 18/18.
+
+Not yet: the game's use (rac1 `docs/multiplayer-modes.md` 12: the Online tab's list, a move choosing its room).
 
 ### 9.22 Co-op for N players: the engine's model (design, 2026-12-11)
 

@@ -56,6 +56,10 @@ inline constexpr uint32_t kLastLockstepMessageType = 23;
 inline constexpr uint32_t kFirstProgressMessageType = 24;
 inline constexpr uint32_t kLastProgressMessageType = 27;
 inline constexpr const char* kCapabilityProgress = "engine.progress";
+// 28 .. 30 Presence's (presence.h: engine.presence, the session's directory of who is where, online.md 9.21 item 4)
+inline constexpr uint32_t kFirstPresenceMessageType = 28;
+inline constexpr uint32_t kLastPresenceMessageType = 30;
+inline constexpr const char* kCapabilityPresence = "engine.presence";
 // drop-in (docs/online.md 9.20): a host admits a JOIN while the game runs only when the joiner and every member agreed it
 // (Session: the new member's kStart; Lockstep: message 22, a slot added at a tick)
 inline constexpr const char* kCapabilityDropIn = "engine.drop_in";
