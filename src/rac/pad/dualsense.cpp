@@ -5,9 +5,12 @@
 
 #include <rac/core/env.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
+#include <vector>
 
 #if defined(__linux__)
 #include <cerrno>
@@ -28,6 +31,8 @@ namespace rac::dualsense {
 namespace {
 constexpr size_t kCommon = 47;
 constexpr uint16_t kSony = 0x054c, kDualSense = 0x0ce6, kDualSenseEdge = 0x0df2;
+constexpr uint16_t kDs4[] = {0x05c4, 0x09cc, 0x0ba0};
+bool ds4_product(uint16_t p) { return p == kDs4[0] || p == kDs4[1] || p == kDs4[2]; }
 
 struct Ids {
     uint16_t bus = 0, vendor = 0, product = 0;
@@ -44,8 +49,11 @@ bool guid_ids(const std::string& guid, Ids& ids) {
     return true;
 }
 
+}  // namespace
+
 struct Device {
     std::string guid;               // the pad opened (or tried)
+    bool ds4 = false;               // a DualShock 4 (its reports, dualsense.h)
     bool bt = false;                // Bluetooth: report 0x31
     uint8_t seq = 0;                // its sequence number
     bool written = false;           // `last` holds the last common part written
@@ -62,16 +70,19 @@ struct Device {
     bool pending = false;           // a write not finished yet
     std::vector<uint8_t> buf;
 #endif
-} g_dev;
+};
+
+namespace {
+Device g_dev;  // (open / write / close's: the pad the rumble drives)
 
 // orig: (host) the version of the firmware's update (feature report 0x20, its bytes 44..45, as hid-playstation's
 // dualsense_get_firmware_info) chooses the rumble: from 2.21 on (0x0215), and always on the Edge, the newer one
-void firmware(const uint8_t* buf, size_t n, uint16_t product) {
+void firmware(Device& d, const uint8_t* buf, size_t n, uint16_t product) {
     if (product == kDualSenseEdge) {
-        g_dev.v2 = true;
+        d.v2 = true;
     } else if (n >= 46 && buf[0] == 0x20) {
         const unsigned update = buf[44] | (buf[45] << 8);
-        g_dev.v2 = update >= 0x0215;
+        d.v2 = update >= 0x0215;
     }
 }
 }  // namespace
@@ -116,11 +127,17 @@ uint32_t crc32(uint32_t crc, const uint8_t* p, size_t n) {
 // orig: (host) (dualsense.h)
 void common(const State& s, uint8_t* out) {
     std::memset(out, 0, kCommon);
-    out[0] = 0x02;  // haptics select: the actuators as rumble motors
-    if (s.vibration_v2) out[38] |= 0x04;
-    else out[0] |= 0x01;
-    out[2] = s.right;
-    out[3] = s.left;
+    if (s.motors) {
+        out[0] = 0x02;  // haptics select: the actuators as rumble motors
+        if (s.vibration_v2) out[38] |= 0x04;
+        else out[0] |= 0x01;
+        out[2] = s.right;
+        out[3] = s.left;
+    }
+    if (s.player_leds_on) {
+        out[1] |= 0x10;
+        out[43] = s.player_leds;
+    }
     if (s.triggers) {
         out[0] |= 0x04 | 0x08;
         out[10] = s.r2.mode;
@@ -158,6 +175,57 @@ void report_bt(const State& s, uint8_t seq, uint8_t* out) {
     out[77] = static_cast<uint8_t>(c >> 24);
 }
 
+namespace {
+// orig: (host) a DualShock 4's common part (31 bytes)
+void ds4_common(const State& s, uint8_t* out) {
+    std::memset(out, 0, 31);
+    if (s.motors) {
+        out[0] |= 0x01;
+        out[3] = s.right;
+        out[4] = s.left;
+    }
+    if (s.lightbar) {
+        out[0] |= 0x02;
+        out[5] = s.red;
+        out[6] = s.green;
+        out[7] = s.blue;
+    }
+}
+}  // namespace
+
+// orig: (host) (dualsense.h)
+void report_ds4_usb(const State& s, uint8_t* out) {
+    std::memset(out, 0, kDs4UsbSize);
+    out[0] = 0x05;
+    ds4_common(s, out + 1);
+}
+
+// orig: (host) (dualsense.h)
+void report_ds4_bt(const State& s, uint8_t* out) {
+    std::memset(out, 0, kBtSize);
+    out[0] = 0x11;
+    out[1] = 0xc0;  // (hid-playstation's DS4_OUTPUT_HWCTL_HID | DS4_OUTPUT_HWCTL_CRC32)
+    ds4_common(s, out + 3);
+    const uint8_t seed = 0xa2;
+    const uint32_t c = crc32(crc32(0, &seed, 1), out, kBtSize - 4);
+    out[74] = static_cast<uint8_t>(c);
+    out[75] = static_cast<uint8_t>(c >> 8);
+    out[76] = static_cast<uint8_t>(c >> 16);
+    out[77] = static_cast<uint8_t>(c >> 24);
+}
+
+// orig: (host) (dualsense.h)
+uint8_t player_pattern(int n) {
+    static constexpr uint8_t kPatterns[5] = {0x04, 0x0a, 0x15, 0x1b, 0x1f};  // (hid-playstation's player_ids)
+    return n >= 1 && n <= 5 ? kPatterns[n - 1] : 0;
+}
+
+// orig: (host) (dualsense.h)
+bool is_dualshock4(const std::string& guid) {
+    Ids ids;
+    return guid_ids(guid, ids) && ids.vendor == kSony && ds4_product(ids.product);
+}
+
 // orig: (host) (dualsense.h)
 bool is_dualsense(const std::string& guid) {
     if (std::getenv(RAC_ENV("DUALSENSE_OUT")) != nullptr) return !guid.empty();
@@ -171,6 +239,33 @@ void lightbar_neutral(uint8_t& r, uint8_t& g, uint8_t& b) {
     g = g_dev.neutral[1];
     b = g_dev.neutral[2];
 }
+
+// orig: (host) the report for `st` (a DualSense's or a DualShock 4's, USB or Bluetooth) in `buf`: its size; `c` its common
+// part (what is compared with the last one written)
+static size_t device_report(Device& d, const State& st, uint8_t* buf, uint8_t* c, bool usb) {
+    if (d.ds4) {
+        std::memset(c, 0, kCommon);
+        ds4_common(st, c);
+        if (usb || !d.bt) {
+            report_ds4_usb(st, buf);
+            return kDs4UsbSize;
+        }
+        report_ds4_bt(st, buf);
+        return kBtSize;
+    }
+    common(st, c);
+    if (usb || !d.bt) {
+        report_usb(st, buf);
+        return kUsbSize;
+    }
+    report_bt(st, d.seq, buf);
+    return kBtSize;
+}
+
+// (the platforms' own: a device opened, written, closed)
+static bool device_open_into(Device& d, const std::string& guid, int nth);
+static bool device_write_into(Device& d, const State& s);
+static void device_close_into(Device& d);
 
 #if defined(__linux__)
 namespace {
@@ -188,43 +283,53 @@ std::string read_line(const std::string& path) {
 }
 
 // orig: (host) the light bar's colour the kernel set (its LED class device, "<input>:rgb:indicator": multi_intensity)
-void read_neutral(const std::string& dev) {
-    DIR* d = opendir((dev + "/leds").c_str());
-    if (d == nullptr) return;
-    while (const dirent* e = readdir(d)) {
+void read_neutral(Device& d, const std::string& dev) {
+    DIR* dir = opendir((dev + "/leds").c_str());
+    if (dir == nullptr) return;
+    while (const dirent* e = readdir(dir)) {
         const std::string name = e->d_name;
         if (name.find(":rgb:indicator") == std::string::npos) continue;
         unsigned r = 0, g = 0, b = 0;
         if (std::sscanf(read_line(dev + "/leds/" + name + "/multi_intensity").c_str(), "%u %u %u", &r, &g, &b) == 3) {
-            g_dev.neutral[0] = static_cast<uint8_t>(r > 255 ? 255 : r);
-            g_dev.neutral[1] = static_cast<uint8_t>(g > 255 ? 255 : g);
-            g_dev.neutral[2] = static_cast<uint8_t>(b > 255 ? 255 : b);
+            d.neutral[0] = static_cast<uint8_t>(r > 255 ? 255 : r);
+            d.neutral[1] = static_cast<uint8_t>(g > 255 ? 255 : g);
+            d.neutral[2] = static_cast<uint8_t>(b > 255 ? 255 : b);
         }
         break;
     }
-    closedir(d);
+    closedir(dir);
 }
 }  // namespace
 
 // orig: (host) (dualsense.h)
-bool open(const std::string& guid) {
-    close();
-    g_dev = Device{};
-    g_dev.guid = guid;
-    if (const char* path = std::getenv(RAC_ENV("DUALSENSE_OUT"))) {
-        g_dev.fake = std::fopen(path, "ab");
-        std::printf("[rumble] DualSense output reports to %s (testing)\n", path);
-        std::fflush(stdout);
-        return g_dev.fake != nullptr;
-    }
+bool device_open_into(Device& d, const std::string& guid, int nth) {
+    device_close_into(d);
+    d = Device{};
+    d.guid = guid;
     Ids ids;
-    if (!guid_ids(guid, ids)) return false;
-    DIR* d = opendir("/sys/class/hidraw");
-    if (d == nullptr) return false;
-    std::string node, why = "no hidraw node";
-    while (const dirent* e = readdir(d)) {
+    const bool have_ids = guid_ids(guid, ids);
+    d.ds4 = have_ids && ids.vendor == kSony && ds4_product(ids.product);
+    const char* kind = d.ds4 ? "DualShock 4" : "DualSense";
+    if (const char* path = std::getenv(RAC_ENV("DUALSENSE_OUT"))) {
+        d.fake = std::fopen(path, "ab");
+        std::printf("[rumble] %s output reports to %s (testing)\n", kind, path);
+        std::fflush(stdout);
+        return d.fake != nullptr;
+    }
+    if (!have_ids) return false;
+    DIR* dir = opendir("/sys/class/hidraw");
+    if (dir == nullptr) return false;
+    // (the nodes in their numbers' order: the `nth` of the pads of this model)
+    std::vector<std::pair<int, std::string>> names;
+    while (const dirent* e = readdir(dir)) {
         const std::string name = e->d_name;
-        if (name.rfind("hidraw", 0) != 0) continue;
+        if (name.rfind("hidraw", 0) == 0) names.emplace_back(std::atoi(name.c_str() + 6), name);
+    }
+    closedir(dir);
+    std::sort(names.begin(), names.end());
+    std::string node, why = "no hidraw node";
+    int seen = 0;
+    for (const auto& [number, name] : names) {
         const std::string dev = "/sys/class/hidraw/" + name + "/device";
         std::FILE* f = std::fopen((dev + "/uevent").c_str(), "r");
         if (f == nullptr) continue;
@@ -235,74 +340,67 @@ bool open(const std::string& guid) {
             if (std::sscanf(line, "HID_ID=%x:%x:%x", &bus, &vendor, &product) == 3)
                 match = vendor == ids.vendor && product == ids.product && (bus == ids.bus || ids.bus == 0);
         std::fclose(f);
-        if (!match) continue;
+        if (!match || seen++ != nth) continue;
         const std::string path = "/dev/" + name;
         const int fd = ::open(path.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0) {
             why = path + ": " + std::strerror(errno) + (errno == EACCES ? " (no udev rule gives this user the pad's hidraw node)" : "");
-            continue;
+            break;
         }
-        g_dev.fd = fd;
-        g_dev.bt = bus == 0x05;
+        d.fd = fd;
+        d.bt = bus == 0x05;
         node = path;
-        uint8_t buf[64] = {0x20};
-        const int n = ioctl(fd, HIDIOCGFEATURE(sizeof buf), buf);
-        firmware(buf, n > 0 ? static_cast<size_t>(n) : 0, ids.product);
-        read_neutral(dev);
+        if (!d.ds4) {
+            uint8_t buf[64] = {0x20};
+            const int n = ioctl(fd, HIDIOCGFEATURE(sizeof buf), buf);
+            firmware(d, buf, n > 0 ? static_cast<size_t>(n) : 0, ids.product);
+        }
+        read_neutral(d, dev);
         break;
     }
-    closedir(d);
-    if (g_dev.fd < 0) {
-        std::printf("[rumble] DualSense: %s; the kernel's force feedback instead (no adaptive triggers)\n", why.c_str());
+    if (d.fd < 0) {
+        std::printf("[rumble] %s: %s; the kernel's force feedback instead (no adaptive triggers, no light bar)\n", kind, why.c_str());
         std::fflush(stdout);
         return false;
     }
-    std::printf("[rumble] %s: DualSense (%s, %s rumble), output reports\n", node.c_str(), g_dev.bt ? "Bluetooth" : "USB",
-                g_dev.v2 ? "firmware 2.21+" : "older firmware");
+    std::printf("[rumble] %s: %s (%s, %s), output reports\n", node.c_str(), kind, d.bt ? "Bluetooth" : "USB",
+                d.ds4 ? "light bar" : d.v2 ? "firmware 2.21+ rumble" : "older firmware's rumble");
     std::fflush(stdout);
     return true;
 }
 
 // orig: (host) (dualsense.h)
-bool write(const State& s) {
+bool device_write_into(Device& d, const State& s) {
     State st = s;
-    st.vibration_v2 = g_dev.v2;
+    st.vibration_v2 = d.v2;
     uint8_t c[kCommon];
-    common(st, c);
-    if (g_dev.written && std::memcmp(c, g_dev.last, kCommon) == 0) return true;
     uint8_t buf[kBtSize];
-    if (g_dev.fake != nullptr) {
-        report_usb(st, buf);
-        std::fwrite(buf, 1, kUsbSize, g_dev.fake);
-        std::fflush(g_dev.fake);
-    } else if (g_dev.fd >= 0) {
-        size_t n = kUsbSize;
-        if (g_dev.bt) {
-            report_bt(st, g_dev.seq, buf);
-            n = kBtSize;
-        } else {
-            report_usb(st, buf);
-        }
-        if (::write(g_dev.fd, buf, n) != static_cast<ssize_t>(n)) {
-            if (errno == ENODEV) close();
+    const size_t n = device_report(d, st, buf, c, d.fake != nullptr);
+    if (d.written && std::memcmp(c, d.last, kCommon) == 0) return true;
+    if (d.fake != nullptr) {
+        std::fwrite(buf, 1, n, d.fake);
+        std::fflush(d.fake);
+    } else if (d.fd >= 0) {
+        if (::write(d.fd, buf, n) != static_cast<ssize_t>(n)) {
+            if (errno == ENODEV) device_close_into(d);
             return false;  // (EAGAIN: tried again next frame)
         }
-        g_dev.seq = static_cast<uint8_t>((g_dev.seq + 1) & 0xf);
+        d.seq = static_cast<uint8_t>((d.seq + 1) & 0xf);
     } else {
         return false;
     }
-    std::memcpy(g_dev.last, c, kCommon);
-    g_dev.written = true;
+    std::memcpy(d.last, c, kCommon);
+    d.written = true;
     return true;
 }
 
 // orig: (host) (dualsense.h)
-void close() {
-    if (g_dev.fd >= 0) ::close(g_dev.fd);
-    g_dev.fd = -1;
-    if (g_dev.fake != nullptr) std::fclose(g_dev.fake);
-    g_dev.fake = nullptr;
-    g_dev.written = false;
+void device_close_into(Device& d) {
+    if (d.fd >= 0) ::close(d.fd);
+    d.fd = -1;
+    if (d.fake != nullptr) std::fclose(d.fake);
+    d.fake = nullptr;
+    d.written = false;
 }
 
 #elif defined(_WIN32)
@@ -356,26 +454,30 @@ const Hid& hid() {
 }  // namespace
 
 // orig: (host) (dualsense.h)
-bool open(const std::string& guid) {
-    close();
-    g_dev = Device{};
-    g_dev.guid = guid;
-    if (const char* path = std::getenv(RAC_ENV("DUALSENSE_OUT"))) {
-        g_dev.fake = std::fopen(path, "ab");
-        std::printf("[rumble] DualSense output reports to %s (testing)\n", path);
-        std::fflush(stdout);
-        return g_dev.fake != nullptr;
-    }
+bool device_open_into(Device& d, const std::string& guid, int nth) {
+    device_close_into(d);
+    d = Device{};
+    d.guid = guid;
     Ids ids;
+    const bool have_ids = guid_ids(guid, ids);
+    d.ds4 = have_ids && ids.vendor == kSony && ds4_product(ids.product);
+    const char* kind = d.ds4 ? "DualShock 4" : "DualSense";
+    if (const char* path = std::getenv(RAC_ENV("DUALSENSE_OUT"))) {
+        d.fake = std::fopen(path, "ab");
+        std::printf("[rumble] %s output reports to %s (testing)\n", kind, path);
+        std::fflush(stdout);
+        return d.fake != nullptr;
+    }
     const Hid& h = hid();
-    if (!guid_ids(guid, ids) || !h.ok) return false;
+    int seen = 0;
+    if (!have_ids || !h.ok) return false;
     GUID hid_guid;
     h.get_guid(&hid_guid);
     HDEVINFO set = h.devs(&hid_guid, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
     if (set == INVALID_HANDLE_VALUE) return false;
     SP_DEVICE_INTERFACE_DATA itf{};
     itf.cbSize = sizeof itf;
-    for (DWORD i = 0; g_dev.h == INVALID_HANDLE_VALUE && h.enum_if(set, nullptr, &hid_guid, i, &itf); ++i) {
+    for (DWORD i = 0; d.h == INVALID_HANDLE_VALUE && h.enum_if(set, nullptr, &hid_guid, i, &itf); ++i) {
         DWORD size = 0;
         h.detail(set, &itf, nullptr, 0, &size, nullptr);
         if (size == 0) continue;
@@ -392,104 +494,124 @@ bool open(const std::string& guid) {
         void* pp = nullptr;
         bool match = h.attributes(dev, &a) && a.VendorID == ids.vendor && a.ProductID == ids.product && h.preparsed(dev, &pp);
         if (match) {
-            match = h.caps(pp, &caps) >= 0 && caps.OutputReportByteLength >= 48;  // (HIDP_STATUS_SUCCESS is positive)
+            // (HIDP_STATUS_SUCCESS is positive; the output report: a DualSense's 48 bytes, a DualShock 4's 32, over USB)
+            match = h.caps(pp, &caps) >= 0 && caps.OutputReportByteLength >= (d.ds4 ? kDs4UsbSize : 48);
             h.free_preparsed(pp);
         }
+        if (match && seen++ != nth) match = false;  // (the `nth` of the pads of this model)
         if (!match) {
             CloseHandle(dev);
             continue;
         }
-        g_dev.h = dev;
-        g_dev.out_len = caps.OutputReportByteLength;
-        g_dev.bt = caps.OutputReportByteLength > 64;  // (USB: 48 bytes; Bluetooth: its biggest report's, past 64)
-        g_dev.ov.hEvent = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+        d.h = dev;
+        d.out_len = caps.OutputReportByteLength;
+        d.bt = caps.OutputReportByteLength > 64;  // (USB: 48 bytes; Bluetooth: its biggest report's, past 64)
+        d.ov.hEvent = CreateEventW(nullptr, TRUE, TRUE, nullptr);
         std::vector<uint8_t> fbuf(caps.FeatureReportByteLength > 64 ? caps.FeatureReportByteLength : 64, 0);
         fbuf[0] = 0x20;
-        firmware(fbuf.data(), h.feature(dev, fbuf.data(), static_cast<ULONG>(fbuf.size())) ? fbuf.size() : 0, ids.product);
+        if (!d.ds4) firmware(d, fbuf.data(), h.feature(dev, fbuf.data(), static_cast<ULONG>(fbuf.size())) ? fbuf.size() : 0, ids.product);
     }
     h.destroy(set);
-    if (g_dev.h == INVALID_HANDLE_VALUE) {
-        std::printf("[rumble] DualSense: no HID device opened; XInput instead (no adaptive triggers)\n");
+    if (d.h == INVALID_HANDLE_VALUE) {
+        std::printf("[rumble] %s: no HID device opened; XInput instead (no adaptive triggers, no light bar)\n", kind);
         std::fflush(stdout);
         return false;
     }
-    std::printf("[rumble] DualSense (%s, %s rumble), output reports\n", g_dev.bt ? "Bluetooth" : "USB", g_dev.v2 ? "firmware 2.21+" : "older firmware");
+    std::printf("[rumble] %s (%s, %s), output reports\n", kind, d.bt ? "Bluetooth" : "USB",
+                d.ds4 ? "light bar" : d.v2 ? "firmware 2.21+ rumble" : "older firmware's rumble");
     std::fflush(stdout);
     return true;
 }
 
 // orig: (host) (dualsense.h)
-bool write(const State& s) {
+bool device_write_into(Device& d, const State& s) {
     State st = s;
-    st.vibration_v2 = g_dev.v2;
+    st.vibration_v2 = d.v2;
     uint8_t c[kCommon];
-    common(st, c);
-    if (g_dev.written && std::memcmp(c, g_dev.last, kCommon) == 0) return true;
     uint8_t buf[kBtSize];
-    if (g_dev.fake != nullptr) {
-        report_usb(st, buf);
-        std::fwrite(buf, 1, kUsbSize, g_dev.fake);
-        std::fflush(g_dev.fake);
-    } else if (g_dev.h != INVALID_HANDLE_VALUE) {
-        if (g_dev.pending) {  // the last write still going: this one waits for a later frame
+    const size_t n = device_report(d, st, buf, c, d.fake != nullptr);
+    if (d.written && std::memcmp(c, d.last, kCommon) == 0) return true;
+    if (d.fake != nullptr) {
+        std::fwrite(buf, 1, n, d.fake);
+        std::fflush(d.fake);
+    } else if (d.h != INVALID_HANDLE_VALUE) {
+        if (d.pending) {  // the last write still going: this one waits for a later frame
             DWORD done = 0;
-            if (!GetOverlappedResult(g_dev.h, &g_dev.ov, &done, FALSE)) {
+            if (!GetOverlappedResult(d.h, &d.ov, &done, FALSE)) {
                 if (GetLastError() == ERROR_IO_INCOMPLETE) return false;
             }
-            g_dev.pending = false;
+            d.pending = false;
         }
-        size_t n = kUsbSize;
-        if (g_dev.bt) {
-            report_bt(st, g_dev.seq, buf);
-            n = kBtSize;
-        } else {
-            report_usb(st, buf);
-        }
-        g_dev.buf.assign(g_dev.out_len, 0);
-        std::memcpy(g_dev.buf.data(), buf, n < g_dev.out_len ? n : g_dev.out_len);
-        ResetEvent(g_dev.ov.hEvent);
-        if (!WriteFile(g_dev.h, g_dev.buf.data(), static_cast<DWORD>(g_dev.out_len), nullptr, &g_dev.ov)) {
+        d.buf.assign(d.out_len, 0);
+        std::memcpy(d.buf.data(), buf, n < d.out_len ? n : d.out_len);
+        ResetEvent(d.ov.hEvent);
+        if (!WriteFile(d.h, d.buf.data(), static_cast<DWORD>(d.out_len), nullptr, &d.ov)) {
             if (GetLastError() != ERROR_IO_PENDING) {
-                if (GetLastError() == ERROR_DEVICE_NOT_CONNECTED) close();
+                if (GetLastError() == ERROR_DEVICE_NOT_CONNECTED) device_close_into(d);
                 return false;
             }
-            g_dev.pending = true;
+            d.pending = true;
         }
-        g_dev.seq = static_cast<uint8_t>((g_dev.seq + 1) & 0xf);
+        d.seq = static_cast<uint8_t>((d.seq + 1) & 0xf);
     } else {
         return false;
     }
-    std::memcpy(g_dev.last, c, kCommon);
-    g_dev.written = true;
+    std::memcpy(d.last, c, kCommon);
+    d.written = true;
     return true;
 }
 
 // orig: (host) (dualsense.h)
-void close() {
-    if (g_dev.h != INVALID_HANDLE_VALUE) {
-        if (g_dev.pending) {
+void device_close_into(Device& d) {
+    if (d.h != INVALID_HANDLE_VALUE) {
+        if (d.pending) {
             DWORD done = 0;
-            if (!GetOverlappedResult(g_dev.h, &g_dev.ov, &done, FALSE) && GetLastError() == ERROR_IO_INCOMPLETE) CancelIo(g_dev.h);
-            GetOverlappedResult(g_dev.h, &g_dev.ov, &done, TRUE);
+            if (!GetOverlappedResult(d.h, &d.ov, &done, FALSE) && GetLastError() == ERROR_IO_INCOMPLETE) CancelIo(d.h);
+            GetOverlappedResult(d.h, &d.ov, &done, TRUE);
         }
-        CloseHandle(g_dev.h);
-        if (g_dev.ov.hEvent != nullptr) CloseHandle(g_dev.ov.hEvent);
+        CloseHandle(d.h);
+        if (d.ov.hEvent != nullptr) CloseHandle(d.ov.hEvent);
     }
-    g_dev.h = INVALID_HANDLE_VALUE;
-    g_dev.ov = OVERLAPPED{};
-    g_dev.pending = false;
-    if (g_dev.fake != nullptr) std::fclose(g_dev.fake);
-    g_dev.fake = nullptr;
-    g_dev.written = false;
+    d.h = INVALID_HANDLE_VALUE;
+    d.ov = OVERLAPPED{};
+    d.pending = false;
+    if (d.fake != nullptr) std::fclose(d.fake);
+    d.fake = nullptr;
+    d.written = false;
 }
 
 #else
 // orig: (host) (dualsense.h): none elsewhere
-bool open(const std::string&) { return false; }
+static bool device_open_into(Device&, const std::string&, int) { return false; }
 // orig: (host) (dualsense.h)
-bool write(const State&) { return false; }
+static bool device_write_into(Device&, const State&) { return false; }
 // orig: (host) (dualsense.h)
-void close() {}
+static void device_close_into(Device&) {}
 #endif
+
+// orig: (host) (dualsense.h): the rumble's pad
+bool open(const std::string& guid) { return device_open_into(g_dev, guid, 0); }
+// orig: (host) (dualsense.h)
+bool write(const State& s) { return device_write_into(g_dev, s); }
+// orig: (host) (dualsense.h)
+void close() { device_close_into(g_dev); }
+
+// orig: (host) (dualsense.h): a pad's own device
+Device* device_open(const std::string& guid, int nth) {
+    Device* d = new Device;
+    if (!device_open_into(*d, guid, nth)) {
+        delete d;
+        return nullptr;
+    }
+    return d;
+}
+// orig: (host) (dualsense.h)
+bool device_write(Device* d, const State& s) { return d != nullptr && device_write_into(*d, s); }
+// orig: (host) (dualsense.h)
+void device_close(Device* d) {
+    if (d == nullptr) return;
+    device_close_into(*d);
+    delete d;
+}
 
 }  // namespace rac::dualsense

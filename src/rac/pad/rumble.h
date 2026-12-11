@@ -39,6 +39,8 @@ struct Output {
     bool dualsense = false;           // the triggers and the light bar driven (Adaptive Triggers on)
     Trigger r2, l2;                   // their effects
     float health = -1.0f;             // the light bar: 0..1 the health's colour, below 0 the pad's own colour
+    int player = 0;                   // 1..4: a DualSense shows that player's colour and number instead (pad_lights.h;
+                                      // local multiplayer), whatever the Adaptive Triggers setting
 };
 
 // orig: (host) the pad with GLFW GUID `guid` ("" none: every motor stopped, the triggers and the light bar given back)
