@@ -3,6 +3,8 @@
 // g3_live.cpp (inside a scratch rac2-boot, fed as the capture's records are).
 #pragma once
 
+#include <functional>
+
 #include <rac/facade/gpu_device.h>
 #include <rac/vk/gpu_vk_device.h>
 
@@ -154,9 +156,14 @@ struct EngineSide : A::Hooks {
     EngineSide() {
         gs.set_hooks(this);
         gs.set_primitive_sink([this](A::Primitive& p) {
+            if (on_prim) on_prim(p);
             if (core != nullptr) core->draw(gs, p);
         });
     }
+    // (G3 live) the game's marks at each kick (Hooks::kick), and each primitive handed on (before the core)
+    std::function<bool(A::Gs&, A::Primitive&)> on_kick;
+    std::function<void(const A::Primitive&)> on_prim;
+    bool kick(A::Gs& g, A::Primitive& p) override { return on_kick ? on_kick(g, p) : true; }
     void upload(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h) override {
         if (core == nullptr) return;
         const auto [lo, hi] = A::transfer_bytes(bp, bw, psm, x, y, w, h);

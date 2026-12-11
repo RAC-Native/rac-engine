@@ -15,7 +15,7 @@ diff -ru a/CMakeLists.txt b/CMakeLists.txt
 diff -ru a/runtime/gs/gs_emu.cpp b/runtime/gs/gs_emu.cpp
 --- a/runtime/gs/gs_emu.cpp
 +++ b/runtime/gs/gs_emu.cpp
-@@ -10,6 +10,12 @@
+@@ -10,6 +10,14 @@
  
  #include <runtime/kernel/ee_memory.h>
  
@@ -24,11 +24,13 @@ diff -ru a/runtime/gs/gs_emu.cpp b/runtime/gs/gs_emu.cpp
 +__attribute__((weak)) void g3_live_gif(const uint8_t*, uint32_t, int, uint32_t, int) {}
 +__attribute__((weak)) void g3_live_read(const uint8_t*, uint32_t, uint32_t) {}
 +__attribute__((weak)) void g3_live_vsync(const uint8_t*, const uint64_t*, const uint64_t*) {}
++int g3_live_game = 0;  // (rc_gpu.cpp's records, emit_2d: primitives rac2 draws itself, not from the GIF data the engine has)
++__attribute__((weak)) void g3_live_prim(int, uint64_t, bool, uint64_t, uint64_t, uint64_t, const void*, size_t, size_t, int) {}
 +
  #if defined(__aarch64__) || defined(__arm64__)
  #include <sse2neon.h>
  #else
-@@ -1907,6 +1913,7 @@
+@@ -1907,6 +1915,7 @@
      std::memcpy(dst, rd_.data() + rd_pos_, n * 16);
      rd_pos_ += n * 16;
      rd_left_ -= n * 16;
@@ -36,7 +38,7 @@ diff -ru a/runtime/gs/gs_emu.cpp b/runtime/gs/gs_emu.cpp
      return n;
  }
  
-@@ -2244,6 +2251,7 @@
+@@ -2244,6 +2253,7 @@
  }
  
  void Gs::gif(const uint8_t* p, uint32_t qwc) {
@@ -44,18 +46,81 @@ diff -ru a/runtime/gs/gs_emu.cpp b/runtime/gs/gs_emu.cpp
      gif_switch_path(gif_tag_path());
      if (mirror_ != nullptr) mirror_->gif(p, qwc);
      if (world_gif_ != nullptr) world_gif_(p, qwc);
+@@ -2938,3 +2948,9 @@
+ }
+ 
+ }  // namespace rac2::gs
++
++// (G3 live, scratch only) the marks rac2's replica gives a kick now (rac-engine tests/gs/g3_live.cpp)
++uint64_t g3_live_rac2_marks();
++uint64_t g3_live_rac2_marks() { return rac2::gs::gs_global().g3_marks(); }
++bool g3_live_rac2_sky();
++bool g3_live_rac2_sky() { return rac2::gs::gs_global().g3_sky(); }
+diff -ru a/runtime/gs/gs_emu.h b/runtime/gs/gs_emu.h
+--- a/runtime/gs/gs_emu.h
++++ b/runtime/gs/gs_emu.h
+@@ -535,6 +535,13 @@
+ public:
+     void set_moby_kick(bool mk) { moby_kick_ = mk; }
+     bool moby_kick() const { return moby_kick_; }
++    // (G3 live, rac-engine tests/gs/g3_live.cpp, scratch only) the marks a kick now takes: moby 1, wide 2, sub << 2, fx << 8, fx_id << 32
++    uint64_t g3_marks() const {
++        return (moby_kick_ ? 1u : 0u) | (sub_wide_ ? 2u : 0u) | (uint64_t{sub_wide_ ? 1u : sub_drop_ ? 2u : 0u} << 2) | (uint64_t{fx_now_} << 8) |
++               (uint64_t{fx_id_} << 32);
++    }
++    // (the same) the MRP's sky open (sky_mark): the EE's triangles kept as its state, not drawn (sink_prim)
++    bool g3_sky() const { return sky_ != nullptr; }
+ private:
+     // the textures read since the memory last changed (TEX0 without CLD, TEXA) -> image
+     // (valid while the local memory it read, [rd_lo, rd_hi), has not changed since `seq`: an upload that
 diff -ru a/runtime/recomp/rc_gpu.cpp b/runtime/recomp/rc_gpu.cpp
 --- a/runtime/recomp/rc_gpu.cpp
 +++ b/runtime/recomp/rc_gpu.cpp
-@@ -57,6 +57,7 @@
+@@ -57,6 +57,9 @@
  #define RAC2_VIF1_REF_PTR_OK 1
  #endif
  
 +void g3_live_vsync(const uint8_t*, const uint64_t*, const uint64_t*);  // (G3 live, scratch only: runtime/gs/gs_emu.cpp)
++void g3_live_prim(int, uint64_t, bool, uint64_t, uint64_t, uint64_t, const void*, size_t, size_t, int);
++extern int g3_live_game;  // (G3 live: inside a record the GS stage draws itself -- the 2D quads, the particles, the sky; runtime/gs/gs_emu.cpp)
  namespace rac2::mrp {
  void asset_check_start();  // (runtime/mrp/asset_check.cpp)
  }  // namespace rac2::mrp
-@@ -3301,6 +3302,12 @@
+@@ -1832,6 +1835,11 @@
+ 
+ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
+     gs::Gs& gs = gs::gs_global();
++    struct G3Game {
++        bool on;
++        explicit G3Game(bool o) : on(o) { g3_live_game += on; }
++        ~G3Game() { g3_live_game -= on; }
++    } g3_game(k == Stage::kD2 || k == Stage::kParticles || k == Stage::kSky);
+     if (k != Stage::kTie && !g_tie_batch.empty()) tie_batch_flush(gs);
+     if (k == Stage::kChainEnd) {  // (a VIF1 chain ended: vif1_chain)
+         gs.gif_chain_end();
+@@ -2594,7 +2602,11 @@
+     const bool check = mrp::d2_mode() == 2;
+     static_assert(sizeof(mrp::D2Quad) % 16 == 0);
+     if (g_gs_thread.on()) g_gs_thread.put(Stage::kD2, q, sizeof(mrp::D2Quad) / 16, check ? 1u : 0u);
+-    else mrp::chain_2d_quad(gs::gs_global(), *q, check);
++    else {
++        ++g3_live_game;
++        mrp::chain_2d_quad(gs::gs_global(), *q, check);
++        --g3_live_game;
++    }
+     if (check) return false;
+     mrp::d2_sent();
+     g_tag_pending = false;
+@@ -3020,6 +3032,8 @@
+     gs.set_batch_runs(g_backend != nullptr && (runs_env == nullptr || std::strcmp(runs_env, "0") != 0));
+     gs.set_primitive_sink([&gs](gs::Primitive& p) {
+         g_prims += p.type == 3 && p.v.size() > 3 ? p.v.size() / 3 : 1;
++        g3_live_prim(p.type, (p.moby ? 1u : 0u) | (p.wide ? 2u : 0u) | (uint64_t{p.sub} << 2) | (uint64_t{p.fx} << 8) | (uint64_t{p.fx_id} << 32), p.clip,
++                     p.st.prim, p.st.frame, p.tex ? p.st.tex0 : 0, p.v.data(), p.v.size(), sizeof(gs::Vertex), (p.vu ? 1 : 0) | (g3_live_game != 0 ? 2 : 0));
+         if (mrp::world_state_check() != 0) world_check_prim(p);
+         if (g_stats_on) {
+             Stat& st = g_stats[static_cast<uint32_t>(p.st.frame & 0x3fffffffu)];
+@@ -3301,6 +3315,12 @@
      mrp::world_chain_vsync();
      mrp::fx_vsync();
      mrp::d2_vsync();

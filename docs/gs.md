@@ -357,3 +357,28 @@ Negative control: `G3_LIVE_DROP=5` (every fifth gif call not given to the engine
 `create_vulkan_gs` hands its `VkContext`), and rac2's window shows the engine's picture (`G3Show`, a `GsRenderer` that keeps rac2's
 core for the replica's memory and answers `picture()` from the engine's). `G3_LIVE_FROM=0`, a large `G3_LIVE_VSYNCS`: the game
 played through the module.
+
+## 13. G4, step 1: rac2's primitive marks given to the engine's replica, MRP on (2026-12-11)
+
+What rac2 hands its core besides the GIF data, read in its `rc_gpu.cpp` at 9883cd7 (G4's inventory):
+- **the marks** on each kicked primitive (`moby`, `wide`, `sub`, `fx`, `fx_id`): its replica's state when the data is read -- the
+  moby program's kicks, the substituted chains' ranges, the effects' ranges (`kFx`), the HUD side (`kHud`);
+- **the rules** its replica keeps in `sink_prim`: with the MRP's sky open (`sky_mark`) the EE's triangles are its state, not drawn;
+- **primitives it draws itself**, from records of its GS stage, not from GIF data: the sky (`kSky`, clip-space triangles), the 2D
+  calls' quads (`kD2`, `chain_2d_quad`), the particles (`kParticles`), the ties and mobys (`kTie`, `kMobyPtr`, `kMobyBatch`: type 9),
+  the tfrags (`kTfrag`: type 10). rac2's MRP 2D (`chain_2d_mode` 1) reads the GIF data with its own reader, which makes the same
+  primitives as the replica's from the same data (below).
+
+Step 1 gives the engine's replica the first two through `Hooks::kick`: `tests/gs/g3_live.cpp`'s kick takes rac2's replica's marks
+at that point of the same data (`g3_live_rac2_marks`, the patch's) and drops the EE's triangles while the sky is open; the core
+reads them back through `gs_gpu::Hooks::marks` (`Rac2Hooks`: moby 1, wide 2, sub << 2, fx << 8, fx_id << 32). `G3_LIVE_MARKS=1`
+fingerprints every primitive of both replicas (kind, state, marks, vertices) and compares them per vsync; rac2's own primitives
+(the third item: its GS stage's records, flagged by the patch) are counted, not compared, until step 2 gives them to the engine.
+`G3_LIVE_NO_CORE=1` runs the replicas alone.
+
+`RAC2_RENDERER=mrp`, levels 7, 2 and 11, vsyncs 3600 to 3660, runs off on both sides (`RAC2_GS_RUNS=0`, `G3_LIVE_RUNS=0`): every
+vsync after the window's first the same -- 1,920,745, 5,146,982 and 1,987,921 primitives, 9,822, 32,272 and 16,382 of them
+marked; rac2's own 1,260, 1,252, 1,500. Negative control, the marks withheld (`G3_LIVE_NO_MARKS=1`): no vsync the same. With runs
+on, the 2D calls' quads join the runs of the GIF data's quads in rac2's replica (the same state): those runs differ until step 2.
+Next (step 2): the records -- the sky, the 2D calls, the particles, the ties, mobys and tfrags -- to the engine's side, through
+the module's types (rac2 aliases them).

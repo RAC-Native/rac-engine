@@ -12,6 +12,7 @@
 
 #include <rac/gs_gpu/gs_hooks.h>
 
+#include <cstddef>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -33,20 +34,71 @@ bool texture_assets_start();
 bool world_assets_start();
 }
 
+// (the patch's, rac2's replica) its marks as they are now, packed as g3_marks(): moby 1, wide 2, sub << 2, fx << 8, fx_id << 32
+std::uint64_t g3_live_rac2_marks() __attribute__((weak));
+// (the same) its MRP sky open: the EE's triangles its state, not drawn -- the rule rac2's replica keeps in sink_prim, the game's here
+bool g3_live_rac2_sky() __attribute__((weak));
+
 namespace {
 
 namespace A = rac::gs;
+
+// (G3_LIVE_MARKS=1, G4) a primitive's fingerprint: its kind, state, marks and vertices -- rac2's and the engine's compared per vsync
+struct PrimSum {
+    std::uint64_t h = 1469598103934665603ull;
+    void add(const void* d, std::size_t n) {
+        const auto* b = static_cast<const std::uint8_t*>(d);
+        for (std::size_t i = 0; i < n; ++i) h = (h ^ b[i]) * 1099511628211ull;
+    }
+};
+std::uint64_t prim_sum(int type, std::uint64_t marks, bool clip, std::uint64_t prim, std::uint64_t frame, std::uint64_t tex0, const void* v,
+                       std::size_t n, std::size_t stride) {
+    PrimSum s;
+    s.add(&type, sizeof type), s.add(&marks, 8), s.add(&clip, 1), s.add(&prim, 8), s.add(&frame, 8), s.add(&tex0, 8), s.add(&n, sizeof n);
+    for (std::size_t i = 0; i < n; ++i) s.add(static_cast<const std::uint8_t*>(v) + i * stride, offsetof(A::Vertex, fog) + 1);
+    return s.h;
+}
+std::string describe(int type, std::uint64_t marks, bool vu, std::uint64_t prim, std::uint64_t frame, const void* v, std::size_t n,
+                     std::size_t stride) {
+    char b[256];
+    int at = std::snprintf(b, sizeof b, "type %d marks %llx vu %d prim %llx frame %llx, %zu vertices", type, (unsigned long long)marks, vu ? 1 : 0,
+                           (unsigned long long)prim, (unsigned long long)frame, n);
+    for (std::size_t i = 0; i < n && i < 3 && at < 200; ++i) {
+        const auto* w = reinterpret_cast<const A::Vertex*>(static_cast<const std::uint8_t*>(v) + i * stride);
+        at += std::snprintf(b + at, sizeof b - at, " (%.0f,%.0f z %x)", w->x, w->y, w->z);
+    }
+    return b;
+}
+struct PrimLog {
+    std::vector<std::uint64_t> sums;
+    std::vector<std::uint64_t> marks;
+    std::vector<int> types;
+    std::vector<std::string> info;  // (G3_LIVE_MARKS=2: each primitive described, for the first differences)
+    long other = 0;  // (rac2's: its own kinds, 7 on, and its sky -- the MRP's records, not given to the engine yet)
+    void clear() { sums.clear(), marks.clear(), types.clear(), info.clear(), other = 0; }
+};
 
 // The engine core's hooks, from rac2: its VU1 programs' hashes (the moby and tfrag programs' primitives), its HUD's squeeze.
 // rac2's primitive marks (the effects', the substituted chains') stay unknown: its replica's, not the engine's (G4).
 struct Rac2Hooks : rac::gs_gpu::Hooks {
     std::uint64_t program_hash(std::uint32_t page) override { return rac2::vu1::program_hash(page); }
     float hud_squeeze() override { return rac2::gs::hud_squeeze(); }
+    rac::gs_gpu::PrimMarks marks(const A::Primitive& p) override {  // (the packing g3_live_rac2_marks gives the replica's kick)
+        rac::gs_gpu::PrimMarks m;
+        m.moby = (p.marks & 1) != 0, m.wide = (p.marks & 2) != 0, m.sub = static_cast<std::uint8_t>((p.marks >> 2) & 3);
+        m.fx = static_cast<std::uint8_t>(p.marks >> 8), m.fx_id = static_cast<std::uint32_t>(p.marks >> 32);
+        return m;
+    }
 };
 constexpr std::size_t kVram = 4u << 20;
 
 struct Live {
     long from = -1, vsyncs = 120, drop = 0;
+    bool marks = false, no_core = false;
+    bool detail = false;  // (G3_LIVE_MARKS=2)
+    bool vu_only = false;  // (G3_LIVE_VU_ONLY=1: VU1's primitives only -- the MRP's 2D is rac2's own GIF reader's, chain_2d, G4.2)  // (G3_LIVE_MARKS, G3_LIVE_NO_CORE: the replicas' primitives compared, no engine core)
+    PrimLog log_a, log_b;                 // (a: rac2's, b: the engine's; this vsync's)
+    long m_same = 0, m_diff = 0, m_other = 0, m_prims = 0, m_marked = 0;
     long vs = 0, done = 0, gifs = 0, reads = 0, read_diff = 0, dropped = 0;
     bool on = false, over = false, adopted = false;
     std::mutex pic_mu;  // (picture(): the window's thread)
@@ -58,6 +110,10 @@ struct Live {
         if (const char* f = std::getenv("G3_LIVE_FROM")) from = std::atol(f);
         if (const char* n = std::getenv("G3_LIVE_VSYNCS")) vsyncs = std::atol(n);
         if (const char* d = std::getenv("G3_LIVE_DROP")) drop = std::atol(d);
+        marks = std::getenv("G3_LIVE_MARKS") != nullptr;
+        detail = marks && std::atoi(std::getenv("G3_LIVE_MARKS")) >= 2;
+        vu_only = std::getenv("G3_LIVE_VU_ONLY") != nullptr;
+        no_core = std::getenv("G3_LIVE_NO_CORE") != nullptr;
     }
     bool start(const std::uint8_t* vram, const std::uint64_t* regs) {
         const char* dir = std::getenv("G3_LIVE_SHADERS");
@@ -70,11 +126,27 @@ struct Live {
         static Rac2Hooks hooks;
         if (std::getenv("G3_LIVE_NO_HOOKS") == nullptr) rac::gs_gpu::set_hooks(&hooks);
         std::string error;
-        if (!adopted && !g3e::g_dev.init(std::getenv("G3_LIVE_GPU"), error)) return fail(error);
-        core = g3e::make_engine(error);
-        if (!core) return fail(error);
+        if (!no_core) {
+            if (!adopted && !g3e::g_dev.init(std::getenv("G3_LIVE_GPU"), error)) return fail(error);
+            core = g3e::make_engine(error);
+            if (!core) return fail(error);
+        }
         eng = std::make_unique<g3e::EngineSide>();
         eng->core = core.get();
+        // (G4) rac2's marks given to the engine's replica at each kick: what rac2's replica has at that point of the same data
+        if (g3_live_rac2_marks != nullptr && std::getenv("G3_LIVE_NO_MARKS") == nullptr)
+            eng->on_kick = [](A::Gs&, A::Primitive& p) {
+                p.marks = g3_live_rac2_marks();
+                return !(g3_live_rac2_sky != nullptr && g3_live_rac2_sky() && !p.vu && (p.type == 3 || p.type == 4));
+            };
+        if (marks)
+            eng->on_prim = [this](const A::Primitive& p) {
+                if (vu_only && !p.vu) return;
+                log_b.sums.push_back(prim_sum(p.type, p.marks, p.clip, p.st.prim, p.st.frame, p.tex ? p.st.tex0 : 0, p.v.data(), p.v.size(),
+                                              sizeof(A::Vertex)));
+                log_b.marks.push_back(p.marks), log_b.types.push_back(p.type);
+                if (detail) log_b.info.push_back(describe(p.type, p.marks, p.vu, p.st.prim, p.st.frame, p.v.data(), p.v.size(), sizeof(A::Vertex)));
+            };
         // (as rac2's rc_gpu.cpp sets its replica with a GPU backend: consecutive triangles of one state as one primitive; G3_LIVE_RUNS=0 not)
         const char* runs = std::getenv("G3_LIVE_RUNS");
         eng->gs.set_batch_runs(runs == nullptr || std::strcmp(runs, "0") != 0);
@@ -84,8 +156,9 @@ struct Live {
             std::fprintf(stderr, "[g3-live] rac2's MRP state: chain_2d %d tfrag %d (gpu %d) moby_draw %d world_native %d texture_assets %d world_assets %d\n",
                          rac2::mrp::chain_2d_mode(), rac2::mrp::tfrag_mode(), rac2::mrp::g_tfrag_gpu ? 1 : 0, rac2::mrp::moby_draw_mode(),
                          rac2::mrp::world_native_on() ? 1 : 0, rac2::mrp::texture_assets_start() ? 1 : 0, rac2::mrp::world_assets_start() ? 1 : 0);
-        std::fprintf(stderr, "[g3-live] the engine's GS on %s (local read %d), from vsync %ld for %ld\n", g3e::g_dev.name.c_str(),
-                     g3e::g_dev.local_read, from, vsyncs);
+        std::fprintf(stderr, "[g3-live] the engine's GS on %s (local read %d), from vsync %ld for %ld%s%s\n",
+                     no_core ? "(none: G3_LIVE_NO_CORE)" : g3e::g_dev.name.c_str(), g3e::g_dev.local_read, from, vsyncs,
+                     marks ? ", the primitives compared" : "", eng->on_kick ? ", rac2's marks" : "");
         return true;
     }
     bool fail(const std::string& why) {
@@ -93,10 +166,45 @@ struct Live {
         over = true;
         return false;
     }
+    // (G3_LIVE_MARKS, at each vsync) this vsync's primitives of both replicas, in order
+    void compare() {
+        m_other += log_a.other;
+        m_prims += static_cast<long>(log_a.sums.size());
+        for (std::uint64_t m : log_a.marks) m_marked += m != 0;
+        if (log_a.sums == log_b.sums) {
+            ++m_same;
+        } else if (m_diff++ < 8) {
+            std::size_t i = 0;
+            while (i < log_a.sums.size() && i < log_b.sums.size() && log_a.sums[i] == log_b.sums[i]) ++i;
+            std::fprintf(stderr, "[g3-live] vsync %ld: primitives differ at %zu of %zu / %zu (rac2 / engine)", vs, i, log_a.sums.size(),
+                         log_b.sums.size());
+            if (i < log_a.sums.size()) std::fprintf(stderr, "; rac2's type %d marks %llx", log_a.types[i], (unsigned long long)log_a.marks[i]);
+            if (i < log_b.sums.size()) std::fprintf(stderr, "; the engine's type %d marks %llx", log_b.types[i], (unsigned long long)log_b.marks[i]);
+            std::fprintf(stderr, "\n");
+            if (!log_a.info.empty() && !log_b.info.empty())
+                for (std::size_t j = i; j < i + 4; ++j)
+                    std::fprintf(stderr, "[g3-live]   %zu: rac2 %s\n[g3-live]   %zu: engine %s\n", j, j < log_a.info.size() ? log_a.info[j].c_str() : "-", j,
+                                 j < log_b.info.size() ? log_b.info[j].c_str() : "-");
+            if (!log_a.info.empty())  // (where the two meet again: what one side has in between)
+                for (std::size_t k = 1; k < 64; ++k) {
+                    const bool a_more = i + k < log_a.sums.size() && i < log_b.sums.size() && log_a.sums[i + k] == log_b.sums[i];
+                    const bool b_more = i + k < log_b.sums.size() && i < log_a.sums.size() && log_b.sums[i + k] == log_a.sums[i];
+                    if (!a_more && !b_more) continue;
+                    const PrimLog& m = a_more ? log_a : log_b;
+                    std::fprintf(stderr, "[g3-live]   %zu more of %s's there:\n", k, a_more ? "rac2" : "the engine");
+                    for (std::size_t j = i; j < i + k && j < i + 8; ++j) std::fprintf(stderr, "[g3-live]     %s\n", m.info[j].c_str());
+                    break;
+                }
+        }
+        log_a.clear(), log_b.clear();
+    }
     void finish() {
         std::lock_guard<std::mutex> lock(pic_mu);
         std::fprintf(stderr, "[g3-live] done: %ld vsyncs, %ld gif calls (%ld not given: G3_LIVE_DROP), %ld reads, %ld differ\n", done, gifs,
                      dropped, reads, read_diff);
+        if (marks)
+            std::fprintf(stderr, "[g3-live] primitives: %ld vsyncs the same, %ld differ; %ld primitives (%ld marked), rac2's own kinds not given: %ld\n",
+                         m_same, m_diff, m_prims, m_marked, m_other);
         core.reset();
         eng.reset();
         g3e::g_engine_dev.reset();
@@ -141,10 +249,11 @@ void g3_live_vsync(const std::uint8_t* vram, const std::uint64_t* regs, const st
         A::Pcrtc c;
         c.pmode = crtc7[0], c.smode2 = crtc7[1], c.dispfb1 = crtc7[2], c.display1 = crtc7[3], c.dispfb2 = crtc7[4], c.display2 = crtc7[5];
         c.bgcolor = crtc7[6];
-        {
+        if (l.core) {
             std::lock_guard<std::mutex> lock(l.pic_mu);
             l.core->vsync(l.eng->gs, c);
         }
+        if (l.marks) l.compare();
         if (++l.done >= l.vsyncs) l.finish();
     }
     ++l.vs;
@@ -173,4 +282,20 @@ void g3_live_stop() {
     Live& l = live();
     if (l.on) l.finish();
     l.over = true;
+}
+
+// (rac2's primitive sink, gs_global() only: G3_LIVE_MARKS) one of rac2's replica's primitives
+void g3_live_prim(int type, std::uint64_t marks, bool clip, std::uint64_t prim, std::uint64_t frame, std::uint64_t tex0, const void* v,
+                  std::size_t n, std::size_t stride, int flags) {
+    const bool vu = (flags & 1) != 0;  // (flags 2: drawn by a record of rac2's GS stage, not from GIF data)
+    Live& l = live();
+    if (!l.on || !l.marks) return;
+    if (l.vu_only && !vu) return;
+    if (type >= 7 || clip || (flags & 2) != 0) {  // (and the MRP's sky, 2D quads, particles: drawn by its GS stage's records)
+        ++l.log_a.other;
+        return;
+    }
+    l.log_a.sums.push_back(prim_sum(type, marks, clip, prim, frame, tex0, v, n, stride));
+    l.log_a.marks.push_back(marks), l.log_a.types.push_back(type);
+    if (l.detail) l.log_a.info.push_back(describe(type, marks, vu, prim, frame, v, n, stride));
 }
