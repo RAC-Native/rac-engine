@@ -16,9 +16,13 @@ Each step names its owner and the gate that proves it.
   rac2's MRP defaults on both sides and the AO forced on (`RAC2_AO=1`, `G3E_AO=1`: headless, rac2's AO follows the game's
   option, which is off). After the warm-up, 136 of 141 pictures on level 7 are rac2's, 141 of 141 on level 2, and 137 of 139
   on level 11. The other five are isolated frames, each different over the whole picture by at most 6 (levels 7 at 133 and
-  203, 11 at 142) or in a few pixels by 1. That is the AO's shape. The likely cause is the view's tangents: the harness hands
-  the engine's core rac2's `g_view_tan` when it asks, not the value rac2's core read for that frame. **Open (engine, before
-  step 3):** find it, and if it is the hand-off, step 3's hooks must give the tangents of the frame being drawn.
+  203, 11 at 142) or in a few pixels by 1. That is the AO's shape. **Found:** the view's tangents. The harness handed
+  the engine's core rac2's `g_view_tan` when it asked, and the game's thread changes them at any time; now rac2's core gives the
+  tangents its AO took (the patch's `g3_live_tan_used`), queued for the engine's AO of the same frame (`G3_LIVE_TAN_NOW=1`: the
+  old way). Then level 7's frame 203 and level 11's frame 142 are rac2's. Left: level 7's frame 133, which differs with the AO
+  off too (134 pixels, next to a vsync without a picture: the window's pacing, the AO spreads it), and two frames of 3 and 6
+  pixels by 1 (level 7's 134, level 11's 154). **For step 3:** `view_tan_x` / `_y` must give the tangents of the frame being
+  drawn, as rac2's core reads them at its AO, not later.
 - **The engine's code** is on rac-engine `design/gs`. It is not in `engine-1.0`, which rac2 pins (its `engine` submodule is at
   e291690).
 - **rac2 has moved on since the pin.** `native/1.0` (0d89557, public) is 18 commits past 9883cd7. Three of those commits touch

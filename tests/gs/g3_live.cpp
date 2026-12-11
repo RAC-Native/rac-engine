@@ -14,6 +14,8 @@
 
 #include <atomic>
 #include <cstddef>
+#include <deque>
+#include <mutex>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -40,6 +42,9 @@ bool world_assets_start();
 void* g3_live_rac2_gs_device(VkInstance i, VkPhysicalDevice p, VkDevice d, std::uint32_t fam, VkQueue q, std::mutex* lock,
                              bool local_read) __attribute__((weak));
 void g3_live_rac2_view_tan(float* x, float* y) __attribute__((weak));
+// (the patch's rac2 core, at its AO: the tangents it took, queued here for the engine's core's AO of the same frame -- the game's
+// thread changes them at any time, so reading them later can give the next frame's)
+void g3_live_tan_used(float x, float y);
 
 // (the patch's, rac2's replica) its marks as they are now, packed as g3_marks(): moby 1, wide 2, sub << 2, fx << 8, fx_id << 32
 std::uint64_t g3_live_rac2_marks() __attribute__((weak));
@@ -225,12 +230,30 @@ struct Rac2Hooks : rac::gs_gpu::Hooks {
 #endif
     float view_tan_x() override { return view_tan(0); }
     float view_tan_y() override { return view_tan(1); }
-    static float view_tan(int i) {
-        float t[2] = {0, 0};
-        if (g3_live_rac2_view_tan != nullptr) g3_live_rac2_view_tan(&t[0], &t[1]);
-        return t[i];
-    }
+    static float view_tan(int i);
 };
+// the tangents rac2's core's AO took, frame by frame (G3_LIVE_TAN_NOW=1: read when the engine's core asks, as before)
+std::mutex g_tan_m;
+std::deque<std::pair<float, float>> g_tan_q;
+long g_tan_taken = 0, g_tan_now = 0;
+float Rac2Hooks::view_tan(int i) {
+    static thread_local float y = 0;
+    if (i == 1) return y;
+    static const bool now = std::getenv("G3_LIVE_TAN_NOW") != nullptr;
+    float t[2] = {0, 0};
+    {
+        std::lock_guard<std::mutex> l(g_tan_m);
+        if (!now && !g_tan_q.empty()) {
+            t[0] = g_tan_q.front().first, t[1] = g_tan_q.front().second, g_tan_q.pop_front(), ++g_tan_taken;
+        } else {
+            if (g3_live_rac2_view_tan != nullptr) g3_live_rac2_view_tan(&t[0], &t[1]);
+            if ((++g_tan_now & (g_tan_now - 1)) == 0)
+                std::fprintf(stderr, "[g3-live] the AO's tangents read now (%ld times; %ld from rac2's AO)\n", g_tan_now, g_tan_taken);
+        }
+    }
+    y = t[1];
+    return t[0];
+}
 constexpr std::size_t kVram = 4u << 20;
 
 struct Live {
@@ -303,6 +326,10 @@ struct Live {
             if (!core) return fail(error);
         }
         eng = std::make_unique<g3e::EngineSide>();
+        {
+            std::lock_guard<std::mutex> tl(g_tan_m);
+            g_tan_q.clear();  // (rac2's AO's tangents from here on)
+        }
         eng->core = core.get();
         // (G4) rac2's marks given to the engine's replica at each kick: what rac2's replica has at that point of the same data
         if (g3_live_rac2_marks != nullptr && std::getenv("G3_LIVE_NO_MARKS") == nullptr)
@@ -527,4 +554,8 @@ void g3_live_emit(const G3Prim& g) {
     for (int i = 0; i < p.mip_n && i < 3; ++i) p.mip_tex0[i] = g.mip_tex0[i], p.mip_tex[i] = gs.texture_at_kick(g.mip_tex0[i], p.st.texa);
     ++l.emitted;
     gs.emit(p, g.runs != 0);
+}
+void g3_live_tan_used(float x, float y) {
+    std::lock_guard<std::mutex> l(g_tan_m);
+    if (g_tan_q.size() < 64) g_tan_q.emplace_back(x, y);
 }
