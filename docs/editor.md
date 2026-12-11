@@ -82,3 +82,80 @@ RAC1_MODS=1 RAC1_MODS_DIR=rac1-mods RAC1_GOTO=12@80 <rac1>/build/rac1-native
   landing pad moved with its collision, and copied with it.
 - `levels`: the same workflow on all 19 levels: the level through the editor and back byte-identical, then a moby
   moved, a tie raised with its collision and a shrub copied, each found in the game's memory in that level.
+
+## The in-game edit mode (plan, 2026-12-11)
+
+Design only: nothing here is built yet. Today the editor shows the level from above, and the game is only started to play
+the cooked result. The edit mode makes the game itself the editor's view: you see the real level, its models and lights,
+from a free camera; you pick an object in it, move it, and see it move at once; then save and cook as today.
+[modding.md](modding.md) section 7 set the shape: a separate editor program driving a game program over a local socket.
+
+### What stays where
+
+| piece | holds | why |
+|---|---|---|
+| the editor (`rac_editor.py`, later its own program) | the level source (rac1's `level.txt` through `level_source.py`, an original level's gameplay document), undo, the panels, Save, Cook | one editor for the four games; the source is the truth, never the game's memory |
+| the game in edit mode | the level loaded as the player sees it, a free camera, picking, the selection drawn, live previews of an edit | it already draws the level and runs its code: the editor never re-implements a format |
+| the cooker (`Cooker`, rac1's composer and plugin builder behind it) | source to the files the game reads | an edit becomes real only through the cook, as for a player |
+
+A live preview is only a preview: the game moves the object in its memory so you see it, the editor writes the source.
+Cook, then reload, makes the level from the source again: what you see then is what a player gets.
+
+### The game's side (rac1 first)
+
+- **Start**: `rac1-native --edit <mod folder>` (or `RAC1_EDIT=<port>` with `RAC1_GOTO`): the game loads the level, opens
+  a socket on `127.0.0.1` (a port of its own, printed in the log), and waits for the editor. Without `--edit` nothing of
+  this runs: the game is byte for byte what it is now (tours 00, 07 and 08 and the parity layer stay the gate).
+- **Time**: `pause` (the level's code stops; the renderer keeps drawing the frame, a debug overlay on top), `step <n>`,
+  `play`. Edits are made paused.
+- **Camera**: a free camera (fly, orbit the selection) that replaces the game's own while paused; `play` gives the game's
+  camera back (`camera_set` / `camera_release`, ABI 11, already do this for plugins).
+- **Picking**: a ray from the camera through the cursor: the nearest moby (its class's collision or bounding sphere), tie,
+  shrub, or level.txt entity (an object, a trigger box, a checkpoint, a rail point), returned as the editor's entity id.
+  `collide_ray` and `mobys_near` (ABI 2) are the starting point.
+- **Drawing**: the selection's outline, a move gizmo (three arrows and a plane square), trigger boxes, rails and paths as
+  lines, checkpoints and entries as arrows. Drawn after the frame, through the renderer's debug lines (`rac::vk`), never
+  into the game's memory.
+- **Live edits**: through the typed services (ABI 20): `moby_set_pos`, `moby_set_yaw`, `moby_moved`; a tie or shrub moved
+  in the renderer's instance list only (its collision follows at the cook). Each live edit is undone on `reload`.
+- **Reload**: after a cook, `reload` loads the level again from the new build without leaving the game (rac1's sessions
+  reload sections already: `section_reset` and the soft reset are the starting point), the camera kept.
+
+### The protocol
+
+JSON lines over TCP on 127.0.0.1, one request and one answer per line, and events from the game (`picked`, `level_loaded`,
+`paused`). Every request names the editor's entity ids, never memory addresses: the game maps ids to its objects (a moby's
+uid, a tie's index, a level.txt line's id from `level_model.py`). What is game-shaped (the kinds, their fields, which can
+move) the game sends at `hello`, so the editor has no `if game ==`. The same requests serve RAC3 once it loads mods (M8),
+and RAC2 and Deadlocked later.
+
+| request | answer |
+|---|---|
+| `hello` | the game, its level, the kinds of entity and their fields |
+| `pause`, `play`, `step n` | the frame number |
+| `camera {pos, yaw, pitch}` / `camera_follow id` | ok |
+| `pick {x, y}` (the cursor in the window) | the entity id and the point hit, or none |
+| `select [ids]` | ok (drawn selected) |
+| `preview {id, pos, yaw}` | ok (moved in the game's memory only) |
+| `reload` | `level_loaded` once the new build is in |
+| `entities` | every entity with its kind and place, as the game sees them (to check the source against the game) |
+
+### Steps and their proofs
+
+| step | what | proof |
+|---|---|---|
+| E1 | `--edit`: the socket, `hello`, `pause` / `play` / `step`, `entities` | without `--edit` the tours and the parity layer byte-identical; with it, `entities` on the Arena and on Veldin equal to what the editor's model lists (the level source's places), and a paused game's trace unchanged after `play` |
+| E2 | the free camera and picking | a scripted pick at each entity's projected point returns that entity on the Arena (all 91) and on Veldin |
+| E3 | drawing: selection, gizmo, boxes, rails, paths | screenshots with the overlay against ones without: only overlay pixels differ |
+| E4 | live previews, undone on reload | `preview` moves the moby in memory (a RAMDUMP), `reload` puts it back |
+| E5 | the editor drives it: select in either window, drag the gizmo, Save, Cook, reload | `arena_acceptance.py editor`'s legs run through the edit mode: the cooked level the same bytes as today's path |
+| E6 | RAC3 | after M8 and RAC3's own `--edit` |
+
+### Risks
+
+- **Replays and the journal**: rac1's renderer replays code inside a journal of memory. Live edits are made paused and
+  through the journaled writes, the same path plugins use; a preview never runs during a replay.
+- **What the level's own code does with a moved object** (a moby placed by its code goes back): the preview shows it, as
+  the game will. The editor says which objects did not stay put after `play`.
+- **Ties' and shrubs' collision** changes only at the cook: a preview moves what you see, not what you stand on.
+- **Determinism**: an edit session is never part of a trace; the gate runs without `--edit`.

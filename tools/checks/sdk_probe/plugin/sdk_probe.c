@@ -141,6 +141,6 @@ RAC1_MOD_EXPORT int rac1_mod_main(const rac1_api* game, rac1_mod* mod) {
     mod->session_save = session_save;
     mod->session_load = session_load;
     mod->shutdown = shutdown_cb;
-    say("main abi", game->abi);
+    say("main: an ABI of 19 or later", game->abi >= 19);  /* (not the number: a newer game passes the same) */
     return 0;
 }

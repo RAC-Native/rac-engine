@@ -555,8 +555,8 @@ byte-identical**; rac3's is every engine object byte-identical while it does not
 | M0 (this branch) | this page; `rac::content`'s resolver as an opt-in module (no game builds it unless it names it) and its test | rac1's and rac3's `tests/build` descriptions: every engine object byte-identical to `engine-1.0`'s; `tools/checks/game_names.py`; the resolver's test |
 | M1 | rac1 moves `mods_disc_file` / `mods_files` onto `rac::content`. Engine side done: the module made rac1's in behaviour and words; rac1's side ready as `tests/build/rac1/m1-content.patch` (its `mods.cpp` at `39677a71`; plus `content` in its `RAC_GAME_MODULES` and `$<LINK_ONLY:rac::content>` for the target that compiles `mods.cpp`, the header reached by its place in the submodule as `platform.h` is). `asset_paths` later, with M8 | `tests/content` against rac1's own functions; **the acceptance path run** (`tools/checks/arena_acceptance.py tours`, 2026-12-10): rac1 `39677a71` with the patch, built on this engine (`8c0493d`) in a scratch tree, against the golden traces recorded on rac1's 0.x (main's behaviour): tours 08 (the Arena) and 07 byte-identical with their `[mods]` lines the baseline's; tour 08 again with a mod holding the disc's own `levels/level16/data.wad` (used: "disc file ... from ..."), a file of the wrong size (refused) and a texture: byte-identical; tour 00 with `RAC1_MODS=0` byte-identical. Then rac1's own gate when its thread applies the patch |
 | M2 | SDK profiles. Engine side done: `sdk/profiles/rac1_mod.{h,cmake}` (rac1's, unchanged), `rac1_mod.baseline` (appendix A as a list) and `tools/checks/sdk_baseline.py`; rac1's `sdk/` forwards later, by its thread. The common `sdk/rac_mod.h` waits for the facades (section 10, item 1) | every entry of appendix A at its position (`sdk_baseline.py`, which fails on a renamed entry); the Arena's plugin built with the engine's profile byte-identical to the one built with rac1's `sdk/`; `tools/checks/arena_acceptance.py static` does both and checks the profile byte-identical to a game's `sdk/` (rac1 `main` and `39677a71`: identical; the installed Arena's plugin, `mods/night-arena/plugin`: 147,864 bytes either way); tour 08 when rac1 forwards |
-| M3 | ABI 20: the typed services (rac1's plan 5.2) appended; the Arena moved to them, one group at a time | tour 08 byte-identical after each group |
-| M4 | the level source and the cooker interface. Done on the engine's side: `tools/cook/level_source.py` (level.txt <-> a structured document: entries, blocks, comments kept, arguments as their text; a line it cannot rebuild kept whole), the form the editor stores; `rac/content/cook.h` (the `Cooker` interface a game's cooker implements, `inputs_stamp` / `files_stamp` (rac1's stamps bit for bit), `build_check` in rac1's words, the record's reading left to the game). Left for rac1's thread: its composer and plugin builder behind `Cooker` | the Arena's level.txt (rac1 `39677a71`, 214 lines) through JSON and back byte-identical, no line kept whole; `tests/cook/test_level_source.py`; `tests/content` `cook`: 50 random mods' stamps equal to rac1's own code's, the checks' words; **the installed Arena's real build records** (`assets/generated/mods/night-arena/build.json` `5cd7b796e6d9d76f`, `plugin/plugin.json` `21d5b412d55077e5`) equal to the engine's stamps of `mods/night-arena`; then the Arena's build byte-identical through the interface |
+| M3 | ABI 20: the typed services (rac1's plan 5.2) appended; the Arena moved to them. Done (2026-12-11, section 13.1): 30 services in `sdk/profiles/rac1_mod.h`, ABI 19's header frozen in `sdk/profiles/abi19/`; rac1's side as `tests/build/rac1/m3-typed.patch` (its `sdk/` and `mod_code.cpp`), the Arena's as `tests/build/rac1/m3-arena.patch` (`examples/night-arena/plugin/arena_plugin.c`) | `parity` both ways, 42 of 42 each: the Arena as released, built with ABI 19's header, on the ABI 20 game; the typed Arena on the ABI 20 game against the released one on the pinned engine: byte-identical traces and the same plugin lines |
+| M4 | the level source and the cooker interface. Done on the engine's side: `tools/cook/level_source.py` (level.txt <-> a structured document: entries, blocks, comments kept, arguments as their text; a line it cannot rebuild kept whole), the form the editor stores; `rac/content/cook.h` (the `Cooker` interface a game's cooker implements, `inputs_stamp` / `files_stamp` (rac1's stamps bit for bit), `build_check` in rac1's words, the record's reading left to the game). rac1's composer and plugin builder behind `Cooker`: done (2026-12-11, section 13.2) as `tests/build/rac1/m4-cooker.patch` (on top of M3's) | the Arena's level.txt (rac1 `39677a71`, 214 lines) through JSON and back byte-identical, no line kept whole; `tests/cook/test_level_source.py`; `tests/content` `cook`: 50 random mods' stamps equal to rac1's own code's, the checks' words; **the installed Arena's real build records** (`assets/generated/mods/night-arena/build.json` `5cd7b796e6d9d76f`, `plugin/plugin.json` `21d5b412d55077e5`) equal to the engine's stamps of `mods/night-arena`; the Arena's build through the interface byte-identical to rac1's own setup's (98 files), and `parity` on that game |
 | M5 | `rac-editor`. First form done: `tools/editor/level_model.py` (the level's entities on the level source: kinds and where their positions are from a schema, rac1's level.txt the first; move, edit a line, add, remove, save; an edit changes its own line only) and `tools/editor/rac_editor.py` (Tk: the level from above, select, drag, edit the line, save). The viewport's first form: `tools/editor/viewport.py` (a scene: the world's shapes and the markers; a PNG with Python alone; the same on the editor's canvas, RAC3's ground under the entities with `--iso`). Next: the game in edit mode drawing the level (section 7), the ties' extent, undo, the cook button through `Cooker` | `tests/editor/test_level_model.py` on a level of its own and on the Arena's level.txt (91 entities): saved with no edit byte-identical; each entity moved changes its own line only and moved back gives the same values; a line added and removed gives the file back; the Tk view driven by a script (a drag of one unit, save): the one line changed; `tests/editor/test_viewport.py` (the same pixels twice, every marker at its pixel in its colour, a move moves its marker and nothing far from it; with the disc, RAC3 level 1's 802 terrain chunks drawn and every tie and shrub placed); the Tk view on RAC3 level 1 with its ground, a drag: one moby's x changed; **a moved object seen in the game** (rac1, section 8.2: the Arena through `level.txt` and rac1's setup, Veldin through its gameplay file as a mod's disc file; `arena_acceptance.py editor`); RAC3's when it loads mods |
 | M6 | the extractor on one original level (Veldin), re-cooked unchanged. First part done: its gameplay file (section 8.1, rac1's document with its mobys, ties and shrubs; section 8.2, a moby moved, a moby added, a tie and a shrub moved, each seen in the game; a tie's collision moved with it, `data.wad` written, Ratchet standing on it; a moby removed, its links and groups renamed; a tie and a shrub added; a tie added with its collision, the collision block moved to the asset data's end within the level's memory room; the PAL file written too). Next: all 19 levels | the gameplay file through the document byte-identical (19 of 19 levels), packed byte-identical to rac1's own encoder's; then the whole level's build byte-identical to the disc's |
 | M4b | the asset converters (L2). First form done: `tools/cook/textures.py` (MRPT <-> PNG), `models.py` (glTF <-> OBJ), `png.py`. The converters as `Cooker`s: `rac/content/cook_tools.{h,cpp}` (`ToolCooker("textures"|"models", <tools dir>)`) runs `tools/cook/rac_cook.py <step> <mod> <build>` through `rac::platform::run_quiet` and writes its own record, `<build>/<step>.json` (`{"cooker", "version", "inputs"}`), which `check()` reads through `build_check()`: a mod's `textures/<name>/` (a folder `textures.py export` made) cooks to `textures/<name>.mrpt` (`<name>` a path: the one the game looks the table up by, as `mrp/world/level1/textures_tie`), its `models/**.gltf\|*.glb` to `models/<name>.obj`; a game's own step by its name (`rac3-gameplay`), the request's `data_root` its last argument. No game calls it yet (rac1's setup after M1/M3, rac3's after M8). Next: rigs, sounds, the games' model formats out to glTF | every MRPT file of both games' generated assets through PNG and back byte-identical (rac3 341 files, rac1 94: 35,742 textures); `tests/cook/test_assets.py` (an edited PNG's texture takes the edit and nothing else changes; 256 colours and the size enforced; an OBJ through glTF with the same triangles; a turned and a mirrored glTF node to the expected triangles); the Arena's 24 OBJ models through glTF and back (positions exact, UVs within 5e-7, materials the same); three of them imported by Blender (the same triangle counts) and Blender's own export of them brought back to OBJ with the same triangles and winding; `tests/content` `cook_tools` (an exported MRPT cooked back byte-identical, a glTF to its OBJ, the records checked: a changed source, a damaged record, another version, a refused file leaving no record, a missing tools folder) |
@@ -648,12 +648,11 @@ What it still lacks to be the engine's mod entirely, none of it a regression (ea
 
 | missing | why it matters | step |
 |---|---|---|
-| typed services | the Arena reads the game's memory at fixed places (134 reads, 41 writes; through `ov()` the text list, the item table): it would break on a game whose memory is laid out otherwise, and on rac1 after its stage 10 without the legacy view | M3 (ABI 20), then the Arena moved group by group |
-| its level composed by the engine | `level.txt` to the level's files is rac1's composer (4,088 lines); the engine has the stamps and the interface (M4) | M4: the composer behind `Cooker` (rac1's thread) |
-| its plugin built by the engine | the setup's plugin builder is rac1's | M4: the builder behind `Cooker` |
+| typed services | the Arena read the game's memory at fixed places (134 reads, 41 writes; through `ov()` the text list, the item table): it would break on a game whose memory is laid out otherwise, and on rac1 after its stage 10 without the legacy view | done: M3, section 13.1 (3 reads left, in one debug log line) |
+| its level composed and its plugin built through the engine | `level.txt` to the level's files is rac1's composer (4,088 lines), the plugin rac1's builder | done: M4, section 13.2 (both behind `Cooker`; the composer's own code stays rac1's: it is rac1's formats) |
 | wasm | the Arena as a portable plugin: 6 of 128 services exist | M7, after M3 |
 | another game | its levels are RAC1's (Kalebo III as base, Quartu, Batalia, Rilgar, Umbris as worlds) | cross-game assets (section 8, level 1) |
-| the editor drawing it in the game | the editor shows its collision from above; editing inside the running game is section 7's edit mode | M5 next |
+| the editor drawing it in the game | the editor shows its collision from above; editing inside the running game is section 7's edit mode | planned: `docs/editor.md`, "The in-game edit mode" (E1 to E6) |
 
 **What is left, and where:**
 
@@ -663,6 +662,60 @@ What it still lacks to be the engine's mod entirely, none of it a regression (ea
 3. The probe calls services with harmless arguments (a missing name, handle 0): it proves the same answers on both
    engines, not every path inside each service. The Arena's modes carry the real paths of the 89 it uses.
 4. The editor positions 9 line kinds; `death_height` and `offset` are edited as text (no position on the map yet).
+
+### 13.1 M3: the typed services (ABI 20, 2026-12-11)
+
+The Arena read and wrote rac1's memory at fixed places: 134 reads and 41 writes (`ram()`, `lw`/`lh`/`lb`/`lf`,
+`sw`/`sb`/`swf`, `ov()` for the text list and the item table). ABI 20 appends 30 services after `music_track_now`, so a
+plugin of ABI 19 sees its table unchanged (`sdk_baseline.py`: 131 api and 21 mod entries, every one of ABI 19 at its
+place). Each service does what the raw access did and nothing more: the same words read, the same writes through the
+journaled `api_sw`/`api_sb`/`api_swf` in the same order (a position set per axis, `RAC1_AXIS_X|Y|Z`, so a plugin that
+set one axis still writes one word), a read of an address outside memory 0 as before.
+
+| group | services | rac1's memory behind it |
+|---|---|---|
+| mobys | `moby_pos`, `moby_set_pos(m, p, axes)`, `moby_yaw`, `moby_set_yaw`, `moby_state` / `moby_set_state`, `moby_flags` (`RAC1_MOBY_HIDDEN`), `moby_class`, `moby_uid`, `moby_has_pvars`, `moby_pvar`, `moby_pvarf`, `moby_set_pvar`, `moby_set_pvarf` | the moby's fields (+0x10 position, +0x20 state, +0x34 flags, +0x48 yaw, +0x78 pvars, +0xa6 class, +0xb2 uid) |
+| hero | `hero_state`, `hero_item`, `hero_set_health` | the hero's state word, the item held, the health |
+| items | `item_owned`, `item_set_owned`, `item_gold`, `item_text_id(item, gold)` | the owned and gold tables, the item table's text ids |
+| texts | `game_language`, `text_count`, `text_at`, `text_find` | the language word, the level's text list (through `ov()`) |
+| level | `level_current`, `grind_rail_count` / `grind_rail`, `level_path_count` / `level_path` | the level number, the grind rails and the paths of the level's data |
+
+`RAC1_MOD_DECLARE_ABI_MIN(n)` lets a plugin built with the new header say the oldest ABI it runs on: the game refuses
+a plugin whose ABI is above its own, so the typed Arena declares 19, checks `RAC1_API_HAS(api, level_path)` once, and
+keeps its raw code as the fallback on an ABI 19 game (the released one). The Arena keeps 3 raw reads, in one debug log
+line (`+0x74`, the whole `+0x34` word, `+0x38`): they print, they decide nothing.
+
+**Proof** (rac1 `39677a71` + M1 + the setup patch + `m3-typed.patch`, built with this branch; the reference the same
+rac1 without M3 on its pinned engine `433a3094`; Daino's latest Arena, the release's, 5,223 lines; each game's own
+setup composing the level, the plugins given prebuilt):
+
+- the Arena as released, built with ABI 19's frozen header (`sdk/profiles/abi19`), on the ABI 20 game: **42 of 42**,
+  byte-identical traces and the same plugin lines: nothing a plugin of ABI 19 sees changed;
+- the typed Arena on the ABI 20 game against the released Arena on the reference: **42 of 42**: the 39 modes, the
+  probe on Veldin and in each Arena run, byte-identical traces, the same plugin lines.
+
+The probe printed the game's ABI number, which differs by design between the two games; it now says whether the ABI is
+19 or later.
+
+### 13.2 M4: rac1's composer and plugin builder behind `Cooker` (2026-12-11)
+
+`tests/build/rac1/m4-cooker.patch` (applies after `m3-typed.patch`):
+
+- `src/setup/mod_cookers.{h,cpp}`: `level_cooker()` ("level", version `kLevelComposerVersion`, inputs `mod.json` and
+  `level/`, outputs `data.wad` and `gameplay.bin`) and `plugin_cooker()` ("plugin", version `RAC1_MOD_ABI`, inputs
+  `plugin/`, output the library), each a `rac::content::Cooker` whose `cook` runs rac1's own composer or builder;
+- `compose_level_mod` and `build_mod_plugin`, the setup's entries (`--level-mods`, `--level-mod`, `--mod-plugin(s)`),
+  check the build and call the cooker; the composing and the building themselves are `compose_level_build` and
+  `build_plugin_now`, rac1's code as it was;
+- `mods_level_inputs_stamp`, `mods_plugin_inputs_stamp`, `mods_level_build_check` and `mods_plugin_build_check` are
+  the engine's `inputs_stamp` and `build_check` (the game's own copy of the stamp code goes); the records' JSON is
+  still read by rac1 (`build_record`), as `cook.h` leaves it to the game;
+- `rac1_setup` links `$<LINK_ONLY:rac::content>`.
+
+**Proof**: the Arena and the probe through the cookers into private assets: the first setup composes and builds, the
+second says "up to date" for each, a touched `level.txt` composes again; then the whole build (98 files: `data.wad`,
+`gameplay.bin`, the host meshes, the MRP world, `build.json`, `plugin.json`, ...; the logs left out) byte-identical to
+the one rac1's own setup made in the M3 run. Then `parity` on this game (the typed Arena against the released one on the reference): **42 of 42**.
 
 ## Appendix A: rac1's SDK at ABI 19, the baseline
 

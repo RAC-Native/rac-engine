@@ -944,6 +944,7 @@ ARENA_MODES = (["arena", "arena_near", "arena_win", "arena_lava", "arena_look", 
                 "arena_rail", "arena_course", "arena_fuga", "arena_go", "arena_mine_send", "arena_zap", "arena_texts",
                 "arena_hubwalk", "arena_doom", "arena_resultshot", "arena_dump"] + [f"arena_ch{i}k" for i in range(20)])
 PROBE = os.path.join(ENGINE, "tools", "checks", "sdk_probe")
+ABI19 = os.path.join(PROFILE, "abi19")  # (rac1's header and cmake at ABI 19 as released, frozen when ABI 20 was appended)
 
 
 def plugin_lines(log):
@@ -959,23 +960,32 @@ def plugin_lines(log):
 def parity(a):
     """The same rac1 source built twice, with the engine it pins (--reference-game) and with this engine (--game): the
     Arena's every test mode and the SDK probe (tools/checks/sdk_probe: each ABI 19 service and callback the Arena does not
-    use), the behaviour traces byte-identical and the plugins' log lines the same. Both plugins are built here with the
-    engine's profile (sdk/profiles) and given to both games as prebuilt (plugin/prebuilt/), so the only difference
-    between the two runs of a mode is the engine."""
+    use), the behaviour traces byte-identical and the plugins' log lines the same. Both plugins are built here with ABI 19's
+    header as released (sdk/profiles/abi19) and given to both games as prebuilt (plugin/prebuilt/), each game's setup
+    composing the Arena's level: the only difference between the two runs of a mode is the game's build (no regression).
+    With --engine-arena the engine's game gets that Arena source (the typed one) built with the profile now: typed equals
+    raw."""
     out = os.path.abspath(a.out)
     os.makedirs(out, exist_ok=True)
     sys.path.insert(0, os.path.join(a.game, "tools", "behav_trace"))
     import verify_trace  # noqa: E402  (the game's)
-    libs = {}
-    for name, src in (("night-arena", os.path.join(os.path.abspath(a.mods), "night-arena", "plugin")),
-                      ("sdk-probe", os.path.join(PROBE, "plugin"))):
-        tmp = os.path.join(out, "plugin-src", name)
+    def build(name, src, sdk, tag):
+        tmp = os.path.join(out, "plugin-src", tag, name)
         shutil.rmtree(tmp, ignore_errors=True)
         shutil.copytree(src, tmp, ignore=shutil.ignore_patterns("prebuilt"))
-        libs[name] = build_plugin(tmp, PROFILE, os.path.join(out, "plugin-engine", name))
-    builds = {"reference": (os.path.abspath(a.reference_game), a.reference_assets), "engine": (a.game, a.assets)}
+        return build_plugin(tmp, sdk, os.path.join(out, "plugin-" + tag, name))
+
+    # the reference's plugins: the Arena and the probe built with ABI 19's header as it was released (sdk/profiles/abi19);
+    # the engine's game gets the same libraries, or (--engine-arena) its Arena built from that source with the profile now
+    arena_src = os.path.join(os.path.abspath(a.mods), "night-arena", "plugin")
+    ref = {"night-arena": build("night-arena", arena_src, ABI19, "abi19"),
+           "sdk-probe": build("sdk-probe", os.path.join(PROBE, "plugin"), ABI19, "abi19")}
+    eng = dict(ref)
+    if a.engine_arena:
+        eng["night-arena"] = build("night-arena", os.path.abspath(a.engine_arena), PROFILE, "engine")
+    builds = {"reference": (os.path.abspath(a.reference_game), a.reference_assets, ref), "engine": (a.game, a.assets, eng)}
     bad = 0
-    for b, (game, assets) in builds.items():
+    for b, (game, assets, libs) in builds.items():
         d = os.path.join(out, b)
         private_assets(assets, os.path.join(d, "assets"))
         mods = os.path.join(d, "mods")
@@ -987,12 +997,16 @@ def parity(a):
             shutil.rmtree(pdir)
             os.makedirs(os.path.join(pdir, "prebuilt"))
             shutil.copyfile(lib, os.path.join(pdir, "prebuilt", os.path.basename(lib)))
+        # (the level composed from these mods' level/ by the game's own setup, the plugins copied)
         r = subprocess.run(f"cd {game} && env RAC1_DEBUG_TOOLS=1 RAC1_ASSETS={d}/assets RAC1_MODS_DIR={mods} "
-                           f"./build/rac1-native --setup --mod-plugins", shell=True, capture_output=True, text=True)
-        built = [os.path.join(d, "assets", "generated", "mods", n, "plugin", os.path.basename(libs[n])) for n in libs]
+                           f"./build/rac1-native --setup --level-mods", shell=True, capture_output=True, text=True)
+        with open(os.path.join(d, "setup.log"), "w") as f:
+            f.write(r.stdout + r.stderr)
+        built = {n: os.path.join(d, "assets", "generated", "mods", n, "plugin", os.path.basename(libs[n])) for n in libs}
         bad += say(r.returncode == 0 and all(os.path.exists(p) and filecmp.cmp(p, libs[n], shallow=False)
-                                             for p, n in zip(built, libs)),
-                   f"{b}: the setup took both prebuilt plugins (the engine profile's) as they are")
+                                             for n, p in built.items()),
+                   f"{b}: the level composed by the game's setup, the prebuilt plugins taken as they are")
+    builds = {b: (g, x) for b, (g, x, _) in builds.items()}
     scope = f"systemd-run --user --scope -q -p MemoryMax={a.memory} -p MemorySwapMax=0 " if a.memory else ""
     lock = f"flock {a.lock} " if a.lock else ""
     # (4200 frames: the Arena's level starts near frame 1500 of a run, after the title and the load, so a mode gets about
@@ -1051,6 +1065,8 @@ def main():
                                    "(comma-separated), the rest skipped")
     ap.add_argument("--reference-game", help="parity: the same game source built with the engine it pins")
     ap.add_argument("--reference-assets", help="parity: that build's assets")
+    ap.add_argument("--engine-arena", help="parity: the engine's game gets the Arena built from this plugin source (the "
+                                           "ABI 20 one) instead of the reference's library")
     ap.add_argument("--setup-mods-dir", action="store_true",
                     help="editor: the game has tests/build/rac1/setup-mods-dir.patch: check its setup honours RAC1_MODS_DIR")
     a = ap.parse_args()
