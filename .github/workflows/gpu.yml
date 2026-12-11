@@ -27,6 +27,13 @@ jobs:
         run: |
           git init -q ../rac2 && git -C ../rac2 fetch -q --depth 1 https://github.com/RAC-Native/rac2-native-game.git 9883cd70be3a2e3e979d95133664bd65d23f771c
           VOLK=../deps/volk-src VK_HEADERS=../deps/vulkan_headers-src/include tests/gs/run_g2b.sh ../rac2 FETCH_HEAD 60 1
+      - name: G4, the GS core and its facade device built with rac2's MRP (docs/gs.md section 13; syntax only, rac2 at 9883cd7)
+        run: |
+          mkdir -p ../r2 ../cfg && git -C ../rac2 archive FETCH_HEAD | tar x -C ../r2
+          echo '#define RAC_GAME_ENV_PREFIX "RAC2_"' > ../cfg/rac_game_config.h
+          for f in gs_core gs_facade_device; do
+            g++ -std=c++20 -fsyntax-only -Wall -Wextra -Werror -DRAC_GS_GPU_MRP=1 -Isrc -I../cfg -Itests/gs/g4 -I../r2 -I../r2/src src/rac/gs_gpu/$f.cpp
+          done
   metal:
     strategy:
       fail-fast: false

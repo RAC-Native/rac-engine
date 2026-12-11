@@ -16,6 +16,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace rac::gs_gpu::formats {
@@ -48,7 +49,7 @@ static_assert(sizeof(rac::gs::Vertex) == sizeof(rac2::gs::Vertex) && offsetof(ra
               offsetof(rac::gs::Vertex, r) == offsetof(rac2::gs::Vertex, r) && offsetof(rac::gs::Vertex, z) == offsetof(rac2::gs::Vertex, z));
 inline void to_module(const std::vector<rac2::gs::Vertex>& in, std::vector<rac::gs::Vertex>& out) {
     out.resize(in.size());
-    if (!in.empty()) std::memcpy(out.data(), in.data(), in.size() * sizeof(rac::gs::Vertex));
+    if (!in.empty()) std::memcpy(static_cast<void*>(out.data()), in.data(), in.size() * sizeof(rac::gs::Vertex));  // (the layout the same, static_asserted)
 }
 }  // namespace detail
 
