@@ -483,10 +483,11 @@ private:
     std::uint64_t tie_tpl_emptied_ = 0, st_tie_tpl_empties_ = 0;
     std::uint64_t tie_tpl_gen_ = 1;  // (tie_bases_'s: one more each time it is emptied -- TieTemplate::draw_base_gen)
     // (this core in TieTemplate::draw_ref_core / draw_base_core: a number of its own, not its address -- a core made later at the same
-    // address must not find the earlier one's)
+    // address must not find the earlier one's. Counted from its counter's address, not from 1: the game's own core, in the same
+    // process, counts its own from 1 and fills the same templates' fields -- G4.3's two cores must not take each other's)
     const void* const core_id_ = [] {
-        static std::atomic<std::uintptr_t> next{1};
-        return reinterpret_cast<const void*>(next.fetch_add(1));
+        static std::atomic<std::uintptr_t> next{0};
+        return reinterpret_cast<const void*>(reinterpret_cast<std::uintptr_t>(&next) + 1 + next.fetch_add(1));
     }();
     static constexpr std::uint64_t kTieTplEvery = 120;
     struct TieGroupRef {

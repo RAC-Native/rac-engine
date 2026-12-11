@@ -427,3 +427,14 @@ out its own forward declarations); rac2's, `tests/gs/g4/rac_gs_gpu_mrp.h`, bring
 `gs_core.cpp` then compiles against rac2's headers with `-Wall -Wextra -Werror`, needing six functions of rac2's runtime
 (`tie_triangles`, `tfrag_triangles`, `tie_col`, `moby_native_cpu`, `world_group_texture`, `texture_asset`). Built without it, the
 default, the module's objects are byte-identical to before (gs_replica, gs_core, gs_hooks, gs_facade_device, gpu_vk_device).
+
+**G4.3b: the engine's core draws the MRP.** `G3_MRP_RAC2=<rac2 tree> tests/gs/g3_live.sh` builds the module with the MRP on (and
+first checks that the module's `GsDevice` is rac2's declaration but for its namespace, or builds nothing); `G3_LIVE_MRP=1` then
+makes the engine's core on a device of rac2's own (`VkGsDevice`, from the patch, on the engine's Vulkan device), the harness's
+hooks answering with rac2's MRP (`chain_2d_mode`, `moby_draw_mode`, the assets, `world_native_on`, the view's tangents). A tfrag
+record is owned by the engine's primitive as by rac2's. The engine's core counts its ids (`core_id_`, the templates' caches)
+from its own counter's address, so rac2's core and it never take each other's template places. Both cores log the MRP frame,
+ties and tfrags on the GPU. Level 7 from vsync 3600, `RAC2_RENDERER=mrp G3E_RENDERER=mrp`, GS thread on: of 59 pictures (the
+window's first left out) 25 the same and 34 within a few dozen pixels (scattered 2x2 / 3x3 spots on edges and shading); rac2
+against itself run to run: the same. Negative control (`G3E_RENDERER` unset: the engine's core without the MRP): no picture
+the same.

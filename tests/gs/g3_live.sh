@@ -23,6 +23,20 @@ inline void volkLoadDevice(VkDevice) {}
 EOF
 # (rac2's options: tests/build/rac2.cmake's RAC_GAME_REQUIRED_OPTIONS)
 opts="-std=c++20 -O2 -g -ffp-contract=off -fno-strict-aliasing -frounding-math -DNDEBUG -Wall -Wextra -I$engine/src -I$w/cfg -I$w/shim"
+# (G4.3, docs/gs.md section 13) G3_MRP_RAC2=<the scratch rac2 tree>: the module built with RAC_GS_GPU_MRP=1 against rac2's MRP
+# headers (tests/gs/g4/rac_gs_gpu_mrp.h), for G3_LIVE_MRP=1 -- whose engine's core draws on a device of rac2's own, its GsDevice
+# taken as the module's: the two declarations must be the same but for their namespace (checked here, or no objects)
+if [ -n "${G3_MRP_RAC2:-}" ]; then
+    norm() { sed 's/rac::gs_gpu/NS/g; s/rac2::render/NS/g; s/rac2::mrp/NS::mrp/g' "$1" | grep -v '^ *//' |
+             grep -v '^#include <rac/gs_gpu/gs_hooks.h>\|^#if !RAC_GS_GPU_MRP\|^#endif\|^namespace NS::mrp {\|^struct TfragDraw;\|^}$\|^$'; }
+    norm "$engine/src/rac/gs_gpu/gs_device.h" > "$w/device.module"
+    norm "$G3_MRP_RAC2/src/render/gs/gs_device.h" > "$w/device.rac2"
+    if ! diff "$w/device.module" "$w/device.rac2" > "$w/device.diff"; then
+        echo "g3_live: the module's GsDevice is not rac2's (G3_MRP_RAC2): $w/device.diff" >&2
+        exit 1
+    fi
+    opts="$opts -DRAC_GS_GPU_MRP=1 -I$here/g4 -I$G3_MRP_RAC2 -I$G3_MRP_RAC2/src"
+fi
 objs=""
 for f in gs/gs_replica gs/gs_raster gs_gpu/gs_core gs_gpu/gs_hooks gs_gpu/gs_facade_device vk/gpu_vk_device; do
     o="$w/o/$(basename "$f").o"

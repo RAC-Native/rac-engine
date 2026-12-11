@@ -31,8 +31,14 @@ extern bool g_tfrag_gpu;
 int moby_draw_mode();
 bool world_native_on();
 bool texture_assets_start();
+bool texture_assets_ready();
 bool world_assets_start();
 }
+// (the patch's, G4.3) a device of rac2's for the engine's core (its GsDevice: the module's declaration, rac2's namespace), and the
+// MRP's view tangents
+void* g3_live_rac2_gs_device(VkInstance i, VkPhysicalDevice p, VkDevice d, std::uint32_t fam, VkQueue q, std::mutex* lock,
+                             bool local_read) __attribute__((weak));
+void g3_live_rac2_view_tan(float* x, float* y) __attribute__((weak));
 
 // (the patch's, rac2's replica) its marks as they are now, packed as g3_marks(): moby 1, wide 2, sub << 2, fx << 8, fx_id << 32
 std::uint64_t g3_live_rac2_marks() __attribute__((weak));
@@ -90,6 +96,20 @@ struct Rac2Hooks : rac::gs_gpu::Hooks {
         m.fx = static_cast<std::uint8_t>(p.marks >> 8), m.fx_id = static_cast<std::uint32_t>(p.marks >> 32);
         return m;
     }
+    // (the MRP: rac2's own answers; the engine's core asks only with G3E_RENDERER=mrp on a device that draws it)
+    int chain_2d_mode() override { return rac2::mrp::chain_2d_mode(); }
+    int moby_draw_mode() override { return rac2::mrp::moby_draw_mode(); }
+    bool texture_assets_start() override { return rac2::mrp::texture_assets_start(); }
+    bool texture_assets_ready() override { return rac2::mrp::texture_assets_ready(); }
+    bool world_native_on() override { return rac2::mrp::world_native_on(); }
+    bool world_assets_start() override { return rac2::mrp::world_assets_start(); }
+    float view_tan_x() override { return view_tan(0); }
+    float view_tan_y() override { return view_tan(1); }
+    static float view_tan(int i) {
+        float t[2] = {0, 0};
+        if (g3_live_rac2_view_tan != nullptr) g3_live_rac2_view_tan(&t[0], &t[1]);
+        return t[i];
+    }
 };
 constexpr std::size_t kVram = 4u << 20;
 
@@ -97,10 +117,13 @@ struct Live {
     long from = -1, vsyncs = 120, drop = 0;
     bool marks = false, no_core = false;
     bool detail = false;  // (G3_LIVE_MARKS=2)
-    bool vu_only = false;
+    bool vu_only = false;  // (G3_LIVE_VU_ONLY=1: VU1's primitives only -- the MRP's 2D is rac2's own GIF reader's, chain_2d, G4.2)
+    // (G3_LIVE_MARKS, G3_LIVE_NO_CORE: the replicas' primitives compared, no engine core)
     bool no_emit = false;  // (G3_LIVE_NO_EMIT=1: rac2's own primitives not given -- the negative control of step 2)
     long emitted = 0;
-    long drop_record = 0, records = 0;  // (G3_LIVE_DROP_RECORD=n: every n-th record primitive not given)  // (G3_LIVE_VU_ONLY=1: VU1's primitives only -- the MRP's 2D is rac2's own GIF reader's, chain_2d, G4.2)  // (G3_LIVE_MARKS, G3_LIVE_NO_CORE: the replicas' primitives compared, no engine core)
+    long drop_record = 0, records = 0;  // (G3_LIVE_DROP_RECORD=n: every n-th record primitive not given)
+    // (G3_LIVE_MRP=1, G4.3: the engine's core built with RAC_GS_GPU_MRP=1, g3_live.sh's G3_MRP_RAC2, on a device of rac2's own)
+    bool mrp = false;
     PrimLog log_a, log_b;                 // (a: rac2's, b: the engine's; this vsync's)
     long m_same = 0, m_diff = 0, m_other = 0, m_prims = 0, m_marked = 0;
     long vs = 0, done = 0, gifs = 0, reads = 0, read_diff = 0, dropped = 0;
@@ -120,6 +143,7 @@ struct Live {
         no_emit = std::getenv("G3_LIVE_NO_EMIT") != nullptr;
         if (const char* e = std::getenv("G3_LIVE_DROP_RECORD")) drop_record = std::atol(e);
         no_core = std::getenv("G3_LIVE_NO_CORE") != nullptr;
+        mrp = std::getenv("G3_LIVE_MRP") != nullptr;
     }
     bool start(const std::uint8_t* vram, const std::uint64_t* regs) {
         const char* dir = std::getenv("G3_LIVE_SHADERS");
@@ -134,7 +158,19 @@ struct Live {
         std::string error;
         if (!no_core) {
             if (!adopted && !g3e::g_dev.init(std::getenv("G3_LIVE_GPU"), error)) return fail(error);
-            core = g3e::make_engine(error);
+            if (mrp) {  // (G4.3)
+#if !RAC_GS_GPU_MRP
+                return fail("G3_LIVE_MRP: the engine's core built without the MRP (g3_live.sh's G3_MRP_RAC2)");
+#else
+                if (g3_live_rac2_gs_device == nullptr) return fail("G3_LIVE_MRP: no rac2 device (the patch)");
+                g3e::Device& d = g3e::g_dev;
+                void* dev = g3_live_rac2_gs_device(d.instance, d.physical, d.device, d.family, d.queue, d.qm, d.local_read);
+                // (rac2's GsDevice, the same declaration as the module's in its namespace: g3_live.sh compares them)
+                core = rac::gs_gpu::create_gs_core(std::unique_ptr<rac::gs_gpu::GsDevice>(static_cast<rac::gs_gpu::GsDevice*>(dev)), error);
+#endif
+            } else {
+                core = g3e::make_engine(error);
+            }
             if (!core) return fail(error);
         }
         eng = std::make_unique<g3e::EngineSide>();
@@ -325,6 +361,7 @@ struct G3Prim {
     int runs;
     const void* record;  // (9, 10: rac2's TieDraw, TfragDraw -- held by rac2 until its primitive is drawn; here not kept past the sink)
     std::uint32_t group, rn, b0;
+    const std::shared_ptr<const void>* hold;  // (10: the record's owner)
 };
 void g3_live_emit(const G3Prim& g) {
     Live& l = live();
@@ -338,7 +375,10 @@ void g3_live_emit(const G3Prim& g) {
     for (std::size_t i = 0; i < g.n; ++i) std::memcpy(&p.v[i], static_cast<const std::uint8_t*>(g.v) + i * g.stride, sizeof(A::Vertex));
     p.vu = g.vu != 0, p.vu_start = g.vu_start, p.marks = g.marks, p.clip = g.clip != 0;
     p.mip_lo = g.mip_lo, p.mip_n = g.mip_n;
-    if (g.record != nullptr) p.record = std::shared_ptr<const void>(std::shared_ptr<const void>(), g.record), p.group = g.group, p.n = g.rn, p.b0 = g.b0;
+    if (g.record != nullptr) {  // (a tfrag's owned as rac2's primitive owns it; a tie's held by rac2 until its own core has drawn it)
+        p.record = g.hold != nullptr && *g.hold != nullptr ? *g.hold : std::shared_ptr<const void>(std::shared_ptr<const void>(), g.record);
+        p.group = g.group, p.n = g.rn, p.b0 = g.b0;
+    }
     A::Gs& gs = l.eng->gs;
     if (g.tex_frame) p.tex_frame = true;
     else if (g.tex) p.tex = gs.texture_at_kick(p.st.tex0, p.st.texa);
