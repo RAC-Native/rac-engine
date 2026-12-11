@@ -99,7 +99,7 @@ struct Device {
         std::vector<const char*> dexts;
         // (rac2's vk_headless.cpp features, plus the facade's synchronization2)
         VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
-        f13.dynamicRendering = f13.synchronization2 = VK_TRUE;
+        f13.dynamicRendering = f13.synchronization2 = f13.shaderDemoteToHelperInvocation = VK_TRUE;  // (rac2's shaders demote)
         VkPhysicalDeviceFeatures supported{};
         vkGetPhysicalDeviceFeatures(physical, &supported);
         VkPhysicalDeviceFeatures features{};
