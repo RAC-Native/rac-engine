@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""docs/gs.md G2b: rac2's GS shaders (src/render/vk/shaders) on rac::gpu::Device's bindings, nothing else changed.
-    facade_shaders.py <rac2 shaders dir> <out dir>
+"""docs/gs.md G2b: the GS core's game's shaders (its src/render/vk/shaders) on rac::gpu::Device's
+bindings, nothing else changed.
+    facade_shaders.py <the game's shaders dir> <out dir>
 The texture (set 0 binding 0) is the facade's frame (binding 9: a one-layer Texture, a Target or a Picture); the target's pixel of
 gs_fetch.frag (set 0 binding 1) the facade's reads_target input (set 1 binding 0, as gs_dst.frag's already is); the CLUT, after
 GsPush in the push constants, the facade's inline data (binding 10); the ties' templates and instances (set 2 bindings 1 and 2)
