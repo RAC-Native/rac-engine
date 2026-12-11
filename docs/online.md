@@ -802,6 +802,27 @@ possible per room later.
 F2 rooms (two rooms, a member moving between them, hashes per room equal to single-machine references). The game's
 steps (F0 progress map, F3-F7) are in rac1 `docs/multiplayer-modes.md` 9.
 
+**Built (F1, 2026-12-11): `rac::net::Progress`** (`src/rac/net/progress.h`, test `tests/net/test_progress.cpp`).
+- An event is (kind u16, id u32, value u64). The game gives each kind its rule (`Merge::kOr`, `Merge::kMax`); 0 is every
+  rule's nothing and is never stored. Merging is commutative, associative and idempotent, so no order is needed.
+- `record()` merges at once on the machine that did it (true when it changed something) and reports it to the host. The
+  host merges each report; every event that changed its state is appended to its log (`log()`, for the game's save) and
+  sent to every member with the merged value. `poll()` gives a machine the events from others that changed its state.
+- A member asks the host for its state when its Progress starts (at the start, or after a drop-in): the merged state as
+  events, then "synced" with the log's length (`synced()`, `log_seen()`).
+- On the wire: service message types 24 .. 27 (report, events, ask, synced), all reliable, behind the capability
+  `engine.progress` (required in the Hello; the Endpoint carries 24 .. 27 only where it was agreed). Lockstep now takes
+  only 16 .. 23 from the session and passes 24 .. 31 on, so the game feeds both: `while (ls.poll(e)) if
+  (!progress.on_event(e)) ...`. The game says its kinds and rules match with a capability of its own.
+- Guards: an unknown kind, a malformed message and more than `max_entries` (kind, id) pairs are refused and counted.
+- Tests: four machines record random events of both rules (some the same event on two machines in one frame) over a
+  lossy network: every machine's state, and the game's own merge of its records plus its polls, equal the merge of all
+  events on one machine, and the host's log replays to it; a member that drops in after 300 frames of events is synced
+  with the state at its join and then follows; Progress beside a Lockstep on one session. ctest 16/16.
+
+Not yet (later steps): the log handed to the next host when the host leaves (F2's rooms decide who keeps the campaign),
+events applied at a tick inside a room (the game carries them in its records), and presence (item 4).
+
 ### 9.22 Co-op for N players: the engine's model (design, 2026-12-11)
 
 Daino, 2026-12-11: the synced mode of 9.21 is the games' co-op: Deadlocked's co-op brought to the other chapters,

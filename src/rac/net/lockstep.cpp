@@ -286,7 +286,7 @@ void Lockstep::update(uint64_t now) {
     SessionEvent e;
     while (session_.poll(e)) {
         if (e.kind == SessionEvent::Kind::kMessage && e.type >= kFirstServiceMessageType &&
-            e.type <= kLastServiceMessageType) {
+            e.type <= kLastLockstepMessageType) {  // (24 .. 27, Progress's, go on to the game: progress.h)
             if (valid()) on_message(e);
             continue;
         }

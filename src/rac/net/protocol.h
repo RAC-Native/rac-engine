@@ -51,6 +51,11 @@ inline bool is_session_message_type(uint32_t t) { return t >= kFirstSessionMessa
 inline constexpr uint32_t kFirstServiceMessageType = 16;
 inline constexpr uint32_t kLastServiceMessageType = 31;
 inline constexpr const char* kCapabilityLockstep = "engine.lockstep";
+// 16 .. 23 are Lockstep's (engine.lockstep); 24 .. 27 Progress's (progress.h: engine.progress, online.md 9.21)
+inline constexpr uint32_t kLastLockstepMessageType = 23;
+inline constexpr uint32_t kFirstProgressMessageType = 24;
+inline constexpr uint32_t kLastProgressMessageType = 27;
+inline constexpr const char* kCapabilityProgress = "engine.progress";
 // drop-in (docs/online.md 9.20): a host admits a JOIN while the game runs only when the joiner and every member agreed it
 // (Session: the new member's kStart; Lockstep: message 22, a slot added at a tick)
 inline constexpr const char* kCapabilityDropIn = "engine.drop_in";
