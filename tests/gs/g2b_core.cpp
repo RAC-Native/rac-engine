@@ -84,7 +84,7 @@ Side* g_cur = nullptr;
 std::vector<B::Primitive> g_last_prims;  // (G2B_EACH: the reference's primitives of the transfer)
 void on_upload(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     if (g_cur == nullptr || g_cur->core == nullptr) return;
-    g3e::CoreTime ct(0);
+    g3e::CoreTime ct(0, 1);
     const auto [lo, hi] = B::transfer_bytes(bp, bw, psm, x, y, w, h);
     g_cur->core->upload(g_cur->gs, bp, bw, psm, x, y, w, h);
     g_cur->up_open = true, g_cur->up_lo = lo, g_cur->up_hi = hi;
@@ -92,11 +92,11 @@ void on_upload(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, u
 void on_upload_done() {
     if (g_cur == nullptr || g_cur->core == nullptr || !g_cur->up_open) return;
     g_cur->up_open = false;
-    g3e::CoreTime ct(0);
+    g3e::CoreTime ct(0, 1);
     if (g_cur->up_hi > g_cur->up_lo) g_cur->core->upload_bytes(g_cur->gs, g_cur->up_lo, g_cur->gs.vram() + g_cur->up_lo, g_cur->up_hi - g_cur->up_lo);
 }
 void on_store(uint32_t bp, uint32_t bw, uint32_t psm) {
-    g3e::CoreTime ct(0);
+    g3e::CoreTime ct(0, 2);
     if (g_cur != nullptr && g_cur->core != nullptr) g_cur->core->store(g_cur->gs, bp, bw, psm);
 }
 void feed(Side& s, const uint8_t* p, uint32_t qwc) {
@@ -251,7 +251,8 @@ int replay(const char* file) {
     };
     std::string error;
     Side ref;
-    auto rc = make_ref(error);
+    // (G2B_REF_FACADE=1: rac2's core on the facade's device too, so the time A/B is the cores' alone)
+    auto rc = std::getenv("G2B_REF_FACADE") != nullptr ? make_facade(error) : make_ref(error);
     if (!rc) std::fprintf(stderr, "g3: the reference: %s\n", error.c_str()), std::exit(2);
     auto ec = make_engine(error);
     if (!ec) std::fprintf(stderr, "g3: the engine's core: %s\n", error.c_str()), std::exit(2);
@@ -321,8 +322,8 @@ int replay(const char* file) {
         case 'V': {
             uint64_t c7[7];
             get(c7, sizeof c7);
-            auto a = [&] { g3e::CoreTime ct(0); rc->sync_all(ref.gs); };
-            auto b = [&] { g3e::CoreTime ct(1); ec->sync_all(eng.gs); };
+            auto a = [&] { g3e::CoreTime ct(0, 3); rc->sync_all(ref.gs); };
+            auto b = [&] { g3e::CoreTime ct(1, 3); ec->sync_all(eng.gs); };
             if (eng_first) timed(v_eng, b), timed(v_ref, a);
             else timed(v_ref, a), timed(v_eng, b);
             per_ref.push_back(v_ref), per_eng.push_back(v_eng), t_ref += v_ref, t_eng += v_eng, v_ref = v_eng = 0;
@@ -367,6 +368,10 @@ int replay(const char* file) {
         std::printf("g3: of which the core (draws, transfers, the vsyncs' sync_all): rac2's %.1f ms, the engine's %.1f ms; the replica "
                     "and the rest: rac2's %.1f ms, the engine's %.1f ms\n", g3e::g_core_ms[0], g3e::g_core_ms[1], t_ref - g3e::g_core_ms[0],
                     t_eng - g3e::g_core_ms[1]);
+    if (g3e::g_split)
+        std::printf("g3: the core by kind, rac2's / the engine's: draws %.1f / %.1f ms, uploads %.1f / %.1f, stores %.1f / %.1f, sync_all "
+                    "%.1f / %.1f\n", g3e::g_cat_ms[0][0], g3e::g_cat_ms[1][0], g3e::g_cat_ms[0][1], g3e::g_cat_ms[1][1], g3e::g_cat_ms[0][2],
+                    g3e::g_cat_ms[1][2], g3e::g_cat_ms[0][3], g3e::g_cat_ms[1][3]);
     rc.reset();
     ec.reset();
     g_engine_dev.reset();

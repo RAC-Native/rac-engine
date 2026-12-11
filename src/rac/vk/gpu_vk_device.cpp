@@ -53,6 +53,9 @@ struct VImg final : Image {
     VkDeviceMemory mem = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
     VkImageView view2d = VK_NULL_HANDLE;  // (a one-layer Texture: a 2D view, for binding 9)
+    VkDeviceMemory sub_mem = VK_NULL_HANDLE;  // (a Texture in a shared block: the device's, mem stays null)
+    VkDeviceSize sub_off = 0;
+    std::uint32_t sub_key = 0;
     VkImageLayout own = VK_IMAGE_LAYOUT_UNDEFINED;
     VkImageLayout* layout = &own;  // (a wrapped image's: its owner's)
     bool wrapped = false;
@@ -173,8 +176,29 @@ private:
         std::uint8_t last_sampler = 0xff;
         std::uint64_t last_inline = UINT64_MAX;
         std::vector<std::pair<std::uint64_t, std::uint64_t>> inline_ids;  // (Bindings::inline_id) id, its place in the ring
+        // every set made in the slot, by what it binds: a draw binding what an earlier one did takes its set (a GS frame alternates
+        // a few textures: rac2's device keeps a set per image; a set's writes cost more than its bind)
+        struct SetKey {
+            const Image* tex;
+            const Image* frame;
+            std::uint8_t sampler;
+            std::uint64_t inl;
+            std::array<const Buffer*, kBuffers> buf;
+            std::array<std::uint64_t, kBuffers> off;
+            bool operator==(const SetKey&) const = default;
+        };
+        struct SetKeyHash {
+            std::size_t operator()(const SetKey& k) const {
+                std::uint64_t h = reinterpret_cast<std::uintptr_t>(k.tex) * 0x9e3779b97f4a7c15ull ^ reinterpret_cast<std::uintptr_t>(k.frame);
+                h = (h ^ k.sampler ^ (k.inl << 8)) * 0xff51afd7ed558ccdull;
+                for (int i = 0; i < kBuffers; ++i)
+                    h = (h ^ reinterpret_cast<std::uintptr_t>(k.buf[static_cast<std::size_t>(i)]) ^ k.off[static_cast<std::size_t>(i)]) * 0xc4ceb9fe1a85ec53ull;
+                return static_cast<std::size_t>(h ^ (h >> 29));
+            }
+        };
+        std::unordered_map<SetKey, VkDescriptorSet, SetKeyHash> made;
     };
-    VkDescriptorPool make_pool();
+    VkDescriptorPool make_pool(VkDescriptorPoolCreateFlags flags = 0);
     bool make_queries(Slot& s) {
         if (!caps_.timestamps) return true;
         auto qi = vk_struct<VkQueryPoolCreateInfo>(VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO);
@@ -183,6 +207,70 @@ private:
         return vkCreateQueryPool(dev_, &qi, nullptr, &s.queries) == VK_SUCCESS;
     }
     void reset_sets(Slot& s);
+    void forget_sets(const void* gone) {  // (an image or buffer destroyed: no set made with it taken again, as rac2's device frees its image's)
+        for (Slot& s : slots_) s.made.clear(), s.last = VK_NULL_HANDLE;
+        for (auto it = kept_.begin(); it != kept_.end();) {
+            const Slot::SetKey& k = it->first;
+            bool hit = k.tex == gone || k.frame == gone;
+            for (const Buffer* b : k.buf) hit = hit || b == gone;
+            if (!hit) {
+                ++it;
+                continue;
+            }
+            if (it->second.set == last_set_) last_set_ = VK_NULL_HANDLE;
+            vkFreeDescriptorSets(dev_, it->second.pool, 1, &it->second.set);
+            it = kept_.erase(it);
+        }
+    }
+    struct Kept {
+        VkDescriptorSet set;
+        VkDescriptorPool pool;
+    };
+    // the sets without inline data, kept across the slots' frames until something they bind is destroyed (a slot's own sets
+    // go with its frame: a GS frame binds the same few hundred textures every frame)
+    std::unordered_map<Slot::SetKey, Kept, Slot::SetKeyHash> kept_;
+    std::vector<VkDescriptorPool> kept_pools_;
+    VkDescriptorSet kept_set();
+    // The textures' memory in shared blocks, as rac2's device keeps it: a GS level makes and frees thousands of small textures,
+    // and a vkAllocateMemory each costs a kernel object (on the 890M, most of a texture's making). Power-of-two classes from
+    // 4 KB to 4 MB, each aligned to its size, carved from 32 MB blocks; a freed one kept for the next of its class; the blocks
+    // freed with the device.
+    struct SubBlock {
+        VkDeviceMemory mem = VK_NULL_HANDLE;
+        VkDeviceSize used = 0;
+    };
+    static constexpr VkDeviceSize kSubBlock = 32ull << 20, kSubMax = 4ull << 20;
+    std::vector<SubBlock> sub_blocks_;
+    std::unordered_map<std::uint32_t, std::size_t> sub_cur_;  // (by memory type: the block being carved)
+    std::unordered_map<std::uint32_t, std::vector<std::pair<VkDeviceMemory, VkDeviceSize>>> sub_free_;  // (by type << 8 | class)
+    bool sub_alloc(const VkMemoryRequirements& req, std::uint32_t type, VkDeviceMemory& mem, VkDeviceSize& off, std::uint32_t& key) {
+        VkDeviceSize size = 4096;
+        std::uint32_t cls = 12;
+        while (size < req.size || size < req.alignment) size <<= 1, ++cls;
+        if (size > kSubMax || type > 0xffffffu) return false;
+        key = type << 8 | cls;
+        if (auto& fl = sub_free_[key]; !fl.empty()) {
+            mem = fl.back().first, off = fl.back().second;
+            fl.pop_back();
+            return true;
+        }
+        const auto cur = sub_cur_.find(type);
+        SubBlock* b = cur != sub_cur_.end() ? &sub_blocks_[cur->second] : nullptr;
+        if (b == nullptr || ((b->used + size - 1) & ~(size - 1)) + size > kSubBlock) {
+            auto mai = vk_struct<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
+            mai.allocationSize = kSubBlock;
+            mai.memoryTypeIndex = type;
+            SubBlock nb;
+            if (vkAllocateMemory(dev_, &mai, nullptr, &nb.mem) != VK_SUCCESS) return false;
+            sub_blocks_.push_back(nb);
+            sub_cur_[type] = sub_blocks_.size() - 1;
+            b = &sub_blocks_.back();
+        }
+        off = (b->used + size - 1) & ~(size - 1);
+        b->used = off + size;
+        mem = b->mem;
+        return true;
+    }
     void ready_defaults();
     std::uint32_t memory_type(std::uint32_t bits, VkMemoryPropertyFlags want) const;
     void to_layout(VImg& im, VkImageLayout to);
@@ -209,8 +297,21 @@ private:
     int last_depth_ = -1;  // depth_test | depth_write << 8
     bool have_bc_ = false;
     float last_bc_ = 0.0f;
+    bool have_sc_ = false;  // (the scissor and the vertex buffers bound, as rac2's device keeps them)
+    VkRect2D last_sc_{};
+    std::array<VkBuffer, 2> last_vb_{};
+    std::array<VkDeviceSize, 2> last_vo_{};
+    std::uint32_t last_vn_ = 0;
+    VkBuffer last_ib_ = VK_NULL_HANDLE;
+    VkDescriptorSet last_fbset_ = VK_NULL_HANDLE;
+    void bind_index(VkBuffer ib) {
+        if (ib == last_ib_) return;
+        vkCmdBindIndexBuffer(cmd_, ib, 0, VK_INDEX_TYPE_UINT32);
+        last_ib_ = ib;
+    }
     void forget_state() {
         last_pipe_ = VK_NULL_HANDLE, last_set_ = VK_NULL_HANDLE, last_push_n_ = 0, last_depth_ = -1, have_bc_ = false;
+        have_sc_ = false, last_vn_ = 0, last_ib_ = VK_NULL_HANDLE, last_fbset_ = VK_NULL_HANDLE;
     }
 
     GpuContext c_;
@@ -261,6 +362,9 @@ VkGpuDevice::~VkGpuDevice() {
         for (VkDescriptorPool p : s.more) vkDestroyDescriptorPool(dev_, p, nullptr);
         if (s.pool) vkDestroyCommandPool(dev_, s.pool, nullptr);
     }
+    kept_.clear();
+    for (VkDescriptorPool p : kept_pools_) vkDestroyDescriptorPool(dev_, p, nullptr);
+    for (const SubBlock& b : sub_blocks_) vkFreeMemory(dev_, b.mem, nullptr);
     for (auto& [k, p] : pipes_)
         if (p) vkDestroyPipeline(dev_, p, nullptr);
     for (auto& [id, m] : modules_) {
@@ -439,6 +543,7 @@ Buffer* VkGpuDevice::make_buffer(BufferKind kind, std::uint64_t size) {
 void VkGpuDevice::destroy(Buffer* mb) {
     if (mb == nullptr) return;
     auto* b = static_cast<VBuf*>(mb);
+    forget_sets(mb);  // (its address may come back as another's)
     if (b->buf) vkDestroyBuffer(dev_, b->buf, nullptr);
     if (b->mem) vkFreeMemory(dev_, b->mem, nullptr);
     delete b;
@@ -487,11 +592,17 @@ Image* VkGpuDevice::make_image(ImageKind kind, std::uint32_t w, std::uint32_t h,
     auto mai = vk_struct<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
     mai.allocationSize = req.size;
     mai.memoryTypeIndex = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (mai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(dev_, &mai, nullptr, &im->mem) != VK_SUCCESS) {
-        im->mem = VK_NULL_HANDLE;
-        return fail();
+    if (mai.memoryTypeIndex == UINT32_MAX) return fail();
+    if (kind == ImageKind::Texture && sub_alloc(req, mai.memoryTypeIndex, im->sub_mem, im->sub_off, im->sub_key)) {
+        vkBindImageMemory(dev_, im->image, im->sub_mem, im->sub_off);
+    } else {
+        im->sub_key = 0;
+        if (vkAllocateMemory(dev_, &mai, nullptr, &im->mem) != VK_SUCCESS) {
+            im->mem = VK_NULL_HANDLE;
+            return fail();
+        }
+        vkBindImageMemory(dev_, im->image, im->mem, 0);
     }
-    vkBindImageMemory(dev_, im->image, im->mem, 0);
     auto vci = vk_struct<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
     vci.image = im->image;
     vci.viewType = kind == ImageKind::Texture ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
@@ -552,11 +663,13 @@ void VkGpuDevice::destroy(Image* mi) {
     if (mi == nullptr) return;
     VImg* im = vimg(mi);
     if (im == target_) target_ = nullptr;
+    forget_sets(mi);
     if (im->fbset) vkFreeDescriptorSets(dev_, fb_pool_, 1, &im->fbset);
     if (im->view && !im->wrapped) vkDestroyImageView(dev_, im->view, nullptr);
     if (im->view2d) vkDestroyImageView(dev_, im->view2d, nullptr);
     if (im->image && !im->wrapped) vkDestroyImage(dev_, im->image, nullptr);
     if (im->mem) vkFreeMemory(dev_, im->mem, nullptr);
+    if (im->sub_key != 0) sub_free_[im->sub_key].push_back({im->sub_mem, im->sub_off});  // (kept for the next of its class)
     delete im;
 }
 
@@ -581,16 +694,44 @@ void VkGpuDevice::to_layout(VImg& im, VkImageLayout to) {
     *im.layout = to;
 }
 
-VkDescriptorPool VkGpuDevice::make_pool() {
+VkDescriptorPool VkGpuDevice::make_pool(VkDescriptorPoolCreateFlags flags) {
     const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kSetsPerSlot * (kBuffers + 1)},
                                           {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * kSetsPerSlot}};
     auto dpi = vk_struct<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
+    dpi.flags = flags;
     dpi.maxSets = kSetsPerSlot;
     dpi.poolSizeCount = 2;
     dpi.pPoolSizes = sizes;
     VkDescriptorPool p = VK_NULL_HANDLE;
     if (vkCreateDescriptorPool(dev_, &dpi, nullptr, &p) != VK_SUCCESS) return VK_NULL_HANDLE;
     return p;
+}
+
+VkDescriptorSet VkGpuDevice::kept_set() {  // (from the last kept pool, or a new one; pools of sets freed one by one)
+    auto ai = vk_struct<VkDescriptorSetAllocateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO);
+    ai.descriptorSetCount = 1;
+    ai.pSetLayouts = &set_layout_;
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    for (std::size_t i = kept_pools_.size(); i-- > 0;) {  // (the newest first; an older one may have room again)
+        ai.descriptorPool = kept_pools_[i];
+        if (vkAllocateDescriptorSets(dev_, &ai, &set) == VK_SUCCESS) {
+            if (i + 1 != kept_pools_.size()) std::swap(kept_pools_[i], kept_pools_.back());  // (back() is the set's pool)
+            return set;
+        }
+        if (kept_pools_.size() - i >= 4) break;  // (looking at a few only)
+    }
+    const VkDescriptorPool p = make_pool(VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT);
+    if (p == VK_NULL_HANDLE) {
+        std::fprintf(stderr, "[gpu-vk] out of descriptor sets\n");
+        return VK_NULL_HANDLE;
+    }
+    kept_pools_.push_back(p);
+    ai.descriptorPool = p;
+    if (vkAllocateDescriptorSets(dev_, &ai, &set) != VK_SUCCESS) {
+        std::fprintf(stderr, "[gpu-vk] out of descriptor sets\n");
+        return VK_NULL_HANDLE;
+    }
+    return set;
 }
 
 void VkGpuDevice::reset_sets(Slot& s) {
@@ -600,6 +741,7 @@ void VkGpuDevice::reset_sets(Slot& s) {
     s.last = VK_NULL_HANDLE;
     s.ring_used = 0;
     s.inline_ids.clear();
+    s.made.clear();
 }
 
 void VkGpuDevice::ready_defaults() {  // (the white texture's and the blank picture's pixel, from the dummy buffer's first word)
@@ -894,7 +1036,27 @@ bool VkGpuDevice::bind(VkPipelineBindPoint point, VkPipeline pipe, const Binding
     for (int i = 0; i < kBuffers && same; ++i)
         same = sl.last_buf[static_cast<std::size_t>(i)] == b.buffers[i] && sl.last_off[static_cast<std::size_t>(i)] == b.offsets[i];
     VkDescriptorSet set = sl.last;
+    Slot::SetKey sk{b.texture, b.frame, sm, inl, {}, {}};
+    for (int i = 0; i < kBuffers; ++i) sk.buf[static_cast<std::size_t>(i)] = b.buffers[i], sk.off[static_cast<std::size_t>(i)] = b.offsets[i];
+    const bool keep = inl == UINT64_MAX;
     if (!same) {
+        VkDescriptorSet found = VK_NULL_HANDLE;
+        if (keep) {
+            if (const auto it = kept_.find(sk); it != kept_.end()) found = it->second.set;
+        } else if (const auto it = sl.made.find(sk); it != sl.made.end()) {
+            found = it->second;
+        }
+        if (found != VK_NULL_HANDLE) {
+            set = found, same = true;
+            sl.last = set, sl.last_tex = b.texture, sl.last_frame = b.frame, sl.last_sampler = sm, sl.last_inline = inl;
+            for (int i = 0; i < kBuffers; ++i) {
+                sl.last_buf[static_cast<std::size_t>(i)] = b.buffers[i];
+                sl.last_off[static_cast<std::size_t>(i)] = b.offsets[i];
+            }
+        }
+    }
+    if (!same && keep && (set = kept_set()) == VK_NULL_HANDLE) return false;
+    if (!same && !keep) {
         auto ai = vk_struct<VkDescriptorSetAllocateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO);
         ai.descriptorPool = sl.more_used == 0 ? sl.sets : sl.more[sl.more_used - 1];
         ai.descriptorSetCount = 1;
@@ -914,6 +1076,8 @@ bool VkGpuDevice::bind(VkPipelineBindPoint point, VkPipeline pipe, const Binding
                 return false;
             }
         }
+    }
+    if (!same) {
         sl.last = set;
         sl.last_tex = b.texture;
         sl.last_frame = b.frame;
@@ -953,6 +1117,10 @@ bool VkGpuDevice::bind(VkPipelineBindPoint point, VkPipeline pipe, const Binding
             w.pImageInfo = k == 0 ? &ii : &fi;
         }
         vkUpdateDescriptorSets(dev_, static_cast<std::uint32_t>(wr.size()), wr.data(), 0, nullptr);
+        if (keep)
+            kept_.emplace(sk, Kept{set, kept_pools_.back()});
+        else
+            sl.made.emplace(sk, set);
     }
     const bool gfx = point == VK_PIPELINE_BIND_POINT_GRAPHICS;
     if (!gfx || pipe != last_pipe_) vkCmdBindPipeline(cmd_, point, pipe);
@@ -1146,7 +1314,9 @@ void VkGpuDevice::set_viewport(float x, float y, float w, float h, float zmin, f
 
 void VkGpuDevice::set_scissor(Rect r) {
     const VkRect2D s{{r.x, r.y}, {r.w, r.h}};
+    if (have_sc_ && std::memcmp(&s, &last_sc_, sizeof s) == 0) return;
     vkCmdSetScissor(cmd_, 0, 1, &s);
+    have_sc_ = true, last_sc_ = s;
 }
 
 bool VkGpuDevice::before_draw(const PipeKey& k, const Bindings& b) {
@@ -1156,7 +1326,11 @@ bool VkGpuDevice::before_draw(const PipeKey& k, const Bindings& b) {
         if (b.vertices == nullptr || (two && b.vertices1 == nullptr)) return false;
         const VkBuffer vb[2] = {vbuf(b.vertices)->buf, two ? vbuf(b.vertices1)->buf : VK_NULL_HANDLE};
         const VkDeviceSize vo[2] = {b.vertex_offset, b.vertex_offset1};
-        vkCmdBindVertexBuffers(cmd_, 0, two ? 2 : 1, vb, vo);
+        const std::uint32_t n = two ? 2 : 1;
+        if (n != last_vn_ || vb[0] != last_vb_[0] || vo[0] != last_vo_[0] || (two && (vb[1] != last_vb_[1] || vo[1] != last_vo_[1]))) {
+            vkCmdBindVertexBuffers(cmd_, 0, n, vb, vo);
+            last_vn_ = n, last_vb_ = {vb[0], vb[1]}, last_vo_ = {vo[0], vo[1]};
+        }
     }
     if (const int d = k.depth_test | k.depth_write << 8; d != last_depth_) {  // (dynamic: Caps::dynamic_depth)
         vkCmdSetDepthTestEnable(cmd_, k.depth_test != 0 ? VK_TRUE : VK_FALSE);
@@ -1171,7 +1345,10 @@ bool VkGpuDevice::before_draw(const PipeKey& k, const Bindings& b) {
         mb.dstAccessMask = VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
         vkCmdPipelineBarrier(cmd_, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_DEPENDENCY_BY_REGION_BIT, 1, &mb,
                              0, nullptr, 0, nullptr);
-        vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 1, 1, &target_->fbset, 0, nullptr);
+        if (target_->fbset != last_fbset_) {
+            vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 1, 1, &target_->fbset, 0, nullptr);
+            last_fbset_ = target_->fbset;
+        }
     }
     set_blend_const(b.blend_const);
     return true;
@@ -1185,7 +1362,7 @@ bool VkGpuDevice::draw(const PipeKey& k, const Bindings& b, std::uint32_t first,
 
 bool VkGpuDevice::draw_indexed(const PipeKey& k, const Bindings& b, const Buffer* ib, std::uint32_t first, std::uint32_t count, std::int32_t vbase) {
     if (ib == nullptr || !before_draw(k, b)) return false;
-    vkCmdBindIndexBuffer(cmd_, vbuf(ib)->buf, 0, VK_INDEX_TYPE_UINT32);
+    bind_index(vbuf(ib)->buf);
     vkCmdDrawIndexed(cmd_, count, 1, first, vbase, 0);
     return true;
 }
@@ -1194,7 +1371,7 @@ bool VkGpuDevice::draw_instanced(const PipeKey& k, const Bindings& b, const Buff
                                  std::uint32_t first_inst, std::uint32_t ninst) {
     if (!before_draw(k, b)) return false;
     if (ib != nullptr) {
-        vkCmdBindIndexBuffer(cmd_, vbuf(ib)->buf, 0, VK_INDEX_TYPE_UINT32);
+        bind_index(vbuf(ib)->buf);
         vkCmdDrawIndexed(cmd_, count, ninst, first, vbase, first_inst);
     } else {
         vkCmdDraw(cmd_, count, ninst, first, first_inst);

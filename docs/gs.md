@@ -534,3 +534,25 @@ the core's time on the upload-heavy levels 1 and 2, is the device: the facade's 
 (docs/gs-g6.md) keeps rac2's device, so this is layer 2's to remove (before the facade becomes rac2's default). Step 4's gate
 for layer 1 is rac2's own build against build, with its profiler; this replay is the engine-side check that the module itself
 costs nothing.
+
+**The device's cost, found and removed (2026-12-11).** `G2B_SPLIT=1` now also splits the core's time by kind (draws, uploads,
+stores, `sync_all`), and `G2B_REF_FACADE=1` puts rac2's core on the facade's device too (the cores' time alone). The gap was in
+the draws, and most of it in the facade device's `make_image`: a `vkAllocateMemory` for each texture (level 1 makes and frees
+about 2,700 in 120 vsyncs; about 60 µs each on the 890M), where rac2's device carves textures from shared blocks. The Vulkan
+device (`src/rac/vk/gpu_vk_device.cpp`) now does as rac2's: textures in 32 MB blocks, power-of-two classes from 4 KB to 4 MB, a
+freed one kept for the next of its class. With it, three smaller ones: the descriptor sets without inline data kept across
+frames until an image or buffer they bind is destroyed (rac2's device keeps a set per image), and the scissor, vertex buffers,
+index buffer and the target's input-attachment set bound only when they change. The same five captures, after:
+
+| Level | rac2's first | the engine's first |
+|---|---|---|
+| 1 | 0.971x | 0.993x |
+| 2 | 0.921x | 0.949x |
+| 7 | 0.948x | 1.007x |
+| 11 | 0.959x | 1.010x |
+| 22 | 0.964x | 0.996x |
+
+The engine's side now costs the same as rac2's or less, its draws less on every level. G2b (60 scenes) and the replays are
+still the same pictures and memory; the G3 live run on the facade (levels 7 and 2) gives the same counts as before (144, 173).
+Under the validation layer the replay's only errors are rac2's own device's (a push-constant range, at pipeline creation;
+the same before), none of the facade's.
