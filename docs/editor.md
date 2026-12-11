@@ -172,3 +172,94 @@ running. Not yet: ships, checkpoints, rails and entries in `entities` (the Arena
   the game will. The editor says which objects did not stay put after `play`.
 - **Ties' and shrubs' collision** changes only at the cook: a preview moves what you see, not what you stand on.
 - **Determinism**: an edit session is never part of a trace; the gate runs without `--edit`.
+
+## The look: lights, materials and the sky in the editor (design, 2026-12-11)
+
+Daino's ask (2026-12-11): the properties rac1's modern lighting reads, the lights, the materials and the emissive surfaces
+that Anya-Thoughtmane and we tune today in the game's debug menu, edited in the editor instead, for the graphics
+improvements and for modded levels alike. Only with Graphics: Enhanced; Original stays the original, byte for byte.
+
+### Where they are today (rac1)
+
+- **The files**: `data/lights/levelNN.txt` (one per level) and `data/lights/classes.txt` (moby classes on every level), in
+  the game's own repository, shipped with it (`RAC1_LIGHTS_DIR` moves both). Text lines, `#` comments
+  (rac1 `docs/lighting.md`, "The light editor", and `docs/materials.md`, "Tagging a texture"):
+
+  | line | what |
+  |---|---|
+  | `light x y z r g b intensity radius flicker on` | a point light placed by hand |
+  | `emit <tie\|shrub\|moby> <class> <offset> <rgb> <intensity> <radius> [flicker] [down] [aim ...] [joint n]` | a light on every instance of a class |
+  | `emissive <kind> <class> tex <n> [strength] [threshold]` | a glowing texture |
+  | `material <tfrag\|tie\|shrub\|moby\|surface> <class> tex <n> <type> [a b c] [glow ...]` | metal, wet, puddle, lava, water, mud, quicksand, grass |
+  | `sun <azimuth> <elevation>`, `sun_rays off`, `sun_rays_strength s`, `sky r g b`, `rain on` | the level's sky |
+  | `particles <kind> <density> ...` | the ambient particles |
+  | `noauto <class>`, interiors | an automatic emitter off; the zones the sun does not reach |
+
+- **The editor of them** is the debug menu (F1, Lights tab; debug tools on): a point picked by the crosshair or the mouse,
+  the surface and the objects under it, lights added and moved, a texture tagged, Save writing the file in place (its
+  comments and order kept, numbers rounded to nearest so a Save changes nothing it did not edit).
+- **A level mod** carries its own `lights.txt` (rac1 `docs/mods.md`, a level's folder), read in place of the base level's.
+- **Original**: none of it is read for the picture; Graphics: Original binds the original programs (rac1's
+  `docs/lighting.md`, "Guarantees"; its gate checks it). The lighting only reads the game's memory, never writes it.
+- **RAC3** has rac1's modern lighting ported (its M12) but none of these files yet: its interiors are a table in its
+  source, and it has no hand-placed lights, materials or emissive lines.
+
+What is in the way: the debug menu writes into the game's install (the shipped files), so a change is either the project's
+or lost; a mod can only replace a level's whole file (copy everything to change one lamp, and miss later fixes to the
+shipped one); the tools are the game's debug menu, on the game's window, one value at a time.
+
+### The design
+
+**1. Layers, merged by key.** The shipped files stay the base. A mod adds a layer with the same lines, under
+`look/levelNN.txt` and `look/classes.txt` in its folder (a level mod's `lights.txt` stays read as today: it is its level's
+base). The game reads the base, then each mod's layer in load order, and an entry of a later layer replaces the entry with
+the same key:
+
+| entry | key |
+|---|---|
+| `light` | its `id <name>` (new, optional; the editor writes one on every light it adds); a line without one: its file and its place among the file's lights |
+| `emit` | kind, class and, with several lines for one class, `id <name>` or its place among them |
+| `emissive`, `material` | kind, class, texture (the rule `classes.txt` already follows against a level's file) |
+| `sun`, `sun_rays`, `sun_rays_strength`, `sky`, `rain` | the line's word |
+| `particles` | kind |
+| `noauto` | class |
+
+and `remove <key>` drops an entry of an earlier layer (a shipped lamp a mod does not want). A mod therefore holds only what
+it changes, and a fix to the shipped files still reaches the players of the mod.
+
+**2. One reader, in the engine.** The format, the merge and the writer that keeps comments, order and numbers
+(`ps2fpu::NearestScope`) move from rac1's `mrp_lighting.cpp` to an engine module (`rac::look`, opt-in, beside
+`rac::content`, which finds the layers' files: `ContentFs` lists a subtree's files from every mod instead of the first
+one). The game keeps what is its own: what a kind and a class mean (rac1's tfrag, tie, shrub, moby; RAC3's the same
+names, the MRP's lineage), and what it does with an entry. RAC3 then reads the same files with the same code, and its
+interiors table can become lines.
+
+**3. The editor drives the running game.** These are things you judge by eye, in the game's own picture, so the editor
+does not draw them itself: it asks the game in edit mode (the protocol above), with the window on Graphics: Enhanced.
+
+| request | answer |
+|---|---|
+| `look` | the level's entries after the merge, each with its key, its fields and the layer it comes from |
+| `look_at {x, y}` | the surface under the cursor: kind, class, texture, the point in the object's frame (and a moby's joint), what the Lights tab shows under the crosshair today (E2's picking) |
+| `look_set {key, line}` / `look_remove {key}` | applied at once, in memory only, the way the Lights tab applies an edit; undone by `reload` |
+
+The editor's Look panel lists the entries by kind with their source ("shipped", or the mod's name), edits the fields with
+sliders and a colour picker, adds a light or an `emit` at the picked point, tags the picked texture with a material, and
+moves the sun. Save writes the edits to the layer chosen in the panel: the mod being edited (the default), or, run in the
+game's repository, the shipped files themselves (the project's improvements: the same files the debug menu writes today,
+so Anya's work and the editor's are one). The debug menu's Lights tab stays as it is.
+
+**4. Original stays original.** The look is read only with Graphics: Enhanced, as today; with Original the edit mode
+answers `look` but refuses `look_set` ("Graphics: Original"), and the editor says so. Proofs: rac1's tours on Original
+byte-identical with a mod that carries look layers; on Enhanced, a picture with one edited entry against one without
+differs only where that light or surface reaches; the shipped files read through `rac::look` give the same light set,
+entry for entry, as rac1's reader today, on all 19 levels; a file saved without an edit byte-identical to the one read.
+
+### Steps (after M8 and E2)
+
+| step | what | proof |
+|---|---|---|
+| K1 | `rac::look`: the format, keys, the merge, `remove`, the writer; rac1 reads through it | the 19 levels' sets the same as rac1's reader; read and saved unchanged byte for byte; tours on Original and Enhanced byte-identical |
+| K2 | mods' `look/` layers (rac1) | a mod moving one lamp and tagging one texture: only those differ; with Original nothing does |
+| K3 | edit mode's `look`, `look_at`, `look_set`; the editor's Look panel and Save to a layer | the panel's edits seen in the game and saved to the mod; a Save to the shipped files the same as the debug menu's |
+| K4 | RAC3 reads the same files (its interiors as lines) | RAC3 on Original unchanged; a level with a light added in the editor |
