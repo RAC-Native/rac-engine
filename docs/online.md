@@ -759,3 +759,45 @@ newcomer's Lockstep is `waiting()` until its own slot event, then starts at T. A
 advance on ticks the host completes. Test: `net_lockstep`'s `test_drop_in`, a fourth machine joining at about tick 300 of
 600 under loss and jitter, once into a free slot (hashes equal to the single-machine reference) and once into the slot
 of a member that left at 150 (every machine equal); a machine without drop-in is refused with "running".
+
+### 9.21 Two multiplayer modes: synced and free (design, 2026-12-11)
+
+Daino's direction (2026-12-11): every game offers two modes. The game-side design for RAC1 is rac1
+`docs/multiplayer-modes.md`; this section is what the engine provides.
+
+**Synced.** One world, all players on one level, everything shared (progress, and in RAC1 also weapons, ammo and bolts).
+A pause or a shop opened by anyone is seen by everyone. Mainly local split screen; over the network it is today's model:
+`Lockstep` (9.11) with drop-in (9.20). Nothing new is needed from the engine.
+
+**Free.** Progress is shared, but nobody waits for anyone: players can be on different levels at once, and what one
+unlocks is unlocked for all. No menu pauses the world, and a cutscene plays in the world for the others instead of
+stopping them. The engine's part:
+
+1. **The state in three parts**, named by the game (the state registry the games already have, rac1
+   `src/host/sim_state.h`, grows a part tag): *progress* (the campaign: only grows), *player* (the player's own:
+   position, health, in free mode weapons and money), *world* (the level being played). The modes are rules over the
+   parts: synced keeps all three in one lockstep world; free keeps one world per level and merges progress.
+2. **Rooms.** A room is the members on one level. Each room is its own `Lockstep` over a subset of the session's
+   members, with drop-in for arrivals and the normal leave. A member alone on a level is a room of one and runs without
+   waiting. Engine work: a lockstep over a member subset, several per session (the room id in each Lockstep message;
+   the host relays between members as now), and moving a member between rooms (leave one, drop into the other).
+   A room's host is its first member; when it leaves, the room is formed again from its state at one tick.
+3. **Progress events.** `rac::net::Progress`: an event is (kind, id, value) with a merge rule per kind given by the game
+   (flag OR, counter max, set union), so events never conflict and never need ordering for correctness. Members send
+   events to the session host; it numbers them, keeps the log (the game stores it in its save), and sends each to every
+   member. A joining member gets the merged state first. Inside a room an event is applied at a tick every member of
+   the room agrees on: it is carried in the room's stream as a world record, so the room stays deterministic. The game
+   detects events (watching its progress ranges after each frame) and applies them (to the save, and to the live level
+   where it has an applier).
+4. **Presence.** Who is in which room on which level, for the menus (a small reliable message on each move).
+5. **Per-player modes inside a room.** Menus and cutscenes are the game's, but the engine's record carries a per-player
+   state byte (in a menu, in a scene, playing) so every machine of a room knows which player's records to ignore while
+   that player is busy, at the same tick.
+
+**What carries over:** Session, encryption, relay, NAT punching, LAN list (9.9-9.15) unchanged; Lockstep and drop-in
+become the room's machinery; the state transfer at a join (the game's) is the room's join. Rollback (9.16) stays
+possible per room later.
+
+**Steps (engine):** F1 progress events with a toy game test (four machines, random events, equal merged state);
+F2 rooms (two rooms, a member moving between them, hashes per room equal to single-machine references). The game's
+steps (F0 progress map, F3-F7) are in rac1 `docs/multiplayer-modes.md` 9.
