@@ -175,6 +175,12 @@ What the choice requires:
   - The engine adds no compile options and no `CMAKE_CXX_FLAGS`. It inherits the game's directory options, because the game
     adds it after its `add_compile_options`. rac3 has `-frounding-math -ffp-contract=off -fno-strict-aliasing`; rac1 has its
     own set.
+  - The CPU switch is the same for every game (2026-12-10, from RAC3's `RAC3_ARCH`): `cmake/RacArch.cmake`'s `rac_engine_arch()`,
+    called by the game next to its `add_compile_options`, adds `-march=<value>` from a cache variable (`RAC_ARCH`, or the game's
+    own name: `rac_engine_arch(CACHE_VAR RAC3_ARCH)`). Empty, the default, adds nothing (every object as before; `tests/build`'s
+    flags identical). The float options hold at any `-march`, so the game's state is the same (RAC3, x86-64-v3: ~10 % faster,
+    exact on its RAM and shot checks; rac3 docs/perf.md). `rac_engine_check_game()` fails when the `-march` is not among the
+    inherited options. `tests/build` takes `-DRAC_ARCH=x86-64-v3` (rac3's modules built so: 2026-12-10).
   - No engine target has PUBLIC compile definitions or adds directory-scope include paths.
   - Engine targets are linked PRIVATE by the program and the tools, never by rac3's `rac3_game` or level units. rac3 already
     does the same for Vulkan (`rac3_vk` PRIVATE) so the generated units' flags never change.
@@ -516,12 +522,16 @@ in the engine now; each is cheaper now than as an API break later.
    Metal renderer, through `RAC_GAME_VK_APPLE_SOURCES`, its Metal one). rac1 and rac3 keep calling `rac::vk` until their
    renderers move, so nothing they run changes. The interface keeps to what MoltenVK runs: no 64-bit floats in shaders, the
    provoking vertex stated. Written as a facade before any rendering facade of stage B or D.
+   Sketch: [gpu-device.md](gpu-device.md) (branch `design/gpu-device`, `src/rac/facade/gpu_device.h`, `rac::gpu`).
 3. **N players and N views in the contracts.** Split-screen (Deadlocked's co-op and local multiplayer) needs a view per
    player. Every contract that names "the camera", "the hero" or "the pad" takes a view or player index from its first
    version: the camera's C2 (camera.md), the hero's view, the pad's input. A game's description gives `kMaxViews` (1 for rac1
    and rac2; 4 for RAC3, whose multiplayer program is split screen for two to four players: [online.md](online.md) section 1,
    corrected 2026-12-10). One view stays the only case run until a game draws two. Players, views and pad slots are separate
-   indices ([online.md](online.md) section 4).
+   indices ([online.md](online.md) section 4). Since 2026-12-10 (branch `design/deadlocked`) the description has
+   `RAC_GAME_MAX_VIEWS` and `RAC_GAME_MAX_PLAYERS` (unset: 1, and as many players as views). `rac/core/views.h` has the
+   distinct types `PlayerId`, `ViewId`, `PadSlot` and `PerView<T, N>`, with no count, so a game's units may include it.
+   `rac/core/game.h` gives `kMaxViews` and `kMaxPlayers` to the engine's `.cpp` files.
 4. **The prefix**: `DL_` (11.4 above).
 5. **Online play stays out**: Deadlocked's port stubs it offline at the SCE-RT boundary; the engine has no network module.
    The design of a future one, `rac::net`, and what the contracts must allow for it now: [online.md](online.md) (2026-12-10,

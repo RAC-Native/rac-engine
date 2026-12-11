@@ -1,0 +1,40 @@
+// The GS core's device on rac::gpu::Device (gs_facade_device.cpp): the core's drawing on any device the facade has.
+//
+// The shaders are rac2's GS shaders on the facade's bindings (tests/gs/facade_shaders.py makes them from rac2's: the frame at
+// binding 9, the target's pixel at set 1 binding 0, the CLUT in the inline data at 10; nothing else changed), each by its id:
+#pragma once
+
+#include <rac/facade/gpu_device.h>
+#include <rac/gs_gpu/gs_device.h>
+
+#include <memory>
+#include <vector>
+
+namespace rac::gs_gpu::facade {
+
+enum : rac::gpu::ShaderId {
+    kVert = 1,   // gs.vert (gs_vert.glsl)
+    kFrag = 2,   // gs.frag
+    kEarly = 3,  // gs_early.frag (kGsPipeEarlyZ)
+    kFetch = 4,  // gs_fetch.frag (kGsPipeFetch: the texture is the target's pixel)
+    kDst = 5,    // gs_dst.frag (kGsPipeDst: a texture and the target's pixel)
+    // (the MRP's frame, init_mrp: both given, or no MRP; G4.4)
+    kMrpGs = 6,   // mrp_gs.vert (kGsPipeMrp: the depth from 1 / w)
+    kMrpGsz = 7,  // mrp_gsz.vert (kGsPipeMrpZ: the depth from the GS's Z through the frame's fit)
+    // (the ties' vertices on the GPU, G4.4b: init's tie with tie.vert, init_mrp's with mrp_tie.vert; mrp_tie_inst.vert: instanced)
+    kTie = 8,         // tie.vert (kGsPipeTie)
+    kMrpTie = 9,      // mrp_tie.vert (kGsPipeTie | kGsPipeMrp)
+    kMrpTieInst = 10, // mrp_tie_inst.vert (kGsPipeTie | kGsPipeMrp | kGsPipeInst)
+    // (the MRP's tfrags on the GPU, G4.4c: a compute shader, its group 64 x 1 x 1; a device with Caps::prologue, a module built
+    // with the MRP)
+    kTfragComp = 11,  // mrp_tfrag.comp
+    // (the MRP's 3D with a texture of its own, kGsPipeSimple: both, or neither)
+    kSimple = 12,       // gs_simple.frag
+    kSimpleEarly = 13,  // gs_simple_early.frag (with kGsPipeEarlyZ)
+};
+
+// The device over `d` (made, not initialised: the core does it, with the shaders `blobs`, ids above, and one vertex layout).
+// `d` outlives it.
+std::unique_ptr<GsDevice> make_device(rac::gpu::Device& d, std::vector<rac::gpu::ShaderBlob> blobs);
+
+}  // namespace rac::gs_gpu::facade
