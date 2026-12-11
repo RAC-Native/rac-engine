@@ -278,6 +278,8 @@ private:
 class FacadeGsDevice final : public R::GsDevice {
 public:
     FacadeGsDevice(G::Device& d, std::vector<G::ShaderBlob> blobs) : d_(d), blobs_(std::move(blobs)) {}
+    FacadeGsDevice(std::unique_ptr<G::Device> own, std::vector<G::ShaderBlob> blobs)
+        : own_(std::move(own)), d_(*own_), blobs_(std::move(blobs)) {}
     ~FacadeGsDevice() override {
         for (AoSet& st : ao_sets_)
             for (G::Image* im : {st.pyr, st.occ, st.tmp}) d_.destroy(im);
@@ -748,6 +750,7 @@ private:
         return true;
     }
 
+    std::unique_ptr<G::Device> own_;  // (the owning make_device's: declared first, destroyed last)
     G::Device& d_;
     std::vector<G::ShaderBlob> blobs_;
     G::VertexLayout layouts_[3];
@@ -767,6 +770,11 @@ private:
 
 std::unique_ptr<R::GsDevice> make_device(G::Device& d, std::vector<G::ShaderBlob> blobs) {
     return std::make_unique<FacadeGsDevice>(d, std::move(blobs));
+}
+
+std::unique_ptr<R::GsDevice> make_device(std::unique_ptr<G::Device> d, std::vector<G::ShaderBlob> blobs) {
+    if (!d) return nullptr;
+    return std::make_unique<FacadeGsDevice>(std::move(d), std::move(blobs));
 }
 
 }  // namespace RAC_GS_GPU_DEVICE_NS::facade

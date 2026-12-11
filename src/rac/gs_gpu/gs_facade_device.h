@@ -41,5 +41,9 @@ enum : rac::gpu::ShaderId {
 // The device over `d` (made, not initialised: the core does it, with the shaders `blobs`, ids above, and one vertex layout).
 // `d` outlives it.
 std::unique_ptr<GsDevice> make_device(rac::gpu::Device& d, std::vector<rac::gpu::ShaderBlob> blobs);
+// The same owning `d` (destroyed after it): a game's switch to the facade in one line (docs/gs-g6.md layer 2, step 4), e.g. on
+// Vulkan create_gs_core(make_device(rac::vk::create_gpu_device(its context), embedded_shaders()), error) -- the shaders from
+// <rac/gs_gpu/gs_facade_shaders.h>. A null `d`: null.
+std::unique_ptr<GsDevice> make_device(std::unique_ptr<rac::gpu::Device> d, std::vector<rac::gpu::ShaderBlob> blobs);
 
 }  // namespace rac::gs_gpu::facade

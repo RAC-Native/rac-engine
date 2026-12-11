@@ -413,7 +413,6 @@ struct Live {
                          m_same, m_diff, m_prims, m_marked, emitted, m_other);
         core.reset();
         eng.reset();
-        g3e::g_engine_dev.reset();
         on = false, over = true;
     }
 };

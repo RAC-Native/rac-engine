@@ -236,7 +236,6 @@ void run(uint64_t seed, int scenes, Totals& t, bool facade) {
     fc.reset();
     ec.reset();
     g_facade_dev.reset();
-    g_engine_dev.reset();
 }
 
 // ---- G3 (docs/gs.md section 11): a capture of rac2's own replica input, from a tour (a scratch build of rac2 with the
@@ -374,7 +373,6 @@ int replay(const char* file) {
                     g3e::g_cat_ms[1][2], g3e::g_cat_ms[0][3], g3e::g_cat_ms[1][3]);
     rc.reset();
     ec.reset();
-    g_engine_dev.reset();
     return frame_diff == 0 && read_diff == 0 && path_odd == 0 ? 0 : 1;
 }
 

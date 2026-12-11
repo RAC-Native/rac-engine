@@ -166,12 +166,11 @@ inline std::vector<rac::gpu::ShaderBlob> facade_shaders() {
     }
     return v;
 }
-inline std::unique_ptr<rac::gpu::Device> g_engine_dev;
+// (the facade's device owned by the GS device: make_device's owning form, a game's switch)
 inline std::unique_ptr<rac::gs_gpu::GsRenderer> make_engine(
     std::string& error, std::unique_ptr<rac::gs_gpu::GsDevice> (*wrap)(std::unique_ptr<rac::gs_gpu::GsDevice>) = nullptr) {
-    g_engine_dev = facade_device(error);
-    if (!g_engine_dev) return nullptr;
-    auto d = rac::gs_gpu::facade::make_device(*g_engine_dev, facade_shaders());
+    auto d = rac::gs_gpu::facade::make_device(facade_device(error), facade_shaders());
+    if (!d) return nullptr;
     return rac::gs_gpu::create_gs_core(wrap != nullptr ? wrap(std::move(d)) : std::move(d), error);
 }
 
