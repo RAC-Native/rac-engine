@@ -1067,6 +1067,9 @@ def editmode(a):
     - arena_draw (E3): held, the picture drawn from the edit view (two views, two pictures; the same view, the same
       picture), and the overlay over it: a screenshot with it against one without differs only on its lines, which the
       game sends, and the gizmo stands where this check's own view puts the selected moby;
+    - arena_preview (E4): held, a moby, an object and a trigger moved live (`preview`): in the game's memory those and
+      nothing else; `revert` puts each back exactly; previewed again, `reload` loads the level again and holds after its
+      start, the three back where the load puts them and the level the same as at the first hold;
     - veldin_entities: Veldin's mobys against its gameplay file (tools/cook/rac3_gameplay.py): each uid there, at its
       place or named."""
     sys.path.insert(0, os.path.join(ENGINE, "tools", "editor"))
@@ -1316,6 +1319,9 @@ def editmode(a):
     if not only or "arena_draw" in only:
         bad += draw_leg(session, os.path.join(d, "draw"), arena, edit_link)
 
+    if not only or "arena_preview" in only:
+        bad += preview_leg(session)
+
     if not only or "veldin_entities" in only:
         doc = os.path.join(d, "veldin.json")
         subprocess.run([sys.executable, os.path.join(ENGINE, "tools", "cook", "rac3_gameplay.py"), "rac1-to-json",
@@ -1366,6 +1372,68 @@ def editmode(a):
         if moved or gone:
             print(f"NOTE  veldin_entities: moved by class {dict(moved_classes)}; not in play "
                   f"{gone[:12]}{' ...' if len(gone) > 12 else ''}", flush=True)
+    return bad
+
+
+def preview_leg(session):
+    """E4 (docs/editor.md): live edits in the game's memory, undone by revert and by a reload of the level."""
+    p, log, tr, link = session("arena_preview", "RAC1_MODS=1 RAC1_MOD_CODE=1 RAC1_GOTO=night-arena@60 RAC1_SECTION_SYNC=1 ")
+    link.request("play", until="level", id="night-arena")
+    first = link.wait_event("paused")
+
+    def listing():
+        return {e["id"]: e for e in link.request("entities").get("entities", [])
+                if e["id"] and e["kind"] != "hero" and e.get("state", 0) >= 0}
+
+    def near(p, q, eps=1e-3):
+        return all(abs(x - y) <= eps for x, y in zip(p, q))
+
+    l0 = listing()
+    chosen = [next(e for e in l0.values() if e["kind"] == k and (k != "moby" or e["id"].startswith("moby:")))
+              for k in ("moby", "object", "trigger") if any(e["kind"] == k for e in l0.values())]
+    moves = {}
+    errs = []
+    for e in chosen:
+        to = [e["pos"][0] + 1.5, e["pos"][1] - 1.0, e["pos"][2] + 2.0]
+        args = {"pos": to}
+        if "yaw" in e:
+            args["yaw"] = 0.5 if abs(e["yaw"] - 0.5) > 0.1 else -0.5
+        r = link.request("preview", id=e["id"], **args)
+        if not r.get("ok"):
+            errs.append(f"{e['id']}: {r.get('error')}")
+        moves[e["id"]] = args
+    l1 = listing()
+    moved_right = [i for i, m in moves.items() if i in l1 and near(l1[i]["pos"], m["pos"])
+                   and ("yaw" not in m or abs(l1[i]["yaw"] - m["yaw"]) < 1e-4)]
+    others = [i for i in l0 if i not in moves and i in l1 and not near(l0[i]["pos"], l1[i]["pos"])]
+    bad = say(not errs and len(moved_right) == len(moves) == len(chosen) and len(chosen) == 3 and not others,
+              f"arena_preview: held at frame {first.get('frame')}, {sorted(moves)} moved live: {len(moved_right)} where "
+              f"asked (place and yaw), {len(others)} others moved {others[:5]} {errs}")
+    rv = link.request("revert")
+    l2 = listing()
+    back = [i for i in l0 if i in l2 and near(l0[i]["pos"], l2[i]["pos"], 0.0) and l0[i].get("yaw") == l2[i].get("yaw")]
+    bad += say(len(back) == len(l0) == len(l2) and len(rv.get("reverted", [])) == len(moves),
+               f"arena_preview: revert: {len(back)} of {len(l0)} entities exactly where they were, "
+               f"{len(rv.get('reverted', []))} put back")
+    for i, m in moves.items():
+        link.request("preview", id=i, **m)
+    link.events.clear()  # (the level_loaded events of the start: not the reload's)
+    rl = link.request("reload")
+    loaded = link.wait_event("level_loaded")
+    held = link.wait_event("paused")
+    l3 = listing()
+    home = [i for i in moves if i in l3 and near(l3[i]["pos"], l0[i]["pos"], 1e-2)]
+    same = [i for i in l0 if i in l3 and near(l0[i]["pos"], l3[i]["pos"], 1e-2)]
+    link.request("step", n=60)
+    after = link.wait_event("paused")
+    link.request("quit")
+    link.close()
+    p.wait()
+    bad += say(rl.get("ok") and loaded.get("level_id") == "night-arena" and len(home) == len(moves)
+               and len(same) * 10 >= len(l0) * 9 and after.get("frame", 0) == held.get("frame", 0) + 60,
+               f"arena_preview: reload: the level loaded again (level_loaded {loaded.get('level_id')}), held at frame "
+               f"{held.get('frame')}; the {len(moves)} previewed {len(home)} back where the load puts them; of the level's "
+               f"{len(l0)} entities {len(same)} where the first load put them; 60 frames on, it plays")
     return bad
 
 

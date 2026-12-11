@@ -195,6 +195,18 @@ and the view turned 99% of the pixels other; with the overlay against without, 3
 check's own view maths puts it. `arena_play` now sets the camera and a selection while held: its trace is still
 byte-identical to the run without `--edit`. Not yet: rails, checkpoints and entries (not in `entities` yet, E1).
 
+**E4 done (2026-12-11).** rac1's side is `tests/build/rac1/m8-preview.patch` (over m7-draw; the engine needs nothing
+new). `preview {id, pos[, yaw]}` (held) moves a moby or an object (its carrier moby) through the plugins' journaled
+writes (`moby_set_pos`, `moby_set_yaw`, `moby_moved`), or a trigger's box (its low corner, its size kept) in the level's
+list; ties, shrubs, paths and the hero are not moved live. `revert` puts each previewed entity back where it was before
+its first preview. `reload` makes the game's own level change to the level it is on (a level mod's chosen again by its
+level_id, as `RAC1_GOTO` does: its build read from the disk as it is now), then holds at the first frame after its start
+(`level_loaded`, `paused`); the live edits are gone with the old level. `entities` now gives a moby's and an object's
+yaw. `arena_acceptance.py editmode`'s `arena_preview`: held at the Arena's start, a moby, an object and a trigger moved
+live to where asked (place and yaw) and nothing else of the level's 227 entities moved; `revert`: all 227 exactly where
+they were; previewed again, then `reload`: the Arena loaded again and held, the three back where the load puts them and
+all 227 where the first load put them, and 60 frames on it plays.
+
 ### Risks
 
 - **Replays and the journal**: rac1's renderer replays code inside a journal of memory. Live edits are made paused and
