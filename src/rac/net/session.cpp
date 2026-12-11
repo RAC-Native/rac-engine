@@ -17,6 +17,8 @@ enum : uint32_t {
     kRelay = 7,    // guest -> host: u8 to, u8 channel, u32 type, payload
     kRelayed = 8,  // host -> guest: u8 from, u32 type, payload
     kPlayers = 9,  // guest -> host: u8 count, names (engine.session 2: the member's local players, in the lobby)
+    kRelayBlock = 10,    // guest -> host, a block (engine.session 3): u8 to, u32 type, payload: for another guest
+    kRelayedBlock = 11,  // host -> guest, a block (engine.session 3): u8 from, u32 type, payload
 };
 
 void write_roster(Writer& w, const Roster& r) {
@@ -332,8 +334,23 @@ bool Session::send_block(uint8_t to, uint32_t type, const void* data, size_t siz
             if (m.joined && m.id == to) return endpoint_->send_block(m.peer, type, data, size);
         return false;
     }
-    if (member_ == kNoMember || to != kHostMember) return false;
-    return endpoint_->send_block(host_peer_, type, data, size);
+    if (member_ == kNoMember) return false;
+    if (to == kHostMember) return endpoint_->send_block(host_peer_, type, data, size);
+    // to another guest: through the host, as a block of its own (engine.session 3, both ends: can_relay_block)
+    if (!can_relay_block() || size + 5 > kMaxBlockSize) return false;
+    std::vector<uint8_t> body;
+    body.reserve(size + 5);
+    Writer w(body);
+    w.u8(to);
+    w.u32(type);
+    w.bytes(data, size);
+    return endpoint_->send_block(host_peer_, kRelayBlock, body.data(), body.size());
+}
+
+bool Session::can_relay_block() const {
+    if (ended_ || host_ || member_ == kNoMember) return false;
+    const Negotiation* n = endpoint_->negotiation(host_peer_);
+    return n && n->version_of(kCapabilitySession) >= 3;
 }
 
 void Session::leave(uint64_t now) {
@@ -524,6 +541,25 @@ void Session::host_message(Member& m, const Event& e) {
                     endpoint_->send(o.peer, e.channel, kRelayed, body.data(), body.size());
             break;
         }
+        case kRelayBlock: {
+            // (a guest's block for another guest: passed on as a block, to a guest that speaks engine.session 3; one that
+            // does not would not know kRelayedBlock, and its sender was told so by can_relay_block only for the host)
+            const uint8_t to = r.u8();
+            const uint32_t type = r.u32();
+            if (!r.ok() || !m.joined || type < kFirstGameMessageType || to == m.id || to == kHostMember || to >= kAllMembers) return;
+            std::vector<uint8_t> body;
+            body.reserve(r.left() + 5);
+            Writer w(body);
+            w.u8(m.id);
+            w.u32(type);
+            w.bytes(r.cursor(), r.left());
+            for (const Member& o : members_) {
+                if (!o.joined || o.id != to) continue;
+                const Negotiation* n = endpoint_->negotiation(o.peer);
+                if (n && n->version_of(kCapabilitySession) >= 3) endpoint_->send_block(o.peer, kRelayedBlock, body.data(), body.size());
+            }
+            break;
+        }
         default: break;  // (a guest has no business sending the host's types)
     }
 }
@@ -567,6 +603,18 @@ void Session::guest_message(const Event& e) {
             if (r.left() >= 1 && r.u8() == 1) joined_running_ = true;  // (drop-in: the game was running already)
             g.kind = SessionEvent::Kind::kStarted;
             g.seed = seed;
+            events_.push_back(std::move(g));
+            break;
+        }
+        case kRelayedBlock: {
+            const uint8_t from = r.u8();
+            const uint32_t type = r.u32();
+            if (!r.ok() || member_ == kNoMember || type < kFirstGameMessageType) return;
+            g.kind = SessionEvent::Kind::kMessage;
+            g.member = from;
+            g.channel = Channel::kReliable;
+            g.type = type;
+            g.data.assign(r.cursor(), r.cursor() + r.left());
             events_.push_back(std::move(g));
             break;
         }

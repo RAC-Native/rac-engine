@@ -859,6 +859,14 @@ host that is not the session's host (measured to the session's host today).
 
 Not yet: the game's use (rac1 `docs/multiplayer-modes.md` 12: the Online tab's list, a move choosing its room).
 
+**Built (blocks between guests, 2026-12-11): engine.session 3.** A room's host may be a guest (F2), and a newcomer to
+its room needs the room's state, which is a block (a state transfer, up to 16 MiB). Until now only the session's host
+and a guest could exchange blocks. Now `Session::send_block` from a guest to another guest goes to the session's host as
+a block of its own (session type 10: u8 to, u32 type, payload) and the host sends it on as a block (type 11: u8 from,
+u32 type, payload): it arrives as one kMessage from the sender. Only with engine.session 3 agreed by both ends
+(`can_relay_block()` tells the sender about its link to the host; the host passes it only to a guest that agreed 3).
+Tests: a 70 KB block from one guest to another through the host; refused with a host of version 2. ctest 18/18.
+
 ### 9.22 Co-op for N players: the engine's model (design, 2026-12-11)
 
 Daino, 2026-12-11: the synced mode of 9.21 is the games' co-op: Deadlocked's co-op brought to the other chapters,
