@@ -164,6 +164,20 @@ start, 68 moved by their own code (birds, the ship, debris). A headless game wit
 editor's link closes holds, and the check kills its games as a process group, so a driver that dies leaves nothing
 running. Not yet: ships, checkpoints, rails and entries in `entities` (the Arena's 9 of them).
 
+**E2 done (2026-12-11).** rac1's side is `tests/build/rac1/m6-pick.patch` (over m5-edit). The edit view is the editor's
+own camera, kept by the edit mode: `camera {pos, yaw, pitch, fov, aspect}` (yaw about +z from +x, pitch up, fov the
+vertical angle) moves nothing of the game's and draws nothing yet (E3), so a pick asks about any place of the level, seen
+or not. `pick {x, y}` (-1..1, right and up) casts the view's ray against each entity's shape: a moby's or an object's
+bounding sphere (the moby's words +0x00..+0x0c, in 1/1024 units, the ones the game's own collision test reads), a
+trigger's box, a path's first point (0.5), the hero (1.0); `entities` now lists each shape. Of the shapes the ray meets it
+answers the one the cursor is most on (its centre's distance from the ray over its size: a crate under the cursor rather
+than the large mesh whose sphere holds it), the nearest along the ray between equals; a sphere round the camera only when
+nothing is met from outside. The answer: the id, the kind, the distance, the point and that score; the sky gives none.
+`arena_acceptance.py editmode` places the view, its maths written again in `tools/editor/edit_link.py`, so that each
+entity's centre falls at a point of the picture of its own (the view turned another way each time), and picks there:
+the Arena's 219 entities and Veldin's 289 each picked; a pick 0.6 of its size to its side the same as the check's own pick
+over every shape, on all of them; the sky from above the level nothing. The legs of E1 pass unchanged.
+
 ### Risks
 
 - **Replays and the journal**: rac1's renderer replays code inside a journal of memory. Live edits are made paused and

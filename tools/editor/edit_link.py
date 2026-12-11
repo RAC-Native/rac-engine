@@ -98,3 +98,62 @@ def main(argv):
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv))
+
+
+# ---- the edit view's maths (the editor's own; the game's is src/host/edit_mode.cpp's): docs/editor.md, E2 ----
+def view_ray(yaw, pitch, fov, aspect, x, y):
+    """The direction (length 1) through (x, y) in -1..1 of a view turned `yaw` degrees about +z from +x and `pitch` up."""
+    import math
+    cy, sy = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+    cp, sp = math.cos(math.radians(pitch)), math.sin(math.radians(pitch))
+    f, r, u = (cp * cy, cp * sy, sp), (sy, -cy, 0.0), (-sp * cy, -sp * sy, cp)
+    t = math.tan(math.radians(fov) / 2)
+    d = [f[k] + x * t * aspect * r[k] + y * t * u[k] for k in range(3)]
+    n = math.sqrt(sum(v * v for v in d))
+    return [v / n for v in d]
+
+
+def hit(origin, d, entity):
+    """Where the ray from `origin` along `d` meets an `entities` entry's shape (its box, else its sphere) from outside, None if
+    not (or the origin is inside the sphere)."""
+    import math
+    if entity is None:
+        return None
+    if entity.get("hi"):
+        t0, t1 = 0.0, 1e30
+        for k in range(3):
+            a, b = sorted((entity["pos"][k], entity["hi"][k]))
+            if abs(d[k]) < 1e-12:
+                if not a <= origin[k] <= b:
+                    return None
+                continue
+            ta, tb = sorted(((a - origin[k]) / d[k], (b - origin[k]) / d[k]))
+            t0, t1 = max(t0, ta), min(t1, tb)
+            if t0 > t1:
+                return None
+        return t0
+    s = entity.get("sphere")
+    if not s or s[3] <= 0:
+        return None
+    oc = [origin[k] - s[k] for k in range(3)]
+    b = sum(oc[k] * d[k] for k in range(3))
+    c = sum(v * v for v in oc) - s[3] * s[3]
+    if c <= 0:
+        return None  # (the origin inside: the game takes it only when the ray meets nothing from outside)
+    disc = b * b - c
+    if disc < 0 or b > 0:
+        return None
+    return -b - math.sqrt(disc)
+
+
+def ray_score(origin, d, entity):
+    """How much the ray is on an entity: its centre's distance from the ray over its size (the game's pick takes the least)."""
+    import math
+    if entity.get("hi"):
+        c = [(a + b) / 2 for a, b in zip(entity["pos"], entity["hi"])]
+        size = math.sqrt(sum(((b - a) / 2) ** 2 for a, b in zip(entity["pos"], entity["hi"])))
+    else:
+        c, size = entity["sphere"][:3], entity["sphere"][3]
+    along = sum((c[k] - origin[k]) * d[k] for k in range(3))
+    off = math.sqrt(sum((c[k] - origin[k] - along * d[k]) ** 2 for k in range(3)))
+    return off / max(size, 1e-3)

@@ -1121,6 +1121,80 @@ def editmode(a):
     def near(p, q, eps=2e-3):
         return all(abs(x - y) <= eps for x, y in zip(p, q))
 
+    def pick_all(link, entities, label):
+        """E2: for every entity with a shape, the edit view placed so that its centre falls at a point of the picture
+        (its own place for each, the view turned a different way each time), and `pick` there. The camera's maths here is
+        the editor's own (independent of the game's): the answer must be that entity, or one whose shape the ray meets
+        too and as much under the cursor (its centre as near the ray for its size: checked here against that shape), never
+        another. Returns (picked, occluded, wrong)."""
+        entities = [e for e in entities if e.get("state", 0) >= 0]  # (a moby not in play: never picked)
+        shaped = [e for e in entities if e.get("sphere") or e.get("hi")]
+        got, occ, wrong = 0, [], []
+        off_ok, off_wrong = 0, []
+
+        def own_pick(cam, ray, ents):  # (this check's own pick: the least score of the shapes the ray meets, then the nearest)
+            best = None
+            for o in ents:
+                t = edit_link.hit(cam, ray, o)
+                if t is None:
+                    continue
+                k = (edit_link.ray_score(cam, ray, o), t, o)
+                if best is None or k[:2] < best[:2]:
+                    best = k
+            return best
+
+        for i, e in enumerate(shaped):
+            if e.get("hi"):
+                c = [(a + b) / 2 for a, b in zip(e["pos"], e["hi"])]
+                size = max(abs(a - b) for a, b in zip(e["pos"], e["hi"]))
+            else:
+                c, size = e["sphere"][:3], e["sphere"][3]
+            sx, sy = ((i * 37) % 13 - 6) / 10.0, ((i * 53) % 11 - 5) / 10.0   # (-0.6 .. 0.6, -0.5 .. 0.5)
+            yaw, pitch, fov, aspect = (i * 47) % 360, -10.0 - (i * 7) % 40, 60.0, 16 / 9
+            ray = edit_link.view_ray(yaw, pitch, fov, aspect, sx, sy)
+            dist = max(3.0, 2.5 * size + 2.0)
+            cam = [c[k] - dist * ray[k] for k in range(3)]
+            link.request("camera", pos=cam, yaw=yaw, pitch=pitch, fov=fov, aspect=aspect)
+            # (off its centre too: the point 0.6 of its size to the side, the answer the one this check's own pick takes)
+            side = edit_link.view_ray(yaw, pitch, fov, aspect, sx + 0.6 * size / dist, sy)
+            b = link.request("pick", x=sx + 0.6 * size / dist, y=sy)
+            want = own_pick(cam, side, entities)
+            if want is None and b.get("id") is None or want is not None and b.get("id") == want[2]["id"]:
+                off_ok += 1
+            elif want is not None and b.get("score") is not None and abs(b["score"] - want[0]) <= 1e-4 + 1e-5 * want[0]:
+                off_ok += 1  # (two as much under the cursor)
+            else:
+                off_wrong.append(f"{e['id']} off its centre -> {b.get('id')} (score {b.get('score')}), this check's: "
+                                 f"{want[2]['id'] if want else None} ({want[0] if want else None})")
+            a = link.request("pick", x=sx, y=sy)
+            if a.get("id") == e["id"]:
+                got += 1
+                continue
+            # (the entity answered, by its id: of those with that id, an unnamed object's "" among them, the one the ray meets
+            # nearest the answer's distance; the game's spheres are floats, so the distances agree to a share of themselves)
+            t_target = edit_link.hit(cam, ray, e)
+            hits = [t for t in (edit_link.hit(cam, ray, o) for o in entities if "t" in a and o["id"] == a.get("id")) if t is not None]
+            t_other = min(hits, key=lambda t: abs(t - a["t"])) if hits else None
+            eps = 1e-3 + 1e-5 * a.get("t", 0.0)
+            s_target = edit_link.ray_score(cam, ray, e)
+            if (t_other is not None and abs(t_other - a["t"]) <= eps
+                    and (t_target is None or a.get("score", 1e30) <= s_target + 1e-4)):
+                occ.append(f"{e['id']} with {a['id']} (its centre on the same ray)")
+            else:
+                wrong.append(f"{e['id']} -> {a.get('id')} (t {a.get('t')}, the target's {t_target}, the other's {t_other})")
+        # (the sky: straight up from far above the level, nothing)
+        top = max((x.get("sphere") or x["hi"])[2] + (x.get("sphere") or [0, 0, 0, 0])[3] for x in shaped) if shaped else 0
+        link.request("camera", pos=[0.0, 0.0, top + 100.0], yaw=0.0, pitch=89.0)
+        sky = link.request("pick", x=0.0, y=0.0)
+        if sky.get("id") is not None:
+            wrong.append(f"the sky -> {sky.get('id')}")
+        if off_wrong:
+            wrong.extend(off_wrong)
+        print(f"NOTE  {label}: off their centre: {off_ok} of {len(shaped)} the same as this check's own pick", flush=True)
+        print(f"NOTE  {label}: picks: {got} of {len(shaped)} the entity itself, {len(occ)} with another as much under the cursor "
+              f"({occ[:6]}{' ...' if len(occ) > 6 else ''}), {len(wrong)} wrong {wrong[:6]}", flush=True)
+        return got, occ, wrong, len(shaped)
+
     if not only or "arena_entities" in only:
         p, log, tr, link = session("arena_entities", arena)
         hello = link.request("hello")
@@ -1128,9 +1202,13 @@ def editmode(a):
         link.request("play", until="level", id="night-arena")
         ev = link.wait_event("paused")
         got = link.request("entities")
+        picks = pick_all(link, got.get("entities", []), "arena_entities")
         link.request("quit")
         link.close()
         p.wait()
+        bad += say(not picks[2] and picks[0] * 10 >= picks[3] * 9,
+                   f"arena_entities: a pick at each of the {picks[3]} entities' place in the edit view: {picks[0]} picked, "
+                   f"{len(picks[1])} with another as much under the cursor, {len(picks[2])} wrong")
         with open(os.path.join(d, "arena_entities.json"), "w") as f:
             json.dump(got, f, indent=1)
         bad += say(hello.get("ok") and hello.get("game") == "rac1" and hello.get("frame") == 0 and hello.get("paused"),
@@ -1240,9 +1318,13 @@ def editmode(a):
         link.request("play", until="level", id=0)
         ev = link.wait_event("paused")
         got = link.request("entities")
+        picks = pick_all(link, got.get("entities", []), "veldin_entities")
         link.request("quit")
         link.close()
         p.wait()
+        bad += say(not picks[2] and picks[0] * 10 >= picks[3] * 9,
+                   f"veldin_entities: a pick at each of the {picks[3]} entities' place in the edit view: {picks[0]} picked, "
+                   f"{len(picks[1])} with another as much under the cursor, {len(picks[2])} wrong")
         with open(os.path.join(d, "veldin_entities.json"), "w") as f:
             json.dump(got, f, indent=1)
         # (the level's mobys by their id, "moby:<uid>"; the code's spawned ones are "moby@<slot>")
