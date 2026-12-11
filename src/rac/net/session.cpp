@@ -76,6 +76,11 @@ Session::Session(std::unique_ptr<Transport> transport, SessionConfig config, boo
     bool has = false;
     for (const Capability& c : ec.hello.capabilities) has = has || c.id == kCapabilitySession;
     if (!has) ec.hello.capabilities.push_back({kCapabilitySession, kSessionVersion, true});
+    if (config_.drop_in) {
+        bool d = false;
+        for (const Capability& c : ec.hello.capabilities) d = d || c.id == kCapabilityDropIn;
+        if (!d) ec.hello.capabilities.push_back({kCapabilityDropIn, 1, false});
+    }
     if (host) ec.max_peers = std::min<size_t>(ec.max_peers, config_.max_players);
     endpoint_ = std::make_unique<Endpoint>(std::move(transport), std::move(ec));
     if (config_.local_names.empty() && !host) error_ = "a guest needs one local player at least";
@@ -101,6 +106,18 @@ std::unique_ptr<Session> Session::join(std::unique_ptr<Transport> transport, Ses
     std::unique_ptr<Session> s(new Session(std::move(transport), std::move(config), false));
     if (s->valid()) s->host_peer_ = s->endpoint_->connect(host, now);
     return s;
+}
+
+bool Session::drop_in_ok(PeerId joiner) const {
+    if (!host_ || !config_.drop_in) return false;
+    auto agreed = [&](PeerId p) {
+        const Negotiation* n = endpoint_->negotiation(p);
+        return n != nullptr && n->version_of(kCapabilityDropIn) >= 1;
+    };
+    if (!agreed(joiner)) return false;
+    for (const Member& m : members_)
+        if (m.joined && m.peer != joiner && !agreed(m.peer)) return false;
+    return true;
 }
 
 Session::Member* Session::member_by_peer(PeerId peer) {
@@ -237,6 +254,7 @@ bool Session::start(uint64_t seed) {
     for (const SessionPlayer& p : roster_.players)
         if (!p.ready) return false;
     roster_.phase = Roster::Phase::kRunning;
+    seed_ = seed;
     rebuild_roster();
     broadcast_roster();
     std::vector<uint8_t> body;
@@ -344,7 +362,8 @@ void Session::update(uint64_t now) {
         switch (e.kind) {
             case Event::Kind::kConnected:
                 if (host_) {
-                    if (roster_.phase != Roster::Phase::kLobby) {  // (no joining a running game: later, drop-in)
+                    // (joining a running game: only drop-in, when this machine, the joiner and every member agreed it)
+                    if (roster_.phase != Roster::Phase::kLobby && !drop_in_ok(e.peer)) {
                         endpoint_->disconnect(e.peer, now, Reason::kSessionRunning);
                         break;
                     }
@@ -431,12 +450,30 @@ void Session::host_message(Member& m, const Event& e) {
                 endpoint_->disconnect(m.peer, 0, Reason::kSessionFull);  // (full: the guest is told so)
                 return;
             }
+            const bool running = roster_.phase == Roster::Phase::kRunning;
+            if (running && !drop_in_ok(m.peer)) {  // (a member without drop-in came in meanwhile)
+                endpoint_->disconnect(m.peer, 0, Reason::kSessionRunning);
+                return;
+            }
             m.joined = true;
+            m.ready = running;
             m.names = std::move(names);
             std::vector<uint8_t> body{m.id};
             send_engine(m.peer, kWelcome, body);
             rebuild_roster();
             broadcast_roster();
+            if (running) {  // drop-in: the start, to the newcomer alone (u8 1: the game is running), after the table
+                std::vector<uint8_t> start;
+                Writer w(start);
+                w.u64(seed_);
+                w.u32(roster_.revision);
+                w.u8(1);
+                send_engine(m.peer, kStart, start);
+                SessionEvent je;
+                je.kind = SessionEvent::Kind::kMemberJoined;
+                je.member = m.id;
+                events_.push_back(std::move(je));
+            }
             break;
         }
         case kPlayers: {
@@ -527,6 +564,7 @@ void Session::guest_message(const Event& e) {
             const uint64_t seed = r.u64();
             const uint32_t revision = r.u32();
             if (!r.ok() || revision != roster_.revision) return;  // (the table comes before the start: same order)
+            if (r.left() >= 1 && r.u8() == 1) joined_running_ = true;  // (drop-in: the game was running already)
             g.kind = SessionEvent::Kind::kStarted;
             g.seed = seed;
             events_.push_back(std::move(g));

@@ -36,6 +36,20 @@ struct LockstepConfig {
     uint32_t lead = 0;                // ticks of input that may be submitted ahead of tick() (0: delay); rollback's is more
     bool forward_early = true;        // host: also send each player's records as they come, before their tick is complete
     uint64_t tick_us = 16'667;        // the sim's tick (the shared clock's unit: clock_ticks)
+    // drop-in (online.md 9.20; the session's SessionConfig::drop_in): the slots are at least `capacity` from the start (the
+    // session's max_players), the same on every machine, so a member joining later fills free slots and every tick's records
+    // keep their size. 0: the slots of the players at the start, as before (no drop-in)
+    size_t capacity = 0;
+    // the host, when a member joins: no tick from the join's tick T is completed until release() (the game hands the new
+    // member its state at T meanwhile: the first form of 9.20). false: the stream goes on (the game catches the newcomer up)
+    bool hold_on_join = true;
+};
+
+// a member's slots joined the stream at `tick` (drop-in): its records are zeros before it, its own from it, on every machine
+struct SlotEvent {
+    uint32_t tick = 0;
+    uint8_t member = kNoMember;
+    std::vector<uint8_t> slots;
 };
 
 struct LockstepStats {
@@ -54,7 +68,7 @@ public:
 
     uint32_t tick() const { return tick_; }              // the next tick advance() gives
     uint32_t input_tick() const { return input_tick_; }  // the tick the next submit() is for
-    bool needs_input() const { return !local_slots_.empty() && input_tick_ <= tick_ + config_.lead; }
+    bool needs_input() const { return !awaiting_ && !local_slots_.empty() && input_tick_ <= tick_ + config_.lead; }
     size_t slot_count() const { return slots_; }         // inputs are slot_count() * input_size bytes, by slot
 
     // this machine's players' inputs for input_tick(): local_count() records of input_size, by local index
@@ -73,6 +87,15 @@ public:
     // a mismatch the host found: the tick and the member whose hash differed from the host's
     bool poll_desync(uint32_t& tick, uint8_t& member);
 
+    // drop-in (online.md 9.20). Every machine (the new member too) gets one event per join: from its tick T the member's
+    // slots carry its records. The host then holds the stream at T (hold_on_join): holding() once its own sim reached T,
+    // until release(), after the game handed the new member its state at T. A machine that joined running is waiting()
+    // until its event (no input, no tick) and then starts at T.
+    bool poll_slot_event(SlotEvent& out);
+    bool waiting() const { return awaiting_; }
+    bool holding() const { return host_ && hold_from_ != kNoHold && tick_ == hold_from_; }
+    void release();
+
     // The session's clock, in ticks since the start (fractional): the host's, which it sends ten times a second; a guest's
     // is the host's plus half the round trip, smoothed. Every machine aims to simulate tick N at clock N (Rollback::steps).
     double clock_ticks(uint64_t now_us) const;
@@ -85,8 +108,10 @@ public:
     const LockstepStats& stats() const { return stats_; }
 
 private:
+    static constexpr uint32_t kNoHold = 0xffffffffu;
     struct Remote {         // the host's view of a guest
         uint8_t member;
+        uint32_t from = 0;                    // ticks before it: zero inputs (a member that joined running: its tick T)
         std::vector<uint8_t> slots;            // its slots, by local index
         std::map<uint32_t, std::vector<uint8_t>> inputs;  // by tick: its players' records
         uint32_t next_needed;                 // the first tick of its inputs not yet here
@@ -126,6 +151,19 @@ private:
     std::map<uint32_t, uint64_t> host_hashes_;
     std::map<uint32_t, std::vector<std::pair<uint8_t, uint64_t>>> guest_hashes_;
     std::deque<std::pair<uint32_t, uint8_t>> desyncs_;
+    void member_joined(uint8_t member);
+    std::vector<uint8_t> slot_added_body(uint32_t tick, uint8_t member, const std::vector<uint8_t>& slots) const;
+    bool awaiting_ = false;                              // joined running: until the host's slot event for this machine
+    uint32_t hold_from_ = kNoHold;                       // the host's: no tick completed from here until release()
+    struct Joiner {                                      // the host's: a newcomer told its tick until its inputs come
+        uint8_t member;
+        uint32_t tick;
+        std::vector<uint8_t> slots;
+        uint64_t last_sent;
+    };
+    std::vector<Joiner> joiners_;
+    std::vector<std::pair<uint32_t, uint8_t>> slot_seen_;  // (tick, member) events given (the host repeats a newcomer's)
+    std::deque<SlotEvent> slot_events_;
     std::deque<SessionEvent> events_;
     LockstepStats stats_;
 };

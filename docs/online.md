@@ -702,7 +702,8 @@ small buffers; the changes remove the ways a received message could stay unackno
 
 ### 9.20 Drop-in: joining a running game (design, 2026-12-11)
 
-Status: design only. rac1's heroes (rac1 `docs/multi-hero-n.md` 10-11) play with up to four machines, and a guest can
+Status: steps 1-5 built in the first form (hold at T), 2026-12-11, branch `claude/project-thread-hm1caj`: see "Built"
+at the end of this section. rac1's heroes (rac1 `docs/multi-hero-n.md` 10-11) play with up to four machines, and a guest can
 leave mid-game (its slot gets the host's zeros from one tick, 9.11, and rac1 retires its hero then). A guest cannot
 join once the game runs: `Session` turns a JOIN away while the roster is running (close reason "running",
 session.cpp), and Lockstep's slot count is fixed at its start. Drop-in needs both, behind a capability, so an older
@@ -742,3 +743,19 @@ before T. Then rac1: three machines with a fourth joining during play, and a gue
 
 **Open:** whether a pause of the first form is acceptable in a co-op campaign. rac1's join already pauses the host at a
 quiet frame. The second form is the better experience and the same work rollback (9.16) needs for its resimulation.
+
+**Built (2026-12-11).** `engine.drop_in` v1 (protocol.h), offered when `SessionConfig::drop_in`. A running host admits a
+connection and its JOIN only when it, the joiner and every member agreed it (`Session::drop_in_ok`; otherwise "running",
+as before); the newcomer is welcomed, the table goes out (phase running), and the newcomer alone gets `kStart` with a
+trailing u8 1 (`Session::joined_running()`); the host's game gets `SessionEvent::kMemberJoined`. Lockstep: with
+`LockstepConfig::capacity` (the session's max_players) the slot count is fixed from the start on every machine, so a
+join changes no record size and no message format; the host makes the newcomer a remote whose records start at T, the
+first tick not complete (`Remote::from`: zeros before), and sends `kSlotAdded` (message 22: u32 T, u8 member, u8 count,
+slots) to every guest, repeated to the newcomer every 100 ms until its first inputs come (its game may have read the
+session's events past the start before making its Lockstep). Every machine gets a `SlotEvent` (`poll_slot_event`). With
+`hold_on_join` (default) the host completes no tick from T until `release()`; `holding()` says its own sim reached T. A
+newcomer's Lockstep is `waiting()` until its own slot event, then starts at T. A gone member's slot can be taken again
+(its zeros from T at the latest). No `kResume` message was needed: the hold is the host's alone, since guests only
+advance on ticks the host completes. Test: `net_lockstep`'s `test_drop_in`, a fourth machine joining at about tick 300 of
+600 under loss and jitter, once into a free slot (hashes equal to the single-machine reference) and once into the slot
+of a member that left at 150 (every machine equal); a machine without drop-in is refused with "running".
