@@ -26,8 +26,8 @@ Each step names its owner and the gate that proves it.
   - 0088c98: the core's one profiler zone, `kDrawFenceWait`, now goes through the engine's profiler;
   - 72e3512 and 6f99b2a: rac2's Vulkan device (the input-attachment layout, and the fragment shaders without the CLUT).
 - **A rac2 bug.** On an `MrpTarget`, rac2's DATE fetch reads an input attachment that is never bound. By default the shadow
-  under Ratchet comes out lighter than the GS draws it (level 7). `RAC2_VK_MRP_INPUT_ATT=1` hides it. This contradicts 72e3512's
-  note that nothing reads the MRP targets as input attachments.
+  under Ratchet comes out lighter than the GS draws it (level 7). `RAC2_VK_MRP_INPUT_ATT=1` hides it. The bug is older than
+  72e3512 and separate from it (that commit only chose the layout of a target that is not an input attachment).
 
 ## Two layers
 
@@ -52,7 +52,7 @@ without a rebuild. It waits on the AO in the facade (G4.4d), and Metal waits on 
 | 0e | engine | `design/gs` merged into `engine-1.0`. Its one conflict is `CMakeLists.txt`'s `RAC_ENGINE_NEEDS_` lines: keep both | `tests/build` objects of rac1, rac3 and Deadlocked byte-identical; CI green |
 | 1 | rac2 | **The baseline B**: the shadow fix lands on native/1.0 first, so both sides of the A/B carry it. Then record B's tours (traces and pictures), its validation run and its profiler numbers | rac2's own gates |
 | 2 | rac2 | The build: the `engine` submodule bumped to 0e's commit; `RAC_GAME_MODULES` gains `gs gs_gpu`; `RAC_KNOB_GS_GPU_MRP 1` with rac2's include directories. `tests/gs/g4/rac_gs_gpu_mrp.h` moves into rac2's tree (for example `src/rac_game/`). After step 3, its vertex conversion (`to_module`) and its include of `runtime/gs/gs_emu.h` go away | builds on rac2's CI targets |
-| 3 | rac2 | **The switch**, one commit (see below) | the gates below |
+| 3 | rac2 | **The switch**, one commit (see below), after rac2's camera lot 5b and engine steps 0a to 0e | the gates below |
 | 4 | engine | The profiler A/B for performance (the next G3 item, written to be rerun here) | no frame-time loss beyond the noise of B against itself |
 
 Step 3 has to be one commit: rac2's core takes rac2's `gs::Primitive` (fields `moby`, `sub`...), the module's core takes
@@ -95,11 +95,11 @@ every user to compile against both types; that costs more than it saves, so the 
 - The devices: `VkGsDevice` and `MetalGsDevice` implement `rac::gs_gpu::GsDevice` (a change of namespace).
   `create_vulkan_gs` and `create_metal_gs` return `rac::gs_gpu::create_gs_core(device)`.
 
-**Two open decisions for rac2** (docs/gs.md section 8):
-- The chain substitutes (the widescreen's shadow chains): rac2 keeps a walker of its own over the module's pieces, or they
-  become a generic "walk this range from another buffer, then put the state back" in the module (engine work, then).
-- The skip ranges' program starts: rac2 kicks them through `gif()` with a stale `vu_start_`, while the module's `Vif1::Kick`
-  gives the real start. Decide whether that difference matters.
+**rac2's two decisions** (docs/gs.md section 8; the RAC2 thread, 2026-12-11):
+- The chain substitutes (the widescreen's shadow chains): for step 3 rac2 keeps a walker of its own over the module's pieces.
+  A generic "walk this range from another buffer, then put the state back" comes into the module later.
+- The skip ranges' program starts: the module's real start (`Vif1::Kick`), no hook for rac2's stale `vu_start_`. A tour that
+  differs because of it is investigated.
 
 ## The gates for step 3
 
@@ -115,7 +115,7 @@ both builds run from boot, so a difference at any frame is a finding.
 
 ## Rollback
 
-The switch lands on rac2's `native/engine` branch, where another session works, so the RAC2 thread coordinates it. It never
+The switch lands on rac2's `native/engine` branch, the RAC2 thread's. It never
 lands on `main` or `polish`. Undoing layer 1 is reverting step 3's commit and moving the `engine` submodule back to its previous
 pin; steps 0a to 0e change nothing for a game that doesn't take the module. Layer 2 rolls back with its device switch.
 
