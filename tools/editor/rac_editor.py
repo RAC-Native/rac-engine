@@ -2,7 +2,18 @@
 """tools/editor/rac_editor.py - the editor's first form: a level's entities seen from above, selected, moved, edited and
 saved (docs/modding.md, section 7, step M5). Python 3 with Tk alone.
 
-    python3 tools/editor/rac_editor.py <level.txt | a RAC3 level's gameplay source, .json>
+    python3 tools/editor/rac_editor.py <level.txt | a RAC3 level's gameplay source, .json> [--iso <RAC3 disc>]
+    python3 tools/editor/rac_editor.py --rac1 <rac1 assets> <level 0-18> [--mod <mod dir>] [--game <rac1 checkout>]
+
+With --rac1, one of RAC1's original levels: its gameplay file opened as a document (written beside the mod, as
+<mod dir>/../levelNN.json, and opened again from there next time), its collision drawn as the ground; Copy (Ctrl+D) puts
+a copy of the selected moby, tie or shrub 2 units along x, Remove (Delete) takes a moby out, Page Up / Page Down raise
+or lower the selection 0.25, Save (Ctrl+S) writes the document, Cook writes the mod's disc files (the gameplay file, its
+PAL twin, data.wad when a tie's collision moved) into the mod, Play cooks and starts the game (--game: the rac1
+checkout with build/rac1-native) in that level with the mod. The mod dir defaults to ./rac1-mods/levelNN-edit.
+
+The map has the level's ground under the entities, shaded by height (viewport.py, the same scene its headless preview
+draws): a level.txt's own collision OBJ; a RAC3 level's terrain chunks, with its disc (read only).
 
 The map shows the level's entities seen from above (x to the right, y up, the game's units): objects as dots, trigger
 boxes as rectangles, rails and paths as lines, each kind in its colour. Click selects (the list on the right too); drag
@@ -13,6 +24,7 @@ The wheel zooms, the right button pans.
 What it is not yet (section 7): the game drawing the level and the selection (the edit mode over a socket), the meshes,
 undo, the cook button. This is the model and its first view; the next steps keep both.
 """
+import json
 import os
 import sys
 import tkinter as tk
@@ -26,9 +38,36 @@ COLOURS = {"tie": "#607080", "shrub": "#50a050", "moby": "#e0a030", "object": "#
 
 
 class Editor:
-    def __init__(self, root, path):
+    def __init__(self, root, path, iso=None, rac1=None):
         self.root = root
+        self.rac1 = rac1  # (assets, level, mod dir, game checkout) with --rac1
         self.model = lm.open_model(path)
+        self.ground = []  # (x, y, r, colour) under the entities: a RAC3 level's terrain with its disc
+        self.ground_tris = []  # ((x, y) x 3, colour): a level.txt's own ground (its collision OBJ)
+        if iso is None and "entries" in getattr(self.model, "doc", {}):
+            import viewport
+            scene = viewport.Scene()
+            viewport.add_level_ground(scene, self.model, os.path.dirname(os.path.abspath(path)))
+            if scene.tris:
+                tops = [max(p[2] for p in t[:3]) for t in scene.tris]
+                lo, hi = min(tops), max(tops)
+                for top, t in sorted(zip(tops, scene.tris), key=lambda a: a[0]):
+                    shade = 0.35 + 0.65 * (top - lo) / max(hi - lo, 1e-3)
+                    rgb = tuple(min(255, int(255 * c * shade)) for c in viewport.GROUND["collision"])
+                    self.ground_tris.append(([(p[0], p[1]) for p in t[:3]], "#%02x%02x%02x" % rgb))
+        if iso is not None:
+            import rac3_world
+            import viewport
+            scene = viewport.Scene()
+            viewport.add_rac3_world(scene, self.model, rac3_world.read_world(iso, self.model.doc["level"]))
+            tf = [d for d in scene.discs if d[4] == "tfrag"]
+            lo, hi = min(d[2] for d in tf), max(d[2] for d in tf)
+            for x, y, top, r, _ in sorted(tf, key=lambda d: d[2]):
+                shade = 0.35 + 0.65 * (top - lo) / max(hi - lo, 1e-3)
+                rgb = tuple(min(255, int(255 * c * shade)) for c in viewport.GROUND["tfrag"])
+                self.ground.append((x, y, r, "#%02x%02x%02x" % rgb))
+        if rac1 is not None:
+            self.ground_cells(rac1[0], rac1[1])
         self.scale = 4.0
         self.cx, self.cy = 0.0, 0.0  # the map's centre in game units
         self.selected = None
@@ -47,6 +86,17 @@ class Editor:
         buttons.pack(fill=tk.X)
         tk.Button(buttons, text="Apply", command=self.apply).pack(side=tk.LEFT)
         tk.Button(buttons, text="Save", command=self.save).pack(side=tk.RIGHT)
+        if rac1 is not None:
+            more = tk.Frame(side)
+            more.pack(fill=tk.X)
+            for text, cmd in (("Copy", self.copy), ("Remove", self.remove), ("Up", lambda: self.raise_by(0.25)),
+                              ("Down", lambda: self.raise_by(-0.25)), ("Cook", self.cook), ("Play", self.play)):
+                tk.Button(more, text=text, command=cmd).pack(side=tk.LEFT)
+            root.bind("<Control-d>", lambda e: self.copy())
+            root.bind("<Delete>", lambda e: self.remove())
+            root.bind("<Prior>", lambda e: self.raise_by(0.25))
+            root.bind("<Next>", lambda e: self.raise_by(-0.25))
+        root.bind("<Control-s>", lambda e: self.save())
         self.status = tk.Label(side, anchor="w")
         self.status.pack(fill=tk.X)
         self.canvas.bind("<Button-1>", self.on_press)
@@ -61,6 +111,83 @@ class Editor:
         self.fit()
         self.refresh()
 
+    def ground_cells(self, assets, level):
+        """A rac1 level's collision seen from above: each 4-unit column of its grid that holds faces, shaded by the
+        highest point in it (data.wad, tools/cook/rac1_collision.py)."""
+        import rac1_collision
+        dw = rac1_collision.DataWad(open(os.path.join(assets, "disc", "levels", "level%02d" % level, "data.wad"), "rb").read())
+        st, sz = dw.collision_span()
+        coll = rac1_collision.Collision(dw.data[st:st + sz])
+        top = {}
+        for (z, y, x), (points, faces) in coll.cells.items():
+            if faces:
+                c = rac1_collision._centre((z, y, x))
+                h = max(rac1_collision._point(w, c)[2] for w in points)
+                top[(x, y)] = max(top.get((x, y), h), h)
+        if not top:
+            return
+        lo, hi = min(top.values()), max(top.values())
+        for (x, y), h in top.items():
+            shade = 0.3 + 0.7 * (h - lo) / max(hi - lo, 1e-3)
+            g = int(150 * shade)
+            self.ground.append((x * 4 + 2, y * 4 + 2, 2.2, "#%02x%02x%02x" % (int(g * 0.8), g, int(g * 0.9))))
+
+    def after_edit(self, ent_kind=None, ent_index=None):
+        self.refresh()
+        if ent_kind is not None:
+            self.select(next((e for e in self.entities if e.kind == ent_kind and e.index == ent_index), None))
+
+    def copy(self):
+        if self.selected is None:
+            return
+        try:
+            e = self.model.copy(self.selected, 2.0, 0.0, 0.0)
+        except ValueError as err:
+            messagebox.showerror("rac-editor", str(err))
+            return
+        self.after_edit(e.kind, e.index)
+
+    def remove(self):
+        if self.selected is None:
+            return
+        try:
+            self.model.remove(self.selected)
+        except ValueError as err:
+            messagebox.showerror("rac-editor", str(err))
+            return
+        self.selected = None
+        self.after_edit()
+
+    def raise_by(self, dz):
+        if self.selected is not None and self.selected.position() is not None:
+            kind, index = self.selected.kind, self.selected.index
+            self.selected.move_by(0, 0, dz)
+            self.after_edit(kind, index)
+
+    def cook(self):
+        assets, level, mod, _ = self.rac1
+        try:
+            paths = self.model.cook(assets, mod)
+        except ValueError as err:
+            messagebox.showerror("rac-editor", str(err))
+            return None
+        self.status.config(text=f"cooked {len(paths)} files into {mod}")
+        return paths
+
+    def play(self):
+        import subprocess
+        assets, level, mod, game = self.rac1
+        if game is None:
+            messagebox.showerror("rac-editor", "Play needs --game <rac1 checkout> (its build/rac1-native)")
+            return
+        self.save()
+        if self.cook() is None:
+            return
+        env = dict(os.environ, RAC1_ASSETS=os.path.abspath(assets), RAC1_MODS="1",
+                   RAC1_MODS_DIR=os.path.dirname(os.path.abspath(mod)), RAC1_GOTO=f"{level}@80")
+        self.game = subprocess.Popen([os.path.join(game, "build", "rac1-native")], cwd=game, env=env)
+        self.status.config(text=f"the game started in level {level} with {os.path.basename(mod)}")
+
     # (game units <-> the canvas)
     def to_screen(self, x, y):
         w, h = max(self.canvas.winfo_width(), 2), max(self.canvas.winfo_height(), 2)
@@ -72,6 +199,10 @@ class Editor:
 
     def fit(self):
         pts = [p for e in self.model.entities() if e.section is None for p in e.points()] or [(0, 0, 0)]
+        if self.ground:
+            pts = [(x + s * r, y + s * r, 0) for x, y, r, _ in self.ground for s in (-1, 1)]
+        elif self.ground_tris:
+            pts = [(p[0], p[1], 0) for t, _ in self.ground_tris for p in t]
         xs, ys = [p[0] for p in pts], [p[1] for p in pts]
         self.cx, self.cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
         span = max(max(xs) - min(xs), max(ys) - min(ys), 10)
@@ -89,6 +220,11 @@ class Editor:
     def redraw(self):
         c = self.canvas
         c.delete("all")
+        for t, colour in self.ground_tris:
+            c.create_polygon(*[v for p in t for v in self.to_screen(*p)], fill=colour, outline="", tags="ground")
+        for x, y, r, colour in self.ground:
+            (x0, y0), (x1, y1) = self.to_screen(x - r, y + r), self.to_screen(x + r, y - r)
+            c.create_oval(x0, y0, x1, y1, fill=colour, outline="", tags="ground")
         for e in self.entities:
             colour = COLOURS.get(e.kind, "#c0c0c0")
             width = 3 if e is self.selected else 1
@@ -179,16 +315,42 @@ class Editor:
         self.select(next((e for e in self.entities if e.id == eid), None))
 
     def save(self):
+        kind, index = (self.selected.kind, self.selected.index) if self.selected is not None else (None, None)
         self.model.save()
-        self.refresh()
+        self.after_edit(kind, index)
+
+
+def open_rac1(argv):
+    """--rac1 <assets> <level> [--mod <dir>] [--game <dir>]: (the document's path, (assets, level, mod dir, game))."""
+    import gameplay_model  # noqa: F401 (beside this file; puts tools/cook on the path)
+    import rac3_gameplay
+    assets, level = argv[2], int(argv[3])
+    opts = dict(zip(argv[4::2], argv[5::2]))
+    mod = os.path.abspath(opts.get("--mod", os.path.join("rac1-mods", "level%02d-edit" % level)))
+    path = os.path.join(os.path.dirname(mod), "level%02d.json" % level)
+    if not os.path.exists(path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        doc = rac3_gameplay.to_doc(rac3_gameplay.wad_decompress(rac3_gameplay.rac1_gameplay_packed(assets, level)), level, "rac1")
+        with open(path, "w") as f:
+            json.dump(doc, f, indent=1)
+    return path, (assets, level, mod, opts.get("--game"))
 
 
 def main(argv):
-    if len(argv) != 2:
+    iso = None
+    if len(argv) >= 4 and argv[1] == "--rac1":
+        path, rac1 = open_rac1(argv)
+        root = tk.Tk()
+        Editor(root, path, rac1=rac1)
+        root.mainloop()
+        return 0
+    if len(argv) == 4 and argv[2] == "--iso":
+        iso = argv[3]
+    elif len(argv) != 2:
         print(__doc__.strip().split("\n\n")[1], file=sys.stderr)
         return 2
     root = tk.Tk()
-    Editor(root, argv[1])
+    Editor(root, argv[1], iso)
     root.mainloop()
     return 0
 

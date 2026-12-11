@@ -18,6 +18,7 @@
 #   set(RAC_KNOB_JOBS_ONE_CALLER 0)    # configure without them: src/rac/<module>/CMakeLists.txt)
 #   set(RAC_KNOB_VK_RAY_TRACING 0)
 #   set(RAC_GAME_MODULES pad platform) # (optional) the modules it uses, the ones they need added; unset: all of them
+#   set(RAC_GAME_OPT_IN content)       # (optional, with RAC_GAME_MODULES unset) the opt-in modules it takes besides them
 #   add_subdirectory(engine)           # the submodule; -DRAC_ENGINE_DIR=<checkout> for local engine work
 #
 # Then link the modules it uses, PRIVATE, by the program and tools only (never by the game's generated units):
@@ -55,13 +56,14 @@ set(RAC_ENGINE_MODULES
     verify    # stage A3 (the behaviour trace's file, the bridge guard's core)
     content   # the content file system: mods' mounts and overrides (docs/modding.md; opt-in, below)
     script    # mod code as WebAssembly, on the game's wasm3 (docs/modding.md, section 5; opt-in, below)
+    edit      # the editor's link: the game in edit mode (docs/editor.md; opt-in, below)
     ps2       # stage A4 / A5 (the PS2 runtime)
     facade    # stage B (contracts the games implement)
     engine    # stage D (shared game code on the description)
 )
 # The modules a game gets only by naming them in RAC_GAME_MODULES: with RAC_GAME_MODULES unset ("all of them") these are
 # left out, so a game's build stays what it was when one is added (docs/modding.md, section 11, M0).
-set(RAC_ENGINE_OPT_IN_MODULES content script)
+set(RAC_ENGINE_OPT_IN_MODULES content script edit)
 # What a module needs of the others (core: every one's), for a game that chooses its modules. The same as the DEPS and
 # PRIVATE_DEPS of src/rac/<module>/CMakeLists.txt.
 set(RAC_ENGINE_NEEDS_io platform)
@@ -83,6 +85,7 @@ foreach(_rac_e IN LISTS _rac_ps2_forms)
         list(APPEND RAC_ENGINE_NEEDS_ps2 ${_rac_n})
     endif()
 endforeach()
+set(RAC_ENGINE_NEEDS_content platform)  # (cook_tools: run_quiet, python_program)
 rac_engine_choose_modules(RAC_ENGINE_CHOSEN)
 foreach(_rac_m IN LISTS RAC_ENGINE_CHOSEN)
     if(_rac_m STREQUAL "vk_safety")
