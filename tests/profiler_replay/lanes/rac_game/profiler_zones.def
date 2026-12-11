@@ -1,0 +1,41 @@
+// tests/profiler_replay/lanes: a zones.def with lanes (RAC_PROF_LANES), after rac2's threads (docs/profiler-lanes.md): the
+// replay's lane run checks each frame's lane times, GPU lane times and vsyncs against its own account of the zones it opened.
+#define RAC_PROF_EVENTS 0
+#define RAC_PROF_LANES 1
+#define RAC_PROF_GPU_LANES 1
+#define RAC_PROF_VSYNC 1
+RAC_PROF_GPU_LANE(kGpuGs, "GS (drawing)")
+RAC_PROF_GPU_LANE(kGpuWindow, "window")
+RAC_PROF_LANE(kLaneGame, "game")
+RAC_PROF_LANE(kLaneVu, "VU1 stage")
+RAC_PROF_LANE(kLaneGs, "GS replica")
+RAC_PROF_LANE(kLaneDraw, "drawing")
+RAC_PROF_LANE(kLaneAudio, "sound")
+// the main thread's (the engine's ids among them)
+RAC_PROF_STAGE(kEvents, "Events & input", false, false, false, 120, 120, 120)
+RAC_PROF_STAGE(kGameThreadWait, "Wait: game thread", true, false, false, 120, 170, 230)
+RAC_PROF_STAGE(kPicture, "Picture to the window", false, true, false, 80, 120, 250)
+RAC_PROF_STAGE(kProfiler, "Profiler", false, false, false, 90, 90, 90)
+RAC_PROF_STAGE(kPresent, "Present", true, false, false, 60, 60, 60)
+RAC_PROF_STAGE(kPacing, "Frame cap", true, false, false, 50, 50, 50)
+// the lanes'
+RAC_PROF_STAGE(kGameCode, "Game code", false, false, true, 60, 110, 230)
+RAC_PROF_STAGE(kGameSound, "Game: sound", false, false, false, 150, 110, 220)
+RAC_PROF_STAGE(kGamePacing, "Game: vsync pacing", true, false, false, 40, 40, 40)
+RAC_PROF_STAGE(kVuStage, "VU1 stage", false, false, false, 200, 120, 40)
+RAC_PROF_STAGE(kGsReplica, "GS replica", false, false, false, 200, 200, 40)
+RAC_PROF_STAGE(kGsXferWait, "GS: transfer wait", true, false, false, 100, 100, 40)
+RAC_PROF_STAGE(kDrawPrims, "Draw: primitives", false, false, false, 40, 200, 40)
+RAC_PROF_STAGE(kDrawFenceWait, "Draw: fence wait", true, false, false, 40, 100, 40)
+RAC_PROF_STAGE(kAudioMix, "Sound: mix", false, false, false, 40, 200, 200)
+RAC_PROF_STAGE_LANE(kGameCode, kLaneGame)
+RAC_PROF_STAGE_LANE(kGameSound, kLaneGame)
+RAC_PROF_STAGE_LANE(kGamePacing, kLaneGame)
+RAC_PROF_STAGE_LANE(kVuStage, kLaneVu)
+RAC_PROF_STAGE_LANE(kGsReplica, kLaneGs)
+RAC_PROF_STAGE_LANE(kGsXferWait, kLaneGs)
+RAC_PROF_STAGE_LANE(kDrawPrims, kLaneDraw)
+RAC_PROF_STAGE_LANE(kDrawFenceWait, kLaneDraw)
+RAC_PROF_STAGE_LANE(kAudioMix, kLaneAudio)
+RAC_PROF_WORKER(kWorkerGame, "Game thread")
+RAC_PROF_WORKER(kWorkerJobs, "Job workers")

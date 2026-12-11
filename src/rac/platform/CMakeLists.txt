@@ -19,6 +19,8 @@
 #   RAC_KNOB_FIBERS             1 the fibers of platform.h (fiber_host, fiber_create, fiber_switch, fiber_destroy: rac2's
 #                               kernel's EE threads), fiber_posix.cpp or fiber_win32.cpp; on POSIX the hand-written switch is
 #                               assembled for them whatever RAC_KNOB_COROUTINE is. 0: none of them
+#   RAC_KNOB_AFFINITY_SPARE     1 the sets Fs / F1s (the fast cores but one, left to the system) and <PREFIX>PERF_AFFINITY=2,
+#                               =1's map on them (Linux). 0: none of it compiled
 # The folders' name is the description's RAC_GAME_APP_NAME, the environment's prefix its RAC_GAME_ENV_PREFIX (RAC_ENV):
 # PYTHON (Windows), PERF_AFFINITY, PERF_AFFINITY_MAP, AFFINITY_REPORT, AFFINITY_SYSFS (Linux), COROUTINE (knob 1).
 # The Windows program's manifest and resource file name the program: they stay in each game.
@@ -32,6 +34,9 @@ if(DEFINED RAC_KNOB_COROUTINE_WIN32 AND NOT "${RAC_KNOB_COROUTINE_WIN32}" MATCHE
 endif()
 if(DEFINED RAC_KNOB_THREAD_NAMES AND NOT "${RAC_KNOB_THREAD_NAMES}" MATCHES "^[01]$")
     message(FATAL_ERROR "rac-engine: RAC_KNOB_THREAD_NAMES is '${RAC_KNOB_THREAD_NAMES}' (0 or 1: src/rac/platform/CMakeLists.txt).")
+endif()
+if(DEFINED RAC_KNOB_AFFINITY_SPARE AND NOT "${RAC_KNOB_AFFINITY_SPARE}" MATCHES "^[01]$")
+    message(FATAL_ERROR "rac-engine: RAC_KNOB_AFFINITY_SPARE is '${RAC_KNOB_AFFINITY_SPARE}' (0 or 1: src/rac/platform/CMakeLists.txt).")
 endif()
 if(DEFINED RAC_KNOB_FIBERS AND NOT "${RAC_KNOB_FIBERS}" MATCHES "^[01]$")
     message(FATAL_ERROR "rac-engine: RAC_KNOB_FIBERS is '${RAC_KNOB_FIBERS}' (0 or 1: src/rac/platform/CMakeLists.txt).")

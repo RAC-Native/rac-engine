@@ -630,11 +630,20 @@ struct StartCpus {
     }
 } g_start_cpus_reader;
 
+// RAC_KNOB_AFFINITY_SPARE (unset: 0, rac1's and rac3's: none of this compiled): 1 the sets Fs and F1s, the fast cores but one
+// (the last fast core, all its logical CPUs, left to the rest of the system: a game thread pinned to every fast core competes with
+// the desktop and the GPU's driver threads there), and <PREFIX>PERF_AFFINITY=2: =1's map with Fs in place of F (F1s of F1).
+#if !defined(RAC_KNOB_AFFINITY_SPARE)
+#define RAC_KNOB_AFFINITY_SPARE 0
+#endif
 struct Topology {
     bool ok = false;
     std::string why;                                       // (not ok: why nothing is placed)
     std::vector<int> all, fast, fast1, dense, dense1;     // (the logical CPUs of each set, within the start's)
     unsigned fast_mhz = 0, dense_mhz = 0;
+#if RAC_KNOB_AFFINITY_SPARE
+    std::vector<int> fast_spare, fast1_spare;  // (Fs, F1s: fast and fast1 without the last fast core's logical CPUs)
+#endif
 };
 // the cores' kinds, by their top clock (cpufreq/cpuinfo_max_freq): the fast set the logical CPUs within 15 % of the highest clock
 // (one class: Intel's favoured cores or a per-core boost ranking are not a kind of their own), the dense set the others; F1 / D1 a
@@ -688,6 +697,20 @@ Topology read_topology() {
         t.why = "the fast cores are fewer than four (" + std::to_string(t.fast1.size()) + ")";
         return t;
     }
+#if RAC_KNOB_AFFINITY_SPARE
+    {
+        // (the core left free: the last of fast1's, every logical CPU whose first sibling it is)
+        const int spare = t.fast1.back();
+        int spare_first = spare;
+        for (const Cpu& c : cpus)
+            if (c.id == spare) spare_first = c.first_sibling;
+        for (const Cpu& c : cpus) {
+            if (!fast_class(c.khz) || c.first_sibling == spare_first || c.id == spare) continue;
+            t.fast_spare.push_back(c.id);
+            if (std::find(t.fast1.begin(), t.fast1.end(), c.id) != t.fast1.end()) t.fast1_spare.push_back(c.id);
+        }
+    }
+#endif
     t.ok = true;
     return t;
 }
@@ -715,6 +738,10 @@ void report_start();
 const std::vector<int>& set_cpus(const Topology& t, const std::string& name) {
     if (name == "F") return t.fast;
     if (name == "F1") return t.fast1;
+#if RAC_KNOB_AFFINITY_SPARE
+    if (name == "Fs") return t.fast_spare;
+    if (name == "F1s") return t.fast1_spare;
+#endif
     if (name == "D") return t.dense;
     if (name == "D1") return t.dense1;
     return t.all;
@@ -728,6 +755,10 @@ Placement& placement() {
         const char* map = std::getenv(RAC_ENV("PERF_AFFINITY_MAP"));
         p.mode = e != nullptr && *e != '\0' ? std::atoi(e) : (map != nullptr ? 1 : kDefaultMode);
         p.map = map != nullptr ? map : kDefaultMap;
+#if RAC_KNOB_AFFINITY_SPARE
+        if (map == nullptr && p.mode == 2)  // (=2: =1's map, the fast sets without the spare core)
+            p.map = "main=Fs,game=Fs,sink=Fs,skin=Fs,helper=Fs,scene=Fs,jobs=D,release=D,iop=D,other=A";
+#endif
         for (std::string& s : p.sets) s = "A";
         for (std::size_t i = 0; i < p.map.size();) {  // (kind=set,kind=set...)
             std::size_t j = p.map.find(',', i);
@@ -745,6 +776,10 @@ Placement& placement() {
         else
             std::fprintf(stderr, "[affinity] (M39) fast cores %s (%zu cores, %u MHz), dense %s (%zu cores, %u MHz); map %s\n", cpulist_text(p.topo.fast).c_str(),
                          p.topo.fast1.size(), p.topo.fast_mhz, cpulist_text(p.topo.dense).c_str(), p.topo.dense1.size(), p.topo.dense_mhz, p.map.c_str());
+#if RAC_KNOB_AFFINITY_SPARE
+        if (p.mode != 0 && p.topo.ok)
+            std::fprintf(stderr, "[affinity] the spare fast core's set Fs: %s\n", cpulist_text(p.topo.fast_spare).c_str());
+#endif
         report_start();
     });
     return p;

@@ -1,0 +1,1 @@
+#define RAC_GAME_ENV_PREFIX "CHK_"

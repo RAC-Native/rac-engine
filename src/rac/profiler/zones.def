@@ -20,6 +20,13 @@
 //   RAC_PROF_BOUND_WAIT(id, stage)           one more stage whose time counts as the bottleneck `id`'s wait
 //   RAC_PROF_PART(id, name)                  (RAC_PROF_PARTS) a part of the workers' jobs (enum Part, PartTimer)
 //   RAC_PROF_PREPARE(stage)                  (RAC_PROF_FRAME_ACCOUNT) a stage of the frame's preparation, summed in its total
+//   RAC_PROF_LANE(id, name)                  (RAC_PROF_LANES) a host thread with stages of its own, after kLaneMain (enum Lane;
+//                                            docs/profiler-lanes.md): a thread calls lane_attach(id)
+//   RAC_PROF_STAGE_LANE(stage, lane)         (RAC_PROF_LANES) the stage's lane (unlisted: kLaneMain)
+//   RAC_PROF_LANE_PIPELINE(lane)             (RAC_PROF_LANES) a lane of the game's pipeline: the summary's busiest lane is one of
+//                                            them, or the GPU (none listed: every lane, and the GPU too with GPU lanes)
+//   RAC_PROF_GPU_LANE(id, name)              (RAC_PROF_GPU_LANES) what the GPU runs, timed by the game: its command buffers'
+//                                            times pushed with gpu_time (enum GpuLane)
 //
 // and the game's options, as plain #defines (what is not defined has its default, in host_profiler.h):
 //   RAC_PROF_EVENTS 1         the counters, the GPU's uploads and the idle between a frame's parts timed (kGpuUpload, kGpuSplitGap,
@@ -32,6 +39,13 @@
 //                             game thread's track named
 //   RAC_PROF_BOUND_LARGEST 0  1: of the game's own bottlenecks the longest wait (a tie: the first listed); 0: the first that is 15 %
 //   RAC_PROF_HEAPS_FIRST 0    1: the summary's Vulkan memory as "heaps <size>, this process uses <use> of a <budget> budget"
+//   RAC_PROF_LANES 0          1: the lanes (RAC_PROF_LANE): a lane's thread records its zones on a stack of its own, each frame
+//                             gets every lane's busy time and waits (the CSV's "lane busy:" / "lane wait:" columns, the summary's
+//                             lines and its busiest lane), a trace a track per lane (20 + lane)
+//   RAC_PROF_VSYNC 0          1: vsync_mark / vsyncs_total (rac2's game frames, beside frame_steps), a trace's vsyncs' track (29)
+//   RAC_PROF_GPU_LANES 0      1: the GPU's lanes (RAC_PROF_GPU_LANE), timed by the game (gpu_time, rac2's form): each frame their
+//                             times and command buffers (the CSV's "gpu lane:" columns, the summary's lines, a trace's tracks 30 + g);
+//                             with no GpuApi, the frame's GPU busy time is theirs. gpu_unavailable says why there are none
 //   RAC_PROF_ACQUIRE 0        1: rac::vk's wait for the swapchain's next image timed as the stage kAcquire (which the lists must hold)
 //
 // The ids the engine's own code names, which every game's lists must hold:
@@ -68,6 +82,18 @@
 #ifndef RAC_PROF_PREPARE
 #define RAC_PROF_PREPARE(stage)
 #endif
+#ifndef RAC_PROF_LANE
+#define RAC_PROF_LANE(id, name)
+#endif
+#ifndef RAC_PROF_STAGE_LANE
+#define RAC_PROF_STAGE_LANE(stage, lane)
+#endif
+#ifndef RAC_PROF_LANE_PIPELINE
+#define RAC_PROF_LANE_PIPELINE(lane)
+#endif
+#ifndef RAC_PROF_GPU_LANE
+#define RAC_PROF_GPU_LANE(id, name)
+#endif
 #include <rac_game/profiler_zones.def>
 #undef RAC_PROF_STAGE
 #undef RAC_PROF_WORKER
@@ -77,3 +103,7 @@
 #undef RAC_PROF_BOUND_WAIT
 #undef RAC_PROF_PART
 #undef RAC_PROF_PREPARE
+#undef RAC_PROF_LANE
+#undef RAC_PROF_STAGE_LANE
+#undef RAC_PROF_GPU_LANE
+#undef RAC_PROF_LANE_PIPELINE
