@@ -247,7 +247,8 @@ float Rac2Hooks::view_tan(int i) {
             t[0] = g_tan_q.front().first, t[1] = g_tan_q.front().second, g_tan_q.pop_front(), ++g_tan_taken;
         } else {
             if (g3_live_rac2_view_tan != nullptr) g3_live_rac2_view_tan(&t[0], &t[1]);
-            if ((++g_tan_now & (g_tan_now - 1)) == 0)
+            const long n = ++g_tan_now;
+            if ((n & (n - 1)) == 0)
                 std::fprintf(stderr, "[g3-live] the AO's tangents read now (%ld times; %ld from rac2's AO)\n", g_tan_now, g_tan_taken);
         }
     }
@@ -300,7 +301,7 @@ struct Live {
         }
         // (G4.4, those there: the facade's MRP frame -- both, or neither --, its ties, its tfrags; g3_engine.h's facade_shaders order)
         for (const char* f : {"mrp_gs.vert", "mrp_gsz.vert", "tie.vert", "mrp_tie.vert", "mrp_tie_inst.vert", "mrp_tfrag.comp", "gs_simple.frag",
-                              "gs_simple_early.frag"}) {
+                              "gs_simple_early.frag", "mrp_ao.vert", "mrp_mxao_pyr.frag", "mrp_mxao.frag", "mrp_ao_blur.frag"}) {
             std::ifstream in(std::string(dir) + "/" + f + ".spv", std::ios::binary);
             g3e::g_spv.emplace_back(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         }

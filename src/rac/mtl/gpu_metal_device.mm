@@ -387,6 +387,8 @@ bool MetalGpuDevice::init(const ShaderTable& shaders, int slots, std::string& er
 }
 
 Image* MetalGpuDevice::make_image(ImageKind kind, std::uint32_t w, std::uint32_t h, std::uint32_t layers, std::uint32_t mips) {
+    if (kind != ImageKind::Target && kind != ImageKind::Depth && kind != ImageKind::Texture && kind != ImageKind::Picture)
+        return nullptr;  // (the Color* images: not yet, Caps::color_formats false)
     auto* im = new MImg;
     im->kind = kind, im->w = w, im->h = h;
     im->layers = kind == ImageKind::Texture ? std::max(1u, layers) : 1;

@@ -31,6 +31,11 @@ enum : rac::gpu::ShaderId {
     // (the MRP's 3D with a texture of its own, kGsPipeSimple: both, or neither)
     kSimple = 12,       // gs_simple.frag
     kSimpleEarly = 13,  // gs_simple_early.frag (with kGsPipeEarlyZ)
+    // (the MRP's ambient occlusion, docs/mrp-ao.md, G4.4d: all four, a device with Caps::color_formats, or none)
+    kMrpAo = 14,       // mrp_ao.vert (a triangle over the viewport)
+    kMrpMxaoPyr = 15,  // mrp_mxao_pyr.frag (the pyramid's level 1)
+    kMrpMxao = 16,     // mrp_mxao.frag (the occlusion)
+    kMrpAoBlur = 17,   // mrp_ao_blur.frag (the blurs, and the last multiplying the target)
 };
 
 // The device over `d` (made, not initialised: the core does it, with the shaders `blobs`, ids above, and one vertex layout).

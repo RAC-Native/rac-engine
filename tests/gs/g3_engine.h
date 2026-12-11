@@ -155,10 +155,12 @@ inline std::vector<rac::gpu::ShaderBlob> facade_shaders() {
         {F::kDst, ShaderStage::Fragment, g_spv[4].data(), g_spv[4].size(), "main", {1, 1, 1}},
     };
     // (G4.4, optional, those given: the MRP frame's vertex shaders and the ties')
-    const rac::gpu::ShaderId more[] = {F::kMrpGs, F::kMrpGsz, F::kTie, F::kMrpTie, F::kMrpTieInst, F::kTfragComp, F::kSimple, F::kSimpleEarly};
+    const rac::gpu::ShaderId more[] = {F::kMrpGs, F::kMrpGsz, F::kTie, F::kMrpTie, F::kMrpTieInst, F::kTfragComp, F::kSimple, F::kSimpleEarly,
+                                       F::kMrpAo,  F::kMrpMxaoPyr, F::kMrpMxao, F::kMrpAoBlur};
     for (std::size_t i = 0; i < std::size(more) && 5 + i < g_spv.size(); ++i) {
         if (g_spv[5 + i].empty()) continue;
-        const bool cs = more[i] == F::kTfragComp, fs = more[i] == F::kSimple || more[i] == F::kSimpleEarly;
+        const bool cs = more[i] == F::kTfragComp, fs = more[i] == F::kSimple || more[i] == F::kSimpleEarly || more[i] == F::kMrpMxaoPyr ||
+                       more[i] == F::kMrpMxao || more[i] == F::kMrpAoBlur;
         v.push_back({more[i], cs ? ShaderStage::Compute : fs ? ShaderStage::Fragment : ShaderStage::Vertex, g_spv[5 + i].data(), g_spv[5 + i].size(),
                      "main", {static_cast<std::uint16_t>(cs ? 64 : 1), 1, 1}});
     }

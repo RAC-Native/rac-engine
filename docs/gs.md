@@ -107,7 +107,7 @@ the rest of the MRP. A gap found while porting is a facade change, made first an
 | G1c | the core without the MRP (its branches behind `Hooks`, null); the shaders on the facade's bindings; the row and present helpers | builds with rac2's flags; the selftests (gpu_vk, gpu_metal) unchanged |
 | G2b | `tests/gs`: the core on the facade against rac2's core on rac2's device (section 9; gs_raster informative) | stage 1 **done** (rac2's core on the facade: the same on RADV, llvmpipe, NVIDIA); stage 2 the engine's core, Vulkan here, Metal on CI |
 | G3 | the A/B on rac2's headless GS and its tours | pictures and traces byte-identical, or each difference reported |
-| G4 | rac2's MRP behind the hooks (rac2's code, in the scratch copy first) | **done** but the AO (section 13): the same A/B, MRP on, rac2's device and the facade's; levels 2, 7, 11 |
+| G4 | rac2's MRP behind the hooks (rac2's code, in the scratch copy first) | **done** (section 13; the AO, G4.4d, at its end): the same A/B, MRP on, rac2's device and the facade's; levels 2, 7, 11 |
 | G5 | Deadlocked's additions (section 6) as module calls or hooks | Deadlocked's own checks, when it attaches |
 | G6 | a game switches (rac2 first), its own gate | the game's thread decides; the plan: docs/gs-g6.md |
 
@@ -511,8 +511,20 @@ Other games' objects: no game's description builds `gpu_vk_device.cpp` (`RAC_KNO
 anything including `rac/facade/gpu_device.h` (rac1's, rac3's and Deadlocked's builds checked; Metal's device only), so G4.4's
 changes to the facade's API (`Caps::prologue`, the prologue's two virtuals) move no game's bytes.
 
-Not here: the ambient occlusion (its float images, rendering into a mip, the mip chain's blits, a sampled depth: an extension of
-the facade's API, Metal's too) and `present_view`.
+Not here: `present_view`.
+
+**G4.4d, the ambient occlusion in the facade (2026-12-11).** `gs_facade_device.cpp`'s `ambient_occlusion` is rac2's
+`VkGsDevice::ambient_occlusion` pass for pass on `rac::gpu::Device`'s calls (shader ids 14 to 17: `mrp_ao.vert`,
+`mrp_mxao_pyr.frag`, `mrp_mxao.frag`, `mrp_ao_blur.frag`; `facade_shaders.py` moves the depth to binding 9 and the source to 11),
+its images a set per size freed `kGsSlots + 1` slot starts after their last use, as rac2's. The facade's API grew what it needs,
+generic and one to one on Metal: the `ImageKind`s `ColorF16`, `ColorR8`, `ColorRG16F` (drawn into at mip 0, sampled with their
+mips), a pipeline's formats taken from its rendering (a colour's format, a rendering without depth; Metal already did so),
+`Bindings::frame1` (binding 11), `make_mips` and `Caps::color_formats` (Vulkan's; Metal's device refuses the new kinds for now,
+so a GS on it has no AO). The live A/B with the AO on, the facade against rac2's device: levels 7, 2 and 11 give 143, 165 and 146
+pictures the same, the counts and frames of the layer-1 run (rac2's device on both sides). MXAO 1/2 (`AO=2`), level 7: 141, as
+the layer-1 run; both have one pair of frames apart (up to 27,000 pixels, by up to 13) at a vsync that moves from run to run,
+on rac2's device too: the harness's, open. The validation layer on the facade's AO runs: rac2 9883cd7's own push-range error
+(fixed in rac2 since) and two buffers left at the harness's exit, none of the facade's.
 
 ## 14. G3's time A/B: the engine's GS against rac2's, the same input (2026-12-11)
 

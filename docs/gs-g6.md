@@ -43,7 +43,7 @@ rac2's, in another namespace; `g3_live.sh` already checks that they match. Keepi
 - rac2's build needs no facade shaders, no volk and no `gpu_vk_device`.
 
 **Layer 2 is the facade's device**, later, Vulkan only. It is a runtime choice of device, so it can be switched on and off
-without a rebuild. It waits on the AO in the facade (G4.4d), and Metal waits on an MSL translation of the GS shaders.
+without a rebuild. The AO in the facade (G4.4d) is done (docs/gs.md section 13); Metal waits on an MSL translation of the GS shaders.
 
 ## Layer 1, step by step
 
@@ -125,8 +125,8 @@ pin; steps 0a to 0e change nothing for a game that doesn't take the module. Laye
 
 ## Layer 2, later (Vulkan)
 
-1. G4.4d: the AO in the facade. This extends `rac::gpu::Device` with float images, rendering into a mip, mip blits and a
-   sampled depth, and the Metal device follows.
+1. G4.4d: the AO in the facade. **Done** (2026-12-11, docs/gs.md section 13): `rac::gpu::Device` has the colour images in
+   other formats with their mips, `make_mips` and a second frame; the Metal device follows (it refuses them for now).
 2. `present_view` in the facade (it saves a copy per frame).
 3. The facade's shaders built by rac2's CMake (`tests/gs/facade_shaders.py` becomes an engine CMake function).
 4. A runtime choice, for example `RAC2_GS_DEVICE=facade`.

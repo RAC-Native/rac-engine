@@ -51,7 +51,7 @@ an accessor inside a hot loop.
 | `upload_rows` / `read_rows` (a frame scaled through a copy) | **the game's** (GS core) | built from `upload_rect` / `read_rect` + `blit_image` |
 | `present_copy` / `present_upload` / `present_begin` / `present_end` | **the game's** | built from `clear_image` + `copy_regions` / `blit_image` / `upload_image` + `sample` on a `Picture` |
 | `set_tie_buffers` / `use_tie` / `tfrag()` / `GsTfrag` | **the game's** | rac2's MRP: buffers in `Bindings`, its shaders in its table |
-| `ambient_occlusion` | **the game's** for now | an engine pass on `dispatch` / `draw` once a second game wants it |
+| `ambient_occlusion` | **the GS module's** (`gs_facade_device.cpp`, G4.4d) | rac2's passes on the device's generic calls: `ColorF16` / `ColorR8` / `ColorRG16F` images, `make_mips`, `Bindings::frame1`; a second game's own pass the same way |
 | `init(tie, tie_verify)` / `init_mrp` | `init(shaders, slots)` | each game's shader table replaces the flags |
 
 ### Deadlocked `MrpDevice` → `rac::gpu::Device`
