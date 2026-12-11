@@ -43,6 +43,14 @@ struct LockstepConfig {
     // the host, when a member joins: no tick from the join's tick T is completed until release() (the game hands the new
     // member its state at T meanwhile: the first form of 9.20). false: the stream goes on (the game catches the newcomer up)
     bool hold_on_join = true;
+    // a room (online.md 9.21, free mode's F2): a lockstep over some of the session's members, several in one session (each
+    // machine in one). 0: the session's own stream, every member (as before). Its messages carry the room's number (type
+    // 23), so the rooms of one session never mix; between guests they pass through the session's host. Needs `capacity`
+    // (the session's slots: a player keeps its slot in every room, the others' records are zeros).
+    uint8_t room = 0;
+    uint8_t room_host = kHostMember;     // the member that completes the room's ticks (its first)
+    std::vector<uint8_t> room_members{};  // the members at the room's start, its host among them
+    bool room_join = false;              // this machine enters the room running: it waits for the room host's slot event
 };
 
 // a member's slots joined the stream at `tick` (drop-in): its records are zeros before it, its own from it, on every machine
@@ -95,6 +103,13 @@ public:
     bool waiting() const { return awaiting_; }
     bool holding() const { return host_ && hold_from_ != kNoHold && tick_ == hold_from_; }
     void release();
+    // a room's host (room != 0): a member enters the room running (as a drop-in: its slots from the first tick not complete,
+    // held there with hold_on_join until release(), the game handing it the room's state); a member leaves the room (zeros
+    // from its first missing tick, as a member leaving the session). The moving member makes a new Lockstep for the room it
+    // enters (room_join) and drops the old one. false: not the room's host, or nothing to do
+    bool admit(uint8_t member);
+    bool dismiss(uint8_t member);
+    uint8_t room() const { return config_.room; }
 
     // The session's clock, in ticks since the start (fractional): the host's, which it sends ten times a second; a guest's
     // is the host's plus half the round trip, smoothed. Every machine aims to simulate tick N at clock N (Rollback::steps).
@@ -120,6 +135,9 @@ private:
         uint32_t gone_from = 0;               // ticks from here: zero inputs
     };
     void on_message(const SessionEvent& e);
+    uint8_t host_member() const { return config_.room == 0 ? kHostMember : config_.room_host; }
+    bool send_(uint8_t to, Channel channel, uint32_t type, const void* data, size_t size);  // (a room's: wrapped)
+    bool send_all(Channel channel, uint32_t type, const void* data, size_t size);
     void host_complete();
     void send_inputs();
     void trim();

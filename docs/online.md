@@ -823,6 +823,26 @@ steps (F0 progress map, F3-F7) are in rac1 `docs/multiplayer-modes.md` 9.
 Not yet (later steps): the log handed to the next host when the host leaves (F2's rooms decide who keeps the campaign),
 events applied at a tick inside a room (the game carries them in its records), and presence (item 4).
 
+**Built (F2, first form, 2026-12-11): rooms in `Lockstep`** (`LockstepConfig::room`, test `tests/net/test_rooms.cpp`).
+- A room is a `Lockstep` over some of the session's members: `room` (1 .. 255; 0 is the session's own stream as before),
+  `room_host` (the member that completes its ticks: any member, not only the session's host), `room_members` (at its
+  start). Each machine runs one room at a time; a session holds as many as its members form.
+- Its messages are wrapped in service type 23 (u8 room, u8 the inner type 16 .. 22, its body), so rooms never mix; a
+  room's messages between two guests pass through the session's host (Session's relay, as every guest-to-guest message).
+- Slots are the session's (`capacity` required): a player keeps its slot in every room, the slots of members not in the
+  room are zeros.
+- Moving: the old room's host calls `dismiss(member)` (zeros from its first missing tick, as a member leaving the
+  session); the member makes a new Lockstep with `room_join` (waiting, as a drop-in); the new room's host calls
+  `admit(member)`: its slot from the first tick not complete, held there (`holding()`) until the game handed the room's
+  state to it and called `release()` (9.20's transfer). A member leaving the session leaves its room the same way.
+- Tests: four machines, two rooms at once (one hosted by a guest), lossy network; each room equal to a one-machine run
+  of its own members' inputs; then a member moves from one room to the other and both rooms go on, every machine of a
+  room the same, no desync. ctest 17/17.
+
+Not yet: who is in which room (presence, item 4: the game decides and tells; a directory on the session's host is
+next), a room's host leaving (the room formed again from one member's state), and the clock's round trip for a room
+host that is not the session's host (measured to the session's host today).
+
 ### 9.22 Co-op for N players: the engine's model (design, 2026-12-11)
 
 Daino, 2026-12-11: the synced mode of 9.21 is the games' co-op: Deadlocked's co-op brought to the other chapters,
