@@ -251,8 +251,8 @@ Every step is done in rac3 first. rac1 is only read, from pinned commits.
 | A1 (done 2026-12-07, rac3) | `audio` (limiter), `platform` + `io` together. `platform` needs the coroutine knob and the union of the two APIs: rac1's `memory_reserve`, `write_file_replace`, `set_environment`; rac3's `set_thread_name`. `byte_reader.h` takes rac1's wrap-safe check, with no rac3 user. Then `vk_safety` | gate; `mapped_file` users: the setup's exporters re-run with their outputs compared byte for byte (the gate does not run the setup) |
 | A2 (done 2026-12-07, rac3) | `profiler` (zones from the game's `.def`), `jobs`, `vk` (knobs for ray tracing; rac3's `get_scissor` / `read_image_region` added) | gate, plus a Vulkan headless tour, since the gate's tours use OpenGL |
 | A3 (done 2026-12-08, rac3) | `verify`: the R1BT / R1BD format, `verify_trace.py` (rac3's, a superset of rac1's), `guard_report.py`, the guard core with per-game range sets | gate, plus both games' traces read by the engine's tool |
-| A4 | the runtime headers the generated units reach (`ee_types.h`, `vu_native*.h`, `vu_xgkick.h`, `vu_interpreter.h`), then `ee_thread`, `ee_timer` | one gated wave with a full rebuild of the 41 units, one heavy process at a time |
-| A5 | the interpreters and replicas (`ee_interpreter`, `vu_interpreter` (rac1's is 3x rac3's), `sif`, `iop`, `gs`, `ee_memory`) | not stage-A-identical: each one changes what a game runs. Oracle batches, `RAC3_VU_SELFCHECK`, gate |
+| A4 | the runtime headers the generated units reach (`ee_types.h`, `vu_native.h`, `vu_xgkick.h`, `vu_interpreter.h` first, in the game's namespace: 12.7; then `vu_native_fast.h`, the union of rac1's NEON twins and rac3's `fin_m`), then `ee_thread`, `ee_timer` | the same objects (debug information aside) for units compiled with the old and the moved headers; the game's gate with its full rebuild of the 41 units, one heavy process at a time |
+| A5 ([a5.md](a5.md)) | the interpreters and replicas (`ee_interpreter`, `vu_interpreter` (rac1's is 3x rac3's), `sif`, `iop`, `gs`, `ee_memory`) | not stage-A-identical: each one changes what a game runs. Oracle batches, `RAC3_VU_SELFCHECK`, gate |
 
 **A1 done (2026-12-07, rac3).**
 
@@ -528,6 +528,15 @@ in the engine now; each is cheaper now than as an API break later.
    design only).
 6. **A4 / A5 read every copy.** The PS2 runtime's inventory reads Deadlocked's `runtime/` too (read only): three or four
    copies to reconcile, not two.
+7. **The PS2 runtime keeps each game's namespace for now (A4, 2026-12-10).** The headers the generated units reach open
+   `RAC_PS2_NS`, the game's `RAC_GAME_NAMESPACE`, which the target `rac::ps2` passes as its one definition
+   (`rac/ps2/ns.h`, the seam). A real `rac::ps2` would change every mangled name of the generated units (`rac3::f(VUState&)`
+   becoming `rac3::f(rac::ps2::VUState&)`), so rac3's objects could not stay the same, and its declared functions whose
+   definitions stay in the game until A5 would have to move with them. With the seam, a game's objects are the same as
+   before (debug information aside), proved per unit. **Planned:** the move to a real `rac::ps2` namespace (each header's
+   `namespace RAC_PS2_NS` replaced, `ns.h` and the definition removed), proved by each game's full gate with the rebuild of
+   its units. It is scheduled before any collection or cross-game build (Daino's goals: one binary with every game,
+   content loaded across games), ideally in the audit after the ports. Nothing else may use `RAC_PS2_NS`.
 8. **One profiler with lanes (planned after A5).** rac2's profiler is a third design (lanes per thread with self time
    and phases, zones without a token, GPU times pushed by the game, vsync marks, a sampler and a stall dump); rac2 keeps it
    until `rac::profiler` grows a lane model that both rac1 / rac3's frames and rac2's lanes come out of, unchanged. That

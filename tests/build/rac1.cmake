@@ -21,3 +21,16 @@ set(RAC_KNOB_VK_GPU_CHOICE 1)
 set(RAC_KNOB_VK_PERF 0)
 set(RAC_KNOB_GUARD_FULL 1)
 set(RAC_KNOB_TRACE_FLUSH 0)
+# ps2 (A5, ee_memory.h): rac1's session RAM and its accessors declared inline (its RAC1_ACCESSORS_INLINE ON; with
+# RAC1_INLINE_HELPERS ON the game passes 2)
+set(RAC_KNOB_EE_SESSION 1)
+set(RAC_KNOB_EE_ACCESSORS 1)
+# ps2 (A5, ps2_fpu.h): the FZ on AArch64 and the raw forms
+set(RAC_KNOB_FPU_ARM_FZ 1)
+set(RAC_KNOB_FPU_RAW 1)
+# ps2 (A5, ee_interpreter): rac1's interpreter
+set(RAC_KNOB_EE_INTERP 1)
+# ps2 (A5, vu_interpreter.cpp): rac1's VU interpreter
+set(RAC_KNOB_VU_INTERP 1)
+# ps2 (A5, vu0.cpp): no vif0_send / run_to_mbit of its own
+set(RAC_KNOB_VU0_INTERLOCK 0)
