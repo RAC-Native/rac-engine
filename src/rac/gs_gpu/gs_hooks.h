@@ -15,6 +15,11 @@
 #ifndef RAC_GS_GPU_MRP
 #define RAC_GS_GPU_MRP 0
 #endif
+#if RAC_GS_GPU_MRP
+// (the game's header: its MRP's records' types and the functions that read them, as rac::gs_gpu::mrp:: and
+// rac::gs_gpu::formats:: -- rac2's: tests/gs/g4/rac_gs_gpu_mrp.h)
+#include <rac_gs_gpu_mrp.h>
+#endif
 
 namespace rac::gs_gpu {
 
@@ -55,7 +60,9 @@ Hooks& hooks();
 
 // The names rac2's core calls them by
 namespace mrp {
-struct Texture;  // (an exported texture: RAC_GS_GPU_MRP's)
+#if !RAC_GS_GPU_MRP
+struct Texture;  // (an exported texture: the game's, RAC_GS_GPU_MRP's)
+#endif
 inline int chain_2d_mode() { return hooks().chain_2d_mode(); }
 inline int moby_draw_mode() { return hooks().moby_draw_mode(); }
 inline bool texture_assets_start() { return hooks().texture_assets_start(); }

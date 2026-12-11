@@ -45,6 +45,21 @@
 
 namespace rac::gs_gpu {
 
+#if RAC_GS_GPU_MRP
+namespace {
+// (the MRP's records, the game's types: gs::Primitive::record) a type 9 primitive's tie or moby record, a type 10's tfrag record
+inline const mrp::TieDraw* tie_of(const gs::Primitive& p) { return p.type == 9 ? static_cast<const mrp::TieDraw*>(p.record.get()) : nullptr; }
+inline const mrp::TfragDraw* tfrag_of(const gs::Primitive& p) {
+    return p.type == 10 ? static_cast<const mrp::TfragDraw*>(p.record.get()) : nullptr;
+}
+// (a batch's instance drawn alone, `one` a copy of the batch's primitive) the instance `e`, held by the batch's record
+inline void tie_one(gs::Primitive& one, const gs::Primitive& batch, const mrp::TieDraw* e) {
+    one.record = std::shared_ptr<const void>(batch.record, e);
+    one.n = 1, one.b0 = 0;
+}
+}  // namespace
+#endif
+
 GsStats g_gs_stats;
 std::atomic<int> g_tex_detail{0};
 namespace {
@@ -2029,35 +2044,31 @@ void GsCore::draw_tie_cpu(gs::Gs& gs, const gs::Primitive& p) {
         t.mip_tex[l] = p.mip_tex[l];
     }
     t.vu = p.vu;
-    t.moby = p.moby;
-    t.wide = p.wide;
-    t.sub = p.sub;
+    t.marks = p.marks;  // (the game's: moby, wide, sub, fx -- Hooks::marks)
     t.vu_start = p.vu_start;
-    t.fx = p.fx;
-    t.fx_id = p.fx_id;
-    const bool nat_cpu = p.tie->native != nullptr && p.tie->native->skipped;
-    if (p.tie->native != nullptr && (nat_cpu || tie_verify_)) {  // (a native moby's chunk with the skinning skipped: its vertices
+    const bool nat_cpu = tie_of(p)->native != nullptr && tie_of(p)->native->skipped;
+    if (tie_of(p)->native != nullptr && (nat_cpu || tie_verify_)) {  // (a native moby's chunk with the skinning skipped: its vertices
         // skinned here, as the shader does -- the record's were not written. Otherwise the record's, the reference's: RAC2_MRP_TIE_VERIFY
         // compares the two)
         thread_local mrp::TieDraw nd;
-        nd = *p.tie;
-        mrp::moby_native_cpu(*p.tie, nd.mv, nd.col);
+        nd = *tie_of(p);
+        mrp::moby_native_cpu(*tie_of(p), nd.mv, nd.col);
         if (tie_verify_ && !nat_cpu) {  // (RAC2_MRP_TIE_VERIFY: against the record's, the CPU reference's)
-            const std::size_t n = std::min(nd.col.size(), p.tie->col.size());
+            const std::size_t n = std::min(nd.col.size(), tie_of(p)->col.size());
             for (std::size_t i = 0; i < n; ++i) {
                 ++st_moby_cpu_checked_;
-                const bool same = nd.col[i] == p.tie->col[i] && std::memcmp(&nd.mv[i * 8], &p.tie->mv[i * 8], 12) == 0;
+                const bool same = nd.col[i] == tie_of(p)->col[i] && std::memcmp(&nd.mv[i * 8], &tie_of(p)->mv[i * 8], 12) == 0;
                 if (!same && st_moby_cpu_bad_++ < 40)
                     std::fprintf(stderr, "[mrp-mobys] a CPU vertex differs (moby %llu part %u of %u, occurrence %zu of %zu%s, start %03x): %d %d %d %08x, the record's %d %d %d %08x\n",
-                                 static_cast<unsigned long long>(p.tie->native->skin_serial), p.tie->native->part, p.tie->native->parts, i, n,
-                                 p.tie->native->clip ? ", clipping" : "", p.vu_start & 0xfff, static_cast<int>(nd.mv[i * 8]),
-                                 static_cast<int>(nd.mv[i * 8 + 1]), static_cast<int>(nd.mv[i * 8 + 2]), nd.col[i], static_cast<int>(p.tie->mv[i * 8]),
-                                 static_cast<int>(p.tie->mv[i * 8 + 1]), static_cast<int>(p.tie->mv[i * 8 + 2]), p.tie->col[i]);
+                                 static_cast<unsigned long long>(tie_of(p)->native->skin_serial), tie_of(p)->native->part, tie_of(p)->native->parts, i, n,
+                                 tie_of(p)->native->clip ? ", clipping" : "", p.vu_start & 0xfff, static_cast<int>(nd.mv[i * 8]),
+                                 static_cast<int>(nd.mv[i * 8 + 1]), static_cast<int>(nd.mv[i * 8 + 2]), nd.col[i], static_cast<int>(tie_of(p)->mv[i * 8]),
+                                 static_cast<int>(tie_of(p)->mv[i * 8 + 1]), static_cast<int>(tie_of(p)->mv[i * 8 + 2]), tie_of(p)->col[i]);
             }
         }
-        mrp::tie_triangles(nat_cpu ? nd : *p.tie, p.tie_group, p.st.xyoffset, bits(p.st.prim, 3, 1) == 0, t.v);
+        mrp::tie_triangles(nat_cpu ? nd : *tie_of(p), p.group, p.st.xyoffset, bits(p.st.prim, 3, 1) == 0, t.v);
     } else {
-        mrp::tie_triangles(*p.tie, p.tie_group, p.st.xyoffset, bits(p.st.prim, 3, 1) == 0, t.v);
+        mrp::tie_triangles(*tie_of(p), p.group, p.st.xyoffset, bits(p.st.prim, 3, 1) == 0, t.v);
     }
     ++st_tie_cpu_;
     if (!t.v.empty()) draw(gs, t);
@@ -2081,14 +2092,10 @@ void GsCore::draw_tfrag_cpu(gs::Gs& gs, const gs::Primitive& p) {
         t.mip_tex[l] = p.mip_tex[l];
     }
     t.vu = p.vu;
-    t.moby = p.moby;
-    t.wide = p.wide;
-    t.sub = p.sub;
+    t.marks = p.marks;  // (the game's: moby, wide, sub, fx -- Hooks::marks)
     t.vu_start = p.vu_start;
-    t.fx = p.fx;
-    t.fx_id = p.fx_id;
     t.v.clear();
-    if (mrp::tfrag_triangles(*p.tfrag, p.tie_group, p.st.xyoffset, bits(p.st.prim, 3, 1) == 0, tv, &adc))
+    if (mrp::tfrag_triangles(*tfrag_of(p), p.group, p.st.xyoffset, bits(p.st.prim, 3, 1) == 0, tv, &adc))
         for (std::size_t i = 0; i < adc.size(); ++i)
             if (adc[i] == 0) t.v.insert(t.v.end(), tv.begin() + static_cast<std::ptrdiff_t>(3 * i), tv.begin() + static_cast<std::ptrdiff_t>(3 * i + 3));
     if (tfrag_ != nullptr) ++tfrag_->st_cpu_;
@@ -2346,7 +2353,7 @@ void GsCore::draw(gs::Gs& gs, const gs::Primitive& p) {
         const bool full = p.type == 6 && !p.vu && pm.fx == 0 && !p.clip && p.v.size() == 2 && std::fabs(p.v[1].y - p.v[0].y) >= 400.0f;
         const std::uint64_t kind = full ? (bits(p.st.prim, 4, 1) != 0 ? 15 : bits(p.st.test, 14, 1) != 0 ? 14 : bits(p.st.prim, 6, 1) != 0 ? 13 : 12)
 #if RAC_GS_GPU_MRP
-                                 : p.type == 9 && p.tie != nullptr && p.tie->t != nullptr ? (p.tie->t->moby ? 2 : 1)
+                                 : p.type == 9 && tie_of(p) != nullptr && tie_of(p)->t != nullptr ? (tie_of(p)->t->moby ? 2 : 1)
 #endif
                          : p.type == 10                                       ? 3
                          : p.clip                                             ? 8
@@ -2415,7 +2422,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     bool full_tex_drawn = false;  // (the MRP's full texture: its levels the MRP's, the level chosen from the screen)
 #if RAC_GS_GPU_MRP
     if (tie) {  // (a tie's strips, the MRP: tie.vert works their vertices out; or their triangles made here)
-        if (p.tie == nullptr) return;
+        if (tie_of(p) == nullptr) return;
         // (a texture inside the target it draws into: its triangles made here -- each sees what the ones before it drew, even
         // while the texels are still clean: the first triangles dirty them. Inside another target: as a run's, the copy all of
         // the texture -- its vertices not known here --, or found by the shader in the frame's copy, or decoded again: exact)
@@ -2424,24 +2431,23 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             const Rt* src = rt_at(bits(p.st.tex0, 0, 14) * 256);
             from_rt = src != nullptr && src->fbp == bits(p.st.frame, 0, 9) * 32;
         }
-        if (p.tie_n > 1 && (!tie_gpu_ || from_rt || tie_verify_ || tie_base(*p.tie->t) == UINT32_MAX)) {
+        if (p.n > 1 && (!tie_gpu_ || from_rt || tie_verify_ || tie_base(*tie_of(p)->t) == UINT32_MAX)) {
             // (a batch, gs::Gs::tie_draw_batch, drawn otherwise than by tie.vert's batch loop: as its instances one by one)
             gs::Primitive one = p;
-            one.tie_n = 1, one.tie_b0 = 0;
-            for (std::uint32_t bi = 0; bi < p.tie_n; ++bi) {
-                one.tie = p.tie->batch[p.tie_b0 + bi];
+            for (std::uint32_t bi = 0; bi < p.n; ++bi) {
+                tie_one(one, p, tie_of(p)->batch[p.b0 + bi]);
                 draw_inner(gs, one);
             }
             return;
         }
-        if (!tie_gpu_ || from_rt || tie_base(*p.tie->t) == UINT32_MAX) {
+        if (!tie_gpu_ || from_rt || tie_base(*tie_of(p)->t) == UINT32_MAX) {
             ++st_tie_why_[tie_gpu_ && !from_rt ? 1 : 0];
-            ++st_tie_cpu_why_[p.tie->t != nullptr && p.tie->t->moby ? 1 : 0][0];
+            ++st_tie_cpu_why_[tie_of(p)->t != nullptr && tie_of(p)->t->moby ? 1 : 0][0];
             draw_tie_cpu(gs, p);
             return;
         }
     } else if (tfrag) {  // (a tfrag record's strips, the MRP: mrp_tfrag.comp works their vertices out; or their triangles made here)
-        if (p.tfrag == nullptr) return;
+        if (tfrag_of(p) == nullptr) return;
         if (tfrag_ == nullptr) {
             draw_tfrag_cpu(gs, p);
             return;
@@ -2509,7 +2515,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     if (mrp_ && (tie || p.vu || p.clip)) mrp_3d_fbps_.insert(fbp);
     const bool mrp_draw = mrp_ && (mrp_shown_fbps_.count(fbp) != 0 || mrp_3d_fbps_.count(fbp) != 0);
 #if RAC_GS_GPU_MRP
-    const bool mrp_moby = tie ? p.tie->t->moby : (p.vu && (vu1::program_hash(p.vu_start >> 12) == kMobyProgram || vu1::program_hash(p.vu_start >> 12) == kMobyClipProgram));
+    const bool mrp_moby = tie ? tie_of(p)->t->moby : (p.vu && (vu1::program_hash(p.vu_start >> 12) == kMobyProgram || vu1::program_hash(p.vu_start >> 12) == kMobyClipProgram));
 #else
     const bool mrp_moby = p.vu && (vu1::program_hash(p.vu_start >> 12) == kMobyProgram || vu1::program_hash(p.vu_start >> 12) == kMobyClipProgram);
 #endif
@@ -2546,9 +2552,9 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             mrp_ao(mt);
         }
 #if RAC_GS_GPU_MRP
-        if (tie && p.tie->t->moby && p.tie->num != 0) {
+        if (tie && tie_of(p)->t->moby && tie_of(p)->num != 0) {
             float n;
-            std::memcpy(&n, &p.tie->num, 4);
+            std::memcpy(&n, &tie_of(p)->num, 4);
             if (std::isfinite(n) && n != 0.0f) mrp_num_ = n;
         }
 #endif
@@ -2631,7 +2637,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                     return;
                 }
                 if (tie) {  // (a tie group, the world drawn natively: the same)
-                    ++st_tie_cpu_why_[p.tie != nullptr && p.tie->t != nullptr && p.tie->t->moby ? 1 : 0][0];
+                    ++st_tie_cpu_why_[tie_of(p) != nullptr && tie_of(p)->t != nullptr && tie_of(p)->t->moby ? 1 : 0][0];
                     draw_tie_cpu(gs, p);
                     return;
                 }
@@ -2985,8 +2991,8 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                 bits(tex0, 51, 4) == 0 && bits(tex0, 55, 1) == 0 && bits(s.prim, 8, 1) == 0 && bits(s.clamp, 0, 2) != 3 && bits(s.clamp, 2, 2) != 3) {
                 // (the world drawn natively: a tie's or shrub's group's texture its class's, world_assets.h)
                 std::uint64_t cls_id = 0;
-                const formats::Texture* cls = tie && p.tie->t != nullptr && !p.tie->t->moby && mrp::world_native_on() && img == p.tex.get()
-                                                  ? mrp::world_group_texture(*p.tie->t, p.tie_group, cls_id) : nullptr;
+                const formats::Texture* cls = tie && tie_of(p)->t != nullptr && !tie_of(p)->t->moby && mrp::world_native_on() && img == p.tex.get()
+                                                  ? mrp::world_group_texture(*tie_of(p)->t, p.group, cls_id) : nullptr;
                 ti = mrp_full_texture(*img, full_w, full_h, full_more, full_mip, cls, cls_id);
                 if (ti != nullptr) ++st_mrp_full_;
                 else ++st_mrp_gs_tex_;
@@ -3198,7 +3204,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     }
     if (progs_stats && mrp_3d && mrp_zfit_ && !p.v.empty()) {
 #if RAC_GS_GPU_MRP
-        const std::uint64_t key = tie ? (p.tie->t->moby ? 2 : 1) : p.clip ? 5 : vu1::program_hash(p.vu_start >> 12);
+        const std::uint64_t key = tie ? (tie_of(p)->t->moby ? 2 : 1) : p.clip ? 5 : vu1::program_hash(p.vu_start >> 12);
 #else
         const std::uint64_t key = p.clip ? 5 : vu1::program_hash(p.vu_start >> 12);
 #endif
@@ -3323,7 +3329,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         pkey |= kGsPipeMrp;
         pu.target[3] = kMrpDepth;  // (the records' depth from their own w: tie_main.glsl; a VU1 primitive's from its Q, 1 / w)
 #if RAC_GS_GPU_MRP
-        if (tie && p.tie->t != nullptr && !p.tie->t->moby && mrp::world_native_on()) {
+        if (tie && tie_of(p)->t != nullptr && !tie_of(p)->t->moby && mrp::world_native_on()) {
             pu.flags |= 1u << 28;  // (a tie's or shrub's in clip space)
             // (RAC2_MRP_TIE_VS_FAST, 1 by default; 0: as before) tie_main.glsl's world vertex without the GS's position (bit 29: the sky's
             // in gs_vert.glsl, never a tie's)
@@ -3339,7 +3345,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         // mobys, the sky's mountains through them. RAC2_MRP_MOBY_DEPTH=w: from its w, as before)
         [[maybe_unused]] static const bool moby_w = std::getenv(RAC_ENV("MRP_MOBY_DEPTH")) != nullptr && std::getenv(RAC_ENV("MRP_MOBY_DEPTH"))[0] == 'w';
 #if RAC_GS_GPU_MRP
-        if (tie && p.tie->t != nullptr && p.tie->t->moby && mrp_zfit_ && !moby_w) {
+        if (tie && tie_of(p)->t != nullptr && tie_of(p)->t->moby && mrp_zfit_ && !moby_w) {
             pu.flags |= 1u << 31;
             pu.target[2] = static_cast<float>(mrp_za_);
             pu.target[3] = static_cast<float>(kMrpDepth / mrp_zb_);
@@ -3390,15 +3396,15 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         }
 #if RAC_GS_GPU_MRP
         if (tie) {  // (the instance's colours; a batch's, all its instances')
-            for (std::uint32_t bi = 0; bi < p.tie_n; ++bi) {
-                const mrp::TieDraw* e = p.tie_n > 1 ? p.tie->batch[p.tie_b0 + bi] : p.tie;
-                if (draw_fast() && bi + 8 < p.tie_n) _mm_prefetch(reinterpret_cast<const char*>(p.tie->batch[p.tie_b0 + bi + 8]) + offsetof(mrp::TieDraw, col_alpha), _MM_HINT_T0);
+            for (std::uint32_t bi = 0; bi < p.n; ++bi) {
+                const mrp::TieDraw* e = p.n > 1 ? tie_of(p)->batch[p.b0 + bi] : tie_of(p);
+                if (draw_fast() && bi + 8 < p.n) _mm_prefetch(reinterpret_cast<const char*>(tie_of(p)->batch[p.b0 + bi + 8]) + offsetof(mrp::TieDraw, col_alpha), _MM_HINT_T0);
                 if (e->col_alpha == UINT32_MAX) e->col_alpha = col_alpha_range(e->col.data(), e->col.size());
                 vlo = std::min(vlo, e->col_alpha & 0xffu);
                 vhi = std::max(vhi, e->col_alpha >> 8);
             }
         }
-        if (tfrag) vlo = p.tfrag->l.alpha_lo, vhi = p.tfrag->l.alpha_hi;  // (the GPU's colours: their bounds, tfrag_layout)
+        if (tfrag) vlo = tfrag_of(p)->l.alpha_lo, vhi = tfrag_of(p)->l.alpha_hi;  // (the GPU's colours: their bounds, tfrag_layout)
 #endif
         std::uint32_t lo = vlo, hi = vhi;
         const std::uint32_t tfx = bits(s.tex0, 35, 2);
@@ -3619,8 +3625,8 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     };
 #if RAC_GS_GPU_MRP
     if (tfrag) {  // (mrp_tfrag.comp: the record's triangles, the group's in order; GsVertex as gs.vert / mrp_gs.vert read them)
-        const mrp::TfragDraw& d = *p.tfrag;
-        const mrp::TfragGroup& g = d.l.groups[p.tie_group];
+        const mrp::TfragDraw& d = *tfrag_of(p);
+        const mrp::TfragGroup& g = d.l.groups[p.group];
         const bool reads = (k.pad & 1u) != 0;
         bool fresh = false;
         const std::uint32_t vb = ((two_cover || reads) && !two_exact_ && !no_cover) ? UINT32_MAX : tfrag_->add(slot_i_, d, s.xyoffset, flat, fresh);
@@ -3632,50 +3638,50 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         // (the fit's samples, as the replica's tfrag vertices gave them: Z = a + b q)
         if (fresh && mrp_3d && zte && !fst) tfrag_->fit(d, mrp_fit_);
         const std::uint32_t first = vb + 3 * g.first_tri;
-        if (tfrag_->verify()) tfrag_->expect(slot_i_, d, p.tie_group, first, s.xyoffset, flat);
+        if (tfrag_->verify()) tfrag_->expect(slot_i_, d, p.group, first, s.xyoffset, flat);
         flush_batch();
         record(k, tfrag_->out(slot_i_), first, 3 * g.ntri);
         if (two) record(k2, tfrag_->out(slot_i_), first, 3 * g.ntri);
         return;
     }
-    if (tie && p.tie_n > 1 && tie_cov) {  // (a batch whose triangles are checked for their coverage: one by one)
+    if (tie && p.n > 1 && tie_cov) {  // (a batch whose triangles are checked for their coverage: one by one)
         gs::Primitive one = p;
-        one.tie_n = 1, one.tie_b0 = 0;
-        for (std::uint32_t bi = 0; bi < p.tie_n; ++bi) {
-            one.tie = p.tie->batch[p.tie_b0 + bi];
+        
+        for (std::uint32_t bi = 0; bi < p.n; ++bi) {
+            tie_one(one, p, tie_of(p)->batch[p.b0 + bi]);
             draw_inner(gs, one);
         }
         return;
     }
-    if (tie && p.tie_n > 1) {  // (a batch: the group's vertices for each instance in turn, tie.vert's as one's)
-        const TiePlanRef& pr = tie_plan_ref(*p.tie->t);
-        const TieGroupRef& gr = pr.groups[p.tie_group];
-        const std::uint32_t nv = 3 * gr.n, unit = tie_unit(), base = tie_base(*p.tie->t);
+    if (tie && p.n > 1) {  // (a batch: the group's vertices for each instance in turn, tie.vert's as one's)
+        const TiePlanRef& pr = tie_plan_ref(*tie_of(p)->t);
+        const TieGroupRef& gr = pr.groups[p.group];
+        const std::uint32_t nv = 3 * gr.n, unit = tie_unit(), base = tie_base(*tie_of(p)->t);
         const std::uint32_t* vr = pr.vref[flat ? 1 : 0].data() + gr.first;
         const bool indexed = unit == 8 && tie_indexed();
         const int f = flat ? 1 : 0;
         ++st_tie_batches_;
-        st_tie_batched_ += p.tie_n;
+        st_tie_batched_ += p.n;
         // (RAC2_MRP_TIE_INST) one instanced draw (two for both halves): per instance its record's word, the group's refs and indices the
         // template's own -- the same triangles in the same order, instance after instance
         GsBuffer* ibuf = nullptr;
         std::uint32_t ifirst = 0;
-        std::uint32_t* iw = indexed && (k.pipe & kGsPipeMrp) != 0 && tie_inst() && tie_inst_place(pr) ? inst_words(p.tie_n, ibuf, ifirst) : nullptr;
+        std::uint32_t* iw = indexed && (k.pipe & kGsPipeMrp) != 0 && tie_inst() && tie_inst_place(pr) ? inst_words(p.n, ibuf, ifirst) : nullptr;
         if (iw != nullptr) {
             std::uint32_t n = 0;
-            for (; n < p.tie_n; ++n) {
-                if (draw_fast() && n + 4 < p.tie_n) {
-                    const char* r = reinterpret_cast<const char*>(p.tie->batch[p.tie_b0 + n + 4]);
+            for (; n < p.n; ++n) {
+                if (draw_fast() && n + 4 < p.n) {
+                    const char* r = reinterpret_cast<const char*>(tie_of(p)->batch[p.b0 + n + 4]);
                     _mm_prefetch(r, _MM_HINT_T0);
                     _mm_prefetch(r + 64, _MM_HINT_T0);
                 }
-                if (draw_fast() && n + 2 < p.tie_n) {
-                    const mrp::TieDraw* e2 = p.tie->batch[p.tie_b0 + n + 2];
+                if (draw_fast() && n + 2 < p.n) {
+                    const mrp::TieDraw* e2 = tie_of(p)->batch[p.b0 + n + 2];
                     const char* c = reinterpret_cast<const char*>(e2->col.data());
                     const std::size_t nb = std::min<std::size_t>(e2->col.size() * 4, 512);
                     for (std::size_t o = 0; o < nb; o += 64) _mm_prefetch(c + o, _MM_HINT_T0);
                 }
-                const std::uint32_t ib = tie_record(*p.tie->batch[p.tie_b0 + n], base);
+                const std::uint32_t ib = tie_record(*tie_of(p)->batch[p.b0 + n], base);
                 if (ib == UINT32_MAX) break;
                 iw[n] = ib;
             }
@@ -3684,27 +3690,26 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                 st_tie_gpu_ += n;
             else
                 n = 0;
-            if (n < p.tie_n) {  // (no room for a record: the rest one by one, as before)
+            if (n < p.n) {  // (no room for a record: the rest one by one, as before)
                 gs::Primitive one = p;
-                one.tie_n = 1, one.tie_b0 = 0;
-                for (std::uint32_t bi = n; bi < p.tie_n; ++bi) {
-                    one.tie = p.tie->batch[p.tie_b0 + bi];
+                for (std::uint32_t bi = n; bi < p.n; ++bi) {
+                    tie_one(one, p, tie_of(p)->batch[p.b0 + bi]);
                     draw_inner(gs, one);
                 }
             }
             return;
         }
-        for (std::uint32_t bi = 0; bi < p.tie_n; ++bi) {
-            const mrp::TieDraw* e = p.tie->batch[p.tie_b0 + bi];
+        for (std::uint32_t bi = 0; bi < p.n; ++bi) {
+            const mrp::TieDraw* e = tie_of(p)->batch[p.b0 + bi];
             // (the instances ahead on their way -- their records and colours written by another thread, not in this core's caches: the
             // copy of the colours waited for them, 20 % of the drawing thread on level 1): the record 4 ahead, the colours 2 ahead
-            if (draw_fast() && bi + 4 < p.tie_n) {
-                const char* r = reinterpret_cast<const char*>(p.tie->batch[p.tie_b0 + bi + 4]);
+            if (draw_fast() && bi + 4 < p.n) {
+                const char* r = reinterpret_cast<const char*>(tie_of(p)->batch[p.b0 + bi + 4]);
                 _mm_prefetch(r, _MM_HINT_T0);
                 _mm_prefetch(r + 64, _MM_HINT_T0);
             }
-            if (draw_fast() && bi + 2 < p.tie_n) {
-                const mrp::TieDraw* f = p.tie->batch[p.tie_b0 + bi + 2];
+            if (draw_fast() && bi + 2 < p.n) {
+                const mrp::TieDraw* f = tie_of(p)->batch[p.b0 + bi + 2];
                 const char* c = reinterpret_cast<const char*>(f->col.data());
                 const std::size_t nb = std::min<std::size_t>(f->col.size() * 4, 512);
                 for (std::size_t o = 0; o < nb; o += 64) _mm_prefetch(c + o, _MM_HINT_T0);
@@ -3719,9 +3724,8 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             auto* ob = ib == UINT32_MAX ? nullptr : static_cast<std::uint8_t*>(add_units(k, two ? &k2 : nullptr, nv, unit));
             if (ob == nullptr) {  // (no room: the rest one by one, as tie_record's and add_units's failures are)
                 gs::Primitive one = p;
-                one.tie_n = 1, one.tie_b0 = 0;
-                for (; bi < p.tie_n; ++bi) {
-                    one.tie = p.tie->batch[p.tie_b0 + bi];
+                for (; bi < p.n; ++bi) {
+                    tie_one(one, p, tie_of(p)->batch[p.b0 + bi]);
                     draw_inner(gs, one);
                 }
                 return;
@@ -3739,20 +3743,20 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                 std::memcpy(ob, r, unit);
             }
         }
-        st_tie_gpu_ += p.tie_n;
+        st_tie_gpu_ += p.n;
         return;
     }
     if (tie) {  // (tie.vert: per vertex its instance's record and its template's vertex)
-        const mrp::TieDraw& d = *p.tie;
+        const mrp::TieDraw& d = *tie_of(p);
         const std::uint32_t ib = tie_record(d, tie_base(*d.t));
         if (ib == UINT32_MAX) {
-            ++st_tie_cpu_why_[p.tie != nullptr && p.tie->t != nullptr && p.tie->t->moby ? 1 : 0][3];
+            ++st_tie_cpu_why_[tie_of(p) != nullptr && tie_of(p)->t != nullptr && tie_of(p)->t->moby ? 1 : 0][3];
             ++st_tie_why_[3];
             draw_tie_cpu(gs, p);
             return;
         }
         const TiePlanRef& pr = tie_plan_ref(*d.t);
-        const TieGroupRef& gr = pr.groups[p.tie_group];
+        const TieGroupRef& gr = pr.groups[p.group];
         const std::uint32_t n = gr.n, nv = 3 * n;
         const std::uint32_t unit = tie_unit();
         st_tie_single_ += !d.t->moby;
@@ -3761,10 +3765,10 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         const std::size_t chk0 = sl.tie_expect.size();
         const bool chk = tie_verify_ && chk0 + nv <= sl.tie_chk->size / 32;
         thread_local std::vector<gs::Vertex> ev;
-        if (chk || tie_cov) mrp::tie_triangles(d, p.tie_group, s.xyoffset, flat, ev);
+        if (chk || tie_cov) mrp::tie_triangles(d, p.group, s.xyoffset, flat, ev);
         if (tie_cov && ev.size() != 3 * static_cast<std::size_t>(n)) {
             ++st_tie_why_[2];
-            ++st_tie_cpu_why_[p.tie->t != nullptr && p.tie->t->moby ? 1 : 0][two_cover ? 1 : 2];
+            ++st_tie_cpu_why_[tie_of(p)->t != nullptr && tie_of(p)->t->moby ? 1 : 0][two_cover ? 1 : 2];
             draw_tie_cpu(gs, p);
             return;
         }

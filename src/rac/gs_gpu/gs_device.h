@@ -6,6 +6,8 @@
 // it only turns each call into its API's commands, in the order the calls come.
 #pragma once
 
+#include <rac/gs_gpu/gs_hooks.h>  // (RAC_GS_GPU_MRP, and with it the game's MRP types)
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -149,9 +151,11 @@ struct GsCaps {
 
 // (the MRP's tfrags, a device's: their records worked out on the GPU before the slot's drawing, mrp_tfrag.comp) runtime/mrp/tfrag_mrp.h
 }  // namespace rac::gs_gpu
+#if !RAC_GS_GPU_MRP
 namespace rac::gs_gpu::mrp {
-struct TfragDraw;
+struct TfragDraw;  // (the game's: gs_hooks.h's RAC_GS_GPU_MRP header)
 }
+#endif
 namespace rac::gs_gpu {
 class GsTfrag {
 public:

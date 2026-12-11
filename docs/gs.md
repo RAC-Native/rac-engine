@@ -417,3 +417,13 @@ on, 60 vsyncs: levels 7, 2 and 11 every vsync after the first the same (47,716, 
 and 32,386 of them rac2's own), none left out. Step 2a's three levels also hold with the thread on (30 vsyncs: 29 the same each).
 Negative control, `G3_LIVE_DROP_RECORD=50`: no vsync the same. So every primitive rac2's MRP draws now reaches the engine's sink,
 in order, with its marks and records; G4.3 is the core drawing them.
+
+**G4.3a: the core compiles with the MRP on.** The core's MRP code reads the module's fields: a type 9 primitive's tie or moby
+record and a type 10's tfrag record through `tie_of(p)` / `tfrag_of(p)` (`Primitive::record`, cast once), `group`, `n`, `b0` for
+rac2's `tie_group`, `tie_n`, `tie_b0` (a batch's instance drawn alone holds the batch's record, `tie_one`), the marks carried as
+`marks` into the triangles it makes. With `RAC_GS_GPU_MRP=1`, `gs_hooks.h` includes the game's `<rac_gs_gpu_mrp.h>` (and leaves
+out its own forward declarations); rac2's, `tests/gs/g4/rac_gs_gpu_mrp.h`, brings rac2's records' types and functions in as
+`rac::gs_gpu::mrp::` and `formats::` (the vertex-filling ones through the module's vertex, the same layout, static_asserted).
+`gs_core.cpp` then compiles against rac2's headers with `-Wall -Wextra -Werror`, needing six functions of rac2's runtime
+(`tie_triangles`, `tfrag_triangles`, `tie_col`, `moby_native_cpu`, `world_group_texture`, `texture_asset`). Built without it, the
+default, the module's objects are byte-identical to before (gs_replica, gs_core, gs_hooks, gs_facade_device, gpu_vk_device).
