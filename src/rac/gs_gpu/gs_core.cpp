@@ -790,7 +790,7 @@ bool GsCore::init(std::string& error) {
         } else {
             caps_ = dev_->caps();
             tfrag_ = dev_->tfrag();
-            std::fprintf(stderr, "[%s] the MRP's frame (RAC2_RENDERER=mrp): the shown frame buffers' primitives drawn into its targets, the 3D with its depth\n",
+            std::fprintf(stderr, "[%s] the MRP's frame (" RAC_ENV("RENDERER") "=mrp): the shown frame buffers' primitives drawn into its targets, the 3D with its depth\n",
                          tag_);
             mrp_assets_ = mrp::texture_assets_start();
             if (mrp::world_native_on()) mrp::world_assets_start();  // (the world's packets by content: the native world's templates)
