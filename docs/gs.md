@@ -438,3 +438,11 @@ ties and tfrags on the GPU. Level 7 from vsync 3600, `RAC2_RENDERER=mrp G3E_REND
 window's first left out) 25 the same and 34 within a few dozen pixels (scattered 2x2 / 3x3 spots on edges and shading); rac2
 against itself run to run: the same. Negative control (`G3E_RENDERER` unset: the engine's core without the MRP): no picture
 the same.
+
+**G4.3c: the registers rac2's records write.** The fingerprint now covers each primitive's whole drawing state (DrawState's 17
+words, `vu_start`, the mips' levels and TEX0s, `g3_state`); with it no vsync was the same: rac2's replica writes registers
+outside its GIF data -- a tie or tfrag record's A+D writes and PRIM, a hand-off's -- that the engine's never saw, so a later GIF
+primitive that leaves one unset (CLAMP after a tfrag group, TEX0 on an untextured sprite) carried another state. The patch now
+hands each such write (`write_reg` while not reading GIF data) to the engine's replica (`g3_live_reg`; `G3_LIVE_NO_REGS=1` the
+control). Then every vsync after the first the same, whole state included. Pictures, 60 vsyncs from 3600: levels 2 and 11 58 of
+60 the same (the window's first two); level 7 still 25 (its differences tfrag-bound: with `RAC2_MRP_TFRAG=0` 19 of 20 the same).

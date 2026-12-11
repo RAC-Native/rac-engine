@@ -59,21 +59,25 @@ struct PrimSum {
     }
 };
 std::uint64_t prim_sum(int type, std::uint64_t marks, bool clip, std::uint64_t prim, std::uint64_t frame, std::uint64_t tex0, const void* v,
-                       std::size_t n, std::size_t stride, std::uint64_t rsum) {
+                       std::size_t n, std::size_t stride, std::uint64_t rsum, const std::uint64_t* st) {
     PrimSum s;
+    if (st != nullptr) s.add(st, 24 * 8);  // (the whole drawing state, g3_state's words)
     s.add(&rsum, 8), s.add(&type, sizeof type), s.add(&marks, 8), s.add(&clip, 1), s.add(&prim, 8), s.add(&frame, 8), s.add(&tex0, 8), s.add(&n, sizeof n);
     for (std::size_t i = 0; i < n; ++i) s.add(static_cast<const std::uint8_t*>(v) + i * stride, offsetof(A::Vertex, fog) + 1);
     return s.h;
 }
 std::string describe(int type, std::uint64_t marks, bool vu, std::uint64_t prim, std::uint64_t frame, const void* v, std::size_t n,
-                     std::size_t stride) {
-    char b[256];
+                     std::size_t stride, const std::uint64_t* st = nullptr) {
+    char b[1024];
     int at = std::snprintf(b, sizeof b, "type %d marks %llx vu %d prim %llx frame %llx, %zu vertices", type, (unsigned long long)marks, vu ? 1 : 0,
                            (unsigned long long)prim, (unsigned long long)frame, n);
     for (std::size_t i = 0; i < n && i < 3 && at < 200; ++i) {
         const auto* w = reinterpret_cast<const A::Vertex*>(static_cast<const std::uint8_t*>(v) + i * stride);
         at += std::snprintf(b + at, sizeof b - at, " (%.0f,%.0f z %x)", w->x, w->y, w->z);
     }
+    if (st != nullptr)  // (the drawing state's words, g3_state's: those not 0, by index)
+        for (int i = 0; i < 24 && at < 1000; ++i)
+            if (st[i] != 0) at += std::snprintf(b + at, sizeof b - at, " %d:%llx", i, (unsigned long long)st[i]);
     return b;
 }
 struct PrimLog {
@@ -119,7 +123,8 @@ struct Live {
     bool detail = false;  // (G3_LIVE_MARKS=2)
     bool vu_only = false;  // (G3_LIVE_VU_ONLY=1: VU1's primitives only -- the MRP's 2D is rac2's own GIF reader's, chain_2d, G4.2)
     // (G3_LIVE_MARKS, G3_LIVE_NO_CORE: the replicas' primitives compared, no engine core)
-    bool no_emit = false;  // (G3_LIVE_NO_EMIT=1: rac2's own primitives not given -- the negative control of step 2)
+    bool no_emit = false;
+    bool no_regs = false;  // (G3_LIVE_NO_REGS=1: rac2's writes outside its GIF data not given)  // (G3_LIVE_NO_EMIT=1: rac2's own primitives not given -- the negative control of step 2)
     long emitted = 0;
     long drop_record = 0, records = 0;  // (G3_LIVE_DROP_RECORD=n: every n-th record primitive not given)
     // (G3_LIVE_MRP=1, G4.3: the engine's core built with RAC_GS_GPU_MRP=1, g3_live.sh's G3_MRP_RAC2, on a device of rac2's own)
@@ -141,6 +146,7 @@ struct Live {
         detail = marks && std::atoi(std::getenv("G3_LIVE_MARKS")) >= 2;
         vu_only = std::getenv("G3_LIVE_VU_ONLY") != nullptr;
         no_emit = std::getenv("G3_LIVE_NO_EMIT") != nullptr;
+        no_regs = std::getenv("G3_LIVE_NO_REGS") != nullptr;
         if (const char* e = std::getenv("G3_LIVE_DROP_RECORD")) drop_record = std::atol(e);
         no_core = std::getenv("G3_LIVE_NO_CORE") != nullptr;
         mrp = std::getenv("G3_LIVE_MRP") != nullptr;
@@ -186,10 +192,15 @@ struct Live {
                 if (vu_only && !p.vu) return;
                 const std::uint64_t rsum = (p.type == 9 || p.type == 10) && g3_live_record_sum != nullptr
                                                ? g3_live_record_sum(p.type, p.record.get(), p.group, p.n, p.b0) : 0;
+                std::uint64_t w[24] = {};
+                static_assert(sizeof(A::DrawState) == 17 * 8);
+                std::memcpy(w, &p.st, 17 * 8);
+                w[17] = p.vu_start, w[18] = static_cast<std::uint64_t>(p.mip_lo), w[19] = static_cast<std::uint64_t>(p.mip_n);
+                for (int i = 0; i < 3; ++i) w[20 + i] = p.mip_tex0[i];
                 log_b.sums.push_back(prim_sum(p.type, p.marks, p.clip, p.st.prim, p.st.frame, p.tex ? p.st.tex0 : 0, p.v.data(), p.v.size(),
-                                              sizeof(A::Vertex), rsum));
+                                              sizeof(A::Vertex), rsum, w));
                 log_b.marks.push_back(p.marks), log_b.types.push_back(p.type);
-                if (detail) log_b.info.push_back(describe(p.type, p.marks, p.vu, p.st.prim, p.st.frame, p.v.data(), p.v.size(), sizeof(A::Vertex)));
+                if (detail) log_b.info.push_back(describe(p.type, p.marks, p.vu, p.st.prim, p.st.frame, p.v.data(), p.v.size(), sizeof(A::Vertex), w));
             };
         // (as rac2's rc_gpu.cpp sets its replica with a GPU backend: consecutive triangles of one state as one primitive; G3_LIVE_RUNS=0 not)
         const char* runs = std::getenv("G3_LIVE_RUNS");
@@ -330,7 +341,7 @@ void g3_live_stop() {
 
 // (rac2's primitive sink, gs_global() only: G3_LIVE_MARKS) one of rac2's replica's primitives
 void g3_live_prim(int type, std::uint64_t marks, bool clip, std::uint64_t prim, std::uint64_t frame, std::uint64_t tex0, const void* v,
-                  std::size_t n, std::size_t stride, int flags, std::uint64_t rsum) {
+                  std::size_t n, std::size_t stride, int flags, std::uint64_t rsum, const std::uint64_t* st) {
     const bool vu = (flags & 1) != 0;  // (flags 2: drawn by a record of rac2's GS stage, not from GIF data)
     Live& l = live();
     if (!l.on || !l.marks) return;
@@ -340,9 +351,9 @@ void g3_live_prim(int type, std::uint64_t marks, bool clip, std::uint64_t prim, 
         ++l.log_a.other;
         return;
     }
-    l.log_a.sums.push_back(prim_sum(type, marks, clip, prim, frame, tex0, v, n, stride, rsum));
+    l.log_a.sums.push_back(prim_sum(type, marks, clip, prim, frame, tex0, v, n, stride, rsum, st));
     l.log_a.marks.push_back(marks), l.log_a.types.push_back(type);
-    if (l.detail) l.log_a.info.push_back(describe(type, marks, vu, prim, frame, v, n, stride));
+    if (l.detail) l.log_a.info.push_back(describe(type, marks, vu, prim, frame, v, n, stride, st));
 }
 
 // (G4 step 2, the patch's: rac2's replica's emit_2d with a record's primitive, and its sky's end) a primitive rac2 made itself, given
@@ -363,6 +374,13 @@ struct G3Prim {
     std::uint32_t group, rn, b0;
     const std::shared_ptr<const void>* hold;  // (10: the record's owner)
 };
+// (the patch's, G4.3) a register rac2's replica writes outside its GIF data -- a record's A+D writes and PRIM, a hand-off's --: the
+// engine's replica writes it too (else the state a later GIF primitive leaves unset, CLAMP after a tfrag group, is another)
+void g3_live_reg(std::uint32_t reg, std::uint64_t v) {
+    Live& l = live();
+    if (!l.on || l.no_emit || l.no_regs) return;
+    l.eng->gs.write_reg(reg, v);
+}
 void g3_live_emit(const G3Prim& g) {
     Live& l = live();
     if (!l.on || l.no_emit) return;
