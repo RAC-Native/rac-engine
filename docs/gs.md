@@ -472,3 +472,13 @@ Two findings on the way:
 - **The draw bisection.** `G3_LIVE_PROXY_VS=<v>` puts the device behind a proxy logging vsync v's draws (key, push constants, count)
   to `G3_LIVE_PROXY_LOG`; `G3_LIVE_PROXY_N=<n>` drops those after the n-th. The facade's and rac2's logs parted at draw 887 of
   vsync 149: the 2D's glyph-cell filter bits, the facade then without `cell_vertex` (a ±2 on the sun's glow).
+
+**G4.4b: the ties' vertices on the GPU, on the facade (2026-12-11).** `tie.vert`, `mrp_tie.vert` and `mrp_tie_inst.vert` among the
+facade's shaders (ids `kTie`, `kMrpTie`, `kMrpTieInst`; `facade_shaders.py` moves `tie_main.glsl`'s templates and instances from
+rac2's set 2 bindings 1 and 2 to the facade's storage buffers 0 and 1); vertex layouts 2 (a ref, two words) and 3 (instanced: a
+word a vertex, a word an instance, the facade's stream 1); `set_tie_buffers` kept per slot, `use_tie` as rac2's; `draw_instanced`.
+The check's vertices (`MRP_TIE_VERIFY`, three words) are not here: `caps().tie` stays off with it.
+
+Checked live as G4.4a, with the ties on the GPU on both sides, indexed and instanced (`RAC2_`/`G3E_` `MRP_SIMPLE_FRAG=0
+MRP_TFRAG_GPU=0 AO=0`): levels 7 (3300, 260), 2 and 11 (3400, 260) every picture the same after the warm-up. Vsync 149 of level 7
+through the proxy: 397 instanced and 329 indexed tie draws, 296 others.

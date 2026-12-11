@@ -22,7 +22,11 @@
 //   (G4.4, the MRP's frame: init_mrp with mrp_gs.vert and mrp_gsz.vert among the shaders) MrpTarget: Target; MrpDepth: Depth;
 //              kGsPipeMrp / kGsPipeMrpZ -> those vertex shaders; clear_target, copy_image, blit_image, present_begin / end ->
 //              clear_image, copy_regions, blit_image, sample; sampled(): the image's last use a sample() (rac2's layout
-//              SHADER_READ_ONLY). Not yet: the ties' and tfrags' GPU paths, the ambient occlusion, instanced draws, present_view
+//              SHADER_READ_ONLY). Not yet: the tfrags' GPU path, the ambient occlusion, present_view
+//   (G4.4b, the ties' vertices on the GPU: tie.vert, mrp_tie.vert, mrp_tie_inst.vert among the shaders) kGsPipeTie -> those
+//              (by kGsPipeMrp, kGsPipeInst), vertex layouts 2 (a ref, two words) and 3 (instanced: a word a vertex, a word an
+//              instance); set_tie_buffers' templates and instances -> storage buffers 0 and 1 of the slot's tie draws; use_tie as
+//              rac2's (the buffers bound only while on). The check (RAC2_MRP_TIE_VERIFY): not here
 #include <rac/facade/gpu_device.h>
 
 #ifndef RAC_GS_GPU_DEVICE_NS
@@ -30,7 +34,9 @@
 #include <rac/gs_gpu/gs_facade_device.h>
 #else
 namespace RAC_GS_GPU_DEVICE_NS::facade {
-enum : rac::gpu::ShaderId { kVert = 1, kFrag = 2, kEarly = 3, kFetch = 4, kDst = 5, kMrpGs = 6, kMrpGsz = 7 };  // (gs_facade_device.h's)
+enum : rac::gpu::ShaderId {  // (gs_facade_device.h's)
+    kVert = 1, kFrag = 2, kEarly = 3, kFetch = 4, kDst = 5, kMrpGs = 6, kMrpGsz = 7, kTie = 8, kMrpTie = 9, kMrpTieInst = 10
+};
 }
 #endif
 
@@ -54,7 +60,7 @@ struct AImg final : R::GsImage {
     G::Image* im = nullptr;
     bool sampled = false;  // (its last use sample(): rac2's SHADER_READ_ONLY layout, GsDevice::sampled)
 };
-G::Buffer* fb(const R::GsBuffer* b) { return static_cast<const ABuf*>(b)->b; }
+G::Buffer* fb(const R::GsBuffer* b) { return b != nullptr ? static_cast<const ABuf*>(b)->b : nullptr; }
 G::Image* fi(R::GsImage* i) { return i != nullptr ? static_cast<AImg*>(i)->im : nullptr; }
 void used(R::GsImage* i, bool sampled) {  // (an image's use: sampled, or another -- drawn into, copied, cleared)
     if (i != nullptr) static_cast<AImg*>(i)->sampled = sampled;
@@ -64,7 +70,7 @@ class FacadeGsDevice final : public R::GsDevice {
 public:
     FacadeGsDevice(G::Device& d, std::vector<G::ShaderBlob> blobs) : d_(d), blobs_(std::move(blobs)) {}
 
-    bool init(bool, bool, std::string& error) override {  // (ties asked for or not: caps().tie stays false)
+    bool init(bool tie, bool tie_verify, std::string& error) override {
         G::VertexLayout l;  // (GsVertex: gs_vert.glsl's inputs)
         l.stride = sizeof(R::GsVertex);
         l.count = 5;
@@ -73,14 +79,28 @@ public:
         l.attrs[2] = {2, G::VertexFormat::U8x4Norm, 12};
         l.attrs[3] = {3, G::VertexFormat::F32x3, 16};
         l.attrs[4] = {4, G::VertexFormat::F32x1, 28};
-        layout_ = l;
-        G::ShaderTable t{blobs_.data(), static_cast<std::uint32_t>(blobs_.size()), &layout_, 1};
+        layouts_[0] = l;
+        G::VertexLayout r;  // (2: a tie vertex's ref, tie_main.glsl's in_ref)
+        r.stride = 8;
+        r.count = 1;
+        r.attrs[0] = {0, G::VertexFormat::U32x2, 0};
+        layouts_[1] = r;
+        G::VertexLayout in;  // (3: instanced, mrp_tie_inst.vert's in_inst from each instance's word, in_vref from each vertex's)
+        in.stride = 4;
+        in.count = 2;
+        in.attrs[0] = {0, G::VertexFormat::U32x1, 0, 1};
+        in.attrs[1] = {1, G::VertexFormat::U32x1, 0, 0};
+        in.stride1 = 4;
+        in.instance1 = 1;
+        layouts_[2] = in;
+        G::ShaderTable t{blobs_.data(), static_cast<std::uint32_t>(blobs_.size()), layouts_, 3};
         if (!d_.init(t, R::kGsSlots, error)) return false;
         caps_.fetch = caps_.dst_read = d_.caps().dst_read;
         caps_.palette = true;
         caps_.early_z = true;
         caps_.indexed = d_.caps().indexed;
         caps_.cell_vertex = true;  // (rac2's shaders: gs_vert.glsl / gs_main.glsl's v_cell and the crisp filter)
+        caps_.tie = tie && !tie_verify && has(kTie);  // (the check's vertices, three words: not here)
         return true;
     }
     const R::GsCaps& caps() const override { return caps_; }
@@ -135,11 +155,18 @@ public:
         delete static_cast<AImg*>(im);
     }
     const void* picture(R::GsImage* present) override { return d_.picture(fi(present)); }
-    bool set_tie_buffers(int, R::GsBuffer*, R::GsBuffer*, R::GsBuffer*) override { return false; }
-    void use_tie(bool) override {}
+    bool set_tie_buffers(int slot, R::GsBuffer* templates, R::GsBuffer* instances, R::GsBuffer*) override {
+        if (!caps_.tie || slot < 0 || slot >= R::kGsSlots) return false;
+        tie_bufs_[slot][0] = templates, tie_bufs_[slot][1] = instances;
+        return true;
+    }
+    void use_tie(bool on) override { tie_on_ = on; }
 
     void wait_slot(int slot) override { d_.wait_slot(slot); }
-    void begin_slot(int slot) override { d_.begin_slot(slot); }
+    void begin_slot(int slot) override {
+        d_.begin_slot(slot);
+        slot_ = slot;
+    }
     std::uint64_t submit_slot(int slot) override { return d_.submit_slot(slot); }
     void wait_idle() override { d_.wait_idle(); }
 
@@ -225,6 +252,16 @@ public:
         d_.set_scissor({k.sc.x, k.sc.y, k.sc.w, k.sc.h});
         return d_.draw_indexed(pk, b, fb(ib), first, count, 0);
     }
+    bool draw_instanced(const R::GsDrawKey& k, const R::GsBuffer* refs, const R::GsBuffer* ib, const R::GsBuffer* inst, std::uint32_t first,
+                        std::uint32_t count, std::int32_t vbase, std::uint32_t first_inst, std::uint32_t ninst, const std::uint32_t* pal) override {
+        if ((k.pipe & R::kGsPipeInst) == 0) return false;
+        G::PipeKey pk;
+        G::Bindings b;
+        if (!key(k, refs, pal, pk, b)) return false;
+        b.vertices1 = fb(inst);
+        d_.set_scissor({k.sc.x, k.sc.y, k.sc.w, k.sc.h});
+        return d_.draw_instanced(pk, b, fb(ib), first, count, vbase, first_inst, ninst);
+    }
     void present_copy(R::GsImage* target, R::GsImage* shown, std::int32_t sx, std::int32_t sy, std::int32_t w, std::int32_t h) override {
         const float black[4] = {0, 0, 0, 0};
         d_.clear_image(fi(shown), black);
@@ -247,14 +284,13 @@ public:
 
     // ---- the MRP's frame (G4.4): its pipelines' vertex shaders among the blobs, its images, its operations ----
     bool init_mrp(bool tie_verify, std::string& error) override {
-        (void)tie_verify;  // (the ties' GPU path: not yet)
-        bool gs = false, gsz = false;
-        for (const G::ShaderBlob& b : blobs_) gs = gs || b.id == kMrpGs, gsz = gsz || b.id == kMrpGsz;
-        if (!gs || !gsz) {
+        if (!has(kMrpGs) || !has(kMrpGsz)) {
             error = "the facade's shaders without mrp_gs.vert and mrp_gsz.vert";
             return false;
         }
         caps_.mrp = true;
+        if (caps_.tie && !has(kMrpTie)) caps_.tie = false;  // (the MRP's ties: mrp_tie.vert, or none on the GPU)
+        caps_.instanced = caps_.tie && !tie_verify && has(kMrpTieInst) && d_.caps().instanced;
         return true;
     }
     void clear_target(R::GsImage* t) override {
@@ -290,6 +326,11 @@ public:
     void present_end(R::GsImage* shown) override { sample(shown); }
 
 private:
+    bool has(G::ShaderId id) const {
+        for (const G::ShaderBlob& b : blobs_)
+            if (b.id == id) return true;
+        return false;
+    }
     template <class F>
     void outside(F f) {  // (an operation outside a rendering, as upload_texture's: the rendering ended, then begun again)
         const bool open = rendering_;
@@ -305,9 +346,12 @@ private:
     }
     bool key(const R::GsDrawKey& k, const R::GsBuffer* vb, const std::uint32_t* pal, G::PipeKey& pk, G::Bindings& b) const {
         const std::uint32_t p = k.pipe;
-        if ((p & (R::kGsPipeTie | R::kGsPipeSimple | R::kGsPipeInst)) != 0) return false;
-        if ((p & (R::kGsPipeMrp | R::kGsPipeMrpZ)) != 0 && !caps_.mrp) return false;
-        pk.vs = (p & R::kGsPipeMrpZ) != 0 ? kMrpGsz : (p & R::kGsPipeMrp) != 0 ? kMrpGs : kVert;
+        const bool tie = (p & R::kGsPipeTie) != 0, mrp = (p & R::kGsPipeMrp) != 0, inst = tie && mrp && (p & R::kGsPipeInst) != 0;
+        if ((p & R::kGsPipeSimple) != 0) return false;
+        if ((mrp || (p & R::kGsPipeMrpZ) != 0) && !caps_.mrp) return false;
+        if (tie && (!caps_.tie || !tie_on_ || slot_ < 0)) return false;
+        if (inst && !caps_.instanced) return false;
+        pk.vs = (p & R::kGsPipeMrpZ) != 0 ? kMrpGsz : tie ? (inst ? kMrpTieInst : mrp ? kMrpTie : kTie) : mrp ? kMrpGs : kVert;
         pk.fs = (p & R::kGsPipeFetch) != 0 ? kFetch : (p & R::kGsPipeDst) != 0 ? kDst : (p & R::kGsPipeEarlyZ) != 0 ? kEarly : kFrag;
         pk.blend = static_cast<std::uint8_t>(p & 1u);
         pk.blend_op = static_cast<std::uint8_t>((p >> 1) & 3u);
@@ -319,7 +363,11 @@ private:
         pk.write_mask = static_cast<std::uint8_t>((p >> 13) & 15u);
         pk.depth_test = static_cast<std::uint8_t>(k.cmp + 1);
         pk.depth_write = static_cast<std::uint8_t>(k.dwrite != 0);
-        pk.vertex_layout = 1;
+        pk.vertex_layout = tie ? (inst ? 3 : 2) : 1;
+        if (tie) {
+            b.buffers[0] = fb(tie_bufs_[slot_][0]);
+            b.buffers[1] = fb(tie_bufs_[slot_][1]);
+        }
         pk.reads_target = static_cast<std::uint8_t>(k.pad & 1u);
         b.vertices = fb(vb);
         const bool fetch = (p & R::kGsPipeFetch) != 0;
@@ -338,7 +386,10 @@ private:
 
     G::Device& d_;
     std::vector<G::ShaderBlob> blobs_;
-    G::VertexLayout layout_;
+    G::VertexLayout layouts_[3];
+    R::GsBuffer* tie_bufs_[R::kGsSlots][2] = {};
+    bool tie_on_ = false;
+    int slot_ = -1;
     R::GsCaps caps_;
     R::GsImage* target_ = nullptr;
     R::GsImage* depth_ = nullptr;

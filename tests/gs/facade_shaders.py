@@ -3,7 +3,8 @@
     facade_shaders.py <rac2 shaders dir> <out dir>
 The texture (set 0 binding 0) is the facade's frame (binding 9: a one-layer Texture, a Target or a Picture); the target's pixel of
 gs_fetch.frag (set 0 binding 1) the facade's reads_target input (set 1 binding 0, as gs_dst.frag's already is); the CLUT, after
-GsPush in the push constants, the facade's inline data (binding 10). Each change is matched exactly once, or the script fails."""
+GsPush in the push constants, the facade's inline data (binding 10); the ties' templates and instances (set 2 bindings 1 and 2)
+the facade's storage buffers 0 and 1. Each change is matched exactly once, or the script fails."""
 import pathlib, shutil, sys
 
 src, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
@@ -24,5 +25,18 @@ for a, b in CHANGES:
         sys.exit(f"facade_shaders: {a!r} found {n} times in gs_main.glsl")
     text = text.replace(a, b)
 (out / "gs_main.glsl").write_text(text)
-for f in ["gs_vert.glsl", "gs.vert", "gs.frag", "gs_early.frag", "gs_fetch.frag", "gs_dst.frag", "mrp_gs.vert", "mrp_gsz.vert"]:
+for f in ["gs_vert.glsl", "gs.vert", "gs.frag", "gs_early.frag", "gs_fetch.frag", "gs_dst.frag", "mrp_gs.vert", "mrp_gsz.vert",
+          "tie.vert", "mrp_tie.vert", "mrp_tie_inst.vert"]:
     shutil.copy(src / f, out / f)
+# (G4.4b) the ties' buffers, rac2's set 2 bindings 1 and 2, the facade's storage buffers 0 and 1 (the check, testing only: not here)
+TIE = [
+    ("layout(std430, set = 2, binding = 1) readonly buffer Templates", "layout(std430, set = 0, binding = 0) readonly buffer Templates"),
+    ("layout(std430, set = 2, binding = 2) readonly buffer Instances", "layout(std430, set = 0, binding = 1) readonly buffer Instances"),
+]
+text = (src / "tie_main.glsl").read_text()
+for a, b in TIE:
+    n = text.count(a)
+    if n != 1:
+        sys.exit(f"facade_shaders: {a!r} found {n} times in tie_main.glsl")
+    text = text.replace(a, b)
+(out / "tie_main.glsl").write_text(text)

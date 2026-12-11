@@ -21,6 +21,10 @@ enum : rac::gpu::ShaderId {
     // (the MRP's frame, init_mrp: both given, or no MRP; G4.4)
     kMrpGs = 6,   // mrp_gs.vert (kGsPipeMrp: the depth from 1 / w)
     kMrpGsz = 7,  // mrp_gsz.vert (kGsPipeMrpZ: the depth from the GS's Z through the frame's fit)
+    // (the ties' vertices on the GPU, G4.4b: init's tie with tie.vert, init_mrp's with mrp_tie.vert; mrp_tie_inst.vert: instanced)
+    kTie = 8,         // tie.vert (kGsPipeTie)
+    kMrpTie = 9,      // mrp_tie.vert (kGsPipeTie | kGsPipeMrp)
+    kMrpTieInst = 10, // mrp_tie_inst.vert (kGsPipeTie | kGsPipeMrp | kGsPipeInst)
 };
 
 // The device over `d` (made, not initialised: the core does it, with the shaders `blobs`, ids above, and one vertex layout).

@@ -254,13 +254,12 @@ struct Live {
             g3e::g_spv.emplace_back(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
             if (g3e::g_spv.back().empty()) return fail(std::string("no ") + f + ".spv");
         }
-        for (const char* f : {"mrp_gs.vert", "mrp_gsz.vert"}) {  // (G4.4, the facade's MRP frame: both, or none)
+        // (G4.4, those there: the facade's MRP frame -- both, or neither --, its ties; g3_engine.h's facade_shaders order)
+        for (const char* f : {"mrp_gs.vert", "mrp_gsz.vert", "tie.vert", "mrp_tie.vert", "mrp_tie_inst.vert"}) {
             std::ifstream in(std::string(dir) + "/" + f + ".spv", std::ios::binary);
-            std::vector<char> b{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-            if (b.empty()) break;
-            g3e::g_spv.push_back(std::move(b));
+            g3e::g_spv.emplace_back(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         }
-        if (g3e::g_spv.size() == 6) g3e::g_spv.pop_back();
+        if (g3e::g_spv[5].empty() != g3e::g_spv[6].empty()) return fail("mrp_gs.vert and mrp_gsz.vert: both, or neither");
         static Rac2Hooks hooks;
         if (std::getenv("G3_LIVE_NO_HOOKS") == nullptr) rac::gs_gpu::set_hooks(&hooks);
         std::string error;

@@ -29,7 +29,7 @@ for f in "$w"/rac2/src/render/vk/shaders/*.vert "$w"/rac2/src/render/vk/shaders/
     glslc --target-env=vulkan1.2 -O -mfmt=num "$f" -o "$w/spv/$(basename "$f").spv.inc"
 done
 python3 "$here/facade_shaders.py" "$w/rac2/src/render/vk/shaders" "$w/fsh"
-for f in gs.vert gs.frag gs_early.frag gs_fetch.frag gs_dst.frag mrp_gs.vert mrp_gsz.vert; do
+for f in gs.vert gs.frag gs_early.frag gs_fetch.frag gs_dst.frag mrp_gs.vert mrp_gsz.vert tie.vert mrp_tie.vert mrp_tie_inst.vert; do
     glslc --target-env=vulkan1.3 -O "$w/fsh/$f" -o "$w/fsh/$f.spv"
 done
 # (rac2's options: tests/build/rac2.cmake's RAC_GAME_REQUIRED_OPTIONS)
