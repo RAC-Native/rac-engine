@@ -667,3 +667,35 @@ sockets, the lobby and the processes.
 
 It found that `LobbyModel`'s default socket failed on a system without IPv6 (the container): it now falls back to IPv4
 alone when the dual-stack socket cannot be opened.
+
+### 9.19 Bursts past the socket buffer: the cumulative acknowledgement
+
+rac1's windowed join (rac1 `docs/multi-hero.md` 30-31) stalled on a 131 KB block: the guest sent all 131 pieces again
+some 20 times a second (2,700 packets a second) for 18 s, while the host received about 1,900 of them a second and
+acknowledged almost none; the block was never completed and the guest timed out. A large burst meets a small socket
+buffer (Linux's default 208 KB holds some tens to a hundred 1.2 KB datagrams; Windows' less): the rest of the burst is
+dropped before the game reads it, and a DATA packet's acknowledgement names only the last 33 packets the peer had seen
+when it answered, so messages received early in a batch were never acknowledged and went out again every round trip,
+in front of the ones still missing. Four changes, the first behind a capability:
+
+- **`engine.cumulative_ack` (v1)**, added to every Endpoint's Hello like `engine.block`. With it agreed, a DATA packet
+  sets flag bit 1 and carries, after the ack fields, a u16: the next reliable id its sender expects. Every reliable
+  message before it is acknowledged, whichever packets carried it. The field is self-describing (read whenever the bit
+  is set), and it is never sent to a peer that did not agree the capability (an older one would misread it). A Hello
+  that lists the capability itself, at version 0 too, keeps its own entry (the tests' older peer).
+- **An answer during a batch:** a peer that sent 16 packets since the last packet back is answered at once, inside the
+  update's receive loop, so every packet of a burst falls within some acknowledgement.
+- **A gentler resend:** a reliable message already sent again waits twice the resend delay (at most 0.5 s unless the
+  round trip is longer) before the next copy.
+- **Larger socket buffers**, best effort: 4 MiB asked for receive and send (the OS caps them: Linux at
+  `net.core.rmem_max` / `wmem_max`).
+
+Also: the packets remembered for their acknowledgement went from 1,024 to 4,096, and a timeout's detail says how long the
+peer was silent and how many of its packets arrived (the Session passes it on in a member's leaving).
+
+Tests (`tests/net/test_endpoint.cpp`, `test_block_to_slow_receiver`): `LinkConditions::queue_limit` makes the
+LoopbackNetwork drop arrivals past an endpoint's queue, as an OS socket buffer does. A 131,916-byte block and 4 MiB
+blocks go to a receiver that updates every 16-250 ms with a queue of 16-100 datagrams, with and without loss, with a
+sender that updates every 1-20 ms, and with an older peer; each must arrive whole within its deadline, followed by a
+marker message. The stall itself did not reproduce here, in the LoopbackNetwork or between two real UDP sockets with
+small buffers; the changes remove the ways a received message could stay unacknowledged, and the PC runs are the check.

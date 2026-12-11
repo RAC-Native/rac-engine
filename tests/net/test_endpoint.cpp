@@ -3,6 +3,7 @@
 // datagrams that are garbage or damaged copies of real ones.
 #include <rac/net/endpoint.h>
 
+#include <cstdio>
 #include <cstring>
 
 #include "check.h"
@@ -510,6 +511,71 @@ void test_blocks(uint64_t seed) {
     CHECK(server.stats(sp)->messages_unknown == 0);
 }
 
+// A block to a peer that receives seldom into a small queue (rac1's windowed join, docs/online.md 9.18): the sender
+// updates every 16 ms, the receiver every `recv_every_us`, its queue holds `limit` datagrams (an OS socket buffer). The
+// block must arrive within `deadline_us`, and so must an ordinary message after it.
+void test_block_to_slow_receiver(uint64_t seed, size_t size, size_t limit, uint64_t recv_every_us, double loss,
+                                 uint64_t deadline_us, uint64_t send_every_us = 16'000, bool older_client = false) {
+    World w(seed);
+    Endpoint server(w.net.create(), server_config(seed + 1));
+    EndpointConfig cc = client_config(seed + 2);
+    if (older_client) cc.hello.capabilities.push_back({kCapabilityCumulativeAck, 0, false});  // (a peer from before it)
+    Endpoint client(w.net.create(), cc);
+    w.eps = {&server, &client};
+    PeerId sp;
+    const PeerId cp = connect_pair(w, server, client, sp);
+    CHECK(cp != kNoPeer && sp != kNoPeer);
+    CHECK((client.negotiation(cp)->version_of(kCapabilityCumulativeAck) != 0) == !older_client);
+    LinkConditions c;
+    c.latency_us = 200;
+    c.loss = loss;
+    c.queue_limit = limit;
+    w.net.set_conditions(c);
+    std::vector<uint8_t> b(size);
+    for (size_t i = 0; i < size; ++i) b[i] = static_cast<uint8_t>(i * 7 + (i >> 11));
+    CHECK(client.send_block(cp, kType + 1, b.data(), b.size()));
+    const uint32_t marker = 77;
+    CHECK(client.send(cp, Channel::kReliable, kType, &marker, 4));
+    const uint64_t start = w.now;
+    uint64_t next_recv = w.now, got_block_at = 0, got_marker_at = 0;
+    bool ok = true;
+    while (w.now - start < deadline_us && got_marker_at == 0) {
+        w.now += 1'000;
+        w.net.set_time(w.now);
+        if ((w.now - start) % send_every_us == 0) client.update(w.now);
+        if (w.now >= next_recv) {
+            const uint32_t tick = static_cast<uint32_t>(w.now / 1000);  // (the host's own traffic: two packets a frame)
+            server.send(sp, Channel::kUnreliable, kType + 2, &tick, 4);
+            server.update(w.now);
+            server.send(sp, Channel::kUnreliable, kType + 2, &tick, 4);
+            server.update(w.now);
+            next_recv = w.now + recv_every_us;
+            for (const Event& e : drain(server)) {
+                if (e.kind == Event::Kind::kDisconnected) ok = false;
+                if (e.kind != Event::Kind::kMessage) continue;
+                if (e.type == kType + 1) {
+                    got_block_at = w.now;
+                    if (e.data != b) ok = false;
+                } else if (e.type == kType) {
+                    got_marker_at = w.now;
+                    if (got_block_at == 0) ok = false;
+                }
+            }
+        }
+        for (const Event& e : drain(client))
+            if (e.kind == Event::Kind::kDisconnected) ok = false;
+    }
+    const PeerStats* st = client.stats(cp);
+    std::printf("  block %zu bytes, queue %zu, receiver every %llu ms, loss %.2f: %s after %llu ms (resent %llu, packets sent %llu, "
+                "acked %llu, overflowed %llu)\n", size, limit, static_cast<unsigned long long>(recv_every_us / 1000), loss,
+                got_marker_at ? "delivered" : "NOT delivered",
+                static_cast<unsigned long long>(((got_marker_at ? got_marker_at : w.now) - start) / 1000),
+                st ? static_cast<unsigned long long>(st->messages_resent) : 0ull, st ? static_cast<unsigned long long>(st->packets_sent) : 0ull,
+                st ? static_cast<unsigned long long>(st->packets_acked) : 0ull, static_cast<unsigned long long>(w.net.overflowed()));
+    CHECK(ok);
+    CHECK(got_marker_at != 0);
+}
+
 void test_encrypted() {
     // nothing a game sends can be read on the wire, and endpoints keyed by the OS (seed 0) connect as seeded ones do
     World w;
@@ -554,5 +620,24 @@ int main() {
     test_replayed_from_peer_address();
     for (uint64_t seed : {4ull, 5ull}) test_blocks(seed);
     test_encrypted();
+    // (the hashes of rac1's join: 131,916 bytes; its state: megabytes)
+    test_block_to_slow_receiver(6, 131'916, 100, 16'000, 0.0, 3'000'000);
+    test_block_to_slow_receiver(7, 131'916, 100, 100'000, 0.0, 5'000'000);
+    test_block_to_slow_receiver(8, 131'916, 60, 250'000, 0.02, 8'000'000);
+    test_block_to_slow_receiver(9, 4u << 20, 100, 100'000, 0.0, 60'000'000);
+    test_block_to_slow_receiver(10, 4u << 20, 100, 33'000, 0.05, 60'000'000);
+    // (a sender that pumps every millisecond: rac1's guest holding its frames while it waits)
+    test_block_to_slow_receiver(11, 131'916, 40, 16'000, 0.0, 5'000'000, 1'000);
+    test_block_to_slow_receiver(12, 131'916, 100, 16'000, 0.0, 5'000'000, 1'000);
+    test_block_to_slow_receiver(13, 4u << 20, 100, 16'000, 0.0, 60'000'000, 1'000);
+    for (size_t q : {32, 24, 16})
+        for (uint64_t r : {16'000ull, 17'000ull})
+            test_block_to_slow_receiver(20 + q, 131'916, q, r, 0.0, 10'000'000, 20'000);
+    for (size_t q : {64, 32, 24})
+        for (uint64_t r : {16'000ull, 17'000ull})
+            test_block_to_slow_receiver(40 + q, 131'916, q, r, 0.0, 10'000'000, 1'000);
+    // (with a peer from before engine.cumulative_ack: the packet acks alone, as before)
+    test_block_to_slow_receiver(90, 131'916, 100, 16'000, 0.05, 10'000'000, 16'000, true);
+    test_block_to_slow_receiver(91, 2u << 20, 100, 33'000, 0.05, 60'000'000, 16'000, true);
     return finish("net_endpoint");
 }

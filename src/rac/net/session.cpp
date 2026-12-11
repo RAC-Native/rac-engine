@@ -380,6 +380,7 @@ void Session::update(uint64_t now) {
                         le.kind = SessionEvent::Kind::kMemberLeft;
                         le.member = id;
                         le.reason = e.reason;
+                        le.detail = e.detail;
                         events_.push_back(std::move(le));
                         rebuild_roster();
                         broadcast_roster();
