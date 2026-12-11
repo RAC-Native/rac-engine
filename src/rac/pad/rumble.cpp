@@ -4,6 +4,7 @@
 #include <rac/pad/rumble.h>
 
 #include <rac/pad/dualsense.h>
+#include <rac/pad/pad_lights.h>
 
 #include <chrono>
 #include <cmath>
@@ -177,8 +178,13 @@ void hid_write(const Output& out) {
             d.l2 = dualsense::trigger(out.l2.kind, out.l2.a, out.l2.b, out.l2.c);
         }
     }
-    const bool light = out.dualsense && out.health >= 0.0f;
-    if (light) {  // the health's colour: green when full, through yellow to red, a little dimmed
+    const bool light = (out.dualsense && out.health >= 0.0f) || out.player > 0;
+    if (out.player > 0) {  // the player's colour and number (local multiplayer: pad_lights.h)
+        d.lightbar = true;
+        pad_lights::colour(out.player, d.red, d.green, d.blue);
+        d.player_leds_on = true;
+        d.player_leds = dualsense::player_pattern(out.player);
+    } else if (light) {  // the health's colour: green when full, through yellow to red, a little dimmed
         const float h = std::fmin(std::fmax(out.health, 0.0f), 1.0f);
         d.lightbar = true;
         d.red = byte(0.75f * std::fmin(1.0f, 2.0f * (1.0f - h)));
@@ -187,6 +193,7 @@ void hid_write(const Output& out) {
     } else if (s.light_held) {
         d.lightbar = true;
         dualsense::lightbar_neutral(d.red, d.green, d.blue);
+        d.player_leds_on = true;  // (a player's number put out)
     }
     if (!dualsense::write(d)) return;
     s.triggers_held = out.dualsense;
@@ -217,7 +224,7 @@ void set(const std::string& guid, const Output& out) {
     if (guid.empty()) return;
     const int l = steps(out.low), h = steps(out.high);
     const bool running = l != 0 || h != 0 || out.left > 0.0f || out.right > 0.0f;
-    if (!s.tried && (running || out.dualsense)) {
+    if (!s.tried && (running || out.dualsense || out.player > 0)) {
         s.tried = true;
         s.hid = dualsense::is_dualsense(guid) && dualsense::open(guid);
         if (!s.hid) open_device(guid);
