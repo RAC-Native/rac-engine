@@ -111,11 +111,15 @@ struct Device {
         vkGetPhysicalDeviceProperties(p, &pp);
         name = pp.deviceName;
     }
-    ~Device() {
-        if (!owned) return;
-        if (device) vkDestroyDevice(device, nullptr);
-        if (instance) vkDestroyInstance(instance, nullptr);
+    // (called by main before it returns: at static exit the validation layer's own state may be gone, and it aborts)
+    void destroy() {
+        if (owned) {
+            if (device) vkDestroyDevice(device, nullptr);
+            if (instance) vkDestroyInstance(instance, nullptr);
+        }
+        device = VK_NULL_HANDLE, instance = VK_NULL_HANDLE;
     }
+    ~Device() { destroy(); }
 };
 inline Device g_dev;
 // (g2b --replay with G2B_SPLIT=1: the time each side's core takes -- its draws, uploads, stores -- inside its replica's work: [0]

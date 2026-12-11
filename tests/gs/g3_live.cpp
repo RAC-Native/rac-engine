@@ -413,6 +413,7 @@ struct Live {
                          m_same, m_diff, m_prims, m_marked, emitted, m_other);
         core.reset();
         eng.reset();
+        g3e::g_dev.destroy();  // (its own device, not at static exit: the validation layer; an adopted one is left)
         on = false, over = true;
     }
 };

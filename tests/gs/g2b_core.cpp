@@ -383,7 +383,7 @@ std::vector<char> load(const std::string& p) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+static int g2b_main(int argc, char** argv) {
     if (argc < 2) {
         std::fprintf(stderr, "g2b <facade shaders dir> [scenes] [seeds] | <dir> --replay <capture.zst>...\n");
         return 2;
@@ -425,4 +425,10 @@ int main(int argc, char** argv) {
                     a.e_bytes_diff / std::max(1L, a.e_scene_diff), a.e_first_seed, a.e_first_scene, a.e_read_diff);
     std::printf("g2b: gs_raster against it (informative): %ld of %ld scenes' memory differ\n", a.raster_scenes, a.scenes);
     return repeat && same && e_same ? 0 : 1;
+}
+
+int main(int argc, char** argv) {
+    const int r = g2b_main(argc, argv);
+    g_dev.destroy();  // (before static exit: the validation layer)
+    return r;
 }

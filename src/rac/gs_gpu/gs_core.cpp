@@ -712,6 +712,8 @@ GsCore::~GsCore() {
     destroy_image(dummy_);
     destroy_buffer(readback_);
     destroy_buffer(tie_tpl_);
+    destroy_buffer(tie_iref_);  // (the instanced ties' references and indices: rac2 9883cd7's core leaves them to the device)
+    destroy_buffer(tie_iidx_);
 }
 
 // A texture image the GPU is done with: kept for the next texture of its size (up to a limit), or destroyed.
