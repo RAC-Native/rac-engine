@@ -1,6 +1,6 @@
 // The GS core's device on rac::gpu::Device (gs_facade_device.cpp): the core's drawing on any device the facade has.
 //
-// The shaders are rac2's GS shaders on the facade's bindings (tests/gs/facade_shaders.py makes them from rac2's: the frame at
+// The shaders are rac2's GS shaders on the facade's bindings (facade_shaders.py makes them, rac_gs_gpu_facade_shaders embeds them: gs_facade_shaders.h from rac2's: the frame at
 // binding 9, the target's pixel at set 1 binding 0, the CLUT in the inline data at 10; nothing else changed), each by its id:
 #pragma once
 

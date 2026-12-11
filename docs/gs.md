@@ -228,7 +228,7 @@ again from the start and must repeat itself. `G2B_EACH=1` also compares the memo
 transfer's primitives that differ.
 
 **Stage 1: rac2's core on the facade.** `tests/gs/rac2_facade_device.cpp` is rac2's `GsDevice` over `rac::gpu::Device`, call for
-call (the mapping heads the file); `tests/gs/facade_shaders.py` moves rac2's shaders to the facade's bindings and changes nothing
+call (the mapping heads the file); `src/rac/gs_gpu/facade_shaders.py` moves rac2's shaders to the facade's bindings and changes nothing
 else (the frame at 9, the target's pixel at set 1 binding 0, the CLUT from the push constants to the inline data at 10). The core is
 rac2's, unchanged. Two facade changes came of it (docs/gpu-device.md): a one-layer texture as the frame with its own sampler, and
 `PipeKey::alpha_op` (found here: rac2 adds the alpha whatever the colour's operation).

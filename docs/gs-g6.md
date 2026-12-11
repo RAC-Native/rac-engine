@@ -128,7 +128,11 @@ pin; steps 0a to 0e change nothing for a game that doesn't take the module. Laye
 1. G4.4d: the AO in the facade. **Done** (2026-12-11, docs/gs.md section 13): `rac::gpu::Device` has the colour images in
    other formats with their mips, `make_mips` and a second frame; the Metal device follows (it refuses them for now).
 2. `present_view` in the facade (it saves a copy per frame). **Done** (2026-12-11, docs/gs.md section 13).
-3. The facade's shaders built by rac2's CMake (`tests/gs/facade_shaders.py` becomes an engine CMake function).
+3. The facade's shaders built by rac2's CMake. **Done** (2026-12-11): `rac_gs_gpu_facade_shaders(<target> SHADERS_DIR <rac2's
+   src/render/vk/shaders>)` (src/rac/gs_gpu/FacadeShaders.cmake, defined when the game takes gs_gpu) runs
+   `src/rac/gs_gpu/facade_shaders.py` (moved from tests/gs) and glslc into `.spv.inc` files of an INTERFACE target, the game
+   includes `<rac/gs_gpu/gs_facade_shaders.h>` and hands `facade::embedded_shaders()` to `facade::make_device`. CI's check
+   (tests/gs/facade_shaders_check): the 17 embedded shaders word for word those compiled by hand, rac2 6a7b4f1 and 9883cd7.
 4. A runtime choice, for example `RAC2_GS_DEVICE=facade`.
    - Its gates are the same as step 3's, and also the G3-style comparison of the two devices in one build.
    - The default changes only after those gates pass.
