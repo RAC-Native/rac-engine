@@ -513,3 +513,24 @@ changes to the facade's API (`Caps::prologue`, the prologue's two virtuals) move
 
 Not here: the ambient occlusion (its float images, rendering into a mip, the mip chain's blits, a sampled depth: an extension of
 the facade's API, Metal's too) and `present_view`.
+
+## 14. G3's time A/B: the engine's GS against rac2's, the same input (2026-12-11)
+
+`g2b <shaders> --replay <capture>` (section 11) now times each side: its replica and core on the same gif calls, reads and vsyncs, on
+the same device, the CPU's work and each vsync's `sync_all` (the GPU's wait); `G2B_ENGINE_FIRST=1` runs the engine's side first
+each time (the order's bias), `G2B_SPLIT=1` splits the core's share (its draws, transfers and `sync_all`) from the replica's.
+The captures of section 11 (levels 1, 2, 7, 11, 22; 120 vsyncs each, MRP off), the 890M:
+
+| Level | rac2's first | the engine's first | the core's share, rac2 / engine (`G2B_SPLIT`) |
+|---|---|---|---|
+| 1 | 1.050x | 1.052x | 2,446 / 2,660 ms; the replicas 1,831 / 1,781 ms |
+| 2 | 1.026x | 1.047x | 3,178 / 3,299 ms; the replicas 2,491 / 2,510 ms |
+| 7 | 1.006x | 1.032x | |
+| 11 | 1.002x | 1.006x | |
+| 22 | 0.997x | 1.014x | 3,649 / 3,671 ms; the replicas 2,102 / 2,095 ms |
+
+(the engine's time over rac2's, in all). The replicas cost the same. The core's code is rac2's, so what is left, up to 9 % of
+the core's time on the upload-heavy levels 1 and 2, is the device: the facade's against rac2's `VkGsDevice`. Layer 1 of G6
+(docs/gs-g6.md) keeps rac2's device, so this is layer 2's to remove (before the facade becomes rac2's default). Step 4's gate
+for layer 1 is rac2's own build against build, with its profiler; this replay is the engine-side check that the module itself
+costs nothing.

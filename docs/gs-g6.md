@@ -53,7 +53,7 @@ without a rebuild. It waits on the AO in the facade (G4.4d), and Metal waits on 
 | 1 | rac2 | **The baseline B**: the shadow fix lands on native/1.0 first, so both sides of the A/B carry it. Then record B's tours (traces and pictures), its validation run and its profiler numbers | rac2's own gates |
 | 2 | rac2 | The build: the `engine` submodule bumped to 0e's commit; `RAC_GAME_MODULES` gains `gs gs_gpu`; `RAC_KNOB_GS_GPU_MRP 1` with rac2's include directories. `tests/gs/g4/rac_gs_gpu_mrp.h` moves into rac2's tree (for example `src/rac_game/`). After step 3, its vertex conversion (`to_module`) and its include of `runtime/gs/gs_emu.h` go away | builds on rac2's CI targets |
 | 3 | rac2 | **The switch**, one commit (see below), after rac2's camera lot 5b and engine steps 0a to 0e | the gates below |
-| 4 | engine | The profiler A/B for performance (the next G3 item, written to be rerun here) | no frame-time loss beyond the noise of B against itself |
+| 4 | engine | The performance A/B. Engine side done: `g2b --replay`'s timing (docs/gs.md section 14), where the module's replica costs what rac2's does and its core plus the facade's device costs up to 9 % more of the core's time (the device: layer 2's). For layer 1: B against B plus the switch with rac2's profiler, on the tours | no frame-time loss beyond the noise of B against itself |
 
 Step 3 has to be one commit: rac2's core takes rac2's `gs::Primitive` (fields `moby`, `sub`...), the module's core takes
 `rac::gs::Primitive` (`marks`), so neither the replica nor the core can move alone. A CMake option that builds either GS would need

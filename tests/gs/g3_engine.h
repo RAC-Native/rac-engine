@@ -13,6 +13,7 @@
 #include <rac/gs_gpu/gs_facade_device.h>
 
 #include <cstdint>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -117,6 +118,18 @@ struct Device {
     }
 };
 inline Device g_dev;
+// (g2b --replay with G2B_SPLIT=1: the time each side's core takes -- its draws, uploads, stores -- inside its replica's work: [0]
+// rac2's, [1] the engine's)
+inline bool g_split = std::getenv("G2B_SPLIT") != nullptr;
+inline double g_core_ms[2] = {0, 0};
+struct CoreTime {
+    int side;
+    std::chrono::steady_clock::time_point t0;
+    explicit CoreTime(int s) : side(s), t0(g_split ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}) {}
+    ~CoreTime() {
+        if (g_split) g_core_ms[side] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    }
+};
 inline std::vector<std::vector<char>> g_spv;  // (the facade's shaders' SPIR-V)
 
 inline std::unique_ptr<rac::gpu::Device> facade_device(std::string& error) {
@@ -169,6 +182,7 @@ struct EngineSide : A::Hooks {
         gs.set_hooks(this);
         gs.set_primitive_sink([this](A::Primitive& p) {
             if (on_prim) on_prim(p);
+            CoreTime ct(1);
             if (core != nullptr) core->draw(gs, p);
         });
     }
@@ -178,6 +192,7 @@ struct EngineSide : A::Hooks {
     bool kick(A::Gs& g, A::Primitive& p) override { return on_kick ? on_kick(g, p) : true; }
     void upload(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h) override {
         if (core == nullptr) return;
+        CoreTime ct(1);
         const auto [lo, hi] = A::transfer_bytes(bp, bw, psm, x, y, w, h);
         core->upload(gs, bp, bw, psm, x, y, w, h);
         up_open = true, up_lo = lo, up_hi = hi;
@@ -185,9 +200,11 @@ struct EngineSide : A::Hooks {
     void upload_done() override {
         if (core == nullptr || !up_open) return;
         up_open = false;
+        CoreTime ct(1);
         if (up_hi > up_lo) core->upload_bytes(gs, up_lo, gs.vram() + up_lo, up_hi - up_lo);
     }
     void store_image(uint32_t bp, uint32_t bw, uint32_t psm) override {
+        CoreTime ct(1);
         if (core != nullptr) core->store(gs, bp, bw, psm);
     }
     void feed(const uint8_t* p, uint32_t qwc) {
