@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <vector>
 
 #ifndef RAC_GS_GPU_MRP
 #define RAC_GS_GPU_MRP 0
@@ -52,6 +53,38 @@ struct Hooks {
     // the view's tangents (the MRP's ambient occlusion's projection; 0: unknown)
     virtual float view_tan_x() { return 0.0f; }
     virtual float view_tan_y() { return 0.0f; }
+#if RAC_GS_GPU_MRP
+    // ---- the MRP's records, read by the game's code (the module needs the game's types, never its symbols: docs/gs-g6.md 0c) ----
+    // a tie's (or moby's) triangles: group `group`'s, at XYOFFSET `xyoffset`, flat or not; null: none
+    virtual void tie_triangles(const mrp::TieDraw& d, std::uint32_t group, std::uint64_t xyoffset, bool flat, std::vector<gs::Vertex>& out) {
+        (void)d, (void)group, (void)xyoffset, (void)flat;
+        out.clear();
+    }
+    // a tfrag's (adc: each vertex's ADC bit, if asked); null: none, false
+    virtual bool tfrag_triangles(const mrp::TfragDraw& d, std::uint32_t group, std::uint64_t xyoff, bool flat, std::vector<gs::Vertex>& out,
+                                 std::vector<std::uint8_t>* adc) {
+        (void)d, (void)group, (void)xyoff, (void)flat, (void)adc;
+        out.clear();
+        return false;
+    }
+    // a tie's colours (null: none)
+    virtual const std::vector<std::uint32_t>& tie_col(const mrp::TieDraw& d) {
+        (void)d;
+        static const std::vector<std::uint32_t> none;
+        return none;
+    }
+    // a native moby's matrices and colours, made on the CPU (null: none)
+    virtual void moby_native_cpu(const mrp::TieDraw& d, std::vector<std::uint32_t>& mv, std::vector<std::uint32_t>& col) {
+        (void)d, mv.clear(), col.clear();
+    }
+    // an exported texture by its image's hash (its mip levels and id); null: none
+    virtual const mrp::Texture* texture_asset(std::uint64_t hash, int& mip, std::uint64_t& id) { (void)hash, (void)mip, (void)id; return nullptr; }
+    // the native world's texture for a tie template's group (its id); null: none
+    virtual const mrp::Texture* world_group_texture(const mrp::TieTemplate& t, std::uint32_t group, std::uint64_t& id) {
+        (void)t, (void)group, (void)id;
+        return nullptr;
+    }
+#endif
 };
 
 // The game's hooks (null: the defaults above). Set before the core is made, kept for its life.
@@ -69,6 +102,19 @@ inline bool texture_assets_start() { return hooks().texture_assets_start(); }
 inline bool texture_assets_ready() { return hooks().texture_assets_ready(); }
 inline bool world_native_on() { return hooks().world_native_on(); }
 inline bool world_assets_start() { return hooks().world_assets_start(); }
+#if RAC_GS_GPU_MRP
+inline void tie_triangles(const TieDraw& d, std::uint32_t group, std::uint64_t xyoffset, bool flat, std::vector<gs::Vertex>& out) {
+    hooks().tie_triangles(d, group, xyoffset, flat, out);
+}
+inline bool tfrag_triangles(const TfragDraw& d, std::uint32_t group, std::uint64_t xyoff, bool flat, std::vector<gs::Vertex>& out,
+                            std::vector<std::uint8_t>* adc) {
+    return hooks().tfrag_triangles(d, group, xyoff, flat, out, adc);
+}
+inline const std::vector<std::uint32_t>& tie_col(const TieDraw& d) { return hooks().tie_col(d); }
+inline void moby_native_cpu(const TieDraw& d, std::vector<std::uint32_t>& mv, std::vector<std::uint32_t>& col) { hooks().moby_native_cpu(d, mv, col); }
+inline const Texture* texture_asset(std::uint64_t hash, int& mip, std::uint64_t& id) { return hooks().texture_asset(hash, mip, id); }
+inline const Texture* world_group_texture(const TieTemplate& t, std::uint32_t group, std::uint64_t& id) { return hooks().world_group_texture(t, group, id); }
+#endif
 }  // namespace mrp
 namespace vu1 {
 inline std::uint64_t program_hash(std::uint32_t page) { return hooks().program_hash(page); }
@@ -76,4 +122,3 @@ inline std::uint64_t program_hash(std::uint32_t page) { return hooks().program_h
 
 }  // namespace rac::gs_gpu
 
-#define RAC2_PROF_ZONE(stage) ((void)0)

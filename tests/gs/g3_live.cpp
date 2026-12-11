@@ -202,6 +202,27 @@ struct Rac2Hooks : rac::gs_gpu::Hooks {
     bool texture_assets_ready() override { return rac2::mrp::texture_assets_ready(); }
     bool world_native_on() override { return rac2::mrp::world_native_on(); }
     bool world_assets_start() override { return rac2::mrp::world_assets_start(); }
+#if RAC_GS_GPU_MRP
+    // (the MRP's records read by rac2's code: docs/gs-g6.md 0c)
+    void tie_triangles(const rac::gs_gpu::mrp::TieDraw& d, std::uint32_t group, std::uint64_t xyoffset, bool flat,
+                       std::vector<rac::gs::Vertex>& out) override {
+        rac::gs_gpu::mrp::tie_triangles_rac2(d, group, xyoffset, flat, out);
+    }
+    bool tfrag_triangles(const rac::gs_gpu::mrp::TfragDraw& d, std::uint32_t group, std::uint64_t xyoff, bool flat, std::vector<rac::gs::Vertex>& out,
+                         std::vector<std::uint8_t>* adc) override {
+        return rac::gs_gpu::mrp::tfrag_triangles_rac2(d, group, xyoff, flat, out, adc);
+    }
+    const std::vector<std::uint32_t>& tie_col(const rac::gs_gpu::mrp::TieDraw& d) override { return rac2::mrp::tie_col(d); }
+    void moby_native_cpu(const rac::gs_gpu::mrp::TieDraw& d, std::vector<std::uint32_t>& mv, std::vector<std::uint32_t>& col) override {
+        rac2::mrp::moby_native_cpu(d, mv, col);
+    }
+    const rac::gs_gpu::mrp::Texture* texture_asset(std::uint64_t hash, int& mip, std::uint64_t& id) override {
+        return rac2::mrp::texture_asset(hash, mip, id);
+    }
+    const rac::gs_gpu::mrp::Texture* world_group_texture(const rac::gs_gpu::mrp::TieTemplate& t, std::uint32_t group, std::uint64_t& id) override {
+        return rac2::mrp::world_group_texture(t, group, id);
+    }
+#endif
     float view_tan_x() override { return view_tan(0); }
     float view_tan_y() override { return view_tan(1); }
     static float view_tan(int i) {

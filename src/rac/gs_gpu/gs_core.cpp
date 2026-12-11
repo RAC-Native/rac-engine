@@ -20,6 +20,15 @@
 
 #include <rac/gs/gs_raster.h>
 
+// The profiler's zones (rac2's core had one: the wait on a slot's fence) through rac::profiler when the game builds the module with
+// it (RAC_KNOB_GS_GPU_PROFILER 1: its zone list must name kDrawFenceWait), else nothing
+#if RAC_GS_GPU_PROFILER
+#include <rac/profiler/host_profiler.h>
+#define RAC_GS_GPU_ZONE(stage) RAC_PROF_ZONE(stage)
+#else
+#define RAC_GS_GPU_ZONE(stage) ((void)0)
+#endif
+
 #if defined(__SSE2__) || defined(_M_X64)
 #include <emmintrin.h>  // (copy_wc's and col_alpha_range's stores and loads; elsewhere their plain loops, the same results)
 #define RAC_GS_GPU_SSE2 1
@@ -811,7 +820,7 @@ void GsCore::begin_slot() {
     if (s.submitted) {
         const auto t0 = std::chrono::steady_clock::now();
         {
-            RAC2_PROF_ZONE(kDrawFenceWait);
+            RAC_GS_GPU_ZONE(kDrawFenceWait);
             dev_->wait_slot(slot_i_);
         }
         st_fence_us_ += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());

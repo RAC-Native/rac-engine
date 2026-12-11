@@ -37,11 +37,7 @@ using rac2::mrp::TiePlan;
 using rac2::mrp::TieStrip;
 using rac2::mrp::TieTemplate;
 using rac2::mrp::TieVertex;
-using rac2::mrp::image_hash;
-using rac2::mrp::moby_native_cpu;
-using rac2::mrp::texture_asset;
-using rac2::mrp::tie_col;
-using rac2::mrp::world_group_texture;
+using rac2::mrp::image_hash;  // (inline in rac2's header: no symbol)
 
 namespace detail {
 static_assert(sizeof(rac::gs::Vertex) == sizeof(rac2::gs::Vertex) && offsetof(rac::gs::Vertex, fog) == offsetof(rac2::gs::Vertex, fog) &&
@@ -53,13 +49,18 @@ inline void to_module(const std::vector<rac2::gs::Vertex>& in, std::vector<rac::
 }
 }  // namespace detail
 
-inline void tie_triangles(const TieDraw& d, std::uint32_t group, std::uint64_t xyoffset, bool flat, std::vector<rac::gs::Vertex>& out) {
+}  // namespace rac::gs_gpu::mrp
+
+// rac2's answers to the module's MRP hooks (gs_gpu::Hooks, docs/gs-g6.md 0c), for the game's Hooks to call: the vertices in the
+// module's layout
+namespace rac::gs_gpu::mrp {
+inline void tie_triangles_rac2(const TieDraw& d, std::uint32_t group, std::uint64_t xyoffset, bool flat, std::vector<rac::gs::Vertex>& out) {
     thread_local std::vector<rac2::gs::Vertex> v;
     v.clear();
     rac2::mrp::tie_triangles(d, group, xyoffset, flat, v);
     detail::to_module(v, out);
 }
-inline bool tfrag_triangles(const TfragDraw& d, std::uint32_t group, std::uint64_t xyoff, bool flat, std::vector<rac::gs::Vertex>& out,
+inline bool tfrag_triangles_rac2(const TfragDraw& d, std::uint32_t group, std::uint64_t xyoff, bool flat, std::vector<rac::gs::Vertex>& out,
                             std::vector<std::uint8_t>* adc) {
     thread_local std::vector<rac2::gs::Vertex> v;
     v.clear();
