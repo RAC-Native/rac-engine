@@ -34,6 +34,7 @@ struct LobbyConfig {
     std::function<Address(const std::string& text, uint16_t default_port, std::string* error)> resolve;
     Address lan_broadcast;
     uint64_t seed = 0;  // tests only (predictable keys and codes)
+    bool drop_in = false;  // the sessions offer engine.drop_in (SessionConfig::drop_in: join, or host, a running game)
 };
 
 struct HostOptions {
