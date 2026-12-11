@@ -248,6 +248,128 @@ void test_leave() {
     CHECK(w.m[0].desyncs.empty() && w.m[1].desyncs.empty());
 }
 
+// drop-in (online.md 9.20): a fourth machine joins the running game at about tick 300 of 600. The host holds the stream at
+// the join's tick T, hands the newcomer its state at T (here: a copy of its sim, the game's transfer), and releases. Every
+// machine's hashes equal a single-machine run in which the new slot is zeros before T and the newcomer's from T.
+void test_drop_in(uint64_t seed, bool reuse) {
+    World w(seed);
+    auto dconfig = [](std::vector<std::string> names, uint64_t s) {
+        SessionConfig c = config(std::move(names), s);
+        c.drop_in = true;
+        c.max_players = 5;
+        return c;
+    };
+    const LockstepConfig lc{kInput, 4, 30, 0, true, 16'667, 5, true};
+    w.m.resize(3);
+    w.m[0].session = Session::host(w.net.create(), dconfig({"H"}, 1));
+    const Address at = w.m[0].session->endpoint().transport().local_address();
+    w.m[1].session = Session::join(w.net.create(), dconfig({"A0", "A1"}, 2), at, w.now);
+    w.m[2].session = Session::join(w.net.create(), dconfig({"B"}, 3), at, w.now);
+    for (int i = 0; i < 40; ++i) w.step_sessions();
+    for (auto& x : w.m) x.session->set_ready(true);
+    for (int i = 0; i < 40; ++i) w.step_sessions();
+    CHECK(w.m[0].session->start(9));
+    for (int i = 0; i < 40; ++i) w.step_sessions();
+    for (auto& x : w.m) {
+        x.ls = std::make_unique<Lockstep>(*x.session, lc);
+        CHECK(x.ls->valid() && x.ls->slot_count() == 5);
+        x.sim = std::make_unique<Sim>(x.ls->slot_count());
+    }
+    w.net.set_conditions({20'000, 10'000, 0.05, 0.02});
+    const Roster at_start = w.m[0].session->roster();
+    if (reuse) {  // (B leaves at 150: the newcomer then takes B's slot, 3)
+        for (int f = 0; f < 3000 && w.m[2].hashes.size() < 150; ++f) w.frame();
+        w.m[2].session->leave(w.now);
+        w.m[2].alive = false;
+    }
+    for (int f = 0; f < 3000 && w.min_ticks() < 300; ++f) w.frame();
+    // the newcomer
+    w.m.emplace_back();
+    Machine& c = w.m.back();
+    c.session = Session::join(w.net.create(), dconfig({"C"}, 4), at, w.now);
+    c.alive = false;  // (frame() skips it until its Lockstep is made)
+    bool made = false, released = false;
+    uint32_t join_tick = 0;
+    uint8_t joined_member = kNoMember;
+    std::vector<uint8_t> joined_slots;
+    std::vector<uint64_t> host_at_t;  // (the host's hashes before T: the newcomer's history starts at T)
+    for (int f = 0; f < 6000 && (!released || w.min_ticks() < 600); ++f) {
+        if (!made) {
+            c.session->update(w.now);
+            SessionEvent e;
+            bool started = false;
+            while (c.session->poll(e)) started = started || e.kind == SessionEvent::Kind::kStarted;
+            if (started) {
+                CHECK(c.session->joined_running());
+                c.ls = std::make_unique<Lockstep>(*c.session, lc);
+                CHECK(c.ls->valid() && c.ls->waiting());
+                c.sim = std::make_unique<Sim>(c.ls->slot_count());
+                made = true;
+            }
+        }
+        w.frame();
+        if (made && !c.alive) {  // (its Lockstep before the host's state: only its session's traffic, no ticks)
+            c.ls->update(w.now);
+            SessionEvent e;
+            while (c.ls->poll(e)) {
+            }
+        }
+        SlotEvent se;
+        while (w.m[0].ls->poll_slot_event(se)) {
+            join_tick = se.tick;
+            joined_member = se.member;
+            joined_slots = se.slots;
+        }
+        // the host held at T: the newcomer takes the host's state there (the game's transfer), then the stream goes on
+        if (!released && made && w.m[0].ls->holding() && !c.ls->waiting()) {
+            CHECK(c.ls->tick() == join_tick);
+            *c.sim = *w.m[0].sim;
+            c.hashes.assign(w.m[0].hashes.begin(), w.m[0].hashes.end());
+            c.alive = true;
+            w.m[0].ls->release();
+            released = true;
+        }
+    }
+    CHECK(released);
+    if (!reuse) {  // a machine without drop-in is told the game runs, and changes nothing
+        auto late = Session::join(w.net.create(), config({"D"}, 5), at, w.now);
+        bool refused = false;
+        for (int f = 0; f < 200 && !refused; ++f) {
+            w.frame();
+            late->update(w.now);
+            SessionEvent e;
+            while (late->poll(e)) refused = refused || (e.kind == SessionEvent::Kind::kEnded && e.reason == Reason::kSessionRunning);
+        }
+        CHECK(refused);
+    }
+    CHECK(w.min_ticks() >= 600);
+    CHECK(joined_member == c.session->member());
+    CHECK(join_tick >= 300);
+    CHECK(joined_slots.size() == 1 && joined_slots[0] == (reuse ? 3 : 4));
+    // every live machine the same, and the reference: the original players from the delay (B to its leave: compared up to
+    // there only when it stays), the newcomer from T
+    Sim sim(5);
+    bool same = true;
+    for (uint32_t t = 0; t < 600 && same; ++t) {
+        std::vector<uint8_t> in(5 * kInput, 0);
+        if (t >= 4)
+            for (const SessionPlayer& p : at_start.players)
+                if (!reuse || p.member != w.m[2].session->member()) press(p.member, p.local_index, t, in.data() + p.slot * kInput);
+        if (t >= join_tick) press(joined_member, 0, t, in.data() + joined_slots[0] * kInput);
+        sim.step(in);
+        if (!reuse || t >= 300)  // (with B gone, its records up to its leave are not modelled here: compare the machines below)
+            same = w.m[0].hashes[t] == sim.hash() || reuse;
+    }
+    if (!reuse) CHECK(same);
+    for (auto& x : w.m) {
+        if (!x.alive) continue;
+        bool eq = x.hashes.size() >= 600;
+        for (size_t t = 0; t < 600 && eq; ++t) eq = x.hashes[t] == w.m[0].hashes[t];
+        CHECK(eq);
+        CHECK(x.desyncs.empty());
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -255,5 +377,7 @@ int main() {
     test_desync();
     test_leave();
     test_dedicated();
+    test_drop_in(41, false);
+    test_drop_in(42, true);
     return finish("net_lockstep");
 }

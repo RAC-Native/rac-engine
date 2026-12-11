@@ -56,6 +56,9 @@ struct SessionConfig {
     EndpointConfig endpoint;               // (listen is set by host() / join())
     std::vector<std::string> local_names;  // this machine's players (one at least; none: a dedicated host)
     uint8_t max_players = 4;               // (the host's counts)
+    // drop-in (online.md 9.20): this machine can join a running game, and a host with it admits a JOIN while the game runs
+    // when the joiner and every member have it too (engine.drop_in in the Hello). Off: a running host says "running"
+    bool drop_in = false;
 };
 
 struct SessionEvent {
@@ -64,6 +67,7 @@ struct SessionEvent {
         kRosterChanged,  // the table changed (roster())
         kStarted,        // the host started the game: seed, settings and the table are final
         kMemberLeft,     // a member left (its players are gone from the next table)
+        kMemberJoined,   // the host: a member joined the running game (drop-in; its players are in the table)
         kMessage,        // a game message: member is the sender
         kEnded,          // the session is over for this machine (reason)
     };
@@ -90,6 +94,8 @@ public:
     uint8_t member() const { return member_; }  // kNoMember until a guest is welcomed
     const Roster& roster() const { return roster_; }
     bool ended() const { return ended_; }
+    // a guest that joined a game already running (drop-in): its Lockstep starts at the tick the host gives it
+    bool joined_running() const { return joined_running_; }
 
     void set_ready(bool ready);
     // this machine's local players, in the lobby (a player pressing Start on another pad, or one leaving the couch): the
@@ -145,7 +151,10 @@ private:
     uint8_t member_ = kNoMember;
     bool ready_ = false;
     bool ended_ = false;
+    bool joined_running_ = false;
+    uint64_t seed_ = 0;  // the host's, from start(): a drop-in member's kStart
     PeerId host_peer_ = kNoPeer;
+    bool drop_in_ok(PeerId joiner) const;
     std::vector<Member> members_;  // the host's: the guests
     Roster roster_;
     std::deque<SessionEvent> events_;
