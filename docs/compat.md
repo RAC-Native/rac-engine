@@ -38,6 +38,8 @@ Not checked anywhere yet: macOS (no Mac on this machine, no cross toolchain); Wi
 
 Branches waiting for a game's gate (each now inside `engine-1.0`; kept until `main` holds them):
 
+`a4` to `a5-vu0` merged into `engine-1.0` on 2026-12-11, after RAC3's A5 gate passed on rac3 `5ccb3a5` with `a5-vu0` `b3f18da`. `tests/build`: with rac1's description (default modules, 11 objects) and rac2's (`NO_GL`, 4) every object the same as `engine-1.0`'s before the merge; with rac1's modules plus `ps2` (18) and rac3's (16) every object the same as `a5-vu0`'s; rac3's 9 objects outside `ps2` the same as `engine-1.0`'s. Deadlocked's description is not on `engine-1.0`. `a5-sif` and `a5-forms` are not merged yet (RAC3 is gating `a5-forms` `030732c`).
+
 | branch | for | what it changes | checked here |
 |---|---|---|---|
 | `modules` | rac1's first attachment | `RAC_GAME_MODULES`; `rac::vk_safety` a target of its own, which `rac::vk` links | with rac3's description every object byte-identical to `9512332`'s; rac1's five first modules configure and compile (at `9512332` the configure stops: it asks for the profiler's zones) |
