@@ -784,6 +784,18 @@ void Gs::sink_prim(Primitive& p) {
 }
 
 
+void Gs::emit(Primitive& p, bool runs) {
+    if (!runs) {
+        flush_run();
+        if (prim_sink_) prim_sink_(p);
+        else prims_.push_back(p);
+        return;
+    }
+    std::swap(kick_, p);  // (sink_prim takes the run's place from kick_)
+    sink_prim(kick_);
+    std::swap(kick_, p);
+}
+
 // (gif) a PACKED tag of ST, RGBAQ, XYZF2 vertices (the VU programs' triangle strips and lists), whole in this transfer: its
 // triangles made at once, as vertex_kick makes them (the state, its textures and mip levels worked out once for the
 // triangles that share them). `q` its first quadword.

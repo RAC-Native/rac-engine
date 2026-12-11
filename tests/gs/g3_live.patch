@@ -15,7 +15,7 @@ diff -ru a/CMakeLists.txt b/CMakeLists.txt
 diff -ru a/runtime/gs/gs_emu.cpp b/runtime/gs/gs_emu.cpp
 --- a/runtime/gs/gs_emu.cpp
 +++ b/runtime/gs/gs_emu.cpp
-@@ -10,6 +10,14 @@
+@@ -10,6 +10,36 @@
  
  #include <runtime/kernel/ee_memory.h>
  
@@ -26,11 +26,49 @@ diff -ru a/runtime/gs/gs_emu.cpp b/runtime/gs/gs_emu.cpp
 +__attribute__((weak)) void g3_live_vsync(const uint8_t*, const uint64_t*, const uint64_t*) {}
 +int g3_live_game = 0;  // (rc_gpu.cpp's records, emit_2d: primitives rac2 draws itself, not from the GIF data the engine has)
 +__attribute__((weak)) void g3_live_prim(int, uint64_t, bool, uint64_t, uint64_t, uint64_t, const void*, size_t, size_t, int) {}
++// (G4 step 2) a primitive rac2 makes itself (g3_live_game: its records' -- the 2D calls, the particles; the sky), as plain fields;
++// the engine's replica takes it where rac2's does (G3Prim: the same layout in rac-engine tests/gs/g3_live.cpp)
++struct G3Prim {
++    int type;
++    const uint64_t* st;  // DrawState's 17 words
++    const void* v;
++    size_t n, stride;
++    int vu;
++    uint32_t vu_start;
++    uint64_t marks;
++    int clip, tex, tex_frame, mip_lo, mip_n;
++    const uint64_t* mip_tex0;
++    int runs;
++};
++__attribute__((weak)) void g3_live_emit(const G3Prim&) {}
++static void g3_emit(const rac2::gs::Primitive& p, bool runs) {
++    static_assert(sizeof(rac2::gs::DrawState) == 17 * 8);
++    G3Prim g{p.type, reinterpret_cast<const uint64_t*>(&p.st), p.v.data(), p.v.size(), sizeof(rac2::gs::Vertex), p.vu ? 1 : 0, p.vu_start,
++             (p.moby ? 1u : 0u) | (p.wide ? 2u : 0u) | (uint64_t{p.sub} << 2) | (uint64_t{p.fx} << 8) | (uint64_t{p.fx_id} << 32), p.clip ? 1 : 0,
++             p.tex != nullptr ? 1 : 0, p.tex_frame ? 1 : 0, p.mip_lo, p.mip_n, p.mip_tex0, runs ? 1 : 0};
++    g3_live_emit(g);
++}
 +
  #if defined(__aarch64__) || defined(__arm64__)
  #include <sse2neon.h>
  #else
-@@ -1907,6 +1915,7 @@
+@@ -1012,6 +1042,7 @@
+         const std::shared_ptr<const mrp::SkyFrame> s = std::move(sky_);
+         sky_.reset();
+         mrp::sky_primitives(*s, sky_tex_ ? &sky_st_tex_ : nullptr, sky_flat_ ? &sky_st_flat_ : nullptr, sky_off_, sky_decodes_, [this](Primitive& p) {
++            if (this == &gs_global()) g3_emit(p, false);
+             if (prim_sink_) {
+                 prim_sink_(p);
+             } else {
+@@ -1691,6 +1722,7 @@
+ // (the MRP's 2D) the reader's primitive into the sink, in the place of the replica's (kick_'s storage, as sink_prim takes it)
+ void Gs::emit_2d(Primitive& p) {
+     if (scr_prim_ >= 0) screen_picture();
++    if (this == &gs_global() && g3_live_game != 0) g3_emit(p, true);
+     std::swap(kick_, p);
+     sink_prim(kick_);
+     std::swap(kick_, p);
+@@ -1907,6 +1939,7 @@
      std::memcpy(dst, rd_.data() + rd_pos_, n * 16);
      rd_pos_ += n * 16;
      rd_left_ -= n * 16;
@@ -38,7 +76,7 @@ diff -ru a/runtime/gs/gs_emu.cpp b/runtime/gs/gs_emu.cpp
      return n;
  }
  
-@@ -2244,6 +2253,7 @@
+@@ -2244,6 +2277,7 @@
  }
  
  void Gs::gif(const uint8_t* p, uint32_t qwc) {
@@ -46,7 +84,7 @@ diff -ru a/runtime/gs/gs_emu.cpp b/runtime/gs/gs_emu.cpp
      gif_switch_path(gif_tag_path());
      if (mirror_ != nullptr) mirror_->gif(p, qwc);
      if (world_gif_ != nullptr) world_gif_(p, qwc);
-@@ -2938,3 +2948,9 @@
+@@ -2938,3 +2972,9 @@
  }
  
  }  // namespace rac2::gs
@@ -98,7 +136,26 @@ diff -ru a/runtime/recomp/rc_gpu.cpp b/runtime/recomp/rc_gpu.cpp
      if (k != Stage::kTie && !g_tie_batch.empty()) tie_batch_flush(gs);
      if (k == Stage::kChainEnd) {  // (a VIF1 chain ended: vif1_chain)
          gs.gif_chain_end();
-@@ -2594,7 +2602,11 @@
+@@ -2037,10 +2045,16 @@
+                              static_cast<unsigned long long>(g_wchain_ends), static_cast<unsigned long long>(g_wchain_regs_seen[1]),
+                              static_cast<unsigned long long>(g_wchain_regs_seen[0]));
+         }
+-        gs.squeeze_frame();
+-        mrp::chain_2d_vsync(gs);
+         gs::Pcrtc c;
+         std::memcpy(&c, d, sizeof c);
++        {  // (G3 live, scratch only: the GS stage's thread, where the replica is, before its squeeze_frame as on the vsync's)
++            const uint64_t c7[7] = {c.pmode, c.smode2, c.dispfb1, c.display1, c.dispfb2, c.display2, c.bgcolor};
++            uint64_t regs[gs::Gs::kRegs];
++            gs.regs_get(regs);
++            g3_live_vsync(gs.vram(), regs, c7);
++        }
++        gs.squeeze_frame();
++        mrp::chain_2d_vsync(gs);
+         if (g_gs_thread.split()) {
+             upload_bytes_handed();
+             DrawStage::Item& it = g_gs_thread.draw_.next_item();
+@@ -2594,7 +2608,11 @@
      const bool check = mrp::d2_mode() == 2;
      static_assert(sizeof(mrp::D2Quad) % 16 == 0);
      if (g_gs_thread.on()) g_gs_thread.put(Stage::kD2, q, sizeof(mrp::D2Quad) / 16, check ? 1u : 0u);
@@ -111,7 +168,7 @@ diff -ru a/runtime/recomp/rc_gpu.cpp b/runtime/recomp/rc_gpu.cpp
      if (check) return false;
      mrp::d2_sent();
      g_tag_pending = false;
-@@ -3020,6 +3032,8 @@
+@@ -3020,6 +3038,8 @@
      gs.set_batch_runs(g_backend != nullptr && (runs_env == nullptr || std::strcmp(runs_env, "0") != 0));
      gs.set_primitive_sink([&gs](gs::Primitive& p) {
          g_prims += p.type == 3 && p.v.size() > 3 ? p.v.size() / 3 : 1;
@@ -120,11 +177,11 @@ diff -ru a/runtime/recomp/rc_gpu.cpp b/runtime/recomp/rc_gpu.cpp
          if (mrp::world_state_check() != 0) world_check_prim(p);
          if (g_stats_on) {
              Stat& st = g_stats[static_cast<uint32_t>(p.st.frame & 0x3fffffffu)];
-@@ -3301,6 +3315,12 @@
+@@ -3301,6 +3321,12 @@
      mrp::world_chain_vsync();
      mrp::fx_vsync();
      mrp::d2_vsync();
-+    {  // (G3 live, scratch only: RAC2_GS_THREAD=0, the replica on this thread)
++    if (!g_gs_thread.on()) {  // (G3 live, scratch only: RAC2_GS_THREAD=0, the replica on this thread; else the GS stage's kVsync)
 +        const uint64_t c7[7] = {c.pmode, c.smode2, c.dispfb1, c.display1, c.dispfb2, c.display2, c.bgcolor};
 +        uint64_t regs[gs::Gs::kRegs];
 +        gs::gs_global().regs_get(regs);

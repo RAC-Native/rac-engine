@@ -382,3 +382,17 @@ marked; rac2's own 1,260, 1,252, 1,500. Negative control, the marks withheld (`G
 on, the 2D calls' quads join the runs of the GIF data's quads in rac2's replica (the same state): those runs differ until step 2.
 Next (step 2): the records -- the sky, the 2D calls, the particles, the ties, mobys and tfrags -- to the engine's side, through
 the module's types (rac2 aliases them).
+
+**Step 2a (the primitives rac2 makes itself, types 0-6).** The module's replica takes a game's own primitive where a kick's would
+go: `Gs::emit(p, runs)` (rac2's `emit_2d`: into the open run if it draws as the run does; `runs` false, its sky's: the run closed,
+then straight to the sink). The patch hands each such primitive of rac2's (its 2D calls' quads, its particles, its sky's
+clip-space triangles) to `g3_live_emit` as plain fields; the engine's side rebuilds it -- rac2's state, vertices and marks, its
+textures the engine's own decodes of the same memory (`texture_at_kick`) -- and emits it. The comparison now covers them.
+`RAC2_RENDERER=mrp`, runs on, levels 7, 2 and 11, 60 vsyncs: every vsync after the first the same (103,740, 325,066 and 114,897
+primitives; 1,260, 1,252 and 1,500 of them rac2's own). Negative control, `G3_LIVE_NO_EMIT=1`: no vsync the same.
+
+With `RAC2_GS_THREAD=0` rac2's MRP records are off (its `gpu_install` sets the record sinks only with the GS stage's thread), so
+the ties, mobys and tfrags go through VU1 and the GIF data. With the thread on (`RAC2_GS_THREAD=1 RAC2_DRAW_THREAD=0`; the patch's
+vsync seam then sits in the GS stage's `kVsync`, the replica's thread) level 7's 30 vsyncs: 29 the same, with 13,434 primitives of
+types 9 and 10 (a tie, moby or tfrag record's group) rac2 has that the engine is not given yet. Those carry rac2's records
+(`mrp::TieDraw`, `TfragDraw`): step 2b moves the records' types into the module first (rac2 aliases them), then hands them over.

@@ -188,6 +188,10 @@ public:
     uint64_t skipped_tags() const { return skipped_tags_; }
     // (the game, Hooks::chain_tag) a primitive into the kept list, in the primitives' order (rac2: type 8, the host's 3D)
     void add_primitive(Primitive&& p) { prims_.push_back(std::move(p)); }
+    // The game's own primitive (one it makes from its records, not from GIF data: rac2's 2D calls, particles, sky), handed on
+    // where a kick's would be: into the open run of triangles if it draws as the run does (runs), else after the run is closed
+    // (!runs: straight to the sink). Its state, vertices, textures and marks are the game's (kick_textures makes the textures).
+    void emit(Primitive& p, bool runs = true);
 
     const std::vector<Primitive>& primitives() const { return prims_; }
     // Each primitive handed to `sink` at its kick instead of kept (drawn there and then: a later texture read sees it). The
