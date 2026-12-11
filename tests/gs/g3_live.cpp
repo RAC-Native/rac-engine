@@ -23,6 +23,15 @@ std::uint64_t program_hash(std::uint32_t prog);
 namespace rac2::gs {
 float hud_squeeze();
 }
+namespace rac2::mrp {  // (G3_LIVE_STATE=1: printed at the window's start, what rac2's core is told of the MRP)
+int chain_2d_mode();
+int tfrag_mode();
+extern bool g_tfrag_gpu;
+int moby_draw_mode();
+bool world_native_on();
+bool texture_assets_start();
+bool world_assets_start();
+}
 
 namespace {
 
@@ -66,8 +75,15 @@ struct Live {
         if (!core) return fail(error);
         eng = std::make_unique<g3e::EngineSide>();
         eng->core = core.get();
+        // (as rac2's rc_gpu.cpp sets its replica with a GPU backend: consecutive triangles of one state as one primitive; G3_LIVE_RUNS=0 not)
+        const char* runs = std::getenv("G3_LIVE_RUNS");
+        eng->gs.set_batch_runs(runs == nullptr || std::strcmp(runs, "0") != 0);
         std::memcpy(eng->gs.vram(), vram, kVram);
         eng->gs.regs_set(regs);
+        if (std::getenv("G3_LIVE_STATE") != nullptr)
+            std::fprintf(stderr, "[g3-live] rac2's MRP state: chain_2d %d tfrag %d (gpu %d) moby_draw %d world_native %d texture_assets %d world_assets %d\n",
+                         rac2::mrp::chain_2d_mode(), rac2::mrp::tfrag_mode(), rac2::mrp::g_tfrag_gpu ? 1 : 0, rac2::mrp::moby_draw_mode(),
+                         rac2::mrp::world_native_on() ? 1 : 0, rac2::mrp::texture_assets_start() ? 1 : 0, rac2::mrp::world_assets_start() ? 1 : 0);
         std::fprintf(stderr, "[g3-live] the engine's GS on %s (local read %d), from vsync %ld for %ld\n", g3e::g_dev.name.c_str(),
                      g3e::g_dev.local_read, from, vsyncs);
         return true;

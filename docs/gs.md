@@ -336,20 +336,21 @@ what step 1 recorded -- `gs_global()`'s gif calls, its local -> host reads, each
 `tests/gs/g3_live.cpp`, which `tests/gs/g3_live.sh` builds with the engine's replica, core and Vulkan device (rac2 links the
 Vulkan loader itself: the engine's device through a no-op `volk.h`); the patch's CMake option `G3_LIVE_OBJECTS` links them into
 `rac2-boot` and `rac2-native`. The engine's side lives in `tests/gs/g3_engine.h`, shared with G2b and `--replay`. Run with
-`RAC2_RENDERER=replica` (the engine's core has no MRP) and `RAC2_GS_THREAD=0` (the replica on the vsync's thread).
+`RAC2_RENDERER=replica` (the engine's core has no MRP) and `RAC2_GS_THREAD=0` (the replica on the vsync's thread). A game that
+puts the engine's GS behind a GPU backend sets its replica's `set_batch_runs` as rac2 does: the pictures depend on it.
 
 **A/B (headless `rac2-boot`, `RAC2_GPU_GS=1`):** rac2's GS on its device and the engine's on a second one, both pictures dumped at
 every vsync (`RAC2_DUMP_PICTURE`, `G3E_DUMP_PICTURE`: the engine's core reads the `G3E_` prefix here), compared by
 `tests/gs/g3_pictures.py`. Vsyncs 3600 to 3720 of levels 1, 2, 7, 11 and 22 on the 890M, the tours' scripted pad and
-`RAC2_VCLOCK=1`: the gif calls are as many as step 1's captures had (level 7: 187,399; level 1: 345,335), and 594 of the 600
-pictures are rac2's to the byte. The other six:
-- each window's first picture (five): the engine starts from rac2's replica's memory, which on the GPU's GS lacks the frames the
-  GPU drew; the first picture shows such a frame. From the second on the engine shows its own.
-- level 2, vsync 3608: 5 pixels, each channel within 1 (a small yellow effect near the centre). The same from a window starting at
-  3500, with rac2's draw thread off, with the engine given rac2's VU program hashes and HUD squeeze (`Rac2Hooks`), and with
-  `RAC2_MRP_FX=0`; both sides are deterministic. Step 1's replay of the same window had the memory equal at every vsync, so the
-  difference is in what live play gives rac2's core and not the engine's: rac2's replica's primitive marks are the first
-  suspect (G4 puts them behind the hooks). Open.
+`RAC2_VCLOCK=1`: the gif calls are as many as step 1's captures had (level 7: 187,399; level 1: 345,335), and 595 of the 600
+pictures are rac2's to the byte; the other five are each window's first picture: the engine starts from rac2's replica's
+memory, which on the GPU's GS lacks the frames the GPU drew, and the first picture shows such a frame (from the second on the
+engine shows its own).
+The first run had a sixth: level 2, vsync 3608, 5 pixels within 1. rac2's `rc_gpu.cpp` sets its replica's `set_batch_runs(true)`
+with a GPU backend (consecutive triangles of one state as one primitive), the engine's side did not: the same triangles drawn
+in other batches round a blended effect differently. `g3_live.cpp` now batches as rac2 does (`G3_LIVE_RUNS=0` not), and the
+picture is rac2's. (rac2's VU program hashes and HUD squeeze are handed to the engine's core too, `Rac2Hooks`: they changed
+nothing here.)
 Negative control: `G3_LIVE_DROP=5` (every fifth gif call not given to the engine) makes no picture match.
 
 **In its place (`rac2-native`, `G3_LIVE_SHOW=1`):** the engine's GS made on the window renderer's own device (rac2's
