@@ -1,5 +1,5 @@
 # src/rac/net: online and LAN play's transport and sessions (docs/online.md section 9), namespace rac::net. Opt-in
-# (RAC_ENGINE_OPT_IN_MODULES): a game that leaves RAC_GAME_MODULES unset does not get it unless it sets RAC_GAME_OPT_IN net;
+# (RAC_ENGINE_OPT_IN_MODULES): a game that leaves RAC_GAME_MODULES unset lacks it unless it sets RAC_GAME_OPT_IN net;
 # a game that lists its modules names `net` to have it. New code, no game's:
 #   rac/net/wire.h        the bytes: little-endian numbers, LEB128 varints, a bounds-checked Reader (header-only)
 #   rac/net/address.h     IPv4 / IPv6 / loopback addresses
