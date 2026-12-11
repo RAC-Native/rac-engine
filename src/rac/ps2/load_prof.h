@@ -4,8 +4,7 @@
 #ifndef RAC_PS2_LOAD_PROF_H
 #define RAC_PS2_LOAD_PROF_H
 
-#include <rac/core/env.h>
-#include <rac/ps2/ns.h>
+#include <rac/ps2/ns.h>  // (and RAC_PS2_ENV_PREFIX, rac::ps2's public definition: the game's units include this header)
 
 #include <chrono>
 #include <cstdio>
@@ -14,7 +13,7 @@
 namespace RAC_PS2_NS {
 
 inline bool load_prof_on() {
-    static const bool on = std::getenv(RAC_ENV("LOAD_PROF")) != nullptr && std::atoi(std::getenv(RAC_ENV("LOAD_PROF"))) != 0;
+    static const bool on = std::getenv(RAC_PS2_ENV_PREFIX "LOAD_PROF") != nullptr && std::atoi(std::getenv(RAC_PS2_ENV_PREFIX "LOAD_PROF")) != 0;
     return on;
 }
 
