@@ -446,3 +446,8 @@ primitive that leaves one unset (CLAMP after a tfrag group, TEX0 on an untexture
 hands each such write (`write_reg` while not reading GIF data) to the engine's replica (`g3_live_reg`; `G3_LIVE_NO_REGS=1` the
 control). Then every vsync after the first the same, whole state included. Pictures, 60 vsyncs from 3600: levels 2 and 11 58 of
 60 the same (the window's first two); level 7 still 25 (its differences tfrag-bound: with `RAC2_MRP_TFRAG=0` 19 of 20 the same).
+Level 7's differences are the engine's core's warm-up, not a fault: a window from vsync 3300 for 360 has every picture after the
+133rd the same (225 in a row, 3434 to 3660 -- the 60 from 3600 that differed in a window starting there included); rac2's core
+had drawn the level since its start (its templates' buffer, filled every 120 vsyncs, `kTieTplEvery`, the likeliest). So with the
+MRP on, records and all, the engine's core draws rac2's pictures: levels 2 and 11 from their third picture, level 7 once warm.
+G4.3 closed; G4.4 is the MRP in the facade (its device's `init_mrp`), so a game's build needs no device of rac2's.
