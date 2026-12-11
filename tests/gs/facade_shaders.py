@@ -24,5 +24,5 @@ for a, b in CHANGES:
         sys.exit(f"facade_shaders: {a!r} found {n} times in gs_main.glsl")
     text = text.replace(a, b)
 (out / "gs_main.glsl").write_text(text)
-for f in ["gs_vert.glsl", "gs.vert", "gs.frag", "gs_early.frag", "gs_fetch.frag", "gs_dst.frag"]:
+for f in ["gs_vert.glsl", "gs.vert", "gs.frag", "gs_early.frag", "gs_fetch.frag", "gs_dst.frag", "mrp_gs.vert", "mrp_gsz.vert"]:
     shutil.copy(src / f, out / f)

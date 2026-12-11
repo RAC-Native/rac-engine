@@ -159,6 +159,13 @@ struct Live {
             g3e::g_spv.emplace_back(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
             if (g3e::g_spv.back().empty()) return fail(std::string("no ") + f + ".spv");
         }
+        for (const char* f : {"mrp_gs.vert", "mrp_gsz.vert"}) {  // (G4.4, the facade's MRP frame: both, or none)
+            std::ifstream in(std::string(dir) + "/" + f + ".spv", std::ios::binary);
+            std::vector<char> b{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+            if (b.empty()) break;
+            g3e::g_spv.push_back(std::move(b));
+        }
+        if (g3e::g_spv.size() == 6) g3e::g_spv.pop_back();
         static Rac2Hooks hooks;
         if (std::getenv("G3_LIVE_NO_HOOKS") == nullptr) rac::gs_gpu::set_hooks(&hooks);
         std::string error;

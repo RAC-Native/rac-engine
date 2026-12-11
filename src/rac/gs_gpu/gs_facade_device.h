@@ -18,6 +18,9 @@ enum : rac::gpu::ShaderId {
     kEarly = 3,  // gs_early.frag (kGsPipeEarlyZ)
     kFetch = 4,  // gs_fetch.frag (kGsPipeFetch: the texture is the target's pixel)
     kDst = 5,    // gs_dst.frag (kGsPipeDst: a texture and the target's pixel)
+    // (the MRP's frame, init_mrp: both given, or no MRP; G4.4)
+    kMrpGs = 6,   // mrp_gs.vert (kGsPipeMrp: the depth from 1 / w)
+    kMrpGsz = 7,  // mrp_gsz.vert (kGsPipeMrpZ: the depth from the GS's Z through the frame's fit)
 };
 
 // The device over `d` (made, not initialised: the core does it, with the shaders `blobs`, ids above, and one vertex layout).

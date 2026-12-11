@@ -130,13 +130,18 @@ inline std::unique_ptr<rac::gpu::Device> facade_device(std::string& error) {
 inline std::vector<rac::gpu::ShaderBlob> facade_shaders() {
     using rac::gpu::ShaderStage;
     namespace F = rac::gs_gpu::facade;
-    return {
+    std::vector<rac::gpu::ShaderBlob> v = {
         {F::kVert, ShaderStage::Vertex, g_spv[0].data(), g_spv[0].size(), "main", {1, 1, 1}},
         {F::kFrag, ShaderStage::Fragment, g_spv[1].data(), g_spv[1].size(), "main", {1, 1, 1}},
         {F::kEarly, ShaderStage::Fragment, g_spv[2].data(), g_spv[2].size(), "main", {1, 1, 1}},
         {F::kFetch, ShaderStage::Fragment, g_spv[3].data(), g_spv[3].size(), "main", {1, 1, 1}},
         {F::kDst, ShaderStage::Fragment, g_spv[4].data(), g_spv[4].size(), "main", {1, 1, 1}},
     };
+    if (g_spv.size() >= 7) {  // (G4.4: the MRP frame's vertex shaders, mrp_gs.vert and mrp_gsz.vert)
+        v.push_back({F::kMrpGs, ShaderStage::Vertex, g_spv[5].data(), g_spv[5].size(), "main", {1, 1, 1}});
+        v.push_back({F::kMrpGsz, ShaderStage::Vertex, g_spv[6].data(), g_spv[6].size(), "main", {1, 1, 1}});
+    }
+    return v;
 }
 inline std::unique_ptr<rac::gpu::Device> g_engine_dev;
 inline std::unique_ptr<rac::gs_gpu::GsRenderer> make_engine(std::string& error) {

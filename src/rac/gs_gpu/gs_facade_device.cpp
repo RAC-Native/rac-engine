@@ -19,6 +19,10 @@
 //              (loaded). The core never re-uploads a texture a draw of the same slot used before, so the order is the same picture.
 //   upload_rows / read_rows   upload_rect / read_rect, through the copy and blit_image (nearest) at another scale
 //   copy_regions, present_copy, present_upload, clear_texture, clear_depth, read_image   copy_regions, clear_image, upload_rect, sample
+//   (G4.4, the MRP's frame: init_mrp with mrp_gs.vert and mrp_gsz.vert among the shaders) MrpTarget: Target; MrpDepth: Depth;
+//              kGsPipeMrp / kGsPipeMrpZ -> those vertex shaders; clear_target, copy_image, blit_image, present_begin / end ->
+//              clear_image, copy_regions, blit_image, sample; sampled(): the image's last use a sample() (rac2's layout
+//              SHADER_READ_ONLY). Not yet: the ties' and tfrags' GPU paths, the ambient occlusion, instanced draws, present_view
 #include <rac/facade/gpu_device.h>
 
 #ifndef RAC_GS_GPU_DEVICE_NS
@@ -26,7 +30,7 @@
 #include <rac/gs_gpu/gs_facade_device.h>
 #else
 namespace RAC_GS_GPU_DEVICE_NS::facade {
-enum : rac::gpu::ShaderId { kVert = 1, kFrag = 2, kEarly = 3, kFetch = 4, kDst = 5 };  // (gs_facade_device.h's)
+enum : rac::gpu::ShaderId { kVert = 1, kFrag = 2, kEarly = 3, kFetch = 4, kDst = 5, kMrpGs = 6, kMrpGsz = 7 };  // (gs_facade_device.h's)
 }
 #endif
 
@@ -48,9 +52,13 @@ struct ABuf final : R::GsBuffer {
 };
 struct AImg final : R::GsImage {
     G::Image* im = nullptr;
+    bool sampled = false;  // (its last use sample(): rac2's SHADER_READ_ONLY layout, GsDevice::sampled)
 };
 G::Buffer* fb(const R::GsBuffer* b) { return static_cast<const ABuf*>(b)->b; }
 G::Image* fi(R::GsImage* i) { return i != nullptr ? static_cast<AImg*>(i)->im : nullptr; }
+void used(R::GsImage* i, bool sampled) {  // (an image's use: sampled, or another -- drawn into, copied, cleared)
+    if (i != nullptr) static_cast<AImg*>(i)->sampled = sampled;
+}
 
 class FacadeGsDevice final : public R::GsDevice {
 public:
@@ -107,7 +115,9 @@ public:
         case R::GsImageKind::Depth: k = G::ImageKind::Depth; break;
         case R::GsImageKind::Texture: k = G::ImageKind::Texture; break;
         case R::GsImageKind::Present: k = G::ImageKind::Picture; break;
-        default: return nullptr;  // (the MRP's)
+        case R::GsImageKind::MrpTarget: if (!caps_.mrp) return nullptr; k = G::ImageKind::Target; break;
+        case R::GsImageKind::MrpDepth: if (!caps_.mrp) return nullptr; k = G::ImageKind::Depth; break;
+        default: return nullptr;
         }
         G::Image* im = d_.make_image(k, w, h, 1, 1);
         if (im == nullptr) return nullptr;
@@ -136,17 +146,23 @@ public:
         const float black[4] = {0, 0, 0, 0};
         d_.clear_image(fi(tex), black);
         d_.sample(fi(tex));
+        used(tex, true);
     }
-    void clear_depth(R::GsImage* depth) override { d_.clear_depth(fi(depth), 0.0f); }
+    void clear_depth(R::GsImage* depth) override {
+        d_.clear_depth(fi(depth), 0.0f);
+        used(depth, false);
+    }
     void upload_rows(R::GsImage* target, R::GsImage* copy, const R::GsBuffer* src, std::uint64_t off, std::uint32_t w, std::uint32_t y0,
                      std::uint32_t y1, float sx, float sy) override {
         const std::uint32_t h = y1 - y0;
+        used(target, false);
         if (sx == 1.0f && sy == 1.0f) {
             d_.upload_rect(fi(target), {0, static_cast<std::int32_t>(y0), w, h}, fb(src), off);
             return;
         }
         // through the copy (unscaled, at its top), blitted up
         d_.upload_rect(fi(copy), {0, 0, w, h}, fb(src), off);
+        used(copy, false);
         const auto cw = static_cast<std::int32_t>(target->w), ch = static_cast<std::int32_t>(target->h);
         const std::int32_t dy0 = std::clamp(static_cast<std::int32_t>(std::lround(static_cast<float>(y0) * sy)), 0, ch);
         const std::int32_t dx1 = std::clamp(static_cast<std::int32_t>(std::lround(static_cast<float>(w) * sx)), 0, cw);
@@ -158,9 +174,11 @@ public:
         for (std::size_t i = 0; i < regions.size(); ++i) r[i] = {regions[i].x, regions[i].y, regions[i].x, regions[i].y, regions[i].w, regions[i].h};
         if (!r.empty()) d_.copy_regions(fi(target), fi(copy), r.data(), static_cast<std::uint32_t>(r.size()));
         d_.sample(fi(copy));
+        used(target, false), used(copy, true);
     }
     void read_rows(R::GsImage* target, R::GsImage* copy, std::uint32_t w, std::uint32_t y0, std::uint32_t y1, float sx, float sy, R::GsBuffer* dst) override {
         G::Image* src = fi(target);
+        used(target, false);
         if (sx != 1.0f || sy != 1.0f) {  // down to 1x through the copy
             const auto cw = static_cast<std::int32_t>(target->w), ch = static_cast<std::int32_t>(target->h);
             const std::int32_t sy0 = std::clamp(static_cast<std::int32_t>(std::lround(static_cast<float>(y0) * sy)), 0, ch);
@@ -169,6 +187,7 @@ public:
             d_.blit_image(src, {0, sy0, static_cast<std::uint32_t>(sx1), static_cast<std::uint32_t>(sy1 - sy0)}, fi(copy),
                           {0, static_cast<std::int32_t>(y0), w, y1 - y0}, false);
             src = fi(copy);
+            used(copy, false);
         }
         d_.read_rect(src, {0, static_cast<std::int32_t>(y0), w, y1 - y0}, fb(dst), 0);
     }
@@ -177,11 +196,13 @@ public:
         if (open) d_.end_rendering();
         d_.upload_image(fi(tex), 0, 0, fb(src), off);
         d_.sample(fi(tex));
+        used(tex, true);
         if (open) resume();
     }
     void begin_rendering(R::GsImage* target, R::GsImage* depth) override {
         target_ = target;
         depth_ = depth;
+        used(target, false), used(depth, false);
         resume();
     }
     void end_rendering() override {
@@ -211,23 +232,81 @@ public:
             d_.copy_regions(fi(target), fi(shown), &r, 1);
         }
         d_.sample(fi(shown));
+        used(target, false), used(shown, true);
     }
     void present_upload(R::GsImage* shown, const R::GsBuffer* src, std::uint64_t off) override {
         d_.upload_rect(fi(shown), {0, 0, shown->w, shown->h}, fb(src), off);
         d_.sample(fi(shown));
+        used(shown, true);
     }
-    void read_image(R::GsImage* im, R::GsBuffer* dst) override { d_.read_image(fi(im), fb(dst), 0); }
+    void read_image(R::GsImage* im, R::GsBuffer* dst) override {
+        d_.read_image(fi(im), fb(dst), 0);
+        used(im, false);
+    }
+
+    // ---- the MRP's frame (G4.4): its pipelines' vertex shaders among the blobs, its images, its operations ----
+    bool init_mrp(bool tie_verify, std::string& error) override {
+        (void)tie_verify;  // (the ties' GPU path: not yet)
+        bool gs = false, gsz = false;
+        for (const G::ShaderBlob& b : blobs_) gs = gs || b.id == kMrpGs, gsz = gsz || b.id == kMrpGsz;
+        if (!gs || !gsz) {
+            error = "the facade's shaders without mrp_gs.vert and mrp_gsz.vert";
+            return false;
+        }
+        caps_.mrp = true;
+        return true;
+    }
+    void clear_target(R::GsImage* t) override {
+        const float black[4] = {0, 0, 0, 0};
+        outside([&] { d_.clear_image(fi(t), black); });
+        used(t, false);
+    }
+    void copy_image(R::GsImage* src, R::GsRect r, R::GsImage* dst, std::int32_t dx, std::int32_t dy) override {
+        if (r.w > 0 && r.h > 0) {
+            const G::CopyRegion c{r.x, r.y, dx, dy, r.w, r.h};
+            outside([&] { d_.copy_regions(fi(src), fi(dst), &c, 1); });
+        }
+        used(src, false), used(dst, false);
+    }
+    void blit_image(R::GsImage* src, R::GsRect s, R::GsImage* dst, R::GsRect d, bool linear) override {
+        if (s.w > 0 && s.h > 0 && d.w > 0 && d.h > 0)
+            outside([&] { d_.blit_image(fi(src), {s.x, s.y, s.w, s.h}, fi(dst), {d.x, d.y, d.w, d.h}, linear); });
+        used(src, false), used(dst, false);
+    }
+    void sample(R::GsImage* im) override {
+        if (static_cast<const AImg*>(im)->sampled) return;
+        outside([&] { d_.sample(fi(im)); });
+        used(im, true);
+    }
+    bool sampled(const R::GsImage* im) const override { return static_cast<const AImg*>(im)->sampled; }
+    void present_begin(R::GsImage* shown, bool clear) override {
+        if (clear) {
+            const float black[4] = {0, 0, 0, 0};
+            outside([&] { d_.clear_image(fi(shown), black); });
+        }
+        used(shown, false);
+    }
+    void present_end(R::GsImage* shown) override { sample(shown); }
 
 private:
+    template <class F>
+    void outside(F f) {  // (an operation outside a rendering, as upload_texture's: the rendering ended, then begun again)
+        const bool open = rendering_;
+        if (open) d_.end_rendering();
+        f();
+        if (open) resume();
+    }
     void resume() {
         d_.begin_rendering(fi(target_), fi(depth_), nullptr, nullptr);
         d_.set_viewport(0, 0, static_cast<float>(target_->w), static_cast<float>(target_->h), 0, 1);
         rendering_ = true;
+        used(target_, false), used(depth_, false);
     }
     bool key(const R::GsDrawKey& k, const R::GsBuffer* vb, const std::uint32_t* pal, G::PipeKey& pk, G::Bindings& b) const {
         const std::uint32_t p = k.pipe;
-        if ((p & (R::kGsPipeTie | R::kGsPipeMrp | R::kGsPipeMrpZ | R::kGsPipeSimple | R::kGsPipeInst)) != 0) return false;
-        pk.vs = kVert;
+        if ((p & (R::kGsPipeTie | R::kGsPipeSimple | R::kGsPipeInst)) != 0) return false;
+        if ((p & (R::kGsPipeMrp | R::kGsPipeMrpZ)) != 0 && !caps_.mrp) return false;
+        pk.vs = (p & R::kGsPipeMrpZ) != 0 ? kMrpGsz : (p & R::kGsPipeMrp) != 0 ? kMrpGs : kVert;
         pk.fs = (p & R::kGsPipeFetch) != 0 ? kFetch : (p & R::kGsPipeDst) != 0 ? kDst : (p & R::kGsPipeEarlyZ) != 0 ? kEarly : kFrag;
         pk.blend = static_cast<std::uint8_t>(p & 1u);
         pk.blend_op = static_cast<std::uint8_t>((p >> 1) & 3u);
