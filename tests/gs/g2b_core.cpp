@@ -30,6 +30,8 @@
 #include "g2_streams.h"
 #include "g3_engine.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -82,6 +84,7 @@ Side* g_cur = nullptr;
 std::vector<B::Primitive> g_last_prims;  // (G2B_EACH: the reference's primitives of the transfer)
 void on_upload(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     if (g_cur == nullptr || g_cur->core == nullptr) return;
+    g3e::CoreTime ct(0, 1);
     const auto [lo, hi] = B::transfer_bytes(bp, bw, psm, x, y, w, h);
     g_cur->core->upload(g_cur->gs, bp, bw, psm, x, y, w, h);
     g_cur->up_open = true, g_cur->up_lo = lo, g_cur->up_hi = hi;
@@ -89,9 +92,11 @@ void on_upload(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, u
 void on_upload_done() {
     if (g_cur == nullptr || g_cur->core == nullptr || !g_cur->up_open) return;
     g_cur->up_open = false;
+    g3e::CoreTime ct(0, 1);
     if (g_cur->up_hi > g_cur->up_lo) g_cur->core->upload_bytes(g_cur->gs, g_cur->up_lo, g_cur->gs.vram() + g_cur->up_lo, g_cur->up_hi - g_cur->up_lo);
 }
 void on_store(uint32_t bp, uint32_t bw, uint32_t psm) {
+    g3e::CoreTime ct(0, 2);
     if (g_cur != nullptr && g_cur->core != nullptr) g_cur->core->store(g_cur->gs, bp, bw, psm);
 }
 void feed(Side& s, const uint8_t* p, uint32_t qwc) {
@@ -110,6 +115,7 @@ Side* g_ref_side = nullptr;
 void wire(Side& s) {
     s.gs.set_primitive_sink([&s](B::Primitive& p) {
         if (&s == g_ref_side && std::getenv("G2B_EACH") != nullptr) g_last_prims.push_back(p);
+        g3e::CoreTime ct(0);
         if (s.core != nullptr) s.core->draw(s.gs, p);
         else B::raster(s.gs, p);
     });
@@ -230,7 +236,6 @@ void run(uint64_t seed, int scenes, Totals& t, bool facade) {
     fc.reset();
     ec.reset();
     g_facade_dev.reset();
-    g_engine_dev.reset();
 }
 
 // ---- G3 (docs/gs.md section 11): a capture of rac2's own replica input, from a tour (a scratch build of rac2 with the
@@ -245,7 +250,8 @@ int replay(const char* file) {
     };
     std::string error;
     Side ref;
-    auto rc = make_ref(error);
+    // (G2B_REF_FACADE=1: rac2's core on the facade's device too, so the time A/B is the cores' alone)
+    auto rc = std::getenv("G2B_REF_FACADE") != nullptr ? make_facade(error) : make_ref(error);
     if (!rc) std::fprintf(stderr, "g3: the reference: %s\n", error.c_str()), std::exit(2);
     auto ec = make_engine(error);
     if (!ec) std::fprintf(stderr, "g3: the engine's core: %s\n", error.c_str()), std::exit(2);
@@ -255,6 +261,18 @@ int replay(const char* file) {
     g_ref_side = nullptr;
     wire(ref);
     long gifs = 0, reads = 0, vsyncs = 0, read_diff = 0, frame_diff = 0, path_odd = 0, first_frame = -1;
+    // (the time each side takes, docs/gs-g6.md step 4: its replica and core on the same input and device, the CPU's work and, at
+    // each vsync's sync_all, the GPU's wait; per vsync and in all. G2B_ENGINE_FIRST=1: the engine's side runs first each time, for
+    // the order's bias)
+    using Clock = std::chrono::steady_clock;
+    const bool eng_first = std::getenv("G2B_ENGINE_FIRST") != nullptr;
+    double t_ref = 0, t_eng = 0, v_ref = 0, v_eng = 0;
+    std::vector<double> per_ref, per_eng;
+    auto timed = [](double& acc, auto&& f) {
+        const auto t0 = Clock::now();
+        f();
+        acc += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+    };
     double bytes = 0, qwcs = 0;
     std::vector<uint8_t> data, ra, rb;
     for (bool end = false; !end;) {
@@ -280,10 +298,10 @@ int replay(const char* file) {
             // (VIF1's DIRECT inside rac2's replica sets PATH2 itself, its VU start left as it was: replayed as a PATH2 kick)
             if (!vu && path == 1) start = B::Gs::kGifPath2;
             path_odd += path != ((!vu && start == B::Gs::kGifPath2) ? 1 : 2);
-            g_cur = &ref;
-            ref.gs.gif_kicked(data.data(), qwc, vu != 0, start);
-            g_cur = nullptr;
-            eng.gs.gif_kicked(data.data(), qwc, vu != 0, start);
+            auto a = [&] { g_cur = &ref, ref.gs.gif_kicked(data.data(), qwc, vu != 0, start), g_cur = nullptr; };
+            auto b = [&] { eng.gs.gif_kicked(data.data(), qwc, vu != 0, start); };
+            if (eng_first) timed(v_eng, b), timed(v_ref, a);
+            else timed(v_ref, a), timed(v_eng, b);
             ++gifs, qwcs += qwc;
             break;
         }
@@ -291,10 +309,11 @@ int replay(const char* file) {
             uint32_t qwc;
             get(&qwc, 4);
             ra.assign(qwc * 16ull, 0), rb.assign(qwc * 16ull, 0);
-            g_cur = &ref;
-            const uint32_t na = ref.gs.read_image(ra.data(), qwc);
-            g_cur = nullptr;
-            const uint32_t nb = eng.gs.read_image(rb.data(), qwc);
+            uint32_t na = 0, nb = 0;
+            auto a = [&] { g_cur = &ref, na = ref.gs.read_image(ra.data(), qwc), g_cur = nullptr; };
+            auto b = [&] { nb = eng.gs.read_image(rb.data(), qwc); };
+            if (eng_first) timed(v_eng, b), timed(v_ref, a);
+            else timed(v_ref, a), timed(v_eng, b);
             ++reads;
             read_diff += na != nb || std::memcmp(ra.data(), rb.data(), 16ull * na) != 0;
             break;
@@ -302,8 +321,11 @@ int replay(const char* file) {
         case 'V': {
             uint64_t c7[7];
             get(c7, sizeof c7);
-            rc->sync_all(ref.gs);
-            ec->sync_all(eng.gs);
+            auto a = [&] { g3e::CoreTime ct(0, 3); rc->sync_all(ref.gs); };
+            auto b = [&] { g3e::CoreTime ct(1, 3); ec->sync_all(eng.gs); };
+            if (eng_first) timed(v_eng, b), timed(v_ref, a);
+            else timed(v_ref, a), timed(v_eng, b);
+            per_ref.push_back(v_ref), per_eng.push_back(v_eng), t_ref += v_ref, t_eng += v_eng, v_ref = v_eng = 0;
             if (const size_t d = differ(ref.gs.vram(), eng.gs.vram(), kVram); d != 0) {
                 if (frame_diff == 0) {
                     first_frame = vsyncs;
@@ -333,9 +355,24 @@ int replay(const char* file) {
     if (frame_diff != 0 || read_diff != 0)
         std::printf("%ld frames' memory differ (%.0f bytes each on average, the first frame %ld), %ld reads differ\n", frame_diff,
                     bytes / std::max(1L, frame_diff), first_frame, read_diff);
+    auto pct = [](std::vector<double> v, double q) {
+        if (v.empty()) return 0.0;
+        std::sort(v.begin(), v.end());
+        return v[std::min(v.size() - 1, static_cast<size_t>(q * static_cast<double>(v.size())))];
+    };
+    std::printf("g3: time (%s first): rac2's %.1f ms (a vsync's median %.3f, p95 %.3f), the engine's %.1f ms (median %.3f, p95 %.3f): "
+                "%.3fx\n", eng_first ? "the engine's" : "rac2's", t_ref, pct(per_ref, 0.5), pct(per_ref, 0.95), t_eng, pct(per_eng, 0.5),
+                pct(per_eng, 0.95), t_ref > 0 ? t_eng / t_ref : 0.0);
+    if (g3e::g_split)
+        std::printf("g3: of which the core (draws, transfers, the vsyncs' sync_all): rac2's %.1f ms, the engine's %.1f ms; the replica "
+                    "and the rest: rac2's %.1f ms, the engine's %.1f ms\n", g3e::g_core_ms[0], g3e::g_core_ms[1], t_ref - g3e::g_core_ms[0],
+                    t_eng - g3e::g_core_ms[1]);
+    if (g3e::g_split)
+        std::printf("g3: the core by kind, rac2's / the engine's: draws %.1f / %.1f ms, uploads %.1f / %.1f, stores %.1f / %.1f, sync_all "
+                    "%.1f / %.1f\n", g3e::g_cat_ms[0][0], g3e::g_cat_ms[1][0], g3e::g_cat_ms[0][1], g3e::g_cat_ms[1][1], g3e::g_cat_ms[0][2],
+                    g3e::g_cat_ms[1][2], g3e::g_cat_ms[0][3], g3e::g_cat_ms[1][3]);
     rc.reset();
     ec.reset();
-    g_engine_dev.reset();
     return frame_diff == 0 && read_diff == 0 && path_odd == 0 ? 0 : 1;
 }
 

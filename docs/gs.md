@@ -107,7 +107,7 @@ the rest of the MRP. A gap found while porting is a facade change, made first an
 | G1c | the core without the MRP (its branches behind `Hooks`, null); the shaders on the facade's bindings; the row and present helpers | builds with rac2's flags; the selftests (gpu_vk, gpu_metal) unchanged |
 | G2b | `tests/gs`: the core on the facade against rac2's core on rac2's device (section 9; gs_raster informative) | stage 1 **done** (rac2's core on the facade: the same on RADV, llvmpipe, NVIDIA); stage 2 the engine's core, Vulkan here, Metal on CI |
 | G3 | the A/B on rac2's headless GS and its tours | pictures and traces byte-identical, or each difference reported |
-| G4 | rac2's MRP behind the hooks (rac2's code, in the scratch copy first) | **done** but the AO (section 13): the same A/B, MRP on, rac2's device and the facade's; levels 2, 7, 11 |
+| G4 | rac2's MRP behind the hooks (rac2's code, in the scratch copy first) | **done** (section 13; the AO, G4.4d, at its end): the same A/B, MRP on, rac2's device and the facade's; levels 2, 7, 11 |
 | G5 | Deadlocked's additions (section 6) as module calls or hooks | Deadlocked's own checks, when it attaches |
 | G6 | a game switches (rac2 first), its own gate | the game's thread decides; the plan: docs/gs-g6.md |
 
@@ -228,7 +228,7 @@ again from the start and must repeat itself. `G2B_EACH=1` also compares the memo
 transfer's primitives that differ.
 
 **Stage 1: rac2's core on the facade.** `tests/gs/rac2_facade_device.cpp` is rac2's `GsDevice` over `rac::gpu::Device`, call for
-call (the mapping heads the file); `tests/gs/facade_shaders.py` moves rac2's shaders to the facade's bindings and changes nothing
+call (the mapping heads the file); `src/rac/gs_gpu/facade_shaders.py` moves rac2's shaders to the facade's bindings and changes nothing
 else (the frame at 9, the target's pixel at set 1 binding 0, the CLUT from the push constants to the inline data at 10). The core is
 rac2's, unchanged. Two facade changes came of it (docs/gpu-device.md): a one-layer texture as the frame with its own sampler, and
 `PipeKey::alpha_op` (found here: rac2 adds the alpha whatever the colour's operation).
@@ -511,5 +511,63 @@ Other games' objects: no game's description builds `gpu_vk_device.cpp` (`RAC_KNO
 anything including `rac/facade/gpu_device.h` (rac1's, rac3's and Deadlocked's builds checked; Metal's device only), so G4.4's
 changes to the facade's API (`Caps::prologue`, the prologue's two virtuals) move no game's bytes.
 
-Not here: the ambient occlusion (its float images, rendering into a mip, the mip chain's blits, a sampled depth: an extension of
-the facade's API, Metal's too) and `present_view`.
+**`present_view` in the facade (2026-12-11).** Caps::present_view on (`FACADE_PRESENT_VIEW=0`: off): the MRP's target published
+as the picture itself, no copy, as on rac2's device (the facade's `picture()` of a Target is its image and view; the window samples
+its top rows, `GpuPicture::v1`). Live, facade against rac2's device: levels 7, 2, 11 give 144, 173, 216 pictures the same, as with
+it off (216 on level 11 both ways); level 7 with the AO on, 143.
+
+**G4.4d, the ambient occlusion in the facade (2026-12-11).** `gs_facade_device.cpp`'s `ambient_occlusion` is rac2's
+`VkGsDevice::ambient_occlusion` pass for pass on `rac::gpu::Device`'s calls (shader ids 14 to 17: `mrp_ao.vert`,
+`mrp_mxao_pyr.frag`, `mrp_mxao.frag`, `mrp_ao_blur.frag`; `facade_shaders.py` moves the depth to binding 9 and the source to 11),
+its images a set per size freed `kGsSlots + 1` slot starts after their last use, as rac2's. The facade's API grew what it needs,
+generic and one to one on Metal: the `ImageKind`s `ColorF16`, `ColorR8`, `ColorRG16F` (drawn into at mip 0, sampled with their
+mips), a pipeline's formats taken from its rendering (a colour's format, a rendering without depth; Metal already did so),
+`Bindings::frame1` (binding 11), `make_mips` and `Caps::color_formats` (Vulkan's; Metal's device refuses the new kinds for now,
+so a GS on it has no AO). The live A/B with the AO on, the facade against rac2's device: levels 7, 2 and 11 give 143, 165 and 146
+pictures the same, the counts and frames of the layer-1 run (rac2's device on both sides). MXAO 1/2 (`AO=2`), level 7: 141, as
+the layer-1 run; both have one pair of frames apart (up to 27,000 pixels, by up to 13) at a vsync that moves from run to run,
+on rac2's device too: the harness's, open. The validation layer on the facade's AO runs: rac2 9883cd7's own push-range error
+(fixed in rac2 since) and two buffers left at the harness's exit, none of the facade's.
+
+## 14. G3's time A/B: the engine's GS against rac2's, the same input (2026-12-11)
+
+`g2b <shaders> --replay <capture>` (section 11) now times each side: its replica and core on the same gif calls, reads and vsyncs, on
+the same device, the CPU's work and each vsync's `sync_all` (the GPU's wait); `G2B_ENGINE_FIRST=1` runs the engine's side first
+each time (the order's bias), `G2B_SPLIT=1` splits the core's share (its draws, transfers and `sync_all`) from the replica's.
+The captures of section 11 (levels 1, 2, 7, 11, 22; 120 vsyncs each, MRP off), the 890M:
+
+| Level | rac2's first | the engine's first | the core's share, rac2 / engine (`G2B_SPLIT`) |
+|---|---|---|---|
+| 1 | 1.050x | 1.052x | 2,446 / 2,660 ms; the replicas 1,831 / 1,781 ms |
+| 2 | 1.026x | 1.047x | 3,178 / 3,299 ms; the replicas 2,491 / 2,510 ms |
+| 7 | 1.006x | 1.032x | |
+| 11 | 1.002x | 1.006x | |
+| 22 | 0.997x | 1.014x | 3,649 / 3,671 ms; the replicas 2,102 / 2,095 ms |
+
+(the engine's time over rac2's, in all). The replicas cost the same. The core's code is rac2's, so what is left, up to 9 % of
+the core's time on the upload-heavy levels 1 and 2, is the device: the facade's against rac2's `VkGsDevice`. Layer 1 of G6
+(docs/gs-g6.md) keeps rac2's device, so this is layer 2's to remove (before the facade becomes rac2's default). Step 4's gate
+for layer 1 is rac2's own build against build, with its profiler; this replay is the engine-side check that the module itself
+costs nothing.
+
+**The device's cost, found and removed (2026-12-11).** `G2B_SPLIT=1` now also splits the core's time by kind (draws, uploads,
+stores, `sync_all`), and `G2B_REF_FACADE=1` puts rac2's core on the facade's device too (the cores' time alone). The gap was in
+the draws, and most of it in the facade device's `make_image`: a `vkAllocateMemory` for each texture (level 1 makes and frees
+about 2,700 in 120 vsyncs; about 60 µs each on the 890M), where rac2's device carves textures from shared blocks. The Vulkan
+device (`src/rac/vk/gpu_vk_device.cpp`) now does as rac2's: textures in 32 MB blocks, power-of-two classes from 4 KB to 4 MB, a
+freed one kept for the next of its class. With it, three smaller ones: the descriptor sets without inline data kept across
+frames until an image or buffer they bind is destroyed (rac2's device keeps a set per image), and the scissor, vertex buffers,
+index buffer and the target's input-attachment set bound only when they change. The same five captures, after:
+
+| Level | rac2's first | the engine's first |
+|---|---|---|
+| 1 | 0.971x | 0.993x |
+| 2 | 0.921x | 0.949x |
+| 7 | 0.948x | 1.007x |
+| 11 | 0.959x | 1.010x |
+| 22 | 0.964x | 0.996x |
+
+The engine's side now costs the same as rac2's or less, its draws less on every level. G2b (60 scenes) and the replays are
+still the same pictures and memory; the G3 live run on the facade (levels 7 and 2) gives the same counts as before (144, 173).
+Under the validation layer the replay's only errors are rac2's own device's (a push-constant range, at pipeline creation;
+the same before), none of the facade's.

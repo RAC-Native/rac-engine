@@ -34,8 +34,10 @@ if grep -q 'nopal.spv.inc' "$w/rac2/src/render/vk/vk_gs_device.cpp"; then
         glslc --target-env=vulkan1.2 -O -mfmt=num -DNO_PAL "$w/rac2/src/render/vk/shaders/$f" -o "$w/spv/$f.nopal.spv.inc"
     done
 fi
-python3 "$here/facade_shaders.py" "$w/rac2/src/render/vk/shaders" "$w/fsh"
-for f in gs.vert gs.frag gs_early.frag gs_fetch.frag gs_dst.frag mrp_gs.vert mrp_gsz.vert tie.vert mrp_tie.vert mrp_tie_inst.vert mrp_tfrag.comp gs_simple.frag gs_simple_early.frag; do
+python3 "$here/../../src/rac/gs_gpu/facade_shaders.py" "$w/rac2/src/render/vk/shaders" "$w/fsh"
+for f in gs.vert gs.frag gs_early.frag gs_fetch.frag gs_dst.frag mrp_gs.vert mrp_gsz.vert tie.vert mrp_tie.vert mrp_tie_inst.vert mrp_tfrag.comp gs_simple.frag gs_simple_early.frag \
+         mrp_ao.vert mrp_mxao_pyr.frag mrp_mxao.frag mrp_ao_blur.frag; do
+    [ -f "$w/fsh/$f" ] || continue  # (the AO's: a rac2 with it)
     glslc --target-env=vulkan1.3 -O "$w/fsh/$f" -o "$w/fsh/$f.spv"
 done
 # (rac2's options: tests/build/rac2.cmake's RAC_GAME_REQUIRED_OPTIONS)

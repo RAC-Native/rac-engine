@@ -34,6 +34,12 @@ jobs:
           for f in gs_core gs_facade_device; do
             g++ -std=c++20 -fsyntax-only -Wall -Wextra -Werror -DRAC_GS_GPU_MRP=1 -Isrc -I../cfg -Itests/gs/g4 -I../r2 -I../r2/src src/rac/gs_gpu/$f.cpp
           done
+      - name: the facade's shaders by the engine's CMake function, embedded, against the same compiled by hand (docs/gs-g6.md layer 2, step 3)
+        run: |
+          python3 src/rac/gs_gpu/facade_shaders.py ../r2/src/render/vk/shaders ../fsh
+          for f in ../fsh/*.vert ../fsh/*.frag ../fsh/*.comp; do glslc --target-env=vulkan1.3 -O "$f" -o "$f.spv"; done
+          cmake -S tests/gs/facade_shaders_check -B ../fsc -DRAC2_SHADERS=$PWD/../r2/src/render/vk/shaders
+          cmake --build ../fsc -j4 && ../fsc/facade_shaders_check ../fsh
   metal:
     strategy:
       fail-fast: false

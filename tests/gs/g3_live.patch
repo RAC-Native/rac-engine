@@ -273,6 +273,25 @@ diff -ru a/runtime/recomp/rc_gpu.cpp b/runtime/recomp/rc_gpu.cpp
      if (!g_gs_thread.on()) gs::gs_global().squeeze_frame();  // (else on the GS's thread)
      if (g_gs_thread.on()) g_gs_thread.vsync(c);
      else if (g_backend != nullptr) g_backend->vsync(gs::gs_global(), c);
+diff -ru a/src/render/gs/gs_core.cpp b/src/render/gs/gs_core.cpp
+--- a/src/render/gs/gs_core.cpp
++++ b/src/render/gs/gs_core.cpp
+@@ -42,6 +42,7 @@
+ #include <unordered_map>
+ #include <vector>
+ 
++void g3_live_tan_used(float x, float y) __attribute__((weak));  // (G3 live, scratch only)
+ namespace rac2::render {
+ 
+ GsStats g_gs_stats;
+@@ -967,6 +968,7 @@
+     const int mode = env_mode >= 0 ? env_mode : ao_mode_.load(std::memory_order_relaxed);
+     if (mode <= 0 || t.rt == nullptr || t.depth == nullptr || !caps_.ao) return;
+     const float tx = mrp::g_view_tan_x.load(std::memory_order_relaxed), ty = mrp::g_view_tan_y.load(std::memory_order_relaxed);
++    if (g3_live_tan_used != nullptr) g3_live_tan_used(tx, ty);  // (G3 live, scratch only: the engine's core's AO takes the same)
+     if (!(tx > 0.0f) || !(ty > 0.0f)) return;
+     Rt& r = *t.rt;
+     flush_batch();
 diff -ru a/src/render/vk/vk_gs_device.cpp b/src/render/vk/vk_gs_device.cpp
 --- a/src/render/vk/vk_gs_device.cpp
 +++ b/src/render/vk/vk_gs_device.cpp

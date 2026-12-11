@@ -55,6 +55,12 @@ enum class ImageKind : std::uint8_t {
     Depth,    // 32-bit float depth
     Texture,  // RGBA8 layers with their mips, sampled
     Picture,  // an RGBA8 picture handed to the window's renderer (picture()), or one wrapped (wrap_image)
+    // (Caps::color_formats) a pass's own colour images in other formats, with their mips: drawn into at mip 0 (a rendering
+    // without depth: a pipeline's formats are its rendering's), sampled with all their mips as a frame (binding 9 or 11), their mips made from mip 0 by
+    // make_mips; copied, blitted and cleared as a Target (rac2's ambient occlusion's pyramid, occlusion and blur)
+    ColorF16,   // RGBA16F
+    ColorR8,    // R8 unorm
+    ColorRG16F, // RG16F
 };
 struct Image {
     ImageKind kind = ImageKind::Texture;
@@ -141,7 +147,7 @@ struct PipeKey {
     std::uint8_t vertex_layout = 0;  // 0: no vertex input (the shaders pull); n: ShaderTable::layouts[n - 1], Bindings::vertices
     std::uint8_t reads_target = 0;   // (Caps::dst_read) the fragment shader reads the target's pixel
     std::uint8_t alpha_op = 0;       // the alpha's operation: 0 blend_op's; else VkBlendOp + 1 (rac2's GS: add, whatever the colour's)
-    std::uint8_t pad[1] = {};
+    std::uint8_t pad[1] = {};  // (the device's own: the rendering's formats, which it takes from begin_rendering's images)
     std::uint32_t variant = 0;       // the game's own bits (rac2's kGsPipe* shader choices): part of the key, not read by the device
 };
 
@@ -151,7 +157,8 @@ struct Sampler {
 };
 
 // What a draw or a dispatch binds besides its pipeline. The shaders see set 0: storage buffers at bindings 0 .. kBuffers - 1,
-// the texture array at 8, the frame at 9, the inline data at 10 (a storage buffer); the push constants (kPushBytes); set 1
+// the texture array at 8, the frame at 9, the inline data at 10 (a storage buffer), a second frame at 11; the push constants
+// (kPushBytes); set 1
 // binding 0, with PipeKey::reads_target, the target's pixel (an input attachment)
 struct Bindings {
     const Buffer* buffers[kBuffers] = {};
@@ -165,6 +172,8 @@ struct Bindings {
     const Image* frame = nullptr;      // a Target, a Picture or a one-layer Texture (its mip 0 .. ), sampled as one image (binding 9;
                                        // none: a black 1x1)
     Sampler frame_sampler;             // (the frame's; nearest and clamped unless set)
+    const Image* frame1 = nullptr;     // a second image sampled as one (binding 11; none: a black 1x1), as `frame`
+    Sampler frame1_sampler;
     std::uint8_t push[kPushBytes] = {};
     std::uint32_t push_size = 0;
     const void* inline_data = nullptr;  // up to kInlineBytes the device copies into the slot's own memory (a CLUT)
@@ -185,6 +194,7 @@ struct Caps {
     bool provoking_last = false;  // PipeKey::provoking_last honoured
     bool timestamps = false;      // pass_begin / pass_end measure (set_gpu_time); Metal: a slot's whole command buffer
     bool prologue = false;        // begin_prologue: commands a slot's queue runs before all of its others (rac2's tfrags' dispatch)
+    bool color_formats = false;   // the ImageKind Color* images, make_mips
     bool dynamic_depth = false;   // PipeKey's depth_test / depth_write set per draw, the same pipeline for any of them (Vulkan 1.3's
                                   // extended dynamic state; Metal's depth-stencil state)
     std::uint32_t max_image = 8192;  // the largest image's side
@@ -231,6 +241,9 @@ public:
     virtual void read_image(Image* im, Buffer* dst, std::uint64_t off) = 0;  // mip 0, layer 0; read when the slot is done
     virtual void read_rect(Image* im, Rect r, Buffer* dst, std::uint64_t off) = 0;
     virtual void sample(Image* im) = 0;  // the image sampled by what follows (a Target after it was drawn into or copied)
+    // (Caps::color_formats) an image's mips 1 .. made from mip 0, each by a linear blit of the one before (Vulkan's
+    // vkCmdBlitImage; Metal's generateMipmaps), then sampled by what follows
+    virtual void make_mips(Image* /*im*/) {}
 
     // ---- compute ----
     virtual void dispatch(ShaderId cs, const Bindings& b, std::uint32_t gx, std::uint32_t gy, std::uint32_t gz) = 0;

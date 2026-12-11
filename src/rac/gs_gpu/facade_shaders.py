@@ -42,3 +42,19 @@ for a, b in TIE:
         sys.exit(f"facade_shaders: {a!r} found {n} times in tie_main.glsl")
     text = text.replace(a, b)
 (out / "tie_main.glsl").write_text(text)
+# (G4.4d) the MRP's ambient occlusion: the depth (rac2's set 0 binding 0) the facade's frame (binding 9), its source (binding 1)
+# the facade's second frame (binding 11). Absent in a rac2 before the AO: none made.
+if (src / "mrp_ao_common.glsl").exists():
+    AO = [
+        ("layout(set = 0, binding = 0) uniform sampler2D uDepth;", "layout(set = 0, binding = 9) uniform sampler2D uDepth;"),
+        ("layout(set = 0, binding = 1) uniform sampler2D uSrc;", "layout(set = 0, binding = 11) uniform sampler2D uSrc;"),
+    ]
+    text = (src / "mrp_ao_common.glsl").read_text()
+    for a, b in AO:
+        n = text.count(a)
+        if n != 1:
+            sys.exit(f"facade_shaders: {a!r} found {n} times in mrp_ao_common.glsl")
+        text = text.replace(a, b)
+    (out / "mrp_ao_common.glsl").write_text(text)
+    for f in ["mrp_ao.vert", "mrp_mxao_pyr.frag", "mrp_mxao.frag", "mrp_ao_blur.frag", "mrp_mxao_head.glsl"]:
+        shutil.copy(src / f, out / f)

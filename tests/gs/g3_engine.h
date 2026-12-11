@@ -13,6 +13,7 @@
 #include <rac/gs_gpu/gs_facade_device.h>
 
 #include <cstdint>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -117,6 +118,21 @@ struct Device {
     }
 };
 inline Device g_dev;
+// (g2b --replay with G2B_SPLIT=1: the time each side's core takes -- its draws, uploads, stores -- inside its replica's work: [0]
+// rac2's, [1] the engine's)
+inline bool g_split = std::getenv("G2B_SPLIT") != nullptr;
+inline double g_core_ms[2] = {0, 0};
+inline double g_cat_ms[2][4] = {};  // (by kind: 0 draws, 1 uploads, 2 stores, 3 the vsyncs' sync_all)
+struct CoreTime {
+    int side, cat;
+    std::chrono::steady_clock::time_point t0;
+    explicit CoreTime(int s, int c = 0) : side(s), cat(c), t0(g_split ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}) {}
+    ~CoreTime() {
+        if (!g_split) return;
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        g_core_ms[side] += ms, g_cat_ms[side][cat] += ms;
+    }
+};
 inline std::vector<std::vector<char>> g_spv;  // (the facade's shaders' SPIR-V)
 
 inline std::unique_ptr<rac::gpu::Device> facade_device(std::string& error) {
@@ -139,21 +155,22 @@ inline std::vector<rac::gpu::ShaderBlob> facade_shaders() {
         {F::kDst, ShaderStage::Fragment, g_spv[4].data(), g_spv[4].size(), "main", {1, 1, 1}},
     };
     // (G4.4, optional, those given: the MRP frame's vertex shaders and the ties')
-    const rac::gpu::ShaderId more[] = {F::kMrpGs, F::kMrpGsz, F::kTie, F::kMrpTie, F::kMrpTieInst, F::kTfragComp, F::kSimple, F::kSimpleEarly};
+    const rac::gpu::ShaderId more[] = {F::kMrpGs, F::kMrpGsz, F::kTie, F::kMrpTie, F::kMrpTieInst, F::kTfragComp, F::kSimple, F::kSimpleEarly,
+                                       F::kMrpAo,  F::kMrpMxaoPyr, F::kMrpMxao, F::kMrpAoBlur};
     for (std::size_t i = 0; i < std::size(more) && 5 + i < g_spv.size(); ++i) {
         if (g_spv[5 + i].empty()) continue;
-        const bool cs = more[i] == F::kTfragComp, fs = more[i] == F::kSimple || more[i] == F::kSimpleEarly;
+        const bool cs = more[i] == F::kTfragComp, fs = more[i] == F::kSimple || more[i] == F::kSimpleEarly || more[i] == F::kMrpMxaoPyr ||
+                       more[i] == F::kMrpMxao || more[i] == F::kMrpAoBlur;
         v.push_back({more[i], cs ? ShaderStage::Compute : fs ? ShaderStage::Fragment : ShaderStage::Vertex, g_spv[5 + i].data(), g_spv[5 + i].size(),
                      "main", {static_cast<std::uint16_t>(cs ? 64 : 1), 1, 1}});
     }
     return v;
 }
-inline std::unique_ptr<rac::gpu::Device> g_engine_dev;
+// (the facade's device owned by the GS device: make_device's owning form, a game's switch)
 inline std::unique_ptr<rac::gs_gpu::GsRenderer> make_engine(
     std::string& error, std::unique_ptr<rac::gs_gpu::GsDevice> (*wrap)(std::unique_ptr<rac::gs_gpu::GsDevice>) = nullptr) {
-    g_engine_dev = facade_device(error);
-    if (!g_engine_dev) return nullptr;
-    auto d = rac::gs_gpu::facade::make_device(*g_engine_dev, facade_shaders());
+    auto d = rac::gs_gpu::facade::make_device(facade_device(error), facade_shaders());
+    if (!d) return nullptr;
     return rac::gs_gpu::create_gs_core(wrap != nullptr ? wrap(std::move(d)) : std::move(d), error);
 }
 
@@ -169,6 +186,7 @@ struct EngineSide : A::Hooks {
         gs.set_hooks(this);
         gs.set_primitive_sink([this](A::Primitive& p) {
             if (on_prim) on_prim(p);
+            CoreTime ct(1);
             if (core != nullptr) core->draw(gs, p);
         });
     }
@@ -178,6 +196,7 @@ struct EngineSide : A::Hooks {
     bool kick(A::Gs& g, A::Primitive& p) override { return on_kick ? on_kick(g, p) : true; }
     void upload(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h) override {
         if (core == nullptr) return;
+        CoreTime ct(1, 1);
         const auto [lo, hi] = A::transfer_bytes(bp, bw, psm, x, y, w, h);
         core->upload(gs, bp, bw, psm, x, y, w, h);
         up_open = true, up_lo = lo, up_hi = hi;
@@ -185,9 +204,11 @@ struct EngineSide : A::Hooks {
     void upload_done() override {
         if (core == nullptr || !up_open) return;
         up_open = false;
+        CoreTime ct(1, 1);
         if (up_hi > up_lo) core->upload_bytes(gs, up_lo, gs.vram() + up_lo, up_hi - up_lo);
     }
     void store_image(uint32_t bp, uint32_t bw, uint32_t psm) override {
+        CoreTime ct(1, 2);
         if (core != nullptr) core->store(gs, bp, bw, psm);
     }
     void feed(const uint8_t* p, uint32_t qwc) {

@@ -23,7 +23,7 @@
 //              kGsPipeMrp / kGsPipeMrpZ -> those vertex shaders; clear_target, copy_image, blit_image, present_begin / end ->
 //              clear_image, copy_regions, blit_image, sample; sampled(): the image's last use a sample() (rac2's layout
 //              SHADER_READ_ONLY); kGsPipeSimple -> gs_simple.frag, with kGsPipeEarlyZ gs_simple_early.frag (both among the
-//              shaders: caps().simple). Not here: the ambient occlusion, present_view
+//              shaders: caps().simple). The ambient occlusion (G4.4d) and present_view: below
 //   (G4.4b, the ties' vertices on the GPU: tie.vert, mrp_tie.vert, mrp_tie_inst.vert among the shaders) kGsPipeTie -> those
 //              (by kGsPipeMrp, kGsPipeInst), vertex layouts 2 (a ref, two words) and 3 (instanced: a word a vertex, a word an
 //              instance); set_tie_buffers' templates and instances -> storage buffers 0 and 1 of the slot's tie draws; use_tie as
@@ -41,7 +41,7 @@
 namespace RAC_GS_GPU_DEVICE_NS::facade {
 enum : rac::gpu::ShaderId {  // (gs_facade_device.h's)
     kVert = 1, kFrag = 2, kEarly = 3, kFetch = 4, kDst = 5, kMrpGs = 6, kMrpGsz = 7, kTie = 8, kMrpTie = 9, kMrpTieInst = 10, kTfragComp = 11,
-    kSimple = 12, kSimpleEarly = 13
+    kSimple = 12, kSimpleEarly = 13, kMrpAo = 14, kMrpMxaoPyr = 15, kMrpMxao = 16, kMrpAoBlur = 17
 };
 }
 #endif
@@ -52,6 +52,7 @@ enum : rac::gpu::ShaderId {  // (gs_facade_device.h's)
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -277,6 +278,13 @@ private:
 class FacadeGsDevice final : public R::GsDevice {
 public:
     FacadeGsDevice(G::Device& d, std::vector<G::ShaderBlob> blobs) : d_(d), blobs_(std::move(blobs)) {}
+    FacadeGsDevice(std::unique_ptr<G::Device> own, std::vector<G::ShaderBlob> blobs)
+        : own_(std::move(own)), d_(*own_), blobs_(std::move(blobs)) {}
+    ~FacadeGsDevice() override {
+        for (AoSet& st : ao_sets_)
+            for (G::Image* im : {st.pyr, st.occ, st.tmp}) d_.destroy(im);
+        for (const AoDead& dd : ao_dead_) d_.destroy(dd.im);
+    }
 
     bool init(bool tie, bool tie_verify, std::string& error) override {
         G::VertexLayout l;  // (GsVertex: gs_vert.glsl's inputs)
@@ -382,6 +390,14 @@ public:
     void begin_slot(int slot) override {
         d_.begin_slot(slot);
         slot_ = slot;
+        for (std::size_t i = 0; i < ao_dead_.size();) {  // (the AO's images put out of use: freed once no slot can still draw with them)
+            if (--ao_dead_[i].starts > 0) {
+                ++i;
+                continue;
+            }
+            d_.destroy(ao_dead_[i].im);
+            ao_dead_.erase(ao_dead_.begin() + static_cast<std::ptrdiff_t>(i));
+        }
 #if RAC_GS_GPU_MRP
         if (tfrag_) tfrag_->begin(slot);
 #endif
@@ -515,6 +531,10 @@ public:
         caps_.mrp = true;
         if (caps_.tie && !has(kMrpTie)) caps_.tie = false;  // (the MRP's ties: mrp_tie.vert, or none on the GPU)
         caps_.instanced = caps_.tie && !tie_verify && has(kMrpTieInst) && d_.caps().instanced;
+        caps_.ao = has(kMrpAo) && has(kMrpMxaoPyr) && has(kMrpMxao) && has(kMrpAoBlur) && d_.caps().color_formats;
+        // (present_view: an MrpTarget published as the picture, its top rows shown -- the window's renderer samples GpuPicture::v1 of
+        // it; picture() of a Target is its image and view, present_end samples it)
+        caps_.present_view = std::getenv(RAC_ENV("FACADE_PRESENT_VIEW")) == nullptr || std::atoi(std::getenv(RAC_ENV("FACADE_PRESENT_VIEW"))) != 0;
 #if RAC_GS_GPU_MRP
         const char* e = std::getenv(RAC_ENV("MRP_TFRAG_GPU"));
         if ((e == nullptr || std::atoi(e) != 0) && has(kTfragComp) && d_.caps().prologue && d_.caps().compute) {
@@ -560,7 +580,114 @@ public:
     }
     void present_end(R::GsImage* shown) override { sample(shown); }
 
+    // The MRP's ambient occlusion (G4.4d): rac2's VkGsDevice::ambient_occlusion pass for pass, on the facade's calls -- the
+    // pyramid's level 1 from the depth, its levels below by linear blits (make_mips), the occlusion, the blur across and
+    // down, the last multiplying the target's region (MXAO 1/2: at the occlusion's size, then the upsample)
+    bool ambient_occlusion(R::GsImage* gc, R::GsImage* gd, const R::GsAo& ao) override {
+        if (!caps_.ao || ao.w < 8 || ao.h < 8 || gc == nullptr || gd == nullptr) return false;
+        const std::uint32_t aw = ao.half ? std::max(4u, ao.w / 2) : ao.w, ah = ao.half ? std::max(4u, ao.h / 2) : ao.h;
+        static const int blur_full = [] {  // (rac2's RAC2_AO_BLUR_FULL: 1 the blur at the target's size; 2 the two by turns)
+            const char* e = std::getenv(RAC_ENV("AO_BLUR_FULL"));
+            return e != nullptr ? std::atoi(e) : 0;
+        }();
+        static unsigned turn = 0;
+        const bool small = ao.half && (blur_full == 0 || (blur_full == 2 && (++turn & 1) != 0));
+        const std::uint32_t tw = small ? aw : ao.w, th = small ? ah : ao.h;
+        const G::ImageKind okind = small ? G::ImageKind::ColorRG16F : G::ImageKind::ColorR8;
+        std::uint32_t levels = 1;  // (the pyramid: levels 1 to 4 of the occlusion's size, fewer for a small one)
+        while (levels < 5 && (aw >> levels) >= 4 && (ah >> levels) >= 4) ++levels;
+        const std::uint32_t pmips = std::max(1u, levels - 1);
+        // this size's images: the set made for it, else an unused one, else the one used longest ago
+        AoSet* set = nullptr;
+        for (AoSet& st : ao_sets_)
+            if (st.occ != nullptr && st.occ->w == aw && st.occ->h == ah && st.occ->kind == okind && st.tmp->w == tw && st.tmp->h == th &&
+                st.pyr->mips == pmips)
+                set = &st;
+        if (set == nullptr)
+            for (AoSet& st : ao_sets_)
+                if (set == nullptr || (set->occ != nullptr && (st.occ == nullptr || st.used < set->used))) set = &st;
+        set->used = ++ao_use_;
+        if (!ao_image(set->pyr, G::ImageKind::ColorF16, std::max(1u, aw / 2), std::max(1u, ah / 2), pmips) || !ao_image(set->occ, okind, aw, ah, 1) ||
+            !ao_image(set->tmp, okind, tw, th, 1))
+            return false;
+        G::Image *pyr = set->pyr, *occ = set->occ, *tmp = set->tmp, *color = fi(gc), *depth = fi(gd);
+        struct Push {
+            float dmap[4], proj[4], param[4], param2[4], lin[4], blur[4];
+        } pu{};
+        static_assert(sizeof(Push) == 96 && sizeof(Push) <= G::kPushBytes);
+        pu.dmap[2] = static_cast<float>(ao.w) / static_cast<float>(depth->w);
+        pu.dmap[3] = static_cast<float>(ao.h) / static_cast<float>(depth->h);
+        pu.proj[0] = ao.cx, pu.proj[1] = ao.cy, pu.proj[2] = ao.fx, pu.proj[3] = ao.fy;
+        pu.param[0] = ao.radius, pu.param[1] = ao.strength, pu.param[2] = ao.bias, pu.param[3] = static_cast<float>(levels - 1);
+        pu.param2[0] = ao.bounce, pu.param2[1] = 30.0f, pu.param2[2] = 1.0f / static_cast<float>(aw), pu.param2[3] = 1.0f / static_cast<float>(ah);
+        pu.lin[0] = ao.depth, pu.lin[2] = static_cast<float>(aw), pu.lin[3] = static_cast<float>(ah);
+        // one pass: a triangle over (0, 0, w, h) of `into` (no depth), the depth at binding 9 (nearest), `src` at 11 (linear)
+        auto pass = [&](G::Image* into, std::uint32_t w, std::uint32_t h, G::ShaderId fs, int blend, G::Image* src) {
+            d_.begin_rendering(into, nullptr, nullptr, nullptr);
+            d_.set_viewport(0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1);
+            d_.set_scissor({0, 0, w, h});
+            G::PipeKey pk;
+            pk.vs = kMrpAo;
+            pk.fs = fs;
+            if (blend == 1) {  // (the target's colour times the occlusion, its alpha kept: rac2's ao_mul_pipe_)
+                pk.blend = 1;
+                pk.blend_op = 0;  // (ADD)
+                pk.src = 0, pk.dst = 2;  // (ZERO, SRC_COLOR)
+                pk.src_a = 0, pk.dst_a = 1;
+                pk.write_mask = 7;
+            }
+            G::Bindings b;
+            b.frame = depth;
+            b.frame1 = src;
+            b.frame1_sampler.linear = 1;
+            std::memcpy(b.push, &pu, sizeof pu);
+            b.push_size = sizeof pu;
+            d_.draw(pk, b, 0, 3);
+            d_.end_rendering();
+        };
+        d_.sample(depth);
+        pass(pyr, pyr->w, pyr->h, kMrpMxaoPyr, 0, nullptr);  // (rac2's second binding here: the occlusion's image, unread)
+        d_.make_mips(pyr);
+        pass(occ, aw, ah, kMrpMxao, 0, pyr);
+        d_.sample(occ);
+        pu.blur[0] = 1.0f / static_cast<float>(aw);
+        pu.lin[1] = small ? 1.0f : 0.0f;
+        pass(tmp, tw, th, kMrpAoBlur, 0, occ);
+        d_.sample(tmp);
+        pu.blur[0] = 0.0f;
+        pu.blur[1] = 1.0f / static_cast<float>(th);
+        if (small) {
+            pass(occ, aw, ah, kMrpAoBlur, 0, tmp);
+            d_.sample(occ);
+            pu.blur[1] = 0.0f;
+            pu.blur[3] = 1.0f;
+            pu.lin[1] = 0.0f;
+        }
+        pass(color, ao.w, ao.h, kMrpAoBlur, ao.show ? 0 : 1, small ? occ : tmp);
+        used(gc, false), used(gd, true);
+        return true;
+    }
+
 private:
+    // (the AO's images, a set per size: the game's 3D and a cutscene's smaller target both take the occlusion each vsync; a set
+    // put out of use freed kGsSlots + 1 slot starts later, as rac2's: one freed while a slot still drew with it lost the device)
+    struct AoSet {
+        G::Image *pyr = nullptr, *occ = nullptr, *tmp = nullptr;
+        std::uint64_t used = 0;
+    };
+    struct AoDead {
+        G::Image* im;
+        int starts;
+    };
+    std::array<AoSet, 4> ao_sets_{};
+    std::uint64_t ao_use_ = 0;
+    std::vector<AoDead> ao_dead_;
+    bool ao_image(G::Image*& im, G::ImageKind kind, std::uint32_t w, std::uint32_t h, std::uint32_t mips) {
+        if (im != nullptr && im->w == w && im->h == h && im->mips == mips && im->kind == kind) return true;
+        if (im != nullptr) ao_dead_.push_back({im, R::kGsSlots + 1});
+        im = d_.make_image(kind, w, h, 1, mips);
+        return im != nullptr;
+    }
     bool has(G::ShaderId id) const {
         for (const G::ShaderBlob& b : blobs_)
             if (b.id == id) return true;
@@ -623,6 +750,7 @@ private:
         return true;
     }
 
+    std::unique_ptr<G::Device> own_;  // (the owning make_device's: declared first, destroyed last)
     G::Device& d_;
     std::vector<G::ShaderBlob> blobs_;
     G::VertexLayout layouts_[3];
@@ -642,6 +770,11 @@ private:
 
 std::unique_ptr<R::GsDevice> make_device(G::Device& d, std::vector<G::ShaderBlob> blobs) {
     return std::make_unique<FacadeGsDevice>(d, std::move(blobs));
+}
+
+std::unique_ptr<R::GsDevice> make_device(std::unique_ptr<G::Device> d, std::vector<G::ShaderBlob> blobs) {
+    if (!d) return nullptr;
+    return std::make_unique<FacadeGsDevice>(std::move(d), std::move(blobs));
 }
 
 }  // namespace RAC_GS_GPU_DEVICE_NS::facade

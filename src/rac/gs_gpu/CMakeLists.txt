@@ -11,6 +11,8 @@
 #                              game implements differ with it (rac_ps2's variants do the same, DESIGN.md).
 #   RAC_KNOB_GS_GPU_PROFILER   1 the core's zone (the wait on a slot's fence) through rac::profiler: the game's zone list names
 #                              kDrawFenceWait (rac2's does); 0 none
+# The facade's shaders, embedded: rac_gs_gpu_facade_shaders (FacadeShaders.cmake; a function, nothing built unless called).
+include(${CMAKE_CURRENT_LIST_DIR}/FacadeShaders.cmake)
 set(_rac_gs_gpu_deps "")
 if(RAC_KNOB_GS_GPU_PROFILER)
     set(_rac_gs_gpu_deps rac::profiler)
