@@ -1372,6 +1372,10 @@ bool EeInterpreter::exec(uint32_t pc, uint32_t in, uint32_t& target, bool& taken
             case 0x1a: { u128 r{}; for (int i = 0; i < 8; ++i) { uint64_t lo = b(t,i), hi = b(s,i); (i < 4 ? r.lo : r.hi) |= (lo | (hi << 8)) << ((i & 3) * 16); } set(r); return true; }  // PEXTLB
             case 0x1b: { u128 r{}; for (int i = 0; i < 8; ++i) { r.lo |= static_cast<uint64_t>(b(t, i * 2)) << (i * 8); r.hi |= static_cast<uint64_t>(b(s, i * 2)) << (i * 8); } set(r); return true; }  // PPACB
             case 0x1e: { uint32_t r[4]; for (int i = 0; i < 4; ++i) { const uint32_t x = w(t,i); r[i] = ((x & 0x1fu) << 3) | ((x & 0x3e0u) << 6) | ((x & 0x7c00u) << 9) | ((x & 0x8000u) << 16); } set(mkw(r[0],r[1],r[2],r[3])); return true; }  // PEXT5
+#if defined(RAC_PS2_EE_MMI_HALF) && RAC_PS2_EE_MMI_HALF
+            case 0x06: { u128 r{}; for (int i = 0; i < 8; ++i) { const uint64_t v = static_cast<int16_t>(h(s,i)) > static_cast<int16_t>(h(t,i)) ? 0xffffu : 0; (i < 4 ? r.lo : r.hi) |= v << ((i & 3) * 16); } set(r); return true; }  // PCGTH
+            case 0x14: case 0x15: { u128 r{}; for (int i = 0; i < 8; ++i) { const int a = static_cast<int16_t>(h(s,i)), e = static_cast<int16_t>(h(t,i)); const uint64_t v = static_cast<uint16_t>(std::clamp(sa == 0x14 ? a + e : a - e, -32768, 32767)); (i < 4 ? r.lo : r.hi) |= v << ((i & 3) * 16); } set(r); return true; }  // PADDSH / PSUBSH
+#endif
             default: return unsupported("MMI0");
             }
         }
@@ -1412,6 +1416,10 @@ bool EeInterpreter::exec(uint32_t pc, uint32_t in, uint32_t& target, bool& taken
                 set(u128{static_cast<uint64_t>(r), static_cast<uint64_t>(r >> 64)});
                 return true;
             }
+#if defined(RAC_PS2_EE_MMI_HALF) && RAC_PS2_EE_MMI_HALF
+            case 0x06: { u128 r{}; for (int i = 0; i < 8; ++i) { const uint64_t v = h(s,i) == h(t,i) ? 0xffffu : 0; (i < 4 ? r.lo : r.hi) |= v << ((i & 3) * 16); } set(r); return true; }  // PCEQH
+            case 0x14: case 0x15: { u128 r{}; for (int i = 0; i < 8; ++i) { const uint64_t v = static_cast<uint16_t>(std::clamp(sa == 0x14 ? h(s,i) + h(t,i) : h(s,i) - h(t,i), 0, 0xffff)); (i < 4 ? r.lo : r.hi) |= v << ((i & 3) * 16); } set(r); return true; }  // PADDUH / PSUBUH
+#endif
             default: return unsupported("MMI1");
             }
         }
@@ -1460,6 +1468,16 @@ bool EeInterpreter::exec(uint32_t pc, uint32_t in, uint32_t& target, bool& taken
                 set(o);
                 return true;
             }
+#if defined(RAC_PS2_EE_MMI_HALF) && RAC_PS2_EE_MMI_HALF
+            if (sa == 3) {  // .LH: the lower halfword of each LO / HI word, in order
+                const uint16_t r[8] = {static_cast<uint16_t>(w(c.lo,0)), static_cast<uint16_t>(w(c.lo,1)), static_cast<uint16_t>(w(c.hi,0)), static_cast<uint16_t>(w(c.hi,1)),
+                                       static_cast<uint16_t>(w(c.lo,2)), static_cast<uint16_t>(w(c.lo,3)), static_cast<uint16_t>(w(c.hi,2)), static_cast<uint16_t>(w(c.hi,3))};
+                u128 o{};
+                for (int i = 0; i < 8; ++i) (i < 4 ? o.lo : o.hi) |= static_cast<uint64_t>(r[i]) << ((i & 3) * 16);
+                set(o);
+                return true;
+            }
+#endif
             return unsupported("PMFHL");
         }
         case 0x10: c.set64(rd, c.hi.hi); return true;                                           // MFHI1
