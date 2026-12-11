@@ -1,0 +1,125 @@
+diff -ru a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -314,6 +314,10 @@
+     # (rac2-boot RAC2_GPU_GS=1: the GPU's GS headless)
+     target_link_libraries(rac2-boot PRIVATE rac2_render_gs rac2_render)
+     target_compile_definitions(rac2-boot PRIVATE RAC2_HAVE_GPU_GS=1)
++    if(G3_LIVE_OBJECTS)  # (rac-engine tests/gs/g3_live.sh, scratch only: the engine's GS beside rac2's)
++        target_link_libraries(rac2-boot PRIVATE ${G3_LIVE_OBJECTS} Vulkan::Vulkan)
++        target_link_libraries(rac2-native PRIVATE ${G3_LIVE_OBJECTS} Vulkan::Vulkan)  # (G3_LIVE_SHOW=1: played through it)
++    endif()
+     target_compile_definitions(rac2-native PRIVATE RAC2_HAVE_GAME=1)
+     if(RAC2_DEVTOOLS)
+         target_sources(rac2-native PRIVATE src/_devtools/dev_game.cpp)  # (the debug tools' tabs on the game's state)
+diff -ru a/runtime/gs/gs_emu.cpp b/runtime/gs/gs_emu.cpp
+--- a/runtime/gs/gs_emu.cpp
++++ b/runtime/gs/gs_emu.cpp
+@@ -10,6 +10,12 @@
+ 
+ #include <runtime/kernel/ee_memory.h>
+ 
++// ---- G3 live (rac-engine docs/gs.md section 12, scratch only): what the capture records, handed to tests/gs/g3_live.cpp when a
++// build links it (G3_LIVE_OBJECTS); these weak ones otherwise
++__attribute__((weak)) void g3_live_gif(const uint8_t*, uint32_t, int, uint32_t, int) {}
++__attribute__((weak)) void g3_live_read(const uint8_t*, uint32_t, uint32_t) {}
++__attribute__((weak)) void g3_live_vsync(const uint8_t*, const uint64_t*, const uint64_t*) {}
++
+ #if defined(__aarch64__) || defined(__arm64__)
+ #include <sse2neon.h>
+ #else
+@@ -1907,6 +1913,7 @@
+     std::memcpy(dst, rd_.data() + rd_pos_, n * 16);
+     rd_pos_ += n * 16;
+     rd_left_ -= n * 16;
++    if (this == &gs_global()) g3_live_read(dst, qwc, n);
+     return n;
+ }
+ 
+@@ -2244,6 +2251,7 @@
+ }
+ 
+ void Gs::gif(const uint8_t* p, uint32_t qwc) {
++    if (this == &gs_global()) g3_live_gif(p, qwc, vu_kick_ ? 1 : 0, vu_start_, static_cast<int>(gif_path_));
+     gif_switch_path(gif_tag_path());
+     if (mirror_ != nullptr) mirror_->gif(p, qwc);
+     if (world_gif_ != nullptr) world_gif_(p, qwc);
+diff -ru a/runtime/recomp/rc_gpu.cpp b/runtime/recomp/rc_gpu.cpp
+--- a/runtime/recomp/rc_gpu.cpp
++++ b/runtime/recomp/rc_gpu.cpp
+@@ -57,6 +57,7 @@
+ #define RAC2_VIF1_REF_PTR_OK 1
+ #endif
+ 
++void g3_live_vsync(const uint8_t*, const uint64_t*, const uint64_t*);  // (G3 live, scratch only: runtime/gs/gs_emu.cpp)
+ namespace rac2::mrp {
+ void asset_check_start();  // (runtime/mrp/asset_check.cpp)
+ }  // namespace rac2::mrp
+@@ -3301,6 +3302,12 @@
+     mrp::world_chain_vsync();
+     mrp::fx_vsync();
+     mrp::d2_vsync();
++    {  // (G3 live, scratch only: RAC2_GS_THREAD=0, the replica on this thread)
++        const uint64_t c7[7] = {c.pmode, c.smode2, c.dispfb1, c.display1, c.dispfb2, c.display2, c.bgcolor};
++        uint64_t regs[gs::Gs::kRegs];
++        gs::gs_global().regs_get(regs);
++        g3_live_vsync(gs::gs_global().vram(), regs, c7);
++    }
+     if (!g_gs_thread.on()) gs::gs_global().squeeze_frame();  // (else on the GS's thread)
+     if (g_gs_thread.on()) g_gs_thread.vsync(c);
+     else if (g_backend != nullptr) g_backend->vsync(gs::gs_global(), c);
+diff -ru a/src/render/vk/vk_gs_device.cpp b/src/render/vk/vk_gs_device.cpp
+--- a/src/render/vk/vk_gs_device.cpp
++++ b/src/render/vk/vk_gs_device.cpp
+@@ -1842,8 +1842,50 @@
+ 
+ }  // namespace
+ 
++// ---- G3 live (rac-engine docs/gs.md section 12, scratch only): G3_LIVE_SHOW=1, the window shows the engine's GS (drawn on this
++// device by tests/gs/g3_live.cpp) where it has a picture; rac2's own core still keeps the replica's memory as the game needs it
++}  // namespace rac2::render
++__attribute__((weak)) bool g3_live_context(VkInstance, VkPhysicalDevice, VkDevice, std::uint32_t, VkQueue, std::mutex*, bool) { return false; }
++__attribute__((weak)) bool g3_live_picture(const void**, int*, int*, float*) { return false; }
++__attribute__((weak)) void g3_live_stop() {}
++namespace rac2::render {
++namespace {
++class G3Show final : public GsRenderer {
++public:
++    explicit G3Show(std::unique_ptr<GsRenderer> in) : in_(std::move(in)) {}
++    ~G3Show() override { g3_live_stop(); }  // (the engine's GS gone before the device it shares)
++    bool picture(GpuPicture& out) override {
++        if (g3_live_picture(&out.handle, &out.w, &out.h, &out.v1)) return true;
++        return in_->picture(out);
++    }
++    void set_scale(int n) override { in_->set_scale(n); }
++    void set_output_size(int w, int h) override { in_->set_output_size(w, h); }
++    void set_render_scale(float pc) override { in_->set_render_scale(pc); }
++    void set_full_textures(bool on) override { in_->set_full_textures(on); }
++    void set_ambient_occlusion(int m, int i) override { in_->set_ambient_occlusion(m, i); }
++    void draw(gs::Gs& gs, const gs::Primitive& p) override { in_->draw(gs, p); }
++    void upload(gs::Gs& gs, uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h) override {
++        in_->upload(gs, bp, bw, psm, x, y, w, h);
++    }
++    void store(gs::Gs& gs, uint32_t bp, uint32_t bw, uint32_t psm) override { in_->store(gs, bp, bw, psm); }
++    void vsync(gs::Gs& gs, const gs::Pcrtc& c) override { in_->vsync(gs, c); }
++    void sync_all(gs::Gs& gs) override { in_->sync_all(gs); }
++    void set_memory_lock(std::mutex* m) override { in_->set_memory_lock(m); }
++    uint32_t memory_writes() const override { return in_->memory_writes(); }
++    void upload_bytes(gs::Gs& gs, uint32_t lo, const uint8_t* p, uint32_t n) override { in_->upload_bytes(gs, lo, p, n); }
++    bool frame_texture(uint32_t t, uint32_t f) const override { return in_->frame_texture(t, f); }
++
++private:
++    std::unique_ptr<GsRenderer> in_;
++};
++}  // namespace
++
+ std::unique_ptr<GsRenderer> create_vulkan_gs(const VkContext& c, std::string& error) {
+-    return create_gs_core(std::make_unique<VkGsDevice>(c), error);
++    auto core = create_gs_core(std::make_unique<VkGsDevice>(c), error);
++    if (core && std::getenv("G3_LIVE_SHOW") != nullptr &&
++        g3_live_context(c.instance, c.physical, c.device, c.queue_family, c.queue, c.queue_mutex, c.local_read))
++        return std::make_unique<G3Show>(std::move(core));
++    return core;
+ }
+ 
+ std::unique_ptr<GsRenderer> create_vulkan_gs(Renderer& renderer, std::string& error) {

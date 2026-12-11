@@ -492,7 +492,7 @@ private:
     GsBuffer* tie_iidx_ = nullptr;
     std::uint64_t tie_iref_off_ = 0, tie_iidx_off_ = 0, tie_inst_gen_ = 1, tie_inst_emptied_ = 0;
     bool tie_inst_full_ = false, tie_inst_failed_ = false;
-    static constexpr std::uint64_t kTieIrefBytes = 8u << 20, kTieIidxBytes = 16u << 20;
+    [[maybe_unused]] static constexpr std::uint64_t kTieIrefBytes = 8u << 20, kTieIidxBytes = 16u << 20;
     bool tie_inst() const;
 #if RAC_GS_GPU_MRP
     bool tie_inst_place(const TiePlanRef& pr);
