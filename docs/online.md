@@ -820,7 +820,8 @@ allowing more.
   one when it ends, the level's soft reset when everyone is down; times per game). Menus: a pause or a shop opened by
   anyone is everyone's. Targeting: each enemy aims at the nearest living player. Pickups: the player who takes it
   (shared state then fills the one copy). Scenes: played for everyone.
-- **The game's side**, an interface each game implements: make player k's state current (rac1 today swaps contexts
+- **The game's side**, an interface each game implements: where its player count lives (a count word, or the engine's
+  table for a game built new), make player k's state current (rac1 today swaps contexts
   around its one-hero code; a native game holds players as values), the nearest living player to a point, put player
   k back beside player j, restart the level from its checkpoint, and per player: its camera, its HUD, its pad.
 
@@ -828,6 +829,20 @@ allowing more.
 players, the split screen's two halves, the HUD's layout, spawn points, the death countdown, the Gladiator missions'
 scripts) is being asked of the Deadlocked thread; each assumption becomes either an engine table sized N or a game
 change that keeps two players exactly as the original.
+
+**What the Deadlocked thread found so far** (rac-engine `docs/deadlocked.md` 9, branch `dl/coop` 73689ec; first
+notes, nothing measured yet):
+- Story co-op is the same code as the story's ids 1..15, run as ids 21..35 with a mode set (the trigger `f_4ca8e8`;
+  mode words 0x21edd4 / 0x21edd8 or 0x21ee18). The +20 maps have their own map data.
+- The front end keeps a per-player settings table of 8 (0x1dfab0).
+- The original multiplayer image (ids 41..74) handles more than two players (up to 10 online, 4 local by public
+  sources, not yet checked in the code). Medius/DME is stubbed and replaced by rac::net, so no network code is fixed at 2.
+- To measure, each classed as a count word or table, or a fixed pair: the hero array, the views (split halves), pads,
+  HUD, the death countdown / revive / soft reset, spawn points, mission scripts naming player 0 / 1, the camera per
+  player.
+- Their proposal, taken into the model: a game declares where its player count lives (an EE word; default the
+  original's value, 2). Fixed pairs become ported loops, proved at count 2 against the original. Deadlocked's first
+  milestone: online, two players, one view per machine (no split screen).
 
 **Steps:** C1 the player table and the views over Lockstep (rac1's players.cpp is the first user: its contexts, its
 split screen, its drop-in); C2 the policy table and the deaths' countdown in the engine (rac1 S2 moves there); C3
