@@ -53,6 +53,17 @@ inline VertexLayout attr_layout() {
     l.attrs[1] = {1, VertexFormat::U8x4Norm, 16};
     return l;
 }
+// VertexLayout 2 (shader 21 too): the position from stream 0 (AttrVertex's), the colour from stream 1, one a instance
+inline VertexLayout inst_layout() {
+    VertexLayout l;
+    l.stride = sizeof(AttrVertex);
+    l.count = 2;
+    l.attrs[0] = {0, VertexFormat::F32x4, 0, 0};
+    l.attrs[1] = {1, VertexFormat::U8x4Norm, 0, 1};
+    l.stride1 = 4;
+    l.instance1 = 1;
+    return l;
+}
 struct Timed {
     int n = 0, bad = 0;
 };
@@ -97,6 +108,17 @@ inline int run_checks(Device& d) {
     // (15.) the alpha's own blend operation (PipeKey::alpha_op)
     Image* target9 = dev->make_image(ImageKind::Target, W, W, 1, 1);
     Buffer* rb15 = dev->make_buffer(BufferKind::Readback, W * W * 4);
+    // (16.) two vertex streams, the second one a instance; the depth's state changed between draws of one pipeline; an inline id
+    Buffer* inst = dev->make_buffer(BufferKind::Vertex, 8);
+    Image* t16[3] = {dev->make_image(ImageKind::Target, W, W, 1, 1), dev->make_image(ImageKind::Target, W, W, 1, 1),
+                     dev->make_image(ImageKind::Target, W, W, 1, 1)};
+    Image* depth16 = dev->make_image(ImageKind::Depth, W, W, 1, 1);
+    Buffer* rb16[3] = {dev->make_buffer(BufferKind::Readback, W * W * 4), dev->make_buffer(BufferKind::Readback, W * W * 4),
+                       dev->make_buffer(BufferKind::Readback, W * W * 4)};
+    {
+        const std::uint32_t rg[2] = {0xff0000ffu, 0xff00ff00u};  // red, green
+        std::memcpy(inst->ptr, rg, sizeof rg);
+    }
     auto* f = reinterpret_cast<float*>(in->ptr);
     for (std::uint32_t i = 0; i < n; ++i) f[i] = static_cast<float>(i) - 300.0f;
     const Vertex v[] = {
@@ -228,6 +250,48 @@ inline int run_checks(Device& d) {
         check(dev->draw(kb, b, 3, 3), "15. a triangle blended, the alpha's operation its own");
         dev->end_rendering();
     }
+    {  // 16. two streams, the second one a instance: instance 1's colour (green) for all three vertices
+        dev->begin_rendering(t16[0], nullptr, clear, nullptr);
+        PipeKey ki = k;
+        ki.vs = 21;
+        ki.vertex_layout = 2;
+        Bindings b;
+        b.vertices = stream;
+        b.vertices1 = inst;
+        set_push(b, FragPush{0, 0, 0});
+        check(dev->draw_instanced(ki, b, nullptr, 0, 3, 0, 1, 1), "16. an instanced draw from two streams");
+        dev->end_rendering();
+    }
+    {  // 16. green behind (less, written), then red in front with greater (not written): red fails where it overlaps
+        dev->begin_rendering(t16[1], depth16, clear, &clear_depth);
+        PipeKey kd = k;
+        kd.depth_test = 1 /* VK_COMPARE_OP_LESS */ + 1;
+        kd.depth_write = 1;
+        Bindings b;
+        b.buffers[0] = verts;
+        set_push(b, FragPush{0, 0, 0});
+        check(dev->draw(kd, b, 3, 3), "16. green drawn (less, written)");
+        kd.depth_test = 4 /* VK_COMPARE_OP_GREATER */ + 1;
+        kd.depth_write = 0;
+        check(dev->draw(kd, b, 0, 3), "16. red drawn (greater)");
+        dev->end_rendering();
+    }
+    {  // 16. an inline id given again: the first draw's data, not the bytes given (the game's promise: the same)
+        dev->begin_rendering(t16[2], nullptr, clear, nullptr);
+        const float reds[2][4] = {{1, 0, 0, 1}, {1, 0, 0, 1}};
+        for (std::uint32_t view = 0; view < 2; ++view) {
+            dev->set_viewport(static_cast<float>(view * W / 2), 0, W / 2.0f, W, 0, 1);
+            dev->set_scissor({static_cast<std::int32_t>(view * W / 2), 0, W / 2, W});
+            Bindings bi;
+            bi.buffers[0] = verts;
+            bi.inline_data = view == 0 ? inline_colours : reds;
+            bi.inline_size = sizeof inline_colours;
+            bi.inline_id = 7;
+            set_push(bi, FragPush{2, view, 0});
+            check(dev->draw(k, bi, 3, 3), "16. a view drawn (inline id 7)");
+        }
+        dev->end_rendering();
+    }
     {  // 6. a vertex stream with attributes; the winding (cull back: counter-clockwise in Vulkan's framebuffer is the front)
         dev->begin_rendering(target5, nullptr, clear, nullptr);
         Bindings b;
@@ -256,6 +320,7 @@ inline int run_checks(Device& d) {
     dev->read_image(target7, rb14[0], 0);
     dev->read_image(target8, rb14[1], 0);
     dev->read_image(target9, rb15, 0);
+    for (int i = 0; i < 3; ++i) dev->read_image(t16[i], rb16[i], 0);
     dev->submit_slot(0);
     dev->wait_slot(0);
 
@@ -280,6 +345,11 @@ inline int run_checks(Device& d) {
         std::printf("[gpu-selftest]   14. linear middle %08x\n", mid);
     }
     check(pixel(rb15, W, 32, 32) == 0xffff00ffu, "15. white - green = magenta, the alpha added (1), not subtracted (0)");
+    check(pixel(rb16[0], W, 32, 32) == 0xff00ff00u, "16. two streams: instance 1's colour (green), per instance");
+    check(pixel(rb16[1], W, 10, 10) == 0xff00ff00u, "16. the depth's compare changed between draws (red failed greater)");
+    check(pixel(rb16[2], W, 10, 32) == 0xffff0000u && pixel(rb16[2], W, 50, 32) == 0xff00ffffu, "16. the inline id: the first data kept (blue, yellow)");
+    std::printf("[gpu-selftest]   16. %08x %08x %08x %08x\n", pixel(rb16[0], W, 32, 32), pixel(rb16[1], W, 10, 10), pixel(rb16[2], W, 10, 32),
+                pixel(rb16[2], W, 50, 32));
     check(pixel(rb6, W, 32, 32) == 0xffffff00u, "6. a vertex stream with attributes (cyan)");
     check(pixel(rb7, W, 8, 16) == 0xff000000u && pixel(rb7, W, 40, 16) == 0xff00ff00u, "6. cull back: the left (clockwise on screen) culled, the right kept");
     // (Vulkan: one a pass; Metal: one a command buffer, where its GPU clock is given)
@@ -290,7 +360,8 @@ inline int run_checks(Device& d) {
     std::printf("[gpu-selftest]   pixels %08x %08x | %08x | %08x %08x | %08x %08x\n", pixel(rb[0], W, 10, 10), pixel(rb[0], W, 54, 54), pixel(rb[2], W, 32, 32),
                 pixel(rb[3], W, 10, 32), pixel(rb[3], W, 50, 32), pixel(rb[4], W, 10, 32), pixel(rb[4], W, 50, 32));
     for (Buffer* x : {in, out, verts, staging, rb[0], rb[1], rb[2], rb[3], rb[4], rb[5]}) dev->destroy(x);
-    for (Buffer* x : {stream, rb6, rb7, rb14[0], rb14[1], rb15}) dev->destroy(x);
+    for (Buffer* x : {stream, rb6, rb7, rb14[0], rb14[1], rb15, inst, rb16[0], rb16[1], rb16[2]}) dev->destroy(x);
+    for (Image* x : {t16[0], t16[1], t16[2], depth16}) dev->destroy(x);
     for (Image* x : {target, target2, target3, target4, target5, target6, target7, target8, target9, small, depth, tex, tex1}) dev->destroy(x);
     return g_failed;
 }

@@ -312,6 +312,7 @@ private:
     std::unordered_map<ShaderId, Module> modules_;
     std::unordered_map<PipeKey, id<MTLRenderPipelineState>, KeyHash, KeyEq> pipes_;
     std::unordered_map<std::uint32_t, id<MTLDepthStencilState>> depth_states_;
+    std::uint64_t render_inline_id_ = 0;  // (Bindings::inline_id) the inline data's id the render encoder has, 0 none
     std::array<id<MTLSamplerState>, 16> samplers_{};
     std::vector<id<MTLCommandBuffer>> slots_;
     id<MTLCommandBuffer> cmd_ = nil;
@@ -347,6 +348,7 @@ bool MetalGpuDevice::init(const ShaderTable& shaders, int slots, std::string& er
     caps_.indexed = caps_.instanced = caps_.indirect = caps_.compute = true;
     caps_.provoking_last = false;  // (Metal's flat shading takes its own vertex; to measure against rac2's tie.metal)
     caps_.timestamps = true;  // (a command buffer's GPUStartTime / GPUEndTime: one segment a slot)
+    caps_.dynamic_depth = true;  // (the depth's state its own object, depth_state: never in the pipeline's key)
     caps_.max_image = 16384;
     layouts_.assign(shaders.layouts, shaders.layouts + shaders.layout_count);
     for (std::uint32_t i = 0; i < shaders.count; ++i) {
@@ -513,10 +515,14 @@ id<MTLRenderPipelineState> MetalGpuDevice::pipeline(const PipeKey& k) {
             for (int i = 0; i < std::min<int>(L.count, kVertexAttrs); ++i) {
                 vd.attributes[L.attrs[i].location].format = kFmt[static_cast<std::size_t>(L.attrs[i].format) & 7u];
                 vd.attributes[L.attrs[i].location].offset = L.attrs[i].offset;
-                vd.attributes[L.attrs[i].location].bufferIndex = kMetalVertexBuffer;
+                vd.attributes[L.attrs[i].location].bufferIndex = kMetalVertexBuffer + (L.stride1 != 0 && L.attrs[i].stream == 1 ? 1 : 0);
             }
             vd.layouts[kMetalVertexBuffer].stride = L.stride;
             vd.layouts[kMetalVertexBuffer].stepFunction = MTLVertexStepFunctionPerVertex;
+            if (L.stride1 != 0) {
+                vd.layouts[kMetalVertexBuffer + 1].stride = L.stride1;
+                vd.layouts[kMetalVertexBuffer + 1].stepFunction = L.instance1 != 0 ? MTLVertexStepFunctionPerInstance : MTLVertexStepFunctionPerVertex;
+            }
             pd.vertexDescriptor = vd;
         }
         NSError* err = nil;
@@ -572,8 +578,11 @@ void MetalGpuDevice::bind_common(Enc enc, const Bindings& b, bool vertex) {
     } else {
         [enc setVertexBytes:push length:push_len atIndex:kPushIndex];
         [enc setFragmentBytes:push length:push_len atIndex:kPushIndex];
-        [enc setVertexBytes:inl length:inl_len atIndex:kInlineIndex];
-        [enc setFragmentBytes:inl length:inl_len atIndex:kInlineIndex];
+        if (b.inline_size == 0 || b.inline_id == 0 || b.inline_id != render_inline_id_) {
+            [enc setVertexBytes:inl length:inl_len atIndex:kInlineIndex];
+            [enc setFragmentBytes:inl length:inl_len atIndex:kInlineIndex];
+            render_inline_id_ = b.inline_size != 0 ? b.inline_id : 0;
+        }
         [enc setFragmentTexture:tex->tex atIndex:0];
         [enc setFragmentTexture:frt atIndex:1];
         [enc setFragmentSamplerState:sampler(b.sampler) atIndex:0];
@@ -619,6 +628,7 @@ void MetalGpuDevice::begin_rendering(Image* mt, Image* md, const float* clear_rg
         if (clear_depth != nullptr) rp.depthAttachment.clearDepth = *clear_depth;
     }
     render_ = [cmd_ renderCommandEncoderWithDescriptor:rp];
+    render_inline_id_ = 0;
     set_viewport(0, 0, static_cast<float>(target_->w), static_cast<float>(target_->h), 0, 1);
     set_scissor({0, 0, target_->w, target_->h});
 }
@@ -627,6 +637,7 @@ bool MetalGpuDevice::before_draw(const PipeKey& k, const Bindings& b) {
     if (render_ == nil) return false;
     PipeKey key = k;
     key.pad[0] = depth_ != nullptr ? 1 : 0;  // (the pipeline's depth format: part of its key here)
+    key.depth_test = key.depth_write = 0;    // (the depth's state: depth_state's, Caps::dynamic_depth)
     id<MTLRenderPipelineState> p = pipeline(key);
     if (p == nil) return false;
     [render_ setRenderPipelineState:p];
@@ -635,8 +646,10 @@ bool MetalGpuDevice::before_draw(const PipeKey& k, const Bindings& b) {
     [render_ setFrontFacingWinding:MTLWindingCounterClockwise];
     bind_common(render_, b, true);
     if (k.vertex_layout != 0) {
-        if (b.vertices == nullptr) return false;
+        const bool two = layouts_[k.vertex_layout - 1u].stride1 != 0;
+        if (b.vertices == nullptr || (two && b.vertices1 == nullptr)) return false;
         [render_ setVertexBuffer:mbuf(b.vertices) offset:b.vertex_offset atIndex:kMetalVertexBuffer];
+        if (two) [render_ setVertexBuffer:mbuf(b.vertices1) offset:b.vertex_offset1 atIndex:kMetalVertexBuffer + 1];
     }
     return true;
 }

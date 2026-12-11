@@ -102,7 +102,10 @@ public:
     std::uint64_t submit_slot(int slot) override;
     void wait_idle() override;
     void begin_external(const void* cmd, int slot, bool fresh) override;
-    void end_external() override { cmd_ = VK_NULL_HANDLE; }
+    void end_external() override {
+        cmd_ = VK_NULL_HANDLE;
+        forget_state();
+    }
     void warm_pipelines(const PipeKey* keys, std::uint32_t n) override {
         for (std::uint32_t i = 0; i < n; ++i) graphics(keys[i]);
     }
@@ -165,6 +168,7 @@ private:
         const Image* last_frame = nullptr;
         std::uint8_t last_sampler = 0xff;
         std::uint64_t last_inline = UINT64_MAX;
+        std::vector<std::pair<std::uint64_t, std::uint64_t>> inline_ids;  // (Bindings::inline_id) id, its place in the ring
     };
     VkDescriptorPool make_pool();
     bool make_queries(Slot& s) {
@@ -187,8 +191,22 @@ private:
     bool before_draw(const PipeKey& k, const Bindings& b);
     void report_times(Slot& s);
     void set_blend_const(float c) {
+        if (have_bc_ && std::memcmp(&c, &last_bc_, sizeof c) == 0) return;
         const float bc[4] = {c, c, c, c};
         vkCmdSetBlendConstants(cmd_, bc);
+        have_bc_ = true, last_bc_ = c;
+    }
+    // what the command buffer has bound (graphics): a draw binds only what changed (forgotten where another recorder may have
+    // bound its own: a new slot, an external command buffer's start and end, a dispatch for the push constants)
+    VkPipeline last_pipe_ = VK_NULL_HANDLE;
+    VkDescriptorSet last_set_ = VK_NULL_HANDLE;
+    std::array<std::uint8_t, kPushBytes> last_push_{};
+    std::uint32_t last_push_n_ = 0;
+    int last_depth_ = -1;  // depth_test | depth_write << 8
+    bool have_bc_ = false;
+    float last_bc_ = 0.0f;
+    void forget_state() {
+        last_pipe_ = VK_NULL_HANDLE, last_set_ = VK_NULL_HANDLE, last_push_n_ = 0, last_depth_ = -1, have_bc_ = false;
     }
 
     GpuContext c_;
@@ -271,6 +289,7 @@ bool VkGpuDevice::init(const ShaderTable& shaders, int slots, std::string& error
     caps_.dst_read = c_.local_read;
     caps_.indexed = caps_.instanced = caps_.indirect = caps_.compute = true;
     caps_.provoking_last = c_.provoking_vertex;
+    caps_.dynamic_depth = true;  // (Vulkan 1.3: extended dynamic state is core)
     {
         std::uint32_t nq = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(c_.physical, &nq, nullptr);
@@ -574,6 +593,7 @@ void VkGpuDevice::reset_sets(Slot& s) {
     s.more_used = 0;
     s.last = VK_NULL_HANDLE;
     s.ring_used = 0;
+    s.inline_ids.clear();
 }
 
 void VkGpuDevice::ready_defaults() {  // (the white texture's and the blank picture's pixel, from the dummy buffer's first word)
@@ -649,6 +669,7 @@ void VkGpuDevice::begin_slot(int slot) {
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(s.cmd, &bi);
     cmd_ = s.cmd;
+    forget_state();
     s.npass = 0;
     s.pass_open = false;
     if (s.queries != VK_NULL_HANDLE) vkCmdResetQueryPool(cmd_, s.queries, 0, 2 * kPasses);
@@ -684,6 +705,7 @@ void VkGpuDevice::begin_external(const void* cmd, int slot, bool fresh) {
     if (fresh) reset_sets(s);
     s.last = VK_NULL_HANDLE;
     cmd_ = static_cast<VkCommandBuffer>(const_cast<void*>(cmd));
+    forget_state();
     ready_defaults();
 }
 
@@ -819,7 +841,10 @@ bool VkGpuDevice::bind(VkPipelineBindPoint point, VkPipeline pipe, const Binding
         }
     Slot& sl = slots_[static_cast<std::size_t>(slot_i_)];
     std::uint64_t inl = UINT64_MAX;
-    if (b.inline_size != 0) {
+    if (b.inline_size != 0 && b.inline_id != 0)
+        for (const auto& [id, at] : sl.inline_ids)
+            if (id == b.inline_id) inl = at;
+    if (b.inline_size != 0 && inl == UINT64_MAX) {
         if (b.inline_size > kInlineBytes || b.inline_data == nullptr) return false;
         const std::uint64_t at = (sl.ring_used + 255) & ~std::uint64_t{255};
         if (at + b.inline_size > sl.ring->size) {
@@ -829,6 +854,7 @@ bool VkGpuDevice::bind(VkPipelineBindPoint point, VkPipeline pipe, const Binding
         std::memcpy(sl.ring->ptr + at, b.inline_data, b.inline_size);
         sl.ring_used = at + b.inline_size;
         inl = at;
+        if (b.inline_id != 0) sl.inline_ids.emplace_back(b.inline_id, at);
     }
     const auto sm = static_cast<std::uint8_t>((b.sampler.linear ? 1 : 0) | (b.sampler.mip_linear ? 2 : 0) | (b.sampler.clamp_u ? 4 : 0) | (b.sampler.clamp_v ? 8 : 0) |
                                               (b.frame_sampler.linear ? 16 : 0) | (b.frame_sampler.mip_linear ? 32 : 0) |
@@ -897,9 +923,18 @@ bool VkGpuDevice::bind(VkPipelineBindPoint point, VkPipeline pipe, const Binding
         }
         vkUpdateDescriptorSets(dev_, static_cast<std::uint32_t>(wr.size()), wr.data(), 0, nullptr);
     }
-    vkCmdBindPipeline(cmd_, point, pipe);
-    vkCmdBindDescriptorSets(cmd_, point, layout_, 0, 1, &set, 0, nullptr);
-    if (b.push_size != 0) vkCmdPushConstants(cmd_, layout_, VK_SHADER_STAGE_ALL, 0, std::min(b.push_size, kPushBytes), b.push);
+    const bool gfx = point == VK_PIPELINE_BIND_POINT_GRAPHICS;
+    if (!gfx || pipe != last_pipe_) vkCmdBindPipeline(cmd_, point, pipe);
+    if (!gfx || set != last_set_) vkCmdBindDescriptorSets(cmd_, point, layout_, 0, 1, &set, 0, nullptr);
+    const std::uint32_t pn = std::min(b.push_size, kPushBytes);
+    if (pn != 0 && (!gfx || pn != last_push_n_ || std::memcmp(b.push, last_push_.data(), pn) != 0))
+        vkCmdPushConstants(cmd_, layout_, VK_SHADER_STAGE_ALL, 0, pn, b.push);
+    if (gfx) {
+        last_pipe_ = pipe, last_set_ = set;
+        if (pn != 0) std::memcpy(last_push_.data(), b.push, pn), last_push_n_ = pn;
+    } else {
+        last_set_ = VK_NULL_HANDLE, last_push_n_ = 0;  // (the compute bind point's set; the push constants are the layout's)
+    }
     return true;
 }
 
@@ -924,7 +959,9 @@ VkPipeline VkGpuDevice::compute(ShaderId cs) {
     return p;
 }
 
-VkPipeline VkGpuDevice::graphics(const PipeKey& k) {
+VkPipeline VkGpuDevice::graphics(const PipeKey& key) {
+    PipeKey k = key;
+    k.depth_test = k.depth_write = 0;  // (dynamic state: Caps::dynamic_depth)
     if (auto it = pipes_.find(k); it != pipes_.end()) return it->second;
     VkPipeline p = VK_NULL_HANDLE;
     const VkShaderModule vs = module(k.vs, ShaderStage::Vertex), fs = module(k.fs, ShaderStage::Fragment);
@@ -942,18 +979,20 @@ VkPipeline VkGpuDevice::graphics(const PipeKey& k) {
         st[i].pName = modules_.at(i == 0 ? k.vs : k.fs).entry;
     }
     auto vi = vk_struct<VkPipelineVertexInputStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO);
-    VkVertexInputBindingDescription vb{};
+    VkVertexInputBindingDescription vb[2]{};
     std::array<VkVertexInputAttributeDescription, kVertexAttrs> va{};
     if (k.vertex_layout != 0) {
         static constexpr VkFormat kFmt[] = {VK_FORMAT_R32_SFLOAT,     VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32B32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT,
                                             VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R32_UINT,      VK_FORMAT_R32G32_UINT,      VK_FORMAT_R32G32B32A32_UINT};
         const VertexLayout& L = layouts_[k.vertex_layout - 1u];
-        vb.stride = L.stride;
-        vb.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+        vb[0] = {0, L.stride, VK_VERTEX_INPUT_RATE_VERTEX};
+        vb[1] = {1, L.stride1, L.instance1 != 0 ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX};
         const std::uint32_t n = std::min<std::uint32_t>(L.count, kVertexAttrs);
-        for (std::uint32_t i = 0; i < n; ++i) va[i] = {L.attrs[i].location, 0, kFmt[static_cast<std::size_t>(L.attrs[i].format) & 7u], L.attrs[i].offset};
-        vi.vertexBindingDescriptionCount = 1;
-        vi.pVertexBindingDescriptions = &vb;
+        for (std::uint32_t i = 0; i < n; ++i)
+            va[i] = {L.attrs[i].location, L.stride1 != 0 && L.attrs[i].stream == 1 ? 1u : 0u, kFmt[static_cast<std::size_t>(L.attrs[i].format) & 7u],
+                     L.attrs[i].offset};
+        vi.vertexBindingDescriptionCount = L.stride1 != 0 ? 2 : 1;
+        vi.pVertexBindingDescriptions = vb;
         vi.vertexAttributeDescriptionCount = n;
         vi.pVertexAttributeDescriptions = va.data();
     }
@@ -990,9 +1029,10 @@ VkPipeline VkGpuDevice::graphics(const PipeKey& k) {
     auto cb = vk_struct<VkPipelineColorBlendStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);
     cb.attachmentCount = 1;
     cb.pAttachments = &att;
-    const VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_BLEND_CONSTANTS};
+    const VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT,          VK_DYNAMIC_STATE_SCISSOR,           VK_DYNAMIC_STATE_BLEND_CONSTANTS,
+                                  VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE, VK_DYNAMIC_STATE_DEPTH_COMPARE_OP};
     auto dy = vk_struct<VkPipelineDynamicStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO);
-    dy.dynamicStateCount = 3;
+    dy.dynamicStateCount = static_cast<std::uint32_t>(std::size(dyn));
     dy.pDynamicStates = dyn;
     auto ri = vk_struct<VkPipelineRenderingCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO);
     ri.colorAttachmentCount = 1;
@@ -1081,10 +1121,17 @@ void VkGpuDevice::set_scissor(Rect r) {
 bool VkGpuDevice::before_draw(const PipeKey& k, const Bindings& b) {
     if (!bind(VK_PIPELINE_BIND_POINT_GRAPHICS, graphics(k), b)) return false;
     if (k.vertex_layout != 0) {
-        if (b.vertices == nullptr) return false;
-        const VkBuffer vbuf_ = vbuf(b.vertices)->buf;
-        const VkDeviceSize voff = b.vertex_offset;
-        vkCmdBindVertexBuffers(cmd_, 0, 1, &vbuf_, &voff);
+        const bool two = layouts_[k.vertex_layout - 1u].stride1 != 0;
+        if (b.vertices == nullptr || (two && b.vertices1 == nullptr)) return false;
+        const VkBuffer vb[2] = {vbuf(b.vertices)->buf, two ? vbuf(b.vertices1)->buf : VK_NULL_HANDLE};
+        const VkDeviceSize vo[2] = {b.vertex_offset, b.vertex_offset1};
+        vkCmdBindVertexBuffers(cmd_, 0, two ? 2 : 1, vb, vo);
+    }
+    if (const int d = k.depth_test | k.depth_write << 8; d != last_depth_) {  // (dynamic: Caps::dynamic_depth)
+        vkCmdSetDepthTestEnable(cmd_, k.depth_test != 0 ? VK_TRUE : VK_FALSE);
+        vkCmdSetDepthWriteEnable(cmd_, k.depth_write != 0 ? VK_TRUE : VK_FALSE);
+        vkCmdSetDepthCompareOp(cmd_, k.depth_test != 0 ? static_cast<VkCompareOp>(k.depth_test - 1) : VK_COMPARE_OP_ALWAYS);
+        last_depth_ = d;
     }
     if (k.reads_target) {
         if (target_ == nullptr || target_->fbset == VK_NULL_HANDLE) return false;

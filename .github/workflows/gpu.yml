@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: llvmpipe, glslc, the loader
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 vulkan-tools glslc
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 vulkan-tools vulkan-validationlayers glslc
       - name: volk and the Vulkan headers at rac1's versions
         run: |
           mkdir -p ../deps && cd ../deps
@@ -22,7 +22,7 @@ jobs:
       - name: the null device
         run: tests/facade/run.sh .
       - name: the Vulkan device's self-test
-        run: tests/gpu_vk/run.sh . ../deps/volk-src ../deps/vulkan_headers-src/include
+        run: VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation tests/gpu_vk/run.sh . ../deps/volk-src ../deps/vulkan_headers-src/include
       - name: G2b, the GS on the GPU against rac2's own (docs/gs.md sections 9 and 10; rac2's public repository at 9883cd7)
         run: |
           git init -q ../rac2 && git -C ../rac2 fetch -q --depth 1 https://github.com/RAC-Native/rac2-native-game.git 9883cd70be3a2e3e979d95133664bd65d23f771c

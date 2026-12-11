@@ -254,3 +254,31 @@ operation (0: `blend_op`'s, as before; else `VkBlendOp + 1`). rac2's pipelines b
 add the alpha (source one, destination zero); with the alpha tied to a reverse subtract, a 16-bit target's alpha bit came out 0 where
 rac2's is 1. The key's size is the same (it takes a byte of `pad`). Self-test 15: green on white, the colour reverse-subtracted
 (magenta), the alpha added (1); it fails with the alpha tied to the colour's operation.
+
+**rac2's review of the facade (2026-12-11).** Its items, one by one:
+- **(5) Vertex input.** A `VertexLayout` holds one or two streams: stream 0 (`Bindings::vertices`) per vertex, stream 1
+  (`Bindings::vertices1`, `VertexLayout::stride1 != 0`) per vertex or, with `instance1`, per instance; each attribute names its
+  `stream`. Vulkan: bindings 0 and 1; Metal: buffers `kMetalVertexBuffer` and `kMetalVertexBuffer + 1`. The layout stays a table
+  entry picked by `PipeKey::vertex_layout` (rac2's GsVertex: one 32-byte stream, five attributes; the instanced ties: the template's
+  vertices in stream 0, each instance's record in stream 1). `VertexFormat` already has what GsVertex needs (F32x2, U32x1, U8x4Norm,
+  F32x3, F32x1).
+- **(1) Depth as dynamic state.** `Caps::dynamic_depth`: `depth_test` and `depth_write` stay in `PipeKey` for the game, but no device
+  makes a pipeline of its own for them. Vulkan sets them per draw (1.3's extended dynamic state, core: `vkCmdSetDepthTestEnable`,
+  `...WriteEnable`, `...CompareOp`, only when they change); Metal keeps them in its depth-stencil state objects, as before.
+- **(6) The CLUT.** `Bindings::inline_id`: an id the game gives with the same bytes; given again in the same slot (Vulkan) or the same
+  rendering (Metal), the device binds the first copy instead of copying again. 0: copied each draw, as before.
+- **(8) `reads_target`.** Documented on `draw`: a by-region barrier (colour attachment writes before input attachment reads) before
+  each such draw, the same for rac2's Fetch and Dst pipelines; primitives of one draw that overlap still race.
+- **(9) A one-layer `Texture` as a 2D image.** Already so for binding 9 (`Bindings::frame`, above); binding 8 stays an array
+  (layer 0 of a one-layer texture is the same texels: `texture(tex, vec3(uv, 0))`).
+- **(12) A failed draw.** `draw*` already return false; the reasons are said once on stderr.
+- **(11) `set_scissor`.** One command, nothing cached: cheap enough per draw. The draws themselves now bind only what changed
+  since the draw before in the slot: the pipeline, the descriptor set, the push constants (byte for byte), the depth's state, the
+  blend constant (forgotten at a slot's start and around an external command buffer).
+
+Self-test 16: an instanced draw from two streams (instance 1's colour everywhere: per instance, not per vertex); green drawn with
+less and written, then red with greater and not written, in one pipeline (red must fail); an inline id given again with other bytes
+(the first bytes are used). Passed on NVIDIA, RADV and llvmpipe. The first version declared the three depth states in the
+dynamic-state list but left its count at 3: the pixels were right on all three drivers anyway, and only the validation layer
+(VUID-vkCmdDraw-None-08608) and G2b (one scene of 120 differing, engine core against rac2's core) showed it. `tests/gpu_vk/run.sh`
+now fails on any validation error when the layer is on, and the CI runs it with the layer.

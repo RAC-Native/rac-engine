@@ -87,8 +87,11 @@ struct ShaderBlob {
     const char* entry = "main";
     std::uint16_t group[3] = {1, 1, 1};  // (Metal, a compute shader) its threadgroup's size: SPIR-V carries its own, MSL does not
 };
-// A vertex stream's layout (PipeKey::vertex_layout): its stride and attributes. Vulkan: binding 0, the attributes at their
-// locations; Metal: the stream at [[buffer(kMetalVertexBuffer)]], the attributes at [[attribute(location)]] ([[stage_in]]).
+// A draw's vertex input (PipeKey::vertex_layout): one or two streams and their attributes. Stream 0 (Bindings::vertices) is read
+// per vertex; stream 1 (Bindings::vertices1, with stride1 != 0) per vertex or, with instance1, per instance (rac2's instanced
+// ties: the template's vertices and each instance's record). Vulkan: bindings 0 and 1, the attributes at their locations;
+// Metal: the streams at [[buffer(kMetalVertexBuffer)]] and [[buffer(kMetalVertexBuffer + 1)]], the attributes at
+// [[attribute(location)]] ([[stage_in]]).
 enum class VertexFormat : std::uint8_t {
     F32x1, F32x2, F32x3, F32x4,  // floats
     U8x4Norm,                    // four bytes as 0 .. 1 (a colour)
@@ -97,14 +100,17 @@ enum class VertexFormat : std::uint8_t {
 struct VertexAttr {
     std::uint8_t location = 0;
     VertexFormat format = VertexFormat::F32x4;
-    std::uint16_t offset = 0;
+    std::uint16_t offset = 0;  // in its stream's element
+    std::uint8_t stream = 0;   // 0 or 1
 };
 constexpr int kVertexAttrs = 8;
 constexpr unsigned kMetalVertexBuffer = 16;
 struct VertexLayout {
-    std::uint16_t stride = 0;
+    std::uint16_t stride = 0;     // stream 0's
     std::uint8_t count = 0;
     VertexAttr attrs[kVertexAttrs] = {};
+    std::uint16_t stride1 = 0;    // stream 1's (0: no stream 1)
+    std::uint8_t instance1 = 0;   // stream 1 read per instance (draw_instanced's instances), not per vertex
 };
 
 struct ShaderTable {
@@ -127,7 +133,7 @@ struct PipeKey {
     std::uint8_t src = 1, dst = 0;   // VkBlendFactor (colour)
     std::uint8_t src_a = 1, dst_a = 0;  // VkBlendFactor (alpha)
     std::uint8_t depth_test = 0;     // VkCompareOp + 1 (0: no test)
-    std::uint8_t depth_write = 0;
+    std::uint8_t depth_write = 0;    // (the depth's three: dynamic state, never a pipeline of their own: Caps::dynamic_depth)
     std::uint8_t write_mask = 0xf;   // R G B A
     std::uint8_t topology = 0;       // 0 triangle list, 1 triangle strip, 2 line list, 3 point list
     std::uint8_t cull = 0;           // 0 none, 1 back (counter-clockwise front), 2 front
@@ -150,8 +156,10 @@ struct Sampler {
 struct Bindings {
     const Buffer* buffers[kBuffers] = {};
     std::uint64_t offsets[kBuffers] = {};
-    const Buffer* vertices = nullptr;  // (PipeKey::vertex_layout) the vertex stream
+    const Buffer* vertices = nullptr;  // (PipeKey::vertex_layout) the vertex stream (stream 0)
     std::uint64_t vertex_offset = 0;
+    const Buffer* vertices1 = nullptr;  // (VertexLayout::stride1) stream 1
+    std::uint64_t vertex_offset1 = 0;
     const Image* texture = nullptr;    // a Texture, sampled as an array (binding 8; none: a white 1x1)
     Sampler sampler;
     const Image* frame = nullptr;      // a Target, a Picture or a one-layer Texture (its mip 0 .. ), sampled as one image (binding 9;
@@ -161,6 +169,9 @@ struct Bindings {
     std::uint32_t push_size = 0;
     const void* inline_data = nullptr;  // up to kInlineBytes the device copies into the slot's own memory (a CLUT)
     std::uint32_t inline_size = 0;
+    // (optional) the inline data's identity in the game: an id given before in the same slot means the same bytes, not copied
+    // again (rac2's CLUT, uploaded once a slot); 0 none: copied each draw
+    std::uint64_t inline_id = 0;
     float blend_const = 0.0f;           // the blend's constant factor
 };
 
@@ -173,6 +184,8 @@ struct Caps {
     bool compute = false;         // dispatch
     bool provoking_last = false;  // PipeKey::provoking_last honoured
     bool timestamps = false;      // pass_begin / pass_end measure (set_gpu_time); Metal: a slot's whole command buffer
+    bool dynamic_depth = false;   // PipeKey's depth_test / depth_write set per draw, the same pipeline for any of them (Vulkan 1.3's
+                                  // extended dynamic state; Metal's depth-stencil state)
     std::uint32_t max_image = 8192;  // the largest image's side
 };
 
@@ -228,8 +241,14 @@ public:
     virtual void end_rendering() = 0;
     // A view's rectangle (split screen: each view its own viewport and scissor inside one rendering, docs/gpu-device.md 5)
     virtual void set_viewport(float x, float y, float w, float h, float zmin, float zmax) = 0;
+    // (cheap: one command, a game may set it every draw -- rac2's GS does)
     virtual void set_scissor(Rect r) = 0;
-    // False: not drawn (no pipeline for the key)
+    // False: not drawn (no pipeline for the key, or the bindings refused; the device says why on stderr once). Each draw binds
+    // only what changed since the one before in the slot: the pipeline, the set, the push constants (compared byte for byte),
+    // the depth state. With PipeKey::reads_target the device puts a by-region barrier before the draw (the colour attachment's
+    // writes before the input attachment's reads): what earlier draws wrote to a pixel is what the shader reads there, for a
+    // draw with no texture (rac2's kGsPipeFetch) and one with a texture (kGsPipeDst) alike; two primitives of one draw that
+    // cover the same pixel still race (the game splits them, as rac2's core does)
     virtual bool draw(const PipeKey& k, const Bindings& b, std::uint32_t first, std::uint32_t count) = 0;
     virtual bool draw_indexed(const PipeKey& k, const Bindings& b, const Buffer* ib, std::uint32_t first, std::uint32_t count,
                               std::int32_t vbase) = 0;
