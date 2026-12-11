@@ -699,3 +699,46 @@ blocks go to a receiver that updates every 16-250 ms with a queue of 16-100 data
 sender that updates every 1-20 ms, and with an older peer; each must arrive whole within its deadline, followed by a
 marker message. The stall itself did not reproduce here, in the LoopbackNetwork or between two real UDP sockets with
 small buffers; the changes remove the ways a received message could stay unacknowledged, and the PC runs are the check.
+
+### 9.20 Drop-in: joining a running game (design, 2026-12-11)
+
+Status: design only. rac1's heroes (rac1 `docs/multi-hero-n.md` 10-11) play with up to four machines, and a guest can
+leave mid-game (its slot gets the host's zeros from one tick, 9.11, and rac1 retires its hero then). A guest cannot
+join once the game runs: `Session` turns a JOIN away while the roster is running (close reason "running",
+session.cpp), and Lockstep's slot count is fixed at its start. Drop-in needs both, behind a capability, so an older
+peer never sees a change it cannot read.
+
+**What the game needs from the engine.** The game must hear of a new player at a tick that every machine agrees on.
+The new machine needs the game's state as it is at that tick. After that, the new slot's records are in the stream
+like any other's.
+
+**The plan, in the order it can be built:**
+
+1. **`engine.drop_in` (v1)**, a capability. The host allows a join while running only when every member has it and
+   the game's settings allow drop-in (a lobby option, off by default). Otherwise the close reason is "running", as now.
+2. **Session: a running join.** The host admits the guest as now (handshake, encryption) and gives it a free slot: one
+   above the current players, or a slot whose member left (the game decides whether a slot's new member continues the
+   old player or starts a new one). The roster's revision goes up and every member receives it (Session message 9's
+   form). The new member is "joining" and has no records in the stream yet.
+3. **Lockstep: a slot added at a tick.** The host picks tick T a few ticks ahead (more than the delay) and sends
+   `kSlotAdded` (reliable, message 22): u32 T, u8 slot, then the new slot count. Every machine reads records with the
+   new count from T on. Before T, the new slot is zeros, as a left slot's are. The record size stays the game's. Only
+   the record count per tick changes, so the packing of 9.11 (by slot, with a known-slots mask) carries it unchanged.
+   The game gets `Lockstep::slot_events()`: (T, slot, added). rac1 then places the new player at T, as `enter_playing`
+   places player 2 at tick 0 today.
+4. **The state at T.** First form, simple and the one rac1's join already uses: every machine **holds at T** (Lockstep
+   completes no tick past T-1 until the host says go). The host serves the game's state at T (the game's own transfer:
+   rac1's page hashes, pages, card, clock, parts), the new guest applies it, and the host sends `kResume` (message 23).
+   It costs a pause of about the transfer's length (rac1: one to two seconds on a LAN) for everyone, once per join.
+   Second form, later: no pause. The others play on. The host keeps the records since T (Lockstep already keeps the
+   unacknowledged ones), and the new guest steps its simulation from T to the present without drawing, then joins the
+   live stream. It needs the game to run frames faster than real time headless, which rac1 can do but RAC3 has not been
+   checked for.
+5. **Desync checks** include the new member from the first checksum tick after T.
+
+**Proof, as for 9.11:** `net_lockstep`'s toy simulation with a fourth machine joining at tick 300 of 600, under the
+same network faults. Every machine's hashes equal a single-machine run fed the same inputs, with the new slot zeros
+before T. Then rac1: three machines with a fourth joining during play, and a guest that leaves then joins again.
+
+**Open:** whether a pause of the first form is acceptable in a co-op campaign. rac1's join already pauses the host at a
+quiet frame. The second form is the better experience and the same work rollback (9.16) needs for its resimulation.
