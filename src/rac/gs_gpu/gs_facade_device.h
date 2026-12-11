@@ -28,6 +28,9 @@ enum : rac::gpu::ShaderId {
     // (the MRP's tfrags on the GPU, G4.4c: a compute shader, its group 64 x 1 x 1; a device with Caps::prologue, a module built
     // with the MRP)
     kTfragComp = 11,  // mrp_tfrag.comp
+    // (the MRP's 3D with a texture of its own, kGsPipeSimple: both, or neither)
+    kSimple = 12,       // gs_simple.frag
+    kSimpleEarly = 13,  // gs_simple_early.frag (with kGsPipeEarlyZ)
 };
 
 // The device over `d` (made, not initialised: the core does it, with the shaders `blobs`, ids above, and one vertex layout).

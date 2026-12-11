@@ -139,11 +139,13 @@ inline std::vector<rac::gpu::ShaderBlob> facade_shaders() {
         {F::kDst, ShaderStage::Fragment, g_spv[4].data(), g_spv[4].size(), "main", {1, 1, 1}},
     };
     // (G4.4, optional, those given: the MRP frame's vertex shaders and the ties')
-    const rac::gpu::ShaderId more[] = {F::kMrpGs, F::kMrpGsz, F::kTie, F::kMrpTie, F::kMrpTieInst, F::kTfragComp};
-    for (std::size_t i = 0; i < std::size(more) && 5 + i < g_spv.size(); ++i)
-        if (!g_spv[5 + i].empty())
-            v.push_back({more[i], more[i] == F::kTfragComp ? ShaderStage::Compute : ShaderStage::Vertex, g_spv[5 + i].data(), g_spv[5 + i].size(),
-                         "main", {static_cast<std::uint16_t>(more[i] == F::kTfragComp ? 64 : 1), 1, 1}});
+    const rac::gpu::ShaderId more[] = {F::kMrpGs, F::kMrpGsz, F::kTie, F::kMrpTie, F::kMrpTieInst, F::kTfragComp, F::kSimple, F::kSimpleEarly};
+    for (std::size_t i = 0; i < std::size(more) && 5 + i < g_spv.size(); ++i) {
+        if (g_spv[5 + i].empty()) continue;
+        const bool cs = more[i] == F::kTfragComp, fs = more[i] == F::kSimple || more[i] == F::kSimpleEarly;
+        v.push_back({more[i], cs ? ShaderStage::Compute : fs ? ShaderStage::Fragment : ShaderStage::Vertex, g_spv[5 + i].data(), g_spv[5 + i].size(),
+                     "main", {static_cast<std::uint16_t>(cs ? 64 : 1), 1, 1}});
+    }
     return v;
 }
 inline std::unique_ptr<rac::gpu::Device> g_engine_dev;

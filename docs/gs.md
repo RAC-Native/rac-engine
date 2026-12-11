@@ -500,3 +500,16 @@ Checked live with every GPU path on both sides except AO and the simple fragment
 levels 7 (3300, 260), 2 and 11 (3400, 260) every picture the same after the warm-up (about 116, 96 and 115 vsyncs; the core on
 rac2's own device warms up as long). `G3E_MRP_TFRAG_GPU_SKIP=1`: no picture the same after the warm-up. `G3E_MRP_TFRAG_GPU_VERIFY=1`
 on level 2: 298,926 vertices checked, none different.
+
+**G4.4e: the simple fragment shader; rac2's default MRP but its AO (2026-12-11).** `gs_simple.frag` and `gs_simple_early.frag`
+(`kSimple`, `kSimpleEarly`) among the facade's shaders give `caps().simple`. Live with rac2's defaults on both sides but the
+ambient occlusion (`RAC2_`/`G3E_` `AO=0`), ties, tfrags, instancing and the simple shader all on the GPU: levels 7, 2 and 11 every
+picture the same after the warm-up; vsync 180 of level 7: 721 of 765 draws through the simple shader. A refused slot prologue
+(tfrags pending, no dispatch) is now said once in the log.
+
+Other games' objects: no game's description builds `gpu_vk_device.cpp` (`RAC_KNOB_VK_GPU_DEVICE` unset), the `gs_gpu` module or
+anything including `rac/facade/gpu_device.h` (rac1's, rac3's and Deadlocked's builds checked; Metal's device only), so G4.4's
+changes to the facade's API (`Caps::prologue`, the prologue's two virtuals) move no game's bytes.
+
+Not here: the ambient occlusion (its float images, rendering into a mip, the mip chain's blits, a sampled depth: an extension of
+the facade's API, Metal's too) and `present_view`.

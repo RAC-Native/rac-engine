@@ -22,7 +22,8 @@
 //   (G4.4, the MRP's frame: init_mrp with mrp_gs.vert and mrp_gsz.vert among the shaders) MrpTarget: Target; MrpDepth: Depth;
 //              kGsPipeMrp / kGsPipeMrpZ -> those vertex shaders; clear_target, copy_image, blit_image, present_begin / end ->
 //              clear_image, copy_regions, blit_image, sample; sampled(): the image's last use a sample() (rac2's layout
-//              SHADER_READ_ONLY). Not yet: the tfrags' GPU path, the ambient occlusion, present_view
+//              SHADER_READ_ONLY); kGsPipeSimple -> gs_simple.frag, with kGsPipeEarlyZ gs_simple_early.frag (both among the
+//              shaders: caps().simple). Not here: the ambient occlusion, present_view
 //   (G4.4b, the ties' vertices on the GPU: tie.vert, mrp_tie.vert, mrp_tie_inst.vert among the shaders) kGsPipeTie -> those
 //              (by kGsPipeMrp, kGsPipeInst), vertex layouts 2 (a ref, two words) and 3 (instanced: a word a vertex, a word an
 //              instance); set_tie_buffers' templates and instances -> storage buffers 0 and 1 of the slot's tie draws; use_tie as
@@ -39,7 +40,8 @@
 #else
 namespace RAC_GS_GPU_DEVICE_NS::facade {
 enum : rac::gpu::ShaderId {  // (gs_facade_device.h's)
-    kVert = 1, kFrag = 2, kEarly = 3, kFetch = 4, kDst = 5, kMrpGs = 6, kMrpGsz = 7, kTie = 8, kMrpTie = 9, kMrpTieInst = 10, kTfragComp = 11
+    kVert = 1, kFrag = 2, kEarly = 3, kFetch = 4, kDst = 5, kMrpGs = 6, kMrpGsz = 7, kTie = 8, kMrpTie = 9, kMrpTieInst = 10, kTfragComp = 11,
+    kSimple = 12, kSimpleEarly = 13
 };
 }
 #endif
@@ -235,7 +237,11 @@ public:
     bool record(int slot) {
         Slot& s = slots_[static_cast<std::size_t>(slot)];
         if (s.n == 0 || skip_) return false;
-        if (!d_.begin_prologue()) return false;
+        if (!d_.begin_prologue()) {
+            static bool told = false;
+            if (!told) told = true, std::fprintf(stderr, "[gs-facade] the tfrags' dispatch refused (no slot prologue): their vertices unwritten\n");
+            return false;
+        }
         G::Bindings b;
         b.buffers[0] = s.in;
         b.buffers[1] = s.out.b;
@@ -310,6 +316,7 @@ public:
         caps_.indexed = d_.caps().indexed;
         caps_.cell_vertex = true;  // (rac2's shaders: gs_vert.glsl / gs_main.glsl's v_cell and the crisp filter)
         caps_.tie = tie && !tie_verify && has(kTie);  // (the check's vertices, three words: not here)
+        caps_.simple = has(kSimple) && has(kSimpleEarly);
         return true;
     }
     const R::GsCaps& caps() const override { return caps_; }
@@ -575,12 +582,16 @@ private:
     bool key(const R::GsDrawKey& k, const R::GsBuffer* vb, const std::uint32_t* pal, G::PipeKey& pk, G::Bindings& b) const {
         const std::uint32_t p = k.pipe;
         const bool tie = (p & R::kGsPipeTie) != 0, mrp = (p & R::kGsPipeMrp) != 0, inst = tie && mrp && (p & R::kGsPipeInst) != 0;
-        if ((p & R::kGsPipeSimple) != 0) return false;
+        if ((p & R::kGsPipeSimple) != 0 && !caps_.simple) return false;
         if ((mrp || (p & R::kGsPipeMrpZ) != 0) && !caps_.mrp) return false;
         if (tie && (!caps_.tie || !tie_on_ || slot_ < 0)) return false;
         if (inst && !caps_.instanced) return false;
         pk.vs = (p & R::kGsPipeMrpZ) != 0 ? kMrpGsz : tie ? (inst ? kMrpTieInst : mrp ? kMrpTie : kTie) : mrp ? kMrpGs : kVert;
-        pk.fs = (p & R::kGsPipeFetch) != 0 ? kFetch : (p & R::kGsPipeDst) != 0 ? kDst : (p & R::kGsPipeEarlyZ) != 0 ? kEarly : kFrag;
+        pk.fs = (p & R::kGsPipeFetch) != 0    ? kFetch
+                : (p & R::kGsPipeDst) != 0    ? kDst
+                : (p & R::kGsPipeSimple) != 0 ? ((p & R::kGsPipeEarlyZ) != 0 ? kSimpleEarly : kSimple)
+                : (p & R::kGsPipeEarlyZ) != 0 ? kEarly
+                                              : kFrag;
         pk.blend = static_cast<std::uint8_t>(p & 1u);
         pk.blend_op = static_cast<std::uint8_t>((p >> 1) & 3u);
         pk.src = static_cast<std::uint8_t>((p >> 3) & 31u);

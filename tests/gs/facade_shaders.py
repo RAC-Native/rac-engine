@@ -26,7 +26,7 @@ for a, b in CHANGES:
     text = text.replace(a, b)
 (out / "gs_main.glsl").write_text(text)
 for f in ["gs_vert.glsl", "gs.vert", "gs.frag", "gs_early.frag", "gs_fetch.frag", "gs_dst.frag", "mrp_gs.vert", "mrp_gsz.vert",
-          "tie.vert", "mrp_tie.vert", "mrp_tie_inst.vert", "mrp_tfrag.comp"]:
+          "tie.vert", "mrp_tie.vert", "mrp_tie_inst.vert", "mrp_tfrag.comp", "gs_simple.frag", "gs_simple_early.frag"]:
     shutil.copy(src / f, out / f)
 # (G4.4b) the ties' buffers, rac2's set 2 bindings 1 and 2, the facade's storage buffers 0 and 1 (the check, testing only: not here)
 TIE = [
