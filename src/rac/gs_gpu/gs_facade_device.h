@@ -25,6 +25,9 @@ enum : rac::gpu::ShaderId {
     kTie = 8,         // tie.vert (kGsPipeTie)
     kMrpTie = 9,      // mrp_tie.vert (kGsPipeTie | kGsPipeMrp)
     kMrpTieInst = 10, // mrp_tie_inst.vert (kGsPipeTie | kGsPipeMrp | kGsPipeInst)
+    // (the MRP's tfrags on the GPU, G4.4c: a compute shader, its group 64 x 1 x 1; a device with Caps::prologue, a module built
+    // with the MRP)
+    kTfragComp = 11,  // mrp_tfrag.comp
 };
 
 // The device over `d` (made, not initialised: the core does it, with the shaders `blobs`, ids above, and one vertex layout).

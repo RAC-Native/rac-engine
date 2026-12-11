@@ -482,3 +482,21 @@ The check's vertices (`MRP_TIE_VERIFY`, three words) are not here: `caps().tie` 
 Checked live as G4.4a, with the ties on the GPU on both sides, indexed and instanced (`RAC2_`/`G3E_` `MRP_SIMPLE_FRAG=0
 MRP_TFRAG_GPU=0 AO=0`): levels 7 (3300, 260), 2 and 11 (3400, 260) every picture the same after the warm-up. Vsync 149 of level 7
 through the proxy: 397 instanced and 329 indexed tie draws, 296 others.
+
+**G4.4c: the tfrags' vertices on the GPU, on the facade (2026-12-11).** rac2's `VkTfrag` on `rac::gpu::Device`, in a module
+built with the MRP (it reads rac2's `TfragDraw`, as the core does): each slot's records (host memory) and triangles' vertices (a
+vertex buffer `mrp_tfrag.comp` writes), `fit` word for word, the shader as rac2's (its bindings already the facade's storage 0
+and 1; id `kTfragComp`). rac2 runs the records' dispatch in a command buffer submitted before the slot's; the facade had one
+stream, so `rac::gpu::Device` gains a **slot prologue** (`Caps::prologue`, `begin_prologue` / `end_prologue`: recorded any time,
+run before the rest of the slot; Vulkan: a second command buffer of the slot's pool, submitted first). `MRP_TFRAG_GPU=0` off as
+rac2's; `MRP_TFRAG_GPU_SKIP=1` (testing) skips the dispatch; `MRP_TFRAG_GPU_VERIFY=1` (testing) compares every group's
+vertices with the CPU's, as VkTfrag does.
+
+Found on the way: the facade pushed T8 textures' CLUTs (`caps().palette`), rac2's device does not on Vulkan's desktop drivers (256
+bytes of push constants), and in the MRP's frame the CLUT path has no mips: the world's far texels alias (level 2's light beams
+came out noisy). The facade now leaves the CLUT off as rac2 does (`FACADE_PALETTE=1`: on). G2b: the same.
+
+Checked live with every GPU path on both sides except AO and the simple fragment shader (`RAC2_`/`G3E_` `MRP_SIMPLE_FRAG=0 AO=0`):
+levels 7 (3300, 260), 2 and 11 (3400, 260) every picture the same after the warm-up (about 116, 96 and 115 vsyncs; the core on
+rac2's own device warms up as long). `G3E_MRP_TFRAG_GPU_SKIP=1`: no picture the same after the warm-up. `G3E_MRP_TFRAG_GPU_VERIFY=1`
+on level 2: 298,926 vertices checked, none different.

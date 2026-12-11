@@ -4,7 +4,7 @@
 The texture (set 0 binding 0) is the facade's frame (binding 9: a one-layer Texture, a Target or a Picture); the target's pixel of
 gs_fetch.frag (set 0 binding 1) the facade's reads_target input (set 1 binding 0, as gs_dst.frag's already is); the CLUT, after
 GsPush in the push constants, the facade's inline data (binding 10); the ties' templates and instances (set 2 bindings 1 and 2)
-the facade's storage buffers 0 and 1. Each change is matched exactly once, or the script fails."""
+the facade's storage buffers 0 and 1 (mrp_tfrag.comp's records and vertices already are). Each change is matched exactly once, or the script fails."""
 import pathlib, shutil, sys
 
 src, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
@@ -26,7 +26,7 @@ for a, b in CHANGES:
     text = text.replace(a, b)
 (out / "gs_main.glsl").write_text(text)
 for f in ["gs_vert.glsl", "gs.vert", "gs.frag", "gs_early.frag", "gs_fetch.frag", "gs_dst.frag", "mrp_gs.vert", "mrp_gsz.vert",
-          "tie.vert", "mrp_tie.vert", "mrp_tie_inst.vert"]:
+          "tie.vert", "mrp_tie.vert", "mrp_tie_inst.vert", "mrp_tfrag.comp"]:
     shutil.copy(src / f, out / f)
 # (G4.4b) the ties' buffers, rac2's set 2 bindings 1 and 2, the facade's storage buffers 0 and 1 (the check, testing only: not here)
 TIE = [

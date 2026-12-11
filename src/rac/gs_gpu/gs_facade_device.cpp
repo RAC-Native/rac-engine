@@ -27,6 +27,10 @@
 //              (by kGsPipeMrp, kGsPipeInst), vertex layouts 2 (a ref, two words) and 3 (instanced: a word a vertex, a word an
 //              instance); set_tie_buffers' templates and instances -> storage buffers 0 and 1 of the slot's tie draws; use_tie as
 //              rac2's (the buffers bound only while on). The check (RAC2_MRP_TIE_VERIFY): not here
+//   (G4.4c, the tfrags' vertices on the GPU: the module built with the MRP, mrp_tfrag.comp among the shaders, a device with
+//              Caps::prologue; MRP_TFRAG_GPU=0 not) tfrag(): rac2's VkTfrag on the facade -- each slot's records (host memory) and
+//              triangles' vertices (a vertex buffer the shader writes), the records' dispatch and its barrier in the slot's
+//              prologue (rac2's upload command buffer, run before the slot's drawing). Its check (MRP_TFRAG_GPU_VERIFY): not here
 #include <rac/facade/gpu_device.h>
 
 #ifndef RAC_GS_GPU_DEVICE_NS
@@ -35,13 +39,20 @@
 #else
 namespace RAC_GS_GPU_DEVICE_NS::facade {
 enum : rac::gpu::ShaderId {  // (gs_facade_device.h's)
-    kVert = 1, kFrag = 2, kEarly = 3, kFetch = 4, kDst = 5, kMrpGs = 6, kMrpGsz = 7, kTie = 8, kMrpTie = 9, kMrpTieInst = 10
+    kVert = 1, kFrag = 2, kEarly = 3, kFetch = 4, kDst = 5, kMrpGs = 6, kMrpGsz = 7, kTie = 8, kMrpTie = 9, kMrpTieInst = 10, kTfragComp = 11
 };
 }
 #endif
 
+#include <rac/core/env.h>
+#if RAC_GS_GPU_MRP
+#include <rac/gs_gpu/gs_hooks.h>
+#endif
+
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -65,6 +76,197 @@ G::Image* fi(R::GsImage* i) { return i != nullptr ? static_cast<AImg*>(i)->im : 
 void used(R::GsImage* i, bool sampled) {  // (an image's use: sampled, or another -- drawn into, copied, cleared)
     if (i != nullptr) static_cast<AImg*>(i)->sampled = sampled;
 }
+
+#if RAC_GS_GPU_MRP
+// The MRP's tfrags on the GPU: rac2's VkTfrag (src/render/vk/vk_tfrag.cpp) on rac::gpu::Device, its records and output the same
+class FacadeTfrag final : public R::GsTfrag {
+public:
+    static constexpr std::uint32_t kRecQw = 2 + R::mrp::kTfragImageQw + R::mrp::kTfragConstQw;  // (mrp_tfrag.comp's record)
+    static constexpr std::uint32_t kMaxRecords = 2048;                                         // a slot's records
+    static constexpr std::uint64_t kOutBytes = 32ull << 20;                                    // a slot's triangles' vertices
+    static constexpr std::uint32_t kVertexBytes = 32;                                          // (GsVertex)
+
+    explicit FacadeTfrag(G::Device& d) : d_(d) {}
+    ~FacadeTfrag() override {
+        for (Slot& s : slots_) d_.destroy(s.in), d_.destroy(s.out.b);
+    }
+    bool init() {
+        static const bool skip = [] {  // (testing, MRP_TFRAG_GPU_SKIP=1: the dispatch not made, its vertices never written)
+            const char* e = std::getenv(RAC_ENV("MRP_TFRAG_GPU_SKIP"));
+            return e != nullptr && std::atoi(e) != 0;
+        }();
+        skip_ = skip;
+        static const bool verify = [] {  // (testing, MRP_TFRAG_GPU_VERIFY=1: each group's vertices compared with the CPU's, VkTfrag's)
+            const char* e = std::getenv(RAC_ENV("MRP_TFRAG_GPU_VERIFY"));
+            return e != nullptr && std::atoi(e) != 0;
+        }();
+        verify_ = verify;
+        for (Slot& s : slots_) {
+            s.in = d_.make_buffer(G::BufferKind::Storage, static_cast<std::uint64_t>(kMaxRecords) * kRecQw * 16);
+            s.out.b = d_.make_buffer(G::BufferKind::Vertex, kOutBytes);
+            if (s.in == nullptr || s.out.b == nullptr || s.in->ptr == nullptr) return false;
+            s.out.ptr = s.out.b->ptr, s.out.size = s.out.b->size;
+        }
+        return true;
+    }
+    bool verify() const override { return verify_; }
+    void begin(int slot) {  // (the slot's fence passed)
+        Slot& s = slots_[static_cast<std::size_t>(slot)];
+        if (verify_) check(slot);
+        s.expect.clear();
+        s.n = s.verts = 0;
+        s.serial = 0;
+    }
+    std::uint32_t add(int slot, const R::mrp::TfragDraw& d, std::uint64_t xyoff, bool flat, bool& fresh) override {
+        Slot& s = slots_[static_cast<std::size_t>(slot)];
+        fresh = false;
+        if (s.serial == d.serial && s.serial != 0) return xyoff == s.xyoff && flat == s.flat ? s.first : UINT32_MAX;
+        const std::uint32_t nv = 3 * d.l.ntris;
+        if (s.n >= kMaxRecords || (static_cast<std::uint64_t>(s.verts) + nv) * kVertexBytes > s.out.size) {
+            ++st_full_;
+            return UINT32_MAX;
+        }
+        auto* q = reinterpret_cast<std::uint32_t*>(s.in->ptr + static_cast<std::uint64_t>(s.n) * kRecQw * 16);
+        const std::uint32_t head[8] = {d.r.start, d.r.base, s.verts, d.l.ntris, static_cast<std::uint32_t>(xyoff & 0xffff),
+                                       static_cast<std::uint32_t>((xyoff >> 32) & 0xffff), flat ? 1u : 0u,
+                                       R::hooks().world_native_on() && !verify_ ? 1u : 0u};
+        std::memcpy(q, head, sizeof head);
+        std::memcpy(q + 8, d.r.image, sizeof d.r.image);
+        std::memcpy(q + 8 + sizeof d.r.image / 4, d.r.consts, sizeof d.r.consts);
+        s.first = s.verts;
+        s.serial = d.serial;
+        s.xyoff = xyoff;
+        s.flat = flat;
+        s.verts += nv;
+        ++s.n;
+        ++st_records_;
+        st_tris_ += d.l.ntris;
+        fresh = true;
+        return s.first;
+    }
+    void expect(int slot, const R::mrp::TfragDraw& d, std::uint32_t group, std::uint32_t first, std::uint64_t xyoff, bool flat) override {
+        thread_local std::vector<rac::gs::Vertex> tv;
+        thread_local std::vector<std::uint8_t> adc;
+        tv.clear(), adc.clear();
+        if (!R::mrp::tfrag_triangles(d, group, xyoff, flat, tv, &adc)) return;
+        Expect e;
+        e.first = first;
+        e.v.resize(tv.size() * 8);
+        for (std::size_t i = 0; i < tv.size(); ++i) {
+            const rac::gs::Vertex& v = adc[i / 3] != 0 ? tv[i / 3 * 3 + 2] : tv[i];  // (ADC: degenerate, its last vertex thrice)
+            std::uint32_t* o = &e.v[i * 8];
+            const float fog = static_cast<float>(v.fog);
+            std::memcpy(&o[0], &v.x, 4);
+            std::memcpy(&o[1], &v.y, 4);
+            o[2] = v.z;
+            o[3] = static_cast<std::uint32_t>(v.r) | static_cast<std::uint32_t>(v.g) << 8 | static_cast<std::uint32_t>(v.b) << 16 |
+                   static_cast<std::uint32_t>(v.a) << 24;
+            std::memcpy(&o[4], &v.s, 4);
+            std::memcpy(&o[5], &v.t, 4);
+            std::memcpy(&o[6], &v.q, 4);
+            std::memcpy(&o[7], &fog, 4);
+        }
+        slots_[static_cast<std::size_t>(slot)].expect.push_back(std::move(e));
+    }
+    void fit(const R::mrp::TfragDraw& d, double sums[5]) override {  // (VkTfrag::fit's, word for word)
+        const std::uint32_t* img = d.r.image;
+        auto f = [](std::uint32_t u) {
+            float x;
+            std::memcpy(&x, &u, 4);
+            return static_cast<double>(x);
+        };
+        const std::uint32_t common = img[0] & 0xffff, recs = img[1 * 4 + 2] & 0xffff;
+        const double c0x = f(d.r.consts[0]), c5z = f(d.r.consts[5 * 4 + 2]);
+        for (std::uint32_t k = 0; k < std::min(common, 4u); ++k) {
+            const std::uint32_t a = recs + 2 * k;
+            if (a >= R::mrp::kTfragImageQw) break;
+            double p[2];
+            for (int l = 0; l < 2; ++l) {  // (the view's z and w lanes)
+                const std::uint32_t c = static_cast<std::uint32_t>(2 + l);
+                p[l] = f(img[8 * 4 + c]) + f(img[5 * 4 + c]) * static_cast<std::int32_t>(img[a * 4]) +
+                       f(img[6 * 4 + c]) * static_cast<std::int32_t>(img[a * 4 + 1]) + f(img[7 * 4 + c]) * static_cast<std::int32_t>(img[a * 4 + 2]);
+            }
+            const double q = c0x / p[1];
+            if (!(q > 0.0) || !std::isfinite(q)) continue;
+            const double zx = (p[0] * q + c5z) * 16.0;
+            if (!(zx >= 0.0 && zx < 2147483648.0)) continue;
+            const double z = static_cast<double>((static_cast<std::uint32_t>(zx) >> 4) & 0xffffff);
+            sums[0] += 1;
+            sums[1] += q;
+            sums[2] += z;
+            sums[3] += q * q;
+            sums[4] += q * z;
+        }
+    }
+    const R::GsBuffer* out(int slot) override { return &slots_[static_cast<std::size_t>(slot)].out; }
+    void check(int slot) {
+        const auto& s = slots_[static_cast<std::size_t>(slot)];
+        if (s.expect.empty() || s.out.ptr == nullptr) return;
+        const auto* g = reinterpret_cast<const std::uint32_t*>(s.out.ptr);
+        for (const Expect& e : s.expect) {
+            const std::size_t nv = e.v.size() / 8;
+            for (std::size_t i = 0; i < nv; ++i) {
+                const std::uint32_t* a = g + (static_cast<std::size_t>(e.first) + i) * 8;
+                const std::uint32_t* b = &e.v[i * 8];
+                ++st_checked_;
+                if (std::memcmp(a, b, 32) != 0) {
+                    if (st_bad_ < 20)
+                        std::fprintf(stderr, "[mrp-tfrag-gpu] vertex differs: gpu %08x %08x %06x %08x st %08x %08x %08x fog %08x; cpu %08x %08x %06x %08x st %08x %08x %08x fog %08x\n",
+                                     a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
+                    ++st_bad_;
+                }
+            }
+        }
+        if (st_checked_ >= next_) {
+            std::fprintf(stderr, "[mrp-tfrag-gpu] %llu vertices checked, %llu different\n", static_cast<unsigned long long>(st_checked_),
+                         static_cast<unsigned long long>(st_bad_));
+            next_ = st_checked_ * 2;
+        }
+    }
+    void report(std::uint64_t vsync) override {
+        std::fprintf(stderr, "[mrp-tfrag-gpu] vsync %llu: %llu records, %llu triangles on the GPU; %llu groups on the CPU (%llu %llu %llu %llu), %llu records without room\n",
+                     static_cast<unsigned long long>(vsync), static_cast<unsigned long long>(st_records_), static_cast<unsigned long long>(st_tris_),
+                     static_cast<unsigned long long>(st_cpu_), static_cast<unsigned long long>(st_cpu_why_[0]), static_cast<unsigned long long>(st_cpu_why_[1]),
+                     static_cast<unsigned long long>(st_cpu_why_[2]), static_cast<unsigned long long>(st_cpu_why_[3]), static_cast<unsigned long long>(st_full_));
+        st_records_ = st_tris_ = st_cpu_ = st_full_ = 0;
+        for (std::uint64_t& w : st_cpu_why_) w = 0;
+    }
+    // the slot's records worked out, in its prologue: one dispatch (a workgroup a record), then its barrier (false: none)
+    bool record(int slot) {
+        Slot& s = slots_[static_cast<std::size_t>(slot)];
+        if (s.n == 0 || skip_) return false;
+        if (!d_.begin_prologue()) return false;
+        G::Bindings b;
+        b.buffers[0] = s.in;
+        b.buffers[1] = s.out.b;
+        const std::uint32_t first = 0;
+        std::memcpy(b.push, &first, 4);
+        b.push_size = 4;
+        d_.dispatch(kTfragComp, b, s.n, 1, 1);
+        d_.barrier_compute_to_draw();
+        d_.end_prologue();
+        return true;
+    }
+
+private:
+    struct Expect {
+        std::uint32_t first = 0;
+        std::vector<std::uint32_t> v;  // 8 words a vertex, as the shader writes them
+    };
+    struct Slot {
+        G::Buffer* in = nullptr;
+        ABuf out;
+        std::vector<Expect> expect;
+        std::uint32_t n = 0, verts = 0, first = 0;
+        std::uint64_t serial = 0, xyoff = 0;
+        bool flat = false;
+    };
+    G::Device& d_;
+    Slot slots_[R::kGsSlots];
+    bool skip_ = false, verify_ = false;
+    std::uint64_t st_records_ = 0, st_tris_ = 0, st_full_ = 0, st_checked_ = 0, st_bad_ = 0, next_ = 1;
+};
+#endif
 
 class FacadeGsDevice final : public R::GsDevice {
 public:
@@ -96,7 +298,14 @@ public:
         G::ShaderTable t{blobs_.data(), static_cast<std::uint32_t>(blobs_.size()), layouts_, 3};
         if (!d_.init(t, R::kGsSlots, error)) return false;
         caps_.fetch = caps_.dst_read = d_.caps().dst_read;
-        caps_.palette = true;
+        // (a CLUT with the draw: rac2's device has it only where the push constants hold it -- 1120 bytes; Vulkan's desktop
+        // drivers have 256 --, so its pictures come from expanded textures, with their mips in the MRP's frame (T8 drawn through
+        // its CLUT has none: its far texels alias). The facade follows; FACADE_PALETTE=1: the CLUT always, as the inline data)
+        static const bool pal = [] {
+            const char* e = std::getenv(RAC_ENV("FACADE_PALETTE"));
+            return e != nullptr && std::atoi(e) != 0;
+        }();
+        caps_.palette = pal;
         caps_.early_z = true;
         caps_.indexed = d_.caps().indexed;
         caps_.cell_vertex = true;  // (rac2's shaders: gs_vert.glsl / gs_main.glsl's v_cell and the crisp filter)
@@ -166,8 +375,16 @@ public:
     void begin_slot(int slot) override {
         d_.begin_slot(slot);
         slot_ = slot;
+#if RAC_GS_GPU_MRP
+        if (tfrag_) tfrag_->begin(slot);
+#endif
     }
-    std::uint64_t submit_slot(int slot) override { return d_.submit_slot(slot); }
+    std::uint64_t submit_slot(int slot) override {
+#if RAC_GS_GPU_MRP
+        if (tfrag_) tfrag_->record(slot);  // (the tfrags' vertices, before the drawing: the slot's prologue)
+#endif
+        return d_.submit_slot(slot);
+    }
     void wait_idle() override { d_.wait_idle(); }
 
     void clear_texture(R::GsImage* tex) override {
@@ -291,8 +508,19 @@ public:
         caps_.mrp = true;
         if (caps_.tie && !has(kMrpTie)) caps_.tie = false;  // (the MRP's ties: mrp_tie.vert, or none on the GPU)
         caps_.instanced = caps_.tie && !tie_verify && has(kMrpTieInst) && d_.caps().instanced;
+#if RAC_GS_GPU_MRP
+        const char* e = std::getenv(RAC_ENV("MRP_TFRAG_GPU"));
+        if ((e == nullptr || std::atoi(e) != 0) && has(kTfragComp) && d_.caps().prologue && d_.caps().compute) {
+            tfrag_ = std::make_unique<FacadeTfrag>(d_);
+            if (!tfrag_->init()) tfrag_.reset();
+            std::fprintf(stderr, "[gs-facade] the tfrags' vertices: %s\n", tfrag_ ? "the GPU's (mrp_tfrag.comp)" : "made on the CPU (its buffers failed)");
+        }
+#endif
         return true;
     }
+#if RAC_GS_GPU_MRP
+    R::GsTfrag* tfrag() override { return tfrag_.get(); }
+#endif
     void clear_target(R::GsImage* t) override {
         const float black[4] = {0, 0, 0, 0};
         outside([&] { d_.clear_image(fi(t), black); });
@@ -387,6 +615,9 @@ private:
     G::Device& d_;
     std::vector<G::ShaderBlob> blobs_;
     G::VertexLayout layouts_[3];
+#if RAC_GS_GPU_MRP
+    std::unique_ptr<FacadeTfrag> tfrag_;  // (declared after d_: destroyed before it)
+#endif
     R::GsBuffer* tie_bufs_[R::kGsSlots][2] = {};
     bool tie_on_ = false;
     int slot_ = -1;

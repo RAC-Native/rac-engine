@@ -254,8 +254,8 @@ struct Live {
             g3e::g_spv.emplace_back(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
             if (g3e::g_spv.back().empty()) return fail(std::string("no ") + f + ".spv");
         }
-        // (G4.4, those there: the facade's MRP frame -- both, or neither --, its ties; g3_engine.h's facade_shaders order)
-        for (const char* f : {"mrp_gs.vert", "mrp_gsz.vert", "tie.vert", "mrp_tie.vert", "mrp_tie_inst.vert"}) {
+        // (G4.4, those there: the facade's MRP frame -- both, or neither --, its ties, its tfrags; g3_engine.h's facade_shaders order)
+        for (const char* f : {"mrp_gs.vert", "mrp_gsz.vert", "tie.vert", "mrp_tie.vert", "mrp_tie_inst.vert", "mrp_tfrag.comp"}) {
             std::ifstream in(std::string(dir) + "/" + f + ".spv", std::ios::binary);
             g3e::g_spv.emplace_back(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         }

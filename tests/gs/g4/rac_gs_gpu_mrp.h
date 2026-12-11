@@ -27,6 +27,8 @@ using Texture = rac2::formats::Texture;  // (an exported texture)
 using rac2::mrp::MobyNativeChunk;
 using rac2::mrp::MobyNativeSkin;
 using rac2::mrp::TfragDraw;
+using rac2::mrp::kTfragConstQw;  // (a record's, mrp_tfrag.comp's: the facade's GsTfrag)
+using rac2::mrp::kTfragImageQw;
 using rac2::mrp::TfragGroup;
 using rac2::mrp::TieDraw;
 using rac2::mrp::TieGroup;

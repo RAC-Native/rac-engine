@@ -102,6 +102,8 @@ public:
     std::uint64_t submit_slot(int slot) override;
     void wait_idle() override;
     void begin_external(const void* cmd, int slot, bool fresh) override;
+    bool begin_prologue() override;
+    void end_prologue() override;
     void end_external() override {
         cmd_ = VK_NULL_HANDLE;
         forget_state();
@@ -144,6 +146,8 @@ private:
     struct Slot {
         VkCommandPool pool = VK_NULL_HANDLE;
         VkCommandBuffer cmd = VK_NULL_HANDLE;
+        VkCommandBuffer pre = VK_NULL_HANDLE;  // (Caps::prologue) submitted before cmd
+        bool pre_used = false, external = false;
         VkFence fence = VK_NULL_HANDLE;
         VkDescriptorPool sets = VK_NULL_HANDLE;
         std::vector<VkDescriptorPool> more;  // (pools added when `sets` runs out; reset with it)
@@ -288,6 +292,7 @@ bool VkGpuDevice::init(const ShaderTable& shaders, int slots, std::string& error
     vkGetPhysicalDeviceProperties(c_.physical, &props);
     caps_.dst_read = c_.local_read;
     caps_.indexed = caps_.instanced = caps_.indirect = caps_.compute = true;
+    caps_.prologue = true;
     caps_.provoking_last = c_.provoking_vertex;
     caps_.dynamic_depth = true;  // (Vulkan 1.3: extended dynamic state is core)
     {
@@ -371,7 +376,8 @@ bool VkGpuDevice::init(const ShaderTable& shaders, int slots, std::string& error
         cbi.commandBufferCount = 1;
         auto fci = vk_struct<VkFenceCreateInfo>(VK_STRUCTURE_TYPE_FENCE_CREATE_INFO);
         if (vkCreateCommandPool(dev_, &cpi, nullptr, &s.pool) != VK_SUCCESS || (cbi.commandPool = s.pool, false) ||
-            vkAllocateCommandBuffers(dev_, &cbi, &s.cmd) != VK_SUCCESS || vkCreateFence(dev_, &fci, nullptr, &s.fence) != VK_SUCCESS ||
+            vkAllocateCommandBuffers(dev_, &cbi, &s.cmd) != VK_SUCCESS || vkAllocateCommandBuffers(dev_, &cbi, &s.pre) != VK_SUCCESS ||
+            vkCreateFence(dev_, &fci, nullptr, &s.fence) != VK_SUCCESS ||
             (s.sets = make_pool()) == VK_NULL_HANDLE || !make_queries(s) || (s.ring = static_cast<VBuf*>(make_buffer(BufferKind::Storage, kInlineRing))) == nullptr) {
             error = "the slots' objects could not be made";
             return false;
@@ -668,6 +674,7 @@ void VkGpuDevice::begin_slot(int slot) {
     auto bi = vk_struct<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(s.cmd, &bi);
+    s.pre_used = s.external = false;
     cmd_ = s.cmd;
     forget_state();
     s.npass = 0;
@@ -680,9 +687,11 @@ std::uint64_t VkGpuDevice::submit_slot(int slot) {
     Slot& s = slots_[static_cast<std::size_t>(slot)];
     if (s.pass_open) pass_end();
     vkEndCommandBuffer(s.cmd);
+    if (s.pre_used) vkEndCommandBuffer(s.pre);
+    const VkCommandBuffer both[2] = {s.pre, s.cmd};
     auto si = vk_struct<VkSubmitInfo>(VK_STRUCTURE_TYPE_SUBMIT_INFO);
-    si.commandBufferCount = 1;
-    si.pCommandBuffers = &s.cmd;
+    si.commandBufferCount = s.pre_used ? 2 : 1;
+    si.pCommandBuffers = s.pre_used ? both : &s.cmd;
     const auto t0 = std::chrono::steady_clock::now();
     std::lock_guard<std::mutex> lock(*c_.queue_mutex);
     const auto waited = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
@@ -703,10 +712,32 @@ void VkGpuDevice::begin_external(const void* cmd, int slot, bool fresh) {
     slot_i_ = slot;
     Slot& s = slots_[static_cast<std::size_t>(slot)];
     if (fresh) reset_sets(s);
+    s.external = true;
     s.last = VK_NULL_HANDLE;
     cmd_ = static_cast<VkCommandBuffer>(const_cast<void*>(cmd));
     forget_state();
     ready_defaults();
+}
+
+bool VkGpuDevice::begin_prologue() {
+    Slot& s = slots_[static_cast<std::size_t>(slot_i_)];
+    if (s.external || cmd_ != s.cmd) return false;
+    if (!s.pre_used) {
+        auto bi = vk_struct<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(s.pre, &bi);
+        s.pre_used = true;
+    }
+    cmd_ = s.pre;
+    forget_state();
+    return true;
+}
+
+void VkGpuDevice::end_prologue() {
+    Slot& s = slots_[static_cast<std::size_t>(slot_i_)];
+    if (cmd_ != s.pre) return;
+    cmd_ = s.cmd;
+    forget_state();
 }
 
 void VkGpuDevice::upload_image(Image* mt, std::uint32_t layer, std::uint32_t mip, const Buffer* src, std::uint64_t off) {

@@ -29,7 +29,7 @@ for f in "$w"/rac2/src/render/vk/shaders/*.vert "$w"/rac2/src/render/vk/shaders/
     glslc --target-env=vulkan1.2 -O -mfmt=num "$f" -o "$w/spv/$(basename "$f").spv.inc"
 done
 python3 "$here/facade_shaders.py" "$w/rac2/src/render/vk/shaders" "$w/fsh"
-for f in gs.vert gs.frag gs_early.frag gs_fetch.frag gs_dst.frag mrp_gs.vert mrp_gsz.vert tie.vert mrp_tie.vert mrp_tie_inst.vert; do
+for f in gs.vert gs.frag gs_early.frag gs_fetch.frag gs_dst.frag mrp_gs.vert mrp_gsz.vert tie.vert mrp_tie.vert mrp_tie_inst.vert mrp_tfrag.comp; do
     glslc --target-env=vulkan1.3 -O "$w/fsh/$f" -o "$w/fsh/$f.spv"
 done
 # (rac2's options: tests/build/rac2.cmake's RAC_GAME_REQUIRED_OPTIONS)
@@ -47,8 +47,8 @@ for f in rac2_stubs rac2_core_stubs; do
 done
 nice ${CC:-cc} -O1 -I"$VK_HEADERS" -DVK_NO_PROTOTYPES -c "$VOLK/volk.c" -o "$w/o/volk.o"
 nice $CXX $opts -Wall -Wextra -Werror -I"$engine/src" $inc -DRAC_GPU_VK_STANDALONE -c "$engine/src/rac/vk/gpu_vk_device.cpp" -o "$w/o/gpu_vk_device.o"
-nice $CXX $opts -Wall -Wextra -I"$engine/src" $inc -DRAC_GPU_VK_STANDALONE -c "$here/rac2_facade_device.cpp" -o "$w/o/facade_device.o"
 mkdir -p "$w/cfg" && echo '#define RAC_GAME_ENV_PREFIX "RAC2_"' > "$w/cfg/rac_game_config.h"  # (the engine's: rac2's prefix)
+nice $CXX $opts -Wall -Wextra -I"$engine/src" -I"$w/cfg" $inc -DRAC_GPU_VK_STANDALONE -c "$here/rac2_facade_device.cpp" -o "$w/o/facade_device.o"
 for f in gs_core gs_hooks gs_facade_device; do  # (the engine's core: its replica's objects too)
     nice $CXX $opts -Wall -Wextra -Werror -I"$engine/src" -I"$w/cfg" -I"$VOLK" -I"$VK_HEADERS" -DVK_NO_PROTOTYPES -c "$engine/src/rac/gs_gpu/$f.cpp" -o "$w/o/e_$f.o"
 done

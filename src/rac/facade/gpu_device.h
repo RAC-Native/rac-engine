@@ -184,6 +184,7 @@ struct Caps {
     bool compute = false;         // dispatch
     bool provoking_last = false;  // PipeKey::provoking_last honoured
     bool timestamps = false;      // pass_begin / pass_end measure (set_gpu_time); Metal: a slot's whole command buffer
+    bool prologue = false;        // begin_prologue: commands a slot's queue runs before all of its others (rac2's tfrags' dispatch)
     bool dynamic_depth = false;   // PipeKey's depth_test / depth_write set per draw, the same pipeline for any of them (Vulkan 1.3's
                                   // extended dynamic state; Metal's depth-stencil state)
     std::uint32_t max_image = 8192;  // the largest image's side
@@ -234,6 +235,12 @@ public:
     // ---- compute ----
     virtual void dispatch(ShaderId cs, const Bindings& b, std::uint32_t gx, std::uint32_t gy, std::uint32_t gz) = 0;
     virtual void barrier_compute_to_draw() = 0;
+    // (Caps::prologue) what is recorded from begin_prologue to end_prologue goes into the slot's prologue, which its queue runs
+    // before everything else of the slot, whenever it was recorded (rac2's tfrags: their records gathered while the slot draws
+    // from their output, worked out by one dispatch first). No rendering, no image's layout changed there: dispatches, barriers,
+    // buffers. false: none (begin_external's slots, a device without one)
+    virtual bool begin_prologue() { return false; }
+    virtual void end_prologue() {}
 
     // ---- rendering ----
     // Into `target` (and `depth`, or none); a clear each when its pointer is not null, else kept
