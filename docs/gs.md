@@ -511,7 +511,10 @@ Other games' objects: no game's description builds `gpu_vk_device.cpp` (`RAC_KNO
 anything including `rac/facade/gpu_device.h` (rac1's, rac3's and Deadlocked's builds checked; Metal's device only), so G4.4's
 changes to the facade's API (`Caps::prologue`, the prologue's two virtuals) move no game's bytes.
 
-Not here: `present_view`.
+**`present_view` in the facade (2026-12-11).** Caps::present_view on (`FACADE_PRESENT_VIEW=0`: off): the MRP's target published
+as the picture itself, no copy, as on rac2's device (the facade's `picture()` of a Target is its image and view; the window samples
+its top rows, `GpuPicture::v1`). Live, facade against rac2's device: levels 7, 2, 11 give 144, 173, 216 pictures the same, as with
+it off (216 on level 11 both ways); level 7 with the AO on, 143.
 
 **G4.4d, the ambient occlusion in the facade (2026-12-11).** `gs_facade_device.cpp`'s `ambient_occlusion` is rac2's
 `VkGsDevice::ambient_occlusion` pass for pass on `rac::gpu::Device`'s calls (shader ids 14 to 17: `mrp_ao.vert`,

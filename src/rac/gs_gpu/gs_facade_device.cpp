@@ -23,7 +23,7 @@
 //              kGsPipeMrp / kGsPipeMrpZ -> those vertex shaders; clear_target, copy_image, blit_image, present_begin / end ->
 //              clear_image, copy_regions, blit_image, sample; sampled(): the image's last use a sample() (rac2's layout
 //              SHADER_READ_ONLY); kGsPipeSimple -> gs_simple.frag, with kGsPipeEarlyZ gs_simple_early.frag (both among the
-//              shaders: caps().simple). Not here: the ambient occlusion, present_view
+//              shaders: caps().simple). The ambient occlusion (G4.4d) and present_view: below
 //   (G4.4b, the ties' vertices on the GPU: tie.vert, mrp_tie.vert, mrp_tie_inst.vert among the shaders) kGsPipeTie -> those
 //              (by kGsPipeMrp, kGsPipeInst), vertex layouts 2 (a ref, two words) and 3 (instanced: a word a vertex, a word an
 //              instance); set_tie_buffers' templates and instances -> storage buffers 0 and 1 of the slot's tie draws; use_tie as
@@ -530,6 +530,9 @@ public:
         if (caps_.tie && !has(kMrpTie)) caps_.tie = false;  // (the MRP's ties: mrp_tie.vert, or none on the GPU)
         caps_.instanced = caps_.tie && !tie_verify && has(kMrpTieInst) && d_.caps().instanced;
         caps_.ao = has(kMrpAo) && has(kMrpMxaoPyr) && has(kMrpMxao) && has(kMrpAoBlur) && d_.caps().color_formats;
+        // (present_view: an MrpTarget published as the picture, its top rows shown -- the window's renderer samples GpuPicture::v1 of
+        // it; picture() of a Target is its image and view, present_end samples it)
+        caps_.present_view = std::getenv(RAC_ENV("FACADE_PRESENT_VIEW")) == nullptr || std::atoi(std::getenv(RAC_ENV("FACADE_PRESENT_VIEW"))) != 0;
 #if RAC_GS_GPU_MRP
         const char* e = std::getenv(RAC_ENV("MRP_TFRAG_GPU"));
         if ((e == nullptr || std::atoi(e) != 0) && has(kTfragComp) && d_.caps().prologue && d_.caps().compute) {
