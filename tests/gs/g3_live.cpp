@@ -38,6 +38,7 @@ bool world_assets_start();
 std::uint64_t g3_live_rac2_marks() __attribute__((weak));
 // (the same) its MRP sky open: the EE's triangles its state, not drawn -- the rule rac2's replica keeps in sink_prim, the game's here
 bool g3_live_rac2_sky() __attribute__((weak));
+std::uint64_t g3_live_record_sum(int type, const void* rec, std::uint32_t group, std::uint32_t n, std::uint32_t b0) __attribute__((weak));
 
 namespace {
 
@@ -52,9 +53,9 @@ struct PrimSum {
     }
 };
 std::uint64_t prim_sum(int type, std::uint64_t marks, bool clip, std::uint64_t prim, std::uint64_t frame, std::uint64_t tex0, const void* v,
-                       std::size_t n, std::size_t stride) {
+                       std::size_t n, std::size_t stride, std::uint64_t rsum) {
     PrimSum s;
-    s.add(&type, sizeof type), s.add(&marks, 8), s.add(&clip, 1), s.add(&prim, 8), s.add(&frame, 8), s.add(&tex0, 8), s.add(&n, sizeof n);
+    s.add(&rsum, 8), s.add(&type, sizeof type), s.add(&marks, 8), s.add(&clip, 1), s.add(&prim, 8), s.add(&frame, 8), s.add(&tex0, 8), s.add(&n, sizeof n);
     for (std::size_t i = 0; i < n; ++i) s.add(static_cast<const std::uint8_t*>(v) + i * stride, offsetof(A::Vertex, fog) + 1);
     return s.h;
 }
@@ -74,7 +75,7 @@ struct PrimLog {
     std::vector<std::uint64_t> marks;
     std::vector<int> types;
     std::vector<std::string> info;  // (G3_LIVE_MARKS=2: each primitive described, for the first differences)
-    long other = 0;  // (rac2's: its own kinds, 7 on -- the ties', mobys' and tfrags' records, not given to the engine yet)
+    long other = 0;  // (rac2's: its own kinds 7 and 8 -- a frame's picture, the host's 3D -- not given to the engine)
     void clear() { sums.clear(), marks.clear(), types.clear(), info.clear(), other = 0; }
 };
 
@@ -98,7 +99,8 @@ struct Live {
     bool detail = false;  // (G3_LIVE_MARKS=2)
     bool vu_only = false;
     bool no_emit = false;  // (G3_LIVE_NO_EMIT=1: rac2's own primitives not given -- the negative control of step 2)
-    long emitted = 0;  // (G3_LIVE_VU_ONLY=1: VU1's primitives only -- the MRP's 2D is rac2's own GIF reader's, chain_2d, G4.2)  // (G3_LIVE_MARKS, G3_LIVE_NO_CORE: the replicas' primitives compared, no engine core)
+    long emitted = 0;
+    long drop_record = 0, records = 0;  // (G3_LIVE_DROP_RECORD=n: every n-th record primitive not given)  // (G3_LIVE_VU_ONLY=1: VU1's primitives only -- the MRP's 2D is rac2's own GIF reader's, chain_2d, G4.2)  // (G3_LIVE_MARKS, G3_LIVE_NO_CORE: the replicas' primitives compared, no engine core)
     PrimLog log_a, log_b;                 // (a: rac2's, b: the engine's; this vsync's)
     long m_same = 0, m_diff = 0, m_other = 0, m_prims = 0, m_marked = 0;
     long vs = 0, done = 0, gifs = 0, reads = 0, read_diff = 0, dropped = 0;
@@ -116,6 +118,7 @@ struct Live {
         detail = marks && std::atoi(std::getenv("G3_LIVE_MARKS")) >= 2;
         vu_only = std::getenv("G3_LIVE_VU_ONLY") != nullptr;
         no_emit = std::getenv("G3_LIVE_NO_EMIT") != nullptr;
+        if (const char* e = std::getenv("G3_LIVE_DROP_RECORD")) drop_record = std::atol(e);
         no_core = std::getenv("G3_LIVE_NO_CORE") != nullptr;
     }
     bool start(const std::uint8_t* vram, const std::uint64_t* regs) {
@@ -145,8 +148,10 @@ struct Live {
         if (marks)
             eng->on_prim = [this](const A::Primitive& p) {
                 if (vu_only && !p.vu) return;
+                const std::uint64_t rsum = (p.type == 9 || p.type == 10) && g3_live_record_sum != nullptr
+                                               ? g3_live_record_sum(p.type, p.record.get(), p.group, p.n, p.b0) : 0;
                 log_b.sums.push_back(prim_sum(p.type, p.marks, p.clip, p.st.prim, p.st.frame, p.tex ? p.st.tex0 : 0, p.v.data(), p.v.size(),
-                                              sizeof(A::Vertex)));
+                                              sizeof(A::Vertex), rsum));
                 log_b.marks.push_back(p.marks), log_b.types.push_back(p.type);
                 if (detail) log_b.info.push_back(describe(p.type, p.marks, p.vu, p.st.prim, p.st.frame, p.v.data(), p.v.size(), sizeof(A::Vertex)));
             };
@@ -206,7 +211,7 @@ struct Live {
         std::fprintf(stderr, "[g3-live] done: %ld vsyncs, %ld gif calls (%ld not given: G3_LIVE_DROP), %ld reads, %ld differ\n", done, gifs,
                      dropped, reads, read_diff);
         if (marks)
-            std::fprintf(stderr, "[g3-live] primitives: %ld vsyncs the same, %ld differ; %ld primitives (%ld marked), %ld of rac2's own given, its kinds 7 on not given: %ld\n",
+            std::fprintf(stderr, "[g3-live] primitives: %ld vsyncs the same, %ld differ; %ld primitives (%ld marked), %ld of rac2's own given, its kinds 7 and 8 not given: %ld\n",
                          m_same, m_diff, m_prims, m_marked, emitted, m_other);
         core.reset();
         eng.reset();
@@ -289,17 +294,17 @@ void g3_live_stop() {
 
 // (rac2's primitive sink, gs_global() only: G3_LIVE_MARKS) one of rac2's replica's primitives
 void g3_live_prim(int type, std::uint64_t marks, bool clip, std::uint64_t prim, std::uint64_t frame, std::uint64_t tex0, const void* v,
-                  std::size_t n, std::size_t stride, int flags) {
+                  std::size_t n, std::size_t stride, int flags, std::uint64_t rsum) {
     const bool vu = (flags & 1) != 0;  // (flags 2: drawn by a record of rac2's GS stage, not from GIF data)
     Live& l = live();
     if (!l.on || !l.marks) return;
     if (l.vu_only && !vu) return;
     (void)flags;  // (2: one rac2 made itself -- given to the engine too, g3_live_emit)
-    if (type >= 7) {
+    if (type >= 7 && type != 9 && type != 10) {  // (9, 10: a tie's or moby's group, a tfrag's -- given, g3_live_emit; 7, 8 not)
         ++l.log_a.other;
         return;
     }
-    l.log_a.sums.push_back(prim_sum(type, marks, clip, prim, frame, tex0, v, n, stride));
+    l.log_a.sums.push_back(prim_sum(type, marks, clip, prim, frame, tex0, v, n, stride, rsum));
     l.log_a.marks.push_back(marks), l.log_a.types.push_back(type);
     if (l.detail) l.log_a.info.push_back(describe(type, marks, vu, prim, frame, v, n, stride));
 }
@@ -318,10 +323,13 @@ struct G3Prim {
     int clip, tex, tex_frame, mip_lo, mip_n;
     const std::uint64_t* mip_tex0;
     int runs;
+    const void* record;  // (9, 10: rac2's TieDraw, TfragDraw -- held by rac2 until its primitive is drawn; here not kept past the sink)
+    std::uint32_t group, rn, b0;
 };
 void g3_live_emit(const G3Prim& g) {
     Live& l = live();
     if (!l.on || l.no_emit) return;
+    if (g.record != nullptr && l.drop_record > 0 && ++l.records % l.drop_record == 0) return;  // (the negative control of step 2b)
     static_assert(sizeof(A::DrawState) == 17 * 8);
     A::Primitive p;
     p.type = g.type;
@@ -330,6 +338,7 @@ void g3_live_emit(const G3Prim& g) {
     for (std::size_t i = 0; i < g.n; ++i) std::memcpy(&p.v[i], static_cast<const std::uint8_t*>(g.v) + i * g.stride, sizeof(A::Vertex));
     p.vu = g.vu != 0, p.vu_start = g.vu_start, p.marks = g.marks, p.clip = g.clip != 0;
     p.mip_lo = g.mip_lo, p.mip_n = g.mip_n;
+    if (g.record != nullptr) p.record = std::shared_ptr<const void>(std::shared_ptr<const void>(), g.record), p.group = g.group, p.n = g.rn, p.b0 = g.b0;
     A::Gs& gs = l.eng->gs;
     if (g.tex_frame) p.tex_frame = true;
     else if (g.tex) p.tex = gs.texture_at_kick(p.st.tex0, p.st.texa);

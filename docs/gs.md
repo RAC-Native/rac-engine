@@ -376,7 +376,7 @@ fingerprints every primitive of both replicas (kind, state, marks, vertices) and
 (the third item: its GS stage's records, flagged by the patch) are counted, not compared, until step 2 gives them to the engine.
 `G3_LIVE_NO_CORE=1` runs the replicas alone.
 
-`RAC2_RENDERER=mrp`, levels 7, 2 and 11, vsyncs 3600 to 3660, runs off on both sides (`RAC2_GS_RUNS=0`, `G3_LIVE_RUNS=0`): every
+`RAC2_RENDERER=mrp` with `RAC2_GS_THREAD=0` (so rac2's record paths off: its ties, mobys and tfrags through VU1, step 2a below), levels 7, 2 and 11, vsyncs 3600 to 3660, runs off on both sides (`RAC2_GS_RUNS=0`, `G3_LIVE_RUNS=0`): every
 vsync after the window's first the same -- 1,920,745, 5,146,982 and 1,987,921 primitives, 9,822, 32,272 and 16,382 of them
 marked; rac2's own 1,260, 1,252, 1,500. Negative control, the marks withheld (`G3_LIVE_NO_MARKS=1`): no vsync the same. With runs
 on, the 2D calls' quads join the runs of the GIF data's quads in rac2's replica (the same state): those runs differ until step 2.
@@ -396,3 +396,24 @@ the ties, mobys and tfrags go through VU1 and the GIF data. With the thread on (
 vsync seam then sits in the GS stage's `kVsync`, the replica's thread) level 7's 30 vsyncs: 29 the same, with 13,434 primitives of
 types 9 and 10 (a tie, moby or tfrag record's group) rac2 has that the engine is not given yet. Those carry rac2's records
 (`mrp::TieDraw`, `TfragDraw`): step 2b moves the records' types into the module first (rac2 aliases them), then hands them over.
+
+**The core with the MRP on, a compile probe (for G4.3).** `gs_core.cpp` with `RAC_GS_GPU_MRP=1`, the module's headers only: 183
+errors, of four kinds. (1) The carved core still reads rac2's primitive fields: `p.tie` (66), `p.tie_n` (24), `p.tie_group` (9),
+`p.tfrag` (5) -- the module's are `record`, `group`, `n`, `b0` -- and the marks' `moby`, `wide`, `sub`, `fx`, `fx_id` (4 each),
+which `Hooks::marks` already unpacks. (2) rac2's MRP types by name in `rac::gs_gpu::mrp`: `TieDraw`, `TieTemplate`, `TieGroup`,
+`TiePlan`, `TieStrip`, `TieVertex`, `TfragDraw`, `TfragGroup`, `MobyNativeChunk`, `MobyNativeSkin`, `Texture`. (3) rac2's MRP
+functions there: `tie_triangles`, `tfrag_triangles`, `tie_col`, `moby_native_cpu`, `world_group_texture`, `texture_asset`,
+`image_hash`. (4) `formats::Texture` (rac2's exported texture's class). The types stay rac2's (section 10: the ties and tfrags go
+out whole, behind one hook); so G4.3's step is the core's reads moved to the module's fields (`record` cast once per primitive,
+the marks through the hook) and a game header that brings rac2's names into `rac::gs_gpu::mrp` for an MRP build -- not the
+records' types moved into the module.
+
+**Step 2b (the records' primitives, types 9 and 10).** The patch hands rac2's tie, moby and tfrag groups (`tie_draw`,
+`tie_draw_batch`, `tfrag_draw`, right before their sink) to the engine's replica the same way, the record opaque in
+`Primitive::record` (not owned: the harness does not keep it past the sink) with `group`, `n`, `b0`. Their fingerprint, having no
+vertices, adds `g3_live_record_sum` (the patch's: group, instances, first instance, and per instance its record -- a tie's serial,
+template, rows, morph factor and fog; a tfrag's serial and record). `RAC2_RENDERER=mrp RAC2_GS_THREAD=1 RAC2_DRAW_THREAD=0`, runs
+on, 60 vsyncs: levels 7, 2 and 11 every vsync after the first the same (47,716, 136,700 and 62,858 primitives; 33,024, 106,753
+and 32,386 of them rac2's own), none left out. Step 2a's three levels also hold with the thread on (30 vsyncs: 29 the same each).
+Negative control, `G3_LIVE_DROP_RECORD=50`: no vsync the same. So every primitive rac2's MRP draws now reaches the engine's sink,
+in order, with its marks and records; G4.3 is the core drawing them.
