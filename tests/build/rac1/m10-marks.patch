@@ -1,0 +1,382 @@
+--- a/src/game/enhance/sections.cpp
++++ b/src/game/enhance/sections.cpp
+@@ -1704,6 +1704,12 @@
+ // orig: (host) see sections.h
+ int sections_count() { return g_sections_on ? static_cast<int>(g_secs.size()) : 0; }
+ // orig: (host) see sections.h
++void sections_entries_each(const std::function<void(const std::string& name, int section, const float pos[3], float yaw)>& f) {
++    if (!g_sections_on) return;
++    for (size_t i = 0; i < g_secs.size(); ++i)
++        for (const Entry& e : g_secs[i].entries) f(e.name, static_cast<int>(i), e.pos, e.yaw);
++}
++// orig: (host) see sections.h
+ int sections_current() { return g_sections_on ? g_cur : -1; }
+ // orig: (host) see sections.h (the section's own sky as apply_state made it the game's)
+ int sections_sky_level() {
+--- a/src/game/enhance/sections.h
++++ b/src/game/enhance/sections.h
+@@ -19,6 +19,7 @@
+ 
+ #include <cstddef>
+ #include <cstdint>
++#include <functional>
+ #include <string>
+ #include <vector>
+ 
+@@ -77,6 +78,8 @@
+ int sections_current();
+ std::string sections_name(int index);
+ int sections_index(const std::string& name);
++// orig: (host) the sections' entries, main's too (the edit mode's list): where a portal puts Ratchet
++void sections_entries_each(const std::function<void(const std::string& name, int section, const float pos[3], float yaw)>& f);
+ // orig: (host) the level whose sky the current section has drawn (its sky line), -1 when the sky is main's (or no sections)
+ int sections_sky_level();
+ // the current section's world (`world <level>`: that level's number), -1 none (main, a section of the mod's own, no sections)
+--- a/src/game/enhance/session_runtime.cpp
++++ b/src/game/enhance/session_runtime.cpp
+@@ -314,6 +314,12 @@
+ }
+ 
+ // orig: (host) see session_runtime.h
++void session_rt_checkpoints_each(const std::function<void(const std::string& name, int section, const float pos[3], float yaw)>& f) {
++    if (!g_session_rt) return;
++    for (const Checkpoint& c : g_rt.checkpoints) f(c.name, c.section, c.pos, c.yaw);
++}
++
++// orig: (host) see session_runtime.h
+ void session_rt_checkpoint_enter(const std::string& name, int section, const float pos[3], float yaw) {
+     if (!g_session_rt) return;
+     Checkpoint c;
+--- a/src/game/enhance/session_runtime.h
++++ b/src/game/enhance/session_runtime.h
+@@ -15,6 +15,7 @@
+ 
+ #include <cstddef>
+ #include <cstdint>
++#include <functional>
+ #include <string>
+ #include <vector>
+ 
+@@ -100,6 +101,8 @@
+ // The sections' side (sections.h, stage 6): the session's checkpoints and hero, main's placed objects
+ // orig: (host) a checkpoint of a section (sections.txt's) added to the session's: checkpoint_set finds it by its name
+ void session_rt_checkpoint_add(const std::string& name, int section, const float pos[3], float yaw);
++// orig: (host) the session's checkpoints, the sections' too (the edit mode's list); main's first is "start", where Ratchet starts
++void session_rt_checkpoints_each(const std::function<void(const std::string& name, int section, const float pos[3], float yaw)>& f);
+ // orig: (host) the current checkpoint made `name` in `section` at `pos` turned `yaw` (a portal's entry: where a death there
+ // brings Ratchet back)
+ void session_rt_checkpoint_enter(const std::string& name, int section, const float pos[3], float yaw);
+--- a/src/game/enhance/setpieces.cpp
++++ b/src/game/enhance/setpieces.cpp
+@@ -339,6 +339,11 @@
+ }
+ 
+ // orig: (host) see setpieces.h
++void setpieces_rails_each(const std::function<void(const std::string& name, int section, const std::vector<std::array<float, 3>>& points)>& f) {
++    for (const Rail& r : g_sp.rails) f(r.name, r.section, r.pts);
++}
++
++// orig: (host) see setpieces.h
+ void setpieces_section(int index) {
+     for (Rail& r : g_sp.rails)
+         if (r.section == index) rail_apply(r);
+--- a/src/game/enhance/setpieces.h
++++ b/src/game/enhance/setpieces.h
+@@ -11,6 +11,7 @@
+ 
+ #include <array>
+ #include <cstdint>
++#include <functional>
+ #include <string>
+ #include <vector>
+ 
+@@ -51,6 +52,8 @@
+ void setpieces_save_end();
+ // orig: (host) sections.cpp: section `index`'s rail table is the game's now (a switch, the arrival): the rails' states applied
+ void setpieces_section(int index);
++// orig: (host) the level mod's rails, the sections' too (the edit mode's list): their points in the level's coordinates
++void setpieces_rails_each(const std::function<void(const std::string& name, int section, const std::vector<std::array<float, 3>>& points)>& f);
+ 
+ // The SDK's services (sdk/rac1_mod.h, ABI 7's room)
+ int32_t sp_rail_find(const char* name);
+--- a/src/host/edit_mode.cpp
++++ b/src/host/edit_mode.cpp
+@@ -1,6 +1,9 @@
+ // See edit_mode.h.
+ #include "edit_mode.h"
+ 
++#include <game/enhance/sections.h>
++#include <game/enhance/session_runtime.h>
++#include <game/enhance/setpieces.h>
+ #include <game/hero/hero.h>
+ #include <game/render/render_toggles.h>
+ #include <game/render/render_view.h>
+@@ -24,6 +27,7 @@
+ #include <json.hpp>  // (nlohmann::json, bundled with TinyGLTF)
+ 
+ #include <algorithm>
++#include <array>
+ #include <chrono>
+ #include <cmath>
+ #include <cstdio>
+@@ -105,10 +109,65 @@
+ std::string g_reload_id;        // (its level: a level mod's level_id, or empty)
+ int g_reload_level = -1;        // (or the game's level number)
+ 
++// What the edit view marks beside what the game draws: a level mod's rails, checkpoints and entries of the section Ratchet is
++// in, and its paths. A live edit moves the mark alone (by `g_marks`, undone with the others): the game reads their places from
++// the level's build, so it has the new ones after a reload.
++std::map<std::string, std::array<float, 3>> g_marks;
++constexpr uint32_t kRail = 0xdc60e060u;        // (0xAABBGGRR: green)
++constexpr uint32_t kCheckpoint = 0xdcd040d0u;  // magenta
++constexpr uint32_t kEntry = 0xdc40d0d0u;       // yellow
++
++bool is_kind(const EditEntity& e, const char* kind) { return std::strcmp(e.kind, kind) == 0; }
++bool is_mark(const EditEntity& e) { return is_kind(e, "rail") || is_kind(e, "checkpoint") || is_kind(e, "entry") || is_kind(e, "path"); }
++
++// The level's entities now: the game's (mod_code_edit_entities), then the marks
++void list_entities(std::vector<EditEntity>& es) {
++    mod_code_edit_entities(es);
++    const int here = std::max(0, sections_current());
++    const auto at = [&](const char* kind, const std::string& name, int section, const float pos[3], float yaw) {
++        if (section != here) return;
++        EditEntity e;
++        e.kind = kind;
++        e.key = std::string(kind) + ":" + std::to_string(section) + ":" + name;  // (a trigger or an object may have the same name)
++        e.section = section;
++        e.yaw = yaw;
++        for (int k = 0; k < 3; ++k) e.pos[k] = e.sphere[k] = pos[k];
++        e.sphere[3] = 0.5f;
++        es.push_back(std::move(e));
++    };
++    setpieces_rails_each([&](const std::string& name, int section, const std::vector<std::array<float, 3>>& points) {
++        if (points.empty() || section != here) return;
++        at("rail", name, section, points[0].data(), 0.0f);
++        es.back().points = points;
++    });
++    bool first = true;
++    session_rt_checkpoints_each([&](const std::string& name, int section, const float pos[3], float yaw) {
++        if (!std::exchange(first, false)) at("checkpoint", name, section, pos, yaw);  // (the first: the level's start, no line of its own)
++    });
++    sections_entries_each([&](const std::string& name, int section, const float pos[3], float yaw) { at("entry", name, section, pos, yaw); });
++    if (g_marks.empty()) return;
++    for (EditEntity& e : es) {
++        const auto m = is_mark(e) ? g_marks.find(e.key) : g_marks.end();
++        if (m == g_marks.end()) continue;
++        for (size_t k = 0; k < 3; ++k) {
++            e.pos[k] += m->second[k], e.sphere[k] += m->second[k];
++            for (auto& p : e.points) p[k] += m->second[k];
++        }
++    }
++}
++
++// `e` (as list_entities has it) put at `pos`: a mark's mark, the others in the game's memory
++bool place_entity(const EditEntity& e, const float pos[3], const float* yaw) {
++    if (!is_mark(e)) return mod_code_edit_place(e, pos, yaw);
++    std::array<float, 3>& m = g_marks[e.key];
++    for (size_t k = 0; k < 3; ++k) m[k] += pos[k] - e.pos[k];
++    return true;
++}
++
+ // The entity the editor names, as the game has it now; false when the level has none
+ bool find_entity(const std::string& id, EditEntity& out) {
+     std::vector<EditEntity> es;
+-    mod_code_edit_entities(es);
++    list_entities(es);
+     for (EditEntity& e : es)
+         if (e.key == id) {
+             out = std::move(e);
+@@ -117,12 +176,12 @@
+     return false;
+ }
+ 
+-bool movable(const EditEntity& e) { return e.moby != 0 || e.trigger >= 0; }
++bool movable(const EditEntity& e) { return e.moby != 0 || e.trigger >= 0 || is_mark(e); }
+ 
+ // A live edit (E4): `e` moved in the game's memory, where it was kept for `revert`; `e` as the game has it after
+ bool preview_place(EditEntity& e, const float pos[3], const float* yaw) {
+     if (g_undo.count(e.key) == 0) g_undo[e.key] = Undo{{e.pos[0], e.pos[1], e.pos[2]}, e.yaw};
+-    if (!mod_code_edit_place(e, pos, yaw)) return false;
++    if (!place_entity(e, pos, yaw)) return false;
+     const std::string key = e.key;
+     find_entity(key, e);
+     return true;
+@@ -187,7 +246,7 @@
+ // The entity the ray is most on (`pick`); false when it meets none. `best`: its distance along the ray, `best_score`: below
+ bool pick_entity(const Ray& ray, EditEntity& out, double& best, double& best_score) {
+     std::vector<EditEntity> es;
+-    mod_code_edit_entities(es);
++    list_entities(es);
+     EditEntity hero;
+     hero.kind = "hero";
+     hero.key = "hero";
+@@ -201,8 +260,25 @@
+     best = 1e30, best_score = 1e30;
+     const EditEntity* got = nullptr;
+     const EditEntity* around = nullptr;  // (the smallest sphere round the camera)
+-    for (const EditEntity& e : es) {
++    const auto off_of = [&ray](const double c[3]) {  // (a place's distance from the ray)
++        double along = 0.0, off = 0.0;
++        for (int k = 0; k < 3; ++k) along += (c[k] - ray.o[k]) * ray.d[k];
++        for (int k = 0; k < 3; ++k) {
++            const double v = c[k] - ray.o[k] - along * ray.d[k];
++            off += v * v;
++        }
++        return std::sqrt(off);
++    };
++    for (EditEntity& e : es) {
+         if (std::strcmp(e.kind, "moby") == 0 && e.state < 0) continue;  // (not in play)
++        if (is_kind(e, "rail")) {  // (met at any of its points: at the one the ray is most on)
++            double least = 1e30;
++            for (const auto& p : e.points) {
++                const float s[4] = {p[0], p[1], p[2], e.sphere[3]};
++                const double c[3] = {p[0], p[1], p[2]};
++                if (const double off = off_of(c); off < least && hit_sphere(ray, s) >= 0.0) least = off, std::copy(s, s + 4, e.sphere);
++            }
++        }
+         const double t = e.box ? hit_box(ray, e.pos, e.hi) : hit_sphere(ray, e.sphere);
+         if (t == -2.0 && e.sphere[3] < around_r) around_r = e.sphere[3], around = &e;
+         if (t < 0.0) continue;
+@@ -212,13 +288,7 @@
+             if (e.box) size += (e.hi[k] - e.pos[k]) * (e.hi[k] - e.pos[k]) * 0.25;
+         }
+         size = e.box ? std::sqrt(size) : e.sphere[3];
+-        double along = 0.0, off = 0.0;
+-        for (int k = 0; k < 3; ++k) along += (c[k] - ray.o[k]) * ray.d[k];
+-        for (int k = 0; k < 3; ++k) {
+-            const double v = c[k] - ray.o[k] - along * ray.d[k];
+-            off += v * v;
+-        }
+-        const double score = std::sqrt(off) / std::fmax(size, 1e-3);
++        const double score = off_of(c) / std::fmax(size, 1e-3);
+         if (score < best_score - 1e-6 || (score <= best_score + 1e-6 && t < best)) best = t, best_score = score, got = &e;
+     }
+     if (got == nullptr && around != nullptr) got = around, best = 0.0, best_score = 0.0;
+@@ -254,7 +324,7 @@
+         a["protocol"] = 1;
+         a.update(level_json());
+         a["paused"] = g_clock.paused() && g_clock.pending() == 0;
+-        a["kinds"] = json::array({"hero", "object", "trigger", "path", "moby"});
++        a["kinds"] = json::array({"hero", "object", "trigger", "path", "moby", "rail", "checkpoint", "entry"});
+         a["pick"] = "camera {pos, yaw, pitch, fov, aspect}, then pick {x, y} in -1..1";
+     } else if (cmd == "pause") {
+         g_clock.pause();
+@@ -286,7 +356,7 @@
+             list.push_back({{"kind", "hero"}, {"id", "hero"}, {"pos", pos_json(hp)}, {"sphere", json::array({hp[0], hp[1], hp[2] + 0.7f, 1.0f})}});
+         }
+         std::vector<EditEntity> es;
+-        mod_code_edit_entities(es);
++        list_entities(es);
+         for (const EditEntity& e : es) {
+             json j{{"kind", e.kind}, {"id", e.key}, {"class", e.cls}, {"pos", pos_json(e.pos)}};
+             if (e.box) j["hi"] = pos_json(e.hi);
+@@ -298,7 +368,8 @@
+             if (e.sphere[3] > 0.0f) j["sphere"] = json::array({e.sphere[0], e.sphere[1], e.sphere[2], e.sphere[3]});
+             if (std::strcmp(e.kind, "object") == 0) j["section"] = e.section, j["placed"] = e.placed;
+             if (std::strcmp(e.kind, "moby") == 0) j["uid"] = e.uid, j["state"] = e.state;
+-            if (e.moby != 0) j["yaw"] = e.yaw;
++            if (e.moby != 0 || is_kind(e, "checkpoint") || is_kind(e, "entry")) j["yaw"] = e.yaw;
++            if (is_mark(e) && !is_kind(e, "path")) j["section"] = e.section;
+             list.push_back(std::move(j));
+         }
+         a["entities"] = std::move(list);
+@@ -366,10 +437,11 @@
+         json back = json::array(), gone = json::array();
+         for (const auto& [id, u] : g_undo) {
+             EditEntity e;
+-            if (find_entity(id, e) && mod_code_edit_place(e, u.pos, e.moby != 0 ? &u.yaw : nullptr)) back.push_back(id);
++            if (find_entity(id, e) && place_entity(e, u.pos, e.moby != 0 ? &u.yaw : nullptr)) back.push_back(id);
+             else gone.push_back(id);
+         }
+         g_undo.clear();
++        g_marks.clear();
+         a["reverted"] = std::move(back);
+         a["gone"] = std::move(gone);
+     } else if (cmd == "reload") {
+@@ -386,6 +458,7 @@
+         g_reload_id = lv["level_id"].get<std::string>();
+         g_reload_level = lv["level"].get<int32_t>();
+         g_undo.clear();
++        g_marks.clear();
+         g_clock.play();
+         g_until_level = true;
+         g_until_id = g_reload_id.empty() ? std::to_string(g_reload_level) : g_reload_id;
+@@ -396,7 +469,7 @@
+         if (!q.contains("ids") || !q["ids"].is_array()) return err("select: ids [...]");
+         if (!g_clock.paused() || g_clock.pending() != 0) return err("pause first: the game's memory is read while it is held");
+         std::vector<EditEntity> es;
+-        mod_code_edit_entities(es);
++        list_entities(es);
+         std::set<std::string> known{"hero"};
+         for (const EditEntity& e : es) known.insert(e.key);
+         g_selected.clear();
+@@ -561,7 +634,7 @@
+     g_drawn = o;
+     std::copy(rect, rect + 4, g_drawn_rect);
+     std::vector<EditEntity> es;
+-    mod_code_edit_entities(es);
++    list_entities(es);
+     EditEntity hero;
+     hero.kind = "hero";
+     hero.key = "hero";
+@@ -572,7 +645,14 @@
+     for (const EditEntity& e : es) {
+         const bool sel = g_selected.count(e.key) != 0;
+         if (e.box) o.box(e.pos, e.hi, sel ? col::kSelected : col::kTrigger, sel ? 3.0f : 2.0f);
+-        else if (!e.points.empty()) o.path(e.points, sel ? col::kSelected : col::kPath, sel ? 3.0f : 2.0f);
++        else if (!e.points.empty()) o.path(e.points, sel ? col::kSelected : is_kind(e, "rail") ? kRail : col::kPath, sel ? 3.0f : 2.0f);
++        else if (is_mark(e)) {  // (a checkpoint, an entry: a post Ratchet's height, and which way he faces there)
++            const float top[3] = {e.pos[0], e.pos[1], e.pos[2] + 1.5f};
++            const float to[3] = {e.pos[0] + 1.5f * std::cos(e.yaw), e.pos[1] + 1.5f * std::sin(e.yaw), e.pos[2]};
++            const uint32_t rgba = sel ? col::kSelected : is_kind(e, "entry") ? kEntry : kCheckpoint;
++            o.line(e.pos, top, rgba, sel ? 3.0f : 2.0f);
++            o.line(e.pos, to, rgba, sel ? 3.0f : 2.0f);
++        }
+         if (!sel) continue;
+         if (!e.box && e.sphere[3] > 0.0f && e.points.empty()) o.sphere(e.sphere, e.sphere[3], col::kSelected, 2.0f);
+         float at[3];
+@@ -598,6 +678,10 @@
+ 
+ void window_input(const Pointer& p) {
+     const Pointer was = std::exchange(g_pointer, p);
++    if (held() && g_drag.part == rac::edit::GizmoPart::kNone) {
++        if (p.undo && !was.undo) g_link.broadcast(R"({"event":"undo"})");
++        if (p.redo && !was.redo) g_link.broadcast(R"({"event":"redo"})");
++    }
+     if (!held() || g_drawn_rect[2] <= 0.0f || g_drawn_rect[3] <= 0.0f) {
+         g_drag = Drag{};
+         return;
+--- a/src/host/edit_mode.h
++++ b/src/host/edit_mode.h
+@@ -75,6 +75,7 @@
+     bool left = false, right = false;
+     float move[3] = {0, 0, 0};       // the flying keys: right, forward, up (-1..1, more: faster)
+     float dt = 0;                    // seconds since the last
++    bool undo = false, redo = false; // Ctrl+Z; Ctrl+Y or Ctrl+Shift+Z: the editor's, told to it ({"event":"undo"} / "redo")
+ };
+ // orig: (host) the game is held by the edit mode: the window's mouse is the editor's, not the game's
+ bool held();
+--- a/src/host/mod_code.h
++++ b/src/host/mod_code.h
+@@ -105,7 +105,7 @@
+ // orig: (none) — enhancement: the edit mode's view of the level (src/host/edit_mode.h; the engine's docs/editor.md, "The
+ // in-game edit mode"): what the game has placed, as the editor names it
+ struct EditEntity {
+-    const char* kind = "";   // "object", "trigger", "path", "moby"
++    const char* kind = "";   // "object", "trigger", "path", "moby" (the edit mode's own list adds "rail", "checkpoint", "entry")
+     std::string key;         // the editor's id: an object's or a trigger's or a path's name, a moby's "moby:<uid>"
+     std::string cls;         // an object's class name, a moby's class number
+     float pos[3] = {};       // where it is (a trigger: its low corner; a path: its first point)
+--- a/src/host/orig_main.cpp
++++ b/src/host/orig_main.cpp
+@@ -1820,6 +1820,10 @@
+         p.right = glfwGetMouseButton(win, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
+         const auto key = [win](int k) { return glfwGetKey(win, k) == GLFW_PRESS ? 1.0f : 0.0f; };
+         const float fast = key(GLFW_KEY_LEFT_SHIFT) != 0.0f ? 4.0f : 1.0f;
++        const bool ctrl = key(GLFW_KEY_LEFT_CONTROL) != 0.0f || key(GLFW_KEY_RIGHT_CONTROL) != 0.0f;
++        const bool shift = key(GLFW_KEY_LEFT_SHIFT) != 0.0f || key(GLFW_KEY_RIGHT_SHIFT) != 0.0f;
++        p.undo = ctrl && !shift && key(GLFW_KEY_Z) != 0.0f;
++        p.redo = ctrl && (key(GLFW_KEY_Y) != 0.0f || (shift && key(GLFW_KEY_Z) != 0.0f));
+         p.move[0] = (key(GLFW_KEY_D) - key(GLFW_KEY_A)) * fast;
+         p.move[1] = (key(GLFW_KEY_W) - key(GLFW_KEY_S)) * fast;
+         p.move[2] = (key(GLFW_KEY_E) - key(GLFW_KEY_Q)) * fast;

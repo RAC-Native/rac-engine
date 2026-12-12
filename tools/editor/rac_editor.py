@@ -273,6 +273,8 @@ class Editor:
                 self.select(value and self.same(value), tell=False)
             elif what == "moved":
                 self.after_edit(value)
+            elif what in ("undo", "redo"):
+                getattr(self, what)()
             elif what in ("status", "error"):
                 self.game_status.config(text=value[:90])
                 if what == "error":

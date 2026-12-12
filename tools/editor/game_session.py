@@ -159,6 +159,8 @@ class GameSession:
             self.state = "held"
             self._match()
             return [("held", None)]
+        if kind in ("undo", "redo"):  # (Ctrl+Z, Ctrl+Y in the game's window)
+            return [(kind, None)]
         if kind == "picked":
             return [("picked", self.by_id.get(ev["id"]) and self._entity(ev["id"]))]
         if kind == "moved":
@@ -274,11 +276,14 @@ def names(model, listed):
     if hasattr(model, "gameplay_file"):
         return [(e, "moby:%d" % e.record["uid"]) for e in ents if e.kind == "moby"]
     out, objects, uid = [], 0, 0
+    sections = [e["args"][0] for e in model.doc["entries"] if e.get("key") == "section"]  # (the game's: main 0, then in their order)
     for e in ents:
         if e.kind == "object":
             given = [a[5:] for a in e.args if a.startswith("name=")]
             out.append((e, given[0] if given else "object:%d" % objects))
             objects += 1
+        elif e.kind in ("rail", "checkpoint", "entry"):
+            out.append((e, "%s:%d:%s" % (e.kind, 0 if e.section is None else 1 + sections.index(e.section), e.args[0])))
         elif e.section is not None:
             continue
         elif e.kind == "moby":

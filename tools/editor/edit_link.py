@@ -162,10 +162,19 @@ def read_ppm(path):
     return w, h, data[i + 1:i + 1 + w * h * 3]
 
 
+def rail_point(origin, d, entity):
+    """A rail as the entity a ray meets: its sphere at the one of its points the ray is most on (the game's pick does so)."""
+    at = [dict(entity, kind="", sphere=list(p) + [entity["sphere"][3]]) for p in entity["points"]]
+    at = [e for e in at if hit(origin, d, e) is not None]
+    return min(at, key=lambda e: ray_score(origin, d, e)) if at else None
+
+
 def hit(origin, d, entity):
     """Where the ray from `origin` along `d` meets an `entities` entry's shape (its box, else its sphere) from outside, None if
     not (or the origin is inside the sphere)."""
     import math
+    if entity is not None and entity.get("kind") == "rail":
+        entity = rail_point(origin, d, entity)
     if entity is None:
         return None
     if entity.get("hi"):
@@ -198,6 +207,8 @@ def hit(origin, d, entity):
 def ray_score(origin, d, entity):
     """How much the ray is on an entity: its centre's distance from the ray over its size (the game's pick takes the least)."""
     import math
+    if entity.get("kind") == "rail":
+        entity = rail_point(origin, d, entity) or entity
     if entity.get("hi"):
         c = [(a + b) / 2 for a, b in zip(entity["pos"], entity["hi"])]
         size = math.sqrt(sum(((b - a) / 2) ** 2 for a, b in zip(entity["pos"], entity["hi"])))

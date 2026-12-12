@@ -1235,7 +1235,7 @@ def editmode(a):
             if e.section is not None:
                 section.append(e)
                 continue
-            if kind not in ("object", "moby", "trigger", "hero"):
+            if kind not in ("object", "moby", "trigger", "hero", "rail", "checkpoint", "entry"):
                 unlisted[kind] = unlisted.get(kind, 0) + 1
                 continue
             pts = e.points() if hasattr(e, "points") else []
@@ -1250,6 +1250,8 @@ def editmode(a):
                 lo = [min(u, v) for u, v in zip(where, [v + o for v, o in zip(pts[1], off)])]
 
             def matches(g, eps):
+                if kind in ("rail", "checkpoint", "entry"):
+                    return g["id"] == f"{kind}:0:{e.args[0]}" and near(g["pos"], where, eps)
                 if kind == "trigger":
                     return g["id"] == want_name and near(g["pos"], lo, eps)
                 if kind == "object" and want_name is not None:
@@ -1510,7 +1512,8 @@ def session_legs(a, d, arena_mod, scope, only, games):
         s = game_session.GameSession(model, a.game, assets, mod, env=headless, prefix=prefix)
         s.start()
         wait(s, "held", "arena_session")
-        main = [e for e in model.entities() if e.section is None and e.kind in ("object", "moby", "trigger", "path", "hero")]
+        main = [e for e in model.entities() if e.section is None and e.kind in ("object", "moby", "trigger", "path", "hero", "rail",
+                                                                                    "checkpoint", "entry")]
         named = [e for e in main if s.game_id(e)]
         bad += say(len(named) == len(main), f"arena_session: {len(named)} of the {len(main)} main-part entities named in the game")
         ent = next(e for e in model.entities() if e.kind == "moby" and e.position() == (12.0, -24.5, 0.5))
@@ -1521,6 +1524,22 @@ def session_legs(a, d, arena_mod, scope, only, games):
                    f"{[round(v, 3) for v in moved]}, the game's object {[round(v, 3) for v in shown]}")
         ent = next(e for e in model.entities() if s.key(e) == s.key(ent))
         line = ent.text()
+        # (what the edit view marks: a rail, an entry, dragged the same way; the marks back with revert, then put again)
+        marks = []
+        for kind, name, axis, by in (("rail", "ritorno", 2, 1.5), ("entry", "rientro", 0, -1.0)):
+            m = next(e for e in main if e.kind == kind and e.args[0] == name)
+            before = listing(s)[s.game_id(m)]
+            on, heard, went, seen = drag(s, m, axis, by)
+            now = listing(s)[s.game_id(m)]
+            whole = all(along([y - x for x, y in zip(p, q)], axis, went[axis]) for p, q in zip(before.get("points", []), now.get("points", [])))
+            marks.append((s.game_id(m), axis, went[axis], before))
+            bad += say(on and heard and along(went, axis, by) and along(seen, axis, by) and whole,
+                       f"arena_session: {s.game_id(m)} clicked and dragged {by} by its arrow: {[round(v, 3) for v in went]} in the "
+                       f"level's line, {[round(v, 3) for v in seen]} in the game's view{', all its points' if before.get('points') else ''}")
+        s.link.request("revert")
+        back = listing(s)
+        bad += say(all(back[i]["pos"] == b["pos"] and back[i].get("points") == b.get("points") for i, _, _, b in marks),
+                   "arena_session: revert: the rail and the entry marked where the game has them")
         pid = s.proc.pid
         s.cook_and_reload()
         wait(s, "held", "arena_session, reload")
@@ -1530,11 +1549,11 @@ def session_legs(a, d, arena_mod, scope, only, games):
         bad += say(s.proc.pid == pid and along([y - x for x, y in zip(start, there)], 0, moved[0]),
                    f"arena_session: saved, composed and loaded again in the same game: {gid} {[round(v, 3) for v in start]} -> "
                    f"{[round(v, 3) for v in there]}")
+        off = [(i, along([y - x for x, y in zip(b["pos"], again[i]["pos"])], axis, by)) for i, axis, by, b in marks]
+        bad += say(all(o for _, o in off), f"arena_session: and the rail and the entry where they were dragged to {off}")
         s.close()
-        # the editor without the game: the same line changed, the game's setup run
-        plain = level_model.open_model(os.path.join(top, "plain", "mods", "night-arena", "level", "level.txt"))
-        next(e for e in plain.entities() if e.kind == "moby" and e.position() == (12.0, -24.5, 0.5)).set_text(line)
-        plain.save()
+        # the editor without the game: the same level's source, the game's setup run
+        shutil.copyfile(model.path, os.path.join(top, "plain", "mods", "night-arena", "level", "level.txt"))
         subprocess.run([os.path.join(a.game, "build", "rac1-native"), "--setup", "--level-mod", "night-arena"], cwd=a.game,
                        capture_output=True, env=dict(os.environ, RAC1_DEBUG_TOOLS="1", RAC1_ASSETS=os.path.join(top, "plain", "assets"),
                                                      RAC1_MODS_DIR=os.path.join(top, "plain", "mods")))

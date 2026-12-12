@@ -8,7 +8,7 @@ What each step writes, and why, is in [modding.md](modding.md), sections 7 and 8
 - Python 3 with Tk (`python3 -c "import tkinter"`).
 - RAC1's assets, as rac1's setup cut them from your NTSC-U disc (`<rac1>/assets`, with `disc/levels/levelNN/`).
 - To edit in the game too: a rac1 checkout with `build/rac1-native`, built with the edit mode (the patches under
-  `tests/build/rac1/`, up to `m9-editor.patch`).
+  `tests/build/rac1/`, up to `m10-marks.patch`).
 
 ## Open a level
 
@@ -51,10 +51,12 @@ orange the mobys (things with behaviour: crates, enemies, doors), grey the ties 
 With `--game <rac1>`, the level can be open in the game at the same time:
 
 - **Game** saves, cooks, and opens the game held on the level. The first view is the game's own camera.
+- A level mod's rails (green), checkpoints (magenta), entries (yellow), paths and triggers are drawn over the picture, and
+  can be selected and dragged like the objects. A rail's own mesh follows at Reload.
 - In the game's window: the left button selects what is under the cursor; the selected object has three arrows and a
   square, dragged with the left button; the right button held turns the view, and W A S D, E and Q fly it (Shift: faster).
 - What is selected or moved in one window is selected or moved in the other.
-- **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y) in the editor's window: every edit since the file was opened, made in either
+- **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y), in either window: every edit since the file was opened, made in either
   window; what it moves is moved in the game too. A copy or a removal shows there after Reload.
 - **Find** turns the game's view to the selected object.
 - **Reload** (F5) saves, cooks and has the game load the level as it now is, without closing it.
@@ -248,7 +250,22 @@ higher), and every entity where a game started on those files has it. `tools/che
 windows with the mouse and keys on a display of their own.
 
 The held view draws what the game chose to draw from its own camera: seen from far away, parts of the world it had culled
-are missing. Not yet: ties and shrubs dragged in the game; rails, checkpoints and entries.
+are missing. Not yet: ties and shrubs dragged in the game.
+
+**Undo, and the level mod's marks (2026-12-12).** rac1's side is `tests/build/rac1/m10-marks.patch` (over m9-editor; the engine
+needs nothing new).
+
+- **Undo**: `tools/editor/history.py` keeps the source document after each edit and puts a step back into the same records,
+  so the selection and the match with the game's objects hold. What a step moves is moved in the game by `preview`. Ctrl+Z
+  and Ctrl+Y (or Ctrl+Shift+Z) work in both windows: the game sends `undo` / `redo`, the editor does it.
+- **Rails** (green), **checkpoints** (magenta) and **entries** (yellow) of a level mod, in the section Ratchet is in: listed by
+  `entities` (`<kind>:<section>:<name>`), picked (a rail at any of its points), selected and dragged, as are the paths now.
+  These, unlike a moby, are marks: the drag moves the line the edit view draws, not what the running game reads. Ratchet
+  grinds the rail, and its own mesh is drawn, where the level was cooked until Reload.
+
+`arena_session` drags the Arena's rail `ritorno` and entry `rientro`, reverts them, and finds them where they were dragged after
+Cook and Reload; `arena_entities` finds all of the main part's rails, checkpoints and entries at their place. Not listed yet:
+the ship.
 
 ### Risks
 

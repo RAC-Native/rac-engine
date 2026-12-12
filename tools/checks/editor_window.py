@@ -237,6 +237,11 @@ def main():
         z3, m3 = listing()[gid]["pos"][2] - there[2], ed.selected.position()[2] - now[2]
         say(max(map(abs, (z1, m1, z2, m2, z3 - 1, m3 - 1))) < 0.01 and ed.selected is not None,
             f"undone twice (the editor's move, then the one made in the game) and redone: off by {z1:.4f}, {z2:.4f}, {z3 - 1:.4f} in the game")
+        x.place(w, 1250, 0)
+        for sym, way, off in ((0x7A, "Ctrl+Z", -1.0), (0x79, "Ctrl+Y", 0.0)):
+            x.key(0xFFE3, True), x.key(sym, True), run(0.3), x.key(sym, False), x.key(0xFFE3, False), run(0.5)
+            z4 = listing()[gid]["pos"][2] - there[2] - 1 - off
+            say(abs(z4) < 0.01, f"{way} in the game's window: off by {z4:.4f}")
         want = next(e for e in ed.model.entities() if session.key(e) == session.key(ent)).position()[2]
         pid = session.proc.pid
         ed.game_reload()
