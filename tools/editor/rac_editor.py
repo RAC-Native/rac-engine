@@ -4,13 +4,18 @@ saved (docs/modding.md, section 7, step M5). Python 3 with Tk alone.
 
     python3 tools/editor/rac_editor.py <level.txt | a RAC3 level's gameplay source, .json> [--iso <RAC3 disc>]
     python3 tools/editor/rac_editor.py --rac1 <rac1 assets> <level 0-18> [--mod <mod dir>] [--game <rac1 checkout>]
+    python3 tools/editor/rac_editor.py <a level mod's level/level.txt> --game <rac1 checkout> [--assets <rac1 assets>]
 
 With --rac1, one of RAC1's original levels: its gameplay file opened as a document (written beside the mod, as
 <mod dir>/../levelNN.json, and opened again from there next time), its collision drawn as the ground; Copy (Ctrl+D) puts
 a copy of the selected moby, tie or shrub 2 units along x, Remove (Delete) takes a moby out, Page Up / Page Down raise
 or lower the selection 0.25, Save (Ctrl+S) writes the document, Cook writes the mod's disc files (the gameplay file, its
-PAL twin, data.wad when a tie's collision moved) into the mod, Play cooks and starts the game (--game: the rac1
-checkout with build/rac1-native) in that level with the mod. The mod dir defaults to ./rac1-mods/levelNN-edit.
+PAL twin, data.wad when a tie's collision moved) into the mod. The mod dir defaults to ./rac1-mods/levelNN-edit.
+
+With --game (a rac1 checkout whose build/rac1-native has the edit mode), the level is edited in the game too
+(game_session.py): Game saves, cooks and opens the game held on the level; what is selected in one window is selected in
+the other; an object dragged by its arrows in the game's window, or on the map, moves in both; Reload (F5) saves, cooks and
+has the game load the level as it now is; Play / Hold lets the game run and holds it again.
 
 The map has the level's ground under the entities, shaded by height (viewport.py, the same scene its headless preview
 draws): a level.txt's own collision OBJ; a RAC3 level's terrain chunks, with its disc (read only).
@@ -21,8 +26,7 @@ moves in x and y; the line's text can be edited in the box under the list (Apply
 * while there are changes). Every change goes through level_model.py, so the file differs only on the edited lines.
 The wheel zooms, the right button pans.
 
-What it is not yet (section 7): the game drawing the level and the selection (the edit mode over a socket), the meshes,
-undo, the cook button. This is the model and its first view; the next steps keep both.
+What it is not yet (section 7): the meshes on the map, undo.
 """
 import json
 import os
@@ -37,11 +41,17 @@ COLOURS = {"tie": "#607080", "shrub": "#50a050", "moby": "#e0a030", "object": "#
            "entry": "#d0d040", "trigger": "#e04040", "rail": "#a0a0a0", "path": "#80c0c0"}
 
 
+def source_of(ent):
+    """What an entity is in the level's source: a document's record, a level.txt's line (the same object at each listing)."""
+    return ent.record if hasattr(ent, "record") else ent.entry
+
+
 class Editor:
-    def __init__(self, root, path, iso=None, rac1=None):
+    def __init__(self, root, path, iso=None, rac1=None, session=None):
         self.root = root
         self.rac1 = rac1  # (assets, level, mod dir, game checkout) with --rac1
         self.model = lm.open_model(path)
+        self.session = session(self.model) if session is not None else None  # (game_session.GameSession: with --game)
         self.ground = []  # (x, y, r, colour) under the entities: a RAC3 level's terrain with its disc
         self.ground_tris = []  # ((x, y) x 3, colour): a level.txt's own ground (its collision OBJ)
         if iso is None and "entries" in getattr(self.model, "doc", {}):
@@ -90,12 +100,24 @@ class Editor:
             more = tk.Frame(side)
             more.pack(fill=tk.X)
             for text, cmd in (("Copy", self.copy), ("Remove", self.remove), ("Up", lambda: self.raise_by(0.25)),
-                              ("Down", lambda: self.raise_by(-0.25)), ("Cook", self.cook), ("Play", self.play)):
+                              ("Down", lambda: self.raise_by(-0.25)), ("Cook", self.cook)):
                 tk.Button(more, text=text, command=cmd).pack(side=tk.LEFT)
             root.bind("<Control-d>", lambda e: self.copy())
             root.bind("<Delete>", lambda e: self.remove())
-            root.bind("<Prior>", lambda e: self.raise_by(0.25))
-            root.bind("<Next>", lambda e: self.raise_by(-0.25))
+        root.bind("<Prior>", lambda e: self.raise_by(0.25))
+        root.bind("<Next>", lambda e: self.raise_by(-0.25))
+        if self.session is not None:
+            game = tk.Frame(side)
+            game.pack(fill=tk.X)
+            for text, cmd in (("Game", self.game_open), ("Find", self.game_find), ("Reload", self.game_reload)):
+                tk.Button(game, text=text, command=cmd).pack(side=tk.LEFT)
+            self.play_button = tk.Button(game, text="Play", command=self.game_play)
+            self.play_button.pack(side=tk.LEFT)
+            self.game_status = tk.Label(game, anchor="w", text="the game is not open")
+            self.game_status.pack(side=tk.LEFT, fill=tk.X)
+            root.bind("<F5>", lambda e: self.game_reload())
+            root.protocol("WM_DELETE_WINDOW", self.close)
+            root.after(50, self.game_poll)
         root.bind("<Control-s>", lambda e: self.save())
         self.status = tk.Label(side, anchor="w")
         self.status.pack(fill=tk.X)
@@ -132,10 +154,11 @@ class Editor:
             g = int(150 * shade)
             self.ground.append((x * 4 + 2, y * 4 + 2, 2.2, "#%02x%02x%02x" % (int(g * 0.8), g, int(g * 0.9))))
 
-    def after_edit(self, ent_kind=None, ent_index=None):
+    def after_edit(self, ent=None, tell=False):
+        """The list and the map made again after a change; `ent` (as it was listed before) selected again."""
         self.refresh()
-        if ent_kind is not None:
-            self.select(next((e for e in self.entities if e.kind == ent_kind and e.index == ent_index), None))
+        if ent is not None:
+            self.select(self.same(ent), tell)
 
     def copy(self):
         if self.selected is None:
@@ -145,7 +168,7 @@ class Editor:
         except ValueError as err:
             messagebox.showerror("rac-editor", str(err))
             return
-        self.after_edit(e.kind, e.index)
+        self.after_edit(e, tell=True)
 
     def remove(self):
         if self.selected is None:
@@ -160,9 +183,9 @@ class Editor:
 
     def raise_by(self, dz):
         if self.selected is not None and self.selected.position() is not None:
-            kind, index = self.selected.kind, self.selected.index
             self.selected.move_by(0, 0, dz)
-            self.after_edit(kind, index)
+            self.game_preview((0, 0, dz))
+            self.after_edit(self.selected)
 
     def cook(self):
         assets, level, mod, _ = self.rac1
@@ -174,19 +197,63 @@ class Editor:
         self.status.config(text=f"cooked {len(paths)} files into {mod}")
         return paths
 
-    def play(self):
-        import subprocess
-        assets, level, mod, game = self.rac1
-        if game is None:
-            messagebox.showerror("rac-editor", "Play needs --game <rac1 checkout> (its build/rac1-native)")
+    # ---- the level in the game (--game) ----
+    def game_try(self, what):
+        """A step of the session's, its outcome told: `what` returns events, or raises what is wrong."""
+        try:
+            self.game_events(what() or [])
+        except (ValueError, OSError) as err:
+            messagebox.showerror("rac-editor", str(err))
+
+    def game_open(self):
+        self.game_try(self.session.start)
+        self.saved()
+
+    def game_reload(self):
+        self.game_try(self.session.cook_and_reload)
+        self.saved()
+
+    def game_find(self):
+        self.game_try(lambda: None if self.session.look_at(self.selected) else [("status", "not in the game now")])
+
+    def game_play(self):
+        self.game_try(self.session.hold if self.session.state == "playing" else self.session.play)
+        self.play_button.config(text="Hold" if self.session.state == "playing" else "Play")
+
+    def game_preview(self, moved):
+        if self.session is not None and self.session.state == "held" and not self.session.preview(self.selected, moved):
+            self.game_status.config(text="seen in the game after Reload")
+
+    def game_poll(self):
+        self.game_try(self.session.poll)
+        self.root.after(50, self.game_poll)
+
+    def game_events(self, events):
+        for what, value in events:
+            if what == "held":
+                self.play_button.config(text="Play")
+                self.game_status.config(text="held on the level")
+                self.session.select(self.selected)
+            elif what == "picked":
+                self.select(value and self.same(value), tell=False)
+            elif what == "moved":
+                self.after_edit(value)
+            elif what in ("status", "error"):
+                self.game_status.config(text=value[:90])
+                if what == "error":
+                    messagebox.showerror("rac-editor", value)
+            elif what == "closed":
+                self.game_status.config(text="the game is not open")
+
+    def same(self, ent):
+        """The listed entity that is `ent` (a listing makes its entities anew)."""
+        return next((e for e in self.entities if source_of(e) is source_of(ent)), None)
+
+    def close(self):
+        if self.model.changed() and not messagebox.askokcancel("rac-editor", "Close without saving the changes?"):
             return
-        self.save()
-        if self.cook() is None:
-            return
-        env = dict(os.environ, RAC1_ASSETS=os.path.abspath(assets), RAC1_MODS="1",
-                   RAC1_MODS_DIR=os.path.dirname(os.path.abspath(mod)), RAC1_GOTO=f"{level}@80")
-        self.game = subprocess.Popen([os.path.join(game, "build", "rac1-native")], cwd=game, env=env)
-        self.status.config(text=f"the game started in level {level} with {os.path.basename(mod)}")
+        self.session.close()
+        self.root.destroy()
 
     # (game units <-> the canvas)
     def to_screen(self, x, y):
@@ -242,8 +309,10 @@ class Editor:
             c.create_oval(sx - r, sy - r, sx + r, sy + r, fill=colour, outline="white" if e is self.selected else colour, tags=tag)
         self.status.config(text=f"{len(self.entities)} entities; zoom {self.scale:.2f} px/unit")
 
-    def select(self, ent):
+    def select(self, ent, tell=True):
         self.selected = ent
+        if tell and self.session is not None:  # (told to the game, but for what it told us)
+            self.session.select(ent)
         self.line.delete(0, tk.END)
         if ent is not None:
             self.line.insert(0, ent.text())
@@ -280,6 +349,7 @@ class Editor:
         gx1, gy1 = self.to_game(ev.x, ev.y)
         self.drag = (ev.x, ev.y)
         self.selected.move_by(gx1 - gx0, gy1 - gy0, 0)
+        self.game_preview((gx1 - gx0, gy1 - gy0, 0))
         self.redraw()
 
     def on_release(self, _):
@@ -315,9 +385,11 @@ class Editor:
         self.select(next((e for e in self.entities if e.id == eid), None))
 
     def save(self):
-        kind, index = (self.selected.kind, self.selected.index) if self.selected is not None else (None, None)
         self.model.save()
-        self.after_edit(kind, index)
+        self.saved()
+
+    def saved(self):
+        self.root.title(("* " if self.model.changed() else "") + f"rac-editor - {self.model.path}")
 
 
 def open_rac1(argv):
@@ -336,21 +408,31 @@ def open_rac1(argv):
     return path, (assets, level, mod, opts.get("--game"))
 
 
+def session_of(path, game, assets, rac1=None):
+    """What opens the level in the game: its session, made with the editor's model."""
+    import game_session
+    if rac1 is not None:
+        return lambda model: game_session.GameSession(model, game, rac1[0], rac1[2], level=rac1[1])
+    return lambda model: game_session.GameSession(model, game, assets or os.path.join(game, "assets"), game_session.mod_of(path))
+
+
 def main(argv):
-    iso = None
+    iso = session = None
     if len(argv) >= 4 and argv[1] == "--rac1":
         path, rac1 = open_rac1(argv)
         root = tk.Tk()
-        Editor(root, path, rac1=rac1)
+        Editor(root, path, rac1=rac1, session=session_of(path, rac1[3], None, rac1) if rac1[3] else None)
         root.mainloop()
         return 0
-    if len(argv) == 4 and argv[2] == "--iso":
-        iso = argv[3]
-    elif len(argv) != 2:
+    opts = dict(zip(argv[2::2], argv[3::2]))
+    if len(argv) < 2 or len(argv) % 2 or set(opts) - {"--iso", "--game", "--assets"} or ("--game" in opts and not argv[1].endswith(".txt")):
         print(__doc__.strip().split("\n\n")[1], file=sys.stderr)
         return 2
+    iso = opts.get("--iso")
+    if "--game" in opts:
+        session = session_of(argv[1], opts["--game"], opts.get("--assets"))
     root = tk.Tk()
-    Editor(root, argv[1], iso)
+    Editor(root, argv[1], iso, session=session)
     root.mainloop()
     return 0
 

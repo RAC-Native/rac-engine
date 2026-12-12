@@ -1,0 +1,674 @@
+--- a/runtime/kernel/mods.cpp
++++ b/runtime/kernel/mods.cpp
+@@ -370,6 +370,20 @@
+ }
+ 
+ // orig: (none) — enhancement (mods.h)
++void mods_files_changed() {
++    std::scoped_lock lock(g_lock);
++    if (!mods_on()) return;
++    content().rescan();
++    for (ModInfo& m : g_mods) {
++        if (!m.level || !m.active || m.level_slot < 0) continue;
++        const ModInfo none;
++        m.level_sky = none.level_sky, m.level_objects = none.level_objects, m.level_music = none.level_music;
++        m.level_pools.clear(), m.level_tracks.clear(), m.level_music_files.clear();
++        level_build_choices(m);
++    }
++}
++
++// orig: (none) — enhancement (mods.h)
+ std::vector<std::pair<std::string, std::filesystem::path>> mods_files(const char* sub) {
+     std::vector<std::pair<std::string, std::filesystem::path>> out;
+     if (!mods_on()) return out;  // (no mod on: nothing mounted, and the mounts are made only once the mods on are known)
+--- a/runtime/kernel/mods.h
++++ b/runtime/kernel/mods.h
+@@ -121,6 +121,9 @@
+ // data.wad") from the mods on, `size` bytes as the layout has it; empty when no mod gives it (or none of the right size:
+ // logged, the disc's own read)
+ std::filesystem::path mods_disc_file(const std::string& rel, uint64_t size);
++// orig: (none) — enhancement: the files of the mods on looked for again (a mod's written while the game runs: the edit mode's
++// reload), and each level mod's build's choices read again. The mods on stay the run's: a mod added since is not.
++void mods_files_changed();
+ // orig: (none) — enhancement: every file under `sub` ("textures") of the mods on, by its path relative to there, the
+ // winner of each name (a conflict logged)
+ std::vector<std::pair<std::string, std::filesystem::path>> mods_files(const char* sub);
+--- a/src/game/enhance/level_slots.cpp
++++ b/src/game/enhance/level_slots.cpp
+@@ -455,6 +455,30 @@
+     return m->level_base;
+ }
+ 
++namespace {
++// orig: (none) — enhancement: slot `slot`'s build's files put in its window of the disc layer; false when one cannot be read
++bool slot_window_set(int slot) {
++    const ModInfo* m = slot_mod(slot);
++    if (m == nullptr) return false;
++    const std::string b = level_slot_build_dir(slot);
++    std::vector<std::string> files = {b + "/data.wad", b + "/gameplay.bin"};
++    files.insert(files.end(), m->level_music_files.begin(), m->level_music_files.end());
++    // (its music_track lines' files after them: level_music_track_words)
++    for (const ModInfo::LevelTrack& t : m->level_tracks) files.insert(files.end(), t.files.begin(), t.files.end());
++    return disc_level_window_set(slot, files);
++}
++}  // namespace
++
++// orig: (none) — enhancement (level_slots.h)
++void level_slots_builds_changed() {
++    if (!level_slots_on()) return;
++    for (int slot = kFirstLevelSlot; slot < kFirstLevelSlot + kLevelSlots; ++slot) {
++        uint32_t dl = 0, dn = 0, gl = 0, gn = 0;
++        if (disc_level_window_ranges(slot, dl, dn, gl, gn) && !slot_window_set(slot))
++            std::fprintf(stderr, "[levels] level slot %d's new build cannot be read: its window is the one before\n", slot);
++    }
++}
++
+ // orig: (none) — enhancement (level_slots.h)
+ void level_slots_header_read(int32_t level) {
+     if (!level_slots_on()) return;
+@@ -462,13 +486,7 @@
+     if (slot >= 0 && level == base_of(slot)) {
+         uint32_t dl = 0, dn = 0, gl = 0, gn = 0;
+         if (!disc_level_window_ranges(slot, dl, dn, gl, gn)) {
+-            const ModInfo* m = slot_mod(slot);
+-            const std::string b = level_slot_build_dir(slot);
+-            std::vector<std::string> files = {b + "/data.wad", b + "/gameplay.bin"};
+-            if (m != nullptr) files.insert(files.end(), m->level_music_files.begin(), m->level_music_files.end());
+-            if (m != nullptr)  // (its music_track lines' files after them: level_music_track_words)
+-                for (const ModInfo::LevelTrack& t : m->level_tracks) files.insert(files.end(), t.files.begin(), t.files.end());
+-            if (m == nullptr || !disc_level_window_set(slot, files) || !disc_level_window_ranges(slot, dl, dn, gl, gn)) {
++            if (!slot_window_set(slot) || !disc_level_window_ranges(slot, dl, dn, gl, gn)) {
+                 std::fprintf(stderr, "[levels] level slot %d's build cannot be read: level %d is the game's\n", slot, level);
+                 g_s.pending = -1;
+                 disc_level_redirect(level, -1);
+--- a/src/game/enhance/mod_code.cpp
++++ b/src/game/enhance/mod_code.cpp
+@@ -2635,6 +2635,7 @@
+             e.kind = "object";
+             std::string name;
+             if (o.placed >= 0 && param_of(g_sdk.placed[static_cast<size_t>(o.placed)].params, "name", name)) e.key = name;
++            else e.key = o.placed >= 0 ? "object:" + std::to_string(o.placed) : "object@" + std::to_string(i);  // (no name: its line's order, or the plugin's)
+             e.cls = o.cls >= 0 && static_cast<size_t>(o.cls) < g_sdk.classes.size() ? g_sdk.classes[static_cast<size_t>(o.cls)].name : "?";
+             for (uint32_t k = 0; k < 3; ++k) e.pos[k] = rd_f(o.moby + 0x10 + 4 * k);
+             for (uint32_t k = 0; k < 4; ++k) e.sphere[k] = rd_f(o.moby + 4 * k) / 1024.0f;  // (in 1/1024 units)
+--- a/src/host/edit_mode.cpp
++++ b/src/host/edit_mode.cpp
+@@ -6,6 +6,7 @@
+ #include <game/render/render_view.h>
+ #include <host/level_slots.h>
+ #include <host/mod_code.h>
++#include <runtime/kernel/disc.h>
+ #include <runtime/kernel/ee_memory.h>
+ #include <runtime/kernel/mods.h>
+ 
+@@ -22,6 +23,7 @@
+ 
+ #include <json.hpp>  // (nlohmann::json, bundled with TinyGLTF)
+ 
++#include <algorithm>
+ #include <chrono>
+ #include <cmath>
+ #include <cstdio>
+@@ -77,6 +79,20 @@
+ std::string g_shot_file;                  // (a screenshot asked for: its file, written with the next picture)
+ bool g_held = false;                      // (held at the last host frame)
+ 
++// The window's mouse (E5), while held: the left button selects or drags the gizmo, the right one turns the view
++rac::edit::Overlay g_drawn;               // (the view of the picture last drawn: the gizmo hit where it is seen)
++float g_drawn_rect[4] = {0, 0, 0, 0};     // (the 3D view's rectangle in it)
++Pointer g_pointer;                        // (as it was at the last host frame)
++struct Drag {
++    rac::edit::GizmoPart part = rac::edit::GizmoPart::kNone;
++    std::string id;
++    double at[3] = {}, hold[3] = {};  // (the gizmo's place and the point held when the button went down)
++    float from[3] = {};               // (the entity's place then)
++    bool moved = false;
++} g_drag;
++bool g_window_view = false;  // (a window shows the picture: window_view)
++bool g_view_moved = false;  // (the view turned or flown from the window: told once it rests)
++
+ // The live edits (E4): each entity previewed, where it was before its first preview (put back by `revert`; a `reload`
+ // loads the level again, which puts everything back)
+ struct Undo {
+@@ -85,6 +101,7 @@
+ };
+ std::map<std::string, Undo> g_undo;
+ bool g_reload = false;          // (a reload asked for: the level's change at the next game frame)
++bool g_reload_files = false;    // (and the mods' files read again at that change)
+ std::string g_reload_id;        // (its level: a level mod's level_id, or empty)
+ int g_reload_level = -1;        // (or the game's level number)
+ 
+@@ -100,24 +117,35 @@
+     return false;
+ }
+ 
++bool movable(const EditEntity& e) { return e.moby != 0 || e.trigger >= 0; }
++
++// A live edit (E4): `e` moved in the game's memory, where it was kept for `revert`; `e` as the game has it after
++bool preview_place(EditEntity& e, const float pos[3], const float* yaw) {
++    if (g_undo.count(e.key) == 0) g_undo[e.key] = Undo{{e.pos[0], e.pos[1], e.pos[2]}, e.yaw};
++    if (!mod_code_edit_place(e, pos, yaw)) return false;
++    const std::string key = e.key;
++    find_entity(key, e);
++    return true;
++}
++
+ struct Ray {
+     double o[3], d[3];  // (d of length 1)
+ };
+ 
+ // The ray through (x, y) of the edit view: x from -1 (left) to 1 (right), y from -1 (bottom) to 1 (top)
+-Ray view_ray(double x, double y) {
++Ray view_ray(double x, double y, double fov, double aspect) {
+     const double kDeg = 3.14159265358979323846 / 180.0;
+     const double cy = std::cos(g_view.yaw * kDeg), sy = std::sin(g_view.yaw * kDeg);
+     const double cp = std::cos(g_view.pitch * kDeg), sp = std::sin(g_view.pitch * kDeg);
+     const double f[3] = {cp * cy, cp * sy, sp};           // forward
+     const double r[3] = {sy, -cy, 0.0};                   // right (forward x up, z up)
+     const double u[3] = {-sp * cy, -sp * sy, cp};         // up (right x forward)
+-    const double t = std::tan(g_view.fov * 0.5 * kDeg);
++    const double t = std::tan(fov * 0.5 * kDeg);
+     Ray ray;
+     double n = 0.0;
+     for (int k = 0; k < 3; ++k) {
+         ray.o[k] = g_view.pos[k];
+-        ray.d[k] = f[k] + x * t * g_view.aspect * r[k] + y * t * u[k];
++        ray.d[k] = f[k] + x * t * aspect * r[k] + y * t * u[k];
+         n += ray.d[k] * ray.d[k];
+     }
+     n = std::sqrt(n);
+@@ -156,6 +184,49 @@
+     return t0;
+ }
+ 
++// The entity the ray is most on (`pick`); false when it meets none. `best`: its distance along the ray, `best_score`: below
++bool pick_entity(const Ray& ray, EditEntity& out, double& best, double& best_score) {
++    std::vector<EditEntity> es;
++    mod_code_edit_entities(es);
++    EditEntity hero;
++    hero.kind = "hero";
++    hero.key = "hero";
++    hero.sphere[0] = hero_view().pos.x, hero.sphere[1] = hero_view().pos.y, hero.sphere[2] = hero_view().pos.z + 0.7f;
++    hero.sphere[3] = 1.0f;
++    es.push_back(hero);
++    // Of the shapes the ray meets, the one the cursor is most on: its centre's distance from the ray over its size (a
++    // small crate under the cursor rather than the large mesh whose sphere holds it), the nearest along the ray between
++    // equals. Spheres round the camera only when it meets nothing from outside.
++    double around_r = 1e30;
++    best = 1e30, best_score = 1e30;
++    const EditEntity* got = nullptr;
++    const EditEntity* around = nullptr;  // (the smallest sphere round the camera)
++    for (const EditEntity& e : es) {
++        if (std::strcmp(e.kind, "moby") == 0 && e.state < 0) continue;  // (not in play)
++        const double t = e.box ? hit_box(ray, e.pos, e.hi) : hit_sphere(ray, e.sphere);
++        if (t == -2.0 && e.sphere[3] < around_r) around_r = e.sphere[3], around = &e;
++        if (t < 0.0) continue;
++        double c[3], size = 0.0;
++        for (int k = 0; k < 3; ++k) {
++            c[k] = e.box ? (e.pos[k] + e.hi[k]) * 0.5 : e.sphere[k];
++            if (e.box) size += (e.hi[k] - e.pos[k]) * (e.hi[k] - e.pos[k]) * 0.25;
++        }
++        size = e.box ? std::sqrt(size) : e.sphere[3];
++        double along = 0.0, off = 0.0;
++        for (int k = 0; k < 3; ++k) along += (c[k] - ray.o[k]) * ray.d[k];
++        for (int k = 0; k < 3; ++k) {
++            const double v = c[k] - ray.o[k] - along * ray.d[k];
++            off += v * v;
++        }
++        const double score = std::sqrt(off) / std::fmax(size, 1e-3);
++        if (score < best_score - 1e-6 || (score <= best_score + 1e-6 && t < best)) best = t, best_score = score, got = &e;
++    }
++    if (got == nullptr && around != nullptr) got = around, best = 0.0, best_score = 0.0;
++    if (got == nullptr) return false;
++    out = *got;
++    return true;
++}
++
+ json level_json() {
+     json j;
+     j["level"] = static_cast<int32_t>(lw(0x0015ed84));
+@@ -169,6 +240,8 @@
+ 
+ json pos_json(const float p[3]) { return json::array({p[0], p[1], p[2]}); }
+ 
++json view_json() { return json{{"pos", pos_json(g_view.pos)}, {"yaw", g_view.yaw}, {"pitch", g_view.pitch}}; }
++
+ std::string err(const std::string& why) { return json{{"ok", false}, {"error", why}}.dump(); }
+ 
+ std::string answer(const std::string& line, uint64_t frame) {
+@@ -230,8 +303,15 @@
+         }
+         a["entities"] = std::move(list);
+     } else if (cmd == "camera") {
+-        // {"pos": [x, y, z], "yaw": deg, "pitch": deg[, "fov": deg][, "aspect": w / h]}: the edit view
+-        if (!q.contains("pos") || !q["pos"].is_array() || q["pos"].size() != 3) return err("camera: pos [x, y, z], yaw, pitch");
++        // {"pos": [x, y, z], "yaw": deg, "pitch": deg[, "fov": deg][, "aspect": w / h]}: the edit view; without pos, only
++        // asked where it is ("set": false: not set yet)
++        if (!q.contains("pos")) {
++            a.update(view_json());
++            a["set"] = g_view.set;
++            a["picture"] = {{"fov", 60.0}, {"aspect", g_render_aspect}};
++            return a.dump();
++        }
++        if (!q["pos"].is_array() || q["pos"].size() != 3) return err("camera: pos [x, y, z], yaw, pitch");
+         for (int k = 0; k < 3; ++k) g_view.pos[k] = q["pos"][static_cast<size_t>(k)].get<float>();
+         g_view.yaw = q.value("yaw", 0.0f);
+         g_view.pitch = q.value("pitch", 0.0f);
+@@ -246,48 +326,16 @@
+         // bounding sphere, a trigger's box, a path's first point, the hero), its distance along the ray and the point
+         if (!g_view.set) return err("pick: set the edit view first (camera)");
+         if (!g_clock.paused() || g_clock.pending() != 0) return err("pause first: the game's memory is read while it is held");
+-        const Ray ray = view_ray(q.value("x", 0.0), q.value("y", 0.0));
+-        std::vector<EditEntity> es;
+-        mod_code_edit_entities(es);
+-        EditEntity hero;
+-        hero.kind = "hero";
+-        hero.key = "hero";
+-        hero.sphere[0] = hero_view().pos.x, hero.sphere[1] = hero_view().pos.y, hero.sphere[2] = hero_view().pos.z + 0.7f;
+-        hero.sphere[3] = 1.0f;
+-        es.push_back(hero);
+-        // Of the shapes the ray meets, the one the cursor is most on: its centre's distance from the ray over its size (a
+-        // small crate under the cursor rather than the large mesh whose sphere holds it), the nearest along the ray between
+-        // equals. Spheres round the camera only when it meets nothing from outside.
+-        double best = 1e30, best_score = 1e30, around_r = 1e30;
+-        const EditEntity* got = nullptr;
+-        const EditEntity* around = nullptr;  // (the smallest sphere round the camera)
+-        for (const EditEntity& e : es) {
+-            if (std::strcmp(e.kind, "moby") == 0 && e.state < 0) continue;  // (not in play)
+-            const double t = e.box ? hit_box(ray, e.pos, e.hi) : hit_sphere(ray, e.sphere);
+-            if (t == -2.0 && e.sphere[3] < around_r) around_r = e.sphere[3], around = &e;
+-            if (t < 0.0) continue;
+-            double c[3], size = 0.0;
+-            for (int k = 0; k < 3; ++k) {
+-                c[k] = e.box ? (e.pos[k] + e.hi[k]) * 0.5 : e.sphere[k];
+-                if (e.box) size += (e.hi[k] - e.pos[k]) * (e.hi[k] - e.pos[k]) * 0.25;
+-            }
+-            size = e.box ? std::sqrt(size) : e.sphere[3];
+-            double along = 0.0, off = 0.0;
+-            for (int k = 0; k < 3; ++k) along += (c[k] - ray.o[k]) * ray.d[k];
+-            for (int k = 0; k < 3; ++k) {
+-                const double v = c[k] - ray.o[k] - along * ray.d[k];
+-                off += v * v;
+-            }
+-            const double score = std::sqrt(off) / std::fmax(size, 1e-3);
+-            if (score < best_score - 1e-6 || (score <= best_score + 1e-6 && t < best)) best = t, best_score = score, got = &e;
+-        }
+-        if (got == nullptr && around != nullptr) got = around, best = 0.0, best_score = 0.0;
++        const Ray ray = view_ray(q.value("x", 0.0), q.value("y", 0.0), g_view.fov, g_view.aspect);
++        EditEntity got;
++        double best = 0.0, best_score = 0.0;
++        const bool met = pick_entity(ray, got, best, best_score);
+         a["ray"] = {{"from", json::array({ray.o[0], ray.o[1], ray.o[2]})}, {"dir", json::array({ray.d[0], ray.d[1], ray.d[2]})}};
+-        if (got == nullptr) {
++        if (!met) {
+             a["id"] = nullptr;
+         } else {
+-            a["id"] = got->key;
+-            a["kind"] = got->kind;
++            a["id"] = got.key;
++            a["kind"] = got.kind;
+             a["t"] = best;
+             a["score"] = best_score;
+             a["point"] = json::array({ray.o[0] + best * ray.d[0], ray.o[1] + best * ray.d[1], ray.o[2] + best * ray.d[2]});
+@@ -299,7 +347,7 @@
+         if (!q.contains("id") || !q["id"].is_string()) return err("preview: id");
+         EditEntity e;
+         if (!find_entity(q["id"].get<std::string>(), e)) return err("preview: no entity " + q["id"].get<std::string>());
+-        if (e.moby == 0 && e.trigger < 0) return err(std::string("preview: a ") + e.kind + " is not moved live (at the cook)");
++        if (!movable(e)) return err(std::string("preview: a ") + e.kind + " is not moved live (at the cook)");
+         float pos[3] = {e.pos[0], e.pos[1], e.pos[2]};
+         if (q.contains("pos")) {
+             if (!q["pos"].is_array() || q["pos"].size() != 3) return err("preview: pos [x, y, z]");
+@@ -307,9 +355,7 @@
+         }
+         const bool has_yaw = q.contains("yaw") && q["yaw"].is_number();
+         const float yaw = has_yaw ? q["yaw"].get<float>() : e.yaw;
+-        if (g_undo.count(e.key) == 0) g_undo[e.key] = Undo{{e.pos[0], e.pos[1], e.pos[2]}, e.yaw};
+-        if (!mod_code_edit_place(e, pos, has_yaw ? &yaw : nullptr)) return err("preview: it cannot be moved now");
+-        find_entity(e.key, e);
++        if (!preview_place(e, pos, has_yaw ? &yaw : nullptr)) return err("preview: it cannot be moved now");
+         a["id"] = e.key;
+         a["pos"] = pos_json(e.pos);
+         a["yaw"] = e.yaw;
+@@ -331,7 +377,12 @@
+         // on the disk now), then held at the first frame after its start: level_loaded, then paused. The live edits gone.
+         if (lw(0x0015ed84) < 0) return err("reload: no level");
+         const json lv = level_json();
++        if (const ModInfo* lm = level_slot() >= kFirstLevelSlot ? mods_level_at_slot(level_slot()) : nullptr) {
++            if (const std::string why = mods_level_build_check(*lm); !why.empty()) return err("reload: " + lm->folder + " " + why);
++        }
+         g_reload = true;
++        g_reload_files = true;
++        g_drag = Drag{};
+         g_reload_id = lv["level_id"].get<std::string>();
+         g_reload_level = lv["level"].get<int32_t>();
+         g_undo.clear();
+@@ -375,6 +426,20 @@
+         json lines = json::array();
+         for (const OverlayLine& l : g_overlay_last) lines.push_back(json::array({l.x0, l.y0, l.x1, l.y1, l.width, l.rgba}));
+         a["lines"] = std::move(lines);
++    } else if (cmd == "mouse") {
++        // {"x": px, "y": px[, "left": bool][, "right": bool][, "move": [right, forward, up]][, "dt": s]}: the window's mouse and
++        // its flying keys, as window_input takes them (x, y in the picture's pixels, y down): for an editor without the
++        // window, and the checks. The answer: what it did ("drag": the entity held)
++        if (!g_held) return err("pause first: the mouse edits while the game is held");
++        Pointer p;
++        p.x = q.value("x", 0.0f), p.y = q.value("y", 0.0f);
++        p.left = q.value("left", false), p.right = q.value("right", false);
++        p.dt = q.value("dt", 0.0f);
++        if (q.contains("move") && q["move"].is_array() && q["move"].size() == 3)
++            for (int k = 0; k < 3; ++k) p.move[k] = q["move"][static_cast<size_t>(k)].get<float>();
++        window_input(p);
++        a["drag"] = g_drag.part == rac::edit::GizmoPart::kNone ? json(nullptr) : json(g_drag.id);
++        a["selected"] = json(std::vector<std::string>(g_selected.begin(), g_selected.end()));
+     } else if (cmd == "shot") {
+         // {"file": path}: the next picture drawn saved there (a PPM); {"event": "shot", "file", "size"} once written
+         if (!q.contains("file") || !q["file"].is_string() || q["file"].get<std::string>().empty()) return err("shot: file");
+@@ -387,6 +452,65 @@
+     return a.dump();
+ }
+ 
++// Where an entity's gizmo stands (a box's: its centre), and its size: about the same on the picture however far
++void gizmo_place(const EditEntity& e, float at[3]) {
++    for (int k = 0; k < 3; ++k) at[k] = e.box ? (e.pos[k] + e.hi[k]) * 0.5f : e.pos[k];
++}
++float gizmo_size(const rac::edit::Overlay& o, const float at[3]) { return o.depth(at) * 0.12f; }
++
++// The ray through the picture's pixel (x, y) (y down), the picture drawn from the edit view
++Ray pixel_ray(float x, float y) {
++    const float* r = g_drawn_rect;
++    return view_ray(2.0 * (x - r[0]) / r[2] - 1.0, 1.0 - 2.0 * (y - r[1]) / r[3], 60.0, g_render_aspect > 0.0f ? g_render_aspect : r[2] / r[3]);
++}
++
++void drag_begin(const Pointer& p) {
++    // on the gizmo of the entity selected (one, that can be moved): held by that part; else what is under the cursor selected
++    const Ray ray = pixel_ray(p.x, p.y);
++    EditEntity e;
++    if (g_overlay_on && g_selected.size() == 1 && find_entity(*g_selected.begin(), e) && movable(e)) {
++        float at[3];
++        gizmo_place(e, at);
++        const rac::edit::GizmoPart part = rac::edit::gizmo_hit(g_drawn, at, gizmo_size(g_drawn, at), p.x, p.y);
++        Drag d;
++        d.id = e.key;
++        for (int k = 0; k < 3; ++k) d.at[k] = at[k], d.from[k] = e.pos[k];
++        if (rac::edit::gizmo_point(part, d.at, ray.o, ray.d, d.hold)) {
++            d.part = part;
++            g_drag = d;
++            return;
++        }
++    }
++    double t = 0.0, score = 0.0;
++    json ev{{"event", "picked"}, {"id", nullptr}};
++    g_selected.clear();
++    if (pick_entity(ray, e, t, score)) {
++        g_selected.insert(e.key);
++        ev["id"] = e.key;
++        ev["kind"] = e.kind;
++        ev["pos"] = pos_json(e.pos);
++        ev["point"] = json::array({ray.o[0] + t * ray.d[0], ray.o[1] + t * ray.d[1], ray.o[2] + t * ray.d[2]});
++    }
++    g_link.broadcast(ev.dump());
++}
++
++void drag_to(const Pointer& p) {
++    const Ray ray = pixel_ray(p.x, p.y);
++    double q[3];
++    EditEntity e;
++    if (!rac::edit::gizmo_point(g_drag.part, g_drag.at, ray.o, ray.d, q) || !find_entity(g_drag.id, e)) return;
++    float pos[3];
++    for (int k = 0; k < 3; ++k) pos[k] = static_cast<float>(g_drag.from[k] + (q[k] - g_drag.hold[k]));
++    if (preview_place(e, pos, nullptr)) g_drag.moved = true;
++}
++
++void drag_end() {
++    EditEntity e;
++    if (g_drag.moved && find_entity(g_drag.id, e))
++        g_link.broadcast(json{{"event", "moved"}, {"id", g_drag.id}, {"kind", e.kind}, {"from", pos_json(g_drag.from)}, {"pos", pos_json(e.pos)}}.dump());
++    g_drag = Drag{};
++}
++
+ }  // namespace
+ 
+ bool wanted(int argc, char** argv, int& port) {
+@@ -434,6 +558,8 @@
+     namespace col = rac::edit::colour;
+     rac::edit::Overlay o;
+     o.begin(view_proj, rect, w, h);
++    g_drawn = o;
++    std::copy(rect, rect + 4, g_drawn_rect);
+     std::vector<EditEntity> es;
+     mod_code_edit_entities(es);
+     EditEntity hero;
+@@ -450,9 +576,8 @@
+         if (!sel) continue;
+         if (!e.box && e.sphere[3] > 0.0f && e.points.empty()) o.sphere(e.sphere, e.sphere[3], col::kSelected, 2.0f);
+         float at[3];
+-        for (int k = 0; k < 3; ++k) at[k] = e.box ? (e.pos[k] + e.hi[k]) * 0.5f : e.pos[k];
+-        const float d = o.depth(at);
+-        if (d > 0.0f) o.gizmo(at, d * 0.12f);  // (about the same size on the picture however far)
++        gizmo_place(e, at);
++        if (const float size = gizmo_size(o, at); size > 0.0f) o.gizmo(at, size);
+     }
+     for (const rac::edit::Segment& s : o.segments()) out.push_back({s.x0, s.y0, s.x1, s.y1, s.rgba, s.width});
+     g_overlay_last = out;
+@@ -468,6 +593,59 @@
+     return true;
+ }
+ 
++void window_view() { g_window_view = true; }
++bool held() { return g_on && g_held; }
++
++void window_input(const Pointer& p) {
++    const Pointer was = std::exchange(g_pointer, p);
++    if (!held() || g_drawn_rect[2] <= 0.0f || g_drawn_rect[3] <= 0.0f) {
++        g_drag = Drag{};
++        return;
++    }
++    if (g_drag.part != rac::edit::GizmoPart::kNone) {  // (the view stays while the gizmo is held)
++        if (p.left) drag_to(p);
++        else drag_end();
++        return;
++    }
++    if (p.left && !was.left && !p.right) {
++        drag_begin(p);
++        return;
++    }
++    // the right button: the view turned by the mouse, flown by the keys
++    bool moved = false;
++    if (p.right && was.right && (p.x != was.x || p.y != was.y)) {
++        constexpr float kTurn = 0.2f;  // (degrees a pixel)
++        g_view.yaw = std::remainder(g_view.yaw - (p.x - was.x) * kTurn, 360.0f);
++        g_view.pitch = std::clamp(g_view.pitch - (p.y - was.y) * kTurn, -89.0f, 89.0f);
++        moved = true;
++    }
++    if (p.right && p.dt > 0.0f && (p.move[0] != 0.0f || p.move[1] != 0.0f || p.move[2] != 0.0f)) {
++        const Ray f = view_ray(0.0, 0.0, 60.0, 1.0);
++        const double yaw = g_view.yaw * 3.14159265358979323846 / 180.0;
++        const double r[3] = {std::sin(yaw), -std::cos(yaw), 0.0};
++        constexpr double kSpeed = 15.0;  // (units a second)
++        for (int k = 0; k < 3; ++k)
++            g_view.pos[k] += static_cast<float>(kSpeed * p.dt * (p.move[0] * r[k] + p.move[1] * f.d[k] + (k == 2 ? p.move[2] : 0.0)));
++        moved = true;
++    }
++    if (moved) {
++        g_view_moved = true;
++    } else if (g_view_moved && !p.right) {
++        g_view_moved = false;
++        json ev = view_json();
++        ev["event"] = "view";
++        g_link.broadcast(ev.dump());
++    }
++}
++
++void reload_files() {
++    if (!std::exchange(g_reload_files, false)) return;
++    mods_files_changed();
++    disc_files_changed();
++    level_slots_builds_changed();
++    std::printf("[edit] reload: the mods' files read again\n");
++}
++
+ const char* shot_wanted() { return g_on && !g_shot_file.empty() ? g_shot_file.c_str() : nullptr; }
+ void shot_done(int w, int h) {
+     g_link.broadcast(json{{"event", "shot"}, {"file", g_shot_file}, {"size", json::array({w, h})}, {"frame", g_last_frame},
+@@ -514,6 +692,18 @@
+     const int steps = g_clock.steps(wanted, frame);
+     // held: the picture drawn from the edit view (once it is set); the game's own camera given back when it runs
+     g_held = steps == 0 && g_clock.paused();
++    if (g_held && !g_view.set && g_window_view && g_overlay_pictures > 0) {  // (in a window, the first view: the game's own)
++        const glm::mat4 v = render_view_matrix();
++        const glm::vec3 eye = render_camera_position();
++        const double f[3] = {-v[0][2], -v[1][2], -v[2][2]};  // (GL's view looks along its -z)
++        const double n = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
++        if (n > 0.5) {
++            for (int k = 0; k < 3; ++k) g_view.pos[k] = eye[k];
++            g_view.yaw = static_cast<float>(std::atan2(f[1], f[0]) * 180.0 / 3.14159265358979323846);
++            g_view.pitch = static_cast<float>(std::asin(std::clamp(f[2] / n, -1.0, 1.0)) * 180.0 / 3.14159265358979323846);
++            g_view.set = true;
++        }
++    }
+     if (g_held && g_view.set) {
+         const double kDeg = 3.14159265358979323846 / 180.0;
+         const double cy = std::cos(g_view.yaw * kDeg), sy = std::sin(g_view.yaw * kDeg);
+--- a/src/host/edit_mode.h
++++ b/src/host/edit_mode.h
+@@ -13,11 +13,16 @@
+ //   {"cmd":"overlay"[,"on":b]}               the overlay drawn (or not) over the held picture; its segments last drawn
+ //   {"cmd":"preview","id":..,"pos":[..][,"yaw":r]}  (held only) a live edit: moved in the game's memory only (E4)
+ //   {"cmd":"revert"}                         (held only) every live edit undone
+-//   {"cmd":"reload"}                         the level loaded again (its build as it is now), held after its start
++//   {"cmd":"reload"}                         the level loaded again (the mods' files and its build as they are now on the
++//                                            disk), held after its start
++//   {"cmd":"mouse","x":..,"y":..,"left":b,"right":b}  (held only) the window's mouse, as if it were there (E5)
+ //   {"cmd":"shot","file":path}               the next picture drawn saved (a PPM): {"event":"shot",...} once written
+ //   {"cmd":"quit"}                           the game ends
+ // Each answer is one line of JSON ({"ok":true,...} or {"ok":false,"error":...}); the game also sends events:
+ // {"event":"paused","frame":F} when a step or a play's until ends, {"event":"level_loaded",...} with the level's start.
++// In a window, while held (E5): the left button selects what is under the cursor ({"event":"picked","id":..|null}) or drags
++// the selected entity by its gizmo, live ({"event":"moved","id","from","pos"} when it is let go: the editor writes it in the
++// level's source); the right button held turns the view, with W A S D, E, Q flying it ({"event":"view",...} once it rests).
+ // Without --edit nothing here runs: the game is what it was (the engine's parity and tours check it).
+ #ifndef RAC1_HOST_EDIT_MODE_H
+ #define RAC1_HOST_EDIT_MODE_H
+@@ -60,6 +65,24 @@
+ // orig: (host) a reload the editor asked for (once): the level to change to, as RAC1_GOTO's (a level mod's level_id, else
+ // empty and the game's level number); the host makes the game's level change at its next game frame
+ bool reload_wanted(std::string& level_id, int& level);
++// orig: (host) the mods' files and the level mods' builds read again, when a reload asked for it: at the level change's start,
++// before the new level's files are read ahead (the level left has ended its reads)
++void reload_files();
++
++// The window's mouse and keys of a host frame, while the game is held (E5)
++struct Pointer {
++    float x = 0, y = 0;              // in the framebuffer's pixels, y down
++    bool left = false, right = false;
++    float move[3] = {0, 0, 0};       // the flying keys: right, forward, up (-1..1, more: faster)
++    float dt = 0;                    // seconds since the last
++};
++// orig: (host) the game is held by the edit mode: the window's mouse is the editor's, not the game's
++bool held();
++// orig: (host) the picture is in a window: the first held view is the game's own camera's (without one the view is the
++// editor's `camera` alone)
++void window_view();
++// orig: (host) the window's mouse and keys now: an entity selected, the gizmo dragged, the view turned and flown
++void window_input(const Pointer& p);
+ // orig: (host) a screenshot the editor asked for (`shot`): its file, or nullptr; shot_done once written (its size)
+ const char* shot_wanted();
+ void shot_done(int w, int h);
+--- a/src/host/level_slots.h
++++ b/src/host/level_slots.h
+@@ -80,6 +80,9 @@
+ // orig: (none) — enhancement: testing: as the row of the level `id` (level.id) was chosen (RAC1_GOTO=<id>@F); the base level to
+ // change to, -1 when no level mod on has that id
+ int32_t level_slots_choose_id(const std::string& id);
++// orig: (none) — enhancement: the level mods' builds changed on the disk (the edit mode's reload, mods_files_changed first):
++// each slot's window made again from its build's files, their sizes as they are now
++void level_slots_builds_changed();
+ 
+ // orig: (none) — enhancement: level_header_read wrote `level`'s header (0x13a4e0): a slot's, its ranges pointed into its window
+ void level_slots_header_read(int32_t level);
+--- a/src/host/orig_main.cpp
++++ b/src/host/orig_main.cpp
+@@ -258,14 +258,18 @@
+     g_test_switches = g_debug_tools || std::getenv("RAC1_HEADLESS") != nullptr;
+     if (g_test_switches) return;
+     // the setup mode (--setup / -s) keeps RAC1_MODS_DIR: a tool (the engine's editor, its cooker) composes a mods folder
+-    // that is not the game's own; the game itself, in a window, still drops it (docs/mods.md)
+-    bool setup = false;
+-    for (int i = 1; argv != nullptr && i < argc; ++i)
+-        if (argv[i] != nullptr && (std::strcmp(argv[i], "--setup") == 0 || std::strcmp(argv[i], "-s") == 0)) setup = true;
++    // that is not the game's own; the game itself, in a window, still drops it (docs/mods.md). The edit mode (--edit) keeps
++    // it too, and RAC1_GOTO: the editor starts the game on the mods folder and the level it edits
++    bool setup = false, edit = false;
++    for (int i = 1; argv != nullptr && i < argc; ++i) {
++        if (argv[i] == nullptr) continue;
++        if (std::strcmp(argv[i], "--setup") == 0 || std::strcmp(argv[i], "-s") == 0) setup = true;
++        if (std::strcmp(argv[i], "--edit") == 0 || std::strncmp(argv[i], "--edit=", 7) == 0) edit = true;
++    }
+     std::vector<std::string> drop;
+     for (const std::string& name : rac1::platform::environment_names("RAC1_"))
+         if (std::none_of(std::begin(PLAYER_ENV), std::end(PLAYER_ENV), [&name](const char* n) { return name == n; }) &&
+-            !(setup && name == "RAC1_MODS_DIR"))
++            !((setup || edit) && name == "RAC1_MODS_DIR") && !(edit && name == "RAC1_GOTO"))
+             drop.push_back(name);
+     for (const std::string& n : drop) {
+         std::fprintf(stderr, "[orig] %s ignored: testing switches need --debug-tools (or RAC1_DEBUG_TOOLS=1)\n", n.c_str());
+@@ -1796,6 +1800,34 @@
+     g_input_ready = true;
+ }
+ 
++// Once per host frame with --edit: the window's mouse and flying keys for the edit mode (edit_mode.h: while the game is held);
++// `menu`: the debug menu has them.
++// orig: (host) the edit mode's window input
++void edit_window_input(GLFWwindow* win, bool menu) {
++    static auto last = std::chrono::steady_clock::now();
++    const auto now = std::chrono::steady_clock::now();
++    rac1::edit_mode::Pointer p;
++    p.dt = std::min(std::chrono::duration<float>(now - last).count(), 0.1f);
++    last = now;
++    double x = 0.0, y = 0.0;
++    int ww = 0, wh = 0, fw = 0, fh = 0;
++    glfwGetCursorPos(win, &x, &y);
++    glfwGetWindowSize(win, &ww, &wh);
++    glfwGetFramebufferSize(win, &fw, &fh);
++    p.x = static_cast<float>(ww > 0 ? x * fw / ww : x), p.y = static_cast<float>(wh > 0 ? y * fh / wh : y);
++    if (!menu && glfwGetWindowAttrib(win, GLFW_FOCUSED) != 0) {
++        p.left = glfwGetMouseButton(win, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
++        p.right = glfwGetMouseButton(win, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
++        const auto key = [win](int k) { return glfwGetKey(win, k) == GLFW_PRESS ? 1.0f : 0.0f; };
++        const float fast = key(GLFW_KEY_LEFT_SHIFT) != 0.0f ? 4.0f : 1.0f;
++        p.move[0] = (key(GLFW_KEY_D) - key(GLFW_KEY_A)) * fast;
++        p.move[1] = (key(GLFW_KEY_W) - key(GLFW_KEY_S)) * fast;
++        p.move[2] = (key(GLFW_KEY_E) - key(GLFW_KEY_Q)) * fast;
++    }
++    rac1::edit_mode::window_view();
++    rac1::edit_mode::window_input(p);
++}
++
+ void cursor_capture(GLFWwindow* win, bool on) {
+     if (on == g_cursor_captured) return;
+     glfwSetInputMode(win, GLFW_CURSOR, on ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+@@ -3271,7 +3303,8 @@
+ #ifdef RAC1_DEVTOOLS
+             cursor_free = g_debug_tools && dt::dev_settings().open;
+ #endif
+-            host_input_poll(window, cursor_free);
++            host_input_poll(window, cursor_free || (edit && rac1::edit_mode::held()));
++            if (edit) edit_window_input(window, cursor_free);
+             rac1::host_window_frame(window);  // (GLFW's fullscreen made it topmost again: an ordinary window, host_window.h)
+         }
+         const auto now0 = std::chrono::steady_clock::now();
+@@ -3523,11 +3556,13 @@
+                             case LevelExit::Load:
+                                 exiting = true;
+                                 std::printf("[orig] level exit to %d: the loading screen\n", lw(0x0015ed84));
++                                if (edit) rac1::edit_mode::reload_files();  // (the edit mode's reload: the new build's files)
+                                 level_prefetch(lw(0x0015ed84));
+                                 break;
+                             case LevelExit::Movie:
+                                 exiting = true;
+                                 std::printf("[orig] level exit to %d: the story's cards and movies\n", lw(OV(0x0015f5c0)));
++                                if (edit) rac1::edit_mode::reload_files();  // (the edit mode's reload: the new build's files)
+                                 level_prefetch(lw(OV(0x0015f5c0)));
+                                 break;
+                             case LevelExit::Quit: running = title_return(); break;

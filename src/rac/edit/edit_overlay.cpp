@@ -134,4 +134,54 @@ void Overlay::gizmo(const float at[3], float size, float width) {
     for (int i = 0; i < 4; ++i) line(c[i], c[(i + 1) % 4], colour::kPlane, width * 0.75f);
 }
 
+GizmoPart gizmo_hit(const Overlay& o, const float at[3], float size, float px, float py, float within) {
+    float ax = 0, ay = 0;
+    if (!(size > 0.0f) || !o.project(at, ax, ay)) return GizmoPart::kNone;
+    const GizmoPart arrows[3] = {GizmoPart::kX, GizmoPart::kY, GizmoPart::kZ};
+    GizmoPart best = GizmoPart::kNone;
+    float best_d = within;
+    for (int axis = 0; axis < 3; ++axis) {
+        float tip[3] = {at[0], at[1], at[2]};
+        tip[axis] += size;
+        float tx = 0, ty = 0;
+        if (!o.project(tip, tx, ty)) continue;
+        const float dx = tx - ax, dy = ty - ay, l = dx * dx + dy * dy;
+        const float t = l > 0.0f ? std::clamp(((px - ax) * dx + (py - ay) * dy) / l, 0.0f, 1.0f) : 0.0f;
+        const float d = std::hypot(px - (ax + t * dx), py - (ay + t * dy));
+        if (d <= best_d) best_d = d, best = arrows[axis];
+    }
+    if (best != GizmoPart::kNone) return best;
+    const float a = size / 6.0f, b = size / 2.0f;  // (the square's corners, as Overlay::gizmo draws it)
+    const float c[4][3] = {{at[0] + a, at[1] + a, at[2]}, {at[0] + b, at[1] + a, at[2]}, {at[0] + b, at[1] + b, at[2]}, {at[0] + a, at[1] + b, at[2]}};
+    float x[4], y[4];
+    for (int i = 0; i < 4; ++i)
+        if (!o.project(c[i], x[i], y[i])) return GizmoPart::kNone;
+    int left = 0, right = 0;
+    for (int i = 0; i < 4; ++i) {
+        const int j = (i + 1) % 4;
+        const float side = (x[j] - x[i]) * (py - y[i]) - (y[j] - y[i]) * (px - x[i]);
+        (side >= 0.0f ? left : right) += 1;
+    }
+    return left == 4 || right == 4 ? GizmoPart::kXY : GizmoPart::kNone;
+}
+
+bool gizmo_point(GizmoPart part, const double at[3], const double from[3], const double dir[3], double out[3]) {
+    if (part == GizmoPart::kNone) return false;
+    if (part == GizmoPart::kXY) {
+        if (std::fabs(dir[2]) < 1e-6) return false;
+        const double s = (at[2] - from[2]) / dir[2];
+        if (s <= 0.0) return false;
+        out[0] = from[0] + s * dir[0], out[1] = from[1] + s * dir[1], out[2] = at[2];
+        return true;
+    }
+    const int axis = part == GizmoPart::kX ? 0 : part == GizmoPart::kY ? 1 : 2;
+    const double b = dir[axis], den = 1.0 - b * b;
+    if (den < 1e-6) return false;
+    double w[3], wd = 0.0;
+    for (int k = 0; k < 3; ++k) w[k] = from[k] - at[k], wd += w[k] * dir[k];
+    for (int k = 0; k < 3; ++k) out[k] = at[k];
+    out[axis] += (w[axis] - b * wd) / den;
+    return true;
+}
+
 }  // namespace rac::edit

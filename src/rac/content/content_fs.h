@@ -56,6 +56,9 @@ public:
     void add_mount(Mount m);
     const std::vector<Mount>& mounts() const { return mounts_; }
     void clear_mounts();
+    // The mounts' files looked for again at the next lookup: a mount's files are listed once, so one written later (a level
+    // cooked while the game runs: the edit mode's reload) is not seen until then.
+    void rescan();
 
     // The policy of the subtree `sub` ("disc", "textures"; "" for the top). A subtree's own policy wins over its parents';
     // without one, kReplace. `use_label`, when not empty, prints "<prefix><use_label> <rel> from <mount>" on the info stream

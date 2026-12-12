@@ -47,6 +47,11 @@ void ContentFs::clear_mounts() {
     index_.clear();
 }
 
+void ContentFs::rescan() {
+    std::scoped_lock lock(lock_);
+    index_.clear();
+}
+
 void ContentFs::set_policy(std::string sub, Policy p, std::string use_label) {
     std::scoped_lock lock(lock_);
     for (PolicyEntry& e : policies_) {

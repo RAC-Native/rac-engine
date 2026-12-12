@@ -175,6 +175,29 @@ static void overlay_tests() {
     o.clear();
     o.gizmo(ahead, 1.0f);
     CHECK(o.segments().size() == 13);
+    // the gizmo under the cursor: at (10, 0, 0), 2 long: y to the left (100 -> 90), z up (50 -> 40), x straight away from the
+    // view (one pixel); the square between x and y seen edge on
+    using rac::edit::GizmoPart;
+    CHECK(rac::edit::gizmo_hit(o, ahead, 2.0f, 92, 51, 3) == GizmoPart::kY);
+    CHECK(rac::edit::gizmo_hit(o, ahead, 2.0f, 101, 42, 3) == GizmoPart::kZ);
+    CHECK(rac::edit::gizmo_hit(o, ahead, 2.0f, 80, 30, 3) == GizmoPart::kNone);
+    CHECK(rac::edit::gizmo_hit(o, behind, 2.0f, 100, 50, 3) == GizmoPart::kNone);
+    // the square seen from above it: the gizmo 4 below the view's axis
+    const float below[3] = {10, 0, -4};
+    float sx0 = 0, sy0 = 0;
+    const float mid[3] = {below[0] + 1, below[1] + 1, below[2]};
+    CHECK(o.project(mid, sx0, sy0) && rac::edit::gizmo_hit(o, below, 3.0f, sx0, sy0, 0.5f) == GizmoPart::kXY);
+    // a drag: rays through two points of the z axis hold it there; along the axis, none; the plane under the ray
+    const double at[3] = {10, 0, 0}, eye[3] = {0, 0, 0};
+    const double up1[3] = {10 / std::sqrt(101.0), 0, 1 / std::sqrt(101.0)}, along[3] = {1, 0, 0}, off[3] = {10 / std::sqrt(126.0), 5 / std::sqrt(126.0), 1 / std::sqrt(126.0)};
+    double q[3];
+    CHECK(rac::edit::gizmo_point(GizmoPart::kZ, at, eye, up1, q) && std::fabs(q[2] - 1) < 1e-9 && q[0] == 10 && q[1] == 0);
+    CHECK(rac::edit::gizmo_point(GizmoPart::kZ, at, eye, off, q) && q[0] == 10 && q[1] == 0 && std::fabs(q[2] - 10 * 1.0 * 10 / 125) < 1e-9);
+    CHECK(!rac::edit::gizmo_point(GizmoPart::kX, at, eye, along, q));
+    const double high[3] = {0, 0, 5}, down[3] = {0.6, 0, -0.8};
+    CHECK(rac::edit::gizmo_point(GizmoPart::kXY, at, high, down, q) && std::fabs(q[0] - 3.75) < 1e-9 && q[1] == 0 && q[2] == 0);
+    CHECK(!rac::edit::gizmo_point(GizmoPart::kXY, at, eye, up1, q) || q[2] == 0);
+    CHECK(!rac::edit::gizmo_point(GizmoPart::kNone, at, eye, up1, q));
     // the view's rectangle within a larger picture (letterboxed): the centre moves with it
     const float rect2[4] = {20, 10, 160, 80};
     o.begin(m, rect2, 200, 100);

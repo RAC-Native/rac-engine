@@ -60,6 +60,21 @@ class GameLink:
             if "event" in m:
                 self.events.append(m)
 
+    def poll(self):
+        """The events come so far, without waiting (ConnectionError once the game has closed the link)."""
+        import select
+        while select.select([self.sock], [], [], 0)[0]:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise ConnectionError("the game closed the link")
+            self.buf += chunk
+        while b"\n" in self.buf:
+            m = self._line()
+            if "event" in m:
+                self.events.append(m)
+        out, self.events = self.events, []
+        return out
+
     def close(self):
         self.sock.close()
 
@@ -67,7 +82,7 @@ class GameLink:
 def port_from_log(path, timeout=4 * 3600.0):
     """The port a game printed in its log ("[edit] listening on 127.0.0.1:<port>"), waiting for it."""
     t0 = time.time()
-    while time.time() - t0 < timeout:
+    while True:
         try:
             with open(path, "rb") as f:
                 for line in f.read().decode("utf-8", "replace").splitlines():
@@ -75,8 +90,9 @@ def port_from_log(path, timeout=4 * 3600.0):
                         return int(line.split(":")[-1].split()[0])
         except FileNotFoundError:
             pass
+        if time.time() - t0 >= timeout:
+            raise TimeoutError(f"no edit port in {path}")
         time.sleep(0.2)
-    raise TimeoutError(f"no edit port in {path}")
 
 
 def main(argv):
@@ -94,10 +110,6 @@ def main(argv):
     print(json.dumps(link.request(argv[2], **args), indent=1))
     link.close()
     return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv))
 
 
 # ---- the edit view's maths (the editor's own; the game's is src/host/edit_mode.cpp's): docs/editor.md, E2 ----
@@ -194,3 +206,7 @@ def ray_score(origin, d, entity):
     along = sum((c[k] - origin[k]) * d[k] for k in range(3))
     off = math.sqrt(sum((c[k] - origin[k] - along * d[k]) ** 2 for k in range(3)))
     return off / max(size, 1e-3)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -7,7 +7,8 @@ What each step writes, and why, is in [modding.md](modding.md), sections 7 and 8
 
 - Python 3 with Tk (`python3 -c "import tkinter"`).
 - RAC1's assets, as rac1's setup cut them from your NTSC-U disc (`<rac1>/assets`, with `disc/levels/levelNN/`).
-- For Play: a rac1 checkout with `build/rac1-native`, built with the mods dir patch (`RAC1_MODS_DIR`).
+- To edit in the game too: a rac1 checkout with `build/rac1-native`, built with the edit mode (the patches under
+  `tests/build/rac1/`, up to `m9-editor.patch`).
 
 ## Open a level
 
@@ -44,7 +45,24 @@ orange the mobys (things with behaviour: crates, enemies, doors), grey the ties 
   - `disc/levels/levelNN/gameplay_ntsc.bin`, the level's objects;
   - `gameplay_pal.bin`, its PAL twin;
   - `data.wad`, only when a tie with collision was moved or copied, so its collision goes with it.
-- **Play** saves, cooks and starts the game in that level with the mod (`RAC1_MODS_DIR`, `RAC1_GOTO`).
+
+## Edit in the game
+
+With `--game <rac1>`, the level can be open in the game at the same time:
+
+- **Game** saves, cooks, and opens the game held on the level. The first view is the game's own camera.
+- In the game's window: the left button selects what is under the cursor; the selected object has three arrows and a
+  square, dragged with the left button; the right button held turns the view, and W A S D, E and Q fly it (Shift: faster).
+- What is selected or moved in one window is selected or moved in the other.
+- **Find** turns the game's view to the selected object.
+- **Reload** (F5) saves, cooks and has the game load the level as it now is, without closing it.
+- **Play** lets the game run; **Hold** stops it again to edit. Play starts from the level as last loaded: a move not yet
+  reloaded goes back to where it was, in the game only.
+
+Ties and shrubs are moved on the map, and seen in the game after Reload. The game opens with your own Mods choices: a level
+mod with code must be turned on and confirmed in Options > Mods once, as for a player.
+
+A level mod opens the same way: `python3 tools/editor/rac_editor.py <mod>/level/level.txt --game <rac1>`.
 
 The same steps work without the window, for scripts:
 
@@ -72,7 +90,7 @@ RAC1_MODS=1 RAC1_MODS_DIR=rac1-mods RAC1_GOTO=12@80 <rac1>/build/rac1-native
   edit is too large.
 - **PAL**: the PAL file is written, but rac1's port runs at 60 Hz, which reads the NTSC-U file only.
 - **On Gemlik Base and Quartu** a few ties share their occlusion id: a copy there may make one of them pop in and out.
-- **Not yet**: undo; the game drawing the level inside the editor; RAC2 and RAC3 levels in this window (RAC3's documents
+- **Not yet**: undo; RAC2 and RAC3 levels in this window (RAC3's documents
   open, but copy, remove and cook are RAC1's).
 
 ## How it is checked
@@ -83,10 +101,9 @@ RAC1_MODS=1 RAC1_MODS_DIR=rac1-mods RAC1_GOTO=12@80 <rac1>/build/rac1-native
 - `levels`: the same workflow on all 19 levels: the level through the editor and back byte-identical, then a moby
   moved, a tie raised with its collision and a shrub copied, each found in the game's memory in that level.
 
-## The in-game edit mode (plan, 2026-12-11)
+## The in-game edit mode (plan, 2026-12-11; E1 to E5 built for RAC1)
 
-Design only: nothing here is built yet. Today the editor shows the level from above, and the game is only started to play
-the cooked result. The edit mode makes the game itself the editor's view: you see the real level, its models and lights,
+The edit mode makes the game itself the editor's view: you see the real level, its models and lights,
 from a free camera; you pick an object in it, move it, and see it move at once; then save and cook as today.
 [modding.md](modding.md) section 7 set the shape: a separate editor program driving a game program over a local socket.
 
@@ -206,6 +223,30 @@ yaw. `arena_acceptance.py editmode`'s `arena_preview`: held at the Arena's start
 live to where asked (place and yaw) and nothing else of the level's 227 entities moved; `revert`: all 227 exactly where
 they were; previewed again, then `reload`: the Arena loaded again and held, the three back where the load puts them and
 all 227 where the first load put them, and 60 frames on it plays.
+
+**E5 done (2026-12-12).** rac1's side is `tests/build/rac1/m9-editor.patch` (over m8-preview, on a rac1 that takes the
+engine's `disc` form; the engine's ref: `integ/a5-edit-rac1-reload`). The editor's session with the game is
+`tools/editor/game_session.py`, without a window of its own; `rac_editor.py` shows it (Game, Find, Reload, Play).
+
+- **The mouse**: `rac::edit::gizmo_hit` and `gizmo_point` (what part of the gizmo is under a pixel; where a drag along an
+  arrow or on the square has come to). In a window the left button selects or drags, the right one turns and flies the view;
+  the request `mouse {x, y, left}` does the same without one. New events: `picked {id}`, `moved {id, from, pos}`, `view`.
+- **What moves in the model** is the difference, never the game's place: the game's places carry a level mod's offset, and
+  where an object's own code put it. An object the level's source does not have is said to be the game's own.
+- **Reload reads the files as they are**: the mods' files are looked for again (`ContentFs::rescan`), the disc's open files
+  closed and their places resolved again (`disc_files_changed`), a level mod's slot read from its new build. So a `data.wad`
+  first made while the game ran is read. A build the game would not take at its start is refused with the same reason.
+- **In a window** `--edit` keeps `RAC1_MODS_DIR` and `RAC1_GOTO` without the debug switch; a mod's code still needs the
+  player's own yes.
+
+`arena_acceptance.py editmode`'s `arena_session` and `veldin_session`: an object clicked in the picture and dragged 2 by its
+arrow, the model's line the same 2; Save, Cook, Reload in the same game: the cooked files the same bytes as the editor's
+without the game, the object where it was put, on Veldin also a landing pad raised with its collision (Ratchet stands 0.5
+higher), and every entity where a game started on those files has it. `tools/checks/editor_window.py` drives the two real
+windows with the mouse and keys on a display of their own.
+
+The held view draws what the game chose to draw from its own camera: seen from far away, parts of the world it had culled
+are missing. Not yet: undo; ties and shrubs dragged in the game; rails, checkpoints and entries.
 
 ### Risks
 

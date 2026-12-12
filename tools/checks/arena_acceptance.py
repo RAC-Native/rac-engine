@@ -1070,6 +1070,11 @@ def editmode(a):
     - arena_preview (E4): held, a moby, an object and a trigger moved live (`preview`): in the game's memory those and
       nothing else; `revert` puts each back exactly; previewed again, `reload` loads the level again and holds after its
       start, the three back where the load puts them and the level the same as at the first hold;
+    - arena_session, veldin_session (E5): the editor's own session (tools/editor/game_session.py) on a level mod and on one
+      of the game's levels: an entity clicked in the picture and dragged by its gizmo with the mouse, the model following;
+      Save, Cook and Reload without leaving the game: the files the same bytes as the editor's without the game, the level
+      loaded again the same as in a game started on them (Veldin's with a tie raised: its data.wad first made while the
+      game runs);
     - veldin_entities: Veldin's mobys against its gameplay file (tools/cook/rac3_gameplay.py): each uid there, at its
       place or named."""
     sys.path.insert(0, os.path.join(ENGINE, "tools", "editor"))
@@ -1250,7 +1255,7 @@ def editmode(a):
                 if kind == "object" and want_name is not None:
                     return g["id"] == want_name and near(g["pos"], where, eps)
                 if kind in ("object", "moby"):
-                    return g["class"] == e.args[0] and near(g["pos"], where, eps) and not (kind == "object" and g["id"])
+                    return g["class"] == e.args[0] and near(g["pos"], where, eps) and (kind != "object" or g["id"][:7] in ("", "object:"))
                 return near(g["pos"], where, eps)
 
             hit = None
@@ -1322,6 +1327,9 @@ def editmode(a):
     if not only or "arena_preview" in only:
         bad += preview_leg(session)
 
+    if not only or "arena_session" in only or "veldin_session" in only:
+        bad += session_legs(a, d, os.path.join(mods, "night-arena"), scope, only, games)
+
     if not only or "veldin_entities" in only:
         doc = os.path.join(d, "veldin.json")
         subprocess.run([sys.executable, os.path.join(ENGINE, "tools", "cook", "rac3_gameplay.py"), "rac1-to-json",
@@ -1372,6 +1380,243 @@ def editmode(a):
         if moved or gone:
             print(f"NOTE  veldin_entities: moved by class {dict(moved_classes)}; not in play "
                   f"{gone[:12]}{' ...' if len(gone) > 12 else ''}", flush=True)
+    return bad
+
+
+def session_legs(a, d, arena_mod, scope, only, games):
+    """E5 (docs/editor.md): the editor's session with the game, from the click to the level loaded again."""
+    import edit_link
+    import game_session
+    import gameplay_model
+    import level_model
+    import rac3_gameplay
+    prefix = scope.split()
+    headless = dict(RAC1_HEADLESS="1", RAC1_NO_MOVIES="1", RAC1_DEBUG_TOOLS="1", RAC1_FRAMES="30000", RAC1_MOD_CODE="1",
+                    RAC1_SECTION_SYNC="1")
+    bad = 0
+
+    def wait(s, state, label, seconds=900):
+        """poll() until the session is `state`; what it told on the way."""
+        told, t0 = [], time.time()
+        while s.state != state or not told:
+            told += s.poll()
+            if s.proc is not None and s.proc not in games:
+                games.append(s.proc)
+            if any(w in ("error", "closed") for w, _ in told) or time.time() - t0 > seconds:
+                raise RuntimeError(f"{label}: not {state}: {s.state}, {told}")
+            time.sleep(0.02)
+        return told
+
+    def events(s, what, seconds=30):
+        t0 = time.time()
+        while time.time() - t0 < seconds:
+            for w, v in s.poll():
+                if w == what:
+                    return True, v
+            time.sleep(0.02)
+        return False, None
+
+    def listing(s):
+        return {e["id"]: e for e in s.link.request("entities")["entities"] if e["id"] and e.get("state", 0) >= 0}
+
+    def drawn(s):  # (a picture drawn since: the view and the selection asked for are in it)
+        n, t0 = s.link.request("overlay")["pictures"], time.time()
+        while s.link.request("overlay")["pictures"] < n + 2 and time.time() - t0 < 60:
+            time.sleep(0.02)
+        return s.link.request("overlay")
+
+    def drag(s, ent, axis, by):
+        """The entity clicked in the picture, then dragged `by` along an axis by its arrow: (clicked is ent, told moved,
+        how far the model's went, how far the game's)."""
+        gid = s.game_id(ent)
+        g = listing(s)[gid]
+        c = g["sphere"][:3]
+        yaw, pitch, dist = 35.0, -30.0, max(10.0, 4 * g["sphere"][3])
+        ray = edit_link.view_ray(yaw, pitch, 60.0, 1.0, 0.0, 0.0)
+        cam = [c[k] - dist * ray[k] for k in range(3)]
+        s.link.request("camera", pos=cam, yaw=yaw, pitch=pitch)
+        o = drawn(s)
+        w, h = o["picture"]
+        aspect = s.link.request("camera")["picture"]["aspect"]
+
+        def pixel(p):
+            x, y = edit_link.view_point(cam, yaw, pitch, 60.0, aspect, p)
+            return {"x": (x + 1) / 2 * w, "y": (1 - y) / 2 * h}
+
+        s.link.request("mouse", left=True, **pixel(c))
+        s.link.request("mouse", left=False, **pixel(c))
+        _, clicked = events(s, "picked")
+        drawn(s)
+        at = list(g["pos"])
+        size = 0.12 * sum((at[k] - cam[k]) * ray[k] for k in range(3))
+        hold, to = list(at), list(at)
+        hold[axis] += 0.6 * size
+        to[axis] += 0.6 * size + by
+        r = s.link.request("mouse", left=True, **pixel(hold))
+        for part in (0.3, 0.7, 1.0):
+            q = [x + part * (y - x) for x, y in zip(hold, to)]
+            s.link.request("mouse", left=True, **pixel(q))
+        before = ent.position()
+        s.link.request("mouse", left=False, **pixel(to))
+        _, told = events(s, "moved")
+        after = told.position() if told is not None else before
+        now = listing(s)[gid]["pos"]
+        return (clicked is not None and s.key(clicked) == s.key(ent) and r.get("drag") == gid, told is not None and s.key(told) == s.key(ent),
+                [y - x for x, y in zip(before, after)], [y - x for x, y in zip(g["pos"], now)])
+
+    def along(v, axis, by, eps=0.02):
+        return all(abs(x - (by if k == axis else 0.0)) <= eps for k, x in enumerate(v))
+
+    def tree(top, skip=()):
+        out = {}
+        for base, _, names in os.walk(top):
+            for n in names:
+                if n not in skip:
+                    with open(os.path.join(base, n), "rb") as f:
+                        out[os.path.relpath(os.path.join(base, n), top)] = f.read()
+        return out
+
+    def same_level(x, y, eps=1e-2):
+        shared = [i for i in x if i in y]
+        off = [i for i in shared if max(abs(p - q) for p, q in zip(x[i]["pos"], y[i]["pos"])) > eps]
+        return len(shared), [i for i in set(x) ^ set(y)], off
+
+    def fresh(model, mod, assets, level, label, again=False):
+        """A game started on the same files: its level at its start, or (again) loaded again without an edit."""
+        s = game_session.GameSession(model, a.game, assets, mod, level=level, env=headless, prefix=prefix)
+        s.start()
+        wait(s, "held", label)
+        if again:
+            s.cook_and_reload()
+            wait(s, "held", label + ", reload")
+        out = listing(s)
+        s.close()
+        return out
+
+    # ---- a level mod ----
+    if not only or "arena_session" in only:
+        top = os.path.join(d, "session-arena")
+        shutil.rmtree(top, ignore_errors=True)
+        for w in ("edit", "plain"):
+            shutil.copytree(arena_mod, os.path.join(top, w, "mods", "night-arena"))
+            private_assets(a.assets, os.path.join(top, w, "assets"))
+            r = subprocess.run([os.path.join(a.game, "build", "rac1-native"), "--setup", "--level-mods"], cwd=a.game,
+                               capture_output=True, text=True, env=dict(os.environ, RAC1_DEBUG_TOOLS="1",
+                               RAC1_ASSETS=os.path.join(top, w, "assets"), RAC1_MODS_DIR=os.path.join(top, w, "mods")))
+            if r.returncode != 0:
+                return bad + say(False, f"arena_session: the Arena's setup: {(r.stdout + r.stderr)[-300:]}")
+        mod, assets = os.path.join(top, "edit", "mods", "night-arena"), os.path.join(top, "edit", "assets")
+        model = level_model.open_model(os.path.join(mod, "level", "level.txt"))
+        s = game_session.GameSession(model, a.game, assets, mod, env=headless, prefix=prefix)
+        s.start()
+        wait(s, "held", "arena_session")
+        main = [e for e in model.entities() if e.section is None and e.kind in ("object", "moby", "trigger", "path", "hero")]
+        named = [e for e in main if s.game_id(e)]
+        bad += say(len(named) == len(main), f"arena_session: {len(named)} of the {len(main)} main-part entities named in the game")
+        ent = next(e for e in model.entities() if e.kind == "moby" and e.position() == (12.0, -24.5, 0.5))
+        start = listing(s)[s.game_id(ent)]["pos"]
+        clicked, told, moved, shown = drag(s, ent, 0, 2.0)
+        bad += say(clicked and told and along(moved, 0, 2.0) and along(shown, 0, 2.0),
+                   f"arena_session: clicked in the picture and dragged 2 along x by its arrow: the model's line moved "
+                   f"{[round(v, 3) for v in moved]}, the game's object {[round(v, 3) for v in shown]}")
+        ent = next(e for e in model.entities() if s.key(e) == s.key(ent))
+        line = ent.text()
+        pid = s.proc.pid
+        s.cook_and_reload()
+        wait(s, "held", "arena_session, reload")
+        again = listing(s)
+        gid = s.game_id(next(e for e in model.entities() if e.text() == line))
+        there = again.get(gid, {}).get("pos", [0, 0, 0])
+        bad += say(s.proc.pid == pid and along([y - x for x, y in zip(start, there)], 0, moved[0]),
+                   f"arena_session: saved, composed and loaded again in the same game: {gid} {[round(v, 3) for v in start]} -> "
+                   f"{[round(v, 3) for v in there]}")
+        s.close()
+        # the editor without the game: the same line changed, the game's setup run
+        plain = level_model.open_model(os.path.join(top, "plain", "mods", "night-arena", "level", "level.txt"))
+        next(e for e in plain.entities() if e.kind == "moby" and e.position() == (12.0, -24.5, 0.5)).set_text(line)
+        plain.save()
+        subprocess.run([os.path.join(a.game, "build", "rac1-native"), "--setup", "--level-mod", "night-arena"], cwd=a.game,
+                       capture_output=True, env=dict(os.environ, RAC1_DEBUG_TOOLS="1", RAC1_ASSETS=os.path.join(top, "plain", "assets"),
+                                                     RAC1_MODS_DIR=os.path.join(top, "plain", "mods")))
+        x, y = (tree(os.path.join(top, w, "assets", "generated", "mods", "night-arena"), ("compose.log",)) for w in ("edit", "plain"))
+        differ = sorted(k for k in set(x) | set(y) if x.get(k) != y.get(k))
+        bad += say(len(x) > 2 and not differ, f"arena_session: the build's {len(x)} files the same bytes as the editor's without "
+                                              f"the game{', but ' + str(differ) if differ else ''}")
+        new = fresh(model, mod, assets, None, "arena_session, a new game")
+        n, apart, off = same_level(again, new)
+        bad += say(n > 50 and not apart and not off, f"arena_session: the level loaded again against a game started on it: {n} "
+                                                     f"entities, {len(apart)} in one only {apart[:5]}, {len(off)} elsewhere {off[:5]}")
+
+    # ---- one of the game's own levels ----
+    if not only or "veldin_session" in only:
+        top = os.path.join(d, "session-veldin")
+        shutil.rmtree(top, ignore_errors=True)
+        assets = os.path.join(d, "assets")
+        os.makedirs(os.path.join(top, "mods"))
+        data = rac3_gameplay.wad_decompress(rac3_gameplay.rac1_gameplay_packed(a.assets, 0))
+        paths = [os.path.join(top, n + ".json") for n in ("level00", "plain")]
+        for path in paths:
+            with open(path, "w") as f:
+                json.dump(rac3_gameplay.to_doc(data, 0, "rac1"), f, indent=1)
+        mod = os.path.join(top, "mods", "level00-edit")
+        model = gameplay_model.GameplayModel(paths[0])
+        s = game_session.GameSession(model, a.game, assets, mod, level=0, env=headless, prefix=prefix)
+        s.start()
+        wait(s, "held", "veldin_session")
+        wad = os.path.join(mod, "disc", "levels", "level00", "data.wad")
+        none_yet = not os.path.exists(wad)
+        first = listing(s)
+        at = (140.92303466796875, 136.709716796875, 42.5)
+        ent = next(e for e in model.entities() if e.kind == "moby" and e.record["class"] == 1060 and e.position() == at)
+        uid = ent.record["uid"]
+        clicked, told, moved, shown = drag(s, ent, 1, 2.0)
+        bad += say(clicked and told and along(moved, 1, 2.0) and along(shown, 1, 2.0),
+                   f"veldin_session: moby uid {uid} clicked in the picture and dragged 2 along y by its arrow: the record moved "
+                   f"{[round(v, 3) for v in moved]}, the game's object {[round(v, 3) for v in shown]}")
+        pad_at = (130.8, 117.4, 31.2)
+
+        def pad(m):
+            return next(e for e in m.entities() if e.kind == "tie" and e.record["class"] == 2260 and
+                        max(abs(p - q) for p, q in zip(e.position(), pad_at)) < 0.1)
+
+        pad(model).move_by(0, 0, 0.5)
+        s.link.request("step", n=60)
+        t0 = time.time()
+        while s.link.request("hello")["paused"] is False and time.time() - t0 < 60:
+            time.sleep(0.05)
+        stood = listing(s)["hero"]["pos"]
+        s.cook_and_reload()
+        wait(s, "held", "veldin_session, reload")
+        again = listing(s)
+        s.link.request("step", n=60)
+        t0 = time.time()
+        while s.link.request("hello")["paused"] is False and time.time() - t0 < 60:
+            time.sleep(0.05)
+        stands = listing(s)["hero"]["pos"]
+        s.close()
+        with open(s.log, "rb") as f:
+            log = f.read().decode("utf-8", "replace")
+        used = "disc file levels/level00/data.wad from level00-edit" in log
+        went = [y - x for x, y in zip(first["moby:%d" % uid]["pos"], again["moby:%d" % uid]["pos"])]
+        bad += say(none_yet and os.path.exists(wad) and used and along(went, 1, moved[1]),
+                   f"veldin_session: saved, cooked and loaded again in the same game: the moby {[round(v, 3) for v in went]} from "
+                   f"where it was; data.wad, first made while the game ran (a tie raised with its collision), "
+                   f"{'read' if used else 'NOT read'}")
+        bad += say(abs(stands[2] - stood[2] - 0.5) < 0.05,
+                   f"veldin_session: Ratchet on the raised landing pad: z {stood[2]:.3f} -> {stands[2]:.3f}")
+        # the editor without the game: the same edits in a document of its own, cooked
+        plain = gameplay_model.GameplayModel(paths[1])
+        next(e for e in plain.entities() if e.kind == "moby" and e.position() == at).move_by(*[round(v, 3) for v in moved])
+        pad(plain).move_by(0, 0, 0.5)
+        plain.save()
+        plain.cook(assets, os.path.join(top, "plain-mod"))
+        x, y = tree(os.path.join(mod, "disc")), tree(os.path.join(top, "plain-mod", "disc"))
+        bad += say(len(x) == 3 and x == y, f"veldin_session: the mod's {len(x)} disc files the same bytes as the editor's without the game")
+        # (the reference loads the level again too: a game's start plays Veldin's opening, with its own mobys, a level change does not)
+        new = fresh(model, mod, assets, 0, "veldin_session, a new game", again=True)
+        n, apart, off = same_level(again, new)
+        bad += say(n > 200 and not apart and not off, f"veldin_session: the level loaded again against one loaded again in a game started on it: {n} "
+                                                      f"entities, {len(apart)} in one only {apart[:5]}, {len(off)} elsewhere {off[:5]}")
     return bad
 
 

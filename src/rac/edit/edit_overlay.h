@@ -70,6 +70,17 @@ private:
     std::vector<Segment> segs_;
 };
 
+// The gizmo under the cursor, and dragged by it (step E5). Its parts: an arrow (moves along that axis) or the square (moves
+// in the level's xy plane).
+enum class GizmoPart { kNone, kX, kY, kZ, kXY };
+// The part of the gizmo drawn at `at` with `size` (Overlay::gizmo's) under the picture's point (px, py): the nearest arrow
+// within `within` pixels, else the square when the point is inside it. `o` holds the view the picture was drawn with.
+GizmoPart gizmo_hit(const Overlay& o, const float at[3], float size, float px, float py, float within = 8.0f);
+// Where the ray from `from` along `dir` (length 1) holds that part: the point of its axis nearest the ray, or of its plane
+// under it. A drag moves the entity by this point's change since the button went down. False when the ray gives none (it
+// runs along the axis, or never meets the plane).
+bool gizmo_point(GizmoPart part, const double at[3], const double from[3], const double dir[3], double out[3]);
+
 }  // namespace rac::edit
 
 #endif
