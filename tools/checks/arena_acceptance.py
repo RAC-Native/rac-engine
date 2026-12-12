@@ -1483,7 +1483,43 @@ def session_legs(a, d, arena_mod, scope, only, games):
         off = [i for i in shared if max(abs(p - q) for p, q in zip(x[i]["pos"], y[i]["pos"])) > eps]
         return len(shared), [i for i in set(x) ^ set(y)], off
 
-    def fresh(model, mod, assets, level, label, again=False):
+    look_result = {}
+
+    def in_picture(s, ids):
+        """Which of the mobys `ids` the held picture shows, looked at from near: the middle of the picture with the moby there
+        against the same one with it moved away, a game frame on (the edit view is not the game's camera: what the game
+        itself leaves out of its picture, far or behind it, has to be in this one)."""
+        from PIL import Image, ImageChops
+        here = listing(s)
+        ray = edit_link.view_ray(60.0, -28.0, 60.0, 1.0, 0.0, 0.0)
+
+        def look(i):
+            c, size = here[i]["sphere"][:3], here[i]["sphere"][3]
+            s.link.request("camera", pos=[c[k] - max(4.0, 5 * size) * ray[k] for k in range(3)], yaw=60.0, pitch=-28.0)
+            drawn(s)
+            path = os.path.join(os.path.dirname(s.log), "seen.ppm")
+            if os.path.exists(path):
+                os.remove(path)
+            s.link.request("shot", file=path)
+            s.link.wait_event("shot")
+            im = Image.open(path).convert("RGB")
+            w, h = im.size
+            return im.crop((w // 2 - h // 40, h // 2 - h // 40, w // 2 + h // 40, h // 2 + h // 40))
+
+        s.link.request("select", ids=[])
+        there = [look(i) for i in ids]
+        for i in ids:
+            s.link.request("preview", id=i, pos=[here[i]["pos"][0], here[i]["pos"][1], here[i]["pos"][2] + 300.0])
+        s.link.request("step")
+        out = []
+        for i, a_ in zip(ids, there):
+            d_ = list(ImageChops.difference(a_, look(i)).convert("L").tobytes())
+            if sum(x > 8 for x in d_) > 0.3 * len(d_):
+                out.append(i)
+        s.link.request("revert")
+        return out
+
+    def fresh(model, mod, assets, level, label, again=False, look=None):
         """A game started on the same files: its level at its start, or (again) loaded again without an edit."""
         s = game_session.GameSession(model, a.game, assets, mod, level=level, env=headless, prefix=prefix)
         s.start()
@@ -1492,6 +1528,11 @@ def session_legs(a, d, arena_mod, scope, only, games):
             s.cook_and_reload()
             wait(s, "held", label + ", reload")
         out = listing(s)
+        if look is not None:
+            ids = look(out)
+            got = in_picture(s, ids)
+            print(f"NOTE  {label}: of {len(ids)} mobys away from the game's camera, the held picture shows {len(got)}; not {[i for i in ids if i not in got]}")
+            look_result[label] = (ids, got)
         s.close()
         return out
 
@@ -1561,8 +1602,10 @@ def session_legs(a, d, arena_mod, scope, only, games):
         differ = sorted(k for k in set(x) | set(y) if x.get(k) != y.get(k))
         bad += say(len(x) > 2 and not differ, f"arena_session: the build's {len(x)} files the same bytes as the editor's without "
                                               f"the game{', but ' + str(differ) if differ else ''}")
-        new = fresh(model, mod, assets, None, "arena_session, a new game")
+        new = fresh(model, mod, assets, None, "arena_session, a new game", look=lambda g: ["moby:%d" % k for k in range(1, 11)])
         n, apart, off = same_level(again, new)
+        ids, got = look_result["arena_session, a new game"]
+        bad += say(got == ids, f"arena_session: the Arena's crates in the held picture, seen from near with the game's camera at Ratchet's: {len(got)} of {len(ids)}")
         bad += say(n > 50 and not apart and not off, f"arena_session: the level loaded again against a game started on it: {n} "
                                                      f"entities, {len(apart)} in one only {apart[:5]}, {len(off)} elsewhere {off[:5]}")
 
@@ -1632,8 +1675,11 @@ def session_legs(a, d, arena_mod, scope, only, games):
         x, y = tree(os.path.join(mod, "disc")), tree(os.path.join(top, "plain-mod", "disc"))
         bad += say(len(x) == 3 and x == y, f"veldin_session: the mod's {len(x)} disc files the same bytes as the editor's without the game")
         # (the reference loads the level again too: a game's start plays Veldin's opening, with its own mobys, a level change does not)
-        new = fresh(model, mod, assets, 0, "veldin_session, a new game", again=True)
+        new = fresh(model, mod, assets, 0, "veldin_session, a new game", again=True, look=lambda g: sorted(
+            (i for i, e in g.items() if e["kind"] == "moby" and "sphere" in e and max(abs(p - q) for p, q in zip(e["pos"], g["hero"]["pos"])) > 60.0))[::5][:40])
         n, apart, off = same_level(again, new)
+        ids, got = look_result["veldin_session, a new game"]
+        bad += say(len(got) >= 20, f"veldin_session: of {len(ids)} mobys over 60 units from Ratchet, {len(got)} in the held picture, seen from near")
         bad += say(n > 200 and not apart and not off, f"veldin_session: the level loaded again against one loaded again in a game started on it: {n} "
                                                       f"entities, {len(apart)} in one only {apart[:5]}, {len(off)} elsewhere {off[:5]}")
     return bad

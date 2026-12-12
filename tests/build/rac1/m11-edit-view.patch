@@ -1,0 +1,232 @@
+--- a/src/game/ovl/moby_draw.cpp
++++ b/src/game/ovl/moby_draw.cpp
+@@ -24,6 +24,8 @@
+ 
+ // orig: (host) the MRP scene state's observer of the draw loop (mrp_scene.h); null: nothing
+ MobyDrawObserver g_moby_draw_observer = nullptr;
++bool g_moby_draw_everywhere = false;
++bool g_moby_draw_everywhere_now = false;
+ uint32_t g_moby_draw_mscal = 0;
+ uint32_t g_moby_draw_lod = 0;
+ MobyDrawSkip g_moby_draw_skip = nullptr;
+@@ -200,7 +202,7 @@
+     mulbc(fl, v[8], v[22], v[1].v[3], XY);
+     a3 &= a2;
+     t6 = lhu(s8 + 0x34);
+-    if (a3 == 0) goto L_2566c0;
++    if (a3 == 0 && !g_moby_draw_everywhere_now) goto L_2566c0;
+     addbc(fl, v[1], v[3], v[2].v[2], XY);
+     a3 = lbu(s8 + 0x22);
+     mulbc(fl, v[5], v[20], v[2].v[2], XY);
+@@ -224,6 +226,14 @@
+     sub(fl, v[8], v[9], v[8], XY);
+     v0 = at << 32;
+     a0 = qlo(v[4]);
++    if (g_moby_draw_everywhere_now) {  // (host: no test of the view's; the clipping program)
++        const float y = v[1].v[1], z = v[1].v[2];
++        v[1].v[0] = y;
++        v[1].v[1] = z;
++        ftoi0(v[1], XY);
++        ftoi0(v[3], Y);
++        goto L_255e38;
++    }
+     if (neg(at)) goto L_2566c0;  // above the draw distance
+     {
+         const float y = v[1].v[1], z = v[1].v[2];  // VMR32.xy
+--- a/src/game/ovl/moby_draw_fast.cpp
++++ b/src/game/ovl/moby_draw_fast.cpp
+@@ -64,7 +64,7 @@
+ // orig: 0x002559c0 -- see moby_draw_hand.h
+ uint32_t moby_draw_loop(uint32_t first, uint32_t ring, int32_t count, uint32_t defer) {
+     const int m = draw_mode();
+-    if (m == 0 || !vu0l::usable()) return moby_draw_loop_tr(first, ring, count, defer);
++    if (m == 0 || !vu0l::usable() || g_moby_draw_everywhere_now) return moby_draw_loop_tr(first, ring, count, defer);
+     if (m == 1 || ee_journal_active()) return moby_hand::draw_loop(first, ring, count, defer);
+     g_real = g_moby_draw_observer;
+     g_calls[0].clear();
+--- a/src/game/ovl/moby_draw.h
++++ b/src/game/ovl/moby_draw.h
+@@ -24,6 +24,10 @@
+ using MobyDrawObserver = void (*)(uint32_t moby, uint32_t chain_begin, uint32_t chain_end, uint32_t ring, uint32_t spr_rec, uint32_t qwords, uint32_t far_lod,
+                                   uint32_t deferred);
+ extern MobyDrawObserver g_moby_draw_observer;
++// orig: (host) the edit mode (host/edit_mode.h): the moby pass's shadow run (render/mrp_lod.h) draws every moby that may be
++// drawn, wherever the game's camera is and looks: its picture is seen from the edit view. The game's own pass never does
++extern bool g_moby_draw_everywhere;   // (asked for: the edit mode on)
++extern bool g_moby_draw_everywhere_now;  // (the shadow run going on)
+ // orig: (host) the VU1 program's start the loop chose for the moby it is drawing (its MSCAL: 0xa the clipping program - the
+ // moby crosses the guard band -, 0xe the other), set where the moby's draw begins (0x255e48)
+ extern uint32_t g_moby_draw_mscal;
+--- a/src/game/render/mrp_lod.cpp
++++ b/src/game/render/mrp_lod.cpp
+@@ -62,6 +62,8 @@
+ bool g_mrp_wide_fill = true;
+ bool g_mrp_world_wide_external = false;
+ bool g_mrp_world_lod_external = false;
++bool g_mrp_world_everywhere = false;
++float mrp_edit_view_distance(float x, float y, float z) { return glm::length(glm::vec3(x, y, z) - g_view_debug_eye); }
+ namespace {
+ float g_frame_widen = 1.0f;  // the widening measured at the frame's tfrag pass
+ float g_frame_widen_snap = 1.0f;  // (captured for a pipelined frame)
+@@ -509,7 +511,8 @@
+         // (RAC1_PERF_DIRECT_WORLD: the host makes the world's decisions at every view, the game's own 4:3 Original too - the scene
+         // then needs no walk of the world's chain, mrp_world_scene.h)
+         const bool direct = mrpw::direct_world_force() && !selftest;
+-        const bool asked = s_req != 1.0f || w_req > 1.0f || direct;
++        // (the edit mode: its held picture then draws all of the world, g_mrp_world_everywhere)
++        const bool asked = s_req != 1.0f || w_req > 1.0f || direct || g_moby_draw_everywhere;
+         if (kind == 0) mrpw::direct_world_note_forced(direct && !(s_req != 1.0f || w_req > 1.0f));
+         if (kind == 0) {
+             const bool host = asked && !selftest && mrp_world_tfrag_lod();
+@@ -990,7 +993,7 @@
+ // those too. 0: the extras' run at the game's own distances only, as before
+ const int g_moby_extras_lod = perf::switch_value("RAC1_PERF_MOBY_EXTRAS_LOD", 1);
+ bool moby_extras_now() {
+-    if (g_moby_extras == 0) return false;
++    if (g_moby_extras == 0 || g_moby_draw_everywhere) return false;
+     return mrp_lod_scale(g_mrp_lod) == 1.0f ? fill_widen() > 1.0f : g_moby_extras_lod != 0;
+ }
+ struct ExtrasRun {
+@@ -1035,7 +1038,7 @@
+ // orig: (host) see mrp_lod.h (mrp_lod_moby_shadow's own conditions, but the VU0 program's, known only when it starts)
+ bool mrp_lod_moby_shadow_due() {
+     if (!mrp_moby_ready()) return false;
+-    if (mrp_lod_scale(g_mrp_lod) == 1.0f && fill_widen() <= 1.0f) return false;
++    if (mrp_lod_scale(g_mrp_lod) == 1.0f && fill_widen() <= 1.0f && !g_moby_draw_everywhere) return false;
+     return g_mrp_lod_frame_drawn;
+ }
+ 
+@@ -1044,7 +1047,7 @@
+     RAC1_PROF_ZONE(kGameLodMobys);
+     static const bool verify = std::getenv("RAC1_MRP_LOD_VERIFY") != nullptr;
+     if (!mrp_moby_ready() || vu0::running()) return;
+-    const float s = mrp_lod_scale(g_mrp_lod);
++    const float s = g_moby_draw_everywhere ? 0.0f : mrp_lod_scale(g_mrp_lod);  // (0: at any distance, the near model)
+     const float widen = fill_widen();
+     if (s == 1.0f && widen <= 1.0f) return;
+     if (!g_mrp_lod_frame_drawn) return;  // (a game frame not drawn)
+@@ -1082,7 +1085,9 @@
+         g_extras_out.clear();
+         g_extras_chain = g_extras_ring = g_extras_records = 0;
+         if (leave_out) g_moby_draw_skip = &extras_skip;
++        g_moby_draw_everywhere_now = g_moby_draw_everywhere;
+         pass();
++        g_moby_draw_everywhere_now = false;
+         g_moby_draw_skip = nullptr;
+         patch_clear();
+         g_moby_pass_shadow_run = false;
+--- a/src/game/render/mrp_lod.h
++++ b/src/game/render/mrp_lod.h
+@@ -37,6 +37,13 @@
+ // slider's still are, unless that renderer takes it over too: then set g_mrp_world_lod_external as well).
+ extern bool g_mrp_world_wide_external;
+ extern bool g_mrp_world_lod_external;
++// orig: (host) the edit mode (host/edit_mode.h): while the game is held and its picture seen from the edit view, the world's
++// pieces (tfrag, ties, shrubs) are all drawn, wherever the game's camera is and looks: no test of zone, side or draw distance,
++// the level of detail and the fog by the distance from the edit view. Only where the host chooses them (mrp_world_static_lod,
++// mrp_world_tfrag_lod); the game's passes are not touched
++extern bool g_mrp_world_everywhere;
++// orig: (host) that distance, for a point in the level's units
++float mrp_edit_view_distance(float x, float y, float z);
+ // orig: (host) whether the world pass `kind` (0 tfrag, 1 tie, 2 shrub, 3 the sky) needs its shadow run this frame (the LOD slider off 0,
+ // or the widening with the sides filled), and the widening it gets (1: none)
+ bool mrp_lod_world_shadows_needed(int kind, float* widen = nullptr);
+--- a/src/game/render/mrp_tfrag_gpu.cpp
++++ b/src/game/render/mrp_tfrag_gpu.cpp
+@@ -1,5 +1,6 @@
+ // orig: (host) The MRP world's terrain on the GPU (see mrp_tfrag_gpu.h).
+ #include <bit>
++#include <game/render/mrp_lod.h>
+ #include <game/render/mrp_tfrag_gpu.h>
+ 
+ #include <game/camera/cameras.h>
+@@ -702,6 +703,18 @@
+             rv[l] = madd(a, S.rot[2][static_cast<size_t>(l)], v2[2]);
+         }
+         const uint32_t cell = rb(e + 0x3b), mask = rb(e + 0x3a);
++        if (g_mrp_world_everywhere) {  // (the edit view: every piece, its detail by the distance from there)
++            const float z = mrp_edit_view_distance(sph[0] / 1024.0f, sph[1] / 1024.0f, sph[2] / 1024.0f) * 1024.0f;
++            const int32_t far_z = static_cast<int32_t>(std::min(z + r, 1.0e9f)), near_z = static_cast<int32_t>(std::min(z - r, 1.0e9f));
++            uint8_t code = 0x14;
++            if (rb(e + 0x27) != 0 || band[0] <= near_z) code = 0x06;
++            else if (band[0] <= far_z) code = 0x08;
++            else if (band[1] <= near_z) code = 0x0a;
++            else if (band[1] <= far_z) code = 0x0e;
++            else if (band[2] <= near_z || band[2] <= far_z) code = 0x10;
++            out.push_back({k, code});
++            continue;
++        }
+         if (cell >= 0x80 || (mask & S.zone[cell]) == 0) continue;
+         const float v8x = mul(S.c26[0], r), v8y = mul(S.c26[1], r);
+         const float v1x = add(v3x, rv[2]), v1y = add(v3y, rv[2]);
+--- a/src/game/render/mrp_world_static.cpp
++++ b/src/game/render/mrp_world_static.cpp
+@@ -6,6 +6,7 @@
+ #include <game/ovl/ovl_common.h>
+ #include <game/ovl/ovl_reloc.h>
+ #include <game/ovl/vu0_regs.h>
++#include <game/render/mrp_lod.h>
+ #include <game/render/mrp_world_assets.h>
+ #include <runtime/kernel/ee_memory.h>
+ 
+@@ -270,6 +271,11 @@
+     // r), (dist - r) - (z - r)); vf7 = t z - (|xy| - k r)): culled when vf3.y < 0, vf3.x >= 0 or vf7 < 0; `zv` the view depth; `clipf`
+     // the "needs clipping" test (vf8 = t z - (|xy| + k r) < 0, or z + r - vf23.x >= 0, or z - r - vf23.y < 0: v1 = vf8 | (vf4 ^ the x sign))
+     bool visible(const StaticSnapshot& S, const float sph[4], float dist, float& zv, bool& clipf) const {
++        if (g_mrp_world_everywhere) {  // (the edit view)
++            zv = mrp_edit_view_distance(sph[0], sph[1], sph[2]);
++            clipf = false;
++            return true;
++        }
+         const float dx = sph[0] - S.cam[0], dy = sph[1] - S.cam[1], dz = sph[2] - S.cam[2];
+         float v[3];
+         for (int l = 0; l < 3; ++l) {
+@@ -503,7 +509,7 @@
+                 const uint32_t b = bounds + 0x20 * i;
+                 ++f.tested[0];
+                 const uint32_t mask = rb(b + 0x18), cell = rb(b + 0x19);
+-                if (cell >= 0x80 || (mask & S.zone[cell]) == 0) continue;
++                if ((cell >= 0x80 || (mask & S.zone[cell]) == 0) && !g_mrp_world_everywhere) continue;
+                 const uint32_t dbits = ru(b + 0x14);
+                 const float dist = scaled(bits_f(static_cast<int32_t>(dbits) < static_cast<int32_t>(S.tie_max) ? dbits : S.tie_max), s);
+                 (void)tmax;
+@@ -579,7 +585,7 @@
+                 // (0x2873a0..): the switch distance sw (bounds +0x17, units) against z12 = FTOI12(max(0, z)) (vf5.y): nearer than sw the
+                 // shrub alone (0x8000 + (sw - z) 4096), within 8 units past it both (the variant's alpha (z - sw) 4096 >> 8, the shrub's the
+                 // rest), beyond it (or sw 0) the variant alone with half the draw distance's fade
+-                const int32_t fade12 = ftoi(dist - zv, 4096.0f);
++                const int32_t fade12 = g_mrp_world_everywhere ? 0x8000 : ftoi(dist - zv, 4096.0f);
+                 int64_t src = fade12;
+                 int32_t valpha = -1;
+                 if (variant) {
+--- a/src/host/edit_mode.cpp
++++ b/src/host/edit_mode.cpp
+@@ -5,6 +5,8 @@
+ #include <game/enhance/session_runtime.h>
+ #include <game/enhance/setpieces.h>
+ #include <game/hero/hero.h>
++#include <game/ovl/moby_draw.h>
++#include <game/render/mrp_lod.h>
+ #include <game/render/render_toggles.h>
+ #include <game/render/render_view.h>
+ #include <host/level_slots.h>
+@@ -608,6 +610,7 @@
+         return false;
+     }
+     g_on = true;
++    g_moby_draw_everywhere = std::getenv("RAC1_EDIT_VIEW_CULLED") == nullptr;  // (the edit view sees what the game's camera does not)
+     g_alone_since = std::chrono::steady_clock::now();
+     std::printf("[edit] listening on 127.0.0.1:%u (held before the first game frame)\n", static_cast<unsigned>(g_link.port()));
+     std::fflush(stdout);
+@@ -795,9 +798,11 @@
+         g_view_debug = true;
+         g_view_debug_eye = glm::vec3(g_view.pos[0], g_view.pos[1], g_view.pos[2]);
+         g_view_debug_at = g_view_debug_eye + glm::vec3(static_cast<float>(cp * cy), static_cast<float>(cp * sy), static_cast<float>(sp));
++        g_mrp_world_everywhere = g_moby_draw_everywhere;
+         g_drew_view = true;
+     } else if (g_drew_view && !g_held) {
+         g_view_debug = false;
++        g_mrp_world_everywhere = false;
+         g_drew_view = false;
+     }
+     if (steps == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));  // (held: the host frame's loop does not spin)

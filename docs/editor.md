@@ -8,7 +8,7 @@ What each step writes, and why, is in [modding.md](modding.md), sections 7 and 8
 - Python 3 with Tk (`python3 -c "import tkinter"`).
 - RAC1's assets, as rac1's setup cut them from your NTSC-U disc (`<rac1>/assets`, with `disc/levels/levelNN/`).
 - To edit in the game too: a rac1 checkout with `build/rac1-native`, built with the edit mode (the patches under
-  `tests/build/rac1/`, up to `m10-marks.patch`).
+  `tests/build/rac1/`, up to `m11-edit-view.patch`).
 
 ## Open a level
 
@@ -266,6 +266,20 @@ needs nothing new).
 `arena_session` drags the Arena's rail `ritorno` and entry `rientro`, reverts them, and finds them where they were dragged after
 Cook and Reload; `arena_entities` finds all of the main part's rails, checkpoints and entries at their place. Not listed yet:
 the ship.
+
+**The whole level in the edit view (2026-12-12).** `tests/build/rac1/m11-edit-view.patch`, over m10-marks; the engine needs nothing
+new. The held picture was made of what the game's own camera had last drawn, so a crate across the Arena showed only its shadow,
+and on Veldin everything far from Ratchet was black. With `--edit`, and only then:
+
+- the objects: the renderer's extra object pass, the one that already fills the sides in widescreen, draws them all. It runs in
+  the memory journal, which puts the game's memory back after it;
+- the ground, ties and shrubs: while the game is held, the renderer takes all of them, with the detail and fog for the distance
+  from the edit view.
+
+The game's own passes are not changed. `RAC1_EDIT_VIEW_CULLED=1` gives the old picture back. The editor now holds a level five frames after
+its start, when its picture is lit. `arena_session` and `veldin_session` look at far objects from near, in the picture: 10 of the
+Arena's 10 crates and 27 of 37 on Veldin (0 and 0 before; the ten left are hidden behind others, dark or have nothing to draw). The
+sky is still the part the game's camera drew.
 
 ### Risks
 

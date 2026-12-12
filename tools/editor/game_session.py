@@ -35,6 +35,9 @@ def mod_of(level_txt):
     return os.path.dirname(os.path.dirname(os.path.abspath(level_txt)))
 
 
+SETTLE = 5  # (game frames after a level's start before it is held: the first has no picture yet, the next ones are dark)
+
+
 class GameSession:
     def __init__(self, model, game, assets, mod, level=None, env=None, prefix=(), log=None):
         self.model = model
@@ -44,6 +47,7 @@ class GameSession:
         self.extra_env = dict(env or {})
         self.prefix = list(prefix)             # (before the game's command: the checks' memory limit)
         self.log = log or os.path.join(self.mod, "..", ".%s-edit.log" % os.path.basename(self.mod))
+        self.settled = False
         self.state = "off"                     # off, starting, cooking, loading, held, playing
         self.proc = self.link = self.cooker = None
         self.after_cook = None
@@ -152,8 +156,11 @@ class GameSession:
 
     def _event(self, ev):
         kind = ev["event"]
-        if kind == "paused" and self.state == "loading" and ev["frame"] < 2:
-            self.link.request("step", n=1)  # (the run's first frame: the level is not drawn yet, the next one is the first picture)
+        if kind == "level_loaded":
+            self.settled = False
+        if kind == "paused" and self.state == "loading" and not self.settled:
+            self.settled = True
+            self.link.request("step", n=SETTLE)
             return []
         if kind == "paused" and self.state in ("loading", "playing"):
             self.state = "held"
