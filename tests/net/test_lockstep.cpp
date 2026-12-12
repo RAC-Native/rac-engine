@@ -372,7 +372,25 @@ void test_drop_in(uint64_t seed, bool reuse) {
 
 }  // namespace
 
+// a machine that calls update() in a tight loop while nothing changes (a guest waiting for the host's state, rac1's
+// flood, online.md 9.25): its input messages go out again at most every 4 ms, not on every call; the play then goes on
+void test_wait_loop_quiet() {
+    World w(21);
+    w.lobby();
+    for (int f = 0; f < 60; ++f) w.frame();
+    const uint64_t before = w.m[1].ls->stats().messages_sent;
+    for (int i = 0; i < 20000; ++i) w.m[1].ls->update(w.now + static_cast<uint64_t>(i) * 5);  // (100 ms in 5 us calls)
+    const uint64_t sent = w.m[1].ls->stats().messages_sent - before;
+    CHECK(sent <= 30);
+    if (sent > 30) std::fprintf(stderr, "a waiting guest sent %llu messages in 100 ms\n", static_cast<unsigned long long>(sent));
+    w.now += 100'000;
+    for (int f = 0; f < 600 && w.min_ticks() < 300; ++f) w.frame();
+    CHECK(w.min_ticks() >= 300);
+    for (auto& x : w.m) CHECK(x.desyncs.empty());
+}
+
 int main() {
+    test_wait_loop_quiet();
     for (uint64_t seed : {1ull, 2ull, 3ull}) test_in_sync(seed);
     test_desync();
     test_leave();

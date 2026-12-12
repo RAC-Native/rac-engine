@@ -140,6 +140,7 @@ private:
     bool send_all(Channel channel, uint32_t type, const void* data, size_t size);
     void host_complete();
     void send_inputs();
+    uint64_t send_signature() const;
     void trim();
 
     Session& session_;
@@ -160,6 +161,8 @@ private:
     std::map<uint32_t, Early> early_;                    // a guest's: records the host forwarded early, by tick
     std::vector<int> slot_remote_;                       // the host's: by slot, the index in remotes_ (-1: local)
     uint64_t start_us_ = 0, last_clock_sent_ = 0, now_ = 0;
+    uint64_t last_sent_sig_ = 0, last_sent_us_ = 0;  // (the input messages' last send: send_inputs, kResendEveryUs)
+    bool sent_once_ = false;
     bool started_ = false;
     double clock_offset_ = 0;                            // a guest's: the host's clock minus its own, in ticks
     uint64_t clock_samples_ = 0;

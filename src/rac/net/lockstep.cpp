@@ -21,6 +21,10 @@ enum : uint32_t {
                         // its body; between the room's members (through the session's host when it is not one of them)
 };
 constexpr uint64_t kClockEveryUs = 100'000;
+// (the input messages: sent at once when anything in them changed, else again at most this often. A machine waiting
+// in a loop calls update() thousands of times a second: 35 000 datagrams a second from a guest receiving the host's state,
+// online.md 9.25)
+constexpr uint64_t kResendEveryUs = 4'000;
 constexpr uint32_t kAhead = 4096;  // ticks accepted ahead of the first one missing (more: a broken or hostile peer)
 
 }  // namespace
@@ -529,11 +533,38 @@ void Lockstep::on_message(const SessionEvent& e) {
     }
 }
 
+uint64_t Lockstep::send_signature() const {
+    // what the input messages would say: changed, they are sent now
+    uint64_t h = 0x9e3779b97f4a7c15ull;
+    auto mix = [&h](uint64_t v) { h = (h ^ v) * 0x100000001b3ull; };
+    mix(complete_upto_);
+    mix(input_tick_);
+    mix(host_acked_);
+    mix(own_.empty() ? 0 : own_.rbegin()->first + 1);
+    for (const Remote& rm : remotes_) {
+        mix(rm.member);
+        mix(rm.gone ? 1 : 0);
+        mix(rm.next_needed);
+        mix(rm.acked);
+        mix(rm.inputs.empty() ? 0 : rm.inputs.rbegin()->first + 1);
+    }
+    mix(early_.size());
+    return h;
+}
+
 void Lockstep::send_inputs() {
     const size_t n = config_.input_size;
     std::vector<uint8_t> body;
     if (awaiting_) return;
+    const uint64_t sig = send_signature();
+    const bool due = !sent_once_ || sig != last_sent_sig_ || now_ - last_sent_us_ >= kResendEveryUs;
+    if (due) {
+        sent_once_ = true;
+        last_sent_sig_ = sig;
+        last_sent_us_ = now_;
+    }
     if (!host_) {
+        if (!due) return;
         // this machine's records from the first the host lacks, as many as fit
         const size_t each = local_slots_.size() * n;
         const uint32_t room = static_cast<uint32_t>((kMaxMessageSize - 10) / each);
@@ -553,7 +584,7 @@ void Lockstep::send_inputs() {
     const size_t each = slots_ * n;
     const uint32_t room = static_cast<uint32_t>((kMaxMessageSize - 10) / each);
     for (const Remote& rm : remotes_) {
-        if (rm.gone) continue;
+        if (rm.gone || !due) continue;
         body.clear();
         const uint32_t first = rm.acked;
         const uint32_t count = complete_upto_ > first ? std::min(complete_upto_ - first, room) : 0;
@@ -567,7 +598,7 @@ void Lockstep::send_inputs() {
         }
         if (send_(rm.member, Channel::kUnreliable, kHostInputs, body.data(), body.size())) ++stats_.messages_sent;
     }
-    if (config_.forward_early) send_early();
+    if (config_.forward_early && due) send_early();
     if (now_ - last_clock_sent_ >= kClockEveryUs || last_clock_sent_ == 0) {
         last_clock_sent_ = now_ ? now_ : 1;
         const double c = clock_ticks(now_);
