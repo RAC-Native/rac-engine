@@ -946,3 +946,11 @@ Tests: `net_pad_record` (20 000 random records and 5 000 merges against RAC1's c
 blocks, apply against RAC1's code; a transfer makes two sources equal; skipped and cut entries), `net_coop` (every lead and
 slot against RAC1's formulas; the countdown). RAC1 proof: its single player and net runs' hashes the same before and after.
 
+### 9.24 Relay-only joins: `LobbyConfig::punching` (2026-12-12)
+
+A game that joins or hosts through a relay punches for a direct path (9.15) unless its `LobbyConfig::punching` is false:
+then that machine's `RelayTransport` keeps every datagram on the relay. Either side off keeps the pair relayed (the side
+that does not punch never answers the other's probes). For testing (rac1's `RAC1_NET_PUNCH=0`: two processes on one PC
+that would otherwise find each other directly at once) and for a player who wants the relay only. Test: `net_lobby`'s
+`test_punching_choice` (both on: the host's row for the guest says direct; host off or guest off: relayed).
+

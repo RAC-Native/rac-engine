@@ -80,6 +80,7 @@ bool LobbyModel::host(const HostOptions& o, uint64_t now) {
             relay_problem_ = err.empty() ? "cannot resolve " + relay : err;
         } else {
             auto r = RelayTransport::host(std::move(t), at, config_.seed);
+            r->set_punching(config_.punching);
             relay_t_ = r.get();
             t = std::move(r);
             host_relay_ = relay == config_.default_relay ? std::string() : relay;
@@ -137,6 +138,7 @@ bool LobbyModel::join_code(std::string_view text, std::vector<std::string> names
         return true;
     }
     pending_ = RelayTransport::join(std::move(t), at, c.session, config_.seed);
+    pending_->set_punching(config_.punching);
     relay_t_ = pending_.get();
     pending_names_ = std::move(names);
     state_ = LobbyState::kFinding;
