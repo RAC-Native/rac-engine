@@ -10,6 +10,9 @@
 #   rac/net/rollback.h    Rollback: own input at once, the others predicted, a rollback when a confirmation differs
 #   rac/net/progress.h    Progress: progress shared by events (free mode), merged by rule, the host's log, a newcomer's state
 #   rac/net/presence.h    Presence: the session's directory of who is where (room, level, state), kept by the host
+#   rac/net/pad_record.h  the N0 pad record: one player's input for one tick, 15 bytes (online-n0.md)
+#   rac/net/state_sync.h  a game's state in pages: the desync hash, a joining guest's page transfer
+#   rac/net/coop.h        co-op's players: slot <-> player with a lead slot, the death countdown (header-only)
 #   rac/net/relay.h       RelayTransport, RelayServer: a session code and forwarding for players who cannot reach each other
 #   rac/net/lan.h         LanBrowser: the LAN server list a join menu shows (round trip, players, info, compatible)
 #   rac/net/dedicated.h   DedicatedHost: a host with no player that starts games when everyone is ready (rac-net-server)
@@ -22,6 +25,7 @@
 enable_language(C)
 rac_engine_add_module(net SOURCES protocol.cpp loopback.cpp udp.cpp crypto.cpp endpoint.cpp session.cpp lockstep.cpp
     relay.cpp lan.cpp dedicated.cpp rollback.cpp code.cpp lobby.cpp progress.cpp presence.cpp
+    pad_record.cpp state_sync.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/monocypher/monocypher.c)
 if(WIN32)
     target_link_libraries(rac_net PRIVATE ws2_32 bcrypt)
