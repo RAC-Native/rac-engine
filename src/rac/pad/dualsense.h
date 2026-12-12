@@ -28,7 +28,8 @@
 // - Windows: the HID device (SetupAPI and hid.dll, loaded when first needed), WriteFile with the device's output
 //   report length; XInput stays for the Xbox pads;
 // - (testing) <prefix>DUALSENSE_OUT=<file> (RAC_ENV("DUALSENSE_OUT"): RAC3_DUALSENSE_OUT in rac3): the reports appended
-//   to that file instead (USB layout), and a DualSense taken as connected, in headless runs too.
+//   to that file instead (USB layout), and a DualSense taken as connected, in headless runs too (device_open's second
+//   pad of a model on: <file>.1, <file>.2, ...).
 
 #include <cstddef>
 #include <cstdint>
@@ -61,6 +62,8 @@ Device* device_open(const std::string& guid, int nth);
 // the report for `s` (a DualShock 4: its motors and light bar only) written when it differs from the last one
 bool device_write(Device* d, const State& s);
 void device_close(Device* d);
+// its light bar's colour before the game took it
+void device_neutral(const Device* d, uint8_t& r, uint8_t& g, uint8_t& b);
 
 constexpr size_t kUsbSize = 63, kBtSize = 78;
 

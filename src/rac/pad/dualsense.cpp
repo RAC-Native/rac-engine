@@ -311,8 +311,9 @@ bool device_open_into(Device& d, const std::string& guid, int nth) {
     d.ds4 = have_ids && ids.vendor == kSony && ds4_product(ids.product);
     const char* kind = d.ds4 ? "DualShock 4" : "DualSense";
     if (const char* path = std::getenv(RAC_ENV("DUALSENSE_OUT"))) {
-        d.fake = std::fopen(path, "ab");
-        std::printf("[rumble] %s output reports to %s (testing)\n", kind, path);
+        const std::string out = nth > 0 ? std::string(path) + "." + std::to_string(nth) : path;
+        d.fake = std::fopen(out.c_str(), "ab");
+        std::printf("[rumble] %s output reports to %s (testing)\n", kind, out.c_str());
         std::fflush(stdout);
         return d.fake != nullptr;
     }
@@ -463,8 +464,9 @@ bool device_open_into(Device& d, const std::string& guid, int nth) {
     d.ds4 = have_ids && ids.vendor == kSony && ds4_product(ids.product);
     const char* kind = d.ds4 ? "DualShock 4" : "DualSense";
     if (const char* path = std::getenv(RAC_ENV("DUALSENSE_OUT"))) {
-        d.fake = std::fopen(path, "ab");
-        std::printf("[rumble] %s output reports to %s (testing)\n", kind, path);
+        const std::string out = nth > 0 ? std::string(path) + "." + std::to_string(nth) : path;
+        d.fake = std::fopen(out.c_str(), "ab");
+        std::printf("[rumble] %s output reports to %s (testing)\n", kind, out.c_str());
         std::fflush(stdout);
         return d.fake != nullptr;
     }
@@ -612,6 +614,13 @@ void device_close(Device* d) {
     if (d == nullptr) return;
     device_close_into(*d);
     delete d;
+}
+
+// orig: (host) (dualsense.h)
+void device_neutral(const Device* d, uint8_t& r, uint8_t& g, uint8_t& b) {
+    r = d->neutral[0];
+    g = d->neutral[1];
+    b = d->neutral[2];
 }
 
 }  // namespace rac::dualsense
