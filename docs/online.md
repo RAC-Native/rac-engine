@@ -912,3 +912,37 @@ notes, nothing measured yet):
 **Steps:** C1 the player table and the views over Lockstep (rac1's players.cpp is the first user: its contexts, its
 split screen, its drop-in); C2 the policy table and the deaths' countdown in the engine (rac1 S2 moves there); C3
 Deadlocked's co-op on it for two players (the original's behaviour, byte-checked), then more than two.
+
+### 9.23 The games' shared pieces: the pad record, the page state, the co-op players (step B, 2026-12-12)
+
+RAC1's online play (its `net_play` and `players`, rac1 branch `claude/project-thread-hm1caj`) grew three pieces that are not
+RAC1's: what a player's input is on the wire, how a game's state is hashed and handed to a joining guest, and who plays from
+which slot. RAC3's plan (rac3 `docs/online-mp.md` 7, step B) and Deadlocked's co-op (9.22) need the same, so they move
+here, into `rac::net`, unchanged: RAC1 now calls them and sends the same bytes (each test checks the engine's code against
+RAC1's, copied into the test as the reference).
+
+- **`rac/net/pad_record.h`: the N0 pad record** (online-n0.md). 15 bytes: the PS2 packet's two button bytes inverted
+  (pressed bits), its four sticks XOR 0x7f (distance from the centre), a flags byte (`kPadRecordNext`, `kPadRecordPrev`,
+  `kPadRecordPresent`: a player in the game; a slot whose machine left gets zeros, so its player leaves at that tick on every
+  machine) and four int16 (look x/y, aim x/y: radians x 4096, rounded, clamped). An idle pad is all zeros. `PadRecord` with
+  encode / decode, from / to the PS2 packet, `pad_record_quantise` / `unquantise`, and `PadRecordMerge` (several records
+  as one pad, RAC1's co-pilot: buttons and flags OR'd, each stick axis the one pushed furthest, look and aim summed and
+  clamped). A game whose pad is not the PS2's maps to the packet first.
+- **`rac/net/state_sync.h`: the page state.** The game gives a `StateSource` (a page count, each page's 4096 bytes, its
+  flush and import of state kept outside the pages); the engine gives the page hash (64-bit FNV-1a over 8-byte words with a
+  fold after each), the state's hash (FNV-1a over the page hashes: Lockstep's desync check), the guest's request (u32 n,
+  n x u64), the pages that differ, the host's blocks (u32 k, then k x (u32 page, 4096 bytes), at most 4000 a block: the
+  Session's 16 MiB) and the guest's apply (pages past the count skipped but counted, so a short transfer fails the count
+  check). What goes around them stays the game's: RAC1 puts its level word before the request and its memory card, player
+  parts, heroes and clock after the pages (its own messages). RAC1 has two sources: the transfer's (all RAM pages, then the
+  scratchpad's four) and the desync hash's (the first 32 MB, then the scratchpad, as RAC1_RAMHASH).
+- **`rac/net/coop.h`: the co-op players (9.22 step C1, first part).** `CoopSlots`: slot s plays player s + 1, except a lead
+  slot (a free-mode room hosted by a guest: the room's host is player 1) that trades places with slot 0. `CoopCountdown`:
+  synced co-op's death countdown as a timer (who is down since which frame, frames left, due); what down, beside and restart
+  mean is the game's. RAC1 uses `CoopSlots` now; its deaths (`players.cpp`) keep their own timer until C2 moves the rules,
+  because their "not down" is frame 0 and moving them is a change to prove on its own.
+
+Tests: `net_pad_record` (20 000 random records and 5 000 merges against RAC1's code), `net_state_sync` (hashes, request,
+blocks, apply against RAC1's code; a transfer makes two sources equal; skipped and cut entries), `net_coop` (every lead and
+slot against RAC1's formulas; the countdown). RAC1 proof: its single player and net runs' hashes the same before and after.
+
