@@ -35,6 +35,7 @@ struct LobbyConfig {
     Address lan_broadcast;
     uint64_t seed = 0;  // tests only (predictable keys and codes)
     bool drop_in = false;  // the sessions offer engine.drop_in (SessionConfig::drop_in: join, or host, a running game)
+    bool punching = true;  // through a relay, hole punching for a direct path (relay.h; online.md 9.15). false: relayed only
 };
 
 struct HostOptions {

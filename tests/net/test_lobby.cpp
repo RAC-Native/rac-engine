@@ -262,11 +262,42 @@ void test_old_host() {
     CHECK(a.can_change_local_players());  // (the host's own couch is its own business)
 }
 
+// LobbyConfig::punching: a guest joined by code reaches the host directly once punched (on, the default), or stays relayed
+// (off, on either side: rac1's RAC1_NET_PUNCH=0, a relay-only run)
+void test_punching_choice() {
+    for (int mode = 0; mode < 3; ++mode) {  // (0 both on, 1 the host off, 2 the guest off)
+        Net w;
+        w.add_relay("relay.test", 5);
+        LobbyConfig ca = w.config(11), cb = w.config(12);
+        ca.punching = mode != 1;
+        cb.punching = mode != 2;
+        LobbyModel a(ca), b(cb);
+        w.lobbies = {&a, &b};
+        HostOptions o;
+        o.local_names = {"Ratchet"};
+        o.lan = false;
+        CHECK(a.host(o, w.now));
+        w.frames(20);
+        CHECK(b.join_code(a.code(), {"Clank"}, w.now));
+        w.frames(240);
+        CHECK(b.state() == LobbyState::kLobby);
+        bool seen = false, direct = false;
+        for (const auto& r : a.rows())
+            if (r.name == "Clank") {
+                seen = true;
+                direct = r.direct;
+            }
+        CHECK(seen);
+        CHECK(direct == (mode == 0));
+    }
+}
+
 int main() {
     test_codes();
     test_flow();
     test_kick_and_close();
     test_other_relay_and_errors();
     test_old_host();
+    test_punching_choice();
     return finish("net_lobby");
 }
