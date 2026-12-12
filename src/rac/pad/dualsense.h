@@ -30,6 +30,19 @@
 // - (testing) <prefix>DUALSENSE_OUT=<file> (RAC_ENV("DUALSENSE_OUT"): RAC3_DUALSENSE_OUT in rac3): the reports appended
 //   to that file instead (USB layout), and a DualSense taken as connected, in headless runs too.
 
+//
+// The input, on Windows over Bluetooth (#191). The pad starts in its simple mode (input report 0x01). An output report
+// 0x31, or the read of some feature reports, turns it to the full one (input report 0x31) until it is turned off, and
+// DirectInput, which GLFW reads the pad through, does not decode that one: the pad then plays dead, or holds for ever
+// what it held. So the game reads the HID device itself (a handle of its own) and takes the pad's state from it from the
+// first 0x31 on; until then GLFW's state is used. Without that handle no output report is sent over Bluetooth.
+// The input reports' layout (hid-playstation's dualsense_input_report, SDL's PS5StatePacket / PS5SimpleStatePacket):
+// - 0x31, 78 bytes: [2..5] the sticks (left x, y, right x, y), [6] L2, [7] R2, [9] the hat (low 4 bits: 0 up, clockwise, 8
+//   none), square 0x10, cross 0x20, circle 0x40, triangle 0x80, [10] L1 R1 L2 R2 Create Options L3 R3 (bit 0 on), [11] PS
+//   0x01, [74..77] the CRC-32 (little-endian) of the byte 0xa1 followed by bytes 0..73;
+// - 0x01 (simple), 10 bytes: [1..4] the sticks, [5..7] the buttons as 0x31's [9..11], [8] L2, [9] R2. (Windows pads it to
+//   the device's longest report.)
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -74,10 +87,42 @@ bool is_dualsense(const std::string& guid);
 // reason logged once a pad)
 bool open(const std::string& guid);
 // orig: (host) the report for `s` written to the device opened (only when it differs from the last one written)
-bool write(const State& s);
+// (Windows, Bluetooth: false too while the last one is less than 30 ms old, unless `now`: the caller tries again next frame)
+bool write(const State& s, bool now = false);
 // orig: (host) the device let go
 void close();
 // orig: (host) the light bar's colour before the game took it (the kernel's LED, or its default blue)
 void lightbar_neutral(uint8_t& r, uint8_t& g, uint8_t& b);
+
+// --- The input over Bluetooth (above) ---
+struct Input {
+    bool buttons[15] = {};                        // by GLFW_GAMEPAD_BUTTON_*
+    float axes[6] = {0, 0, 0, 0, -1.0f, -1.0f};   // by GLFW_GAMEPAD_AXIS_* (triggers rest at -1)
+};
+// orig: (host) a Bluetooth input report decoded: its id (0x01, 0x31), or 0 when it is neither or is damaged (`out` kept)
+int decode_bt(const uint8_t* p, size_t n, Input& out);
+
+// The reports as they come: whether they are to be used instead of GLFW's state, and the state they give
+class BtInput {
+public:
+    static constexpr uint64_t kSilentMs = 500;  // the full mode sends all the time: a pad silent this long holds nothing
+    // orig: (host) a report read at `ms`: decode_bt's result
+    int feed(const uint8_t* p, size_t n, uint64_t ms);
+    // orig: (host) the pad's state at `ms` in `out`; false while the pad is in the simple mode (GLFW's state holds)
+    bool state(uint64_t ms, Input& out) const;
+    bool full() const { return full_; }  // a 0x31 was read
+    uint64_t last() const { return last_; }  // the last report's time
+
+private:
+    Input in_;
+    bool full_ = false;
+    uint64_t last_ = 0;
+};
+
+// orig: (host) Windows, once a game frame (main thread): the DualSense in GLFW's slot (its GUID; "" none: let go) read when
+// it is a Bluetooth one. True: `out` is its state, instead of GLFW's. Elsewhere, over USB or with <prefix>DUALSENSE_BT=0: false
+bool input_poll(const std::string& guid, Input& out);
+// orig: (host) the input's device let go
+void input_close();
 
 }  // namespace rac::dualsense
