@@ -146,7 +146,7 @@ def mods_lines(log):
 
 def write_run_sh(a, out, assets):
     run_sh = os.path.join(out, "run.sh")
-    scope = f"systemd-run --user --scope -q -p MemoryMax={a.memory} -p MemorySwapMax=0 " if a.memory else ""
+    scope = f"systemd-run --user --scope -q -p MemoryMax={a.memory} -p MemorySwapMax=0 -p RuntimeMaxSec=1800 " if a.memory else ""
     lock = f"flock {a.lock} " if a.lock else ""
     with open(run_sh, "w") as f:
         f.write("#!/bin/bash\n# written by arena_acceptance.py: a headless run of the game in --game (run_tours.py's --run-sh)\n"
@@ -744,7 +744,7 @@ def run_level(a, assets, level, d, env=""):
     (log text, memory)."""
     os.makedirs(d, exist_ok=True)
     log, ram = os.path.join(d, "game.log"), os.path.join(d, "ram.bin")
-    scope = f"systemd-run --user --scope -q -p MemoryMax={a.memory} -p MemorySwapMax=0 " if a.memory else ""
+    scope = f"systemd-run --user --scope -q -p MemoryMax={a.memory} -p MemorySwapMax=0 -p RuntimeMaxSec=1800 " if a.memory else ""
     lock = f"flock {a.lock} " if a.lock else ""
     subprocess.run(f"cd {a.game} && {lock}{scope}env RAC1_HEADLESS=1 RAC1_NO_MOVIES=1 RAC1_ASSETS={assets} "
                    f"RAC1_GOTO={level}@80 RAC1_FRAMES=1100 RAC1_RAMHASH={d}/ramhash RAC1_RAMDUMP=1090,{ram} {env} "
@@ -1011,7 +1011,7 @@ def parity(a):
                                              for n, p in built.items()),
                    f"{b}: the level composed by the game's setup, the prebuilt plugins taken as they are")
     builds = {b: (g, x) for b, (g, x, _) in builds.items()}
-    scope = f"systemd-run --user --scope -q -p MemoryMax={a.memory} -p MemorySwapMax=0 " if a.memory else ""
+    scope = f"systemd-run --user --scope -q -p MemoryMax={a.memory} -p MemorySwapMax=0 -p RuntimeMaxSec=1800 " if a.memory else ""
     lock = f"flock {a.lock} " if a.lock else ""
     # (4200 frames: the Arena's level starts near frame 1500 of a run, after the title and the load, so a mode gets about
     # 2700 frames of play: past frame 420, where the challenges, the escape and the course begin)
@@ -1102,7 +1102,7 @@ def editmode(a):
     r = subprocess.run(f"cd {a.game} && env RAC1_DEBUG_TOOLS=1 RAC1_ASSETS={d}/assets RAC1_MODS_DIR={mods} "
                        f"./build/rac1-native --setup --level-mods", shell=True, capture_output=True, text=True)
     bad = say(r.returncode == 0, "the Arena composed by the game's setup")
-    scope = f"systemd-run --user --scope -q -p MemoryMax={a.memory} -p MemorySwapMax=0 " if a.memory else ""
+    scope = f"systemd-run --user --scope -q -p MemoryMax={a.memory} -p MemorySwapMax=0 -p RuntimeMaxSec=1800 " if a.memory else ""
     lock = f"flock {a.lock} " if a.lock else ""
     base = (f"RAC1_HEADLESS=1 RAC1_NO_MOVIES=1 RAC1_DEBUG_TOOLS=1 RAC1_ASSETS={d}/assets RAC1_MODS_DIR={mods} ")
     arena = "RAC1_MODS=1 RAC1_MOD_CODE=1 RAC1_GOTO=night-arena@60 RAC1_SECTION_SYNC=1 "

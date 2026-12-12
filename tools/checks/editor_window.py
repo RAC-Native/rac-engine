@@ -125,7 +125,7 @@ def main():
         rac1 = (a.assets, 0, os.path.join(top, "mods", "level00-edit"), a.game)
         ed = rac_editor.Editor(root, doc, rac1=rac1, session=rac_editor.session_of(doc, a.game, None, rac1))
         session = ed.session
-        session.prefix = ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=6G", "-p", "MemorySwapMax=0"]
+        session.prefix = ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=6G", "-p", "MemorySwapMax=0", "-p", "RuntimeMaxSec=900"]
 
         def run(seconds=0.0, until=None, limit=300):
             t0 = time.time()
