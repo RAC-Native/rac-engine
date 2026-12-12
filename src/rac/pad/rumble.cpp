@@ -165,7 +165,7 @@ uint8_t byte(float v) { return static_cast<uint8_t>(std::lround(std::fmin(std::f
 
 // orig: (host) the DualSense's report for `out` written: the triggers' effects and the light bar while the setting is
 // on, given back to neutral (effects off, the pad's own colour) once when it goes off
-void hid_write(const Output& out) {
+void hid_write(const Output& out, bool now = false) {
     State& s = g_state;
     dualsense::State d;
     d.left = byte(out.left);
@@ -188,7 +188,7 @@ void hid_write(const Output& out) {
         d.lightbar = true;
         dualsense::lightbar_neutral(d.red, d.green, d.blue);
     }
-    if (!dualsense::write(d)) return;
+    if (!dualsense::write(d, now)) return;
     s.triggers_held = out.dualsense;
     s.light_held = light;
 }
@@ -197,7 +197,7 @@ void hid_write(const Output& out) {
 void release() {
     State& s = g_state;
     if (s.hid) {
-        hid_write(Output{});
+        hid_write(Output{}, true);
         dualsense::close();
     } else {
         if (s.low != 0 || s.high != 0) write_motors(0, 0);
