@@ -954,3 +954,13 @@ that does not punch never answers the other's probes). For testing (rac1's `RAC1
 that would otherwise find each other directly at once) and for a player who wants the relay only. Test: `net_lobby`'s
 `test_punching_choice` (both on: the host's row for the guest says direct; host off or guest off: relayed).
 
+### 9.25 Lockstep's input messages paced (2026-12-12)
+
+Found on the PC (rac1 r3, through the relay): a guest waiting for the host's state calls `Lockstep::update` in a loop, and
+every call sent its input message: about 35 000 datagrams a second, 433 000 in a minute, all forwarded by the relay. Now
+`send_inputs` sends at once when anything its messages carry changed (the complete and input ticks, the acknowledgements,
+the newest records of each side, the early records: `send_signature`), and otherwise repeats them at most every 4 ms
+(`kResendEveryUs`, a quarter of a tick: a lost datagram is still made good well within the tick). Nothing is delayed:
+a new record goes out on the update that sees it. Test: `net_lockstep`'s `test_wait_loop_quiet` (a guest's 20 000 updates
+in 100 ms send at most 30 messages, the play then goes on in sync; without the pacing: 20 000).
+
