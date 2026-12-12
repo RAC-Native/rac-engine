@@ -26,7 +26,9 @@ moves in x and y; the line's text can be edited in the box under the list (Apply
 * while there are changes). Every change goes through level_model.py, so the file differs only on the edited lines.
 The wheel zooms, the right button pans.
 
-What it is not yet (section 7): the meshes on the map, undo.
+Undo (Ctrl+Z) and Redo (Ctrl+Y) go back and forth through the edits since the file was opened, saved or not.
+
+What it is not yet (section 7): the meshes on the map.
 """
 import json
 import os
@@ -36,6 +38,7 @@ from tkinter import messagebox
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import level_model as lm  # noqa: E402
+from history import History  # noqa: E402
 
 COLOURS = {"tie": "#607080", "shrub": "#50a050", "moby": "#e0a030", "object": "#40a0e0", "hero": "#30d060", "ship": "#30d060", "checkpoint": "#d040d0",
            "entry": "#d0d040", "trigger": "#e04040", "rail": "#a0a0a0", "path": "#80c0c0"}
@@ -51,6 +54,7 @@ class Editor:
         self.root = root
         self.rac1 = rac1  # (assets, level, mod dir, game checkout) with --rac1
         self.model = lm.open_model(path)
+        self.history = History(self.model.doc)
         self.session = session(self.model) if session is not None else None  # (game_session.GameSession: with --game)
         self.ground = []  # (x, y, r, colour) under the entities: a RAC3 level's terrain with its disc
         self.ground_tris = []  # ((x, y) x 3, colour): a level.txt's own ground (its collision OBJ)
@@ -95,6 +99,8 @@ class Editor:
         buttons = tk.Frame(side)
         buttons.pack(fill=tk.X)
         tk.Button(buttons, text="Apply", command=self.apply).pack(side=tk.LEFT)
+        tk.Button(buttons, text="Undo", command=self.undo).pack(side=tk.LEFT)
+        tk.Button(buttons, text="Redo", command=self.redo).pack(side=tk.LEFT)
         tk.Button(buttons, text="Save", command=self.save).pack(side=tk.RIGHT)
         if rac1 is not None:
             more = tk.Frame(side)
@@ -119,6 +125,9 @@ class Editor:
             root.protocol("WM_DELETE_WINDOW", self.close)
             root.after(50, self.game_poll)
         root.bind("<Control-s>", lambda e: self.save())
+        root.bind("<Control-z>", lambda e: self.undo())
+        root.bind("<Control-y>", lambda e: self.redo())
+        root.bind("<Control-Shift-Z>", lambda e: self.redo())
         self.status = tk.Label(side, anchor="w")
         self.status.pack(fill=tk.X)
         self.canvas.bind("<Button-1>", self.on_press)
@@ -155,10 +164,36 @@ class Editor:
             self.ground.append((x * 4 + 2, y * 4 + 2, 2.2, "#%02x%02x%02x" % (int(g * 0.8), g, int(g * 0.9))))
 
     def after_edit(self, ent=None, tell=False):
-        """The list and the map made again after a change; `ent` (as it was listed before) selected again."""
+        """The list and the map made again after a change, a step for undo; `ent` (as it was listed before) selected again."""
+        self.history.record()
         self.refresh()
         if ent is not None:
             self.select(self.same(ent), tell)
+
+    def places(self):
+        return {id(source_of(e)): e.position() for e in self.model.entities()}
+
+    def stepped(self, what):
+        """One step of the history (or an edit by its line), what it moved also moved in the game."""
+        held = self.session is not None and self.session.state == "held"
+        was = self.places() if held else {}
+        if not what():
+            return
+        self.refresh()
+        if held:
+            unseen = 0
+            for e in self.entities:
+                a, b = was.pop(id(source_of(e)), None), e.position()
+                if a is None or (a != b and not self.session.preview(e, [q - p for p, q in zip(a, b)])):
+                    unseen += 1
+            self.game_status.config(text="seen in the game after Reload" if unseen or was else "held on the level")
+        self.select(self.same(self.selected) if self.selected is not None else None)
+
+    def undo(self):
+        self.stepped(self.history.undo)
+
+    def redo(self):
+        self.stepped(self.history.redo)
 
     def copy(self):
         if self.selected is None:
@@ -354,9 +389,7 @@ class Editor:
 
     def on_release(self, _):
         if self.drag is not None and self.selected is not None:
-            eid = self.selected.id
-            self.refresh()
-            self.select(self.entities[eid - 1])
+            self.after_edit(self.selected, tell=True)
         self.drag = None
 
     def on_pan_start(self, ev):
@@ -375,14 +408,15 @@ class Editor:
     def apply(self):
         if self.selected is None:
             return
-        try:
+
+        def edit():
             self.selected.set_text(self.line.get())
+            return self.history.record()
+
+        try:
+            self.stepped(edit)
         except ValueError as err:
             messagebox.showerror("rac-editor", str(err))
-            return
-        eid = self.selected.id
-        self.refresh()
-        self.select(next((e for e in self.entities if e.id == eid), None))
 
     def save(self):
         self.model.save()

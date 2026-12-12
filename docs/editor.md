@@ -54,6 +54,8 @@ With `--game <rac1>`, the level can be open in the game at the same time:
 - In the game's window: the left button selects what is under the cursor; the selected object has three arrows and a
   square, dragged with the left button; the right button held turns the view, and W A S D, E and Q fly it (Shift: faster).
 - What is selected or moved in one window is selected or moved in the other.
+- **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y) in the editor's window: every edit since the file was opened, made in either
+  window; what it moves is moved in the game too. A copy or a removal shows there after Reload.
 - **Find** turns the game's view to the selected object.
 - **Reload** (F5) saves, cooks and has the game load the level as it now is, without closing it.
 - **Play** lets the game run; **Hold** stops it again to edit. Play starts from the level as last loaded: a move not yet
@@ -90,7 +92,7 @@ RAC1_MODS=1 RAC1_MODS_DIR=rac1-mods RAC1_GOTO=12@80 <rac1>/build/rac1-native
   edit is too large.
 - **PAL**: the PAL file is written, but rac1's port runs at 60 Hz, which reads the NTSC-U file only.
 - **On Gemlik Base and Quartu** a few ties share their occlusion id: a copy there may make one of them pop in and out.
-- **Not yet**: undo; RAC2 and RAC3 levels in this window (RAC3's documents
+- **Not yet**: RAC2 and RAC3 levels in this window (RAC3's documents
   open, but copy, remove and cook are RAC1's).
 
 ## How it is checked
@@ -246,7 +248,7 @@ higher), and every entity where a game started on those files has it. `tools/che
 windows with the mouse and keys on a display of their own.
 
 The held view draws what the game chose to draw from its own camera: seen from far away, parts of the world it had culled
-are missing. Not yet: undo; ties and shrubs dragged in the game; rails, checkpoints and entries.
+are missing. Not yet: ties and shrubs dragged in the game; rails, checkpoints and entries.
 
 ### Risks
 
