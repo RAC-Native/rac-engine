@@ -104,6 +104,7 @@ bool Link::write_all(int fd, const std::string& s) {
 
 void Link::poll(const std::function<std::string(int, const std::string&)>& on_line) {
     if (listener_ < 0) return;
+    polling_ = true;
     for (;;) {
         const int c = ::accept(listener_, nullptr, nullptr);
         if (c < 0) break;
@@ -132,7 +133,7 @@ void Link::poll(const std::function<std::string(int, const std::string&)>& on_li
             if (!line.empty() && line.back() == '\r') line.pop_back();
             if (line.empty()) continue;
             const int id = cl.id, fd = cl.fd;
-            const std::string answer = on_line(id, line);  // (may broadcast: clients_ is not changed by it)
+            const std::string answer = on_line(id, line);  // (may broadcast: clients_ is not changed by it, polling_)
             if (!answer.empty() && !write_all(fd, answer + "\n")) gone = true;
         }
         if (gone) {
@@ -142,11 +143,12 @@ void Link::poll(const std::function<std::string(int, const std::string&)>& on_li
             ++i;
         }
     }
+    polling_ = false;
 }
 
 void Link::broadcast(const std::string& line) {
     for (size_t i = 0; i < clients_.size();) {
-        if (write_all(clients_[i].fd, line + "\n")) {
+        if (write_all(clients_[i].fd, line + "\n") || polling_) {  // (from poll's on_line: a client gone is let go by poll's next read)
             ++i;
         } else {
             ::close(clients_[i].fd);

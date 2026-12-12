@@ -27,6 +27,7 @@ public:
     // listen on 127.0.0.1:`port` (0: a free port the system picks; port() says which); false and `why` when it cannot
     bool open(std::uint16_t port, std::string& why);
     bool is_open() const { return listener_ >= 0; }
+    bool polling_ = false;  // (in poll: the clients' list stays as it is)
     std::uint16_t port() const { return port_; }
     // the clients connected now
     int clients() const { return static_cast<int>(clients_.size()); }

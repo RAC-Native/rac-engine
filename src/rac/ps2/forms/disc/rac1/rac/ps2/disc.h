@@ -94,6 +94,9 @@ constexpr uint32_t kLevelWindowTop = 0xffc00000u;
 // orig: (none) — enhancement: slot `slot`'s window holds `files`: its data file, its gameplay file, then others (its music)
 // (false: one cannot be read)
 bool disc_level_window_set(int slot, const std::vector<std::string>& files);
+// orig: (none) — enhancement: the game's disc files looked for in the mods again (mods_files_changed first), the open ones
+// closed: a mod's file written since the start is read from the next read on (the edit mode's reload)
+void disc_files_changed();
 // orig: (none) — enhancement: file `file` of slot `slot`'s window: its first sector (absolute) and its sectors
 bool disc_level_window_file(int slot, size_t file, uint32_t& lba, uint32_t& sectors);
 // orig: (none) — enhancement: slot `slot`'s window's ranges (sectors, absolute): its data file, its gameplay file

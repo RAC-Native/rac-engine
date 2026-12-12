@@ -60,6 +60,7 @@ struct DiscFiles {
     bool ok = false;
     std::string error;
     uint64_t image_bytes = 0;
+    std::vector<std::string> rels;             // per file: its path in the layout
     std::vector<std::filesystem::path> paths;  // per file: where it is on the host
     std::vector<uint64_t> sizes;               // per file: its size in the layout
     std::vector<DiscPiece> pieces;             // by their first byte
@@ -127,6 +128,7 @@ void files_load(DiscFiles& d) {
         d.paths.push_back(p.empty() ? files_host_path(d.dir, names[i]) : p);
     }
     d.handles.resize(d.paths.size());
+    d.rels = std::move(names);
     d.ok = true;
 }
 
@@ -660,6 +662,19 @@ bool disc_level_window_set(int slot, const std::vector<std::string>& files) {
     std::printf("[disc] level slot %d: its files in the window at sector %#x (data %u sectors, gameplay %u, %zu more files)\n", slot,
                 g_windows.back().base, g_windows.back().sectors[0], g_windows.back().sectors[1], g_windows.back().path.size() - 2);
     return true;
+}
+
+// orig: (none) — enhancement (disc.h)
+void disc_files_changed() {
+    DiscFiles& d = files();
+    std::scoped_lock lock(d.lock);
+    if (!d.ok) return;
+    for (size_t i = 0; i < d.paths.size(); ++i) {
+        const std::filesystem::path p = mods_disc_file(d.rels[i], d.sizes[i]);
+        d.paths[i] = p.empty() ? files_host_path(d.dir, d.rels[i]) : p;
+        d.handles[i].reset();  // (closed once no read still holds it)
+    }
+    d.opened.clear();
 }
 
 // orig: (none) — enhancement (disc.h)

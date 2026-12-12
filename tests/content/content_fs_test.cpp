@@ -91,6 +91,12 @@ static void own_rules(const fs::path& root) {
     CHECK(cfs.resolve("", (root / "mods/a/program/rac.bin").string()).from == nullptr);
     // a missing file: the base's path
     CHECK(cfs.resolve("textures", "none.png").path == root / "assets" / "textures" / "none.png");
+    // a mod's file written after the first lookup: seen once the mounts are looked through again
+    put(root / "mods/b/textures/late.png", "t");
+    CHECK(cfs.resolve("textures", "late.png").from == nullptr);
+    cfs.rescan();
+    r = cfs.resolve("textures", "late.png");
+    CHECK(r.from != nullptr && r.from->name == "b");
 
     // mods_wanted: RAC9_MODS (the test's description's prefix)
 #if !defined(_WIN32)
