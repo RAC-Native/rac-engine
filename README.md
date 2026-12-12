@@ -10,6 +10,7 @@ rumble and a DualSense's output report) since A0; `rac::audio` (the output limit
 `rac::jobs` (the job pool) and `rac::vk`'s device context since A2; `rac::verify` (the behaviour trace's file, the bridge guard's
 core) and its two tools since A3. rac3-native-game builds them from its submodule `engine/`. Besides them the
 repository holds the design, the inventory of what the games share, the CMake skeleton and the inventory tool.
+- [docs/README.md](docs/README.md): every document, for players and for developers, with the branch it is on.
 - [docs/compat.md](docs/compat.md): for each game, the engine commit its gate last passed on.
 
 - [docs/DESIGN.md](docs/DESIGN.md): the layout, how a game plugs in, the build integration, versioning and compatibility, the
