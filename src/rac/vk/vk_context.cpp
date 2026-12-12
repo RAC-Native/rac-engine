@@ -136,6 +136,9 @@ struct Context {
 
     GpuImage main_color{};
     GpuImage main_depth{};
+    // (begin_view_frame: the other set, a view's while the window's is in the two above and the other way round)
+    GpuImage other_color{}, other_depth{};
+    bool view_targets = false;  // the two above are a view's now
     GpuImage scaled_color{};
     GpuImage imgui_color{};  // (render_imgui's flipped copy of the frame: its own, not the render scale's scaled_color)
     GpuImage scaled_depth{};
@@ -1891,6 +1894,8 @@ void shutdown() {
         destroy_image_now(g_ctx.dummy_dcube);
         destroy_image_now(g_ctx.main_color);
         destroy_image_now(g_ctx.main_depth);
+        destroy_image_now(g_ctx.other_color);
+        destroy_image_now(g_ctx.other_depth);
         destroy_image_now(g_ctx.scaled_color);
         destroy_image_now(g_ctx.imgui_color);
         destroy_image_now(g_ctx.scaled_depth);
@@ -2000,9 +2005,14 @@ void set_vsync(bool vsync) {
     }
 }
 
-void begin_frame(int win_w, int win_h, float clear_r, float clear_g, float clear_b, float clear_a) {
+static void begin_frame_on(bool view, int win_w, int win_h, float clear_r, float clear_g, float clear_b, float clear_a) {
     if (!g_ctx.active) return;
     if (g_ctx.in_frame) end_frame();
+    if (g_ctx.view_targets != view) {
+        std::swap(g_ctx.main_color, g_ctx.other_color);
+        std::swap(g_ctx.main_depth, g_ctx.other_depth);
+        g_ctx.view_targets = view;
+    }
 
     win_w = std::max(1, win_w);
     win_h = std::max(1, win_h);
@@ -2039,7 +2049,7 @@ void begin_frame(int win_w, int win_h, float clear_r, float clear_g, float clear
     f.active_pool_idx = 0;
 
     g_ctx.swap_image_acquired = false;
-    if (!g_ctx.headless && g_ctx.surface != VK_NULL_HANDLE) {
+    if (!view && !g_ctx.headless && g_ctx.surface != VK_NULL_HANDLE) {
         if (g_ctx.swapchain == VK_NULL_HANDLE || g_ctx.swapchain_dirty || win_w != g_ctx.swap_w || win_h != g_ctx.swap_h) {
             recreate_swapchain(win_w, win_h);
         }
@@ -2121,6 +2131,13 @@ void begin_frame(int win_w, int win_h, float clear_r, float clear_g, float clear
 
     const float rgba[4] = {clear_r, clear_g, clear_b, clear_a};
     begin_rendering_internal(main_rt, true, rgba, true, 1.0f, true, 0);
+}
+
+void begin_frame(int win_w, int win_h, float clear_r, float clear_g, float clear_b, float clear_a) {
+    begin_frame_on(false, win_w, win_h, clear_r, clear_g, clear_b, clear_a);
+}
+void begin_view_frame(int w, int h, float clear_r, float clear_g, float clear_b, float clear_a) {
+    begin_frame_on(true, w, h, clear_r, clear_g, clear_b, clear_a);
 }
 
 #if RAC_KNOB_VK_IMGUI
