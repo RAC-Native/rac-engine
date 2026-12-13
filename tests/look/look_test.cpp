@@ -303,6 +303,13 @@ void layers(const fs::path& dir) {
         if (what == 2) n.surfaces[0].p[0] = 0.25f;
         check(n.save() && slurp(pc) == (what == 0 ? pair : what == 1 ? "# between\n" : "# between\nmaterial moby 5 tex 0 metal 0.25 1  glow 2.00 0.10\n"), "a fold saved: " + slurp(pc));
     }
+    // an editor's text in place of a layer's file, saved or not there yet
+    const fs::path p0 = dir / "text0.txt", p1 = dir / "text1.txt";
+    spit(p0, "light 1 2 3  1 1 1  1 8 0 1\n");
+    fs::remove(p1);
+    n.read({{"shipped", p0.string()}, {"mod", p1.string(), "sun 10 20\nlight 5 2 3  1 1 1  1 8 0 1 was 1 2 3\n"}}, {});
+    check(n.lights.size() == 1 && n.lights[0].pos[0] == 5.0f && n.sun.on && !fs::exists(p1), "a layer's text");
+    check(n.save() && slurp(p1) == "sun 10 20\nlight 5 2 3  1 1 1  1 8 0 1 was 1 2 3\n" && slurp(p0) == "light 1 2 3  1 1 1  1 8 0 1\n", "a layer's text saved");
     // a file that was not there
     n.level_header = "# made\n";
     n.read({{"shipped", pn.string()}}, {});

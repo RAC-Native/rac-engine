@@ -168,6 +168,8 @@ class GameSession:
             return [("held", None)]
         if kind in ("undo", "redo"):  # (Ctrl+Z, Ctrl+Y in the game's window)
             return [(kind, None)]
+        if kind == "look_at":  # (the Look window's: what is under the point clicked)
+            return [("look_at", ev)]
         if kind == "picked":
             return [("picked", self.by_id.get(ev["id"]) and self._entity(ev["id"]))]
         if kind == "moved":
@@ -260,6 +262,12 @@ class GameSession:
             self.link.request("pause")
             self.state = "held"
             self._match()
+
+    def request(self, cmd, **fields):
+        """The Look window's requests (look_model.LookModel), while the game is held."""
+        if self.state != "held":
+            raise ValueError("the game is not held on the level (%s)" % self.state)
+        return self.link.request(cmd, **fields)
 
     def close(self):
         if self.cooker is not None and self.cooker.poll() is None:

@@ -15,7 +15,8 @@ PAL twin, data.wad when a tie's collision moved) into the mod. The mod dir defau
 With --game (a rac1 checkout whose build/rac1-native has the edit mode), the level is edited in the game too
 (game_session.py): Game saves, cooks and opens the game held on the level; what is selected in one window is selected in
 the other; an object dragged by its arrows in the game's window, or on the map, moves in both; Reload (F5) saves, cooks and
-has the game load the level as it now is; Play / Hold lets the game run and holds it again.
+has the game load the level as it now is; Play / Hold lets the game run and holds it again. Look opens the level's lights,
+materials and sky (look_panel.py: with the game on Graphics: Enhanced), seen in the game as they are changed.
 
 The map has the level's ground under the entities, shaded by height (viewport.py, the same scene its headless preview
 draws): a level.txt's own collision OBJ; a RAC3 level's terrain chunks, with its disc (read only).
@@ -115,7 +116,8 @@ class Editor:
         if self.session is not None:
             game = tk.Frame(side)
             game.pack(fill=tk.X)
-            for text, cmd in (("Game", self.game_open), ("Find", self.game_find), ("Reload", self.game_reload)):
+            self.look = None  # (look_panel.LookPanel, once opened)
+            for text, cmd in (("Game", self.game_open), ("Find", self.game_find), ("Reload", self.game_reload), ("Look", self.look_open)):
                 tk.Button(game, text=text, command=cmd).pack(side=tk.LEFT)
             self.play_button = tk.Button(game, text="Play", command=self.game_play)
             self.play_button.pack(side=tk.LEFT)
@@ -255,6 +257,20 @@ class Editor:
         self.game_try(self.session.hold if self.session.state == "playing" else self.session.play)
         self.play_button.config(text="Hold" if self.session.state == "playing" else "Play")
 
+    def look_open(self):
+        if self.look is None:
+            import look_model
+            import look_panel
+            self.look = look_panel.LookPanel(self.root, look_model.LookModel(self.session.request), os.path.basename(self.session.mod),
+                                             self.look_click)
+        self.look.show()
+        if self.session.state == "held":
+            self.look.load()
+
+    def look_click(self, on):
+        if self.session.state == "held":  # (the game's window: a left click looks at its point, or selects)
+            self.session.request("look_at", click=on)
+
     def game_preview(self, moved):
         if self.session is not None and self.session.state == "held" and not self.session.preview(self.selected, moved):
             self.game_status.config(text="seen in the game after Reload")
@@ -269,6 +285,12 @@ class Editor:
                 self.play_button.config(text="Play")
                 self.game_status.config(text="held on the level")
                 self.session.select(self.selected)
+                if self.look is not None:
+                    self.look_click(self.look.visible())
+                    self.look.load()
+            elif what == "look_at":
+                if self.look is not None:
+                    self.look.looked(value)
             elif what == "picked":
                 self.select(value and self.same(value), tell=False)
             elif what == "moved":
@@ -287,7 +309,8 @@ class Editor:
         return next((e for e in self.entities if source_of(e) is source_of(ent)), None)
 
     def close(self):
-        if self.model.changed() and not messagebox.askokcancel("rac-editor", "Close without saving the changes?"):
+        unsaved = self.model.changed() or (self.look is not None and self.look.model.dirty())
+        if unsaved and not messagebox.askokcancel("rac-editor", "Close without saving the changes?"):
             return
         self.session.close()
         self.root.destroy()

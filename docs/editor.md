@@ -383,9 +383,13 @@ does not draw them itself: it asks the game in edit mode (the protocol above), w
 
 | request | answer |
 |---|---|
-| `look` | the level's entries after the merge, each with its key, its fields and the layer it comes from |
-| `look_at {x, y}` | the surface under the cursor: kind, class, texture, the point in the object's frame (and a moby's joint), what the Lights tab shows under the crosshair today (E2's picking) |
-| `look_set {key, line}` / `look_remove {key}` | applied at once, in memory only, the way the Lights tab applies an edit; undone by `reload` |
+| `look` | (held) the layers and every line of theirs: its file, its mod, its number, the entry as merged, and whether it is in the picture or replaced |
+| `look_layer {file, mod, text}` | that layer's text in place of its file, in memory only, drawn at the next picture; `text: null`: the file's again. Refused with Graphics: Original |
+| `look_at {x, y}` / `{click: true}` | the event `look_at`, a few pictures later: the point, its normal, the surface (kind, class, texture) and the objects there (a moby's joint), what the Lights tab shows under the crosshair today; `click`: the window's left click asks it, in place of selecting |
+
+(`look_layer` in place of the first design's `look_set` and `look_remove`: the game's picture is always the merge of texts the
+editor holds, so an undo is an earlier text, Save writes exactly what was shown, and the game edits nothing. The editor's side is
+`tools/editor/look_model.py`; a `reload` drops the texts and the editor gives them again.)
 
 The editor's Look panel lists the entries by kind with their source ("shipped", or the mod's name), edits the fields with
 sliders and a colour picker, adds a light or an `emit` at the picked point, tags the picked texture with a material, and
@@ -403,7 +407,7 @@ entry for entry, as rac1's reader today, on all 19 levels; a file saved without 
 
 | step | what | proof |
 |---|---|---|
-| K1 | `rac::look`: the format, keys, the merge, `remove`, the writer; rac1 reads through it | the 19 levels' sets the same as rac1's reader; read and saved unchanged byte for byte; tours on Original and Enhanced byte-identical |
-| K2 | mods' `look/` layers (rac1) | a mod moving one lamp and tagging one texture: only those differ; with Original nothing does |
-| K3 | edit mode's `look`, `look_at`, `look_set`; the editor's Look panel and Save to a layer | the panel's edits seen in the game and saved to the mod; a Save to the shipped files the same as the debug menu's |
+| K1 (written) | `rac::look`: the format, keys, the merge, `remove`, the writer; rac1 reads through it | the 19 levels' sets the same as rac1's reader; read and saved unchanged byte for byte; tours on Original and Enhanced byte-identical |
+| K2 (written) | mods' `look/` layers (rac1) | a mod moving one lamp and tagging one texture: only those differ; with Original nothing does |
+| K3 (written) | edit mode's `look`, `look_at`, `look_layer`; the editor's Look window (`tools/editor/look_panel.py`) and Save to a layer | the panel's edits seen in the game and saved to the mod; a Save to the shipped files the same as the debug menu's |
 | K4 | RAC3 reads the same files (its interiors as lines) | RAC3 on Original unchanged; a level with a light added in the editor |

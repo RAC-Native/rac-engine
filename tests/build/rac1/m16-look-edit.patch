@@ -1,0 +1,322 @@
+diff --git a/src/game/render/mrp_lighting.cpp b/src/game/render/mrp_lighting.cpp
+--- a/src/game/render/mrp_lighting.cpp
++++ b/src/game/render/mrp_lighting.cpp
+@@ -3798,16 +3798,32 @@
+     const char* dir = std::getenv("RAC1_LIGHTS_DIR");
+     return std::string(dir != nullptr ? dir : "data/lights") + "/classes.txt";
+ }
++std::mutex g_look_texts_m;
++std::map<std::string, std::string> g_look_texts;  // (the edit mode's: a layer's text in place of its file, by its path)
++// orig: (host) the level's file's name in data/lights and in a mod's look/
++std::string level_file_name(int level) {
++    char name[32];
++    std::snprintf(name, sizeof name, "level%02d.txt", level);
++    return name;
++}
+ // orig: (host) a light file and the mods' layers over it (docs/mods.md, "A level's look"): `name` in each mod's look/ folder, the
+ // last one's entries winning (the highest priority's, as for every file of a mod)
+ std::vector<rac::look::File> look_files(const std::string& base, const char* name) {
+     std::vector<rac::look::File> out{{"the game's", base}};
++    std::scoped_lock lock(g_look_texts_m);
++    const auto with_text = [](rac::look::File& f) {
++        const auto t = g_look_texts.find(f.path);
++        if (t != g_look_texts.end()) f.text = t->second;
++        return t != g_look_texts.end();
++    };
++    with_text(out[0]);
+     if (name == nullptr) return out;
+     const std::vector<const ModInfo*> mods = mods_active();
+     for (auto it = mods.rbegin(); it != mods.rend(); ++it) {
+         const std::filesystem::path p = (*it)->dir / "look" / name;
+         std::error_code ec;
+-        if (std::filesystem::is_regular_file(p, ec)) out.push_back({(*it)->folder, p.string()});
++        rac::look::File f{(*it)->folder, p.string()};
++        if (with_text(f) || std::filesystem::is_regular_file(p, ec)) out.push_back(std::move(f));
+     }
+     return out;
+ }
+@@ -3850,12 +3866,11 @@
+     g_look.level_header = "# rac1-native: lights placed by hand for level " + std::to_string(level) +
+                           " (the debug menu's Lights tab)\n# light x y z  r g b  intensity radius flicker on\n";
+     g_look.classes_header = "# rac1-native: moby lights, emissive surfaces and materials for every level (the debug menu's \"for every level\")\n";
+-    char name[32];
+-    std::snprintf(name, sizeof name, "level%02d.txt", level);
++    const std::string name = level_file_name(level);
+     {
+         const rac1::ps2fpu::NearestScope nearest;  // (the numbers read as written: this thread runs toward zero)
+         // (a level mod's level, a session's section: its own file; every level's lines are its too)
+-        g_look.read(look_files(g_user_path, level_slot_base(level) >= 0 ? nullptr : name), look_files(classes_path(), "classes.txt"));
++        g_look.read(look_files(g_user_path, level_slot_base(level) >= 0 ? nullptr : name.c_str()), look_files(classes_path(), "classes.txt"));
+     }
+     look_notes();
+     bool any = false;
+@@ -4162,11 +4177,51 @@
+     if (g_user_level >= 0) user_load(g_user_level);
+ }
+ // orig: (host) see mrp_lighting.h
++std::string mrp_look_layer_path(bool classes, const std::string& mod) {
++    const int level = level_slot_of(static_cast<int>(draw_lw(0x0015ed84)));
++    if (level < 0) return "";
++    if (mod.empty()) return classes ? classes_path() : user_path(level);
++    if (!classes && level_slot_base(level) >= 0) return "";
++    for (const ModInfo* m : mods_active())
++        if (m->folder == mod) return (m->dir / "look" / (classes ? std::string("classes.txt") : level_file_name(level))).string();
++    return "";
++}
++// orig: (host) see mrp_lighting.h
++void mrp_look_text(const std::string& path, const std::string* text) {
++    {
++        std::scoped_lock lock(g_look_texts_m);
++        if (text != nullptr) g_look_texts[path] = *text;
++        else g_look_texts.erase(path);
++    }
++    g_section_lights_gen.fetch_add(1);  // (read again at the next picture)
++}
++// orig: (host) see mrp_lighting.h
++void mrp_look_texts_clear() {
++    {
++        std::scoped_lock lock(g_look_texts_m);
++        if (g_look_texts.empty()) return;
++        g_look_texts.clear();
++    }
++    g_section_lights_gen.fetch_add(1);
++}
++// orig: (host) see mrp_lighting.h
++rac::look::Look mrp_look_read() {
++    rac::look::Look l;
++    const int level = level_slot_of(static_cast<int>(draw_lw(0x0015ed84)));
++    if (level < 0) return l;
++    const rac1::ps2fpu::NearestScope nearest;
++    const std::string name = level_file_name(level);
++    l.read(look_files(user_path(level), level_slot_base(level) >= 0 ? nullptr : name.c_str()), look_files(classes_path(), "classes.txt"));
++    l.apply_classes(level_moby_classes());
++    return l;
++}
++// orig: (host) see mrp_lighting.h
+ bool mrp_user_lights_save() {
+     if (g_user_level < 0) return false;
+     const rac1::ps2fpu::NearestScope nearest;  // (the numbers written as they are: this thread runs toward zero)
+     const bool ok = g_look.save();  // (each entry to the file it came from, a mod's layer too; a line not edited as it was)
+     look_notes();
++    if (ok) mrp_look_texts_clear();  // (the edit mode's texts are in the files now)
+     return ok;
+ }
+ // orig: (host) see mrp_lighting.h
+diff --git a/src/game/render/mrp_lighting.h b/src/game/render/mrp_lighting.h
+--- a/src/game/render/mrp_lighting.h
++++ b/src/game/render/mrp_lighting.h
+@@ -64,6 +64,15 @@
+ // orig: (host) the level's file: written (true when it was), read again (the edits since the last save dropped)
+ bool mrp_user_lights_save();
+ void mrp_user_lights_reload();
++// orig: (host) the edit mode's look (src/host/edit_mode.cpp; the engine's docs/editor.md, "The look", K3). A layer of the level's
++// look: `classes` classes.txt's stack, else the level's file; `mod` a mod on in this run, "" the game's own file
++// - its path ("" when the level has no such layer: a level mod's level has its own file alone)
++std::string mrp_look_layer_path(bool classes, const std::string& mod);
++// - its text as the editor has it, in memory only (nullptr: the file's again); read by the next picture
++void mrp_look_text(const std::string& path, const std::string* text);
++void mrp_look_texts_clear();
++// - the level's look read apart from the one drawn (the same files and texts), every level's lines applied
++rac::look::Look mrp_look_read();
+ // orig: (host) a session's section (format 3, src/game/enhance/sections.h): its lights file instead of the level mod's
+ // level/lights.txt ("": the level's own again); read again by the render thread at its next frame
+ void mrp_user_lights_section(const std::string& path);
+diff --git a/src/host/edit_mode.cpp b/src/host/edit_mode.cpp
+--- a/src/host/edit_mode.cpp
++++ b/src/host/edit_mode.cpp
+@@ -6,6 +6,7 @@
+ #include <game/enhance/setpieces.h>
+ #include <game/hero/hero.h>
+ #include <game/ovl/moby_draw.h>
++#include <game/render/mrp_lighting.h>
+ #include <game/render/mrp_lod.h>
+ #include <game/render/mrp_world_static.h>
+ #include <game/render/render_toggles.h>
+@@ -36,6 +37,7 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
++#include <filesystem>
+ #include <string>
+ #include <map>
+ #include <set>
+@@ -85,6 +87,9 @@
+ float g_overlay_picture[2] = {0, 0};      // (their framebuffer's size)
+ std::string g_shot_file;                  // (a screenshot asked for: its file, written with the next picture)
+ bool g_held = false;                      // (held at the last host frame)
++struct LookAt { float x = 0.0f, y = 0.0f; int wait = 0; } g_look_at;  // (a look_at asked for, and the pictures before it is taken)
++bool g_look_click = false;                // (the window's left click is a look_at: the editor's look panel)
++constexpr int kLookAtPictures = 4;        // (the depth read back comes a picture or two late: dev_menu.cpp's Aim)
+ 
+ // The window's mouse (E5), while held: the left button selects or drags the gizmo, the right one turns the view
+ rac::edit::Overlay g_drawn;               // (the view of the picture last drawn: the gizmo hit where it is seen)
+@@ -485,6 +490,7 @@
+         g_reload_level = lv["level"].get<int32_t>();
+         g_undo.clear();
+         g_marks.clear();
++        mrp_look_texts_clear();
+         g_clock.play();
+         g_until_level = true;
+         g_until_id = g_reload_id.empty() ? std::to_string(g_reload_level) : g_reload_id;
+@@ -547,6 +553,60 @@
+         // {"file": path}: the next picture drawn saved there (a PPM); {"event": "shot", "file", "size"} once written
+         if (!q.contains("file") || !q["file"].is_string() || q["file"].get<std::string>().empty()) return err("shot: file");
+         g_shot_file = q["file"].get<std::string>();
++    } else if (cmd == "look") {
++        // the look's lines (the engine's rac::look), read apart from the ones drawn: each with its layer, its line's number,
++        // "live" (in the picture: not replaced, every level's line of a class this level has) and "overridden" (a later
++        // layer's line took its place)
++        if (!g_clock.paused() || g_clock.pending() != 0) return err("pause first: the game's memory is read while it is held");
++        if (lw(0x0015ed84) < 0) return err("look: no level");
++        const rac::look::Look lk = mrp_look_read();
++        const ps2fpu::NearestScope nearest;  // (the values written as they are: this thread runs toward zero)
++        json layers = json::array(), entries = json::array();
++        const auto stack = [&](const std::vector<rac::look::Look::Layer>& ls, const char* file) {
++            for (size_t k = 0; k < ls.size(); ++k) {
++                const auto& l = ls[k];
++                layers.push_back({{"file", file}, {"mod", k == 0 ? "" : l.file.name}, {"path", std::filesystem::absolute(l.file.path).string()},
++                                  {"exists", l.exists}, {"edited", l.file.text.has_value()}});
++                for (size_t n = 0; n < l.lines.size(); ++n) {
++                    const auto& ln = l.lines[n];
++                    if (std::holds_alternative<std::monostate>(ln.entry)) continue;
++                    json e{{"file", file}, {"mod", k == 0 ? "" : l.file.name}, {"line", n}, {"text", ln.text}, {"live", ln.live},
++                           {"overridden", ln.overridden}, {"value", rac::look::format(ln.entry)}};
++                    if (ln.folded_into >= 0) e["into"] = ln.folded_into;  // (an emissive line its material's line says: the glow there)
++                    entries.push_back(std::move(e));
++                }
++            }
++        };
++        stack(lk.level_layers(), "level");
++        stack(lk.classes_layers(), "classes");
++        a["enhanced"] = g_modern_shadows != 0;
++        a["layers"] = std::move(layers);
++        a["entries"] = std::move(entries);
++        a["notes"] = lk.notes;
++        json mods = json::array();
++        for (const ModInfo* m : mods_active()) mods.push_back(m->folder);
++        a["mods"] = std::move(mods);
++    } else if (cmd == "look_layer") {
++        if (g_modern_shadows == 0) return err("Graphics: Original (the look is drawn with Graphics: Enhanced)");
++        if (!q.contains("file") || !q["file"].is_string() || (q["file"] != "level" && q["file"] != "classes")) return err("look_layer: file \"level\" or \"classes\"");
++        if (!q.contains("text") || !(q["text"].is_string() || q["text"].is_null())) return err("look_layer: text, or null");
++        const std::string mod = q.contains("mod") && q["mod"].is_string() ? q["mod"].get<std::string>() : "";
++        const std::string path = mrp_look_layer_path(q["file"] == "classes", mod);
++        if (path.empty()) return err("look_layer: no such layer on this level: " + mod);
++        const std::string text = q["text"].is_string() ? q["text"].get<std::string>() : "";
++        mrp_look_text(path, q["text"].is_string() ? &text : nullptr);
++        a["path"] = std::filesystem::absolute(path).string();
++    } else if (cmd == "look_at") {
++        // {"x": -1..1, "y": -1..1}; or {"click": bool}: from now on the window's left click looks at its point instead of selecting
++        if (q.contains("click") && q["click"].is_boolean()) {
++            g_look_click = q["click"].get<bool>();
++            a["click"] = g_look_click;
++            return a.dump();
++        }
++        if (!g_held) return err("pause first: the picture is looked at while the game is held");
++        if (g_modern_shadows == 0) return err("Graphics: Original (the look is drawn with Graphics: Enhanced)");
++        g_look_at.x = std::clamp(q.value("x", 0.0f), -1.0f, 1.0f), g_look_at.y = std::clamp(q.value("y", 0.0f), -1.0f, 1.0f);
++        g_look_at.wait = kLookAtPictures;
+     } else if (cmd == "quit") {
+         g_quit = true;
+     } else {
+@@ -722,6 +782,12 @@
+         else drag_end();
+         return;
+     }
++    if (p.left && !was.left && !p.right && g_look_click) {
++        g_look_at.x = std::clamp(2.0f * (p.x - g_drawn_rect[0]) / g_drawn_rect[2] - 1.0f, -1.0f, 1.0f);
++        g_look_at.y = std::clamp(1.0f - 2.0f * (p.y - g_drawn_rect[1]) / g_drawn_rect[3], -1.0f, 1.0f);
++        g_look_at.wait = kLookAtPictures;
++        return;
++    }
+     if (p.left && !was.left && !p.right) {
+         drag_begin(p);
+         return;
+@@ -761,6 +827,42 @@
+     std::printf("[edit] reload: the mods' files read again\n");
+ }
+ 
++void picture_drawn() {
++    if (g_look_at.wait <= 0) return;
++    float w[3] = {0.0f, 0.0f, 0.0f};
++    const bool hit = mrp_lighting_screen_point(g_look_at.x * 0.5f + 0.5f, g_look_at.y * 0.5f + 0.5f, w);
++    if (--g_look_at.wait > 0) return;
++    json ev{{"event", "look_at"}, {"x", g_look_at.x}, {"y", g_look_at.y}, {"point", nullptr}};
++    if (hit) {  // (as the debug menu's Lights tab, dev_menu.cpp aim_take)
++        const glm::vec3 p(w[0], w[1], w[2]), to_cam = render_camera_position() - p;
++        const SurfacePick sp = mrp_world_surface_at(w, std::max(0.5f, 0.02f * glm::length(to_cam)));
++        const LightPick lp = mrp_lighting_pick(w);
++        glm::vec3 n = glm::length(to_cam) > 0.0f ? glm::normalize(to_cam) : glm::vec3(0.0f, 0.0f, 1.0f);
++        if (sp.kind >= 0) {
++            n = glm::vec3(sp.normal[0], sp.normal[1], sp.normal[2]);
++            if (glm::dot(n, to_cam) < 0.0f) n = -n;
++            ev["surface"] = {{"kind", mrp_emissive_kind_name(sp.kind)}, {"class", sp.o_class}, {"tex", sp.tex}, {"textures", sp.ntex}, {"dist", sp.dist}};
++        }
++        ev["point"] = pos_json(w);
++        ev["normal"] = json::array({n.x, n.y, n.z});
++        json objects = json::array();
++        if (lp.moby) {
++            json m{{"kind", "moby"}, {"class", lp.moby_class}, {"off", pos_json(lp.moby_off)}, {"dist", lp.moby_dist}};
++            if (lp.moby_joint >= 0) m["joint"] = lp.moby_joint, m["joint_off"] = pos_json(lp.moby_joint_off);
++            json tex = json::array();
++            const uint32_t used = mrp_moby_class_local_textures(lp.moby_class);
++            for (int t = 0; t < 32; ++t)
++                if (((used >> t) & 1u) != 0) tex.push_back(t);
++            m["textures"] = std::move(tex);
++            objects.push_back(std::move(m));
++        }
++        if (lp.tie) objects.push_back({{"kind", "tie"}, {"class", lp.tie_class}, {"off", pos_json(lp.tie_off)}});
++        if (lp.shrub) objects.push_back({{"kind", "shrub"}, {"class", lp.shrub_class}, {"off", pos_json(lp.shrub_off)}});
++        ev["objects"] = std::move(objects);
++    }
++    g_link.broadcast(ev.dump());
++}
++
+ const char* shot_wanted() { return g_on && !g_shot_file.empty() ? g_shot_file.c_str() : nullptr; }
+ void shot_done(int w, int h) {
+     g_link.broadcast(json{{"event", "shot"}, {"file", g_shot_file}, {"size", json::array({w, h})}, {"frame", g_last_frame},
+@@ -792,6 +894,7 @@
+     }
+     if (stopped) g_link.broadcast(json{{"event", "paused"}, {"frame", frame}}.dump());
+     g_link.poll([frame](int, const std::string& line) { return answer(line, frame); });
++    if (g_link.clients() == 0) g_look_click = false;
+     if (g_link.clients() < g_clients_seen && g_link.clients() == 0 && !g_clock.paused()) {
+         g_clock.pause();  // (the editor gone while the game played: held, not running on alone)
+         g_until_level = false;
+diff --git a/src/host/edit_mode.h b/src/host/edit_mode.h
+--- a/src/host/edit_mode.h
++++ b/src/host/edit_mode.h
+@@ -17,6 +17,13 @@
+ //                                            disk), held after its start
+ //   {"cmd":"mouse","x":..,"y":..,"left":b,"right":b}  (held only) the window's mouse, as if it were there (E5)
+ //   {"cmd":"shot","file":path}               the next picture drawn saved (a PPM): {"event":"shot",...} once written
++//   {"cmd":"look"}                           (held only) the level's lights, materials and sky: the layers (the game's files, the
++//                                            mods' look/) and every line of theirs, what each replaces merged (K3)
++//   {"cmd":"look_layer","file":"level"|"classes","mod":<folder or "">,"text":<text or null>}  (Graphics: Enhanced only) that
++//                                            layer's text in place of its file, in memory only; null: the file's again
++//   {"cmd":"look_at","x":x,"y":y}            (held only) the surface and the objects under that point of the picture:
++//                                            {"event":"look_at",...} a few pictures later (the depth is read back); "click":true
++//                                            instead of x, y: the window's left click does it, in place of selecting
+ //   {"cmd":"quit"}                           the game ends
+ // Each answer is one line of JSON ({"ok":true,...} or {"ok":false,"error":...}); the game also sends events:
+ // {"event":"paused","frame":F} when a step or a play's until ends, {"event":"level_loaded",...} with the level's start.
+@@ -87,6 +94,8 @@
+ // orig: (host) a screenshot the editor asked for (`shot`): its file, or nullptr; shot_done once written (its size)
+ const char* shot_wanted();
+ void shot_done(int w, int h);
++// orig: (host) a picture was drawn (K3): a look_at asked for taken once its depth is read back
++void picture_drawn();
+ 
+ }  // namespace rac1::edit_mode
+ 
+diff --git a/src/host/orig_main.cpp b/src/host/orig_main.cpp
+--- a/src/host/orig_main.cpp
++++ b/src/host/orig_main.cpp
+@@ -4038,6 +4038,7 @@
+                     q = *e == ',' ? e + 1 : e;
+                 }
+             }
++            if (edit) rac1::edit_mode::picture_drawn();  // (the edit mode's `look_at`)
+             if (const char* f = edit ? rac1::edit_mode::shot_wanted() : nullptr) {  // (the edit mode's `shot`: this picture)
+                 save_ppm(f, w, h);
+                 rac1::edit_mode::shot_done(w, h);

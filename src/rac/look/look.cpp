@@ -468,19 +468,20 @@ void Look::read_layer(Layer& l, bool base, bool classes) {
     l.bytes.clear();
     l.lines.clear();
     std::ifstream in(l.file.path, std::ios::binary);
-    l.exists = in.good();
+    l.exists = in.good() || l.file.text.has_value();
     if (!l.exists) return;
-    l.bytes.assign(std::istreambuf_iterator<char>(in), {});
-    for (size_t at = 0; at < l.bytes.size();) {
-        const size_t nl = l.bytes.find('\n', at);
+    if (in.good()) l.bytes.assign(std::istreambuf_iterator<char>(in), {});
+    const std::string& from = l.file.text ? *l.file.text : l.bytes;  // (bytes: the file's still, so save() writes a text not saved yet)
+    for (size_t at = 0; at < from.size();) {
+        const size_t nl = from.find('\n', at);
         Line ln;
-        ln.text = l.bytes.substr(at, nl == std::string::npos ? nl : nl - at);
+        ln.text = from.substr(at, nl == std::string::npos ? nl : nl - at);
         if (nl != std::string::npos) ln.end = "\n";
         while (!ln.text.empty() && ln.text.back() == '\r') {
             ln.text.pop_back();
             ln.end.insert(0, "\r");
         }
-        at = nl == std::string::npos ? l.bytes.size() : nl + 1;
+        at = nl == std::string::npos ? from.size() : nl + 1;
         ln.entry = parse_line(ln.text);
         if (base && std::holds_alternative<Remove>(ln.entry)) ln.entry = {};
         if (classes) {  // (every level's: the mobys' alone, the same class on every level)

@@ -27,6 +27,7 @@
 // Text and floats: the conversions follow the thread's rounding mode, so a game whose threads round toward zero holds its
 // own round-to-nearest scope around read() and save() (rac1: ps2fpu::NearestScope). No global state; not thread-safe.
 
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -162,6 +163,7 @@ std::string format(const Entry& e);
 struct File {
     std::string name;  // whose it is ("shipped", a mod's), for the messages and an editor
     std::string path;
+    std::optional<std::string> text{};  // its content, in place of the file's (an editor's, not saved yet); save() writes the file
 };
 
 class Look {
