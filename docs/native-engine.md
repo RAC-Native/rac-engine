@@ -160,7 +160,13 @@ in (`PipeKey::stencil`, `ImageKind::DepthStencil`). `tests/scene/run_gpu.sh` che
 face the view (`Sky` in the scene contract; a level's shells go to the GPU once, a frame sends its stars and a matrix a shell). It
 lies as far as the depth goes and is drawn between what covers and what mixes (`WorldRenderer::draw`'s `between`), so only the
 pixels where the sky is seen are shaded: the games draw it first, all of it, several layers of the whole screen.
-`tests/scene/run_gpu.sh` checks it.
+`tests/scene/run_gpu.sh` checks it. The sky's textures are drawn in perspective; the PS2 bent them inside each triangle (Q = 1), a
+few pixels at the sides of a wide picture.
+
+**N4, the effects, first version, 2026-12-14.** `rac/scene/effect_renderer.h`: `EffectQuad` in the scene contract is a flat thing in
+the world with its own corners, turned to the view or not, or a line; it says itself at what depths it fades. A frame's are one
+buffer and the shader makes their vertices. What adds light and what covers are the same blend (the colour by its alpha already), so
+quads of both kinds keep their order in one draw; only a texture in another image ends it. `tests/scene/run_gpu.sh` checks it.
 
 Next: RAC1's adapter (its level to `WorldLevel` and `WorldMeshes`, then its objects to `Object` and `ObjectMeshes`) behind its
 switch, and the comparison there.

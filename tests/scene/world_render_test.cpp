@@ -2,6 +2,7 @@
 // world_render_test <dir of the .spv> <GPU index> [bench]; run_gpu.sh builds and runs it.
 #include <rac/scene/object_renderer.h>
 #include <rac/scene/shadow_renderer.h>
+#include <rac/scene/effect_renderer.h>
 #include <rac/scene/sky_renderer.h>
 #include <rac/scene/world_renderer.h>
 
@@ -644,6 +645,79 @@ void sky(gpu::Device& dev) {
     dev.wait_idle();
 }
 
+constexpr gpu::ShaderId kEffectFirst = kSkyFirst + kSkyShaders;
+
+// Effects before and behind a green wall, with each way of the depth
+void effects(gpu::Device& dev) {
+    Bench t(dev, W, H);
+    Made L;
+    Mesh wall;
+    wall.part[0] = L.quad(10, 0, Surface::Opaque);
+    L.add_class(WorldKind::Shrub, wall);
+    L.add({-12, 0, 20}, kGreen, kGreen);
+    L.instances.back().bounds = {{-12, 0, 20}, 15};
+    WorldRenderer world(dev, 1, 2);
+    EffectRenderer r(dev, kEffectFirst, 2);
+    std::string error;
+    const Texture tex[1] = {{t.tex, {0, 0, 1, 1}}};
+    if (!world.load(L.level(), {L.vertices, L.terrain, L.indices, L.ranges, L.meshes, tex, {}, L.colours}, error)) return check(false, error.c_str());
+    const EffectTexture textures[] = {{tex[0], 0}, {{t.tex, {1, 0, 1, 1}}, 0}};  // (the second: another sampler, so another draw)
+    r.textures(textures);
+    std::vector<EffectQuad> q;
+    const auto add = [&](Vec3 at, float half, std::uint32_t rgba, bool adds, EffectQuad::Shape shape = EffectQuad::Shape::Flat, std::int32_t texture = -1) -> EffectQuad& {
+        EffectQuad e;
+        e.at = at, e.shape = shape, e.adds = adds, e.texture = texture;
+        for (int i = 0; i < 4; ++i) e.corner[i] = {(i & 1) ? half : -half, (i & 2) ? half : -half, 0}, e.rgba[i] = rgba;
+        q.push_back(e);
+        return q.back();
+    };
+    using Shape = EffectQuad::Shape;
+    add({-5, 0, 25}, 1, 0x80808080u, false);                   // behind the wall
+    add({-5, 4, 10}, 1, 0x40000080u, false);                   // half red before it
+    add({0, 0, 10}, 1, 0x80000080u, true, Shape::Flat, 0);     // red,
+    add({0, 0, 10}, 1, 0x80008000u, true, Shape::Facing, 1);   // and green added to it,
+    add({0, 0, 10}, 0.5f, 0x40800000u, false);                 // half blue over them in the middle
+    add({4, 0, 10}, 1, 0x80808080u, true).fade_near = 8, q.back().fade_in = 4;
+    add({4, 4, 10}, 1, 0x80808080u, true).fade_far = 14, q.back().fade_out = 16;
+    add({4, -4, 10}, 1, 0x80808080u, true).nearest = 11;
+    add({0, 5, 10}, 2, 0x80808080u, true, Shape::Facing).ease = 10;  // half its size
+    EffectQuad& line = add({0, -6, 10}, 0, 0x80000080u, false, Shape::Line);
+    line.corner[0] = {-3, 0, 0}, line.corner[1] = {3, 0, 0}, line.rgba[1] = 0x80800000u, line.width = 0.05f;
+    for (const bool reversed : {true, false}) {
+        View view;
+        view.right = {1, 0, 0}, view.up = {0, -1, 0}, view.forward = {0, 0, 1};
+        view.tan_x = kAspect, view.tan_y = 1;
+        if (!reversed) view.depth = {false, 1000.0f / 999.9f, -0.1f * 1000.0f / 999.9f};
+        DrawList list;
+        cull_world(L.level(), view, list);
+        dev.wait_slot(0);
+        dev.begin_slot(0);
+        world.begin_frame(0, {});
+        if (!r.begin_frame(0, q)) check(false, "begin_frame");
+        const float clear[4] = {0, 0, 0, 1}, far = reversed ? 0.0f : 1.0f;
+        dev.begin_rendering(t.target, t.depth, clear, &far);
+        dev.set_viewport(0, 0, static_cast<float>(W), static_cast<float>(H), 0, 1);
+        dev.set_scissor({0, 0, W, H});
+        if (!world.draw(view, list) || !r.draw(view, 0, 3) || !r.draw(view, 3)) check(false, "draw");
+        dev.end_rendering();
+        dev.read_image(t.target, t.back, 0);
+        dev.submit_slot(0);
+        dev.wait_slot(0);
+        const auto to = [&](float x, float y) { return t.at_point(view, {x, y, 10}); };
+        check(is(t.at_point(view, {-5, 0, 25}), 0, 255, 0), "an effect behind the wall is hidden");
+        check(is(to(-5, 4), 128, 127, 0, 3), "one before it covers as much as its alpha says");
+        check(is(to(0.75f, 0), 255, 255, 0), "two add their light");
+        check(is(to(0.2f, 0), 127, 127, 128, 3), "one that covers, over what adds: their order");
+        check(is(to(4, 0), 128, 128, 128, 3), "faded for being near");
+        check(is(to(4, 4), 64, 64, 64, 3), "faded for being far");
+        check(is(to(4, -4), 0, 0, 0), "too near to be drawn");
+        check(is(to(0.8f, 5), 255, 255, 255) && is(to(1.2f, 5), 0, 0, 0), "the size of one that faces the view, eased");
+        check(is(to(-2, -6.3f), 212, 0, 43, 10) && is(to(2, -5.7f), 43, 0, 212, 10), "a line, from one colour to the other");
+        check(is(to(0, -6.7f), 0, 0, 0) && is(to(0, -5.3f), 0, 0, 0), "its width");
+    }
+    dev.wait_idle();
+}
+
 int main(int argc, char** argv) {
     if (argc < 3) return 2;
     const std::string dir = argv[1];
@@ -655,7 +729,8 @@ int main(int argc, char** argv) {
                             gs = file(dir + "/world_fringe.frag.spv"), ts = file(dir + "/terrain.vert.spv"), is = file(dir + "/stand_in.vert.spv"),
                             os = file(dir + "/object.vert.spv"), sv = file(dir + "/shadow.vert.spv"), sc = file(dir + "/shadow_cover.vert.spv"),
                             sf = file(dir + "/shadow.frag.spv"), kv = file(dir + "/sky.vert.spv"), kf = file(dir + "/sky.frag.spv"),
-                            pv = file(dir + "/sky_sprite.vert.spv"), pf = file(dir + "/sky_sprite.frag.spv");
+                            pv = file(dir + "/sky_sprite.vert.spv"), pf = file(dir + "/sky_sprite.frag.spv"), ev = file(dir + "/effect.vert.spv"),
+                            ef = file(dir + "/effect.frag.spv");
     const gpu::ShaderBlob blobs[] = {{1 + kWorldVert, gpu::ShaderStage::Vertex, vs.data(), vs.size()},
                                      {1 + kWorldFrag, gpu::ShaderStage::Fragment, fs.data(), fs.size()},
                                      {1 + kWorldCutoutFrag, gpu::ShaderStage::Fragment, cs.data(), cs.size()},
@@ -669,7 +744,9 @@ int main(int argc, char** argv) {
                                      {kSkyFirst + kSkyVert, gpu::ShaderStage::Vertex, kv.data(), kv.size()},
                                      {kSkyFirst + kSkySpriteVert, gpu::ShaderStage::Vertex, pv.data(), pv.size()},
                                      {kSkyFirst + kSkyFrag, gpu::ShaderStage::Fragment, kf.data(), kf.size()},
-                                     {kSkyFirst + kSkySpriteFrag, gpu::ShaderStage::Fragment, pf.data(), pf.size()}};
+                                     {kSkyFirst + kSkySpriteFrag, gpu::ShaderStage::Fragment, pf.data(), pf.size()},
+                                     {kEffectFirst + kEffectVert, gpu::ShaderStage::Vertex, ev.data(), ev.size()},
+                                     {kEffectFirst + kEffectFrag, gpu::ShaderStage::Fragment, ef.data(), ef.size()}};
     gpu::ShaderTable table;
     table.blobs = blobs, table.count = std::size(blobs);
     auto dev = rac::vk::create_gpu_device(vk.c);
@@ -678,6 +755,7 @@ int main(int argc, char** argv) {
     objects(*dev);
     shadows(*dev);
     sky(*dev);
+    effects(*dev);
     if (argc > 3) bench(*dev);
     std::printf("[world] %s\n", g_bad == 0 ? "passed" : "FAILED");
     return g_bad != 0;
