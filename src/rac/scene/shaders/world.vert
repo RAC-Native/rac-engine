@@ -8,7 +8,7 @@ struct Vertex { float px, py, pz, u, v; uint colour, layer, detail, parent_a, pa
 struct Vertex { float px, py, pz, dx, dy, dz, u, v; uint colours, layer; };
 #endif
 struct Place { float m[12]; };
-struct Seen { uint instance, colours; float morph; uint alpha_clear; };  // (16 bits each: its fade, what the fog leaves)
+struct Seen { uint instance, colours; float morph; uint alpha_clear; float sway_x, sway_y; };  // (alpha_clear: 16 bits each, its fade, what the fog leaves)
 struct StandIn { float width, height; uint colour, pad; };
 layout(std430, binding = 0) readonly buffer Vertices { Vertex vertices[]; };
 layout(std430, binding = 1) readonly buffer Places { Place places[]; };
@@ -67,7 +67,9 @@ void main() {
     gl_Position = clip * vec4(place(p, vec3(0.0)) + vec3(to * v.px + vec2(to.y, -to.x) * v.py * w.width, v.pz * w.height), 1.0);
     colour = vec4(unpackUnorm4x8(w.colour).rgb * (255.0 / 128.0), 1.0);
 #else
-    gl_Position = clip * vec4(place(p, vec3(v.px, v.py, v.pz) + vec3(v.dx, v.dy, v.dz) * s.morph), 1.0);
+    vec3 at = place(p, vec3(v.px, v.py, v.pz) + vec3(v.dx, v.dy, v.dz) * s.morph);
+    at.xy += vec2(s.sway_x, s.sway_y) * (at.z - p.m[11]);  // (the wind: by its height over its place)
+    gl_Position = clip * vec4(at, 1.0);
     vec4 c0 = unpackUnorm4x8(colours[s.colours + (v.colours & 1023u)]);
     vec4 c1 = unpackUnorm4x8(colours[s.colours + ((v.colours >> 10) & 1023u)]);
     vec4 c2 = unpackUnorm4x8(colours[s.colours + ((v.colours >> 20) & 1023u)]);

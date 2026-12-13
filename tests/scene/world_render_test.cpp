@@ -110,12 +110,12 @@ struct Bench {
         dev.destroy(target), dev.destroy(depth), dev.destroy(tex), dev.destroy(staging), dev.destroy(back);
     }
     // The view's picture, on the next slot
-    void frame(WorldRenderer& r, const WorldLevel& level, const View& v, std::span<const Relit> relit = {}, bool read = true) {
+    void frame(WorldRenderer& r, const WorldLevel& level, const View& v, std::span<const Relit> relit = {}, bool read = true, const Wind& wind = {}) {
         static DrawList list;
         cull_world(level, v, list);
         dev.wait_slot(at);
         dev.begin_slot(at);
-        r.begin_frame(at, relit);
+        r.begin_frame(at, relit, wind);
         const float clear[4] = {0, 0, 0, 1}, far = 0.0f;
         dev.pass_begin(0, "world");
         dev.begin_rendering(target, depth, clear, &far);
@@ -284,6 +284,37 @@ void pixels(gpu::Device& dev) {
     check(r.load(M.level(), mm, error), "another level in its place");
     t.frame(r, M.level(), v);
     check(r.stats().draws == 1 && r.stats().instances == 9000, "nine thousand of one mesh: one draw");
+
+    // the wind, the view along y and z up: posts 2 high standing on their places, the second loose, the third out of the reach
+    Made P;
+    Mesh post;
+    post.part[0] = P.quad(1, 0, Surface::Opaque);
+    for (int i = 0; i < 4; ++i) P.vertices[static_cast<std::size_t>(i)].pos = {(i & 1) ? 0.3f : -0.3f, 0, (i & 2) ? 2.0f : 0.0f};
+    P.add_class(WorldKind::Shrub, post).sway = 1;
+    P.add({-3, 10, 0}, kRed, kRed);
+    P.add({0, 30, 0}, kBlue, kBlue);
+    P.add_class(WorldKind::Shrub, post).sway = 2;
+    P.add({3, 10, 0}, kGreen, kGreen);
+    const WorldMeshes pm{P.vertices, {}, P.indices, P.ranges, P.meshes, tex, {}, P.colours};
+    check(r.load(P.level(), pm, error), "the posts on the GPU");
+    View up;
+    up.up = {0, 0, 1}, up.forward = {0, 1, 0}, up.tan_x = 0.6f * kAspect, up.tan_y = 0.6f;
+    const auto see = [&](Vec3 p) { return t.at_point(up, p); };
+    t.frame(r, P.level(), up);
+    check(is(see({-3, 10, 1.9f}), 255, 0, 0) && is(see({3, 10, 1.9f}), 0, 255, 0) && is(see({0, 30, 1.9f}), 0, 0, 255), "no wind: upright");
+    Wind wind;
+    wind.lean = 1, wind.gust_x = 0.8f, wind.stiff = 0.5f, wind.reach = 20;
+    // (at 10.4 of 20 the fade leaves 0.73: the loose one leans by 0.58 a unit of height, the stiff one by 0.29)
+    t.frame(r, P.level(), up, {}, true, wind);
+    check(is(see({-3, 10, 0.05f}), 255, 0, 0) && is(see({-2.45f, 10, 1.9f}), 255, 0, 0) && is(see({-3.1f, 10, 1.9f}), 0, 0, 0), "a steady wind leans a stiff one from its foot");
+    check(is(see({3, 10, 0.05f}), 0, 255, 0) && is(see({4.1f, 10, 1.9f}), 0, 255, 0) && is(see({3.6f, 10, 1.9f}), 0, 0, 0), "and a loose one twice as much");
+    check(is(see({0, 30, 1.9f}), 0, 0, 255), "not what is out of its reach");
+    wind.lean = 0, wind.flutter = 0.8f;  // (round: to +x at the start; half a turn later, after 128, to -x, and as far along y)
+    t.frame(r, P.level(), up, {}, true, wind);
+    const bool right = is(see({-2.45f, 10, 1.9f}), 255, 0, 0);
+    wind.time = 128;
+    t.frame(r, P.level(), up, {}, true, wind);
+    check(right && is(see({-3.5f, 10.5f, 1.8f}), 255, 0, 0) && is(see({-2.9f, 10.5f, 1.8f}), 0, 0, 0), "the flutter, there and back");
 }
 
 constexpr gpu::ShaderId kObjectVert = 1 + kWorldShaders;

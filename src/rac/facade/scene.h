@@ -61,7 +61,7 @@ struct Box {
 struct WorldClass {
     WorldKind kind = WorldKind::Tie;
     bool hidden = false;
-    std::uint8_t sway = 0;               // 0 still; else how the wind moves it
+    std::uint8_t sway = 0;               // 0 still; 1 stiff (Wind::stiff of it); 2 loose, its flutter twice as fast
     bool has_far = false;                // (Shrub) a far stand-in exists
     std::uint32_t first_instance = 0, instance_count = 0;  // its instances, one after another in WorldLevel::instances
     float max_distance = 3.0e38f;        // no instance is drawn farther, whatever its own distance
@@ -79,7 +79,7 @@ struct WorldInstance {
     float far_switch = 0;                // (Shrub with has_far) the depth where the stand-in starts to replace it; 0: always it.
                                          // (Terrain) not 0: drawn in detail 2 whatever its depth
     std::uint8_t zone = 0, zone_groups = 0xff;  // seen when View::zones[zone] has one of the groups
-    std::uint16_t pad = 0;
+    std::uint16_t phase = 0;             // (its class sways) its own, so that no two move together: 0 .. 511
     std::uint32_t colours = 0;           // its first colour in the level's table (kept on the GPU; Frame::relit says what changed)
 };
 static_assert(sizeof(WorldInstance) == 32);
@@ -92,6 +92,17 @@ struct WorldLevel {
 };
 
 // ---- one frame ----
+// The wind leans what sways along the ground by so much a unit of height: two gusts over each other lean it one way, a flutter turns
+// round it. It fades out with the square of the distance
+struct Wind {
+    float time = 0;                  // in 60ths of a second (any fraction: the swing is smooth at every frame rate)
+    float lean = 0;                  // the gusts' strength
+    float gusts = 0;                 // how much of it comes and goes: 0 steady, 1 all of it
+    float gust_x = 0, gust_y = 0;    // where the gusts lean to
+    float flutter = 0;
+    float stiff = 1;                 // what a class of sway 1 takes of it all
+    float reach = 0;                 // beyond this distance nothing moves
+};
 struct Relit {  // colours the game changed since the last frame (first: in the level's table)
     std::uint32_t first = 0;
     std::span<const std::uint32_t> rgba;
@@ -128,7 +139,7 @@ struct Frame {
     std::span<const Object> objects;
     std::span<const Placement> joints;  // model space to posed model space
     std::span<const Relit> relit;
-    float wind_time = 0;
+    Wind wind;
 };
 
 }  // namespace rac::scene

@@ -118,7 +118,7 @@ fade, for any aspect, and groups them for instanced and indirect draws. No game 
 
 **The drawing half of N2, first version, 2026-12-13.** `rac/scene/world_renderer.h` draws what `cull_world` chose on
 `rac::gpu::Device`. A level's vertices, indices, placements and colours go to the GPU at its load; a frame sends the colours that
-changed and 16 bytes for each thing drawn. Instances of one mesh are one draw. The depth is reversed floating point. The vertex
+changed and 24 bytes for each thing drawn (the wind leans a thing there, from a smooth clock, so it has no steps at any frame rate). Instances of one mesh are one draw. The depth is reversed floating point. The vertex
 shader does the morph between details, the colours and the fog. A tie morphs as a whole; a terrain vertex by its own depth, to
 the middle of two of the next detail's that may be on their way too, as the original's program does, so chunks of different
 details meet without cracks.
@@ -130,9 +130,11 @@ details meet without cracks.
   original's.
 - On real data, without running the game: eight memory snapshots of five of RAC1's levels, their models, textures and colours
   converted by a scratch tool, drawn on the 890M. The pictures show the levels' terrain, buildings and plants, whole to the eye.
-- Not done: the comparison with the game's present picture; the far shrubs' own textures (they are only in the level's GS memory,
-  a game's adapter reads them there; the drawing itself is tested); wind; point lights and the enhanced lighting. No game uses it
-  yet.
+- In RAC1 (its branch native/world-renderer, `RAC1_NATIVE_WORLD=check`, off by default), 2026-12-13: the game's level, mobys and
+  camera converted each checked frame and drawn beside the game's own picture, six frames of levels 0, 3 and 8 on the 890M, 2560x720:
+  the world's colours differ by 0.2 to 0.9 of 255 on average, the mobys' by 0.1 to 1.8; at most 0.07 % of the pixels have the world in
+  one picture only. The plants the wind moves were still in the engine's.
+- Not done: the same inside the game's frame; point lights and the enhanced lighting. No game uses it yet.
 
 The world alone on the 890M, the same five levels, 600 frames each, GPU median: 1.1 to 1.5 ms at 3440x1440, 1.7 to 2.3 ms at
 5120x1440, the worst frame 2.7 ms; choosing and recording 0.08 to 0.18 ms on one core.
