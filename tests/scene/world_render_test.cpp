@@ -3,6 +3,7 @@
 #include <rac/scene/object_renderer.h>
 #include <rac/scene/shadow_renderer.h>
 #include <rac/scene/effect_renderer.h>
+#include <rac/scene/surface_renderer.h>
 #include <rac/scene/sky_renderer.h>
 #include <rac/scene/world_renderer.h>
 
@@ -775,6 +776,87 @@ void slant(gpu::Device& dev) {
     dev.destroy(stripes), dev.destroy(from);
 }
 
+constexpr gpu::ShaderId kSurfaceFirst = kEffectFirst + kEffectShaders;
+
+// Surfaces over one another: what each mix, the fog, the cut, the turning texture and the depth do; added in two goes
+void surfaces(gpu::Device& dev) {
+    Bench t(dev, W, H);
+    gpu::Image* im = dev.make_image(gpu::ImageKind::Texture, 2, 1, 2, 1);  // red and green; blue, the second half of it half there
+    gpu::Buffer* from = dev.make_buffer(gpu::BufferKind::Staging, 16);
+    const std::uint32_t px[4] = {0xff0000ffu, 0xff00ff00u, 0xffff0000u, 0x40ff0000u};
+    std::memcpy(from->ptr, px, sizeof px);
+    dev.begin_slot(0);
+    dev.upload_image(im, 0, 0, from, 0), dev.upload_image(im, 1, 0, from, 8);
+    dev.sample(im);
+    dev.submit_slot(0);
+    dev.wait_slot(0);
+    SurfaceRenderer r(dev, kSurfaceFirst, 2);
+    const EffectTexture tex[] = {{{im, {0, 0, 0, 0}}, 0}, {{im, {0, 0, 0, 0}}, 1}};
+    r.textures(tex);
+    std::vector<SurfaceVertex> v;
+    std::vector<SurfaceBatch> b;
+    const auto add = [&](float x, float y, float z, std::uint32_t rgba, SurfaceBatch::Mix mix, std::int32_t texture = -1) -> SurfaceBatch& {
+        SurfaceBatch s;
+        s.first = static_cast<std::uint32_t>(v.size()), s.count = 6, s.mix = mix, s.texture = texture;
+        for (const int c : {0, 1, 2, 2, 1, 3}) {
+            SurfaceVertex a;
+            a.at = {x + ((c & 1) ? 1.0f : -1.0f), y + ((c & 2) ? 1.0f : -1.0f), z}, a.rgba = rgba;
+            a.uv[0] = (c & 1) ? 4.0f : 3.0f, a.uv[1] = (c & 2) ? 1.0f : 0.0f;  // (repeated)
+            v.push_back(a);
+        }
+        b.push_back(s);
+        return b.back();
+    };
+    using Mix = SurfaceBatch::Mix;
+    add(0, 0, 10, 0x20000080u, Mix::Solid).writes_depth = true;  // red, whatever its alpha
+    add(0, 0, 11, 0x80808080u, Mix::Covers);                     // hidden by it
+    add(0, 0, 9, 0x40800000u, Mix::Covers);                      // half blue over it
+    add(4, 0, 10, 0x80808080u, Mix::Covers, 0);                  // the texture
+    SurfaceBatch& turning = add(-4, 0, 10, 0x80808080u, Mix::Solid, 0);
+    turning.next = 1, turning.turned = 0.25f;
+    add(0, 4, 10, 0x80808080u, Mix::Adds).opacity = 0.5f;
+    add(4, 4, 10, 0x80808080u, Mix::Covers, 1).cut = 0.75f;
+    const std::size_t first_vertices = v.size(), first_batches = b.size();
+    SurfaceBatch& fogged = add(-4, 4, 10, 0x80000080u, Mix::Solid);
+    fogged.fog_colour = {0, 1, 0}, fogged.clear_most = 0.75f;
+    add(8, 0, 10, 0x10808080u, Mix::Solid, 1).texture_alpha = false;
+    for (const bool reversed : {true, false})
+        for (int slot = 0; slot < 2; ++slot) {
+            View view;
+            view.right = {1, 0, 0}, view.up = {0, -1, 0}, view.forward = {0, 0, 1};
+            view.tan_x = kAspect, view.tan_y = 1;
+            if (!reversed) view.depth = {false, 1000.0f / 999.9f, -0.1f * 1000.0f / 999.9f};
+            dev.wait_slot(slot);
+            dev.begin_slot(slot);
+            r.begin_frame(slot);
+            const float clear[4] = {0, 0, 0, 1}, far = reversed ? 0.0f : 1.0f;
+            dev.begin_rendering(t.target, t.depth, clear, &far);
+            dev.set_viewport(0, 0, static_cast<float>(W), static_cast<float>(H), 0, 1);
+            dev.set_scissor({0, 0, W, H});
+            check(r.add({v.data(), first_vertices}, {b.data(), first_batches}) == 0 && r.draw(view), "the first go");
+            std::vector<SurfaceBatch> rest(b.begin() + static_cast<std::ptrdiff_t>(first_batches), b.end());
+            for (SurfaceBatch& s : rest) s.first -= static_cast<std::uint32_t>(first_vertices);
+            const std::uint32_t at = r.add(std::span(v).subspan(first_vertices), rest);
+            check(at == first_batches && r.draw(view, at), "the second");
+            std::vector<SurfaceVertex> many(9000, v[0]);  // (more than the buffer has left: another, and what is drawn stays)
+            SurfaceBatch none;
+            check(r.add(many, {&none, 1}) == b.size() && r.draw(view, static_cast<std::uint32_t>(b.size())), "many more");
+            dev.end_rendering();
+            dev.read_image(t.target, t.back, 0);
+            dev.submit_slot(slot);
+            dev.wait_slot(slot);
+            const auto to = [&](float x, float y) { return t.at_point(view, {x, y, 10}); };
+            check(is(to(0, 0), 128, 0, 127, 3), "a solid one hides what is farther, one that covers goes over it");
+            check(is(to(3.5f, 0), 255, 0, 0) && is(to(4.5f, 0), 0, 255, 0), "its texture, repeated");
+            check(is(to(-4.5f, 0), 191, 0, 64, 3) && is(to(-3.5f, 0), 0, 191, 64, 3), "a texture on its way to another");
+            check(is(to(0, 4), 128, 128, 128, 3), "light added by a given share");
+            check(is(to(3.5f, 4), 0, 0, 255) && is(to(4.5f, 4), 0, 0, 0), "cut where there is little of it");
+            check(is(to(-4, 4), 191, 64, 0, 3), "the fog's most left");
+            check(is(to(8.5f, 0), 0, 0, 255), "the texture's alpha left out");
+        }
+    dev.wait_idle();
+    dev.destroy(im), dev.destroy(from);
+}
 int main(int argc, char** argv) {
     if (argc < 3) return 2;
     const std::string dir = argv[1];
@@ -787,7 +869,7 @@ int main(int argc, char** argv) {
                             os = file(dir + "/object.vert.spv"), sv = file(dir + "/shadow.vert.spv"), sc = file(dir + "/shadow_cover.vert.spv"),
                             sf = file(dir + "/shadow.frag.spv"), kv = file(dir + "/sky.vert.spv"), kf = file(dir + "/sky.frag.spv"),
                             pv = file(dir + "/sky_sprite.vert.spv"), pf = file(dir + "/sky_sprite.frag.spv"), ev = file(dir + "/effect.vert.spv"),
-                            ef = file(dir + "/effect.frag.spv");
+                            ef = file(dir + "/effect.frag.spv"), uv = file(dir + "/surface.vert.spv"), uf = file(dir + "/surface.frag.spv");
     const gpu::ShaderBlob blobs[] = {{1 + kWorldVert, gpu::ShaderStage::Vertex, vs.data(), vs.size()},
                                      {1 + kWorldFrag, gpu::ShaderStage::Fragment, fs.data(), fs.size()},
                                      {1 + kWorldCutoutFrag, gpu::ShaderStage::Fragment, cs.data(), cs.size()},
@@ -803,7 +885,9 @@ int main(int argc, char** argv) {
                                      {kSkyFirst + kSkyFrag, gpu::ShaderStage::Fragment, kf.data(), kf.size()},
                                      {kSkyFirst + kSkySpriteFrag, gpu::ShaderStage::Fragment, pf.data(), pf.size()},
                                      {kEffectFirst + kEffectVert, gpu::ShaderStage::Vertex, ev.data(), ev.size()},
-                                     {kEffectFirst + kEffectFrag, gpu::ShaderStage::Fragment, ef.data(), ef.size()}};
+                                     {kEffectFirst + kEffectFrag, gpu::ShaderStage::Fragment, ef.data(), ef.size()},
+                                     {kSurfaceFirst + kSurfaceVert, gpu::ShaderStage::Vertex, uv.data(), uv.size()},
+                                     {kSurfaceFirst + kSurfaceFrag, gpu::ShaderStage::Fragment, uf.data(), uf.size()}};
     gpu::ShaderTable table;
     table.blobs = blobs, table.count = std::size(blobs);
     auto dev = rac::vk::create_gpu_device(vk.c);
@@ -814,6 +898,7 @@ int main(int argc, char** argv) {
     sky(*dev);
     effects(*dev);
     slant(*dev);
+    surfaces(*dev);
     if (argc > 3) bench(*dev);
     std::printf("[world] %s\n", g_bad == 0 ? "passed" : "FAILED");
     return g_bad != 0;

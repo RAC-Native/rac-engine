@@ -186,6 +186,33 @@ struct EffectQuad {
     float width = 0;                          // Line: a part of half the view's height, to each side. Ribbon: to each side, in the world
     float width_end = 0;                      // Ribbon: at corner 1
 };
+// Seas, lava, flows, glows lying on the ground: triangles the game moves every frame, in the world
+struct SurfaceVertex {
+    Vec3 at;
+    float uv[2] = {};
+    std::uint32_t rgba = 0x80808080u;  // 0x80 = 1.0
+    float clear = 1;                   // what the fog leaves of its colour, before the batch's clear_least and clear_most
+    std::uint32_t rest = 0;
+};
+static_assert(sizeof(SurfaceVertex) == 32);
+struct SurfaceBatch {
+    enum class Mix : std::uint8_t {
+        Solid,   // hides what is behind
+        Covers,  // as much as its alpha says
+        Adds,    // its light added to what is behind
+    };
+    std::uint32_t first = 0, count = 0;  // vertices, three a triangle
+    std::int32_t texture = -1;           // the renderer's; -1: none
+    std::int32_t next = -1;              // another of the same image it turns into,
+    float turned = 0;                    // this much of the way
+    Mix mix = Mix::Covers;
+    bool writes_depth = false;
+    bool texture_alpha = true;  // false: the alpha is the vertices' alone
+    float opacity = -1;         // from 0: the alpha, whatever the vertices and the texture say
+    float cut = 0;              // nothing drawn where the alpha is less
+    Vec3 fog_colour;
+    float clear_least = 0, clear_most = 1;
+};
 struct Frame {
     std::uint64_t number = 0;
     std::span<const View> views;
@@ -196,6 +223,8 @@ struct Frame {
     Shadows shadows;
     Sky sky;
     std::span<const EffectQuad> effects;  // in their order: the first are behind
+    std::span<const SurfaceVertex> surface_vertices;
+    std::span<const SurfaceBatch> surfaces;  // in their order
 };
 
 }  // namespace rac::scene

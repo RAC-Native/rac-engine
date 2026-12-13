@@ -168,6 +168,11 @@ the world with its own corners, turned to the view or not, or a line; it says it
 buffer and the shader makes their vertices. What adds light and what covers are the same blend (the colour by its alpha already), so
 quads of both kinds keep their order in one draw; only a texture in another image ends it. `tests/scene/run_gpu.sh` checks it.
 
+**N4, the surfaces, first version, 2026-12-14.** `rac/scene/surface_renderer.h`: `SurfaceBatch` in the scene contract is a run of
+triangles in the world that the game moves by itself: seas, lava, flows, glows on the ground. Solid, covering and adding are one pipeline
+(as the effects), the fog is the vertices' own, a texture may be on its way to another (a sea between two frames of its animation, mixed
+in the shader and not written again every frame), and a batch may write the depth. Batches can be added between a frame's draws.
+
 `gpu::Sampler::anisotropic` came with it: without it a surface seen at a slant is as blurred as its length asks, and the edges of
 textures that do not repeat bleed into each other.
 
