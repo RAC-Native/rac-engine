@@ -17,7 +17,7 @@ struct Push {
     float clip[16];
     float fog[4];
     float fog_colour[4];
-    float morph[4];
+    float bands[4];
 };
 static_assert(sizeof(Push) <= gpu::kPushBytes);
 
@@ -42,7 +42,7 @@ struct WorldRenderer::Impl {
     gpu::Device& dev;
     gpu::ShaderId first;
     int slots;
-    gpu::Buffer *vertices = nullptr, *indices = nullptr, *places = nullptr;
+    gpu::Buffer *vertices = nullptr, *terrain = nullptr, *indices = nullptr, *places = nullptr;
     struct Slot {
         gpu::Buffer *colours = nullptr, *seen = nullptr;
         std::vector<gpu::Buffer*> old;  // outgrown this frame: the draws already recorded still read them
@@ -65,7 +65,7 @@ struct WorldRenderer::Impl {
     }
     void clear() {
         dev.wait_idle();
-        drop(vertices), drop(indices), drop(places);
+        drop(vertices), drop(terrain), drop(indices), drop(places);
         for (Slot& s : slot) {
             drop(s.colours), drop(s.seen);
             for (gpu::Buffer*& b : s.old) drop(b);
@@ -106,10 +106,11 @@ bool WorldRenderer::load(const WorldLevel& level, const WorldMeshes& m, std::str
     r.meshes.assign(m.meshes.begin(), m.meshes.end());
     r.textures.assign(m.textures.begin(), m.textures.end());
     r.vertices = r.make(gpu::BufferKind::Storage, m.vertices);
+    r.terrain = r.make(gpu::BufferKind::Storage, m.terrain);
     r.indices = r.make(gpu::BufferKind::Index, m.indices);
     static_assert(sizeof(Placement) == 48);  // (world.vert's Place)
     r.places = r.make(gpu::BufferKind::Storage, level.placements);
-    bool ok = r.vertices != nullptr && r.indices != nullptr && r.places != nullptr;
+    bool ok = r.vertices != nullptr && r.terrain != nullptr && r.indices != nullptr && r.places != nullptr;
     for (Impl::Slot& s : r.slot) {
         s.colours = r.make(gpu::BufferKind::Storage, std::span<const std::uint32_t>(r.colours));
         ok &= s.colours != nullptr;
@@ -158,13 +159,13 @@ bool WorldRenderer::draw(const View& view, const DrawList& list) {
     push.fog_colour[0] = view.fog_colour.x, push.fog_colour[1] = view.fog_colour.y, push.fog_colour[2] = view.fog_colour.z;
 
     gpu::Bindings b;
-    b.buffers[0] = r.vertices, b.buffers[1] = r.places, b.buffers[2] = s.colours, b.buffers[3] = s.seen;
+    b.buffers[1] = r.places, b.buffers[2] = s.colours, b.buffers[3] = s.seen;
     b.push_size = sizeof push;
 
     const auto draw = [&](const Group& g, const Range& a, std::uint32_t first, std::uint32_t count) {
         const bool blend = g.faded || a.surface == Surface::Blend;
         gpu::PipeKey k;
-        k.vs = r.first + kWorldVert;
+        k.vs = r.first + (r.level.classes[g.cls].kind == WorldKind::Terrain ? kTerrainVert : kWorldVert);
         k.fs = r.first + (a.surface == Surface::Cutout ? kWorldCutoutFrag : kWorldFrag);
         k.depth_test = kGreaterOrEqual;
         k.depth_write = !blend;
@@ -191,11 +192,11 @@ bool WorldRenderer::draw(const View& view, const DrawList& list) {
                 if (pass == 0) r.stats.not_drawn += g.count;
                 continue;
             }
-            push.fog_colour[3] = terrain ? 1.0f : 0.0f;
-            if (terrain && g.part != Part::Detail2) {
-                const float from = c.lod[part] * view.lod_distance, to = c.lod[part + 1] * view.lod_distance;
-                push.morph[0] = from;
-                push.morph[1] = to > from ? 1.0f / (to - from) : 0.0f;
+            b.buffers[0] = terrain ? r.terrain : r.vertices;
+            for (int d = 0; terrain && d < 2; ++d) {
+                const float from = c.lod[d] * view.lod_distance, to = c.lod[d + 1] * view.lod_distance;
+                push.bands[2 * d] = from;
+                push.bands[2 * d + 1] = to > from ? 1.0f / (to - from) : 0.0f;
             }
             std::memcpy(b.push, &push, sizeof push);
             const std::uint32_t runs = terrain ? g.count : 1, each = terrain ? 1 : g.count;

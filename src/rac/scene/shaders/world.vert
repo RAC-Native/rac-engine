@@ -1,6 +1,11 @@
 #version 450
 // The world's vertices (rac/scene/world_renderer.h): read from storage buffers, placed, morphed, lit by the level's colours.
+// TERRAIN: the ground's, whose vertices go one by one, each by its own depth, to the middle of two of the next detail's.
+#ifdef TERRAIN
+struct Vertex { float px, py, pz, u, v; uint colour, layer, detail, parent_a, parent_b; };
+#else
 struct Vertex { float px, py, pz, dx, dy, dz, u, v; uint colours, layer; };
+#endif
 struct Place { float m[12]; };
 struct Seen { uint instance, colours; float morph, alpha; };
 layout(std430, binding = 0) readonly buffer Vertices { Vertex vertices[]; };
@@ -10,8 +15,8 @@ layout(std430, binding = 3) readonly buffer SeenList { Seen seen[]; };
 layout(push_constant) uniform Push {
     mat4 clip;        // world to clip; clip w is the depth in the view
     vec4 fog;         // near, 1 / (far - near), clear at near, clear at far
-    vec4 fog_colour;  // w: the morph's kind: 0 the instance's, 1 each vertex's by its depth
-    vec4 morph;       // (kind 1) start, 1 / length
+    vec4 fog_colour;
+    vec4 bands;       // (TERRAIN) where detail 0's vertices start to go, 1 / how long they take; the same for detail 1's
 };
 layout(location = 0) out vec3 uvl;
 layout(location = 1) out vec4 colour;
@@ -21,19 +26,42 @@ vec3 place(Place p, vec3 v) {
     return vec3(p.m[0], p.m[1], p.m[2]) * v.x + vec3(p.m[3], p.m[4], p.m[5]) * v.y + vec3(p.m[6], p.m[7], p.m[8]) * v.z +
            vec3(p.m[9], p.m[10], p.m[11]);
 }
+#ifdef TERRAIN
+struct Point { vec3 pos; vec4 colour; };
+float gone(Vertex v, Place p) {  // how far on its way to its parents' middle
+    if (v.detail > 1u) return 0.0;
+    vec2 band = v.detail == 0u ? bands.xy : bands.zw;
+    return clamp(((clip * vec4(place(p, vec3(v.px, v.py, v.pz)), 1.0)).w - band.x) * band.y, 0.0, 1.0);
+}
+Point plain(Vertex v, uint first) { return Point(vec3(v.px, v.py, v.pz), unpackUnorm4x8(colours[first + v.colour])); }
+Point middle(Point a, Point b) { return Point(0.5 * (a.pos + b.pos), 0.5 * (a.colour + b.colour)); }
+Point towards(Point a, Point b, float t) { return Point(mix(a.pos, b.pos, t), mix(a.colour, b.colour, t)); }
+Point coarse(uint i, Place p, uint first) {  // a parent: on its own way to detail 2's, which stay
+    Vertex v = vertices[i];
+    Point at = plain(v, first);
+    float t = gone(v, p);
+    return t > 0.0 ? towards(at, middle(plain(vertices[v.parent_a], first), plain(vertices[v.parent_b], first)), t) : at;
+}
+#endif
 void main() {
     Vertex v = vertices[gl_VertexIndex];
     Seen s = seen[gl_InstanceIndex];
     Place p = places[s.instance];
-    vec3 base = vec3(v.px, v.py, v.pz);
-    float morph_ = s.morph;
-    if (fog_colour.w != 0.0) morph_ = s.morph * clamp(((clip * vec4(place(p, base), 1.0)).w - morph.x) * morph.y, 0.0, 1.0);
-    gl_Position = clip * vec4(place(p, base + vec3(v.dx, v.dy, v.dz) * morph_), 1.0);
+#ifdef TERRAIN
+    Point at = plain(v, s.colours);
+    if (s.morph > 0.0) {
+        float t = gone(v, p);
+        if (t > 0.0) at = towards(at, middle(coarse(v.parent_a, p, s.colours), coarse(v.parent_b, p, s.colours)), t);
+    }
+    gl_Position = clip * vec4(place(p, at.pos), 1.0);
+    colour = at.colour * (255.0 / 128.0);  // (the colours' 1.0 is 0x80)
+#else
+    gl_Position = clip * vec4(place(p, vec3(v.px, v.py, v.pz) + vec3(v.dx, v.dy, v.dz) * s.morph), 1.0);
     vec4 c0 = unpackUnorm4x8(colours[s.colours + (v.colours & 1023u)]);
     vec4 c1 = unpackUnorm4x8(colours[s.colours + ((v.colours >> 10) & 1023u)]);
     vec4 c2 = unpackUnorm4x8(colours[s.colours + ((v.colours >> 20) & 1023u)]);
-    // (the colours' 1.0 is 0x80)
-    colour = mix(c0, 0.5 * (c1 + c2), morph_) * (255.0 / 128.0);
+    colour = mix(c0, 0.5 * (c1 + c2), s.morph) * (255.0 / 128.0);  // (the colours' 1.0 is 0x80)
+#endif
     colour.a *= s.alpha;
     clear_ = mix(fog.z, fog.w, clamp((gl_Position.w - fog.x) * fog.y, 0.0, 1.0));
     uvl = vec3(v.u, v.v, float(v.layer));

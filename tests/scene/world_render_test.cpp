@@ -34,6 +34,7 @@ struct Made {
     std::vector<Placement> places;
     std::vector<Box> boxes;
     std::vector<Vertex> vertices;
+    std::vector<TerrainVertex> terrain;
     std::vector<std::uint32_t> indices, colours;
     std::vector<Range> ranges;
     std::vector<Mesh> meshes;
@@ -163,18 +164,34 @@ void pixels(gpu::Device& dev) {
     glass.part[0] = L.quad(1, 0, Surface::Blend);
     L.add_class(WorldKind::Shrub, glass);
     L.add({-4, 1.2f, 12}, 0x40000080u, kWhite);  // half red before the green one
-    Mesh ground;                                  // one chunk, its detail 0 rising by 2 where it has morphed
-    ground.part[0] = L.quad(1, 0, Surface::Opaque, {0, 2, 0}, {0, -12, 35});
+    // one chunk: a square at depth 30, its vertices of detail 0 halfway to others 4 higher, which are of detail 1 and, at depth
+    // 60, halfway to others 2 to the right. So the square is drawn 2 higher and 0.5 to the right
+    Mesh ground;
+    {
+        const auto i0 = static_cast<std::uint32_t>(L.indices.size());
+        const auto corner = [&](int i, Vec3 by, std::uint32_t detail, std::uint32_t parent) {
+            TerrainVertex q;
+            q.pos = {((i & 1) ? 1.0f : -1.0f) + by.x, -10 + ((i & 2) ? 1.0f : -1.0f) + by.y, by.z};
+            q.detail = detail, q.parents[0] = q.parents[1] = parent;
+            L.terrain.push_back(q);
+        };
+        for (int i = 0; i < 4; ++i) corner(i, {0, 0, 30}, 0, 4 + static_cast<std::uint32_t>(i));
+        for (int i = 0; i < 4; ++i) corner(i, {0, 4, 60}, 1, 8 + static_cast<std::uint32_t>(i));
+        for (int i = 0; i < 4; ++i) corner(i, {2, 4, 60}, 2, 0);
+        for (std::uint32_t k : {0u, 1u, 3u, 0u, 3u, 2u}) L.indices.push_back(k);
+        L.ranges.push_back({i0, 6, 0, 0, Surface::Opaque, true});
+        ground.part[0] = {static_cast<std::uint32_t>(L.ranges.size()) - 1, 1};
+    }
     L.add_class(WorldKind::Terrain, ground);
     L.add({0, 0, 0}, kBlue, kBlue);
-    L.instances.back().bounds = {{0, -12, 35}, 2};
+    L.instances.back().bounds = {{0, -10, 30}, 2};
     L.boxes.push_back({});
-    for (int i = 0; i < 8; ++i) L.boxes[0].corner[i] = {(i & 1) ? 1.0f : -1.0f, (i & 2) ? -10.0f : -13.0f, (i & 4) ? 35.1f : 34.9f};
+    for (int i = 0; i < 8; ++i) L.boxes[0].corner[i] = {(i & 1) ? 1.0f : -1.0f, (i & 2) ? -7.0f : -11.0f, (i & 4) ? 30.1f : 29.9f};
 
     const Texture tex[1] = {{t.tex, {}}};
     WorldRenderer r(dev, 1, 2);
     std::string error;
-    const WorldMeshes m{L.vertices, L.indices, L.ranges, L.meshes, tex, L.colours};
+    const WorldMeshes m{L.vertices, L.terrain, L.indices, L.ranges, L.meshes, tex, L.colours};
     check(r.load(L.level(), m, error), "the level on the GPU");
     View v;
     v.tan_y = 0.6f, v.tan_x = 0.6f * kAspect;
@@ -190,7 +207,10 @@ void pixels(gpu::Device& dev) {
     const std::uint32_t g = px({-4, 0.4f, 12});
     show("half red over green", g);
     check(is(g, 128, 127, 0), "what mixes, over what is behind");
-    check(is(px({0, -10.5f, 35}), 0, 0, 255) && is(px({0, -12.6f, 35}), 0, 0, 0), "the terrain's vertices by their own depth");
+    // (the middle of the parents, at depth 60 and halfway there: the square at depth 45, its centre at x 0.5, y -8)
+    check(is(px({0.5f, -8, 45}), 0, 0, 255) && is(px({1.1f, -8, 45}), 0, 0, 255) && is(px({-1.2f, -8, 45}), 0, 0, 0) && is(px({0.5f, -9.8f, 45}), 0, 0, 0) &&
+              is(px({0, -10, 30}), 0, 0, 0),
+          "the terrain's vertices, each on its way to others on theirs");
     check(r.stats().not_drawn == 0, "nothing left out");
     std::printf("[world]   %u draws, %u instances\n", r.stats().draws, r.stats().instances);
 
@@ -218,7 +238,7 @@ void pixels(gpu::Device& dev) {
     q.part[0] = M.quad(0.01f, 0, Surface::Opaque);
     M.add_class(WorldKind::Shrub, q);
     for (int i = 0; i < 9000; ++i) M.add({static_cast<float>(i % 100) * 0.05f - 2.5f, static_cast<float>(i / 100) * 0.05f - 2.5f, 8}, kWhite, kWhite);
-    const WorldMeshes mm{M.vertices, M.indices, M.ranges, M.meshes, tex, M.colours};
+    const WorldMeshes mm{M.vertices, {}, M.indices, M.ranges, M.meshes, tex, M.colours};
     check(r.load(M.level(), mm, error), "another level in its place");
     t.frame(r, M.level(), v);
     check(r.stats().draws == 1 && r.stats().instances == 9000, "nine thousand of one mesh: one draw");
@@ -261,7 +281,7 @@ void bench(gpu::Device& dev) {
     const Texture tex[1] = {{t.tex, {}}};
     WorldRenderer r(dev, 1, 2);
     std::string error;
-    const WorldMeshes m{L.vertices, L.indices, L.ranges, L.meshes, tex, L.colours};
+    const WorldMeshes m{L.vertices, L.terrain, L.indices, L.ranges, L.meshes, tex, L.colours};
     if (!r.load(L.level(), m, error)) return check(false, "the bench's level");
     View v;
     v.tan_y = 0.5f, v.tan_x = 0.5f * static_cast<float>(w) / static_cast<float>(h);
@@ -289,12 +309,14 @@ int main(int argc, char** argv) {
     std::string error;
     if (!vk.init(std::atoi(argv[2]), error)) return std::printf("[world] no Vulkan device: %s\n", error.c_str()), 2;
     std::printf("[world] on %s\n", vk.name.c_str());
-    const std::vector<char> vs = file(dir + "/world.vert.spv"), fs = file(dir + "/world.frag.spv"), cs = file(dir + "/world_cutout.frag.spv");
+    const std::vector<char> vs = file(dir + "/world.vert.spv"), fs = file(dir + "/world.frag.spv"), cs = file(dir + "/world_cutout.frag.spv"),
+                            ts = file(dir + "/terrain.vert.spv");
     const gpu::ShaderBlob blobs[] = {{1 + kWorldVert, gpu::ShaderStage::Vertex, vs.data(), vs.size()},
                                      {1 + kWorldFrag, gpu::ShaderStage::Fragment, fs.data(), fs.size()},
-                                     {1 + kWorldCutoutFrag, gpu::ShaderStage::Fragment, cs.data(), cs.size()}};
+                                     {1 + kWorldCutoutFrag, gpu::ShaderStage::Fragment, cs.data(), cs.size()},
+                                     {1 + kTerrainVert, gpu::ShaderStage::Vertex, ts.data(), ts.size()}};
     gpu::ShaderTable table;
-    table.blobs = blobs, table.count = 3;
+    table.blobs = blobs, table.count = 4;
     auto dev = rac::vk::create_gpu_device(vk.c);
     if (!dev || !dev->init(table, 2, error)) return std::printf("[world] the device: %s\n", error.c_str()), 1;
     pixels(*dev);

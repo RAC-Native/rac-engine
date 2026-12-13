@@ -114,15 +114,17 @@ fade, for any aspect, and groups them for instanced and indirect draws. No game 
   camera's plane), not drawn here; and 37 shrubs with a fade under 1/128, which the original's integers round to nothing.
 - The original sends the chunks that cross the picture's edge near the camera to a separate clipping program. The GPU clips by
   itself, so here they are ordinary chunks; the comparison gives them the detail of their depth on both sides.
-- One pass took at most 26 microseconds on one core. This is the decision alone, not a frame.
+- (Run again on the version with the terrain's morph by vertex: the same numbers.) One pass took at most 26 microseconds on one core. This is the decision alone, not a frame.
 
 **The drawing half of N2, first version, 2026-12-13.** `rac/scene/world_renderer.h` draws what `cull_world` chose on
 `rac::gpu::Device`. A level's vertices, indices, placements and colours go to the GPU at its load; a frame sends the colours that
 changed and 16 bytes for each thing drawn. Instances of one mesh are one draw. The depth is reversed floating point. The vertex
-shader does the morph between details (a tie's by instance, a terrain vertex's by its own depth), the colours and the fog.
+shader does the morph between details, the colours and the fog. A tie morphs as a whole; a terrain vertex by its own depth, to
+the middle of two of the next detail's that may be on their way too, as the original's program does, so chunks of different
+details meet without cracks.
 
 - `tests/scene/run_gpu.sh`: the pixels of a made-up level, seconds, with Vulkan's validation layer, on the 890M and on the
-  software device the CI uses.
+  software device (llvmpipe) the gpu workflow uses.
 - Not done: a shrub's far stand-in; a level of a real game; the comparison with a game's present picture. No game uses it yet.
 
 Next: one of RAC1's real levels through it.

@@ -27,6 +27,17 @@ struct Vertex {
     std::uint32_t layer = 0;    // of its range's texture array
 };
 static_assert(sizeof(Vertex) == 40);
+// The ground's. A vertex a coarser detail lacks goes, over the depths of WorldClass::lod, to the middle of two it has (which may
+// be on their way themselves), so that a chunk's details, and its neighbours at another detail, join without a crack
+struct TerrainVertex {
+    Vec3 pos;
+    float u = 0, v = 0;
+    std::uint32_t colour = 0;      // from its instance's first
+    std::uint32_t layer = 0;
+    std::uint32_t detail = 2;      // the coarsest detail that has it: 2 stays, 1 goes over lod[1] .. lod[2], 0 over lod[0] .. lod[1]
+    std::uint32_t parents[2] = {}; // in WorldMeshes::terrain; of a coarser detail than its own
+};
+static_assert(sizeof(TerrainVertex) == 40);
 constexpr std::uint32_t vertex_colours(std::uint32_t own, std::uint32_t a, std::uint32_t b) { return own | a << 10 | b << 20; }
 
 enum class Surface : std::uint8_t {
@@ -53,6 +64,7 @@ struct Texture {
 };
 struct WorldMeshes {
     std::span<const Vertex> vertices;
+    std::span<const TerrainVertex> terrain;  // (the terrain's ranges index these)
     std::span<const std::uint32_t> indices;
     std::span<const Range> ranges;
     std::span<const Mesh> meshes;       // WorldClass::mesh (the terrain's: + the chunk)
@@ -61,7 +73,7 @@ struct WorldMeshes {
 };
 
 // The shaders this renderer needs in the device's table, from `first` on (its ids are the caller's to place)
-enum WorldShader : std::uint32_t { kWorldVert, kWorldFrag, kWorldCutoutFrag, kWorldShaders };
+enum WorldShader : std::uint32_t { kWorldVert, kWorldFrag, kWorldCutoutFrag, kTerrainVert, kWorldShaders };
 
 class WorldRenderer {
 public:

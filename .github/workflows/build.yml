@@ -3,7 +3,7 @@
 name: build
 on:
   push:
-    branches: [engine-1.0, 'ci/**']
+    branches: [engine-1.0, design/native, 'ci/**']
   workflow_dispatch:
 jobs:
   modules:

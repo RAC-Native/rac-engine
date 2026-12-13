@@ -6,7 +6,7 @@ layout(push_constant) uniform Push {
     mat4 clip;
     vec4 fog;
     vec4 fog_colour;
-    vec4 morph;
+    vec4 bands;
 };
 layout(location = 0) in vec3 uvl;
 layout(location = 1) in vec4 colour;
