@@ -570,8 +570,8 @@ players behind the same router, and points 5 and 6 are left). The wire is in `re
 introduces two clients of a session to each other, both at once, with a token: SipHash of the relay's secret, the session
 and the pair), PROBE / PROBEACK and DIRECT between the clients. A client asks on its first datagram to or from a peer,
 probes every 100 ms for 2 s (and again every 30 s while relayed), takes the source of the peer's probes as its address (so a
-symmetric NAT facing a cone still works), goes direct once its probe is acknowledged, probes once a second to keep the path
-and its NAT mapping, and falls back to the relay after 3 s without a word from the peer. Old relays drop PEERINFO, and
+symmetric NAT facing a cone still works), tries the direct path once its probe is acknowledged, probes once a second to keep
+the path and its NAT mapping, and falls back to the relay after 3 s in which the peer acknowledged nothing sent on it. Old relays drop PEERINFO, and
 clients that do not punch never answer probes: everyone stays relayed, as before.
 
 Proof: `net_punch`, on the simulated network's NAT models (`LoopbackNetwork::create_behind_nat`): a host and a guest, each
@@ -580,6 +580,18 @@ direct (the relay forwards nothing afterwards), the 3 that no punching can open 
 round, and with symmetric) stay relayed, and in every pair ten reliable messages arrive. A direct path cut in the middle of a
 session falls back to the relay within 3 s with no session event, and is direct again at the next try once restored. Left:
 two real routers.
+
+**A probe proves nothing (2026-12-14).** Its token travels in clear: whoever sees one can send it again from elsewhere and be
+taken for the peer. It could not read or change anything, but the datagrams went to it and the game stopped. Now an answered
+probe moves one datagram in four to the direct path; the others stay on the relay until the peer's Endpoint has acknowledged one
+that went directly (`Transport::last_path`, `arrived`: every data packet is numbered and acknowledged already, so nothing changed
+on the wire). An authentic datagram that came that way would not do: the onlooker can send those on too. A path on which nothing
+is acknowledged for 3 s is left, and no probe is listened to for 30 s; a path in use is not moved by probes.
+
+`net_punch`: an onlooker that sends on every probe, and in a second run every datagram, before its owner's arrives, for 70 s: all
+messages still arrive. What it can still do: keep the two on the relay; or carry the datagrams to the peer itself, sealed as they
+are, and stop, which costs the 3 s until the relay takes over, every half minute at worst. Whoever can do that on a player's own
+line could also cut it.
 
 ### 9.16 Rollback (the engine's part of N6)
 
@@ -819,7 +831,10 @@ steps (F0 progress map, F3-F7) are in rac1 `docs/multiplayer-modes.md` 9.
   `engine.progress` (required in the Hello; the Endpoint carries 24 .. 27 only where it was agreed). Lockstep now takes
   only 16 .. 23 from the session and passes 24 .. 31 on, so the game feeds both: `while (ls.poll(e)) if
   (!progress.on_event(e)) ...`. The game says its kinds and rules match with a capability of its own.
-- Guards: an unknown kind, a malformed message and more than `max_entries` (kind, id) pairs are refused and counted.
+- Guards: an unknown kind, a malformed message and more than `max_entries` (kind, id) pairs (65,536 unless the game says
+  otherwise) are refused and counted. A member's asks for the state are answered once a second at most. The host's log, past
+  `max_log` events (131,072) and twice the pairs held, is replaced with the state, an event per pair, which replays to the same;
+  `log_rewritten()` counts these, for a game that saves only what was added.
 - Tests: four machines record random events of both rules (some the same event on two machines in one frame) over a
   lossy network: every machine's state, and the game's own merge of its records plus its polls, equal the merge of all
   events on one machine, and the host's log replays to it; a member that drops in after 300 frames of events is synced
@@ -938,7 +953,8 @@ RAC1's, copied into the test as the reference).
   fold after each), the state's hash (FNV-1a over the page hashes: Lockstep's desync check), the guest's request (u32 n,
   n x u64), the pages that differ, the host's blocks (u32 k, then k x (u32 page, 4096 bytes), at most 4000 a block: the
   Session's 16 MiB) and the guest's apply (pages past the count skipped but counted, so a short transfer fails the count
-  check). What goes around them stays the game's: RAC1 puts its level word before the request and its memory card, player
+  check). `state_pages_differing` takes the size of what came beside the count it claims; the form without it is for a game
+  that has checked the size itself. What goes around them stays the game's: RAC1 puts its level word before the request and its memory card, player
   parts, heroes and clock after the pages (its own messages). RAC1 has two sources: the transfer's (all RAM pages, then the
   scratchpad's four) and the desync hash's (the first 32 MB, then the scratchpad, as RAC1_RAMHASH).
 - **`rac/net/coop.h`: the co-op players (9.22 step C1, first part).** `CoopSlots`: slot s plays player s + 1, except a lead
@@ -1024,13 +1040,33 @@ from that:
 - Guests connect only to the host, so there is nobody else to identify. The host does not know who a guest is: that takes
   accounts, which this project does not have.
 
+**Whom a player trusts, by the way they join.** Every connection is encrypted; what differs is how sure the guest is that the
+other end is the host it meant.
+
+| The guest joins by | Who could stand in for the host, and read and change the game |
+|---|---|
+| the directory's list, or a code looked up there | whoever runs that directory: it says which key is the host's. Nobody on the way: it is HTTPS |
+| the full code (`...#key`) | nobody, if the code came by a channel others cannot change |
+| the short code (`K7QM-2XA@relay`) | whoever runs the relay, and whoever can change the traffic on the way to it |
+| a game found on the LAN, or a typed address | anyone on that network, or on the way to that address |
+
+So the short code and the LAN are for people who trust the relay, or the network they are on: friends on a relay of their own,
+a home. On a network shared with strangers, or on an unknown relay, the full code is the one to send. A menu that shows the
+short code should offer the full one to copy beside it, and not call a LAN game or a short code verified.
+
+In every case the relay and the directory see the players' IP addresses, and so do the two players once they are direct
+(9.24 turns that off). The host runs the game and is believed about it: a player trusts the host they join. None of this
+protects from somebody who was given the code.
+
 Limits that came with it, after the audit of 2026-12-13: a place is kept for 256 sequenced message types per connection
 (`max_sequenced_types`), only of agreed types; a block's memory grows with what has arrived, not with the size it announces;
-a guest that connects and does not join within 10 s is closed; the LAN list holds 256 servers.
+a guest that connects and does not join within 10 s is closed; the LAN list holds 256 servers. A table from the host with a
+slot past 63, a slot given twice or an impossible member is dropped, and a Lockstep of more than 64 slots is refused. The hash
+of an address is keyed at random in each process, so nobody can choose addresses that fall together.
 
 Proof: `net_endpoint`: the right key connects, another does not; an ACCEPT with any one byte changed after its nonce, cut short,
 or made by another host that shows the right public key, does not connect; packets recorded at the start and sent again after
 40,000 others deliver nothing, hold nothing up and keep nothing alive; 1,000 made-up types leave 16 behind at a limit of 16.
 `net_relay`: 1,000 made-up addresses leave nothing, a wrong code too many is not answered. `net_lockstep`: made-up reports are
-refused and accuse nobody. `net_session`: the silent guest is closed. `net_lobby`: the full code, and one with another key.
+refused and accuse nobody. `net_session`: the silent guest is closed, the made-up tables dropped. `net_lobby`: the full code, and one with another key.
 
