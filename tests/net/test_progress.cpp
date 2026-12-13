@@ -6,6 +6,7 @@
 #include <rac/net/lockstep.h>
 #include <rac/net/progress.h>
 
+#include <algorithm>
 #include <memory>
 
 #include "check.h"

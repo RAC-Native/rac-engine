@@ -3,6 +3,7 @@
 // each player gave; a machine whose sim goes wrong is found by the checksums; a member who leaves does not stop the others.
 #include <rac/net/lockstep.h>
 
+#include <algorithm>
 #include <cstring>
 #include <memory>
 
