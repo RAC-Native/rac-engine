@@ -1,5 +1,14 @@
 /* tests/script/plugin.c: a mod as WebAssembly for the host test (built by tests/script/CMakeLists.txt with clang). */
-#include <rac1_mod_wasm.h>
+#include <stdint.h>
+
+#define RAC1_WASM_IMPORT(name) __attribute__((import_module("rac1"), import_name(#name)))
+#define RAC1_WASM_EXPORT(name) __attribute__((export_name(#name)))
+RAC1_WASM_IMPORT(log) void rac1_log(const char* text);
+RAC1_WASM_IMPORT(bolts) int32_t rac1_bolts(void);
+RAC1_WASM_IMPORT(bolts_add) void rac1_bolts_add(int32_t n);
+RAC1_WASM_IMPORT(hud_text) void rac1_hud_text(int32_t x, int32_t y, uint32_t abgr, const char* text);
+RAC1_WASM_IMPORT(random) uint32_t rac1_random(void);
+RAC1_WASM_IMPORT(frame_count) uint64_t rac1_frame_count(void);
 
 static char line[64];
 static int32_t kills;
