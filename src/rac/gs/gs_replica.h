@@ -385,6 +385,7 @@ private:
         uint64_t seq = 0;
         uint32_t rd_lo[2] = {0, 0}, rd_hi[2] = {0, 0};  // the texture's bytes, and its CLUT's
         uint64_t last = 0;  // (tex_uses_ at its last use: snap_take)
+        uint64_t id = 0;    // its image's, kept when the image is given back (TexImage::prev of the next decode)
     };
     struct TexKeyHash {
         size_t operator()(const std::pair<uint64_t, uint64_t>& k) const { return static_cast<size_t>((k.first * 0x9e3779b97f4a7c15ull) ^ (k.second + (k.first >> 29))); }

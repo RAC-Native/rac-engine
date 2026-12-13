@@ -548,6 +548,7 @@ void Gs::content_put(uint64_t key, const std::shared_ptr<const TexImage>& img) {
 void Gs::snap_take(TexSnap& s, std::shared_ptr<const TexImage> img) {
     if (s.img != nullptr) tex_snaps_px_ -= s.img->px.size();
     s.img = std::move(img);
+    s.id = s.img->id;
     tex_snaps_px_ += s.img->px.size();
     constexpr uint64_t kMaxPx = 32ull << 20;  // 128 MB of decodes, as tex_content_'s
     if (tex_snaps_px_ <= kMaxPx) return;
@@ -600,11 +601,11 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
         }
     }
     if (g_tex_stats && (++g_ts_dec & 0xfff) == 0)
-        std::fprintf(stderr, "[tex] %llu decodes, %llu taken by content; %zu held (%llu M texels)\n", (unsigned long long)g_ts_dec,
-                     (unsigned long long)g_ts_hit, tex_content_.size(), (unsigned long long)(tex_content_px_ >> 20));
+        std::fprintf(stderr, "[tex] %llu decodes, %llu taken by content; %zu held (%llu M texels), %zu TEX0s (%llu M)\n", (unsigned long long)g_ts_dec,
+                     (unsigned long long)g_ts_hit, tex_content_.size(), (unsigned long long)(tex_content_px_ >> 20), tex_snaps_.size(), (unsigned long long)(tex_snaps_px_ >> 20));
     auto img = new_tex_image();
     img->id = ++tex_ids_;
-    img->prev = s.img != nullptr ? s.img->id : 0;
+    img->prev = s.id;
     img->w = 1 << std::min(10u, bits(tex0, 26, 4));
     img->h = 1 << std::min(10u, bits(tex0, 30, 4));
     img->px.resize(static_cast<size_t>(img->w) * img->h);
