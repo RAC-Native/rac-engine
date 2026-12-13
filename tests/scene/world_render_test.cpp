@@ -2,6 +2,7 @@
 // world_render_test <dir of the .spv> <GPU index> [bench]; run_gpu.sh builds and runs it.
 #include <rac/scene/object_renderer.h>
 #include <rac/scene/shadow_renderer.h>
+#include <rac/scene/sky_renderer.h>
 #include <rac/scene/world_renderer.h>
 
 #include "../gpu_vk/headless.h"
@@ -577,6 +578,72 @@ void shadows(gpu::Device& dev) {
     dev.destroy(ds);
 }
 
+constexpr gpu::ShaderId kSkyFirst = kShadowFirst + kShadowShaders;
+
+// A green wall on the left, a half red pane in front of it all, and a sky of two shells and stars, with each way of the depth
+void sky(gpu::Device& dev) {
+    Bench t(dev, W, H);
+    Made L;
+    Mesh wall, pane;
+    wall.part[0] = L.quad(10, 0, Surface::Opaque);
+    pane.part[0] = L.quad(1, 0, Surface::Blend);
+    L.add_class(WorldKind::Shrub, wall);
+    L.add({-12, 0, 20}, kGreen, kGreen);
+    L.instances.back().bounds = {{-12, 0, 20}, 15};
+    L.add_class(WorldKind::Shrub, pane);
+    L.add({4, 0, 10}, 0x40000080u, kWhite);
+    WorldRenderer world(dev, 1, 2);
+    SkyRenderer r(dev, kSkyFirst, 2);
+    std::string error;
+    const Texture tex[2] = {{t.tex, {0, 0, 1, 1}}, {t.tex, {0, 0, 1, 1}}};
+    if (!world.load(L.level(), {L.vertices, L.terrain, L.indices, L.ranges, L.meshes, {tex, 1}, {}, L.colours}, error)) return check(false, error.c_str());
+    // shell 0: blue all over what is ahead. Shell 1: a small square ahead, half white, which its part turns a quarter to the right
+    std::vector<SkyVertex> v;
+    const auto square = [&](float half, std::uint32_t rgba) {
+        for (int i = 0; i < 4; ++i) v.push_back({{(i & 1) ? half : -half, (i & 2) ? half : -half, 1}, rgba, (i & 1) ? 1.0f : 0.0f, (i & 2) ? 1.0f : 0.0f});
+    };
+    square(50, 0xffff0000u), square(0.1f, 0x80ffffffu);
+    const std::uint32_t idx[] = {0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7};
+    const SkyRange ranges[] = {{0, 6, -1}, {6, 6, 0}};
+    const SkyMeshes::Shell shells[] = {{0, 1}, {1, 1}};
+    if (!r.load({v, idx, ranges, shells, tex}, error)) return check(false, error.c_str());
+    const float c = std::cos(0.5f), s = std::sin(0.5f);
+    SkyPart parts[3];
+    parts[0].shell = 0, parts[2] = {1, {c, 0, -s}, {0, 1, 0}, {s, 0, c}};
+    const SkySprite stars[] = {{{0, 25, 50}, 3, 0.3f, 0x80000080u, -1}, {{0, -25, 50}, 3, 0.3f, 0x80008000u, 1}, {{-30, 0, 50}, 3, 0, 0x80000080u, -1}};
+    for (const bool reversed : {true, false}) {
+        View view;
+        view.right = {1, 0, 0}, view.up = {0, -1, 0}, view.forward = {0, 0, 1};
+        view.eye = {0, 0, 0.5f};  // (the sky goes with it)
+        view.tan_x = kAspect, view.tan_y = 1;
+        if (!reversed) view.depth = {false, 1000.0f / 999.9f, -0.1f * 1000.0f / 999.9f};
+        DrawList list;
+        cull_world(L.level(), view, list);
+        dev.wait_slot(0);
+        dev.begin_slot(0);
+        world.begin_frame(0, {});
+        if (!r.begin_frame(0, {parts, stars})) check(false, "begin_frame");
+        const float clear[4] = {0, 0, 0, 1}, far = reversed ? 0.0f : 1.0f;
+        dev.begin_rendering(t.target, t.depth, clear, &far);
+        dev.set_viewport(0, 0, static_cast<float>(W), static_cast<float>(H), 0, 1);
+        dev.set_scissor({0, 0, W, H});
+        if (!world.draw(view, list, [&] { return r.draw(view); })) check(false, "draw");
+        dev.end_rendering();
+        dev.read_image(t.target, t.back, 0);
+        dev.submit_slot(0);
+        dev.wait_slot(0);
+        const auto to = [&](float x, float y, float z) { return t.at_point(view, {x, y, z + 0.5f}); };
+        check(is(to(0, 0, 1), 0, 0, 255), "the sky where there is nothing");
+        check(is(t.at_point(view, {-10, 0, 20}), 0, 255, 0), "the wall hides it, and its stars");
+        check(is(to(s, 0, c), 128, 128, 255, 3), "a shell turned by its part, mixed over the one before");
+        check(is(to(0, 25, 50), 255, 0, 255) && is(to(0, -25, 50), 0, 255, 255), "the stars add their light");
+        check(is(to(0, 25 + 3.4f, 50), 0, 0, 255), "a star's size");
+        show("the pane", t.at_point(view, {4, 0, 10}));
+        check(is(t.at_point(view, {4, 0, 10}), 128, 0, 127, 3), "what mixes has the sky behind it");
+    }
+    dev.wait_idle();
+}
+
 int main(int argc, char** argv) {
     if (argc < 3) return 2;
     const std::string dir = argv[1];
@@ -587,7 +654,8 @@ int main(int argc, char** argv) {
     const std::vector<char> vs = file(dir + "/world.vert.spv"), fs = file(dir + "/world.frag.spv"), cs = file(dir + "/world_cutout.frag.spv"),
                             gs = file(dir + "/world_fringe.frag.spv"), ts = file(dir + "/terrain.vert.spv"), is = file(dir + "/stand_in.vert.spv"),
                             os = file(dir + "/object.vert.spv"), sv = file(dir + "/shadow.vert.spv"), sc = file(dir + "/shadow_cover.vert.spv"),
-                            sf = file(dir + "/shadow.frag.spv");
+                            sf = file(dir + "/shadow.frag.spv"), kv = file(dir + "/sky.vert.spv"), kf = file(dir + "/sky.frag.spv"),
+                            pv = file(dir + "/sky_sprite.vert.spv"), pf = file(dir + "/sky_sprite.frag.spv");
     const gpu::ShaderBlob blobs[] = {{1 + kWorldVert, gpu::ShaderStage::Vertex, vs.data(), vs.size()},
                                      {1 + kWorldFrag, gpu::ShaderStage::Fragment, fs.data(), fs.size()},
                                      {1 + kWorldCutoutFrag, gpu::ShaderStage::Fragment, cs.data(), cs.size()},
@@ -597,7 +665,11 @@ int main(int argc, char** argv) {
                                      {kObjectVert, gpu::ShaderStage::Vertex, os.data(), os.size()},
                                      {kShadowFirst + kShadowVert, gpu::ShaderStage::Vertex, sv.data(), sv.size()},
                                      {kShadowFirst + kShadowCoverVert, gpu::ShaderStage::Vertex, sc.data(), sc.size()},
-                                     {kShadowFirst + kShadowFrag, gpu::ShaderStage::Fragment, sf.data(), sf.size()}};
+                                     {kShadowFirst + kShadowFrag, gpu::ShaderStage::Fragment, sf.data(), sf.size()},
+                                     {kSkyFirst + kSkyVert, gpu::ShaderStage::Vertex, kv.data(), kv.size()},
+                                     {kSkyFirst + kSkySpriteVert, gpu::ShaderStage::Vertex, pv.data(), pv.size()},
+                                     {kSkyFirst + kSkyFrag, gpu::ShaderStage::Fragment, kf.data(), kf.size()},
+                                     {kSkyFirst + kSkySpriteFrag, gpu::ShaderStage::Fragment, pf.data(), pf.size()}};
     gpu::ShaderTable table;
     table.blobs = blobs, table.count = std::size(blobs);
     auto dev = rac::vk::create_gpu_device(vk.c);
@@ -605,6 +677,7 @@ int main(int argc, char** argv) {
     pixels(*dev);
     objects(*dev);
     shadows(*dev);
+    sky(*dev);
     if (argc > 3) bench(*dev);
     std::printf("[world] %s\n", g_bad == 0 ? "passed" : "FAILED");
     return g_bad != 0;

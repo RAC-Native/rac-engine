@@ -10,6 +10,7 @@
 #include <rac/scene/world_cull.h>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -107,7 +108,8 @@ public:
     // Before a frame's draws, its slot already waited for (Device::wait_slot)
     void begin_frame(int slot, std::span<const Relit> relit, const Wind& wind = {});
     // What `list` holds (cull_world of the loaded level and this view). Once per view of the frame. False: out of memory
-    bool draw(const View& view, const DrawList& list);
+    // `between`: after what covers and before what mixes with what is behind it (the sky's place: rac/scene/sky_renderer.h)
+    bool draw(const View& view, const DrawList& list, const std::function<bool()>& between = {});
     const Stats& stats() const;  // since begin_frame
 
 private:

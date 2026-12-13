@@ -146,9 +146,9 @@ void WorldRenderer::begin_frame(int slot, std::span<const Relit> relit, const Wi
     s.stale.clear();
 }
 
-bool WorldRenderer::draw(const View& view, const DrawList& list) {
+bool WorldRenderer::draw(const View& view, const DrawList& list, const std::function<bool()>& between) {
     Impl& r = *p_;
-    if (r.vertices == nullptr || list.items.empty()) return true;
+    if (r.vertices == nullptr || list.items.empty()) return !between || between();
     if (!r.room(list.items.size())) return false;
     Impl::Slot& s = r.slot[static_cast<std::size_t>(r.now)];
     const std::size_t base = r.used;
@@ -202,7 +202,9 @@ bool WorldRenderer::draw(const View& view, const DrawList& list) {
         r.stats.triangles += std::uint64_t{a.index_count} / 3 * count;
     };
     // what covers first (the opaque ones, then the cutouts), then what mixes (the cutouts' other pixels too)
-    for (int pass = 0; pass < 3; ++pass)
+    bool ok = true;
+    for (int pass = 0; pass < 3; ++pass) {
+        if (pass == 2 && between) ok = between();
         for (const Group& g : list.groups) {
             const WorldClass& c = r.level.classes[g.cls];
             const bool terrain = c.kind == WorldKind::Terrain;
@@ -226,7 +228,8 @@ bool WorldRenderer::draw(const View& view, const DrawList& list) {
                 }
             }
         }
-    return true;
+    }
+    return ok;
 }
 
 }  // namespace rac::scene

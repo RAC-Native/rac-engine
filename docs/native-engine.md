@@ -156,6 +156,12 @@ in (`PipeKey::stencil`, `ImageKind::DepthStencil`). `tests/scene/run_gpu.sh` che
 
 - Not done: an eye inside a volume (the near plane cuts the faces that go in, as in the games' own drawing); Metal's stencil.
 
+**N4, the sky, first version, 2026-12-13.** `rac/scene/sky_renderer.h`: shells round the eye, each turned on its own, and stars that
+face the view (`Sky` in the scene contract; a level's shells go to the GPU once, a frame sends its stars and a matrix a shell). It
+lies as far as the depth goes and is drawn between what covers and what mixes (`WorldRenderer::draw`'s `between`), so only the
+pixels where the sky is seen are shaded: the games draw it first, all of it, several layers of the whole screen.
+`tests/scene/run_gpu.sh` checks it.
+
 Next: RAC1's adapter (its level to `WorldLevel` and `WorldMeshes`, then its objects to `Object` and `ObjectMeshes`) behind its
 switch, and the comparison there.
 
