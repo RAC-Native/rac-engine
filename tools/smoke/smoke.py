@@ -221,8 +221,8 @@ def judge(sc, a):
     mem = [(int(r["frame"]), float(r["rss_mb"]), float(r["seconds"])) for r in csv.DictReader(open(os.path.join(a.out, "memory.csv")))]
     if clock == "time":
         mem = [(int(sc["frames"] * m[2] / info["seconds"]), m[1], m[2]) for m in mem]
-        started = info["exit"] == 0
-        check("ran", started, "exit %d in %.0f s (frames estimated from the time)" % (info["exit"], info["seconds"]))
+        started = info["exit"] == 0 or info["seconds"] >= 30  # (an end by itself after that is the game's fault, not a run that did not start)
+        check("ran", info["exit"] == 0, "exit %d in %.0f s (frames estimated from the time)" % (info["exit"], info["seconds"]))
     else:
         started = bool(frames)
         check("ran", info["exit"] == 0 and len(frames) >= 0.95 * wanted,
