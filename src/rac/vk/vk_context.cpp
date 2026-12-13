@@ -1138,6 +1138,7 @@ bool has_vertex_stores() { return g_ctx.has_vertex_stores; }
 bool has_color_write_enable() { return g_ctx.has_color_write_enable; }
 bool has_post_storage() { return g_ctx.has_post_storage; }
 bool has_draw_indirect_count() { return g_ctx.has_draw_indirect_count; }
+bool has_anisotropy() { return g_ctx.has_anisotropy; }
 bool has_local_read() { return g_ctx.has_local_read; }
 bool has_compression_control() { return g_ctx.has_compression_control; }
 uint32_t vendor_id() { return g_ctx.dev_props.vendorID; }

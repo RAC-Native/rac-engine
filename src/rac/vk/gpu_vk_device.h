@@ -26,6 +26,7 @@ struct GpuContext {
     std::mutex* queue_mutex = nullptr;  // held for every use of `queue` (shared with whoever else submits to it)
     bool local_read = false;            // VK_KHR_dynamic_rendering_local_read turned on
     bool provoking_vertex = false;      // VK_EXT_provoking_vertex's provokingVertexLast turned on
+    bool anisotropy = false;            // samplerAnisotropy turned on
 };
 
 // What wrap_image takes on Vulkan: an image someone else owns, its view, and where its owner keeps its layout

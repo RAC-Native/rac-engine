@@ -67,6 +67,10 @@ struct Headless {
             pv.transformFeedbackPreservesProvokingVertex = VK_FALSE;
             if (pv.provokingVertexLast) dexts.push_back(VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME), *tail = &pv, tail = &pv.pNext, c.provoking_vertex = true;
         }
+        VkPhysicalDeviceFeatures can{}, on{};
+        vkGetPhysicalDeviceFeatures(c.physical, &can);
+        on.samplerAnisotropy = can.samplerAnisotropy;
+        c.anisotropy = can.samplerAnisotropy == VK_TRUE;
         const float pri = 1.0f;
         VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, nullptr, 0, c.queue_family, 1, &pri};
         VkDeviceCreateInfo dci{};
@@ -76,6 +80,7 @@ struct Headless {
         dci.pQueueCreateInfos = &qci;
         dci.enabledExtensionCount = static_cast<std::uint32_t>(dexts.size());
         dci.ppEnabledExtensionNames = dexts.data();
+        dci.pEnabledFeatures = &on;
         if (vkCreateDevice(c.physical, &dci, nullptr, &c.device) != VK_SUCCESS) return error = name + ": vkCreateDevice failed", false;
         volkLoadDevice(c.device);
         vkGetDeviceQueue(c.device, c.queue_family, 0, &c.queue);

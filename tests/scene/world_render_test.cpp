@@ -722,6 +722,59 @@ void effects(gpu::Device& dev) {
     dev.wait_idle();
 }
 
+// A floor seen at a slant, stripes running away from the eye: blurred as far as its length asks, sharp with anisotropic filtering
+void slant(gpu::Device& dev) {
+    Bench t(dev, W, H);
+    constexpr std::uint32_t kSide = 32, kMips = 6;
+    gpu::Image* stripes = dev.make_image(gpu::ImageKind::Texture, kSide, kSide, 1, kMips);
+    gpu::Buffer* from = dev.make_buffer(gpu::BufferKind::Staging, 4 * 2 * kSide * kSide);
+    dev.begin_slot(0);
+    std::uint64_t at = 0;
+    for (std::uint32_t m = 0; m < kMips; ++m) {
+        const std::uint32_t n = kSide >> m;
+        for (std::uint32_t k = 0; k < n * n; ++k) {
+            const std::uint32_t px = n == 1 ? 0x80808080u : k % n < n / 2 ? 0x80000000u : 0x80ffffffu;
+            std::memcpy(from->ptr + at + 4 * k, &px, 4);
+        }
+        dev.upload_image(stripes, 0, m, from, at);
+        at += 4 * n * n;
+    }
+    dev.sample(stripes);
+    dev.submit_slot(0);
+    dev.wait_slot(0);
+    EffectRenderer r(dev, kEffectFirst, 2);
+    View view;
+    view.right = {1, 0, 0}, view.up = {0, -1, 0}, view.forward = {0, 0, 1};
+    view.tan_x = kAspect, view.tan_y = 1;
+    EffectQuad floor;
+    floor.at = {0, 1, 50};
+    floor.rgba[0] = floor.rgba[1] = floor.rgba[2] = floor.rgba[3] = 0xff808080u;
+    for (int i = 0; i < 4; ++i) floor.corner[i] = {(i & 1) ? 2.0f : -2.0f, 0, (i & 2) ? 49.0f : -49.0f}, floor.uv[i][0] = (i & 1) ? 1.0f : 0.0f, floor.uv[i][1] = (i & 2) ? 200.0f : 0.0f;
+    floor.texture = 0;
+    int apart[2] = {};
+    for (const std::uint8_t sharp : {0, 1}) {
+        const EffectTexture tex[] = {{{stripes, {1, 1, 1, 0, sharp}}, 0}};
+        r.textures(tex);
+        dev.begin_slot(0);
+        if (!r.begin_frame(0, {&floor, 1})) check(false, "begin_frame");
+        const float clear[4] = {0, 0, 0, 1}, far = 0;
+        dev.begin_rendering(t.target, t.depth, clear, &far);
+        dev.set_viewport(0, 0, static_cast<float>(W), static_cast<float>(H), 0, 1);
+        dev.set_scissor({0, 0, W, H});
+        if (!r.draw(view)) check(false, "draw");
+        dev.end_rendering();
+        dev.read_image(t.target, t.back, 0);
+        dev.submit_slot(0);
+        dev.wait_slot(0);
+        const auto grey = [&](float x) { return static_cast<int>(t.at_point(view, {x, 1, 8}) & 255u); };
+        apart[sharp] = grey(1) - grey(-1);
+    }
+    std::printf("[world]   the stripes at a slant: %d apart, anisotropic %d\n", apart[0], apart[1]);
+    check(apart[1] > apart[0] + 60, "anisotropic filtering keeps what a slant would blur");
+    dev.wait_idle();
+    dev.destroy(stripes), dev.destroy(from);
+}
+
 int main(int argc, char** argv) {
     if (argc < 3) return 2;
     const std::string dir = argv[1];
@@ -760,6 +813,7 @@ int main(int argc, char** argv) {
     shadows(*dev);
     sky(*dev);
     effects(*dev);
+    slant(*dev);
     if (argc > 3) bench(*dev);
     std::printf("[world] %s\n", g_bad == 0 ? "passed" : "FAILED");
     return g_bad != 0;
