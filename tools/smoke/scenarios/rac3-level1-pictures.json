@@ -45,7 +45,9 @@
  "expect": [
   "Radeon 890M .*RADV"
  ],
- "known": {},
+ "known": {
+  "things flicker": "the effects are drawn every other frame, by the reference renderer too: the original's or not is not known yet"
+ },
  "variants": {
   "4x3": {
    "env": {
@@ -114,6 +116,16 @@
     7700
    ],
    "limit": 10
+  },
+  "wide effects": {
+   "kind": "centre",
+   "against": "4x3",
+   "shots": [
+    3100,
+    3104,
+    3108
+   ],
+   "limit": 5
   }
  }
 }
