@@ -1,6 +1,7 @@
 // rac/scene/surface_renderer.cpp: see surface_renderer.h
 #include <rac/scene/surface_renderer.h>
 
+#include <rac/scene/frame_data.h>
 #include <rac/scene/view_push.h>
 
 #include <algorithm>
@@ -21,22 +22,17 @@ static_assert(sizeof(Push) <= gpu::kPushBytes);
 }  // namespace
 
 struct SurfaceRenderer::Impl {
-    struct Chunk {
-        gpu::Buffer* buffer = nullptr;
-        std::uint64_t used = 0;  // bytes
-    };
     struct Kept {
         SurfaceBatch batch;
-        std::uint32_t chunk;
+        const gpu::Buffer* vertices;
     };
     gpu::Device& dev;
     gpu::ShaderId first;
     std::vector<EffectTexture> textures;
-    std::vector<std::vector<Chunk>> chunks;  // by slot: what was drawn from is not moved
-    int now = 0;
+    FrameData data;
     std::vector<Kept> batches;
 
-    Impl(gpu::Device& d, gpu::ShaderId f, int slots) : dev(d), first(f), chunks(static_cast<std::size_t>(slots)) {}
+    Impl(gpu::Device& d, gpu::ShaderId f, int slots) : dev(d), first(f), data(d, slots) {}
     const EffectTexture* texture(std::int32_t t) const {
         if (t < 0 || static_cast<std::size_t>(t) >= textures.size()) return nullptr;
         const EffectTexture& e = textures[static_cast<std::size_t>(t)];
@@ -45,46 +41,24 @@ struct SurfaceRenderer::Impl {
 };
 
 SurfaceRenderer::SurfaceRenderer(gpu::Device& device, gpu::ShaderId first, int slots) : p_(std::make_unique<Impl>(device, first, slots)) {}
-SurfaceRenderer::~SurfaceRenderer() {
-    p_->dev.wait_idle();
-    for (const auto& of_slot : p_->chunks)
-        for (const Impl::Chunk& c : of_slot) p_->dev.destroy(c.buffer);
-}
+SurfaceRenderer::~SurfaceRenderer() { p_->dev.wait_idle(); }
 
 void SurfaceRenderer::textures(std::span<const EffectTexture> all) { p_->textures.assign(all.begin(), all.end()); }
 
 void SurfaceRenderer::begin_frame(int slot) {
-    Impl& r = *p_;
-    r.now = slot;
-    r.batches.clear();
-    std::vector<Impl::Chunk>& of_slot = r.chunks[static_cast<std::size_t>(slot)];
-    if (of_slot.size() > 1) {  // (one that holds what they all did)
-        std::uint64_t all = 0;
-        for (const Impl::Chunk& c : of_slot) all += c.buffer->size, r.dev.destroy(c.buffer);
-        of_slot.clear();
-        if (gpu::Buffer* b = r.dev.make_buffer(gpu::BufferKind::Storage, all)) of_slot.push_back({b, 0});
-    }
-    for (Impl::Chunk& c : of_slot) c.used = 0;
+    p_->data.begin(slot);
+    p_->batches.clear();
 }
 
 std::uint32_t SurfaceRenderer::add(std::span<const SurfaceVertex> vertices, std::span<const SurfaceBatch> batches) {
     Impl& r = *p_;
     const std::uint32_t number = static_cast<std::uint32_t>(r.batches.size());
     if (batches.empty()) return number;
-    std::vector<Impl::Chunk>& of_slot = r.chunks[static_cast<std::size_t>(r.now)];
-    const std::uint64_t want = vertices.size_bytes();
-    if (of_slot.empty() || of_slot.back().buffer->size - of_slot.back().used < want) {
-        gpu::Buffer* b = r.dev.make_buffer(gpu::BufferKind::Storage, std::max<std::uint64_t>(want + want / 2, 4096 * sizeof(SurfaceVertex)));
-        if (b == nullptr) return ~0u;
-        of_slot.push_back({b, 0});
-    }
-    Impl::Chunk& c = of_slot.back();
-    if (want != 0) std::memcpy(static_cast<std::uint8_t*>(static_cast<void*>(c.buffer->ptr)) + c.used, vertices.data(), want);
-    const std::uint32_t before = static_cast<std::uint32_t>(c.used / sizeof(SurfaceVertex));
-    c.used += want;
+    const FrameData::Place at = r.data.add(vertices);
+    if (at.buffer == nullptr) return ~0u;
     for (const SurfaceBatch& b : batches) {
-        r.batches.push_back({b, static_cast<std::uint32_t>(of_slot.size() - 1)});
-        r.batches.back().batch.first += before;
+        r.batches.push_back({b, at.buffer});
+        r.batches.back().batch.first += at.first;
     }
     return number;
 }
@@ -113,7 +87,7 @@ bool SurfaceRenderer::draw(const View& view, std::uint32_t first, std::uint32_t 
                      (s.mix == SurfaceBatch::Mix::Adds || s.mix == SurfaceBatch::Mix::Takes ? kAdds : 0u);
         push.layer = t != nullptr ? t->layer : 0, push.next = turns ? n->layer : 0;
         std::memcpy(b.push, &push, sizeof push);
-        b.buffers[0] = r.chunks[static_cast<std::size_t>(r.now)][r.batches[i].chunk].buffer;
+        b.buffers[0] = r.batches[i].vertices;
         const Texture in = t != nullptr ? t->in : Texture{};
         b.texture = in.image, b.sampler = in.sampler;
         const bool takes = s.mix == SurfaceBatch::Mix::Takes;
