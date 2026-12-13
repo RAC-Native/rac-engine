@@ -1,0 +1,54 @@
+{
+ "game": "rac2",
+ "about": "Level 3 at the settings of 13 December's play (5120 x 1440, LOD 75, AO 2)",
+ "bin": "build/rac2-boot",
+ "args": [
+  "{file:assets/iso-path.txt}",
+  "--frames",
+  "{frames}"
+ ],
+ "frames": 9000,
+ "play_from": 3400,
+ "seconds": 600,
+ "dirs": [
+  "{out}/saves"
+ ],
+ "links": {
+  "assets": "{game}/assets"
+ },
+ "env": {
+  "RAC2_GPU": "Radeon",
+  "RAC2_SAVE_DIR": "{out}/saves",
+  "RAC2_WARP": "3",
+  "RAC2_VCLOCK": "1",
+  "RAC2_GPU_GS": "1",
+  "RAC2_RENDERER": "mrp",
+  "RAC2_MRP_OUTPUT": "5120x1440",
+  "RAC2_ASPECT": "3.5556",
+  "RAC2_LOD": "75",
+  "RAC2_AO": "2",
+  "RAC2_PAD_SCRIPT": "{file:tools/test/pad_scripted_run.txt}",
+  "RAC2_PROFILER_CSV": "{out}/frames.csv"
+ },
+ "limits": {
+  "frame_ms": 16.7,
+  "frames_within": 99,
+  "rss_mb": 3000,
+  "growth_mb": 20,
+  "others_cpu": 1.5,
+  "tolerance": {
+   "speed": 3,
+   "memory peak": 200,
+   "memory growth": 30
+  }
+ },
+ "sentinels": [
+  "\\[moby-pass\\].*(within 16 KB of|PAST)",
+  "VUID-",
+  "[Dd]evice lost"
+ ],
+ "expect": [
+  "Radeon"
+ ],
+ "known": {}
+}

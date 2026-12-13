@@ -201,10 +201,13 @@ What the choice requires:
 Each game pins a commit, and a pinned game is never affected by later engine commits. That gives backward compatibility.
 Forward compatibility comes from the rules below:
 
-1. **An engine bump is its own commit in the game repo.** It changes the gitlink plus only the consumer edits it needs. It is
-   merged only after **that game's gate passes against its unchanged goldens**:
-   - rac3: `tools/native/gate.sh`, every row PASS;
-   - rac1: its wave gate, meaning the oracle, the 9 tours byte-identical, the shots and `check_hooks.py`.
+1. **An engine bump is its own commit in the game repo.** It changes the gitlink plus only the consumer edits it needs.
+   (Changed 2026-12-13, approved by the user; `docs/testing.md`.)
+   - It reaches a **working branch** of the game after the targeted tests (T0) and the smoke run (T1).
+   - It reaches `native/1.0`, `engine-1.0` or any `main` only after **that game's gate (T2) passes against its unchanged
+     goldens**: rac3 `tools/native/gate.sh`, every row PASS; rac1 its wave gate, meaning the oracle, the 9 tours
+     byte-identical, the shots and `check_hooks.py`.
+   - **`main` of a released game (RAC1, RAC2) never breaks**: nothing is merged there on T0 and T1 alone, whatever the change.
 
    Goldens are never refreshed in a bump.
 2. **The engine copy reproduces each game's current behaviour by default.** When a module differs between games, every

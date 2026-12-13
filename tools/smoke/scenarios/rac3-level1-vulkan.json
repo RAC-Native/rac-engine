@@ -1,0 +1,47 @@
+{
+ "game": "rac3",
+ "about": "Level 1 at the settings of 13 December's play (3440 x 1440 widened, Original, LOD 4, Vulkan)",
+ "bin": "build/rac3-native",
+ "args": [],
+ "frames": 7000,
+ "play_from": 3001,
+ "seconds": 600,
+ "links": {
+  "assets": "{game}/assets"
+ },
+ "env": {
+  "VK_DRIVER_FILES": "/usr/share/vulkan/icd.d/radeon_icd.json",
+  "__GLX_VENDOR_LIBRARY_NAME": "mesa",
+  "__EGL_VENDOR_LIBRARY_FILENAMES": "/usr/share/glvnd/egl_vendor.d/50_mesa.json",
+  "RAC3_HEADLESS": "1",
+  "RAC3_FRAMES": "{frames}",
+  "RAC3_RENDERER": "vulkan",
+  "RAC3_GRAPHICS": "graphics 0,window 3440 1440,aspect 2,render_scale 100,lod 4,fov 100",
+  "RAC3_CLOCK": "1762400000",
+  "RAC3_PAD_SCRIPT": "1350:start,1356:-,1550:down,1556:-,1650:cross,1656:-,1750:triangle,1756:-,1950:cross,1956:-,2050:start,2056:-,2150:start,2156:-,2250:start,2256:-,2350:start,2356:-,2450:start,2456:-,2550:start,2556:-,3600:circle,3608:-,3624:circle,3632:-,3648:circle,3656:-,3672:circle,3680:-,3696:circle,3704:-,3720:circle,3728:-,3744:circle,3752:-,3768:circle,3776:-,3792:circle,3800:-,3816:circle,3824:-,3840:circle,3848:-,3864:circle,3872:-,3888:circle,3896:-,3912:circle,3920:-,3936:circle,3944:-,3960:circle,3968:-,3984:circle,3992:-,4008:circle,4016:-,4032:circle,4040:-,4056:circle,4064:-,4080:circle,4088:-,4104:circle,4112:-,4128:circle,4136:-,4152:circle,4160:-,4176:circle,4184:-,4200:circle,4208:-,4224:circle,4232:-,4248:circle,4256:-,4272:circle,4280:-,4296:circle,4304:-,4320:circle,4328:-,4344:circle,4352:-,4368:circle,4376:-,4392:circle,4400:-,4416:circle,4424:-,4440:circle,4448:-,4464:circle,4472:-,4488:circle,4496:-,4512:circle,4520:-,4536:circle,4544:-,4560:circle,4568:-,4584:circle,4592:-,4608:circle,4616:-,4632:circle,4640:-,4656:circle,4664:-,4680:circle,4688:-,4704:circle,4712:-,4728:circle,4736:-,4752:circle,4760:-,4776:circle,4784:-,4800:circle,4808:-,4824:circle,4832:-,4848:circle,4856:-,4872:circle,4880:-,4896:circle,4904:-,4920:circle,4928:-,4944:circle,4952:-,4968:circle,4976:-,4992:circle,5000:-,5016:circle,5024:-,5040:circle,5048:-,5064:circle,5072:-,5088:circle,5096:-,5112:circle,5120:-,5136:circle,5144:-,5160:circle,5168:-,5184:circle,5192:-,5208:circle,5216:-,5232:circle,5240:-,5256:circle,5264:-,5280:circle,5288:-,5304:circle,5312:-,5328:circle,5336:-,5352:circle,5360:-,5376:circle,5384:-,5400:circle,5408:-,5424:circle,5432:-,5448:circle,5456:-,5472:circle,5480:-,5496:circle,5504:-,5520:circle,5528:-,5544:circle,5552:-,5568:circle,5576:-,5592:circle,5600:-,5616:circle,5624:-,5640:circle,5648:-,5664:circle,5672:-,5688:circle,5696:-,5712:circle,5720:-,5736:circle,5744:-,5760:circle,5768:-,5784:circle,5792:-,5808:circle,5816:-,5832:circle,5840:-,5856:circle,5864:-,5880:circle,5888:-,5904:circle,5912:-,5928:circle,5936:-,5952:circle,5960:-,5976:circle,5984:-,6000:circle,6008:-,6024:circle,6032:-,6048:circle,6056:-,6072:circle,6080:-,6096:circle,6104:-,6120:circle,6128:-,6144:circle,6152:-,6168:circle,6176:-,6192:circle,6200:-,6216:circle,6224:-,6240:circle,6248:-,6264:circle,6272:-,6288:circle,6296:-,6312:circle,6320:-,6336:circle,6344:-,6360:circle,6368:-,6384:circle,6392:-,6408:circle,6416:-,6432:circle,6440:-,6456:circle,6464:-,6480:circle,6488:-,6504:circle,6512:-,6528:circle,6536:-,6552:circle,6560:-,6576:circle,6584:-,6600:circle,6608:-,6624:circle,6632:-,6648:circle,6656:-,6672:circle,6680:-,6696:circle,6704:-,6720:circle,6728:-,6744:circle,6752:-,6768:circle,6776:-,6792:circle,6800:-,6816:circle,6824:-,6840:circle,6848:-,6864:circle,6872:-,6888:circle,6896:-,6912:circle,6920:-,6936:circle,6944:-,6960:circle,6968:-,6984:circle,6992:-",
+  "RAC3_AUTOPILOT": "2900-3550:376/124;388/127;384/137",
+  "RAC3_FRAME_PROF": "1",
+  "RAC3_PROFILER_CSV": "{out}/frames.csv"
+ },
+ "limits": {
+  "frame_ms": 16.7,
+  "frames_within": 99,
+  "rss_mb": 3000,
+  "growth_mb": 20,
+  "others_cpu": 1.5,
+  "tolerance": {
+   "speed": 3,
+   "memory peak": 200,
+   "memory growth": 30
+  }
+ },
+ "sentinels": [
+  "VUID-",
+  "[Dd]evice lost",
+  "\\[fatal\\]"
+ ],
+ "expect": [
+  "Radeon 890M .*RADV"
+ ],
+ "known": {}
+}
