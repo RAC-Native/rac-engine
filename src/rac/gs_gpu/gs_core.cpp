@@ -3311,7 +3311,11 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     if ((mrp_3d || mrp_eez) && mrp_full()) {
         static const bool no_screen = std::getenv(RAC_ENV("MRP_NO_SCREEN_MIP")) != nullptr, no_smooth = std::getenv(RAC_ENV("MRP_NO_SMOOTH")) != nullptr;  // (testing)
         if (!no_screen && full_tex_drawn) pu.flags |= 1u << 26;  // (the GS's own levels keep its LOD: its atlases' levels are not always a chain)
-        if (!no_smooth) pu.flags |= 1u << 27;
+        // (not a primitive whose texture is its own target: the game counts there in the GS's integers. Its shadows' volumes multiply the
+        // frame's alpha, 127, by 130 / 128 for a front face and by 127 / 128 for a back one, each rounded down: 128, then 127 again
+        // where both cover the pixel. Unrounded, the target's rounding to the nearest made it 129, then 128: the whole volume dark)
+        const bool counts = fetch && (pu.flags & 1u) != 0;
+        if (!no_smooth && !counts) pu.flags |= 1u << 27;
         static const bool own_bilinear = [] {  // (testing, RAC2_MRP_GPU_BILINEAR=0: the bilinear filter always gs_main.glsl's own, four fetches)
             const char* e = std::getenv(RAC_ENV("MRP_GPU_BILINEAR"));
             return e != nullptr && std::atoi(e) == 0;
