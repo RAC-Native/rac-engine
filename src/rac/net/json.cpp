@@ -8,10 +8,12 @@ namespace rac::net {
 
 namespace {
 constexpr int kMaxDepth = 16;
+constexpr int kMaxValues = 100'000;  // a value takes far more memory than the two characters it can be written in
 
 struct Parser {
     const char* p;
     const char* end;
+    int values = 0;
 
     void space() {
         while (p != end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) ++p;
@@ -93,7 +95,7 @@ struct Parser {
         return true;
     }
     bool value(Json& out, int depth) {
-        if (depth > kMaxDepth) return false;
+        if (depth > kMaxDepth || ++values > kMaxValues) return false;
         space();
         if (p == end) return false;
         if (*p == '"') {

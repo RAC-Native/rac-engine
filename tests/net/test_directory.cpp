@@ -85,6 +85,9 @@ void test_json() {
                             "inf", "nan", "-", "-inf", "1 1", "[1]]", "\"a\nb\""})
         CHECK(!Json::parse(bad, j));
     CHECK(!Json::parse(std::string(100'000, '['), j));
+    std::string many = "[0";
+    for (int i = 0; i < 100'000; ++i) many += ",0";
+    CHECK(!Json::parse(many + "]", j));
     const std::string whole = R"({"a":[1,{"b":"\u0041"}],"c":true})";
     for (size_t n = 0; n < whole.size(); ++n) CHECK(!Json::parse(whole.substr(0, n), j));
     CHECK(Json::parse("[1.5,300,1e300]", j) && j.items[0].whole(9) == 0 && j.items[1].whole(255) == 0 && j.items[2].whole(UINT64_MAX) == 0);
