@@ -458,6 +458,51 @@ void test_replayed_from_peer_address() {
     CHECK(server.connected(sp));
 }
 
+// a packet recorded early and sent again once the 16-bit sequence has gone half way round looks new to it: the 64-bit counter
+// must refuse it, or everything after it looks old
+void test_replayed_after_the_wrap() {
+    World w(19);
+    auto rec = std::make_unique<Recording>(w.net.create());
+    Recording* rc = rec.get();
+    Endpoint server(w.net.create(), server_config());
+    Endpoint client(std::move(rec), client_config());
+    w.eps = {&server, &client};
+    PeerId sp;
+    const PeerId cp = connect_pair(w, server, client, sp);
+    uint32_t sent = 0, got = 0;
+    auto play = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            client.send(cp, Channel::kUnreliable, kType, &sent, 4);
+            ++sent;
+            w.step();
+            for (const Event& e : drain(server)) got += e.kind == Event::Kind::kMessage;
+            drain(client);
+        }
+    };
+    play(30);
+    const auto old = rc->sent;
+    rc->sent.clear();
+    while (client.stats(cp)->packets_sent < 40'000) {
+        play(1000);
+        rc->sent.clear();
+    }
+    play(5);
+    CHECK(got + 2 >= sent);
+    const uint32_t before = got, sent_before = sent;
+    for (const auto& d : old) client.transport().send(server.transport().local_address(), d.data(), d.size());
+    play(60);
+    CHECK(got - before >= 58 && got - before <= sent - sent_before + 2);  // the new ones, none of the old
+    CHECK(server.connected(sp) && client.connected(cp));
+
+    // nor do copies keep a connection alive whose other side has gone
+    w.eps = {&server};
+    for (int i = 0; i < 400 && server.connected(sp); ++i) {
+        client.transport().send(server.transport().local_address(), old.back().data(), old.back().size());
+        w.step();
+    }
+    CHECK(!server.connected(sp));
+}
+
 void test_blocks(uint64_t seed) {
     // blocks of 0 bytes, one piece, many pieces and 2 MiB, between ordinary reliable messages, on a bad network: each
     // delivered whole, intact, in its place in the order
@@ -618,6 +663,7 @@ int main() {
     test_peer_to_peer();
     for (uint64_t seed : {1ull, 2ull}) test_garbage(seed);
     test_replayed_from_peer_address();
+    test_replayed_after_the_wrap();
     for (uint64_t seed : {4ull, 5ull}) test_blocks(seed);
     test_encrypted();
     // (the hashes of rac1's join: 131,916 bytes; its state: megabytes)

@@ -68,6 +68,7 @@ struct Endpoint::Peer {
     uint8_t peer_pub[crypto::kKeySize] = {};
     uint8_t tx_key[crypto::kKeySize] = {}, rx_key[crypto::kKeySize] = {};
     uint64_t tx_counter = 0;
+    uint64_t rx_counter = 0, rx_seen = 0;  // the highest counter received, plus one; bit i: rx_counter - 1 - i received
     ~Peer() {
         crypto::wipe(&keys, sizeof keys);
         crypto::wipe(tx_key, sizeof tx_key);
@@ -167,7 +168,7 @@ void Endpoint::send_sealed(Peer& p, PacketKind kind, const uint8_t* plain, size_
 }
 
 // the peer, and the packet's plain text, of a sealed packet whose connection id and counter r has just read; null when it
-// is not this connection's or not authentic
+// is not this connection's, not authentic, or not new: a copy, or more than 64 packets behind the newest
 Endpoint::Peer* Endpoint::open_sealed(const Address& from, const uint8_t* packet, Reader& r, std::vector<uint8_t>& plain) {
     const uint32_t connection = r.u32();
     const uint64_t counter = r.u64();
@@ -178,6 +179,19 @@ Endpoint::Peer* Endpoint::open_sealed(const Address& from, const uint8_t* packet
     const size_t size = r.left() - crypto::kMacSize;
     plain.resize(size);
     if (!crypto::open(p->rx_key, counter, packet, kSealedHeader, r.cursor(), size, plain.data())) return nullptr;
+    // the counter never wraps, the packets' 16-bit sequence does: without this a packet recorded long ago would look new
+    if (counter >= p->rx_counter) {
+        const uint64_t ahead = counter - p->rx_counter + 1;
+        p->rx_seen = ahead >= 64 ? 1 : (p->rx_seen << ahead) | 1;
+        p->rx_counter = counter + 1;
+        return p;
+    }
+    const uint64_t behind = p->rx_counter - 1 - counter;
+    if (behind >= 64 || (p->rx_seen >> behind & 1)) {
+        ++p->stats.packets_duplicate;
+        return nullptr;
+    }
+    p->rx_seen |= uint64_t{1} << behind;
     return p;
 }
 
