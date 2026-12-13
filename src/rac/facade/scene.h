@@ -43,6 +43,10 @@ struct View {
     float lod_distance = 1.0f;
     // the zones seen from here (the level's own visibility), a byte of 8 groups each; empty: all of them
     std::span<const std::uint8_t> zones;
+    // the fog: how much of a thing's own colour is left, falling in a line from fog_near to fog_far (1, 1: no fog)
+    Vec3 fog_colour;
+    float fog_near = 0, fog_far = 1;     // depths
+    float fog_near_clear = 1, fog_far_clear = 1;
 };
 
 // ---- the world, fixed for a level ----

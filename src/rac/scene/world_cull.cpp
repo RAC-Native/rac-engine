@@ -86,7 +86,7 @@ void cull_world(const WorldLevel& level, const View& view, DrawList& out) {
                 if (in.far_switch != 0.0f || from >= lod[2]) {
                     put(Part::Detail2, {i, 0.0f, 1.0f});
                 } else if (to >= lod[2] || from >= lod[1]) {
-                    put(Part::Detail1, {i, to >= lod[2] ? 1.0f : 0.0f, 1.0f});
+                    put(Part::Detail1, {i, 1.0f, 1.0f});  // (its vertices morph all along this stretch)
                 } else {
                     put(Part::Detail0, {i, to >= lod[0] ? 1.0f : 0.0f, 1.0f});
                 }

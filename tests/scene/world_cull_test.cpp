@@ -106,7 +106,7 @@ void terrain() {
     cull_world(L.view(), v, d);
     const auto is = [&](std::uint32_t i, Part p, float m) { const Item* x = find(d, i, p); return x != nullptr && x->morph == m; };
     check(d.visible == 9 && is(0, Part::Detail0, 0) && is(1, Part::Detail0, 1) && is(2, Part::Detail0, 1), "terrain: near");
-    check(is(3, Part::Detail0, 1) && is(4, Part::Detail1, 0) && is(5, Part::Detail1, 1) && is(6, Part::Detail2, 0), "terrain: middle, far");
+    check(is(3, Part::Detail0, 1) && is(4, Part::Detail1, 1) && is(5, Part::Detail1, 1) && is(6, Part::Detail2, 0), "terrain: middle, far");
     check(is(7, Part::Detail2, 0) && is(8, Part::Detail2, 0) && !find(d, 9, Part::Detail2), "terrain: the last still reaching in, one always far, one gone");
     // a chunk whose sphere reaches into the picture, its box beside it
     v.eye = {3, 0, 9.5f};
