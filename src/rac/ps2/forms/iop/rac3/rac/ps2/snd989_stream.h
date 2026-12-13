@@ -41,6 +41,7 @@ void snd989_stream_update(Snd989Streams* io);
 // A vsync of the game (after its render): the streams started since the last one have their first buffer in (0x4f).
 void snd989_stream_vsync(Snd989Streams* io);
 void snd989_stream_reset(Snd989Streams* io);
+void snd989_stream_stop_all(Snd989Streams* io);  // (online: the streams stopped, the system kept up; snd989_iop_net_reset)
 int snd989_stream_active(Snd989Streams* io);  // a debug count
 // (testing) the live streams as text, "group:sector" each ("p" when paused), in slot order
 std::string snd989_stream_describe(Snd989Streams* io);
