@@ -17,9 +17,9 @@ the level's files from the model and has the game load them, without leaving the
     s.play() / s.hold() / s.close()
 
 An entity of the model is named in the game by: a level.txt object its name (`name=`), else "object:<its order among the
-object lines>"; a trigger or a path its name; a level.txt moby or a document's moby "moby:<uid>"; the hero "hero". Ties,
-shrubs, rails, checkpoints and a section's entities not loaded now have no name there: edited in the editor alone, seen
-after the reload.
+object lines>"; a trigger or a path its name; a level.txt moby or a document's moby "moby:<uid>"; the hero "hero"; a rail, a
+checkpoint or an entry "<kind>:<section>:<name>"; a document's tie or shrub the game's at the same place. A section's entities
+not loaded now have no name there: edited in the editor alone, seen after the reload.
 """
 import json
 import os
@@ -194,6 +194,8 @@ class GameSession:
         return id(rec) if rec is not None else id(ent.entry)
 
     def _match(self):
+        if self.document:
+            self.link.request("scenery", on=True)  # (its ties and shrubs too; a game without the command: an error answered, none listed)
         listed = {}
         for g in self.link.request("entities").get("entities", []):
             if g["id"]:
@@ -281,7 +283,17 @@ def names(model, listed):
     the game's entities by id (the uid the composer leaves to the hero is the one whose class is another)."""
     ents = model.entities()
     if hasattr(model, "gameplay_file"):
-        return [(e, "moby:%d" % e.record["uid"]) for e in ents if e.kind == "moby"]
+        out = [(e, "moby:%d" % e.record["uid"]) for e in ents if e.kind == "moby"]
+        there = {}  # (a tie or a shrub has no number of its own: by its place, to the hundredth)
+        for g in listed.values():
+            if g["kind"] in ("tie", "shrub"):
+                there.setdefault((g["kind"],) + tuple(round(v, 2) for v in g["pos"]), []).append(g["id"])
+        for e in ents:
+            if e.kind in ("tie", "shrub") and e.position():
+                at = there.get((e.kind,) + tuple(round(v, 2) for v in e.position()))
+                if at:
+                    out.append((e, at.pop(0)))
+        return out
     out, objects, uid = [], 0, 0
     sections = [e["args"][0] for e in model.doc["entries"] if e.get("key") == "section"]  # (the game's: main 0, then in their order)
     for e in ents:

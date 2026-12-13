@@ -1,0 +1,145 @@
+--- a/src/game/render/mrp_world_static.cpp
++++ b/src/game/render/mrp_world_static.cpp
+@@ -186,6 +186,20 @@
+ }  // namespace
+ 
+ // orig: (host) see mrp_world_static.h
++void static_places_each(bool shrub, const std::function<void(uint32_t cls, uint32_t index, uint32_t bounds, uint32_t data)>& f) {
++    const int32_t classes = lw(shrub ? OV(0x0016048cu) : OV(0x00160fbcu));
++    const uint32_t list = shrub ? OV(0x001bc030u) : OV(0x001c5800u), shrub_data = lwu(OV(0x0016049cu));
++    for (int32_t c = 0; c < classes && c < 4096; ++c) {
++        const uint32_t rec = lwu(list + 4 * static_cast<uint32_t>(c));
++        const uint32_t n = lhu(rec + (shrub ? 0x16u : 0x26u)), bounds = lwu(rec + (shrub ? 0x18u : 0x28u));
++        for (uint32_t i = 0; i < n; ++i) {
++            const uint32_t b = bounds + 0x20 * i;
++            f(static_cast<uint32_t>(c), i, b, shrub ? shrub_data + 0x40 * lhu(b + 0x18) : lwu(b + 0x10));
++        }
++    }
++}
++
++// orig: (host) see mrp_world_static.h
+ bool static_level_build(StaticLevel& L, const World& w) {
+     L = StaticLevel{};
+     static uint32_t s_gen = 0;
+--- a/src/game/render/mrp_world_static.h
++++ b/src/game/render/mrp_world_static.h
+@@ -11,6 +11,7 @@
+ #ifndef RAC1_GAME_RENDER_MRP_WORLD_STATIC_H
+ #define RAC1_GAME_RENDER_MRP_WORLD_STATIC_H
+ 
++#include <functional>
+ #include <formats/world_mrp.h>
+ 
+ #include <array>
+@@ -122,6 +123,9 @@
+ };
+ // orig: (host) at the level's load (game thread: EE memory, overlay addresses): `w` the level's MRP world asset
+ bool static_level_build(StaticLevel& L, const World& w);
++// orig: (host) the edit mode: the level's ties (shrub false) or shrubs as the game has them now, class by class: the class's and the
++// instance's place in the lists, its bounds (EE address: centre and radius first) and its data (its place at +0x30)
++void static_places_each(bool shrub, const std::function<void(uint32_t cls, uint32_t index, uint32_t bounds, uint32_t data)>& f);
+ 
+ // A frame's instance (as the walker's SceneInst: the rows, the tie morph block, F, the shrub alpha; `slot` the resident colours')
+ // and the draws in the passes' order.
+--- a/src/host/edit_mode.cpp
++++ b/src/host/edit_mode.cpp
+@@ -7,6 +7,7 @@
+ #include <game/hero/hero.h>
+ #include <game/ovl/moby_draw.h>
+ #include <game/render/mrp_lod.h>
++#include <game/render/mrp_world_static.h>
+ #include <game/render/render_toggles.h>
+ #include <game/render/render_view.h>
+ #include <host/level_slots.h>
+@@ -120,6 +121,9 @@
+ constexpr uint32_t kEntry = 0xdc40d0d0u;       // yellow
+ 
+ bool is_kind(const EditEntity& e, const char* kind) { return std::strcmp(e.kind, kind) == 0; }
++bool is_scenery(const EditEntity& e) { return e.data != 0; }
++// (the ties and shrubs listed, picked and moved too: an editor that has them in its level asks for it, `scenery`)
++bool g_scenery = false;
+ bool is_mark(const EditEntity& e) { return is_kind(e, "rail") || is_kind(e, "checkpoint") || is_kind(e, "entry") || is_kind(e, "path"); }
+ 
+ // The level's entities now: the game's (mod_code_edit_entities), then the marks
+@@ -147,6 +151,18 @@
+         if (!std::exchange(first, false)) at("checkpoint", name, section, pos, yaw);  // (the first: the level's start, no line of its own)
+     });
+     sections_entries_each([&](const std::string& name, int section, const float pos[3], float yaw) { at("entry", name, section, pos, yaw); });
++    for (const bool shrub : {false, true}) {
++        if (!g_scenery) break;
++        mrpw::static_places_each(shrub, [&](uint32_t cls, uint32_t index, uint32_t bounds, uint32_t data) {
++            EditEntity e;
++            e.kind = shrub ? "shrub" : "tie";
++            e.key = std::string(e.kind) + ":" + std::to_string(cls) + ":" + std::to_string(index);
++            e.bounds = bounds, e.data = data;
++            for (uint32_t k = 0; k < 3; ++k) e.pos[k] = lwc1(data + 0x30 + 4 * k);
++            for (uint32_t k = 0; k < 4; ++k) e.sphere[k] = lwc1(bounds + 4 * k);
++            es.push_back(std::move(e));
++        });
++    }
+     if (g_marks.empty()) return;
+     for (EditEntity& e : es) {
+         const auto m = is_mark(e) ? g_marks.find(e.key) : g_marks.end();
+@@ -160,6 +176,13 @@
+ 
+ // `e` (as list_entities has it) put at `pos`: a mark's mark, the others in the game's memory
+ bool place_entity(const EditEntity& e, const float pos[3], const float* yaw) {
++    if (is_scenery(e)) {  // (what is drawn: its collision moves with the cook)
++        for (uint32_t k = 0; k < 3; ++k) {
++            swc1(e.bounds + 4 * k, e.sphere[k] + (pos[k] - e.pos[k]));
++            swc1(e.data + 0x30 + 4 * k, pos[k]);
++        }
++        return true;
++    }
+     if (!is_mark(e)) return mod_code_edit_place(e, pos, yaw);
+     std::array<float, 3>& m = g_marks[e.key];
+     for (size_t k = 0; k < 3; ++k) m[k] += pos[k] - e.pos[k];
+@@ -178,7 +201,7 @@
+     return false;
+ }
+ 
+-bool movable(const EditEntity& e) { return e.moby != 0 || e.trigger >= 0 || is_mark(e); }
++bool movable(const EditEntity& e) { return e.moby != 0 || e.trigger >= 0 || is_mark(e) || is_scenery(e); }
+ 
+ // A live edit (E4): `e` moved in the game's memory, where it was kept for `revert`; `e` as the game has it after
+ bool preview_place(EditEntity& e, const float pos[3], const float* yaw) {
+@@ -282,7 +305,7 @@
+             }
+         }
+         const double t = e.box ? hit_box(ray, e.pos, e.hi) : hit_sphere(ray, e.sphere);
+-        if (t == -2.0 && e.sphere[3] < around_r) around_r = e.sphere[3], around = &e;
++        if (t == -2.0 && !is_scenery(e) && e.sphere[3] < around_r) around_r = e.sphere[3], around = &e;
+         if (t < 0.0) continue;
+         double c[3], size = 0.0;
+         for (int k = 0; k < 3; ++k) {
+@@ -290,7 +313,8 @@
+             if (e.box) size += (e.hi[k] - e.pos[k]) * (e.hi[k] - e.pos[k]) * 0.25;
+         }
+         size = e.box ? std::sqrt(size) : e.sphere[3];
+-        const double score = off_of(c) / std::fmax(size, 1e-3);
++        double score = off_of(c) / std::fmax(size, 1e-3);
++        if (is_scenery(e)) score += 10.0;  // (a tie or a shrub only where nothing else is met: their spheres are large, and everywhere)
+         if (score < best_score - 1e-6 || (score <= best_score + 1e-6 && t < best)) best = t, best_score = score, got = &e;
+     }
+     if (got == nullptr && around != nullptr) got = around, best = 0.0, best_score = 0.0;
+@@ -466,6 +490,10 @@
+         g_until_id = g_reload_id.empty() ? std::to_string(g_reload_level) : g_reload_id;
+         a["level"] = g_reload_level;
+         a["level_id"] = g_reload_id;
++    } else if (cmd == "scenery") {
++        // {"on": bool}: the level's ties and shrubs among the entities (listed, picked, moved live): off until asked
++        g_scenery = q.value("on", true);
++        a["on"] = g_scenery;
+     } else if (cmd == "select") {
+         // {"ids": [...]}: the entities drawn selected (their outline and the move gizmo); ids the level has not: "unknown"
+         if (!q.contains("ids") || !q["ids"].is_array()) return err("select: ids [...]");
+--- a/src/host/mod_code.h
++++ b/src/host/mod_code.h
+@@ -121,6 +121,7 @@
+     float yaw = 0.0f;        // (a moby, an object) its yaw (radians, the moby's +0x48)
+     uint32_t moby = 0;       // (a moby, an object) the moby (an object's carrier): where a live edit writes
+     int32_t trigger = -1;    // (a trigger) its index among the level's triggers
++    uint32_t bounds = 0, data = 0;  // (a tie, a shrub: the edit mode's own list) its bounds and its data in the game's memory
+ };
+ // orig: (none) — enhancement: the level's objects, triggers and paths (a level mod's), and its mobys (any level's) now
+ void mod_code_edit_entities(std::vector<EditEntity>& out);

@@ -1654,6 +1654,40 @@ def session_legs(a, d, arena_mod, scope, only, games):
         bad += say(clicked and told and along(moved, 1, 2.0) and along(shown, 1, 2.0),
                    f"veldin_session: moby uid {uid} clicked in the picture and dragged 2 along y by its arrow: the record moved "
                    f"{[round(v, 3) for v in moved]}, the game's object {[round(v, 3) for v in shown]}")
+        # a tie and a shrub: named by their place, clicked where nothing else is met, dragged, seen moved in the picture;
+        # then put back as they were (the cook below is the moby's and the landing pad's)
+        named = {k: [e for e in model.entities() if e.kind == k and s.game_id(e)] for k in ("tie", "shrub")}
+        there = {k: sum(g["kind"] == k for g in first.values()) for k in named}
+        bad += say(all(len(named[k]) == there[k] == sum(e.kind == k for e in model.entities()) > 100 for k in named),
+                   f"veldin_session: the document's ties and shrubs named in the game: {({k: len(v) for k, v in named.items()})} of {there}")
+        ray = edit_link.view_ray(35.0, -30.0, 60.0, 1.0, 0.0, 0.0)
+
+        def alone(e):  # (no other kind's sphere on the click's ray, nor any on the gizmo's)
+            c, r = first[s.game_id(e)]["sphere"][:3], first[s.game_id(e)]["sphere"][3]
+            if not 1.0 < r < 4.0:
+                return False
+            for g in first.values():
+                if g["kind"] in named or "sphere" not in g:
+                    continue
+                v = [x - y for x, y in zip(g["sphere"][:3], c)]
+                t = sum(x * y for x, y in zip(v, ray))
+                if sum((x - t * y) ** 2 for x, y in zip(v, ray)) ** 0.5 < g["sphere"][3] + 0.5:
+                    return False
+            return True
+
+        for kind in named:
+            one = next(e for e in named[kind] if alone(e))
+            was_at = list(one.record["position"])
+            clicked, told, went, shown = drag(s, one, 0, 2.0)
+            seen_it = in_picture(s, [s.game_id(one)])
+            bad += say(clicked and told and along(went, 0, 2.0) and along(shown, 0, 2.0) and len(seen_it) == 1,
+                       f"veldin_session: {kind} {s.game_id(one)} (class {one.record['class']}) clicked and dragged 2 along x by its arrow: the record "
+                       f"{[round(v, 3) for v in went]}, the game's {[round(v, 3) for v in shown]}; {'seen' if seen_it else 'NOT seen'} in the picture")
+            one.record["position"][:] = was_at
+            s.link.request("revert")
+            back = listing(s)[s.game_id(one)]["pos"]
+            bad += say(max(abs(x - y) for x, y in zip(back, first[s.game_id(one)]["pos"])) < 1e-4, f"veldin_session: {kind} back at its place by revert")
+            s.preview(ent, moved)  # (the revert took the moby back too)
         pad_at = (130.8, 117.4, 31.2)
 
         def pad(m):

@@ -8,7 +8,7 @@ What each step writes, and why, is in [modding.md](modding.md), sections 7 and 8
 - Python 3 with Tk (`python3 -c "import tkinter"`).
 - RAC1's assets, as rac1's setup cut them from your NTSC-U disc (`<rac1>/assets`, with `disc/levels/levelNN/`).
 - To edit in the game too: a rac1 checkout with `build/rac1-native`, built with the edit mode (the patches under
-  `tests/build/rac1/`, up to `m12-edit-sky.patch`).
+  `tests/build/rac1/`, up to `m13-scenery.patch`).
 
 ## Open a level
 
@@ -66,7 +66,8 @@ With `--game <rac1>`, the level can be open in the game at the same time:
 - **Play** lets the game run; **Hold** stops it again to edit. Play starts from the level as last loaded: a move not yet
   reloaded goes back to where it was, in the game only.
 
-Ties and shrubs are moved on the map, and seen in the game after Reload. The game opens with your own Mods choices: a level
+In one of the game's own levels the ties and shrubs are dragged in the game too, by clicking where no object is; what you stand on
+follows after Reload. The game opens with your own Mods choices: a level
 mod with code must be turned on and confirmed in Options > Mods once, as for a player.
 
 A level mod opens the same way: `python3 tools/editor/rac_editor.py <mod>/level/level.txt --game <rac1>`.
@@ -252,8 +253,8 @@ without the game, the object where it was put, on Veldin also a landing pad rais
 higher), and every entity where a game started on those files has it. `tools/checks/editor_window.py` drives the two real
 windows with the mouse and keys on a display of their own.
 
-The held view draws what the game chose to draw from its own camera: seen from far away, parts of the world it had culled
-are missing. Not yet: ties and shrubs dragged in the game.
+The held view first drew only what the game's own camera saw; below, m11 and m12 draw the whole level and the sky, and m13
+drags ties and shrubs.
 
 **Undo, and the level mod's marks (2026-12-12).** rac1's side is `tests/build/rac1/m10-marks.patch` (over m9-editor; the engine
 needs nothing new).
@@ -291,6 +292,13 @@ Arena's 10 crates and 27 of 37 on Veldin (0 and 0 before; the ten left are hidde
 - **what the game never shows stays hidden** (wrong in m11, on Veldin): objects with no draw distance were drawn (a grey wall by the
   landing pad), and small scenery that has a far stand-in was drawn as that stand-in, large and wrong, near the camera. Now the
   former are left out and the latter are drawn whole.
+
+**Ties and shrubs in the game (2026-12-13).** `tests/build/rac1/m13-scenery.patch`, over m12-edit-sky. `scenery {on}` puts the
+level's ties and shrubs among the entities (`tie:<class>:<n>`, `shrub:<class>:<n>`): listed, selected, dragged by the gizmo, put back
+by `revert`. A click takes one only where it meets nothing else, as their spheres are large and everywhere. A live move changes
+the instance and its bounds in the game's memory; its collision moves with the cook. The editor asks for them on the game's own
+levels only (a document has them; a level.txt does not) and names each by its place: on Veldin all 1114 ties and 1697 shrubs
+(`veldin_session`, which also drags one of each, sees it move in the picture, and reverts it).
 
 ### Risks
 
