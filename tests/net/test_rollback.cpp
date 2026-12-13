@@ -4,6 +4,7 @@
 // machine whose sim goes wrong is still found by the checksums; a member who leaves does not stop the others.
 #include <rac/net/rollback.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <memory>

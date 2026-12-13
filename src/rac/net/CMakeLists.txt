@@ -17,16 +17,25 @@
 #   rac/net/lan.h         LanBrowser: the LAN server list a join menu shows (round trip, players, info, compatible)
 #   rac/net/dedicated.h   DedicatedHost: a host with no player that starts games when everyone is ready (rac-net-server)
 #   rac/net/code.h        session codes: "K7QM-2XA", "K7QM-2XA@relay.example.org", versioned
+#   rac/net/host_key.h    a host's public key, and its text in a code or on the directory
 #   rac/net/lobby.h       LobbyModel: what a game's Multiplayer menus show and do (host, join, LAN list, rows, start)
+#   rac/net/directory.h   Directory: the public list of open games on a RAC Native Network server: browse it, be on it
+#   rac/net/https.h       HttpClient over the system's own HTTPS (WinHTTP, libcurl opened at run time), on its own thread
+#   rac/net/json.h        the little JSON the directory speaks
 #   rac/net/crypto.h      the OS's random bytes, X25519, BLAKE2b, XChaCha20-Poly1305 (over Monocypher)
-# No knob, no environment variable; the OS (ws2_32 and bcrypt on Windows) and the vendored Monocypher.
+# No knob, no environment variable; the OS (ws2_32, bcrypt, winhttp and crypt32 on Windows; threads and dlopen elsewhere)
+# and the vendored Monocypher.
 # Monocypher 4.0.2 (third_party/monocypher: BSD-2-Clause or CC0, THIRD_PARTY_NOTICES.md), compiled as C with the game's
 # flags like every engine source; only crypto.cpp includes it.
 enable_language(C)
 rac_engine_add_module(net SOURCES protocol.cpp loopback.cpp udp.cpp crypto.cpp endpoint.cpp session.cpp lockstep.cpp
     relay.cpp lan.cpp dedicated.cpp rollback.cpp code.cpp lobby.cpp progress.cpp presence.cpp
-    pad_record.cpp state_sync.cpp
+    pad_record.cpp state_sync.cpp directory.cpp https.cpp json.cpp host_key.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/monocypher/monocypher.c)
 if(WIN32)
-    target_link_libraries(rac_net PRIVATE ws2_32 bcrypt)
+    target_link_libraries(rac_net PRIVATE ws2_32 bcrypt winhttp crypt32)
+else()
+    set(THREADS_PREFER_PTHREAD_FLAG ON)
+    find_package(Threads REQUIRED)
+    target_link_libraries(rac_net PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 endif()

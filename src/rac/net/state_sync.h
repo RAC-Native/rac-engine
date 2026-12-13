@@ -42,8 +42,12 @@ uint64_t state_hash(const StateSource& s);
 void state_page_hashes(const StateSource& s, std::vector<uint8_t>& out);
 
 // the pages whose hash differs from hashes[] (n of them, little-endian u64 each: a request's list after its count); pages
-// past min(n, s.pages) are not looked at. No flush: the host flushed once for all its guests
-std::vector<uint32_t> state_pages_differing(const StateSource& s, const uint8_t* hashes, uint32_t n);
+// past n, s.pages or the size bytes there are at hashes are not looked at. No flush: the host flushed once for all its guests
+std::vector<uint32_t> state_pages_differing(const StateSource& s, const uint8_t* hashes, size_t size, uint32_t n);
+// the same for a caller that has already checked that n hashes are there
+inline std::vector<uint32_t> state_pages_differing(const StateSource& s, const uint8_t* hashes, uint32_t n) {
+    return state_pages_differing(s, hashes, static_cast<size_t>(n) * 8, n);
+}
 
 // pages[at .. at + k) as one block (k = min(per_block, pages.size() - at))
 std::vector<uint8_t> state_pages_block(const StateSource& s, const std::vector<uint32_t>& pages, size_t at,

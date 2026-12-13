@@ -34,9 +34,9 @@ void state_page_hashes(const StateSource& s, std::vector<uint8_t>& out) {
     for (uint32_t p = 0; p < s.pages; ++p) w.u64(state_page_hash(s.page(p)));
 }
 
-std::vector<uint32_t> state_pages_differing(const StateSource& s, const uint8_t* hashes, uint32_t n) {
+std::vector<uint32_t> state_pages_differing(const StateSource& s, const uint8_t* hashes, size_t size, uint32_t n) {
     std::vector<uint32_t> differ;
-    const uint32_t m = std::min(n, s.pages);
+    const uint32_t m = static_cast<uint32_t>(std::min<size_t>(size / 8, std::min(n, s.pages)));
     Reader r(hashes, static_cast<size_t>(m) * 8);
     for (uint32_t p = 0; p < m; ++p)
         if (r.u64() != state_page_hash(s.page(p))) differ.push_back(p);
@@ -58,14 +58,13 @@ std::vector<uint8_t> state_pages_block(const StateSource& s, const std::vector<u
 
 uint32_t state_pages_apply(const StateSource& s, const uint8_t* block, size_t size) {
     if (size < 4) return 0;
-    Reader head(block, 4);
-    const uint32_t k = head.u32();
+    Reader r(block, size);
+    const uint32_t k = r.u32();
     uint32_t applied = 0;
-    const uint8_t* r = block + 4;
-    for (uint32_t i = 0; i < k && r + 4 + kStatePage <= block + size; ++i, r += 4 + kStatePage) {
-        Reader at(r, 4);
-        const uint32_t p = at.u32();
-        if (p < s.pages) std::memcpy(s.page(p), r + 4, kStatePage);
+    for (uint32_t i = 0; i < k && r.left() >= 4 + kStatePage; ++i) {
+        const uint32_t p = r.u32();
+        const uint8_t* bytes = r.take(kStatePage);
+        if (p < s.pages) std::memcpy(s.page(p), bytes, kStatePage);
         ++applied;
     }
     return applied;

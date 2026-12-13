@@ -6,6 +6,7 @@
 // records (each room's hashes equal its own members' reference).
 #include <rac/net/lockstep.h>
 
+#include <algorithm>
 #include <memory>
 
 #include "check.h"

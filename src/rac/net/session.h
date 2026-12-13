@@ -135,6 +135,7 @@ private:
         uint8_t id = kNoMember;
         PeerId peer = kNoPeer;
         bool joined = false;
+        uint64_t since = 0;  // connected
         bool ready = false;
         std::vector<std::string> names;
     };

@@ -24,7 +24,7 @@
 namespace rac::net {
 
 inline constexpr uint16_t kProtocolMajor = 1;
-inline constexpr uint16_t kProtocolMinor = 0;
+inline constexpr uint16_t kProtocolMinor = 1;  // 1: ACCEPT ends with the host's key and proof (online.md 9.27)
 
 inline constexpr uint32_t kMagic = 0x4e434152;  // "RACN", little-endian
 inline constexpr size_t kMaxPacketSize = 1200;  // below the IPv6 minimum MTU (1280) less the headers
@@ -74,7 +74,7 @@ enum class PacketKind : uint8_t {
     kConnect = 1,     // client: its version, nonce and Hello, padded
     kChallenge = 2,   // server: the nonce and a cookie (no state kept on the server until it comes back)
     kConfirm = 3,     // client: the nonce, the cookie and the Hello again, padded
-    kAccept = 4,      // server: the nonce, the connection's id and its own Hello
+    kAccept = 4,      // server: the nonce, the connection's id, its own Hello, its key and the proof
     kRefuse = 5,      // server: why not (Reason), its version, a detail
     kData = 6,        // either side, connected: acks and messages
     kDisconnect = 7,  // either side: the connection's id and why

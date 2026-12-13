@@ -14,14 +14,16 @@ namespace {
 
 enum : uint8_t {
     kRegister = 1, kRegistered = 2, kJoin = 3, kJoined = 4, kNoJoin = 5, kForward = 6, kDeliver = 7,
-    kPeerInfo = 8, kPeer = 9, kProbe = 10, kProbeAck = 11, kDirect = 12,
+    kPeerInfo = 8, kPeer = 9, kProbe = 10, kProbeAck = 11, kDirect = 12, kChallenge = 13,
 };
 constexpr size_t kRequestSize = 256;
+constexpr uint64_t kCookieBucketUs = 10'000'000, kMinuteUs = 60'000'000;
 constexpr size_t kMaxRelayed = 1400;  // a datagram the relay carries (an Endpoint's are 1,200 at most)
 constexpr uint64_t kRetryUs = 250'000, kKeepaliveUs = 5'000'000, kGiveUpUs = 10'000'000, kSilentUs = 30'000'000;
 // punching: probes every 100 ms for 2 s, again after 30 s if no path; a direct path probed every second, and given up
-// (back to the relay) after 3 s without a word from the peer on it
+// (back to the relay) after 3 s in which nothing sent on it was acknowledged
 constexpr uint64_t kProbeEveryUs = 100'000, kProbeWindowUs = 2'000'000, kProbeAgainUs = 30'000'000;
+constexpr uint32_t kTryEvery = 4;  // until a direct path is proven, one datagram in this many goes there
 constexpr uint64_t kDirectKeepaliveUs = 1'000'000, kDirectSilentUs = 3'000'000, kAskAgainUs = 1'000'000;
 
 void write_address(Writer& w, const Address& a) {
@@ -50,10 +52,11 @@ uint64_t splitmix(uint64_t& s) {
     return z ^ (z >> 31);
 }
 
-uint64_t random64(uint64_t& seed_state, bool seeded) {
-    uint64_t v = 0;
-    if (!seeded && crypto::random_bytes(&v, sizeof v)) return v;
-    return splitmix(seed_state);
+// false: the OS's random source failed
+bool random64(uint64_t& seed_state, bool seeded, uint64_t& v) {
+    if (!seeded) return crypto::random_bytes(&v, sizeof v);
+    v = splitmix(seed_state);
+    return true;
 }
 
 }  // namespace
@@ -63,7 +66,7 @@ uint64_t random64(uint64_t& seed_state, bool seeded) {
 RelayTransport::RelayTransport(std::unique_ptr<Transport> inner, const Address& relay, bool host, uint32_t code, uint64_t seed)
     : inner_(std::move(inner)), relay_(relay), host_(host), code_(code) {
     uint64_t s = seed;
-    nonce_ = random64(s, seed != 0);
+    if (!random64(s, seed != 0, nonce_)) state_ = State::kFailed;
 }
 
 std::unique_ptr<RelayTransport> RelayTransport::host(std::unique_ptr<Transport> inner, const Address& relay, uint64_t seed) {
@@ -82,6 +85,8 @@ void RelayTransport::request() {
     w.u8(host_ ? kRegister : kJoin);
     w.u64(nonce_);
     if (!host_) w.u32(code_);
+    w.u64(cookie_bucket_);
+    w.u64(cookie_);
     buf.resize(kRequestSize, 0);
     inner_->send(relay_, buf.data(), buf.size());
 }
@@ -155,9 +160,10 @@ void RelayTransport::punch(uint64_t now) {
             continue;
         }
         if (p.direct) {
-            if (now - p.last_heard > kDirectSilentUs) {  // (the path broke: the relay again, and a new try)
-                p.direct = false;
-                ++fallbacks_;
+            if (now - p.last_arrived > kDirectSilentUs) {  // (the path broke: the relay again, and a new try)
+                fallbacks_ += p.proven;
+                p.rest_until = now + kProbeAgainUs;
+                p.direct = p.proven = false;
                 p.probing_since = now;
                 p.last_probe = 0;
             } else if (now - p.last_probe >= kDirectKeepaliveUs) {
@@ -172,12 +178,26 @@ void RelayTransport::punch(uint64_t now) {
 
 bool RelayTransport::direct(const Address& peer) const {
     auto it = peers_.find(relay_id(peer));
-    return peer.family == Address::Family::kRelay && it != peers_.end() && it->second.direct;
+    return peer.family == Address::Family::kRelay && it != peers_.end() && it->second.proven;
+}
+
+uint32_t RelayTransport::last_path(const Address& to) const {
+    auto it = peers_.find(relay_id(to));
+    return to.family == Address::Family::kRelay && it != peers_.end() ? it->second.last_path : 0;
+}
+
+void RelayTransport::arrived(const Address& to, uint32_t path) {
+    auto it = peers_.find(relay_id(to));
+    if (path == 0 || to.family != Address::Family::kRelay || it == peers_.end()) return;
+    Peer& p = it->second;
+    if (!p.direct || path != p.path) return;  // (an earlier try's)
+    p.proven = true;
+    p.last_arrived = now_;
 }
 
 size_t RelayTransport::direct_peers() const {
     size_t n = 0;
-    for (auto& [id, p] : peers_) n += p.direct;
+    for (auto& [id, p] : peers_) n += p.proven;
     return n;
 }
 
@@ -196,7 +216,8 @@ bool RelayTransport::send(const Address& to, const uint8_t* data, size_t size) {
     if (punching_) {
         Peer& p = peers_[id];
         if (!p.info && !p.asked) ask(id);
-        if (p.direct) {
+        p.last_path = p.proven || (p.direct && p.sent++ % kTryEvery == 0) ? p.path : 0;
+        if (p.last_path != 0) {
             w.u8(kDirect);
             w.u32(id_);
             w.bytes(data, size);
@@ -235,7 +256,6 @@ int RelayTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
             Peer& p = it->second;
             if (kind == kDirect) {
                 if (src != p.address) continue;
-                p.last_heard = now_;
                 from = Address::relay(peer);
                 const size_t size = std::min(r.left(), capacity);
                 if (size) std::memcpy(buf, r.cursor(), size);
@@ -244,10 +264,21 @@ int RelayTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
             const uint32_t to = r.u32();
             const uint64_t token = r.u64();
             if ((kind != kProbe && kind != kProbeAck) || !r.ok() || to != id_ || token != p.token) continue;
+            if (p.direct) {  // (a keepalive; a path in use stays where it is)
+                if (kind == kProbe && src == p.address) probe(peer, p, kProbeAck);
+                continue;
+            }
+            if (now_ < p.rest_until) continue;
             p.address = src;  // (where it really comes from: right even when its NAT gave us another port to send to)
-            p.last_heard = now_;
-            if (kind == kProbe) probe(peer, p, kProbeAck);
-            else p.direct = true;
+            if (kind == kProbeAck) {
+                p.direct = true;
+                p.sent = 0;
+                ++p.path;
+                p.last_arrived = now_;  // (from here it has 3 s to prove itself)
+                continue;
+            }
+            probe(peer, p, kProbeAck);
+            if (now_ - p.probing_since >= kProbeWindowUs) p.probing_since = now_;  // (it tries now: so does this side)
             continue;
         }
         if (kind == kDeliver) {
@@ -279,6 +310,14 @@ int RelayTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
         }
         const uint64_t nonce = r.u64();
         if (!r.ok() || nonce != nonce_) continue;
+        if (kind == kChallenge) {
+            const uint64_t bucket = r.u64(), cookie = r.u64();
+            if (!r.ok() || state_ == State::kFailed || cookie == cookie_) continue;  // (the same again: the next retry)
+            cookie_bucket_ = bucket;
+            cookie_ = cookie;
+            request();
+            continue;
+        }
         if (kind == kRegistered && host_) {
             code_ = r.u32();
             id_ = host_id_ = r.u32();
@@ -303,19 +342,46 @@ int RelayTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
 RelayServer::RelayServer(std::unique_ptr<Transport> transport, RelayConfig config)
     : transport_(std::move(transport)), config_(config), rng_(config.seed) {
     for (size_t i = 0; i < sizeof secret_; i += 8) {
-        const uint64_t v = random64(rng_, config_.seed != 0);
+        uint64_t v = 0;
+        valid_ = random64(rng_, config_.seed != 0, v) && valid_;
         std::memcpy(secret_ + i, &v, 8);
     }
 }
 
+namespace {
+// who an address counts as for max_per_source: an IPv4 address, an IPv6 /64
+Address source_of(Address a) {
+    a.port = 0;
+    if (a.family == Address::Family::kIpv6) std::memset(a.bytes + 8, 0, 8);
+    return a;
+}
+}  // namespace
+
+void RelayServer::forget(uint32_t id) {
+    const auto at = by_id_.find(id);
+    if (at == by_id_.end()) return;
+    const auto source = per_source_.find(source_of(at->second));
+    if (source != per_source_.end() && --source->second == 0) per_source_.erase(source);
+    clients_.erase(at->second);
+    by_id_.erase(at);
+}
+
 uint32_t RelayServer::new_code() {
     for (;;) {
-        const uint32_t c = static_cast<uint32_t>(random64(rng_, config_.seed != 0));
+        uint64_t v = 0;
+        valid_ = random64(rng_, config_.seed != 0, v) && valid_;
+        if (!valid_) return 0;
+        const uint32_t c = static_cast<uint32_t>(v);
         if (c != 0 && sessions_.find(c) == sessions_.end()) return c;
     }
 }
 
 void RelayServer::update(uint64_t now) {
+    if (!valid_) return;
+    if (now - wrong_codes_since_ >= kMinuteUs) {
+        wrong_codes_since_ = now;
+        wrong_codes_.clear();
+    }
     transport_->poll(now);
     uint8_t buf[kMaxRelayed + 64];
     Address from;
@@ -329,17 +395,11 @@ void RelayServer::update(uint64_t now) {
         auto it = clients_.find(a);
         if (it == clients_.end()) continue;
         const Client c = it->second;
-        clients_.erase(it);
-        by_id_.erase(c.id);
+        forget(c.id);
         auto s = sessions_.find(c.code);
         if (s == sessions_.end()) continue;
         if (c.is_host) {
-            for (uint32_t id : s->second) {
-                auto b = by_id_.find(id);
-                if (b == by_id_.end()) continue;
-                clients_.erase(b->second);
-                by_id_.erase(b);
-            }
+            for (uint32_t id : s->second) forget(id);
             sessions_.erase(s);
         } else {
             s->second.erase(std::remove(s->second.begin(), s->second.end(), c.id), s->second.end());
@@ -427,6 +487,7 @@ void RelayServer::on_datagram(const Address& from, const uint8_t* data, size_t s
     }
     const uint64_t nonce = r.u64();
     const uint32_t code = kind == kJoin ? r.u32() : 0;
+    const uint64_t bucket = r.u64(), cookie = r.u64();
     if (!r.ok() || size < kRequestSize) {  // (unpadded: no answer)
         ++rejected_;
         return;
@@ -445,6 +506,26 @@ void RelayServer::on_datagram(const Address& from, const uint8_t* data, size_t s
         ++rejected_;
         return;
     }
+    // a new address proves that it gets our answers before anything is kept for it (as the Endpoint's handshake)
+    const uint64_t current = now / kCookieBucketUs;
+    if ((bucket != current && bucket + 1 != current) || cookie != handshake_cookie(secret_, from, nonce, bucket)) {
+        std::vector<uint8_t> out;
+        Writer w(out);
+        w.u32(kRelayMagic);
+        w.u8(kChallenge);
+        w.u64(nonce);
+        w.u64(current);
+        w.u64(handshake_cookie(secret_, from, nonce, current));
+        transport_->send(from, out.data(), out.size());
+        return;
+    }
+    if (config_.max_per_source) {
+        const auto source = per_source_.find(source_of(from));
+        if (source != per_source_.end() && source->second >= config_.max_per_source) {
+            ++rejected_;
+            return;
+        }
+    }
     Client c;
     c.address = from;
     c.nonce = nonce;
@@ -457,10 +538,20 @@ void RelayServer::on_datagram(const Address& from, const uint8_t* data, size_t s
         }
         c.is_host = true;
         c.code = new_code();
+        if (!valid_) return;
         sessions_[c.code] = {c.id};
         reply(kRegistered, nonce, {c.code, c.id});
     } else {
+        // (not answered, a right code either: the answers would tell which codes exist)
+        if (config_.max_wrong_codes) {
+            const auto wrong = wrong_codes_.find(source_of(from));
+            if (wrong != wrong_codes_.end() && wrong->second >= config_.max_wrong_codes) {
+                ++rejected_;
+                return;
+            }
+        }
         auto s = sessions_.find(code);
+        if (s == sessions_.end()) ++wrong_codes_[source_of(from)];
         if (s == sessions_.end() || s->second.size() >= config_.max_clients) {
             reply(kNoJoin, nonce, {});
             return;
@@ -470,6 +561,7 @@ void RelayServer::on_datagram(const Address& from, const uint8_t* data, size_t s
         reply(kJoined, nonce, {c.id, s->second.front()});
     }
     by_id_[c.id] = from;
+    ++per_source_[source_of(from)];
     clients_[from] = c;
 }
 

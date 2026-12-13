@@ -27,6 +27,21 @@ void test_codes() {
     CHECK(parse_code("0000-00O", p) && p.session == 0);                    // (O as 0)
     CHECK(!parse_code("0000-00U", p));                                     // (not in the alphabet)
     CHECK(!parse_code("0000-00", p) && !parse_code("0000-0000", p));       // (length)
+    HostKey key{};
+    for (size_t i = 0; i < key.size(); ++i) key[i] = static_cast<uint8_t>(i * 37 + 200);
+    const std::string t = format_host_key(key), k = format_code(0x12345678u, "relay.example.org", &key);
+    CHECK(t.size() == kHostKeyTextSize && k == c + "@relay.example.org#" + t);
+    CHECK(parse_code(" " + k + " ", p) && p.session == 0x12345678u && p.relay == "relay.example.org" && p.key == key);
+    CHECK(parse_code(c + "#" + t, p) && p.relay.empty() && p.key == key);
+    CHECK(parse_code(c, p) && !p.key);
+    CHECK(!parse_code(c + "#", p) && !parse_code(c + "#" + t.substr(1), p) && !parse_code(c + "#" + t + "A", p));
+    HostKey other;
+    std::string bad = t;
+    bad[5] = '+';
+    CHECK(!parse_host_key(bad, other));
+    bad = t;
+    ++bad[42];  // (bits past the key's: a second text for the same key)
+    CHECK(!parse_host_key(bad, other));
     const std::string r = format_code(0xffffffffu, "relay.example.org:47111");
     CHECK(parse_code(r, p) && p.session == 0xffffffffu && p.relay == "relay.example.org:47111");
     CHECK(!parse_code(c + "@", p) && !parse_code(c + "@a b", p));          // (an empty or malformed relay)
@@ -222,6 +237,22 @@ void test_other_relay_and_errors() {
     CHECK(b.join_code(code, {"Clank"}, w.now));  // (b's default relay is relay.test: the code names the other)
     w.frames(60);
     CHECK(b.state() == LobbyState::kLobby);
+
+    // the full code holds the guest to this host: with another's key it does not connect, though the relay led it there
+    const std::string full = a.full_code();
+    CHECK(a.host_key() && full == code + "#" + format_host_key(*a.host_key()) && !b.host_key());
+    HostKey wrong = *a.host_key();
+    wrong[0] ^= 1;
+    d.join_code(code + "#" + format_host_key(wrong), {"Nefarious"}, w.now);
+    w.frames(500);
+    CHECK(d.state() == LobbyState::kEnded && d.end().detail.find("is not the host") != std::string::npos);
+    d.reset();
+    d.join_code(full, {"Nefarious"}, w.now);
+    w.frames(60);
+    CHECK(d.state() == LobbyState::kLobby);
+    d.leave(w.now);
+    w.frames(30);
+    d.reset();
 
     d.join_code("nonsense", {"Nefarious"}, w.now);
     CHECK(d.state() == LobbyState::kEnded && d.end().why == LobbyEnd::Why::kBadCode);

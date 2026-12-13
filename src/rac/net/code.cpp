@@ -21,7 +21,7 @@ bool relay_char(char c) {
 }
 }  // namespace
 
-std::string format_code(uint32_t session, std::string_view relay) {
+std::string format_code(uint32_t session, std::string_view relay, const HostKey* key) {
     const uint64_t v = (static_cast<uint64_t>(kCodeVersion) << 32) | session;
     std::string s;
     for (int i = 6; i >= 0; --i) {
@@ -32,10 +32,17 @@ std::string format_code(uint32_t session, std::string_view relay) {
         s += '@';
         s += relay;
     }
+    if (key) s += '#' + format_host_key(*key);
     return s;
 }
 
 bool parse_code(std::string_view text, SessionCode& out) {
+    while (!text.empty() && text.back() == ' ') text.remove_suffix(1);
+    std::optional<HostKey> key;
+    if (const size_t hash = text.find('#'); hash != std::string_view::npos) {
+        if (!parse_host_key(text.substr(hash + 1), key.emplace())) return false;
+        text = text.substr(0, hash);
+    }
     std::string_view code = text, relay;
     const size_t at = text.find('@');
     if (at != std::string_view::npos) {
@@ -59,6 +66,7 @@ bool parse_code(std::string_view text, SessionCode& out) {
     out.session = static_cast<uint32_t>(v);
     out.version = static_cast<uint8_t>(v >> 32);
     out.relay.assign(relay);
+    out.key = key;
     return true;
 }
 
