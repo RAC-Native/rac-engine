@@ -38,7 +38,7 @@ struct EffectRenderer::Impl {
     std::vector<Run> runs;
 
     Impl(gpu::Device& d, gpu::ShaderId f, int slots) : dev(d), first(f), quads(static_cast<std::size_t>(slots)) {}
-    bool has(std::int32_t t) const { return t >= 0 && static_cast<std::size_t>(t) < textures.size(); }
+    bool has(std::int32_t t) const { return t >= 0 && static_cast<std::size_t>(t) < textures.size() && textures[static_cast<std::size_t>(t)].in.image != nullptr; }
     bool same(std::int32_t a, std::int32_t b) const {
         const Texture &x = textures[static_cast<std::size_t>(a)].in, &y = textures[static_cast<std::size_t>(b)].in;
         return x.image == y.image && std::memcmp(&x.sampler, &y.sampler, sizeof x.sampler) == 0;
