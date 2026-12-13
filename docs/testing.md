@@ -29,7 +29,7 @@ scope of its own (8 GB, no swap, a time limit), and judges the game's profiler C
   second, a fixed ceiling and a growth limit over the last third. The short tours cannot see a steady leak (RAC2's level 3).
   They judge no speed, so a busy PC does not spoil them.
 - **One heavy job at a time.** `~/.rac-heavy.lock` is the PC's one lock, for every game run and heavy build in every tier:
-  `flock ~/.rac-heavy.lock <command>`. The smoke runner takes it by itself (do not wrap it: it would wait for itself), and
+  `~/progetti/rac-tools/heavy-flock <command>`, which lets a play session (a `*-play.service`) go first. The smoke runner takes it by itself (do not wrap it: it would wait for itself), and
   also waits for games started without it.
 - **Not here yet:** audio underruns and stalls, the pictures against approved ones, the side bands, split screen, the T0 picker, the night run.
 - Pictures, traces and results are the game's content or a machine's: never committed.

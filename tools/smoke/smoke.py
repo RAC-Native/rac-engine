@@ -33,6 +33,13 @@ GAMES = {"rac1-native", "rac2-native", "rac2-boot", "rac3-native", "deadlocked-n
 LOCK = os.path.expanduser("~/.rac-heavy.lock")  # (the PC's: every game run and heavy build of every session holds it)
 
 
+def play_waits():
+    """a play session (a *-play.service of systemd's) waits or runs: it goes first, as in ~/progetti/rac-tools/heavy-flock"""
+    r = subprocess.run(["systemctl", "--user", "list-units", "--no-legend", "--plain", "--state=active,activating", "*-play.service"],
+                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    return any(not line.startswith("rac1-after-play") for line in r.stdout.splitlines())
+
+
 def procs():
     """pid -> (comm, its parent, its CPU seconds so far, its resident KB)"""
     out = {}
@@ -87,7 +94,13 @@ def run(sc, a):
     lock = open(LOCK, "a")
     signal.signal(signal.SIGALRM, lambda *_: not_run("the lock not free after %d s" % a.lock_wait))
     signal.alarm(a.lock_wait)
-    fcntl.flock(lock, fcntl.LOCK_EX)  # (blocking: in the queue with the others' flock, not behind them all)
+    while True:
+        while play_waits():
+            time.sleep(3)
+        fcntl.flock(lock, fcntl.LOCK_EX)  # (blocking: in the queue with the others' flock, not behind them all)
+        if not play_waits():
+            break
+        fcntl.flock(lock, fcntl.LOCK_UN)  # (the play came while this waited: the turn is its)
     signal.alarm(0)
     t = time.time()
     while {v[0] for v in procs().values()} & GAMES:  # (a game started without the lock)
