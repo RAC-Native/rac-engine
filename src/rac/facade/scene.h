@@ -207,6 +207,7 @@ struct SurfaceBatch {
     float turned = 0;                    // this much of the way
     Mix mix = Mix::Covers;
     bool writes_depth = false;
+    float depth_cut = 0;  // the depth written only where the alpha is this much
     bool texture_alpha = true;  // false: the alpha is the vertices' alone
     float opacity = -1;         // from 0: the alpha, whatever the vertices and the texture say
     float cut = 0;              // nothing drawn where the alpha is less

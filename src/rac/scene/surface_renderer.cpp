@@ -116,7 +116,13 @@ bool SurfaceRenderer::draw(const View& view, std::uint32_t first, std::uint32_t 
         b.buffers[0] = r.chunks[static_cast<std::size_t>(r.now)][r.batches[i].chunk].buffer;
         const Texture in = t != nullptr ? t->in : Texture{};
         b.texture = in.image, b.sampler = in.sampler;
-        key.depth_write = s.writes_depth ? 1 : 0;
+        const bool apart = s.writes_depth && s.depth_cut > s.cut;  // (the colour, then the depth of fewer pixels)
+        key.depth_write = s.writes_depth && !apart ? 1 : 0, key.write_mask = 0xf;
+        ok &= r.dev.draw(key, b, s.first, s.count);
+        if (!apart) continue;
+        push.cut = s.depth_cut;
+        std::memcpy(b.push, &push, sizeof push);
+        key.depth_write = 1, key.write_mask = 0;
         ok &= r.dev.draw(key, b, s.first, s.count);
     }
     return ok;
