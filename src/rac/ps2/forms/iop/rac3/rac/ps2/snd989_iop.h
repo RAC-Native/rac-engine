@@ -16,6 +16,7 @@
 #include <rac/ps2/ns.h>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace RAC_PS2_NS {
 
@@ -53,6 +54,15 @@ void snd989_set_extras(int channels, bool hp);
 extern float g_snd989_gain;
 extern bool g_snd989_trace;
 int snd989_iop_active_sounds();
+// Online play (rac3's src/net/online.cpp): what the game reads from its IOP (a play's handle, a sound still playing, a
+// stream's status) depends on the IOP's whole history, which the state transfer does not carry (rac3 docs/online-mp.md 9).
+// - snd989_iop_net_table: the game's IOP's banks (handle, its bytes' FNV-1a hash) and its next bank handle, from the host.
+// - snd989_iop_net_reset: on every machine between the same two game frames (tick 0): the banks of the table taken under
+//   its handles (found by their bytes; the others unloaded), every sound, voice and stream stopped, the handles and clocks
+//   from their start, the driver's random numbers from srand(1); the mirror the same by its record. Empty when done, else
+//   why not (a bank of the host's not loaded here). As rac1's.
+std::vector<uint8_t> snd989_iop_net_table();
+std::string snd989_iop_net_reset(const std::vector<uint8_t>& table);
 
 // The host's mirror (see above). Enabled before the first command (snd989_iop_start), when an audio device plays it.
 void snd989_mirror_enable();

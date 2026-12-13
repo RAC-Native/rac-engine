@@ -535,6 +535,16 @@ void snd989_stream_reset(Snd989Streams* io) {
     st().reads.clear();
 }
 
+// orig: (none) online (snd989_iop_net_reset, Player::NetReset): every stream stopped and freed, the system left up with as
+// many free slots of the same buffer size (their serials from 0 again), the game's reads in flight and the status word kept.
+// snd989_stream_reset (the IOP's stop) takes the system down: then no stream would play (rac1 docs/multi-hero.md 39)
+void snd989_stream_stop_all(Snd989Streams* io) {
+    Use use(io);
+    const size_t n = st().streams.size();
+    for (Stream& s : st().streams) stream_free(s, "net reset");
+    st().streams.assign(n, Stream{});
+}
+
 // orig: (none)
 int snd989_stream_active(Snd989Streams* io) {
     Use use(io);

@@ -10,3 +10,6 @@ The engine's own code is MIT, Daino Selvatico ([LICENSE](LICENSE)). These parts 
   (git `0d85f98c9d9b0227e42cf795cb527dff372b40a4`, the tag `4.0.2` of github.com/LoupVaillant/Monocypher), unchanged.
   Dual-licensed BSD-2-Clause or CC0-1.0 (`LICENCE.md`): © 2017-2023 Loup Vaillant, 2017-2019 Michael Savage, 2017-2023
   Fabio Scotoni. Used by `rac::net`'s encryption (`src/rac/net/crypto.cpp`; docs/online.md section 9.10).
+- wasm3 ([github.com/wasm3/wasm3](https://github.com/wasm3/wasm3), v0.5.0, commit 6b8bcb1e; MIT, © 2019 Steven Massey,
+  Volodymyr Shymanskyy): the interpreter under `rac::script`. Not in this repository: a game that uses the module makes its
+  target `m3`; `tests/script` fetches it at that commit.

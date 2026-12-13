@@ -40,6 +40,13 @@ bool disc_open(const std::string& path = "");
 bool disc_is_open();
 // Reads `sectors` sectors from `lba` of the code disc to the host buffer `dst`. False past the end of the image.
 bool disc_read(uint32_t lba, uint32_t sectors, void* dst);
+// The same from the image alone, never through the sectors hook below (a mod's patch is checked against it).
+bool disc_read_image(uint32_t lba, uint32_t sectors, void* dst);
+// The game's hook over the sectors disc_read gives (disc_read_ee's too), called after each read that succeeded: its mods'
+// sectors written over the image's in `dst` (docs/modding.md, M8). None (the default): the image's as they are. Set once,
+// before the first read, from the host's start; the reads that call it may come from any thread.
+using DiscSectorsHook = void (*)(uint32_t lba, uint32_t sectors, void* dst);
+void disc_set_sectors_hook(DiscSectorsHook hook);
 // Reads to EE memory at `ee_dst`.
 bool disc_read_ee(uint32_t ee_dst, uint32_t lba, uint32_t sectors);
 // The host asks its OS to read these sectors ahead (into its page cache, in the background).

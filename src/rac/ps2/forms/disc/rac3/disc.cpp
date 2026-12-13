@@ -19,6 +19,7 @@ namespace RAC_PS2_NS {
 
 namespace {
 std::FILE* g_iso = nullptr;
+DiscSectorsHook g_sectors_hook = nullptr;  // (the game's mods over the sectors read: disc_set_sectors_hook)
 
 // (M53) RAC3_PERF_DISC_COPY: 1 (default) the read's sectors put in EE RAM by one copy where ee_write's inline case holds for every
 // byte; 0 byte by byte through ee_write as before; 2 (testing) byte by byte, then compared with the sectors (a summary at exit)
@@ -140,10 +141,18 @@ bool disc_open(const std::string& path) {
 
 bool disc_is_open() { return g_iso != nullptr; }
 
-bool disc_read(uint32_t lba, uint32_t sectors, void* dst) {
+bool disc_read_image(uint32_t lba, uint32_t sectors, void* dst) {
     if (g_iso == nullptr && !disc_open()) return false;
     return read_sectors(g_iso, lba, sectors, dst);
 }
+
+bool disc_read(uint32_t lba, uint32_t sectors, void* dst) {
+    if (!disc_read_image(lba, sectors, dst)) return false;
+    if (g_sectors_hook != nullptr) g_sectors_hook(lba, sectors, dst);
+    return true;
+}
+
+void disc_set_sectors_hook(DiscSectorsHook hook) { g_sectors_hook = hook; }
 
 void disc_will_need(uint32_t lba, uint32_t sectors) {
     // (M53) RAC3_PERF_DISC_PREFETCH: 1 (default) the hint given (a game's disc read queued to the IOP: its sectors in the system's cache by
