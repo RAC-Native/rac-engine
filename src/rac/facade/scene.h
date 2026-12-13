@@ -215,6 +215,42 @@ struct SurfaceBatch {
     Vec3 fog_colour;
     float clear_least = 0, clear_most = 1;
 };
+// ---- the interface: HUD, menus, text ----
+// Triangles on a sheet of the interface's own units (width x height of them, x to the right, y down), which is as high as the view and
+// keeps its shape in the middle of it whatever the view's. A view narrower than the sheet shows all of it, less high.
+struct UiVertex {
+    float at[2] = {};
+    float uv[2] = {};
+    float cell[4] = {0, 0, -1, -1};    // the texture is read between these u, v and u, v alone (a glyph in its page); the first more than the second: anywhere
+    std::uint32_t rgba = 0x80808080u;  // 0x80 = 1.0
+    std::uint32_t rest = 0;
+};
+static_assert(sizeof(UiVertex) == 40);
+struct UiBatch {
+    enum class Mix : std::uint8_t { Solid, Covers, Adds, Takes };  // (SurfaceBatch's)
+    enum class Side : std::uint8_t {
+        Middle,       // where the sheet is
+        Left, Right,  // as far towards the view's side as UiDrawList::spread says
+        Fill,         // the sheet's sides at the view's: a fade, a background
+    };
+    std::uint32_t first = 0, count = 0;  // vertices, three a triangle
+    std::int32_t texture = -1;           // the renderer's; -1: none
+    Mix mix = Mix::Covers;
+    Side side = Side::Middle;
+    bool texture_colour = true;  // false: the colour is the vertices' alone,
+    bool texture_alpha = true;   // and the alpha
+    bool vertex_colour = true;   // false: the colour is the texture's as it is
+    float cut = 0;               // nothing drawn where the alpha is less
+    float clip[4] = {-1.0e30f, -1.0e30f, 1.0e30f, 1.0e30f};  // x, y to x, y on the sheet, moved as the batch is
+};
+struct UiDrawList {
+    float width = 640, height = 480;
+    float shape = 4.0f / 3.0f;  // the sheet's width over its height, as it is seen
+    float spread = 0;           // 0 .. 1 of the way from the sheet's sides to the view's
+    std::span<const UiVertex> vertices;
+    std::span<const UiBatch> batches;  // in their order: the first are behind
+};
+
 struct Frame {
     std::uint64_t number = 0;
     std::span<const View> views;

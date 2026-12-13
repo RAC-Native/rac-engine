@@ -4,6 +4,7 @@
 #include <rac/scene/shadow_renderer.h>
 #include <rac/scene/effect_renderer.h>
 #include <rac/scene/surface_renderer.h>
+#include <rac/scene/ui_renderer.h>
 #include <rac/scene/sky_renderer.h>
 #include <rac/scene/world_renderer.h>
 
@@ -864,6 +865,106 @@ void surfaces(gpu::Device& dev) {
     dev.wait_idle();
     dev.destroy(im), dev.destroy(from);
 }
+
+constexpr gpu::ShaderId kUiFirst = kSurfaceFirst + kSurfaceShaders;
+
+// The interface over a picture, in a wide view, a narrow one and a part of the target: its places, mixes, clips and cells
+void ui(gpu::Device& dev) {
+    Bench t(dev, W, H);
+    gpu::Image* im = dev.make_image(gpu::ImageKind::Texture, 4, 1, 1, 1);  // red, green, blue; the last a quarter there
+    gpu::Buffer* from = dev.make_buffer(gpu::BufferKind::Staging, 16);
+    const std::uint32_t px[4] = {0xff0000ffu, 0xff00ff00u, 0xffff0000u, 0x40ffffffu};
+    std::memcpy(from->ptr, px, sizeof px);
+    dev.begin_slot(0);
+    dev.upload_image(im, 0, 0, from, 0);
+    dev.sample(im);
+    dev.submit_slot(0);
+    dev.wait_slot(0);
+    UiRenderer r(dev, kUiFirst, 2);
+    const EffectTexture tex[] = {{{im, {0, 0, 1, 1}}, 0}, {{im, {1, 0, 1, 1}}, 0}};
+    r.textures(tex);
+    std::vector<UiVertex> v;
+    std::vector<UiBatch> b;
+    using Mix = UiBatch::Mix;
+    using Side = UiBatch::Side;
+    // a box of 8 by 8 about (x, y), the texture's texels from u0 to u1 across it
+    const auto add = [&](float x, float y, std::uint32_t rgba, Mix mix = Mix::Covers, Side side = Side::Middle, std::int32_t texture = -1, float u0 = 0, float u1 = 4) -> UiBatch& {
+        UiBatch s;
+        s.first = static_cast<std::uint32_t>(v.size()), s.count = 6, s.mix = mix, s.side = side, s.texture = texture;
+        for (const int c : {0, 1, 2, 2, 1, 3}) {
+            UiVertex a;
+            a.at[0] = x + ((c & 1) ? 4.0f : -4.0f), a.at[1] = y + ((c & 2) ? 4.0f : -4.0f), a.rgba = rgba;
+            a.uv[0] = ((c & 1) ? u1 : u0) / 4, a.uv[1] = (c & 2) ? 1.0f : 0.0f;
+            v.push_back(a);
+        }
+        b.push_back(s);
+        return b.back();
+    };
+    add(8, 8, 0x80000080u, Mix::Covers, Side::Left);      // red
+    add(56, 8, 0x80008000u, Mix::Covers, Side::Right);    // green
+    add(32, 8, 0x80800000u);                              // blue
+    add(32, 8, 0x40000080u);                              // half red over it
+    add(8, 24, 0x80808080u, Mix::Covers, Side::Middle, 0);
+    add(24, 24, 0x80808080u, Mix::Solid);
+    add(24, 24, 0x40800000u, Mix::Takes);
+    add(40, 24, 0x40808080u, Mix::Adds);
+    UiBatch& clipped = add(56, 24, 0x80808080u, Mix::Covers, Side::Right);
+    clipped.clip[0] = 56;
+    UiBatch& cut = add(8, 40, 0x80808080u, Mix::Covers, Side::Middle, 0, 2, 4);
+    cut.cut = 0.5f;
+    add(24, 40, 0x80808080u, Mix::Covers, Side::Middle, 1, 0, 1);  // a cell of one texel, linear: none of its neighbour
+    for (std::size_t i = v.size() - 6; i < v.size(); ++i) v[i].cell[0] = v[i].cell[2] = 0.125f, v[i].cell[1] = v[i].cell[3] = 0.5f;
+    UiBatch& plain = add(40, 40, 0x80008000u, Mix::Covers, Side::Middle, 0, 3, 4);  // the vertices' colour, the texture's alpha
+    plain.texture_colour = false;
+    UiBatch& own = add(56, 40, 0x80000000u, Mix::Covers, Side::Middle, 0, 0, 1);  // the texture's colour as it is
+    own.vertex_colour = false;
+    const std::size_t of_sheet = b.size();
+    UiBatch& fill = add(32, 46, 0x80800080u, Mix::Covers, Side::Fill);
+    for (std::size_t i = v.size() - 6; i < v.size(); ++i) v[i].at[0] = v[i].at[0] < 32 ? 0.0f : 64.0f, v[i].at[1] = v[i].at[1] < 46 ? 46.0f : 48.0f;
+    (void)fill;
+    const gpu::Rect areas[] = {{0, 0, W, H}, {W / 2 - H / 4, 0, H / 2, H}, {W / 2, H / 2, W / 2, H / 2}};  // wide, narrow, a corner
+    for (const gpu::Rect& area : areas)
+        for (int slot = 0; slot < 2; ++slot) {
+            UiDrawList list;
+            list.width = 64, list.height = 48, list.spread = slot == 0 ? 1.0f : 0.5f;
+            list.vertices = v, list.batches = b;
+            dev.wait_slot(slot);
+            dev.begin_slot(slot);
+            r.begin_frame(slot);
+            const float clear[4] = {0, 0, 0, 1}, far = 0;
+            dev.begin_rendering(t.target, t.depth, clear, &far);
+            check(r.draw(area, list), "the interface drawn");
+            list.batches = {b.data() + of_sheet, 1};
+            check(r.draw(area, list), "a second list");
+            dev.end_rendering();
+            dev.read_image(t.target, t.back, 0);
+            dev.submit_slot(slot);
+            dev.wait_slot(slot);
+            const std::uint32_t* back = reinterpret_cast<const std::uint32_t*>(t.back->ptr);
+            const float w = static_cast<float>(area.w), h = static_cast<float>(area.h);
+            const auto at = [&](float x, float y, Side side = Side::Middle) {
+                const UiPlace p = ui_place(list, side, w, h);
+                const int ix = area.x + static_cast<int>(x * p.x[0] + p.x[1]), iy = area.y + static_cast<int>(y * p.y[0] + p.y[1]);
+                return ix < 0 || iy < 0 || ix >= static_cast<int>(W) || iy >= static_cast<int>(H) ? 0u : back[static_cast<std::size_t>(iy) * W + static_cast<std::size_t>(ix)];
+            };
+            check(is(at(8, 8, Side::Left), 255, 0, 0) && is(at(56, 8, Side::Right), 0, 255, 0), "what belongs to a side");
+            check(is(at(32, 8), 128, 0, 127, 3), "the middle, one over the other");
+            check(is(at(5, 24), 255, 0, 0) && is(at(7, 24), 0, 255, 0) && is(at(9, 24), 0, 0, 255) && is(at(11, 24), 64, 64, 64, 3), "a texture");
+            check(is(at(24, 24), 255, 255, 127, 3) && is(at(40, 24), 128, 128, 128, 3), "light taken, light added");
+            check(is(at(54, 24, Side::Right), 0, 0, 0) && is(at(58, 24, Side::Right), 255, 255, 255), "a clip that goes with its batch");
+            check(is(at(6, 40), 0, 0, 255) && is(at(10, 40), 0, 0, 0), "cut where there is little of it");
+            check(is(at(27.5f, 40), 255, 0, 0), "a cell keeps its neighbour out");
+            check(is(at(40, 40), 0, 64, 0, 3) && is(at(56, 40), 255, 0, 0), "one's colour, the other's alpha");
+            check(is(at(0.5f, 47, Side::Fill), 255, 0, 255) && is(at(63.5f, 47, Side::Fill), 255, 0, 255), "from side to side");
+            const UiPlace m = ui_place(list, Side::Middle, w, h), l = ui_place(list, Side::Left, w, h);
+            check(std::abs(m.x[0] - m.y[0]) < 1.0e-4f * m.x[0], "the sheet keeps its shape");
+            check(w < h ? l.x[1] == m.x[1] && m.y[1] > 0 : slot == 0 ? std::abs(l.x[1]) <= 0.5f : std::abs(l.x[1] - m.x[1] / 2) <= 0.5f, "as far to the side as asked");
+            if (area.x != 0) check(is(back[static_cast<std::size_t>(area.y) * W + static_cast<std::size_t>(area.x) - 1], 0, 0, 0), "nothing outside its area");
+        }
+    dev.wait_idle();
+    dev.destroy(im), dev.destroy(from);
+}
+
 int main(int argc, char** argv) {
     if (argc < 3) return 2;
     const std::string dir = argv[1];
@@ -876,7 +977,8 @@ int main(int argc, char** argv) {
                             os = file(dir + "/object.vert.spv"), sv = file(dir + "/shadow.vert.spv"), sc = file(dir + "/shadow_cover.vert.spv"),
                             sf = file(dir + "/shadow.frag.spv"), kv = file(dir + "/sky.vert.spv"), kf = file(dir + "/sky.frag.spv"),
                             pv = file(dir + "/sky_sprite.vert.spv"), pf = file(dir + "/sky_sprite.frag.spv"), ev = file(dir + "/effect.vert.spv"),
-                            ef = file(dir + "/effect.frag.spv"), uv = file(dir + "/surface.vert.spv"), uf = file(dir + "/surface.frag.spv");
+                            ef = file(dir + "/effect.frag.spv"), uv = file(dir + "/surface.vert.spv"), uf = file(dir + "/surface.frag.spv"),
+                            iv = file(dir + "/ui.vert.spv"), ip = file(dir + "/ui.frag.spv");
     const gpu::ShaderBlob blobs[] = {{1 + kWorldVert, gpu::ShaderStage::Vertex, vs.data(), vs.size()},
                                      {1 + kWorldFrag, gpu::ShaderStage::Fragment, fs.data(), fs.size()},
                                      {1 + kWorldCutoutFrag, gpu::ShaderStage::Fragment, cs.data(), cs.size()},
@@ -894,7 +996,9 @@ int main(int argc, char** argv) {
                                      {kEffectFirst + kEffectVert, gpu::ShaderStage::Vertex, ev.data(), ev.size()},
                                      {kEffectFirst + kEffectFrag, gpu::ShaderStage::Fragment, ef.data(), ef.size()},
                                      {kSurfaceFirst + kSurfaceVert, gpu::ShaderStage::Vertex, uv.data(), uv.size()},
-                                     {kSurfaceFirst + kSurfaceFrag, gpu::ShaderStage::Fragment, uf.data(), uf.size()}};
+                                     {kSurfaceFirst + kSurfaceFrag, gpu::ShaderStage::Fragment, uf.data(), uf.size()},
+                                     {kUiFirst + kUiVert, gpu::ShaderStage::Vertex, iv.data(), iv.size()},
+                                     {kUiFirst + kUiFrag, gpu::ShaderStage::Fragment, ip.data(), ip.size()}};
     gpu::ShaderTable table;
     table.blobs = blobs, table.count = std::size(blobs);
     auto dev = rac::vk::create_gpu_device(vk.c);
@@ -906,6 +1010,7 @@ int main(int argc, char** argv) {
     effects(*dev);
     slant(*dev);
     surfaces(*dev);
+    ui(*dev);
     if (argc > 3) bench(*dev);
     std::printf("[world] %s\n", g_bad == 0 ? "passed" : "FAILED");
     return g_bad != 0;
