@@ -276,7 +276,7 @@ Little-endian numbers, LEB128 varints, strings and blobs as a varint length and 
 | CONNECT (1) | client | **major u16, minor u16, nonce u64** (the frozen prefix), Hello; padded to 1,000 bytes |
 | CHALLENGE (2) | server | nonce, cookie bucket u64, cookie u64 |
 | CONFIRM (3) | client | the frozen prefix, bucket, cookie, the client's X25519 public key (32 bytes), Hello; padded to 1,000 bytes |
-| ACCEPT (4) | server | nonce, connection id u32, the server's X25519 public key, the server's Hello |
+| ACCEPT (4) | server | nonce, connection id u32, the server's X25519 public key, the server's Hello; from 1.1 also the server's own key and its proof (32 bytes each, 9.27) |
 | REFUSE (5) | server | nonce, major, minor, reason u8, detail string |
 | DATA (6) | either | connection id u32, counter u64, then sealed (9.10): sequence u16, flags u8 (bit 0: the acks are valid), ack u16, ack bits u32, the messages; the 16-byte MAC |
 | DISCONNECT (7) | either | connection id, counter, then sealed: the reason u8; the MAC (sent three times) |
@@ -292,7 +292,7 @@ flags u8 (bit 0: required). 700 bytes at most in all, so it fits the handshake's
 
 ### 9.3 Versions and capabilities: how nothing breaks
 
-- **The protocol's version** (`kProtocolMajor.kProtocolMinor`, 1.0) is the packet layer's. The first four fields of CONNECT
+- **The protocol's version** (`kProtocolMajor.kProtocolMinor`, 1.1) is the packet layer's. The first four fields of CONNECT
   never move, so a server of any major can read a client's version and refuse it with REFUSE(version), naming its own: the
   player is told who must update. A higher **minor** only adds what an older peer skips: new packet kinds (dropped and counted
   by an older build), new flag bits (ignored), new channels or engine message types (skipped by length).
@@ -318,7 +318,8 @@ a connection with nothing heard for 5 s is gone (keepalives every 100 ms hold an
 ### 9.5 Reliability
 
 Each DATA packet has a sequence number and acknowledges the last 33 packets received (ack and 32 bits). A packet received
-twice, or more than 32 behind, is dropped whole. Reliable messages stay queued until a packet that carried them is
+twice, or more than 32 behind, is dropped whole; copies are told by the 64-bit counter (9.10), since the sequence comes round
+again after 65,536 packets. Reliable messages stay queued until a packet that carried them is
 acknowledged, and are resent after the smoothed round trip plus a quarter and 15 ms (200 ms before the first measurement);
 at most 256 are in flight per connection, and the receiver holds up to 1,024 ahead of the next it expects. Statistics per
 connection: round trip, packets sent, received, acknowledged, lost, duplicated, messages resent, unknown messages, reliable
@@ -326,9 +327,7 @@ messages pending.
 
 ### 9.6 Not in N1 (planned, each additive under 9.3's rules)
 
-- **The server's identity** (later): the key exchange (9.10) is anonymous, so a machine on the path between client and
-  server could stand in for both. A server key that clients pin, or that the matchmaking server vouches for, closes that;
-  additive (a capability).
+- **The server's identity**: done, 9.27.
 - **NAT traversal and a relay** (N2), the **matchmaking server** (9.26), **congestion control** beyond the
   window (a send budget from the measured loss and round trip).
 
@@ -425,13 +424,14 @@ Every connection is encrypted and authenticated from protocol 1.0: there is no p
   connection goes.
 - **Each DATA and DISCONNECT packet** is XChaCha20-Poly1305: the header (magic, kind, connection id, a 64-bit counter that
   never repeats for a key) is authenticated, the rest encrypted. A packet that does not open is dropped and counted; so a
-  closing can no longer be forged by a third party. Replays open, and are then dropped as copies by the sequence numbers (9.5).
+  closing can no longer be forged by a third party. A copy opens, so the receiver keeps the highest counter and which of the
+  64 up to it have come: a packet seen before, or older than those, is dropped and does not count as a sign of life.
 - **Random**: the OS's (`getrandom`, `arc4random_buf`, `BCryptGenRandom`) for the keys and the cookie's secret. An endpoint
   given a seed (`EndpointConfig::seed`) takes them from the seed instead: tests only, its keys are predictable.
 - **Library**: Monocypher 4.0.2, vendored unchanged in `third_party/monocypher/` (BSD-2-Clause or CC0, THIRD_PARTY_NOTICES.md),
   compiled with the game's flags; only `src/rac/net/crypto.cpp` includes it.
-- Not covered: the server's identity (9.6) and the handshake packets themselves (they carry nothing secret: versions,
-  nonces, public keys, Hellos).
+- Not covered here: who the server is. Without its key (9.27) the connection is private, but with whoever answered. The
+  handshake packets are readable (versions, nonces, public keys, Hellos: nothing secret); with the key, they cannot be changed.
 
 Proof: `net_crypto` (the OS's random bytes; both sides derive the same keys, another nonce other keys, a low-order point
 refused; a sealed text opens with its key and counter only, never after any bit of it, its header or its counter changed);
@@ -456,7 +456,8 @@ and only inputs travel.
   redundant: each message carries every tick the other side has not acknowledged (as many as fit), and acknowledges by tick,
   so a lost packet costs nothing but the next one.
 - **Desync detection**: the game reports a hash of its state every `checksum_interval` ticks (a port: the RAM hash, section 2);
-  guests send theirs to the host, which compares and tells every machine the tick and the member that differed.
+  guests send theirs to the host, which compares and tells every machine the tick and the member that differed. The host takes
+  one report per guest and tick, only for ticks it has completed, and only near the current one.
 
 Proof: `net_lockstep`, a toy simulation (positions, health and a random state that every input stirs) on three machines and
 four players (one machine with two), over a network of 30 ms + up to 20 ms jitter, 10% loss and 5% doubled, three seeds:
@@ -483,11 +484,15 @@ unchanged:
 - **Forwarding**: a client's datagram to `relay:<id>` goes to the relay, which delivers it to that client, only within the
   same session; anything else is dropped and counted.
 - **End to end**: the Endpoints' handshake and encryption (9.10) run through the relay. The relay sees sealed packets, their
-  sizes and who talks to whom, never a plaintext (the test checks every byte the relay received).
-- **No amplification, no state for free**: requests are padded to 256 bytes and every answer is smaller; one datagram in is
-  at most one out. A client is forgotten after 30 s of silence (a host's session with it); clients send a keepalive every
-  5 s. `RelayConfig::max_per_source` limits the clients at once from one IPv4 address or IPv6 /64 (64 in `rac-net-server`),
-  so one machine cannot fill the table. A client whose relay stops answering for 30 s fails (`failed()`): the game says so.
+  sizes and who talks to whom, never a plaintext (the test checks every byte the relay received). A relay that answers in the
+  host's place is another matter: the host's key (9.27) is what stops it.
+- **No amplification, no state for free**: a new address gets CHALLENGE, with a cookie as in 9.4, and is remembered only
+  when it sends that back (2026-12-14: a client from before it cannot use a relay from after it, nothing was deployed).
+  Requests are padded to 256 bytes and every answer is smaller; one datagram in is at most one out. A client is forgotten
+  after 30 s of silence (a host's session with it); clients send a keepalive every 5 s. `RelayConfig::max_per_source` limits
+  the clients at once from one IPv4 address or IPv6 /64 (64 in `rac-net-server`), so one machine cannot fill the table; and
+  after `max_wrong_codes` in a minute its JOINs are not answered until the next, so codes cannot be searched. A client whose
+  relay stops answering for 30 s fails (`failed()`): the game says so.
 - **Its own wire** (magic `RACR`), outside the protocol's version prefix: a relay knows nothing of games, so any build of any
   game can use any relay. Changes to it follow 9.3's rules (new kinds are added; an unknown kind is dropped).
 
@@ -977,6 +982,7 @@ a relay (9.12). Its `docs/protocol.md` is the API. `rac/net/directory.h` is the 
 - **Hosting**: `Directory::publish` each frame with what the list shows (name, mode, map, players, the game's own pairs) and
   `LobbyModel::full_code()`. The client sends what changed, a heartbeat otherwise, and lists the game again when the server
   restarted. `unpublish`, or the Directory's end, takes it off.
+- **The host's key** is in the listing and in what `join_code(game)` gives, so the game joined is the one listed (9.27).
 - **Joining**: `browse(true)`, `games()`, then `LobbyModel::join_code(directory.join_code(game))`. The session does not know
   how its players met, so everything above it is unchanged.
 - **Games stay apart** at every step: the server keeps a list per `game_id`, the client asks only for its own and drops
@@ -997,3 +1003,34 @@ server that fails, is no directory or is too new; publishing: the heartbeat, a c
 new code, a refusal not repeated, leaving). Against the real server, on Linux and with the Windows build under Wine: listed,
 found, unlisted on exit; a wrong pinned key and an unknown certificate refused before anything is sent; a public certificate
 accepted. Not run: real Windows, macOS.
+
+### 9.27 The host's identity (2026-12-14)
+
+The key exchange of 9.10 is between a guest and whoever answers. A hostile relay, or anyone else on the way, could answer as the
+host and join the real one as the guest, and then read and change everything. A guest that knows the host's public key is safe
+from that:
+
+- **The key**: a listening Endpoint makes an X25519 key pair of its own (`host_key()`), kept for its life and never written down.
+- **The proof**: ACCEPT ends with that public key and a proof: BLAKE2b-256, keyed by the X25519 of the host's key and the guest's
+  handshake key, of a label, the host's key, both handshake keys, the nonce, the connection id and both Hellos. Only the
+  holder of the secret half can make it, for this handshake alone, and nothing in the handshake can be changed without
+  breaking it.
+- **The guest** that was given a key (`EndpointConfig::host_key`) ignores an ACCEPT without a right proof. A true one may still
+  come; if none does, the connection times out, and the detail says that what answered is not the host. A guest with no key
+  connects as before, also to a host of protocol 1.0. An older guest ignores the two fields.
+- **How the key gets to the guest**: on the network directory, over HTTPS (9.26), or in the full code, made to be copied:
+  `K7QM-2XA@relay.example.org#<43 characters>` (`LobbyModel::full_code`, `host_key.h`). The short code, made to be read
+  aloud, does not carry it: it is as safe as the relay is honest. Nor does a game found on the LAN.
+- Guests connect only to the host, so there is nobody else to identify. The host does not know who a guest is: that takes
+  accounts, which this project does not have.
+
+Limits that came with it, after the audit of 2026-12-13: a place is kept for 256 sequenced message types per connection
+(`max_sequenced_types`), only of agreed types; a block's memory grows with what has arrived, not with the size it announces;
+a guest that connects and does not join within 10 s is closed; the LAN list holds 256 servers.
+
+Proof: `net_endpoint`: the right key connects, another does not; an ACCEPT with any one byte changed after its nonce, cut short,
+or made by another host that shows the right public key, does not connect; packets recorded at the start and sent again after
+40,000 others deliver nothing, hold nothing up and keep nothing alive; 1,000 made-up types leave 16 behind at a limit of 16.
+`net_relay`: 1,000 made-up addresses leave nothing, a wrong code too many is not answered. `net_lockstep`: made-up reports are
+refused and accuse nobody. `net_session`: the silent guest is closed. `net_lobby`: the full code, and one with another key.
+
