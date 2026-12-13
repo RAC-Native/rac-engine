@@ -1,5 +1,6 @@
-// tests/scene/world_render_test.cpp: rac/scene/world_renderer.h on a headless Vulkan device, a made-up level's pixels looked at.
+// tests/scene/world_render_test.cpp: rac/scene/world_renderer.h and object_renderer.h on a headless Vulkan device, a made-up level's pixels looked at.
 // world_render_test <dir of the .spv> <GPU index> [bench]; run_gpu.sh builds and runs it.
+#include <rac/scene/object_renderer.h>
 #include <rac/scene/world_renderer.h>
 
 #include "../gpu_vk/headless.h"
@@ -121,6 +122,28 @@ struct Bench {
         dev.set_viewport(0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1);
         dev.set_scissor({0, 0, w, h});
         if (!r.draw(v, list)) check(false, "draw");
+        dev.end_rendering();
+        dev.pass_end();
+        if (read) dev.read_image(target, back, 0);
+        dev.submit_slot(at);
+        if (read) dev.wait_slot(at);
+        at ^= 1;
+    }
+    // The objects' alone, seen by each view one over the other
+    void objects(ObjectRenderer& r, std::span<const Object> o, std::span<const Placement> joints, std::span<const View> views, bool read = true) {
+        static ObjectList list;
+        dev.wait_slot(at);
+        dev.begin_slot(at);
+        if (!r.begin_frame(at, o, joints)) check(false, "begin_frame");
+        const float clear[4] = {0, 0, 0, 1}, far = 0.0f;
+        dev.pass_begin(0, "objects");
+        dev.begin_rendering(target, depth, clear, &far);
+        dev.set_viewport(0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1);
+        dev.set_scissor({0, 0, w, h});
+        for (const View& v : views) {
+            cull_objects(o, v, list);
+            if (!r.draw(v, list)) check(false, "draw");
+        }
         dev.end_rendering();
         dev.pass_end();
         if (read) dev.read_image(target, back, 0);
@@ -263,6 +286,114 @@ void pixels(gpu::Device& dev) {
     check(r.stats().draws == 1 && r.stats().instances == 9000, "nine thousand of one mesh: one draw");
 }
 
+constexpr gpu::ShaderId kObjectVert = 1 + kWorldShaders;
+// Models made of squares facing the view (their normal to it: -z)
+struct Models {
+    std::vector<ObjectVertex> vertices;
+    std::vector<std::uint32_t> indices;
+    std::vector<Range> ranges;
+    std::vector<Mesh> models;
+    Mesh::Span quad(float half, Surface s, std::uint32_t colour, std::uint32_t layer = 0, float z = 0, std::uint32_t joints = 0, std::uint32_t weights = 0, float at_x = 0) {
+        const auto v0 = static_cast<std::int32_t>(vertices.size());
+        const auto i0 = static_cast<std::uint32_t>(indices.size());
+        for (int i = 0; i < 4; ++i) {
+            ObjectVertex v;
+            v.pos = {at_x + ((i & 1) ? half : -half), (i & 2) ? half : -half, z};
+            v.normal = 0x00810000u;  // (-127 in z)
+            v.u = (i & 1) ? 1.0f : 0.0f, v.v = (i & 2) ? 1.0f : 0.0f;
+            v.colour = colour, v.layer = layer, v.joints = joints, v.weights = weights;
+            vertices.push_back(v);
+        }
+        for (std::uint32_t k : {0u, 1u, 3u, 0u, 3u, 2u}) indices.push_back(k);
+        ranges.push_back({i0, 6, v0, 0, s, true});
+        return {static_cast<std::uint32_t>(ranges.size()) - 1, 1};
+    }
+};
+Object object(std::uint32_t model, Vec3 at) {
+    Object o;
+    o.model = model;
+    o.place.pos = at;
+    o.bounds = {at, 3};
+    return o;
+}
+
+void objects(gpu::Device& dev) {
+    Bench t(dev, W, H);
+    Models M;
+    Mesh plain, far, bent, tinted, cut, box;
+    plain.part[0] = M.quad(1, Surface::Opaque, kWhite);
+    far.part[0] = M.quad(1, Surface::Opaque, kRed);
+    far.part[1] = M.quad(1, Surface::Opaque, kBlue);
+    bent.part[0] = M.quad(0.5f, Surface::Opaque, kWhite, 0, 0, 0x000100u, 0);                    // joint 0 alone
+    bent.part[0].count += M.quad(0.5f, Surface::Opaque, kWhite, 0, 0, 0x000100u, 0x00008000u).count;  // half 0, half 1
+    tinted.part[0] = M.quad(1, Surface::Opaque, kWhite, kTinted);
+    cut.part[0] = M.quad(1, Surface::Cutout, kWhite, 1);
+    box.part[0] = M.quad(1, Surface::Opaque, kRed, 0, 0);       // its front, then its back
+    box.part[0].count += M.quad(1, Surface::Opaque, kGreen, 0, 1).count;
+    M.models = {plain, far, bent, tinted, cut, box};
+    const Texture tex[1] = {{t.tex, {}}};
+    ObjectRenderer r(dev, 1, kObjectVert, 2);
+    std::string error;
+    check(r.load({M.vertices, M.indices, M.ranges, M.models, tex}, error), "the models on the GPU");
+
+    std::vector<Placement> joints(4);
+    joints[2].pos = {0, 2, 0};   // the second object's first joint: 2 up
+    joints[3].pos = {4, 2, 0};   // its second: and 4 to the right
+    std::vector<Object> o;
+    o.push_back(object(0, {0, 0, 10}));
+    o[0].ambient = {0.25f, 0.25f, 0.25f};
+    o[0].lights[0] = {{0, 0, -1}, {0.5f, 0, 0}};   // in its face
+    o[0].lights[1] = {{0, 0, 1}, {0, 0.5f, 0}};    // behind it: half of it wraps
+    o[0].wrap = 0.5f;
+    o.push_back(object(1, {-5, 0, 12}));
+    o[1].far_model = 20;
+    o.push_back(object(1, {-12, 8, 30}));
+    o[2].far_model = 20;
+    o.push_back(object(2, {0, 2, 15}));
+    o[3].first_joint = 2, o[3].joint_count = 2;
+    o.push_back(object(3, {4, -3, 12}));
+    o[4].tint = kGreen;
+    o.push_back(object(5, {4, 0, 10}));
+    o[5].opacity = 0.5f;
+    o.push_back(object(0, {5.6f, 0, 14}));            // behind it
+    o.push_back(object(0, {0, 0, 100}));
+    o[7].distance = 50;
+    View v;
+    v.tan_y = 0.6f, v.tan_x = 0.6f * kAspect;
+    const auto px = [&](Vec3 p) { return t.at_point(v, p); };
+    t.objects(r, o, joints, {&v, 1});
+    show("lit from the front, and half from behind", px({0, 0, 10}));
+    check(is(px({0, 0, 10}), 191, 128, 64), "the lights, the ambient one, the wrap");
+    check(is(px({-5, 0, 12}), 255, 0, 0) && is(px({-12, 8, 30}), 0, 0, 255), "near and far models");
+    check(is(px({0, 4, 15}), 255, 255, 255) && is(px({2, 4, 15}), 255, 255, 255) && is(px({4, 4, 15}), 0, 0, 0) && is(px({0, 2.2f, 15}), 0, 0, 0), "the joints, alone and mixed");
+    check(is(px({4, -3, 12}), 0, 255, 0), "a tinted part");
+    show("half red over white", px({4, 0, 10}));
+    check(is(px({4, 0, 10}), 255, 128, 128), "a fading object hides its own far side, not what is behind it");
+    ObjectList list;
+    cull_objects(o, v, list);
+    check(list.items.size() == 7 && list.groups.size() == 6 && list.groups.back().mixed, "past its distance: not in the list; the fading one last");
+    check(r.stats().not_drawn == 0 && r.stats().instances == 9, "each once");
+
+    // an object of one view alone, in a frame of two
+    View w[2] = {v, v};
+    w[1].id = static_cast<rac::ViewId>(1);
+    for (Object& k : o) k.views = 1;
+    o[0].views = 2;
+    t.objects(r, o, joints, w);
+    check(is(px({0, 0, 10}), 191, 128, 64) && is(px({-5, 0, 12}), 255, 0, 0) && r.stats().instances == 9, "two views, one frame's objects");
+    View f = v;
+    f.fog_colour = {0, 0, 1}, f.fog_near = 2, f.fog_far = 22, f.fog_far_clear = 0;
+    for (Object& k : o) k.views = 0xff;
+    t.objects(r, o, joints, {&f, 1});
+    check(is(px({-5, 0, 12}), 128, 0, 128), "the fog");
+
+    // a crowd of one model: one draw, whatever was drawn before
+    std::vector<Object> many;
+    for (int i = 0; i < 6000; ++i) many.push_back(object(0, {static_cast<float>(i % 100) * 0.1f - 5, static_cast<float>(i / 100) * 0.1f - 3, 20}));
+    t.objects(r, many, {}, {&v, 1});
+    check(r.stats().draws == 1 && r.stats().instances == 6000 && is(px({0, 0, 20}), 255, 255, 255), "six thousand of one model: one draw");
+}
+
 double g_ms = 0;
 int g_n = 0;
 // A heavy made-up level at the size of the widest window: the GPU's and the CPU's time
@@ -329,18 +460,21 @@ int main(int argc, char** argv) {
     if (!vk.init(std::atoi(argv[2]), error)) return std::printf("[world] no Vulkan device: %s\n", error.c_str()), 2;
     std::printf("[world] on %s\n", vk.name.c_str());
     const std::vector<char> vs = file(dir + "/world.vert.spv"), fs = file(dir + "/world.frag.spv"), cs = file(dir + "/world_cutout.frag.spv"),
-                            gs = file(dir + "/world_fringe.frag.spv"), ts = file(dir + "/terrain.vert.spv"), is = file(dir + "/stand_in.vert.spv");
+                            gs = file(dir + "/world_fringe.frag.spv"), ts = file(dir + "/terrain.vert.spv"), is = file(dir + "/stand_in.vert.spv"),
+                            os = file(dir + "/object.vert.spv");
     const gpu::ShaderBlob blobs[] = {{1 + kWorldVert, gpu::ShaderStage::Vertex, vs.data(), vs.size()},
                                      {1 + kWorldFrag, gpu::ShaderStage::Fragment, fs.data(), fs.size()},
                                      {1 + kWorldCutoutFrag, gpu::ShaderStage::Fragment, cs.data(), cs.size()},
                                      {1 + kTerrainVert, gpu::ShaderStage::Vertex, ts.data(), ts.size()},
                                      {1 + kWorldFringeFrag, gpu::ShaderStage::Fragment, gs.data(), gs.size()},
-                                     {1 + kStandInVert, gpu::ShaderStage::Vertex, is.data(), is.size()}};
+                                     {1 + kStandInVert, gpu::ShaderStage::Vertex, is.data(), is.size()},
+                                     {kObjectVert, gpu::ShaderStage::Vertex, os.data(), os.size()}};
     gpu::ShaderTable table;
-    table.blobs = blobs, table.count = 6;
+    table.blobs = blobs, table.count = 7;
     auto dev = rac::vk::create_gpu_device(vk.c);
     if (!dev || !dev->init(table, 2, error)) return std::printf("[world] the device: %s\n", error.c_str()), 1;
     pixels(*dev);
+    objects(*dev);
     if (argc > 3) bench(*dev);
     std::printf("[world] %s\n", g_bad == 0 ? "passed" : "FAILED");
     return g_bad != 0;

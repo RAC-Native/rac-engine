@@ -1,4 +1,5 @@
 // rac/scene/world_renderer.cpp: see world_renderer.h.
+#include <rac/scene/view_push.h>
 #include <rac/scene/world_renderer.h>
 
 #include <algorithm>
@@ -15,30 +16,7 @@ struct Seen {  // world.vert's
     float morph;
     std::uint32_t alpha_clear;
 };
-struct Push {
-    float clip[16];
-    float fog[4];
-    float fog_colour[4];
-    float bands[4];
-};
-static_assert(sizeof(Push) <= gpu::kPushBytes);
-
-// World to clip, column by column: x and y over the tangents (y down), z the near plane (reversed, infinite), w the depth
-void clip_of(const View& v, float m[16]) {
-    const auto row = [&](const Vec3& a, float k, float add, int r) {
-        m[r] = a.x * k, m[4 + r] = a.y * k, m[8 + r] = a.z * k;
-        m[12 + r] = -(a.x * v.eye.x + a.y * v.eye.y + a.z * v.eye.z) * k + add;
-    };
-    row(v.right, 1.0f / v.tan_x, 0.0f, 0);
-    row(v.up, -1.0f / v.tan_y, 0.0f, 1);
-    row({0, 0, 0}, 1.0f, v.near_z, 2);
-    row(v.forward, 1.0f, 0.0f, 3);
-}
-
 std::uint32_t unorm16(float v) { return static_cast<std::uint32_t>(std::clamp(v, 0.0f, 1.0f) * 65535.0f + 0.5f); }
-
-constexpr std::uint8_t kGreaterOrEqual = 6 + 1;                       // VkCompareOp + 1
-constexpr std::uint8_t kSrcAlpha = 6, kOneMinusSrcAlpha = 7;          // VkBlendFactor
 
 }  // namespace
 
@@ -158,12 +136,7 @@ bool WorldRenderer::draw(const View& view, const DrawList& list) {
     Impl::Slot& s = r.slot[static_cast<std::size_t>(r.now)];
     const std::size_t base = r.used;
     Seen* const out = reinterpret_cast<Seen*>(s.seen->ptr) + base;
-    Push push{};
-    clip_of(view, push.clip);
-    push.fog[0] = view.fog_near;
-    push.fog[1] = view.fog_far > view.fog_near ? 1.0f / (view.fog_far - view.fog_near) : 0.0f;
-    push.fog[2] = view.fog_near_clear, push.fog[3] = view.fog_far_clear;
-    push.fog_colour[0] = view.fog_colour.x, push.fog_colour[1] = view.fog_colour.y, push.fog_colour[2] = view.fog_colour.z;
+    ViewPush push = view_push(view);
     push.fog_colour[3] = r.cutout;
 
     // a thing's fog is one, by the depth of its middle (a shrub's: of its place), as the original's; the terrain's is by vertex
@@ -174,7 +147,7 @@ bool WorldRenderer::draw(const View& view, const DrawList& list) {
             const WorldInstance& in = r.level.instances[it.instance];
             const Vec3& at = kind == WorldKind::Shrub ? r.level.placements[it.instance].pos : in.bounds.centre;
             const float z = (at.x - view.eye.x) * view.forward.x + (at.y - view.eye.y) * view.forward.y + (at.z - view.eye.z) * view.forward.z;
-            const float left = std::lerp(view.fog_near_clear, view.fog_far_clear, std::clamp((std::max(z, 0.0f) - push.fog[0]) * push.fog[1], 0.0f, 1.0f));
+            const float left = fog_left(push, z);
             out[i] = {it.instance, in.colours, it.morph, unorm16(it.alpha) | unorm16(left) << 16};
         }
     }

@@ -134,7 +134,21 @@ details meet without cracks.
   a game's adapter reads them there; the drawing itself is tested); wind; point lights and the enhanced lighting. No game uses it
   yet.
 
-Next: RAC1's adapter (its level to `WorldLevel` and `WorldMeshes`) behind its switch, and the comparison there.
+The world alone on the 890M, the same five levels, 600 frames each, GPU median: 1.1 to 1.5 ms at 3440x1440, 1.7 to 2.3 ms at
+5120x1440, the worst frame 2.7 ms; choosing and recording 0.08 to 0.18 ms on one core.
+
+**N3, first version, 2026-12-13.** `rac/scene/object_renderer.h`: `cull_objects` chooses a view's objects (its frustum, their
+distances, the near or the far model) and `ObjectRenderer` draws them. The models go to the GPU once; a frame sends each object's
+record (160 bytes: its place, three lights, the ambient one) and its joints once, whatever the number of views. The vertex
+shader poses (up to three joints a vertex), places and lights. The objects of one model are one draw a texture, posed or not.
+The objects that mix with what is behind come last, far to near, and hide their own far side. The pixel shaders are the world's.
+
+- `tests/scene/run_gpu.sh` checks it on a made-up scene (lights, joints, far models, tinted parts, fades, two views, the fog,
+  6,000 objects in one draw) on the 890M and on llvmpipe, with the validation layer.
+- Not done: any game's real objects; reflecting parts; the game's own order among things that mix; shadows (N4).
+
+Next: RAC1's adapter (its level to `WorldLevel` and `WorldMeshes`, then its objects to `Object` and `ObjectMeshes`) behind its
+switch, and the comparison there.
 
 **Decided (Daino, 2026-12-13):** small rounding differences in the picture are accepted in every game, RAC3 included, as long as
 nothing visible is missing or changed. A game's default still flips only when its check passes (section 5).
