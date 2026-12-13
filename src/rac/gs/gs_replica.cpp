@@ -1019,6 +1019,7 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
     }
     if (static_cast<int>(queue_.size()) < need) return;
     if (draw && type != 0) {
+        if (hooks_ != nullptr) hooks_->draw_begin(*this);
         // (with a sink, one primitive reused: its vertices' storage kept, no allocation per kick)
         Primitive local;
         Primitive& p = prim_sink_ ? kick_ : local;
@@ -1058,7 +1059,25 @@ namespace {
 // (testing: 0 the quadword loop, 2 both, compared) the VU programs' triangle tags made at once
 const int g_packed_tris = std::getenv(RAC_ENV("PACKED_TRIS")) == nullptr ? 1 : std::atoi(std::getenv(RAC_ENV("PACKED_TRIS")));
 }  // namespace
-bool Gs::packed_ok() const { return g_packed_tris != 0 && batch_runs_ && prim_sink_; }
+bool Gs::packed_ok() const { return g_packed_tris != 0 && batch_runs_ && prim_sink_ && (hooks_ == nullptr || hooks_->packed_ok()); }
+
+void Gs::save_parse(ParseState& s) const {
+    std::copy(std::begin(regs_), std::end(regs_), std::begin(s.regs));
+    s.cur = cur_, s.queue = queue_;
+    s.xfer = xfer_, s.xx = xx_, s.xy = xy_, s.xpend = xpend_;
+    s.tag_left = tag_left_, s.tag_flg = tag_flg_, s.tag_nreg = tag_nreg_, s.tag_reg = tag_reg_, s.tag_regs = tag_regs_;
+    std::copy(std::begin(path_tags_), std::end(path_tags_), std::begin(s.path_tags));
+    s.tag_path = tag_path_;
+}
+
+void Gs::restore_parse(const ParseState& s) {
+    std::copy(std::begin(s.regs), std::end(s.regs), std::begin(regs_));
+    cur_ = s.cur, queue_ = s.queue;
+    xfer_ = s.xfer, xx_ = s.xx, xy_ = s.xy, xpend_ = s.xpend;
+    tag_left_ = s.tag_left, tag_flg_ = s.tag_flg, tag_nreg_ = s.tag_nreg, tag_reg_ = s.tag_reg, tag_regs_ = s.tag_regs;
+    std::copy(std::begin(s.path_tags), std::end(s.path_tags), std::begin(path_tags_));
+    tag_path_ = s.tag_path;
+}
 
 void Gs::write_reg(uint32_t reg, uint64_t v) {
     reg &= 0x7f;
@@ -1476,8 +1495,13 @@ bool Gs::gif_chain_end() {
 
 void Gs::gif(const uint8_t* p, uint32_t qwc) {
     gif_switch_path(gif_tag_path());
-    if (hooks_ != nullptr) hooks_->gif(*this, p, qwc);  // (rac2: its replica's mirror, the world's register file, the 2D's reader)
     reading_gif_ = true;
+    // (rac2: its replica's mirror, the world's register file, the 2D's reader; true: its own reader took the transfer)
+    if (hooks_ != nullptr && hooks_->gif(*this, p, qwc)) {
+        reading_gif_ = false;
+        flush_run();
+        return;
+    }
     for (uint32_t i = 0; i < qwc; ++i) {
         const uint8_t* q = p + i * 16;
         if (tag_left_ == 0) {
@@ -1493,7 +1517,7 @@ void Gs::gif(const uint8_t* p, uint32_t qwc) {
             tag_left_ = tag_flg_ == 0 ? nloop * tag_nreg_ : tag_flg_ == 1 ? nloop * tag_nreg_ : nloop;
             // ST, RGBAQ, XYZF2 vertices of a VU program's triangles, all here: made at once
             if (tag_flg_ == 0 && tag_nreg_ == 3 && (tag_regs_ & 0xfff) == 0x412 && nloop != 0 && g_packed_tris && batch_runs_ && prim_sink_ &&
-                vu_kick_ && queue_.empty() && ((regs_[0x00] & 7) == 3 || (regs_[0x00] & 7) == 4) &&
+                (hooks_ == nullptr || hooks_->packed_ok()) && vu_kick_ && queue_.empty() && ((regs_[0x00] & 7) == 3 || (regs_[0x00] & 7) == 4) &&
                 static_cast<uint64_t>(i) + 1 + 3ull * nloop <= qwc) {
                 if (g_packed_tris == 2) packed_tris_check(q + 16, nloop);
                 else packed_tris(q + 16, nloop);

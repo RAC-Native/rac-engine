@@ -36,6 +36,17 @@ namespace RAC_PS2_NS {
 // orig: (host) the game's: the path of its disc's boot ELF (the first PT_LOAD is the EE's memory at start)
 std::string disc_boot_elf_path();
 
+namespace {
+// (the boot ELF's little-endian header fields on the host; on a little-endian host as they are)
+[[maybe_unused]] inline u32 elf_le32(u32 v) {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    return __builtin_bswap32(v);
+#else
+    return v;
+#endif
+}
+}  // namespace
+
 #if defined(RAC_PS2_EE_SESSION) && RAC_PS2_EE_SESSION
 // ---- rac1's ----
 // orig: (host) the game's: <PREFIX>BRIDGE_GUARD read, rac::verify's guard set up; true when it is on
@@ -147,13 +158,25 @@ void init_memory() {
             u32 phoff = 0;
             file.seekg(0x1c, std::ios::beg);
             file.read(reinterpret_cast<char*>(&phoff), 4);
+#if defined(RAC_PS2_EE_WORDS_BE) && RAC_PS2_EE_WORDS_BE
+            phoff = elf_le32(phoff);
+#endif
             file.seekg(phoff, std::ios::beg);
             file.read(reinterpret_cast<char*>(ph), sizeof ph);
+#if defined(RAC_PS2_EE_WORDS_BE) && RAC_PS2_EE_WORDS_BE
+            for (u32& f : ph) f = elf_le32(f);
+#endif
             file.seekg(ph[1], std::ios::beg);
             const u32 segment_vaddr = ph[2];
             const u32 segment_size = ph[4];
             if (segment_vaddr + segment_size <= RAM_SIZE) {
+#if defined(RAC_PS2_EE_WORDS_BE) && RAC_PS2_EE_WORDS_BE
+                std::vector<char> seg(segment_size);
+                file.read(seg.data(), segment_size);
+                ee_bytes_to_words(g_ram_block, segment_vaddr, seg.data(), segment_size);
+#else
                 file.read(reinterpret_cast<char*>(g_ram_block + segment_vaddr), segment_size);
+#endif
                 std::cout << "[EE Memory] Loaded base ELF segment (size: " << segment_size << " bytes) to 0x" << std::hex << segment_vaddr << std::dec << std::endl;
             }
         } else {
@@ -556,13 +579,25 @@ void init_memory() {
             u32 phoff = 0;
             file.seekg(0x1c, std::ios::beg);
             file.read(reinterpret_cast<char*>(&phoff), 4);
+#if defined(RAC_PS2_EE_WORDS_BE) && RAC_PS2_EE_WORDS_BE
+            phoff = elf_le32(phoff);
+#endif
             file.seekg(phoff, std::ios::beg);
             file.read(reinterpret_cast<char*>(ph), sizeof ph);
+#if defined(RAC_PS2_EE_WORDS_BE) && RAC_PS2_EE_WORDS_BE
+            for (u32& f : ph) f = elf_le32(f);
+#endif
             file.seekg(ph[1], std::ios::beg);
             const u32 segment_vaddr = ph[2];
             const u32 segment_size = ph[4];
             if (segment_vaddr + segment_size <= RAM_SIZE) {
+#if defined(RAC_PS2_EE_WORDS_BE) && RAC_PS2_EE_WORDS_BE
+                std::vector<char> seg(segment_size);
+                file.read(seg.data(), segment_size);
+                ee_bytes_to_words(g_ram_buffer.data(), segment_vaddr, seg.data(), segment_size);
+#else
                 file.read(reinterpret_cast<char*>(g_ram_buffer.data() + segment_vaddr), segment_size);
+#endif
                 std::cout << "[EE Memory] Loaded base ELF segment (size: " << segment_size << " bytes) to 0x" << std::hex << segment_vaddr << std::dec << std::endl;
             }
         } else {
@@ -877,6 +912,68 @@ void ee_debug_backtrace() {
     if (std::getenv("EE_BT") != nullptr) ::rac::platform::print_backtrace(32);
 }
 
+#endif
+
+#if defined(RAC_PS2_EE_WORDS_BE) && RAC_PS2_EE_WORDS_BE
+// ---- EE memory as host-native words on a big-endian host (ee_memory.h; rac1 port/wiiu's) ----
+void ee_bytes_to_words(u8* base, size_t off, const void* src, size_t n) {
+    const u8* s = static_cast<const u8*>(src);
+    size_t i = 0;
+    for (; i < n && ((off + i) & 3) != 0; i++) base[(off + i) ^ 3] = s[i];
+    for (; i + 4 <= n; i += 4) {
+        const u32 w = static_cast<u32>(s[i]) | static_cast<u32>(s[i + 1]) << 8 | static_cast<u32>(s[i + 2]) << 16 | static_cast<u32>(s[i + 3]) << 24;
+        std::memcpy(base + off + i, &w, 4);
+    }
+    for (; i < n; i++) base[(off + i) ^ 3] = s[i];
+}
+
+void ee_words_to_bytes(void* dst, const u8* base, size_t off, size_t n) {
+    u8* d = static_cast<u8*>(dst);
+    size_t i = 0;
+    for (; i < n && ((off + i) & 3) != 0; i++) d[i] = base[(off + i) ^ 3];
+    for (; i + 4 <= n; i += 4) {
+        u32 w;
+        std::memcpy(&w, base + off + i, 4);
+        d[i] = static_cast<u8>(w);
+        d[i + 1] = static_cast<u8>(w >> 8);
+        d[i + 2] = static_cast<u8>(w >> 16);
+        d[i + 3] = static_cast<u8>(w >> 24);
+    }
+    for (; i < n; i++) d[i] = base[(off + i) ^ 3];
+}
+
+void ee_copy_in(u32 vaddr, const void* src, size_t n) {
+    if (n == 0) return;
+    u8* p = static_cast<u8*>(ee_ram_ptr_write(vaddr, static_cast<u32>(n)));
+    if (p == nullptr) throw std::runtime_error("Attempted write to null pointer");
+    ee_bytes_to_words(p - (vaddr & 3u), vaddr & 3u, src, n);
+}
+
+void ee_copy_out(void* dst, u32 vaddr, size_t n) {
+    if (n == 0) return;
+    const u8* p = static_cast<const u8*>(ee_ram_ptr_read(vaddr));
+    if (p == nullptr) throw std::runtime_error("Attempted read from null pointer");
+    ee_words_to_bytes(dst, p - (vaddr & 3u), vaddr & 3u, n);
+}
+
+void ee_zero(u32 vaddr, size_t n) {
+    if (n == 0) return;
+    u8* p = static_cast<u8*>(ee_ram_ptr_write(vaddr, static_cast<u32>(n)));
+    if (p == nullptr) throw std::runtime_error("Attempted write to null pointer");
+    u8* base = p - (vaddr & 3u);
+    size_t i = 0;
+    const size_t off = vaddr & 3u;
+    for (; i < n && ((off + i) & 3) != 0; i++) base[(off + i) ^ 3] = 0;
+    const size_t whole = (n - i) & ~size_t{3};
+    std::memset(base + off + i, 0, whole);
+    for (i += whole; i < n; i++) base[(off + i) ^ 3] = 0;
+}
+
+const u8* ee_bytes_view(u32 vaddr, size_t n, std::vector<u8>& tmp) {
+    tmp.resize(n);
+    ee_copy_out(tmp.data(), vaddr, n);
+    return tmp.data();
+}
 #endif
 
 }  // namespace RAC_PS2_NS

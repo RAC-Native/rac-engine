@@ -7,6 +7,8 @@
 //                         guard's scratchpad switch (g_spr_fast in the inline paths), ee_journal_unsaved
 //   RAC_PS2_EE_ACCESSORS  (RAC_KNOB_EE_ACCESSORS) 0 rac3's ee_read / ee_write; 1 rac1's, declared inline with the null error
 //                         out of line; 2 rac1's forced inline (RAC_PS2_HOT_INLINE always_inline: rac/ps2/hot_inline.h)
+//   RAC_PS2_EE_WORDS_BE   (RAC_KNOB_EE_WORDS_BE 1, a big-endian host: rac1's Wii U) EE memory as host-native 32-bit words: the
+//                         byte-order helpers below move bytes and halfwords, ee_read / ee_write swizzle (rac1 port/wiiu's form)
 // The definitions are still each game's ee_memory.cpp until the engine's takes both (docs/a5.md).
 #include <rac/ps2/ns.h>
 #include <rac/ps2/ee_types.h>
@@ -14,6 +16,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <type_traits>
+#include <vector>
 
 namespace RAC_PS2_NS {
 
@@ -131,7 +134,148 @@ void ee_debug_backtrace();
 // Check if a virtual address range is valid.
 bool ee_is_valid_addr(u32 vaddr, u32 size);
 
-#if defined(RAC_PS2_EE_ACCESSORS) && RAC_PS2_EE_ACCESSORS == 2
+// ---- The byte order of EE memory (RAM, scratchpad) ----
+// Host-native 32-bit words. On a little-endian host (every PC) that is the PS2's own layout, byte for byte, and every helper
+// here is the plain access (inline: nothing compiled until used). On a big-endian host (RAC_PS2_EE_WORDS_BE: the Wii U) a word,
+// a float and a record of them read and written in place are right as they are; the byte of the PS2's address a lives at
+// a ^ 3, a halfword at a ^ 2, and a doubleword's low word comes first (at a) as on the PS2. Code that reaches EE memory through
+// bytes (a byte or halfword pointer, a memcpy not of whole words, a file's bytes) goes through these, so one source serves
+// both hosts; ee_read / ee_write do it themselves. (rac1 port/wiiu's runtime/kernel/ee_memory.h)
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__ && !(defined(RAC_PS2_EE_WORDS_BE) && RAC_PS2_EE_WORDS_BE)
+#error "rac-engine: a big-endian host needs RAC_KNOB_EE_WORDS_BE 1 (src/rac/ps2/CMakeLists.txt)"
+#endif
+#if defined(RAC_PS2_EE_WORDS_BE) && RAC_PS2_EE_WORDS_BE
+inline constexpr u32 EE_BYTE_SWIZZLE = 3u;  // a byte's host offset: a ^ 3
+inline constexpr u32 EE_HALF_SWIZZLE = 2u;  // a halfword's: a ^ 2
+#else
+inline constexpr u32 EE_BYTE_SWIZZLE = 0u;
+inline constexpr u32 EE_HALF_SWIZZLE = 0u;
+#endif
+inline constexpr u32 ee_byte_addr(u32 a) { return a ^ EE_BYTE_SWIZZLE; }
+inline constexpr u32 ee_half_addr(u32 a) { return a ^ EE_HALF_SWIZZLE; }
+
+// A record read or written whole with ee_read / ee_write (more than eight bytes). On a big-endian host:
+// - made of 32-bit fields alone (u32, s32, float: a quadword of floats, a VU vector), it is laid out like EE memory: declare
+//   it RAC_PS2_EE_WORDS_ONLY and it is copied as it is;
+// - any other record is copied as the PS2's bytes and its fields put in the host's order by the game's le_fix(T&), found by
+//   ADL (the one its files' parsers use). A record with neither does not compile there.
+// On a little-endian host both are a plain copy.
+template <typename T>
+struct ee_words_only : std::false_type {};
+#define RAC_PS2_EE_WORDS_ONLY(T) \
+    template <>                  \
+    struct ee_words_only<T> : std::true_type {}
+
+// A quadword copied between two places of EE memory as it is (the same layout at both ends)
+struct alignas(8) EeQuad {
+    u32 w[4];
+};
+RAC_PS2_EE_WORDS_ONLY(EeQuad);
+
+namespace ee_detail {
+// the host address of the access: a byte's or a halfword's moved within its word
+template <typename T>
+inline constexpr u32 swizzle(u32 vaddr) {
+    if constexpr (sizeof(T) == 1) return ee_byte_addr(vaddr);
+    else if constexpr (sizeof(T) == 2) return ee_half_addr(vaddr);
+    else return vaddr;
+}
+}  // namespace ee_detail
+
+// A reference to a scalar of EE memory (a counter a ported routine updates in place): a byte's or a halfword's host place is
+// its swizzled address, a word's its own. Not for arrays: a pointer to bytes or halfwords cannot be indexed on a big-endian host.
+template <typename T>
+inline T& ee_ref(u32 vaddr) {
+    static_assert(sizeof(T) <= 4, "a scalar of at most a word");
+    return *static_cast<T*>(ee_ram_ptr(ee_detail::swizzle<T>(vaddr)));
+}
+
+#if defined(RAC_PS2_EE_WORDS_BE) && RAC_PS2_EE_WORDS_BE
+// Bytes in the PS2's order (a file's, a disc sector's, a DMA packet's) to / from EE memory at vaddr: each byte at its
+// swizzled place (whole words reversed at once)
+void ee_copy_in(u32 vaddr, const void* src, size_t n);
+void ee_copy_out(void* dst, u32 vaddr, size_t n);
+// The same on a host buffer laid out as EE memory (the RAM or scratchpad block, a copy of it): `base` is address 0 of that
+// layout's words (4-byte aligned)
+void ee_bytes_to_words(u8* base, size_t off, const void* src, size_t n);
+void ee_words_to_bytes(void* dst, const u8* base, size_t off, size_t n);
+// n bytes of EE memory set to zero (whole words in place, the edges' bytes at their swizzled places)
+void ee_zero(u32 vaddr, size_t n);
+// n bytes of EE memory at vaddr in the PS2's order, for code that reads them as bytes: a copy in `tmp` (valid while `tmp`
+// lives and is not changed)
+const u8* ee_bytes_view(u32 vaddr, size_t n, std::vector<u8>& tmp);
+#else
+// (a little-endian host: the plain copies, inline)
+inline void ee_copy_in(u32 vaddr, const void* src, size_t n) {
+    if (n == 0) return;
+    void* p = ee_ram_ptr_write(vaddr, static_cast<u32>(n));
+    if (p == nullptr) throw std::runtime_error("Attempted write to null pointer");
+    std::memcpy(p, src, n);
+}
+inline void ee_copy_out(void* dst, u32 vaddr, size_t n) {
+    if (n == 0) return;
+    const void* p = ee_ram_ptr_read(vaddr);
+    if (p == nullptr) throw std::runtime_error("Attempted read from null pointer");
+    std::memcpy(dst, p, n);
+}
+inline void ee_bytes_to_words(u8* base, size_t off, const void* src, size_t n) { std::memcpy(base + off, src, n); }
+inline void ee_words_to_bytes(void* dst, const u8* base, size_t off, size_t n) { std::memcpy(dst, base + off, n); }
+inline void ee_zero(u32 vaddr, size_t n) {
+    if (n == 0) return;
+    void* p = ee_ram_ptr_write(vaddr, static_cast<u32>(n));
+    if (p == nullptr) throw std::runtime_error("Attempted write to null pointer");
+    std::memset(p, 0, n);
+}
+inline const u8* ee_bytes_view(u32 vaddr, size_t, std::vector<u8>&) { return static_cast<const u8*>(ee_ram_ptr(vaddr)); }
+#endif
+
+#if defined(RAC_PS2_EE_WORDS_BE) && RAC_PS2_EE_WORDS_BE
+// (a big-endian host, whatever RAC_PS2_EE_ACCESSORS says: rac1 port/wiiu's swizzling forms)
+template <typename T>
+T ee_read(u32 vaddr) {
+    static_assert(std::is_trivially_copyable_v<T>, "T must be trivially copyable");
+    const void* ptr = ee_ram_ptr_read(ee_detail::swizzle<T>(vaddr));
+    if (!ptr) {
+        ee_debug_backtrace();
+        throw std::runtime_error("Attempted read from null pointer");
+    }
+    T val;
+    if constexpr (sizeof(T) == 8) {  // (the low word at the lower address)
+        u32 w[2];
+        std::memcpy(w, ptr, 8);
+        const uint64_t v = (static_cast<uint64_t>(w[1]) << 32) | w[0];
+        std::memcpy(&val, &v, 8);
+        return val;
+    } else if constexpr (sizeof(T) > 4 && !ee_words_only<T>::value) {
+        ee_copy_out(&val, vaddr, sizeof(T));
+        le_fix(val);
+        return val;
+    }
+    std::memcpy(&val, ptr, sizeof(T));
+    return val;
+}
+template <typename T>
+void ee_write(u32 vaddr, const T& val) {
+    static_assert(std::is_trivially_copyable_v<T>, "T must be trivially copyable");
+    void* ptr = ee_ram_ptr_write(ee_detail::swizzle<T>(vaddr), static_cast<u32>(sizeof(T)));
+    if (!ptr) {
+        throw std::runtime_error("Attempted write to null pointer");
+    }
+    if constexpr (sizeof(T) == 8) {
+        uint64_t v;
+        std::memcpy(&v, &val, 8);
+        const u32 w[2] = {static_cast<u32>(v), static_cast<u32>(v >> 32)};
+        std::memcpy(ptr, w, 8);
+        return;
+    } else if constexpr (sizeof(T) > 4 && !ee_words_only<T>::value) {
+        T le = val;
+        le_fix(le);  // (the same swap both ways)
+        ee_copy_in(vaddr, &le, sizeof(T));
+        return;
+    }
+    std::memcpy(ptr, &val, sizeof(T));
+}
+#elif defined(RAC_PS2_EE_ACCESSORS) && RAC_PS2_EE_ACCESSORS == 2
 // (the null address's error, out of line and cold: the accessors' inline part is the pointer and the copy)
 [[noreturn, gnu::cold, gnu::noinline]] void ee_read_null();
 [[noreturn, gnu::cold, gnu::noinline]] void ee_write_null();

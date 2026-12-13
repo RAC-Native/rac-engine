@@ -101,8 +101,9 @@ struct Hooks {
     virtual bool kick(Gs& gs, Primitive& p) { (void)gs, (void)p; return true; }
     // A register written: by the GIF data (`gif`), or by the game (a record's A+D writes, write_reg outside gif())
     virtual void reg(Gs& gs, uint32_t r, uint64_t v, bool gif) { (void)gs, (void)r, (void)v, (void)gif; }
-    // A GIF transfer, before the replica reads it
-    virtual void gif(Gs& gs, const uint8_t* p, uint32_t qwc) { (void)gs, (void)p, (void)qwc; }
+    // A GIF transfer, before the replica reads it (its path's tag in place, its register writes the data's: `reg`'s gif true);
+    // true: the game took it, the replica reads none of it (the open run handed on)
+    virtual bool gif(Gs& gs, const uint8_t* p, uint32_t qwc) { (void)gs, (void)p, (void)qwc; return false; }
     // A host -> local transfer starts (TRXDIR 0): its destination rectangle (BITBLTBUF's DBP / DBW / DPSM, TRXPOS's DSAX /
     // DSAY, TRXREG's RRW / RRH); its last pixel written
     virtual void upload(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
@@ -132,6 +133,12 @@ struct Hooks {
     virtual void chain_tag(Gs& gs, uint32_t addr, bool skipped) { (void)gs, (void)addr, (void)skipped; }
     // The walk ended (its ranges cleared, rac2: the frame's picture taken)
     virtual void chain_end(Gs& gs) { (void)gs; }
+    // (rac2's G6 step 3, docs/gs-g6.md) the open run about to be handed on (flush_run, whether or not one is open)
+    virtual void flush(Gs& gs) { (void)gs; }
+    // A drawing kick's primitive about to be made (vertex_kick: before its state and textures)
+    virtual void draw_begin(Gs& gs) { (void)gs; }
+    // Whether a VU1 program's triangle tags may be made at once (packed_tris; ANDed into Gs::packed_ok)
+    virtual bool packed_ok() { return true; }
 };
 
 class Gs {
@@ -155,8 +162,49 @@ public:
         vu_kick_ = false;
     }
     int gif_tag_path() const { return vu_kick_ ? 0 : gif_path_; }
-    // Whether a VU1 program's triangle tags are made at once (packed_tris: with a sink and runs; PACKED_TRIS not 0)
+    // Whether a VU1 program's triangle tags are made at once (packed_tris: with a sink and runs; PACKED_TRIS not 0; the hooks'
+    // packed_ok)
     bool packed_ok() const;
+    // ---- (rac2's G6 step 3: its own readers on the replica's state, docs/gs-g6.md) ----
+    // A register set, nothing else done (no kick, no transfer, no hook)
+    void set_reg_raw(uint32_t r, uint64_t v) { regs_[r & 0x7f] = v; }
+    // The GIF parse's state: the registers, the vertex in progress and the queue, the transfer in progress, every path's tag
+    struct PathTag {
+        uint32_t left = 0, flg = 0, nreg = 1, reg = 0;
+        uint64_t regs = 0;
+    };
+    struct ParseState {
+        uint64_t regs[0x80] = {};
+        Vertex cur;
+        std::vector<Vertex> queue;
+        bool xfer = false;
+        uint32_t xx = 0, xy = 0;
+        std::vector<uint8_t> xpend;
+        uint32_t tag_left = 0, tag_flg = 0, tag_nreg = 1, tag_reg = 0;
+        uint64_t tag_regs = 0;
+        PathTag path_tags[3];
+        int tag_path = 2;
+    };
+    void save_parse(ParseState& s) const;
+    void restore_parse(const ParseState& s);
+    // The local memory's bytes [a, a + n) changed (the textures read from them stale)
+    void note_change(uint32_t a, uint32_t n);
+    // An IMAGE transfer's data
+    void image_data(const uint8_t* p, uint32_t bytes);
+    // The open run handed to the sink (Hooks::flush first)
+    void flush_run() {
+        if (hooks_ != nullptr) hooks_->flush(*this);
+        if (!run_open_) return;
+        run_open_ = false;
+        prim_sink_(run_);
+    }
+    void clear_queue() { queue_.clear(); }
+    // Path `path`'s tag: its data left (quadwords, or REGLIST double words)
+    uint32_t path_tag_left(int path) const { return path == tag_path_ ? tag_left_ : path_tags_[path].left; }
+    // A new texture image's id (TexImage::id)
+    uint64_t new_tex_id() { return ++tex_ids_; }
+    // The kicking VU1 program's micro address (gif_kicked's `start`)
+    uint32_t vu_start() const { return vu_start_; }
     // A VIF1 chain ended: PATH2's IMAGE tag still waiting for its data is dropped; whether there was one
     bool gif_chain_end();
 
@@ -268,7 +316,6 @@ private:
     std::vector<uint8_t> fadc_;
     std::vector<int8_t> flv_;
     void packed(const uint8_t* q, uint32_t reg);
-    void image_data(const uint8_t* p, uint32_t bytes);
     bool image_data_fast(const uint8_t* p, uint32_t bytes);  // (image_data's loops by format; false: not one of them)
     void start_image_read();
     void end_upload();
@@ -305,10 +352,6 @@ private:
     uint32_t tag_left_ = 0, tag_flg_ = 0, tag_nreg_ = 1, tag_reg_ = 0;
     uint64_t tag_regs_ = 0;
     // (the tags of the paths not being read: tag_* above are path tag_path_'s; gif() swaps them)
-    struct PathTag {
-        uint32_t left = 0, flg = 0, nreg = 1, reg = 0;
-        uint64_t regs = 0;
-    };
     PathTag path_tags_[3];
     int tag_path_ = 2, gif_path_ = 2;
     void gif_switch_path(int path) {
@@ -325,11 +368,6 @@ private:
     Primitive run_;              // (batch_runs_: the triangles of one state so far, not handed on yet)
     bool run_open_ = false, batch_runs_ = false;
     static constexpr size_t kRunMax = 3 * 256;  // (a run's vertices at most)
-    void flush_run() {
-        if (!run_open_) return;
-        run_open_ = false;
-        prim_sink_(run_);
-    }
     // (vertex_kick's last LODs, by TEX1 and Q's bits: a strip's vertices come back in the next kicks)
     struct LodMemo {
         uint64_t tex1 = ~0ull;
@@ -379,7 +417,6 @@ private:
     uint64_t wr_seq_ = 0;    // the last number given
     uint64_t wr_floor_ = 0;  // the log is complete after this number
     bool wr_open_ = false;   // the last entry still takes changes
-    void note_change(uint32_t a, uint32_t n);
     bool snap_stale(const TexSnap& s) const;
     mutable bool rd_track_ = false;  // a texture decode notes the bytes it reads
     mutable uint32_t rd_lo_[2] = {0xffffffffu, 0xffffffffu}, rd_hi_[2] = {0, 0};

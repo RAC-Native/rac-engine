@@ -47,6 +47,8 @@ rac-engine/
     core/                    env lookup with the game's prefix, the description header (the only module all others may use)
     platform/ io/ jobs/ profiler/ vk/ pad/ audio/      stage A: leaf host libraries
     verify/                  stage A: trace format and reader, bridge guard core
+    content/                 the content file system: mods' mounts and overrides (docs/modding.md; opt-in)
+    script/                  mod code as WebAssembly on the game's wasm3 (docs/modding.md, section 5; opt-in)
     ps2/{ee,vu,sif,iop,gs,kernel}/                     stage A, last: the PS2 runtime
     facade/                  stage B: contracts (declarations, concepts, docs) the games implement
     engine/                  stage D: shared game code driven by the description
@@ -78,7 +80,8 @@ What the description contains, by stage:
   - `RAC_GAME_NAME` (`rac3`), `RAC_GAME_APP_NAME` (`rac3-native`: the config and data directory names in `platform`),
     `RAC_GAME_ENV_PREFIX` (`RAC3_`), `RAC_GAME_NAMESPACE` (`rac3`).
   - `RAC_GAME_MODULES` (optional): the modules the game uses; the engine adds the ones they need and configures no other, so a
-    game sets the knobs and targets of its own modules only. Unset: all of them. `vk_safety` is a module of its own
+    game sets the knobs and targets of its own modules only. Unset: all of them but the opt-in ones (`net`: online.md
+    section 9). `vk_safety` is a module of its own
     (`src/rac/vk/safety`), so a game can take it without the device context.
   - `RAC_GAME_ENGINE_API`: the engine API level the game was written against (section 5).
   - **Knobs**: one per divergence the inventory found. Each is an integer, because a bare word evaluates to 0 in `#if`; CMake
@@ -92,7 +95,10 @@ What the description contains, by stage:
       and taken again on a thread of its own at most every 5 s (Windows only). Since A1, in `platform`;
     - `RAC_KNOB_VK_RAY_TRACING`: 0 off (rac3), 1 read from `RT` (rac1). Since A2, in `vk`;
     - `RAC_KNOB_VK_GPU_CHOICE`: 0 the Automatic choice only (rac3, and the default when unset), 1 rac1's GPU row (`list_gpus`,
-      `set_gpu_choice`, `device_name`, `<PREFIX>GPU`, the `[gpu]` lines). In `vk`;
+      `set_gpu_choice`, `device_name`, `<PREFIX>GPU`, the `[gpu]` lines), 2 as 1 and a kind too (`<PREFIX>GPU=integrated` or
+      `=discrete`, `set_gpu_choice("integrated", "")`: the first device of that kind; for a machine whose integrated GPU is the
+      performance target while a discrete eGPU is kept for other work). Unpicked, every value keeps the Automatic choice
+      (discrete 100, integrated 50). In `vk`;
     - `RAC_KNOB_VK_PERF`: 1 rac3's M34 .. M58 as rac3 has them (the default when unset), 0 rac1's device and frames: the extra
       features never turned on and each of those switches off unless set to 1. In `vk`;
     - `RAC_GAME_VK_APPLE_SOURCES` (optional): on macOS the game's own implementation of `rac/vk/vk_context.h` (rac1's Metal renderer)
