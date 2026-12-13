@@ -59,6 +59,9 @@ With `--game <rac1>`, the level can be open in the game at the same time:
 - **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y), in either window: every edit since the file was opened, made in either
   window; what it moves is moved in the game too. A copy or a removal shows there after Reload.
 - **Find** turns the game's view to the selected object.
+- While the game is held, its window shows **the whole level** from wherever you fly: every object, the ground, ties and
+  shrubs at any distance, and the sky on every side, not only what the game's camera had drawn. What the game never shows
+  stays hidden.
 - **Reload** (F5) saves, cooks and has the game load the level as it now is, without closing it.
 - **Play** lets the game run; **Hold** stops it again to edit. Play starts from the level as last loaded: a move not yet
   reloaded goes back to where it was, in the game only.
