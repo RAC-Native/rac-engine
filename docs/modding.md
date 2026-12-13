@@ -270,7 +270,10 @@ replacement if it stops building, and the header hides which one is used.
 - **In RAC1**: `tests/build/rac1/m14-wasm.patch`. A mod gives `plugin/prebuilt/rac1_mod.wasm` with no `CMakeLists.txt`; the
   setup copies it into the build and `mod_code.cpp` loads it through the bridge as one more plugin. The typed Arena compiled
   so, its source unchanged, plays its 39 test modes byte-identical to the native one, every log line the same
-  (`arena_acceptance.py wasm`). Built and run on Linux with GCC only.
+  (`arena_acceptance.py wasm`). wasm3 is
+  optional in the patch: its release's commit, its sources checked against their SHA-256; with no network, another wasm3 or
+  `RAC1_WASM_MODS=OFF` the game builds without it and refuses such a mod by name. Run on Linux (GCC). For Windows (clang,
+  MinGW-w64) `tests/script` passes under Wine and all of RAC1's sources compile; the game itself was not linked or run there.
 - **What it costs**: the whole of a plugin's time in a frame, services included, the Arena on a busy desktop (load 11):
 
   | mode | native: mean, 99th percentile | wasm: mean, 99th percentile |

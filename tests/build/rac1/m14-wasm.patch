@@ -1,12 +1,13 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -102,7 +102,7 @@
- set(RAC_GAME_TRACE_ID 0)            # (the behaviour trace's header word: the goldens hold 0)
+@@ -103,6 +103,9 @@
  set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (checked by the engine)
  # (the modules taken from the engine so far; the rest of the description comes with each later module)
--set(RAC_GAME_MODULES pad platform io audio vk_safety profiler jobs vk verify ps2 content edit)
-+set(RAC_GAME_MODULES pad platform io audio vk_safety profiler jobs vk verify ps2 content edit script)
+ set(RAC_GAME_MODULES pad platform io audio vk_safety profiler jobs vk verify ps2 content edit)
++if(RAC1_HAVE_WASM)  # (cmake/dependencies.cmake: the mods' WebAssembly code)
++    list(APPEND RAC_GAME_MODULES script)
++endif()
  # (the profiler's stages, workers, parts and options: R&C1's file, also on the game's include path as <rac_game/...>)
  set(RAC_GAME_PROFILER_ZONES ${CMAKE_CURRENT_SOURCE_DIR}/src/rac_game/profiler_zones.def)
  # (the knobs, RAC1's behaviour where rac3-native-game's differs: the engine's src/rac/<module>/CMakeLists.txt)
@@ -17,29 +18,67 @@ diff --git a/THIRD_PARTY_NOTICES.md b/THIRD_PARTY_NOTICES.md
  | [miniaudio](https://github.com/mackron/miniaudio) | 0.11.25 | public domain / MIT-0 | audio output |
  | [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | 1.3.296 | Apache-2.0 / MIT | the experimental Vulkan renderer: the API's headers |
  | [volk](https://github.com/zeux/volk) | 1.3.296.0 | MIT | the experimental Vulkan renderer: its function loader (no Vulkan SDK needed to build) |
-+| [wasm3](https://github.com/wasm3/wasm3) | 0.5.0 | MIT | the interpreter of the mods' code given as WebAssembly |
++| [wasm3](https://github.com/wasm3/wasm3) | 0.5.0 | MIT | the interpreter of the mods' code given as WebAssembly (optional: `RAC1_WASM_MODS`) |
  
  The Vulkan renderer's shaders are compiled at build time by `glslc` ([shaderc](https://github.com/google/shaderc), Apache-2.0)
  or `glslangValidator` ([glslang](https://github.com/KhronosGroup/glslang), BSD-3-Clause / Apache-2.0) when one is installed:
 diff --git a/cmake/dependencies.cmake b/cmake/dependencies.cmake
 --- a/cmake/dependencies.cmake
 +++ b/cmake/dependencies.cmake
-@@ -56,7 +56,14 @@
-     URL_HASH SHA256=8ffd0e81e29688f4abaa39e598937160b098228f37503903b10d481d4862ab85
-     SOURCE_SUBDIR _no_cmake)
+@@ -58,6 +58,53 @@
  
--FetchContent_MakeAvailable(glfw glm imgui tinygltf miniaudio vulkan_headers volk)
-+# wasm3 0.5.0 (MIT): the interpreter of the mods' WebAssembly code (the engine's module script; its library alone, the target m3)
-+FetchContent_Declare(wasm3
-+    GIT_REPOSITORY https://github.com/wasm3/wasm3.git
-+    GIT_TAG        6b8bcb1e07bf26ebef09a7211b0a37a446eafd52  # v0.5.0
-+    SOURCE_SUBDIR  source)
+ FetchContent_MakeAvailable(glfw glm imgui tinygltf miniaudio vulkan_headers volk)
+ 
++# wasm3 0.5.0 (MIT): the interpreter of the mods' WebAssembly code (the engine's module script; its library alone, the target
++# m3). Optional, unlike those above: with no network, or RAC1_WASM_MODS=OFF, the game is built without it and says so of a mod
++# that has such code. The release's commit, its sources checked against their SHA-256 wherever they come from (a download, an
++# earlier one, or a folder of yours: -DFETCHCONTENT_SOURCE_DIR_WASM3=<wasm3>); none that differ are used.
++option(RAC1_WASM_MODS "Run the mods' WebAssembly code (wasm3)" ON)
++set(RAC1_HAVE_WASM OFF)
++if(RAC1_WASM_MODS)
++    set(_commit 6b8bcb1e07bf26ebef09a7211b0a37a446eafd52)  # (v0.5.0)
++    set(_sources_sha256 09b401be242cfbd1386a75db3b8231a8399dd69ec4a8a89a9fa9c668a855456b)
++    set(RAC1_WASM3_URL https://github.com/wasm3/wasm3/archive/${_commit}.tar.gz CACHE STRING "where wasm3 is downloaded from")
++    set(_wasm3 ${FETCHCONTENT_BASE_DIR}/wasm3-${_commit})
++    if(FETCHCONTENT_SOURCE_DIR_WASM3)
++        set(_wasm3 ${FETCHCONTENT_SOURCE_DIR_WASM3})
++    elseif(NOT EXISTS ${_wasm3}/source/wasm3.h AND NOT FETCHCONTENT_FULLY_DISCONNECTED)
++        file(DOWNLOAD ${RAC1_WASM3_URL} ${_wasm3}.tar.gz STATUS _got INACTIVITY_TIMEOUT 20 TIMEOUT 120)
++        list(GET _got 0 _got_rc)
++        if(_got_rc EQUAL 0)
++            execute_process(COMMAND ${CMAKE_COMMAND} -E tar xzf ${_wasm3}.tar.gz WORKING_DIRECTORY ${FETCHCONTENT_BASE_DIR}
++                            OUTPUT_QUIET ERROR_QUIET)
++        else()
++            list(GET _got 1 _got_why)
++            message(STATUS "wasm3 not downloaded: ${_got_why}")
++        endif()
++        file(REMOVE ${_wasm3}.tar.gz)
++    endif()
++    if(EXISTS ${_wasm3}/source/wasm3.h)
++        file(GLOB _names RELATIVE ${_wasm3}/source ${_wasm3}/source/*.c ${_wasm3}/source/*.h ${_wasm3}/source/CMakeLists.txt)
++        list(SORT _names)
++        set(_list "")
++        foreach(_f IN LISTS _names)
++            file(SHA256 ${_wasm3}/source/${_f} _h)
++            string(APPEND _list "${_f} ${_h}\n")
++        endforeach()
++        string(SHA256 _h "${_list}")
++        if(_h STREQUAL _sources_sha256)
++            set(RAC1_HAVE_WASM ON)
++            add_subdirectory(${_wasm3}/source ${CMAKE_BINARY_DIR}/wasm3 EXCLUDE_FROM_ALL)
++            target_compile_options(m3 PRIVATE -w)
++        else()
++            message(WARNING "wasm3 in ${_wasm3} is not the release this game was checked with (its sources' SHA-256 is ${_h}): not used")
++        endif()
++    endif()
++    if(NOT RAC1_HAVE_WASM)
++        message(STATUS "no wasm3: the mods' WebAssembly code will not run (everything else is built as usual)")
++    endif()
++endif()
 +
-+FetchContent_MakeAvailable(glfw glm imgui tinygltf miniaudio vulkan_headers volk wasm3)
-+target_compile_options(m3 PRIVATE -w)
- 
  add_library(glm_headers INTERFACE)
  target_include_directories(glm_headers SYSTEM INTERFACE ${glm_SOURCE_DIR})
+ 
 diff --git a/docs/sdk.md b/docs/sdk.md
 --- a/docs/sdk.md
 +++ b/docs/sdk.md
@@ -125,18 +164,21 @@ diff --git a/runtime/kernel/mods.h b/runtime/kernel/mods.h
 diff --git a/src/game/CMakeLists.txt b/src/game/CMakeLists.txt
 --- a/src/game/CMakeLists.txt
 +++ b/src/game/CMakeLists.txt
-@@ -801,6 +801,14 @@
+@@ -801,6 +801,17 @@
  )
  target_include_directories(rac1_game PUBLIC ${CMAKE_SOURCE_DIR}/src)
  target_link_libraries(rac1_game PUBLIC rac1_runtime tinygltf_headers ${CMAKE_DL_LIBS})  # (dlopen: the mods' plugins, enhance/mod_code.cpp)
 +# (a mod's WebAssembly code as one more plugin: the engine's sdk/wasm/host on its rac::script, compiled with this game's SDK header)
-+get_target_property(_rac_script_dir rac_script SOURCE_DIR)
-+set(RAC1_WASM_HOST ${_rac_script_dir}/../../../sdk/wasm/host)
-+add_library(rac1_wasm_mods STATIC ${RAC1_WASM_HOST}/rac1_wasm_bridge.cpp)
-+target_include_directories(rac1_wasm_mods PRIVATE ${CMAKE_SOURCE_DIR}/sdk)
-+target_link_libraries(rac1_wasm_mods PRIVATE rac::script)
-+set_source_files_properties(enhance/mod_code.cpp PROPERTIES INCLUDE_DIRECTORIES "${RAC1_WASM_HOST};${CMAKE_SOURCE_DIR}/sdk")
-+target_link_libraries(rac1_game PUBLIC rac1_wasm_mods)
++if(RAC1_HAVE_WASM)
++    get_target_property(_rac_script_dir rac_script SOURCE_DIR)
++    set(_wasm_host ${_rac_script_dir}/../../../sdk/wasm/host)
++    add_library(rac1_wasm_mods STATIC ${_wasm_host}/rac1_wasm_bridge.cpp)
++    target_include_directories(rac1_wasm_mods PRIVATE ${CMAKE_SOURCE_DIR}/sdk)
++    target_link_libraries(rac1_wasm_mods PRIVATE rac::script)
++    set_source_files_properties(enhance/mod_code.cpp PROPERTIES INCLUDE_DIRECTORIES "${_wasm_host};${CMAKE_SOURCE_DIR}/sdk"
++                                                                COMPILE_DEFINITIONS RAC1_HAVE_WASM=1)
++    target_link_libraries(rac1_game PUBLIC rac1_wasm_mods)
++endif()
  # the bridge guard (bridge/guard.h): in the runtime's library, beside ee_memory.cpp that calls it (so every program linking it has it)
  target_sources(rac1_runtime PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/bridge/guard.cpp)
  
@@ -152,15 +194,24 @@ diff --git a/src/game/enhance/mod_code.cpp b/src/game/enhance/mod_code.cpp
  #include <sstream>
  #include <cstdarg>
  #include <cstdio>
-@@ -58,6 +60,7 @@
+@@ -58,6 +60,16 @@
  #endif
  
  #include "../../../sdk/rac1_mod.h"
++#if defined(RAC1_HAVE_WASM)
 +#include <rac1_wasm_bridge.h>  // (a plugin as WebAssembly: the engine's sdk/wasm/host)
++#else
++namespace rac1_wasm {  // (a build without wasm3: no such plugin loads)
++struct Bridge {
++    unsigned abi() { return 0; }
++    int main(rac1_mod*) { return -1; }
++};
++}  // namespace rac1_wasm
++#endif
  #include <game/sound/sound_slots.h>
  #include <game/sound/sound_state.h>
  #include <game/hero/inventory_state.h>
-@@ -1824,6 +1827,22 @@
+@@ -1824,6 +1836,28 @@
      g_mod_code_any = false;
  }
  
@@ -169,6 +220,7 @@ diff --git a/src/game/enhance/mod_code.cpp b/src/game/enhance/mod_code.cpp
 +
 +// the plugin at `path` as WebAssembly: null and `err` when it is no module, or wants what this game does not give
 +rac1_wasm::Bridge* wasm_open(const std::filesystem::path& path, std::string& err) {
++#if defined(RAC1_HAVE_WASM)
 +    std::ifstream f(path, std::ios::binary);
 +    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 +    auto b = std::make_unique<rac1_wasm::Bridge>();
@@ -178,12 +230,17 @@ diff --git a/src/game/enhance/mod_code.cpp b/src/game/enhance/mod_code.cpp
 +    }
 +    g_wasm.push_back(std::move(b));
 +    return g_wasm.back().get();
++#else
++    (void)path;
++    err = "it is WebAssembly, and this game was built without wasm3: run the setup again with a network";
++    return nullptr;
++#endif
 +}
 +
  void load_all() {
      g_tried = true;
      const std::vector<const ModInfo*> mods = mods_code();
-@@ -2007,22 +2026,25 @@
+@@ -2007,22 +2041,25 @@
      g_plugins.reserve(mods.size());  // (g_cur points into it)
      for (const ModInfo* m : mods) {
          std::string err;
@@ -217,7 +274,7 @@ diff --git a/src/game/enhance/mod_code.cpp b/src/game/enhance/mod_code.cpp
              continue;
          }
          Plugin p;
-@@ -2033,7 +2055,7 @@
+@@ -2033,7 +2070,7 @@
          Plugin& q = g_plugins.back();
          q.classes.reserve(64);  // (class_define's; the level's classes point into it)
          int r = -1;
