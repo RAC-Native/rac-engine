@@ -1,0 +1,21 @@
+# tests/look: rac::look against rac1's own reader and writer (rac1_reference.h), on lines it makes itself, and the mods'
+# layers; with -DLOOK_DATA=<rac1's data/lights> on the shipped files too:
+#   cmake -S tests/look -B <build dir> && cmake --build <build dir> && ctest --test-dir <build dir>
+cmake_minimum_required(VERSION 3.20)
+project(rac-engine-look-test LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_compile_options(-Wall -Wextra -Wpedantic)
+set(RAC_GAME_ID 1)
+set(RAC_GAME_NAME looktest)
+set(RAC_GAME_APP_NAME looktest)
+set(RAC_GAME_ENV_PREFIX RAC9_)
+set(RAC_GAME_NAMESPACE looktest)
+set(RAC_GAME_ENGINE_API 0)
+set(RAC_GAME_MODULES look)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../.. engine)
+set(LOOK_DATA "" CACHE PATH "rac1's data/lights (optional)")
+enable_testing()
+add_executable(look_test look_test.cpp)
+target_link_libraries(look_test PRIVATE rac::look)
+add_test(NAME look COMMAND look_test ${CMAKE_CURRENT_BINARY_DIR}/scratch ${LOOK_DATA})
