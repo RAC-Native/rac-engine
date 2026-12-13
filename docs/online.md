@@ -486,12 +486,12 @@ unchanged:
   sizes and who talks to whom, never a plaintext (the test checks every byte the relay received).
 - **No amplification, no state for free**: requests are padded to 256 bytes and every answer is smaller; one datagram in is
   at most one out. A client is forgotten after 30 s of silence (a host's session with it); clients send a keepalive every
-  5 s. A client whose relay stops answering for 30 s fails (`failed()`): the game says so.
+  5 s. `RelayConfig::max_per_source` limits the clients at once from one IPv4 address or IPv6 /64 (64 in `rac-net-server`),
+  so one machine cannot fill the table. A client whose relay stops answering for 30 s fails (`failed()`): the game says so.
 - **Its own wire** (magic `RACR`), outside the protocol's version prefix: a relay knows nothing of games, so any build of any
   game can use any relay. Changes to it follow 9.3's rules (new kinds are added; an unknown kind is dropped).
 
-Left for later, each additive: codes shown as short words (now a number), a relay list in the launcher, rate limits per
-address, a relay that forwards over IPv6 to IPv4 clients.
+Left for later, each additive: codes shown as short words (now a number), a relay list in the launcher, a relay that forwards over IPv6 to IPv4 clients.
 
 Proof: `net_relay`: a host and two guests run a whole Session (lobby, ready, start, a guest-to-guest message) through a
 relay on the simulated network; nothing the relay received contains the message or a player's name; 40 s of play keep

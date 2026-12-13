@@ -73,7 +73,9 @@ int run_relay(uint16_t port, bool ipv6) {
         say("cannot open port " + std::to_string(port) + ": " + err);
         return 1;
     }
-    RelayServer relay(std::move(t), {});
+    RelayConfig config;
+    config.max_per_source = 64;  // one address cannot take the whole table
+    RelayServer relay(std::move(t), config);
     say("relay on port " + std::to_string(port));
     uint64_t last = now_us();
     while (!g_stop) {

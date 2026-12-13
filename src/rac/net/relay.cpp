@@ -308,6 +308,24 @@ RelayServer::RelayServer(std::unique_ptr<Transport> transport, RelayConfig confi
     }
 }
 
+namespace {
+// who an address counts as for max_per_source: an IPv4 address, an IPv6 /64
+Address source_of(Address a) {
+    a.port = 0;
+    if (a.family == Address::Family::kIpv6) std::memset(a.bytes + 8, 0, 8);
+    return a;
+}
+}  // namespace
+
+void RelayServer::forget(uint32_t id) {
+    const auto at = by_id_.find(id);
+    if (at == by_id_.end()) return;
+    const auto source = per_source_.find(source_of(at->second));
+    if (source != per_source_.end() && --source->second == 0) per_source_.erase(source);
+    clients_.erase(at->second);
+    by_id_.erase(at);
+}
+
 uint32_t RelayServer::new_code() {
     for (;;) {
         const uint32_t c = static_cast<uint32_t>(random64(rng_, config_.seed != 0));
@@ -329,17 +347,11 @@ void RelayServer::update(uint64_t now) {
         auto it = clients_.find(a);
         if (it == clients_.end()) continue;
         const Client c = it->second;
-        clients_.erase(it);
-        by_id_.erase(c.id);
+        forget(c.id);
         auto s = sessions_.find(c.code);
         if (s == sessions_.end()) continue;
         if (c.is_host) {
-            for (uint32_t id : s->second) {
-                auto b = by_id_.find(id);
-                if (b == by_id_.end()) continue;
-                clients_.erase(b->second);
-                by_id_.erase(b);
-            }
+            for (uint32_t id : s->second) forget(id);
             sessions_.erase(s);
         } else {
             s->second.erase(std::remove(s->second.begin(), s->second.end(), c.id), s->second.end());
@@ -445,6 +457,13 @@ void RelayServer::on_datagram(const Address& from, const uint8_t* data, size_t s
         ++rejected_;
         return;
     }
+    if (config_.max_per_source) {
+        const auto source = per_source_.find(source_of(from));
+        if (source != per_source_.end() && source->second >= config_.max_per_source) {
+            ++rejected_;
+            return;
+        }
+    }
     Client c;
     c.address = from;
     c.nonce = nonce;
@@ -470,6 +489,7 @@ void RelayServer::on_datagram(const Address& from, const uint8_t* data, size_t s
         reply(kJoined, nonce, {c.id, s->second.front()});
     }
     by_id_[c.id] = from;
+    ++per_source_[source_of(from)];
     clients_[from] = c;
 }
 

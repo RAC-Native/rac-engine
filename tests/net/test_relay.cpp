@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <deque>
 
 #include "check.h"
 
@@ -280,9 +281,60 @@ void test_passthrough() {
     CHECK(host->roster().players.size() == 3);
 }
 
+// datagrams from any address, as the test writes them
+class Scripted final : public Transport {
+public:
+    std::deque<std::pair<Address, std::vector<uint8_t>>> in;
+    size_t sent = 0;
+    bool send(const Address&, const uint8_t*, size_t) override { return ++sent > 0; }
+    int receive(Address& from, uint8_t* buf, size_t capacity) override {
+        if (in.empty()) return -1;
+        const auto [a, data] = in.front();
+        in.pop_front();
+        from = a;
+        std::memcpy(buf, data.data(), std::min(capacity, data.size()));
+        return static_cast<int>(data.size());
+    }
+    Address local_address() const override { return Address::ipv4(127, 0, 0, 1, 1); }
+};
+
+void test_one_source_cannot_fill_it() {
+    auto owned = std::make_unique<Scripted>();
+    Scripted& wire = *owned;
+    RelayConfig rc;
+    rc.seed = 5;
+    rc.max_per_source = 3;
+    RelayServer relay(std::move(owned), rc);
+    auto registers = [&](Address from) {
+        std::vector<uint8_t> d;
+        Writer w(d);
+        w.u32(kRelayMagic);
+        w.u8(1);  // REGISTER
+        w.u64(from.port);
+        d.resize(256);
+        wire.in.emplace_back(from, d);
+    };
+    for (uint16_t port = 1; port <= 10; ++port) registers(Address::ipv4(10, 0, 0, 1, port));
+    registers(Address::ipv4(10, 0, 0, 2, 1));
+    relay.update(1'000'000);
+    CHECK(relay.clients() == 4 && relay.sessions() == 4 && wire.sent == 4);
+    // an IPv6 caller has its whole /64
+    for (uint16_t i = 1; i <= 10; ++i) registers(Address::parse("[2001:db8::" + std::to_string(i) + "]:5"));
+    registers(Address::parse("[2001:db8:0:1::1]:5"));
+    relay.update(2'000'000);
+    CHECK(relay.clients() == 8);
+    // forgotten with the silent clients, so the place is free again
+    relay.update(60'000'000);
+    CHECK(relay.clients() == 0);
+    for (uint16_t port = 1; port <= 10; ++port) registers(Address::ipv4(10, 0, 0, 1, port));
+    relay.update(60'000'001);
+    CHECK(relay.clients() == 3);
+}
+
 }  // namespace
 
 int main() {
+    test_one_source_cannot_fill_it();
     test_session_through_relay();
     test_refusals_and_expiry();
     test_passthrough();

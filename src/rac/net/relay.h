@@ -102,6 +102,7 @@ struct RelayConfig {
     uint64_t expiry_us = 30'000'000;
     size_t max_sessions = 4096;
     size_t max_clients = 64;  // per session, the host included
+    size_t max_per_source = 0;  // clients at once from one IPv4 address or IPv6 /64 (players behind one router share it); 0: no limit
     uint64_t seed = 0;        // 0: codes from the OS's random source
 };
 
@@ -126,6 +127,7 @@ private:
     };
     void on_datagram(const Address& from, const uint8_t* data, size_t size, uint64_t now);
     uint32_t new_code();
+    void forget(uint32_t id);
 
     std::unique_ptr<Transport> transport_;
     RelayConfig config_;
@@ -134,6 +136,7 @@ private:
     uint32_t next_id_ = 1;
     std::unordered_map<Address, Client, AddressHash> clients_;        // by address
     std::unordered_map<uint32_t, Address> by_id_;
+    std::unordered_map<Address, size_t, AddressHash> per_source_;     // clients, by source_of() their address
     std::map<uint32_t, std::vector<uint32_t>> sessions_;              // code -> ids (the host first)
     uint64_t forwarded_ = 0, rejected_ = 0;
 };
