@@ -60,6 +60,7 @@ Lockstep::Lockstep(Session& session, LockstepConfig config)
     if (!required) error_ = "the session's Hello must require engine.lockstep";
     for (const SessionPlayer& p : r.players) slots_ = std::max<size_t>(slots_, p.slot + 1u);
     slots_ = std::max(slots_, config_.capacity);
+    if (slots_ > kMaxPlayers) error_ = "more than 64 slots";  // (a tick's slots are the bits of a u64)
     if (session_.joined_running() && config_.capacity == 0) error_ = "drop-in needs LockstepConfig::capacity";
     if (slots_ * config_.input_size + 16 > kMaxMessageSize) error_ = "a tick's inputs do not fit one message";
     for (const SessionPlayer* p : r.of_member(session_.member())) local_slots_.push_back(p->slot);

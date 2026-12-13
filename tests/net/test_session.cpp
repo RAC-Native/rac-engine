@@ -1,6 +1,7 @@
 // rac/net/session.h on the simulated network: joining, slots, local players, the table the same everywhere, ready and
 // start, settings, messages between members (direct and relayed), leaving, a full session, a running one, the host gone.
 #include <rac/net/session.h>
+#include <rac/net/wire.h>
 
 #include <cstring>
 
@@ -289,11 +290,60 @@ void test_never_joins() {
     CHECK(host->roster().players.size() == 2);
 }
 
+// a host that makes its table up: a slot or a member out of range, or one slot twice, is no table
+void test_made_up_table() {
+    struct Row {
+        uint8_t slot, member;
+    };
+    auto takes = [](std::vector<Row> rows) {
+        World w;
+        EndpointConfig hc = config({}, 1).endpoint;
+        hc.hello.capabilities = {{kCapabilitySession, 3, true}};
+        hc.listen = true;
+        Endpoint host(w.net.create(), hc);
+        auto guest = Session::join(w.net.create(), config({"Clank"}, 2), host.transport().local_address(), w.now);
+        w.add(guest.get());
+        Event e;
+        for (int i = 0; i < 60; ++i) {
+            w.step();
+            host.update(w.now);
+            while (host.poll(e)) {
+                if (e.kind != Event::Kind::kConnected) continue;
+                const uint8_t member = 1;
+                host.send(e.peer, Channel::kReliable, 3, &member, 1);  // the welcome
+                std::vector<uint8_t> b;
+                Writer t(b);
+                t.u32(9);
+                t.u8(1);
+                t.u8(64);
+                t.varint(0);
+                t.varint(rows.size());
+                for (const Row& r : rows) {
+                    t.u8(r.slot);
+                    t.u8(r.member);
+                    t.u8(0);
+                    t.u8(1);
+                    t.str("x");
+                }
+                host.send_block(e.peer, 4, b.data(), b.size());  // the table
+            }
+        }
+        return guest->roster().revision == 9;
+    };
+    CHECK(takes({{0, 0}, {63, 1}}));
+    CHECK(!takes({{0, 0}, {64, 1}}));
+    CHECK(!takes({{0, 0}, {200, 1}}));
+    CHECK(!takes({{1, 0}, {1, 1}}));
+    CHECK(!takes({{0, 0}, {1, kAllMembers}}));
+    CHECK(!takes({{0, 0}, {1, kNoMember}}));
+}
+
 int main() {
     test_lobby();
     test_blocks();
     test_relay_block_old_host();
     test_big_table();
     test_never_joins();
+    test_made_up_table();
     return finish("net_session");
 }

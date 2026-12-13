@@ -238,6 +238,11 @@ void test_made_up_checksums(bool dedicated) {
     for (uint32_t i = 1; i <= 100; ++i) report(1'000'020 + 30 * i);
     for (uint32_t i = 0; i < 100; ++i) report(30 * (i % 3));
     run(300);
+    LockstepConfig many{1, 4, 30};
+    many.capacity = 65;
+    CHECK(!Lockstep(*w.m[0].session, many).valid());  // (a tick's slots are the bits of a u64)
+    many.capacity = 64;
+    CHECK(Lockstep(*w.m[0].session, many).valid());
     CHECK(w.m[0].ls->stats().checksums_refused == 200);
     uint32_t dt;
     uint8_t dm;

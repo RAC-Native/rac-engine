@@ -9,7 +9,6 @@ namespace rac::net {
 namespace {
 constexpr uint64_t kJoinWithinUs = 10'000'000;  // a peer connected this long that has not sent its JOIN gives its place back
 
-
 enum : uint32_t {
     kJoin = 2,     // guest -> host: u8 count, names
     kWelcome = 3,  // host -> guest: u8 member
@@ -49,6 +48,7 @@ bool read_roster(Reader& r, Roster& out) {
     if (s) x.settings.assign(s, s + n);
     const uint64_t count = r.varint();
     if (!r.ok() || count > kMaxPlayers || phase > 1) return false;
+    uint64_t taken = 0;
     for (uint64_t i = 0; i < count && r.ok(); ++i) {
         SessionPlayer p;
         p.slot = r.u8();
@@ -56,6 +56,8 @@ bool read_roster(Reader& r, Roster& out) {
         p.local_index = r.u8();
         p.ready = r.u8() != 0;
         p.name = r.str(kMaxNameSize);
+        if (p.slot >= kMaxPlayers || (taken >> p.slot & 1) || p.member >= kAllMembers) return false;
+        taken |= uint64_t{1} << p.slot;
         x.players.push_back(std::move(p));
     }
     if (!r.ok()) return false;

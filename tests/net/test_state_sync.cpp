@@ -108,6 +108,10 @@ int main() {
         std::vector<uint8_t> big(static_cast<size_t>(kPages + 4) * 8, 0);
         CHECK(state_pages_differing(hs, big.data(), kPages + 4).size() == kPages);
         CHECK(state_pages_differing(hs, big.data(), 3).size() == 3);
+        // a count larger than what came with it: what came
+        const std::vector<uint8_t> cut(2 * 8 + 7, 0);
+        CHECK(state_pages_differing(hs, cut.data(), cut.size(), kPages).size() == 2);
+        CHECK(state_pages_differing(hs, nullptr, 0, kPages).empty());
     }
     CHECK(state_pages_block(hs, differ, differ.size()).size() == 4);
     return finish("state_sync");
