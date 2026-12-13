@@ -2122,11 +2122,22 @@ void GsCore::draw_tfrag_cpu(gs::Gs& gs, const gs::Primitive& p) {
 #endif  // RAC_GS_GPU_MRP
 
 #if RAC_GS_GPU_MRP
+namespace {
+// What is worked out from a template's geometry alone goes by its geometry: TieTemplate::geo, the first template that has it, where
+// the game's templates tell (else each template its own)
+template <class T>
+const void* tie_geometry(const T& t) {
+    if constexpr (requires { t.geo; }) {
+        if (t.geo != nullptr) return t.geo;
+    }
+    return &t;
+}
+}  // namespace
 std::uint32_t GsCore::tie_base(const mrp::TieTemplate& t) {
     if (t.moby) return 0;  // (a moby chunk's vertices: its record's)
     const bool cache = tie_tpl_cache();
     if (cache && t.draw_base_core == core_id_ && t.draw_base_gen == tie_tpl_gen_) return t.draw_base;
-    auto it = tie_bases_.find(&t);
+    auto it = tie_bases_.find(tie_geometry(t));
     if (it != tie_bases_.end()) {
         if (cache) t.draw_base_core = core_id_, t.draw_base_gen = tie_tpl_gen_, t.draw_base = it->second;
         return it->second;
@@ -2153,7 +2164,7 @@ std::uint32_t GsCore::tie_base(const mrp::TieTemplate& t) {
     }
     const std::uint32_t base = static_cast<std::uint32_t>(tie_tpl_off_ / 16);
     tie_tpl_off_ += bytes;
-    tie_bases_.emplace(&t, base);
+    tie_bases_.emplace(tie_geometry(t), base);
     if (cache) t.draw_base_core = core_id_, t.draw_base_gen = tie_tpl_gen_, t.draw_base = base;
     return base;
 }
@@ -2162,12 +2173,12 @@ std::uint32_t GsCore::tie_base(const mrp::TieTemplate& t) {
 #if RAC_GS_GPU_MRP
 const GsCore::TiePlanRef& GsCore::tie_plan_ref(const mrp::TieTemplate& t) {
     if (tie_tpl_cache() && t.draw_ref_core == core_id_) return *static_cast<const TiePlanRef*>(t.draw_ref);
-    auto it = tie_refs_.find(&t);
+    auto it = tie_refs_.find(tie_geometry(t));
     if (it != tie_refs_.end()) {
         if (tie_tpl_cache()) t.draw_ref_core = core_id_, t.draw_ref = &it->second;
         return it->second;
     }
-    TiePlanRef& pr = tie_refs_[&t];
+    TiePlanRef& pr = tie_refs_[tie_geometry(t)];
     if (tie_tpl_cache()) t.draw_ref_core = core_id_, t.draw_ref = &pr;
     const mrp::TiePlan& pl = t.plan;
     pr.groups.resize(pl.groups.size());
