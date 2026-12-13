@@ -79,7 +79,8 @@ public:
     // The steps a call from the host may take (a step: a function called or a loop gone round, wasm_meter.h), nested calls
     // into the same module counted with the outermost: one past them fails, "it ran too long". A second or so of this
     // interpreter; not a bound on time: one step may be a service's work, or a copy of the whole memory.
-    // Its calls may nest as deep as 512 KB of the calling thread's stack ("its calls go too deep").
+    // Its calls may nest as deep as 512 KB of the calling thread's stack ("its calls go too deep"): a safety net whose depth
+    // depends on the build, unlike the steps.
     static constexpr std::uint64_t kSteps = 100'000'000;
 
     WasmPlugin();

@@ -43,7 +43,7 @@ diff --git a/cmake/dependencies.cmake b/cmake/dependencies.cmake
 diff --git a/docs/sdk.md b/docs/sdk.md
 --- a/docs/sdk.md
 +++ b/docs/sdk.md
-@@ -1013,3 +1013,21 @@
+@@ -1013,3 +1013,23 @@
  | `0x0013c940` | pad 1 (+0x1b0 held, +0x1c4 pressed) |
  | `ov(0x0015ffd8)` | the first moby (Ratchet) |
  | `ov(0x00166dc0)` | the camera's position |
@@ -62,7 +62,9 @@ diff --git a/docs/sdk.md b/docs/sdk.md
 +  services (ABI 20). The C library is a small one (`engine/sdk/wasm/libc`), with no files, and at most 64 MB of memory.
 +- A plugin that fails (a bad pointer, a trap, a service it cannot have) is stopped: its last log line is
 +  `stopped: <callback>: <why>`, and the game goes on without it. So is one whose callback goes on too long (100 million
-+  calls and loop turns: a loop that never ends holds the game for a second or two, then the plugin is stopped).
++  calls and loop turns: a loop that never ends holds the game for about a second, then the plugin is stopped).
++- Plain computation is 7 to 11 times slower than in a native plugin: spread a long one (a path search over a whole level) over
++  several frames.
 +- The sandbox protects the player's machine, not the level: a wrong moby address given to a service can still break the
 +  level being played.
 diff --git a/runtime/kernel/mods.cpp b/runtime/kernel/mods.cpp
