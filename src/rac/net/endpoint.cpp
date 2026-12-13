@@ -69,6 +69,8 @@ struct Endpoint::Peer {
     uint8_t tx_key[crypto::kKeySize] = {}, rx_key[crypto::kKeySize] = {};
     uint64_t tx_counter = 0;
     uint64_t rx_counter = 0, rx_seen = 0;  // the highest counter received, plus one; bit i: rx_counter - 1 - i received
+    uint8_t proof[crypto::kProofSize] = {};  // a host's, for a repeated ACCEPT
+    bool unproven = false;                   // a guest: something answered without the host's key
     ~Peer() {
         crypto::wipe(&keys, sizeof keys);
         crypto::wipe(tx_key, sizeof tx_key);
@@ -126,6 +128,8 @@ Endpoint::Endpoint(std::unique_ptr<Transport> transport, EndpointConfig config)
     std::vector<uint8_t> probe;
     Writer w(probe);
     write_hello(w, config_.hello);
+    hello_bytes_ = probe;
+    if (config_.listen && config_.host_key) error_ = "host_key is for an endpoint that only connects";
     if (probe.size() > kMaxHelloSize) error_ = "the Hello is " + std::to_string(probe.size()) + " bytes, more than kMaxHelloSize";
     if (config_.info.size() > kMaxInfoSize) error_ = "the discovery info is larger than kMaxInfoSize";
     if (config_.reliable_window == 0 || config_.reliable_window > kReceiveWindow / 2) config_.reliable_window = 256;
@@ -135,6 +139,30 @@ Endpoint::Endpoint(std::unique_ptr<Transport> transport, EndpointConfig config)
         rng_ = (static_cast<uint64_t>(rd()) << 32) ^ rd();
     }
     random_secret(secret_, sizeof secret_);
+    if (config_.listen) new_keypair(identity_);
+}
+
+HostKey Endpoint::host_key() const {
+    HostKey k;
+    std::copy(std::begin(identity_.pub), std::end(identity_.pub), k.begin());
+    return k;
+}
+
+// what a host's proof is made of: everything of the handshake that the connection stands on, so none of it can be changed on
+// the way
+std::vector<uint8_t> Endpoint::proof_text(const Peer& p, const uint8_t* host_key, const uint8_t* guest_pub, const uint8_t* host_pub,
+                                          const std::vector<uint8_t>& guest_hello, const std::vector<uint8_t>& host_hello) const {
+    std::vector<uint8_t> text;
+    Writer w(text);
+    w.str("rac::net 1 host");
+    w.bytes(host_key, crypto::kKeySize);
+    w.bytes(guest_pub, crypto::kKeySize);
+    w.bytes(host_pub, crypto::kKeySize);
+    w.u64(p.nonce);
+    w.u32(p.connection);
+    w.blob(guest_hello.data(), guest_hello.size());
+    w.blob(host_hello.data(), host_hello.size());
+    return text;
 }
 
 // Secrets (the cookie key, the key pairs): the OS's random source, or with a seed the seed's sequence (tests only: a seeded
@@ -195,7 +223,7 @@ Endpoint::Peer* Endpoint::open_sealed(const Address& from, const uint8_t* packet
     return p;
 }
 
-Endpoint::~Endpoint() = default;
+Endpoint::~Endpoint() { crypto::wipe(&identity_, sizeof identity_); }
 
 uint64_t Endpoint::next_random() {
     uint64_t z = (rng_ += 0x9e3779b97f4a7c15ULL);
@@ -335,6 +363,11 @@ void Endpoint::update(uint64_t now) {
         if (now - p.last_heard > config_.timeout_us) {
             // (the detail says how long the peer was silent, by this update's clock: a clock that went back shows here)
             const int64_t silent_ms = (static_cast<int64_t>(now) - static_cast<int64_t>(p.last_heard)) / 1000;
+            if (p.unproven) {
+                drop(id, Reason::kTimeout,
+                     "what answers is not the host this game was listed by, or its handshake was changed on the way");
+                continue;
+            }
             drop(id, Reason::kTimeout, "heard " + std::to_string(silent_ms) + " ms ago; packets received " +
                                            std::to_string(p.stats.packets_received));
             continue;
@@ -488,11 +521,13 @@ void Endpoint::on_connect(const Address& from, Reader& r, bool confirm, uint64_t
     const uint64_t bucket = r.u64();
     const uint64_t cookie = r.u64();
     const uint8_t* client_pub = r.take(crypto::kKeySize);
+    const uint8_t* hello_at = r.cursor();
     Hello hello;
     if (!read_hello(r, hello) || !client_pub) {
         ++rejected_;
         return;
     }
+    const std::vector<uint8_t> guest_hello(hello_at, r.cursor());
     const uint64_t current = now / kCookieBucketUs;
     if ((bucket != current && bucket + 1 != current) || cookie != handshake_cookie(secret_, from, nonce, bucket)) {
         ++rejected_;
@@ -505,7 +540,9 @@ void Endpoint::on_connect(const Address& from, Reader& r, bool confirm, uint64_t
         w.u64(p.nonce);
         w.u32(p.connection);
         w.bytes(p.keys.pub, crypto::kKeySize);
-        write_hello(w, config_.hello);
+        w.bytes(hello_bytes_.data(), hello_bytes_.size());
+        w.bytes(identity_.pub, crypto::kKeySize);
+        w.bytes(p.proof, crypto::kProofSize);
         transport_->send(from, buf.data(), buf.size());
     };
     if (Peer* old = find(from)) {
@@ -549,6 +586,11 @@ void Endpoint::on_connect(const Address& from, Reader& r, bool confirm, uint64_t
         ++rejected_;  // (a low-order public key: no connection)
         return;
     }
+    const std::vector<uint8_t> text = proof_text(*p, identity_.pub, client_pub, p->keys.pub, guest_hello, hello_bytes_);
+    if (!crypto::host_proof(identity_.secret, client_pub, text.data(), text.size(), p->proof)) {
+        ++rejected_;
+        return;
+    }
     crypto::wipe(p->keys.secret, crypto::kKeySize);  // (kept: the public key, for a repeated ACCEPT)
     send_accept(*p);
     Event e;
@@ -580,6 +622,7 @@ void Endpoint::on_accept(const Address& from, Reader& r, uint64_t now) {
     const uint64_t nonce = r.u64();
     const uint32_t connection = r.u32();
     const uint8_t* server_pub = r.take(crypto::kKeySize);
+    const uint8_t* hello_at = r.cursor();
     Hello hello;
     const bool hello_ok = read_hello(r, hello);
     Peer* p = find(from);
@@ -588,6 +631,22 @@ void Endpoint::on_accept(const Address& from, Reader& r, uint64_t now) {
         return;
     }
     if (p->state == Peer::State::kConnected) return;  // (a copy)
+    if (config_.host_key) {
+        // (a wrong answer is not the end: the host's own may still come)
+        const std::vector<uint8_t> host_hello(hello_at, r.cursor());
+        const uint8_t* key = r.take(crypto::kKeySize);
+        const uint8_t* proof = r.take(crypto::kProofSize);
+        p->connection = connection;
+        const std::vector<uint8_t> text =
+            proof_text(*p, config_.host_key->data(), p->keys.pub, server_pub, hello_bytes_, host_hello);
+        uint8_t expected[crypto::kProofSize];
+        if (!key || !proof || !crypto::same(key, config_.host_key->data()) ||
+            !crypto::host_proof(p->keys.secret, key, text.data(), text.size(), expected) || !crypto::same(proof, expected)) {
+            p->unproven = true;
+            ++rejected_;
+            return;
+        }
+    }
     Negotiation n = negotiate(config_.hello, hello);
     if (!n.ok()) {  // (the server agreed and we do not: the same function on both sides, so a bug or a lie)
         drop(p->id, n.reason, n.detail);
@@ -600,6 +659,7 @@ void Endpoint::on_accept(const Address& from, Reader& r, uint64_t now) {
     crypto::wipe(p->keys.secret, crypto::kKeySize);
     std::memcpy(p->peer_pub, server_pub, crypto::kKeySize);
     p->state = Peer::State::kConnected;
+    p->unproven = false;
     p->connection = connection;
     p->hello = std::move(hello);
     p->negotiation = std::move(n);

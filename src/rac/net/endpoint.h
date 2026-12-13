@@ -22,11 +22,13 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include "crypto.h"
+#include "host_key.h"
 #include "protocol.h"
 #include "transport.h"
 
@@ -52,6 +54,9 @@ struct EndpointConfig {
     size_t reliable_window = 256;               // reliable messages in flight per connection (more wait, in order)
     // message types on kSequenced, each way: a place is kept for each, for as long as the connection lasts
     size_t max_sequenced_types = 256;
+    // connect(): only to a host that proves it has this key (its host_key(), online.md 9.27), so nobody on the way, a relay
+    // either, can stand in for it. Without one the connection is encrypted, but with whoever answered. Not with listen
+    std::optional<HostKey> host_key;
     uint64_t seed = 0;  // 0: secrets and keys from the OS's random source. Else from this seed: tests only (predictable keys)
     // optional: a last say on a connection that negotiated (bans, passwords in a capability, a full team ...)
     std::function<bool(const Address&, const Hello&)> accept;
@@ -96,6 +101,8 @@ public:
     // false when the configuration cannot work (error() says why): a Hello too large, no transport
     bool valid() const { return error_.empty(); }
     const std::string& error() const { return error_; }
+    // a listening endpoint's own key, made with it: what its guests need to be sure of it (EndpointConfig::host_key)
+    HostKey host_key() const;
 
     PeerId connect(const Address& to, uint64_t now_us);
     // closes it now (the peer is told, three times, with `why`: a close reason, protocol.h); a kDisconnected event follows
@@ -152,6 +159,8 @@ private:
     void random_secret(uint8_t* out, size_t size);
     void new_keypair(crypto::KeyPair& k);
     void send_sealed(Peer& p, PacketKind kind, const uint8_t* plain, size_t size);
+    std::vector<uint8_t> proof_text(const Peer& p, const uint8_t* host_key, const uint8_t* guest_pub, const uint8_t* host_pub,
+                                    const std::vector<uint8_t>& guest_hello, const std::vector<uint8_t>& host_hello) const;
     Peer* open_sealed(const Address& from, const uint8_t* packet, Reader& r, std::vector<uint8_t>& plain);
     void send_refuse(const Address& to, uint64_t nonce, Reason reason, const std::string& detail);
     void flush(Peer& p, uint64_t now);
@@ -163,6 +172,8 @@ private:
     EndpointConfig config_;
     std::string error_;
     uint8_t secret_[16] = {};
+    crypto::KeyPair identity_{};         // listening: host_key() and its secret
+    std::vector<uint8_t> hello_bytes_;   // config_.hello as it is sent
     uint64_t rng_ = 0;
     PeerId next_peer_ = 1;
     std::map<PeerId, std::unique_ptr<Peer>> peers_;

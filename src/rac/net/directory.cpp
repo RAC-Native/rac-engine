@@ -90,10 +90,11 @@ std::optional<DirectoryGame> read_game(const Json& j, uint32_t game_id, const st
     for (const auto& [key, value] : j["extra"].members)
         if (g.extra.size() < 16) g.extra.emplace_back(line(key, 32), line(value.text(), 64));
     SessionCode code;
+    if (!parse_host_key(j["key"].text(), g.key)) return std::nullopt;
     const std::string_view text = j["join"]["code"].text();
     if (!text.empty()) {
-        // never a code that names its own relay: the list must not send players elsewhere
-        if (!parse_code(text, code) || !code.relay.empty()) return std::nullopt;
+        // the code alone, never one that names its own relay: the list must not send players elsewhere
+        if (!parse_code(text, code) || !code.relay.empty() || code.key) return std::nullopt;
         g.code = std::string(text);
     } else {
         g.address = Address::parse(std::string(j["join"]["address"].text()));
@@ -205,7 +206,7 @@ void Directory::on_info(const HttpResponse& r, uint64_t now) {
     message_ = line(info["message"].text(), 200);
     relay_ = line(info["relay"].text(), 255);
     SessionCode check;
-    if (!relay_.empty() && !parse_code("0000000@" + relay_, check)) relay_.clear();  // not a host and port
+    if (!relay_.empty() && !(parse_code("0000000@" + relay_, check) && !check.key)) relay_.clear();  // not a host and port
     if (const uint64_t s = info["heartbeat_s"].whole(3600)) heartbeat_us_ = std::max<uint64_t>(s, 5) * 1'000'000;
     problem_.clear();
     state_ = State::kReady;
@@ -240,7 +241,7 @@ void Directory::on_list(const HttpResponse& r, uint64_t now) {
 }
 
 std::string Directory::join_code(const DirectoryGame& game) const {
-    return game.code.empty() || relay_.empty() ? std::string() : game.code + "@" + relay_;
+    return game.code.empty() || relay_.empty() ? std::string() : game.code + "@" + relay_ + "#" + format_host_key(game.key);
 }
 
 void Directory::publish(DirectoryEntry e) {
@@ -273,9 +274,13 @@ std::string Directory::entry_json(bool create) const {
         s += (i ? "," : "") + json_quote(entry_.extra[i].first) + ":" + json_quote(entry_.extra[i].second);
     s += "}";
     if (create) {
+        SessionCode code;
+        if (!entry_.port) parse_code(entry_.code, code);
+        const std::optional<HostKey>& key = entry_.port ? entry_.key : code.key;
+        if (key) s += ",\"key\":" + json_quote(format_host_key(*key));
         s += ",\"sim\":" + json_quote(sim_) + ",\"protocol_major\":" + std::to_string(kProtocolMajor);
         if (entry_.port) s += ",\"port\":" + std::to_string(entry_.port);
-        else s += ",\"code\":" + json_quote(entry_.code.substr(0, entry_.code.find('@')));
+        else s += ",\"code\":" + json_quote(entry_.code.substr(0, entry_.code.find_first_of("@#")));
     }
     return s + "}";
 }
@@ -283,7 +288,7 @@ std::string Directory::entry_json(bool create) const {
 void Directory::update_listing(uint64_t now) {
     if (listing_id_) return;
     // listed under another code or port, or not wanted any more: off the list first
-    if (!lobby_id_.empty() && (!wanted_ || sent_.code != entry_.code || sent_.port != entry_.port)) {
+    if (!lobby_id_.empty() && (!wanted_ || sent_.code != entry_.code || sent_.port != entry_.port || sent_.key != entry_.key)) {
         listing_id_ = send("DELETE", games_path() + "/" + lobby_id_, {}, token_);
         listing_ask_ = Ask::kForget;
         lobby_id_.clear();  // whatever the answer: without a heartbeat it goes by itself
@@ -309,6 +314,13 @@ void Directory::update_listing(uint64_t now) {
             refused_ = true;
             return fail(publish_problem_, "this game is not on the server's relay");
         }
+        if (!c.key) {
+            refused_ = true;
+            return fail(publish_problem_, "the code is not a full one: the host's key is missing");
+        }
+    } else if (!entry_.key) {
+        refused_ = true;
+        return fail(publish_problem_, "the host's key is missing");
     }
     listing_id_ = send("POST", games_path(), entry_json(true));
     listing_ask_ = Ask::kCreate;

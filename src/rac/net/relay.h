@@ -2,7 +2,8 @@
 // rac/net/relay.h - a relay for players who cannot reach each other directly (docs/online.md section 9.12): a host behind a
 // NAT registers with a relay server anyone can run and gets a session code; guests join with the code; the relay forwards
 // datagrams between them. The Endpoints above still do their own handshake and encryption end to end: the relay sees only
-// sealed packets and who talks to whom.
+// sealed packets and who talks to whom. A hostile relay could stand in for the host, though, unless the guest has the host's
+// key (host_key.h), from a full code or the network directory.
 //
 //   host:   auto t = RelayTransport::host(UdpTransport::open(0, true), relay_address);   ... t->ready(), t->code()
 //           Session::host(std::move(t), config)                                           (its Endpoint polls it)

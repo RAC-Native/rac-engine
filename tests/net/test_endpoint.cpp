@@ -3,8 +3,10 @@
 // datagrams that are garbage or damaged copies of real ones.
 #include <rac/net/endpoint.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 
 #include "check.h"
 
@@ -537,6 +539,88 @@ void test_made_up_types() {
     CHECK(!server.send(sp, Channel::kSequenced, kType + 16, &x, 1) && server.send(sp, Channel::kSequenced, kType, &x, 1));
 }
 
+// what passes between two endpoints, changed on the way: a hostile relay
+class Meddling final : public Transport {
+public:
+    Meddling(std::unique_ptr<Transport> t, std::function<void(std::vector<uint8_t>&)> change)
+        : t_(std::move(t)), change_(std::move(change)) {}
+    bool send(const Address& to, const uint8_t* data, size_t size) override {
+        std::vector<uint8_t> d(data, data + size);
+        change_(d);
+        return t_->send(to, d.data(), d.size());
+    }
+    int receive(Address& from, uint8_t* buf, size_t capacity) override { return t_->receive(from, buf, capacity); }
+    Address local_address() const override { return t_->local_address(); }
+
+private:
+    std::unique_ptr<Transport> t_;
+    std::function<void(std::vector<uint8_t>&)> change_;
+};
+
+void test_host_key() {
+    // expected: the key the guest was given; change: what happens to the host's datagrams. The guest's end, when it has one
+    auto join = [](const std::optional<HostKey>& expected, std::function<void(std::vector<uint8_t>&)> change, bool& connected) {
+        World w(29);
+        Endpoint server(std::make_unique<Meddling>(w.net.create(), std::move(change)), server_config());
+        EndpointConfig cc = client_config();
+        cc.host_key = expected;
+        Endpoint client(w.net.create(), cc);
+        CHECK(client.valid());
+        w.eps = {&server, &client};
+        const PeerId p = client.connect(server.transport().local_address(), w.now);
+        std::string why;
+        connected = false;
+        for (int i = 0; i < 400; ++i) {
+            w.step();
+            connected = connected || client.connected(p);
+            for (const Event& e : drain(client))
+                if (e.kind == Event::Kind::kDisconnected) why = e.detail;
+        }
+        return why;
+    };
+    const auto honest = [](std::vector<uint8_t>&) {};
+    LoopbackNetwork net;
+    const HostKey right = Endpoint(net.create(), server_config()).host_key();  // (the seed's, so the same as in join)
+    const HostKey other = Endpoint(net.create(), server_config(12)).host_key();
+    CHECK(right != other);
+    bool connected;
+    join(right, honest, connected);
+    CHECK(connected);
+    join(std::nullopt, honest, connected);
+    CHECK(connected);
+    CHECK(join(other, honest, connected).find("is not the host") != std::string::npos && !connected);
+
+    // ACCEPT (kind 4) changed anywhere after the nonce: the connection id, the handshake key, the Hello, the key, the proof
+    size_t accept = 0;
+    join(right, [&](std::vector<uint8_t>& d) { if (d[4] == 4) accept = d.size(); }, connected);
+    CHECK(accept > 13 + 4 + 32 + 64);
+    for (size_t at = 13; at < accept; ++at) {
+        join(right, [at](std::vector<uint8_t>& d) { if (d[4] == 4) d[at] ^= 1; }, connected);
+        CHECK(!connected);
+    }
+    // an ACCEPT without its end: a host of before the key, or somebody who cut it
+    CHECK(join(right, [&](std::vector<uint8_t>& d) { if (d[4] == 4) d.resize(accept - 64); }, connected).find("is not the host") !=
+              std::string::npos && !connected);
+    join(std::nullopt, [&](std::vector<uint8_t>& d) { if (d[4] == 4) d.resize(accept - 64); }, connected);
+    CHECK(connected);
+
+    // what a relay would do: answer itself, with its own handshake key and the host's public key
+    World w(30);
+    EndpointConfig liar = server_config(77);
+    Endpoint relay(std::make_unique<Meddling>(w.net.create(), [&](std::vector<uint8_t>& d) {
+                       if (d[4] == 4) std::copy(right.begin(), right.end(), d.end() - 64);
+                   }), liar);
+    EndpointConfig cc = client_config();
+    cc.host_key = right;
+    Endpoint client(w.net.create(), cc);
+    w.eps = {&relay, &client};
+    const PeerId p = client.connect(relay.transport().local_address(), w.now);
+    for (int i = 0; i < 400; ++i) {
+        w.step();
+        CHECK(!client.connected(p));
+    }
+}
+
 void test_blocks(uint64_t seed) {
     // blocks of 0 bytes, one piece, many pieces and 2 MiB, between ordinary reliable messages, on a bad network: each
     // delivered whole, intact, in its place in the order
@@ -699,6 +783,7 @@ int main() {
     test_replayed_from_peer_address();
     test_replayed_after_the_wrap();
     test_made_up_types();
+    test_host_key();
     for (uint64_t seed : {4ull, 5ull}) test_blocks(seed);
     test_encrypted();
     // (the hashes of rac1's join: 131,916 bytes; its state: megabytes)
