@@ -200,6 +200,7 @@ struct SurfaceBatch {
         Solid,   // hides what is behind
         Covers,  // as much as its alpha says
         Adds,    // its light added to what is behind
+        Takes,   // its light taken from what is behind
     };
     std::uint32_t first = 0, count = 0;  // vertices, three a triangle
     std::int32_t texture = -1;           // the renderer's; -1: none

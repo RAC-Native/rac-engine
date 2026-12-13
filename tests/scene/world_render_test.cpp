@@ -819,6 +819,8 @@ void surfaces(gpu::Device& dev) {
     SurfaceBatch& hides = add(8, 4, 9.9f, 0x80808080u, Mix::Covers, 1);  // the half there hides what is behind, the rest does not
     hides.writes_depth = true, hides.depth_cut = 0.75f;
     add(8, 4, 10, 0x80000080u, Mix::Adds);
+    add(-8, 0, 10, 0x80808080u, Mix::Solid);
+    add(-8, 0, 10, 0x40800000u, Mix::Takes);
     const std::size_t first_vertices = v.size(), first_batches = b.size();
     SurfaceBatch& fogged = add(-4, 4, 10, 0x80000080u, Mix::Solid);
     fogged.fog_colour = {0, 1, 0}, fogged.clear_most = 0.75f;
@@ -855,6 +857,7 @@ void surfaces(gpu::Device& dev) {
             check(is(to(0, 4), 128, 128, 128, 3), "light added by a given share");
             check(is(to(3.5f, 4), 0, 0, 255) && is(to(4.5f, 4), 0, 0, 0), "cut where there is little of it");
             check(is(to(7.7f, 4), 0, 0, 255) && is(to(8.6f, 4), 255, 0, 64, 4), "the depth only where there is enough of it");
+            check(is(to(-8, 0), 255, 255, 127, 3), "light taken from what is behind");
             check(is(to(-4, 4), 191, 64, 0, 3), "the fog's most left");
             check(is(to(8.5f, 0), 0, 0, 255), "the texture's alpha left out");
         }

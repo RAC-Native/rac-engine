@@ -110,12 +110,14 @@ bool SurfaceRenderer::draw(const View& view, std::uint32_t first, std::uint32_t 
         push.fog_colour[0] = s.fog_colour.x, push.fog_colour[1] = s.fog_colour.y, push.fog_colour[2] = s.fog_colour.z;
         push.opacity = s.opacity, push.clear_least = s.clear_least, push.clear_most = s.clear_most, push.cut = s.cut, push.turned = s.turned;
         push.flags = (t != nullptr ? kTextured : 0u) | (turns ? kTurns : 0u) | (s.texture_alpha ? kTextureAlpha : 0u) | (s.mix == SurfaceBatch::Mix::Solid ? kSolid : 0u) |
-                     (s.mix == SurfaceBatch::Mix::Adds ? kAdds : 0u);
+                     (s.mix == SurfaceBatch::Mix::Adds || s.mix == SurfaceBatch::Mix::Takes ? kAdds : 0u);
         push.layer = t != nullptr ? t->layer : 0, push.next = turns ? n->layer : 0;
         std::memcpy(b.push, &push, sizeof push);
         b.buffers[0] = r.chunks[static_cast<std::size_t>(r.now)][r.batches[i].chunk].buffer;
         const Texture in = t != nullptr ? t->in : Texture{};
         b.texture = in.image, b.sampler = in.sampler;
+        const bool takes = s.mix == SurfaceBatch::Mix::Takes;
+        key.blend_op = takes ? 2 : 0, key.alpha_op = takes ? 1 : 0, key.dst = takes ? 1 : kOneMinusSrcAlpha;  // (VkBlendOp: what is behind less this; the alpha as ever)
         const bool apart = s.writes_depth && s.depth_cut > s.cut;  // (the colour, then the depth of fewer pixels)
         key.depth_write = s.writes_depth && !apart ? 1 : 0, key.write_mask = 0xf;
         ok &= r.dev.draw(key, b, s.first, s.count);
