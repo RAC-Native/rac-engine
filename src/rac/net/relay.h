@@ -30,7 +30,9 @@
 //   PROBEACK (11)  client -> client: the same                               (the path works: send direct)
 //   DIRECT   (12)  client -> client: u32 from id, the datagram
 // The token (SipHash of the relay's secret, the session and the pair) proves a probe comes from the peer the relay
-// introduced; the Endpoints' encryption still authenticates every datagram, so a probe can at worst cost a fallback.
+// introduced, but whoever sees one can send it again from elsewhere. So an answered probe moves only one datagram in four to
+// the direct path; the rest follow once the peer's Endpoint has acknowledged one that went that way, and the relay takes over
+// again when none was for 3 s, for 30 s at least. A path in use is not moved by probes.
 // A forward is delivered only between clients of the same session; a client not heard from for 30 s is forgotten (a host:
 // with its session). Nothing is remembered of an address that has not sent back a cookie, and a source that tries many wrong
 // codes is not answered for the rest of the minute. Answers are smaller than the padded requests, and a forward is one
@@ -63,6 +65,8 @@ public:
     void poll(uint64_t now_us) override;
     bool send(const Address& to, const uint8_t* data, size_t size) override;
     int receive(Address& from, uint8_t* buf, size_t capacity) override;
+    uint32_t last_path(const Address& to) const override;
+    void arrived(const Address& to, uint32_t path) override;
     Address local_address() const override { return ready() ? Address::relay(id_) : Address{}; }
 
     // hole punching (on by default): whether datagrams to that peer go direct now, and how often a direct path was lost
@@ -78,8 +82,14 @@ private:
         Address address;     // where to reach it directly: the relay's report, then where its probes come from
         uint64_t token = 0;
         bool info = false;   // the relay introduced it
-        bool direct = false;
-        uint64_t asked = 0, probing_since = 0, last_probe = 0, last_heard = 0;
+        bool direct = false;  // a probe was answered: some datagrams go there, all of them once it is proven
+        bool proven = false;  // the peer acknowledged one of those
+        uint32_t path = 0;    // this try's number, from 1 on
+        uint32_t last_path = 0;  // the last datagram's: path, or 0 by the relay
+        uint32_t sent = 0;    // while direct and not proven
+        uint64_t rest_until = 0;  // a path broke or proved nothing: no probe is listened to before this
+        uint64_t asked = 0, probing_since = 0, last_probe = 0;
+        uint64_t last_arrived = 0;  // by the direct path
     };
     void ask(uint32_t peer);
     void probe(uint32_t peer, Peer& p, uint8_t kind);

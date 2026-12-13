@@ -21,8 +21,9 @@ constexpr uint64_t kCookieBucketUs = 10'000'000, kMinuteUs = 60'000'000;
 constexpr size_t kMaxRelayed = 1400;  // a datagram the relay carries (an Endpoint's are 1,200 at most)
 constexpr uint64_t kRetryUs = 250'000, kKeepaliveUs = 5'000'000, kGiveUpUs = 10'000'000, kSilentUs = 30'000'000;
 // punching: probes every 100 ms for 2 s, again after 30 s if no path; a direct path probed every second, and given up
-// (back to the relay) after 3 s without a word from the peer on it
+// (back to the relay) after 3 s in which nothing sent on it was acknowledged
 constexpr uint64_t kProbeEveryUs = 100'000, kProbeWindowUs = 2'000'000, kProbeAgainUs = 30'000'000;
+constexpr uint32_t kTryEvery = 4;  // until a direct path is proven, one datagram in this many goes there
 constexpr uint64_t kDirectKeepaliveUs = 1'000'000, kDirectSilentUs = 3'000'000, kAskAgainUs = 1'000'000;
 
 void write_address(Writer& w, const Address& a) {
@@ -159,9 +160,10 @@ void RelayTransport::punch(uint64_t now) {
             continue;
         }
         if (p.direct) {
-            if (now - p.last_heard > kDirectSilentUs) {  // (the path broke: the relay again, and a new try)
-                p.direct = false;
-                ++fallbacks_;
+            if (now - p.last_arrived > kDirectSilentUs) {  // (the path broke: the relay again, and a new try)
+                fallbacks_ += p.proven;
+                p.rest_until = now + kProbeAgainUs;
+                p.direct = p.proven = false;
                 p.probing_since = now;
                 p.last_probe = 0;
             } else if (now - p.last_probe >= kDirectKeepaliveUs) {
@@ -176,12 +178,26 @@ void RelayTransport::punch(uint64_t now) {
 
 bool RelayTransport::direct(const Address& peer) const {
     auto it = peers_.find(relay_id(peer));
-    return peer.family == Address::Family::kRelay && it != peers_.end() && it->second.direct;
+    return peer.family == Address::Family::kRelay && it != peers_.end() && it->second.proven;
+}
+
+uint32_t RelayTransport::last_path(const Address& to) const {
+    auto it = peers_.find(relay_id(to));
+    return to.family == Address::Family::kRelay && it != peers_.end() ? it->second.last_path : 0;
+}
+
+void RelayTransport::arrived(const Address& to, uint32_t path) {
+    auto it = peers_.find(relay_id(to));
+    if (path == 0 || to.family != Address::Family::kRelay || it == peers_.end()) return;
+    Peer& p = it->second;
+    if (!p.direct || path != p.path) return;  // (an earlier try's)
+    p.proven = true;
+    p.last_arrived = now_;
 }
 
 size_t RelayTransport::direct_peers() const {
     size_t n = 0;
-    for (auto& [id, p] : peers_) n += p.direct;
+    for (auto& [id, p] : peers_) n += p.proven;
     return n;
 }
 
@@ -200,7 +216,8 @@ bool RelayTransport::send(const Address& to, const uint8_t* data, size_t size) {
     if (punching_) {
         Peer& p = peers_[id];
         if (!p.info && !p.asked) ask(id);
-        if (p.direct) {
+        p.last_path = p.proven || (p.direct && p.sent++ % kTryEvery == 0) ? p.path : 0;
+        if (p.last_path != 0) {
             w.u8(kDirect);
             w.u32(id_);
             w.bytes(data, size);
@@ -239,7 +256,6 @@ int RelayTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
             Peer& p = it->second;
             if (kind == kDirect) {
                 if (src != p.address) continue;
-                p.last_heard = now_;
                 from = Address::relay(peer);
                 const size_t size = std::min(r.left(), capacity);
                 if (size) std::memcpy(buf, r.cursor(), size);
@@ -248,10 +264,21 @@ int RelayTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
             const uint32_t to = r.u32();
             const uint64_t token = r.u64();
             if ((kind != kProbe && kind != kProbeAck) || !r.ok() || to != id_ || token != p.token) continue;
+            if (p.direct) {  // (a keepalive; a path in use stays where it is)
+                if (kind == kProbe && src == p.address) probe(peer, p, kProbeAck);
+                continue;
+            }
+            if (now_ < p.rest_until) continue;
             p.address = src;  // (where it really comes from: right even when its NAT gave us another port to send to)
-            p.last_heard = now_;
-            if (kind == kProbe) probe(peer, p, kProbeAck);
-            else p.direct = true;
+            if (kind == kProbeAck) {
+                p.direct = true;
+                p.sent = 0;
+                ++p.path;
+                p.last_arrived = now_;  // (from here it has 3 s to prove itself)
+                continue;
+            }
+            probe(peer, p, kProbeAck);
+            if (now_ - p.probing_since >= kProbeWindowUs) p.probing_since = now_;  // (it tries now: so does this side)
             continue;
         }
         if (kind == kDeliver) {

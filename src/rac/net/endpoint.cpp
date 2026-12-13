@@ -84,6 +84,7 @@ struct Endpoint::Peer {
         bool acked = false;
         uint16_t seq = 0;
         uint64_t time = 0;
+        uint32_t path = 0;  // (the transport's: Transport::last_path)
         std::vector<uint16_t> reliable;
     };
     std::vector<Sent> sent = std::vector<Sent>(kSentRing);
@@ -833,6 +834,7 @@ void Endpoint::on_data(const Address& from, const uint8_t* packet, Reader& outer
         Peer::Sent& rec = p->sent[s % kSentRing];
         if (!rec.used || rec.seq != s || rec.acked) return;
         rec.acked = true;
+        transport_->arrived(p->address, rec.path);
         ++p->stats.packets_acked;
         const uint64_t sample = now - rec.time;
         p->stats.rtt_us = p->stats.rtt_us ? (p->stats.rtt_us * 7 + sample) / 8 : std::max<uint64_t>(sample, 1);
@@ -1017,6 +1019,7 @@ void Endpoint::flush(Peer& p, uint64_t now) {
             ++next;
         }
         send_sealed(p, PacketKind::kData, buf.data(), buf.size());
+        rec.path = transport_->last_path(p.address);
         ++p.stats.packets_sent;
     } while (next < out.size());
     p.unreliable.clear();
