@@ -8,7 +8,8 @@ an older build's output.
 A scenario (tools/smoke/scenarios/*.json): "game", "bin", "args", "env", "frames", "play_from" (the first host frame of play),
 "limits", "sentinels" (regular expressions no log line may match), "expect" (ones some line must match), "known" (check -> why: a
 failure reported, not blocking). In bin, args and env: {game} the repository, {out} the run's directory, {frames}; {file:<path>}
-a file's text. "links": symbolic links made in the run's directory, where the game runs. Paths in the scenario are relative to {game}.
+a file's text. "pictures": checks on the run's screenshots (pictures.py); "variants": the scenario played again with other
+"env", to compare with. "links": symbolic links made in the run's directory, where the game runs. Paths in the scenario are relative to {game}.
 
 Each check is PASS, FAIL, KNOWN (fails, listed in "known"), or NOT MEASURED. The verdict: FAIL when a check fails; NOT RUN when the
 game did not get to its play frames; INCOMPLETE when nothing fails but a check could not be measured; else PASS. Exit code: 0 only
@@ -71,26 +72,8 @@ def expand(text, names):
     return text
 
 
-def run(sc, a):
-    """the game once; its log, frames.csv and memory.csv in a.out, and what the runner saw in run.json"""
-    os.makedirs(a.out, exist_ok=True)
-    for f in ("log", "frames.csv", "memory.csv", "run.json", "result.json"):
-        if os.path.exists(os.path.join(a.out, f)):
-            os.remove(os.path.join(a.out, f))
-    names = {"game": os.path.abspath(a.game_dir), "out": os.path.abspath(a.out), "frames": sc["frames"]}
-    binary = os.path.abspath(a.bin) if a.bin else os.path.join(names["game"], sc["bin"])
-    env = dict(os.environ, **{k: expand(v, names) for k, v in sc["env"].items()})
-    unit = "rac-smoke-%d" % os.getpid()
-    limit = sc.get("seconds", 600)
-    cmd = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--unit=" + unit, "-p", "MemoryMax=8G",
-           "-p", "MemorySwapMax=0", "-p", "RuntimeMaxSec=%d" % limit, "--", binary] + [expand(x, names) for x in sc["args"]]
-    for d in sc.get("dirs", []):
-        os.makedirs(expand(d, names), exist_ok=True)
-    for name, to in sc.get("links", {}).items():
-        path = os.path.join(a.out, name)
-        if os.path.islink(path):
-            os.remove(path)
-        os.symlink(expand(to, names), path)
+def take_turn(a):
+    """the PC's lock, held until the runner ends"""
     lock = open(LOCK, "a")
     signal.signal(signal.SIGALRM, lambda *_: not_run("the lock not free after %d s" % a.lock_wait))
     signal.alarm(a.lock_wait)
@@ -107,10 +90,44 @@ def run(sc, a):
         if time.time() - t > 300:
             not_run("a game without the lock still runs: " + ", ".join(sorted({v[0] for v in procs().values()} & GAMES)))
         time.sleep(2)
+    return lock
+
+
+def run(sc, a):
+    """the scenario, then its variants ("variants": name -> {"env"}, each in <out>/<name>), in one turn of the PC's"""
+    lock = take_turn(a)
+    play(sc, a, a.out)
+    for name, v in sc.get("variants", {}).items():
+        play(dict(sc, env=dict(sc["env"], **v["env"])), a, os.path.join(a.out, name))
+    lock.close()
+
+
+def play(sc, a, out):
+    """the game once; its log, frames.csv and memory.csv in out, and what the runner saw in run.json"""
+    os.makedirs(out, exist_ok=True)
+    for f in ("log", "frames.csv", "memory.csv", "run.json", "result.json"):
+        if os.path.exists(os.path.join(out, f)):
+            os.remove(os.path.join(out, f))
+    for f in glob.glob(os.path.join(glob.escape(out), "shot_*.ppm")):  # (an earlier run's pictures must not be judged as this one's)
+        os.rename(f, os.path.join(out, "old_" + os.path.basename(f)))
+    names = {"game": os.path.abspath(a.game_dir), "out": os.path.abspath(out), "frames": sc["frames"]}
+    binary = os.path.abspath(a.bin) if a.bin else os.path.join(names["game"], sc["bin"])
+    env = dict(os.environ, **{k: expand(v, names) for k, v in sc["env"].items()})
+    unit = "rac-smoke-%d" % os.getpid()
+    limit = sc.get("seconds", 600)
+    cmd = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--unit=" + unit, "-p", "MemoryMax=8G",
+           "-p", "MemorySwapMax=0", "-p", "RuntimeMaxSec=%d" % limit, "--", binary] + [expand(x, names) for x in sc["args"]]
+    for d in sc.get("dirs", []):
+        os.makedirs(expand(d, names), exist_ok=True)
+    for name, to in sc.get("links", {}).items():
+        path = os.path.join(out, name)
+        if os.path.islink(path):
+            os.remove(path)
+        os.symlink(expand(to, names), path)
     built = provenance(names["game"], binary)  # (now: builds hold the lock too)
     t0 = time.time()
     busy, games, last = [], set(), procs()
-    with open(os.path.join(a.out, "log"), "w") as log, open(os.path.join(a.out, "memory.csv"), "w") as mem:
+    with open(os.path.join(out, "log"), "w") as log, open(os.path.join(out, "memory.csv"), "w") as mem:
         mem.write("seconds,frame,rss_mb\n")
         p = subprocess.Popen(cmd, cwd=expand(sc.get("cwd", "{out}"), names), env=env, stdout=log, stderr=subprocess.STDOUT)
         try:
@@ -124,14 +141,14 @@ def run(sc, a):
                 last = now
                 rss = sum(now[q][3] for q in mine if q in now) / 1024
                 if rss > 0:
-                    mem.write("%.1f,%d,%.1f\n" % (time.time() - t0, frames_so_far(a.out), rss))
+                    mem.write("%.1f,%d,%.1f\n" % (time.time() - t0, frames_so_far(out), rss))
                     mem.flush()
         finally:
             subprocess.run(["systemctl", "--user", "kill", "--signal=KILL", unit + ".scope"], stderr=subprocess.DEVNULL)
             p.wait()
     info = {"binary": binary, **built, "exit": p.returncode, "seconds": round(time.time() - t0, 1),
             "others_cpu": round(sum(busy) / max(1, len(busy)), 2), "other_games": sorted(games)}
-    json.dump(info, open(os.path.join(a.out, "run.json"), "w"), indent=1)
+    json.dump(info, open(os.path.join(out, "run.json"), "w"), indent=1)
 
 
 def not_run(why):
@@ -242,6 +259,14 @@ def judge(sc, a):
     check("log", not bad, "%d warning lines%s" % (len(bad), ": " + bad[0][:140] if bad else ""))
     missing = [s for s in sc.get("expect", []) if not re.search(s, text, re.M)]
     check("expected lines", not missing, "missing: " + "; ".join(missing) if missing else "all there")
+
+    for name, c in sc.get("pictures", {}).items():
+        import pictures  # (numpy: only where a scenario has pictures)
+        other = os.path.join(a.out, c.get("against", ""), "run.json")
+        if not os.path.exists(other) or json.load(open(other)).get("sha1") != info.get("sha1"):
+            check(name, None, "the run it is compared with is not there, or is another binary's")
+        else:
+            check(name, *pictures.judge(a.out, c))
 
     base = json.load(open(a.baseline))["checks"] if a.baseline else {}
     worse = {"speed": -1, "memory peak": 1, "memory growth": 1}  # (the sign that is worse)

@@ -28,8 +28,12 @@ scope of its own (8 GB, no swap, a time limit), and judges the game's profiler C
 - **Memory runs.** Each game also has a `*-memory.json` scenario: 5 minutes of play (18,000 frames), resident memory every
   second, a fixed ceiling and a growth limit over the last third. The short tours cannot see a steady leak (RAC2's level 3).
   They judge no speed, so a busy PC does not spoil them.
+- **Pictures.** A `*-pictures.json` scenario takes screenshots and measures what a player sees at once (`tools/smoke/pictures.py`): a
+  menu stretched in the wide view (against the same frame at 4:3), a flat colour at the sides, things that flicker, a glow out of its
+  place, a strip at the edge. They need no accepted picture. Their limits come from the defects the user found by hand in RAC3:
+  the new checks must fail on that build.
 - **One heavy job at a time.** `~/.rac-heavy.lock` is the PC's one lock, for every game run and heavy build in every tier:
-  `~/progetti/rac-tools/heavy-flock <command>`, which lets a play session (a `*-play.service`) go first. The smoke runner takes it by itself (do not wrap it: it would wait for itself), and
-  also waits for games started without it.
-- **Not here yet:** audio underruns and stalls, the pictures against approved ones, the side bands, split screen, the T0 picker, the night run.
+  `~/progetti/rac-tools/heavy-flock <command>`, which lets a play session (a `*-play.service`)
+  go first. The smoke runner takes it by itself (do not wrap it: it would wait for itself), and also waits for games started without it.
+- **Not here yet:** audio underruns and stalls, the pictures against approved ones, things that stay away in the side bands, split screen, the T0 picker, the night run.
 - Pictures, traces and results are the game's content or a machine's: never committed.
