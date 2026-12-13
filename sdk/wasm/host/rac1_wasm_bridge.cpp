@@ -465,5 +465,6 @@ int Bridge::main(rac1_mod* mod) {
 
 bool Bridge::stopped() const { return impl_->dead; }
 const std::string& Bridge::error() const { return impl_->error; }
+std::uint64_t Bridge::most_steps() const { return impl_->plugin.most_steps(); }
 
 }  // namespace rac1_wasm

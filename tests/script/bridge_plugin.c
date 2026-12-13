@@ -134,6 +134,7 @@ static void boss(void* u, const char* n, int32_t c, uint32_t o, int32_t e) { (vo
 static void say_line(const char* s) { say("libc %s", s); }
 #include "libc_cases.inc"
 
+static int32_t twice(int32_t n) { return n < 0 ? n : twice(n + 1) + api->bolts(); }
 static void test(void* u, const char* what, uint64_t frame) {
     (void)u;
     static float v[3] = {1, 2, 3};
@@ -143,6 +144,9 @@ static void test(void* u, const char* what, uint64_t frame) {
         for (unsigned k = 0; k < sizeof kCalls / sizeof *kCalls; ++k) kCalls[k](null);
         say("%s: %u calls, %d wrong, frame %llu", what, (unsigned)(sizeof kCalls / sizeof *kCalls), g_wrong, (unsigned long long)frame);
     } else if (strcmp(what, "libc") == 0) libc_cases(say_line);
+    else if (strcmp(what, "endless") == 0) { for (volatile int k = 0;; ++k) {} }
+    else if (strcmp(what, "deep") == 0) say("%d", twice(0));
+    else if (strcmp(what, "long") == 0) { volatile int k = 0; while (k < 1000000) ++k; say("counted %d", k); }
     else if (strcmp(what, "track") == 0) {
         const char* t = api->music_track_now();
         say("track %s", t ? t : "(none)");

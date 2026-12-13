@@ -1,0 +1,275 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -102,7 +102,7 @@
+ set(RAC_GAME_TRACE_ID 0)            # (the behaviour trace's header word: the goldens hold 0)
+ set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (checked by the engine)
+ # (the modules taken from the engine so far; the rest of the description comes with each later module)
+-set(RAC_GAME_MODULES pad platform io audio vk_safety profiler jobs vk verify ps2 content edit)
++set(RAC_GAME_MODULES pad platform io audio vk_safety profiler jobs vk verify ps2 content edit script)
+ # (the profiler's stages, workers, parts and options: R&C1's file, also on the game's include path as <rac_game/...>)
+ set(RAC_GAME_PROFILER_ZONES ${CMAKE_CURRENT_SOURCE_DIR}/src/rac_game/profiler_zones.def)
+ # (the knobs, RAC1's behaviour where rac3-native-game's differs: the engine's src/rac/<module>/CMakeLists.txt)
+diff --git a/THIRD_PARTY_NOTICES.md b/THIRD_PARTY_NOTICES.md
+--- a/THIRD_PARTY_NOTICES.md
++++ b/THIRD_PARTY_NOTICES.md
+@@ -17,6 +17,7 @@
+ | [miniaudio](https://github.com/mackron/miniaudio) | 0.11.25 | public domain / MIT-0 | audio output |
+ | [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | 1.3.296 | Apache-2.0 / MIT | the experimental Vulkan renderer: the API's headers |
+ | [volk](https://github.com/zeux/volk) | 1.3.296.0 | MIT | the experimental Vulkan renderer: its function loader (no Vulkan SDK needed to build) |
++| [wasm3](https://github.com/wasm3/wasm3) | 0.5.0 | MIT | the interpreter of the mods' code given as WebAssembly |
+ 
+ The Vulkan renderer's shaders are compiled at build time by `glslc` ([shaderc](https://github.com/google/shaderc), Apache-2.0)
+ or `glslangValidator` ([glslang](https://github.com/KhronosGroup/glslang), BSD-3-Clause / Apache-2.0) when one is installed:
+diff --git a/cmake/dependencies.cmake b/cmake/dependencies.cmake
+--- a/cmake/dependencies.cmake
++++ b/cmake/dependencies.cmake
+@@ -56,7 +56,14 @@
+     URL_HASH SHA256=8ffd0e81e29688f4abaa39e598937160b098228f37503903b10d481d4862ab85
+     SOURCE_SUBDIR _no_cmake)
+ 
+-FetchContent_MakeAvailable(glfw glm imgui tinygltf miniaudio vulkan_headers volk)
++# wasm3 0.5.0 (MIT): the interpreter of the mods' WebAssembly code (the engine's module script; its library alone, the target m3)
++FetchContent_Declare(wasm3
++    GIT_REPOSITORY https://github.com/wasm3/wasm3.git
++    GIT_TAG        6b8bcb1e07bf26ebef09a7211b0a37a446eafd52  # v0.5.0
++    SOURCE_SUBDIR  source)
++
++FetchContent_MakeAvailable(glfw glm imgui tinygltf miniaudio vulkan_headers volk wasm3)
++target_compile_options(m3 PRIVATE -w)
+ 
+ add_library(glm_headers INTERFACE)
+ target_include_directories(glm_headers SYSTEM INTERFACE ${glm_SOURCE_DIR})
+diff --git a/docs/sdk.md b/docs/sdk.md
+--- a/docs/sdk.md
++++ b/docs/sdk.md
+@@ -1013,3 +1013,21 @@
+ | `0x0013c940` | pad 1 (+0x1b0 held, +0x1c4 pressed) |
+ | `ov(0x0015ffd8)` | the first moby (Ratchet) |
+ | `ov(0x00166dc0)` | the camera's position |
++
++## A plugin as WebAssembly
++
++The same source can be given as one file that runs on every machine, in a sandbox: `plugin/prebuilt/rac1_mod.wasm`, with no
++`CMakeLists.txt`. Build it with a clang that targets wasm32:
++
++    engine/sdk/wasm/build.sh plugin/prebuilt/rac1_mod.wasm my_mod.c
++
++The setup copies it into the mod's build and the game runs it through an interpreter. The callbacks, the services and the
++saves are the native plugin's. What differs:
++
++- `api->ram` is NULL, and `ov`, `sw`, `sh`, `sb`, `swf`, `ee_alloc`, `call_port` and `mod_path` are not there: use the typed
++  services (ABI 20). The C library is a small one (`engine/sdk/wasm/libc`), with no files, and at most 64 MB of memory.
++- A plugin that fails (a bad pointer, a trap, a service it cannot have) is stopped: its last log line is
++  `stopped: <callback>: <why>`, and the game goes on without it. So is one whose callback goes on too long (100 million
++  calls and loop turns: a loop that never ends holds the game for a second or two, then the plugin is stopped).
++- The sandbox protects the player's machine, not the level: a wrong moby address given to a service can still break the
++  level being played.
+diff --git a/runtime/kernel/mods.cpp b/runtime/kernel/mods.cpp
+--- a/runtime/kernel/mods.cpp
++++ b/runtime/kernel/mods.cpp
+@@ -309,7 +309,8 @@
+             continue;
+         }
+         m.code_on = true;
+-        m.plugin = mods_level_build_dir(m.folder) / "plugin" / kPluginFile;
++        m.plugin = mods_level_build_dir(m.folder) / "plugin";
++        m.plugin /= mods_plugin_name(m.plugin);
+     }
+     for (const ModInfo& m : g_mods)
+         std::printf("[mods] %s: \"%s\" %s by %s, priority %d, %zu disc files, %zu textures%s: %s\n", m.folder.c_str(), m.name.c_str(),
+@@ -432,6 +433,12 @@
+ }
+ 
+ // orig: (none) — enhancement (mods.h)
++const char* mods_plugin_name(const std::filesystem::path& plugin_dir) {
++    std::error_code ec;
++    return std::filesystem::exists(plugin_dir / kPluginWasm, ec) ? kPluginWasm : kPluginFile;
++}
++
++// orig: (none) — enhancement (mods.h)
+ std::string mods_plugin_build_check(const ModInfo& m) {
+     const std::filesystem::path dir = mods_level_build_dir(m.folder) / "plugin";
+     rac::content::BuildWords w;
+@@ -441,7 +448,7 @@
+     w.damaged = "needs setup (its plugin.json is damaged)";
+     w.changed = "needs setup (its code changed since it was built)";
+     w.missing = "needs setup (no {file} built)";
+-    return rac::content::build_check(dir, build_record(dir / "plugin.json", nullptr), 0, mods_plugin_inputs_stamp(m.dir), {kPluginFile}, w);
++    return rac::content::build_check(dir, build_record(dir / "plugin.json", nullptr), 0, mods_plugin_inputs_stamp(m.dir), {mods_plugin_name(dir)}, w);
+ }
+ 
+ // orig: (none) — enhancement (mods.h)
+diff --git a/runtime/kernel/mods.h b/runtime/kernel/mods.h
+--- a/runtime/kernel/mods.h
++++ b/runtime/kernel/mods.h
+@@ -82,6 +82,7 @@
+ #else
+ constexpr const char* kPluginFile = "rac1_mod.so";  // (CMake's MODULE suffix on macOS too)
+ #endif
++constexpr const char* kPluginWasm = "rac1_mod.wasm";  // (or its code as WebAssembly: the same file on every machine, sandboxed)
+ 
+ // The level composer's version (src/setup/level_compose.cpp): a build made by another version is made again by the
+ // setup, and the game does not use it ("needs setup")
+@@ -144,6 +145,8 @@
+ // orig: (none) — enhancement: the stamp of a mod's plugin sources (everything under plugin/), which its plugin's build records
+ // (plugin.json): another stamp means the build is old
+ uint64_t mods_plugin_inputs_stamp(const std::filesystem::path& mod_dir);
++// orig: (none) — enhancement: the plugin a build folder holds: kPluginWasm when it is there, else kPluginFile
++const char* mods_plugin_name(const std::filesystem::path& plugin_dir);
+ // orig: (none) — enhancement: why the plugin of mod `m` cannot be loaded ("" when it can): none built, built from other
+ // sources, by another SDK
+ std::string mods_plugin_build_check(const ModInfo& m);
+diff --git a/src/game/CMakeLists.txt b/src/game/CMakeLists.txt
+--- a/src/game/CMakeLists.txt
++++ b/src/game/CMakeLists.txt
+@@ -801,6 +801,14 @@
+ )
+ target_include_directories(rac1_game PUBLIC ${CMAKE_SOURCE_DIR}/src)
+ target_link_libraries(rac1_game PUBLIC rac1_runtime tinygltf_headers ${CMAKE_DL_LIBS})  # (dlopen: the mods' plugins, enhance/mod_code.cpp)
++# (a mod's WebAssembly code as one more plugin: the engine's sdk/wasm/host on its rac::script, compiled with this game's SDK header)
++get_target_property(_rac_script_dir rac_script SOURCE_DIR)
++set(RAC1_WASM_HOST ${_rac_script_dir}/../../../sdk/wasm/host)
++add_library(rac1_wasm_mods STATIC ${RAC1_WASM_HOST}/rac1_wasm_bridge.cpp)
++target_include_directories(rac1_wasm_mods PRIVATE ${CMAKE_SOURCE_DIR}/sdk)
++target_link_libraries(rac1_wasm_mods PRIVATE rac::script)
++set_source_files_properties(enhance/mod_code.cpp PROPERTIES INCLUDE_DIRECTORIES "${RAC1_WASM_HOST};${CMAKE_SOURCE_DIR}/sdk")
++target_link_libraries(rac1_game PUBLIC rac1_wasm_mods)
+ # the bridge guard (bridge/guard.h): in the runtime's library, beside ee_memory.cpp that calls it (so every program linking it has it)
+ target_sources(rac1_runtime PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/bridge/guard.cpp)
+ 
+diff --git a/src/game/enhance/mod_code.cpp b/src/game/enhance/mod_code.cpp
+--- a/src/game/enhance/mod_code.cpp
++++ b/src/game/enhance/mod_code.cpp
+@@ -39,6 +39,8 @@
+ #include <array>
+ #include <cmath>
+ #include <fstream>
++#include <iterator>
++#include <memory>
+ #include <sstream>
+ #include <cstdarg>
+ #include <cstdio>
+@@ -58,6 +60,7 @@
+ #endif
+ 
+ #include "../../../sdk/rac1_mod.h"
++#include <rac1_wasm_bridge.h>  // (a plugin as WebAssembly: the engine's sdk/wasm/host)
+ #include <game/sound/sound_slots.h>
+ #include <game/sound/sound_state.h>
+ #include <game/hero/inventory_state.h>
+@@ -1824,6 +1827,22 @@
+     g_mod_code_any = false;
+ }
+ 
++// the plugins that are WebAssembly (never freed: their callbacks' arguments live in them, and the process ends with them)
++std::vector<std::unique_ptr<rac1_wasm::Bridge>> g_wasm;
++
++// the plugin at `path` as WebAssembly: null and `err` when it is no module, or wants what this game does not give
++rac1_wasm::Bridge* wasm_open(const std::filesystem::path& path, std::string& err) {
++    std::ifstream f(path, std::ios::binary);
++    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
++    auto b = std::make_unique<rac1_wasm::Bridge>();
++    if (!b->load(std::move(bytes), &g_api)) {
++        err = b->error();
++        return nullptr;
++    }
++    g_wasm.push_back(std::move(b));
++    return g_wasm.back().get();
++}
++
+ void load_all() {
+     g_tried = true;
+     const std::vector<const ModInfo*> mods = mods_code();
+@@ -2007,22 +2026,25 @@
+     g_plugins.reserve(mods.size());  // (g_cur points into it)
+     for (const ModInfo* m : mods) {
+         std::string err;
+-        void* lib = lib_open(m->plugin.string(), err);
+-        if (lib == nullptr) {
++        const bool is_wasm = m->plugin.extension() == ".wasm";
++        rac1_wasm::Bridge* wasm = is_wasm ? wasm_open(m->plugin, err) : nullptr;
++        void* lib = is_wasm ? nullptr : lib_open(m->plugin.string(), err);
++        if (lib == nullptr && wasm == nullptr) {
+             std::fprintf(stderr, "[mods] %s: its code cannot be loaded: %s\n", m->folder.c_str(), err.c_str());
+             mods_code_failed(m, "its code cannot be loaded (" + err + ")");
+             continue;
+         }
+-        const auto abi = reinterpret_cast<AbiFn>(lib_sym(lib, "rac1_mod_abi"));
+-        const auto main_fn = reinterpret_cast<MainFn>(lib_sym(lib, "rac1_mod_main"));
+-        const unsigned want = abi != nullptr ? abi() : 0;
+-        if (main_fn == nullptr || abi == nullptr || want == 0 || want > RAC1_MOD_ABI) {
+-            const std::string why = main_fn == nullptr || abi == nullptr ? "no rac1_mod_main / rac1_mod_abi (sdk/rac1_mod.h)"
++        const auto abi = wasm != nullptr ? nullptr : reinterpret_cast<AbiFn>(lib_sym(lib, "rac1_mod_abi"));
++        const auto main_fn = wasm != nullptr ? nullptr : reinterpret_cast<MainFn>(lib_sym(lib, "rac1_mod_main"));
++        const unsigned want = wasm != nullptr ? wasm->abi() : abi != nullptr ? abi() : 0;
++        const bool no_entry = wasm == nullptr && (main_fn == nullptr || abi == nullptr);
++        if (no_entry || want == 0 || want > RAC1_MOD_ABI) {
++            const std::string why = no_entry ? "no rac1_mod_main / rac1_mod_abi (sdk/rac1_mod.h)"
+                                                                          : "built for the mod ABI " + std::to_string(want) + ", this game has " + std::to_string(RAC1_MOD_ABI) +
+                                                                                ": needs a newer game";
+             std::fprintf(stderr, "[mods] %s: its code is not used: %s\n", m->folder.c_str(), why.c_str());
+             mods_code_failed(m, "its code is not used: " + why);
+-            lib_close(lib);
++            if (lib != nullptr) lib_close(lib);
+             continue;
+         }
+         Plugin p;
+@@ -2033,7 +2055,7 @@
+         Plugin& q = g_plugins.back();
+         q.classes.reserve(64);  // (class_define's; the level's classes point into it)
+         int r = -1;
+-        with(q, [&] { r = main_fn(&g_api, &q.cb); });
++        with(q, [&] { r = wasm != nullptr ? wasm->main(&q.cb) : main_fn(&g_api, &q.cb); });
+         if (r != 0) {
+             std::fprintf(stderr, "[mods] %s: its code did not start (rac1_mod_main returned %d)\n", m->folder.c_str(), r);
+             mods_code_failed(m, "its code did not start (rac1_mod_main returned " + std::to_string(r) + ")");
+diff --git a/src/setup/mod_cookers.cpp b/src/setup/mod_cookers.cpp
+--- a/src/setup/mod_cookers.cpp
++++ b/src/setup/mod_cookers.cpp
+@@ -58,7 +58,7 @@
+     const char* name() const override { return "plugin"; }
+     std::int64_t version() const override { return RAC1_MOD_ABI; }
+     std::uint64_t inputs(const fs::path& mod_dir) const override { return mods_plugin_inputs_stamp(mod_dir); }
+-    std::vector<std::string> outputs() const override { return {kPluginFile}; }
++    std::vector<std::string> outputs() const override { return {kPluginFile}; }  // (or kPluginWasm alone: mods_plugin_name)
+     rac::content::CookResult cook(const rac::content::CookRequest& r) override {
+         rac::content::CookResult out;
+         std::string folder;
+diff --git a/src/setup/mod_plugins.cpp b/src/setup/mod_plugins.cpp
+--- a/src/setup/mod_plugins.cpp
++++ b/src/setup/mod_plugins.cpp
+@@ -120,14 +120,18 @@
+         if (run(conf, log) != 0) return fail("CMake could not configure it: see " + log.generic_string());
+         if (run({RAC1_PLUGIN_CMAKE, "--build", work.string(), "--config", "Release"}, log) != 0)
+             return fail("it does not build: see " + log.generic_string());
++    } else if (fs::exists(src / "prebuilt" / kPluginWasm, ec)) {
++        fs::copy_file(src / "prebuilt" / kPluginWasm, out / kPluginWasm, fs::copy_options::overwrite_existing, ec);
++        if (ec) return fail("its WebAssembly code cannot be copied");
++        std::cout << "[plugin] " << folder << ": its " << kPluginWasm << " (WebAssembly: run in a sandbox)\n";
+     } else if (fs::exists(src / "prebuilt" / kPluginFile, ec)) {
+         fs::copy_file(src / "prebuilt" / kPluginFile, out / kPluginFile, fs::copy_options::overwrite_existing, ec);
+         if (ec) return fail("its prebuilt plugin cannot be copied");
+         std::cout << "[plugin] " << folder << ": its prebuilt " << kPluginFile << " (not built from source)\n";
+     } else {
+-        return fail(std::string("plugin/ has no CMakeLists.txt (nor a prebuilt/") + kPluginFile + ")");
++        return fail(std::string("plugin/ has no CMakeLists.txt (nor a prebuilt/") + kPluginWasm + " or " + kPluginFile + ")");
+     }
+-    if (!fs::exists(out / kPluginFile, ec)) return fail(std::string("the build made no ") + kPluginFile + " (sdk/rac1_mod.cmake's rac1_mod_plugin makes it)");
++    if (!fs::exists(out / mods_plugin_name(out), ec)) return fail(std::string("the build made no ") + kPluginFile + " (sdk/rac1_mod.cmake's rac1_mod_plugin makes it)");
+     std::ofstream pj(out / "plugin.json");
+     pj << "{\n  \"abi\": " << RAC1_MOD_ABI << ",\n  \"inputs\": \"" << stamp_hex(mods_plugin_inputs_stamp(m.dir)) << "\"\n}\n";
+     if (!pj) return fail("cannot write plugin.json");
+diff --git a/src/setup/mod_plugins.h b/src/setup/mod_plugins.h
+--- a/src/setup/mod_plugins.h
++++ b/src/setup/mod_plugins.h
+@@ -2,7 +2,8 @@
+ // sdk/rac1_mod.cmake, and its sources) built on the player's machine, from the source, with CMake and the compilers the
+ // game was built with, into assets/generated/mods/<folder>/plugin/ (rac1_mod.so / .dll and plugin.json, the stamp of the
+ // sources). A plugin/prebuilt/<kPluginFile> with no CMakeLists.txt is copied there instead (optional, not recommended:
+-// the player cannot see what it is built from). `rac1-native --setup --mod-plugins` builds every one whose build is
++// the player cannot see what it is built from); a plugin/prebuilt/<kPluginWasm> before it (WebAssembly: the same file on every
++// machine, run in a sandbox). `rac1-native --setup --mod-plugins` builds every one whose build is
+ // missing or old (also part of --level-mods, the setup's last step), `--mod-plugin <folder>` one, always.
+ #ifndef RAC1_SETUP_MOD_PLUGINS_H
+ #define RAC1_SETUP_MOD_PLUGINS_H

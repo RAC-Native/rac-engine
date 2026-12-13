@@ -1,6 +1,8 @@
 // Mod code as WebAssembly (see wasm_host.h), on wasm3.
 #include <rac/script/wasm_host.h>
 
+#include <rac/script/wasm_meter.h>
+
 #include <algorithm>
 #include <cstring>
 
@@ -15,6 +17,31 @@ extern "C" {
 #if defined(__GNUC__)
 #pragma GCC diagnostic pop
 #endif
+
+namespace {
+thread_local std::uint64_t* t_left = nullptr;  // the running module's steps left (none running: not counted)
+thread_local std::uintptr_t t_entry = 0;       // where this thread's stack was when the first module was entered
+constexpr std::uintptr_t kNativeStack = 512 * 1024;
+
+std::uintptr_t stack_here() {
+#if defined(__GNUC__)
+    return reinterpret_cast<std::uintptr_t>(__builtin_frame_address(0));
+#else
+    volatile char c = 0;
+    return reinterpret_cast<std::uintptr_t>(&c);
+#endif
+}
+}  // namespace
+
+// wasm3's hook, before every call (CMakeLists.txt puts its own definition aside): the module's steps are counted here, and
+// the interpreter's own use of the thread's stack (its calls nest on it; the module's stack alone does not bound that)
+extern "C" M3Result m3_Yield(void) {
+    if (t_left == nullptr) return m3Err_none;
+    if (*t_left == 0) return "it ran too long (a loop that never ends?)";
+    --*t_left;
+    if (const std::uintptr_t here = stack_here(); here < t_entry && t_entry - here > kNativeStack) return "its calls go too deep";  // (the stack grows down)
+    return m3Err_none;
+}
 
 namespace rac::script {
 
@@ -92,12 +119,34 @@ struct WasmPlugin::Impl {
     IM3Runtime runtime = nullptr;
     std::vector<std::uint8_t> bytes;
     std::vector<HostFn> services;  // (kept: their addresses are the raw calls' user data)
+    std::uint64_t steps = kSteps, left = 0, most = 0;
+    int depth = 0;  // (calls of the host's under way)
     bool loaded = false;           // (set only when the whole load succeeded: has() and call() refuse before)
     ~Impl() {
         if (runtime != nullptr) m3_FreeRuntime(runtime);  // (frees the loaded module too)
         if (env != nullptr) m3_FreeEnvironment(env);
     }
 };
+
+// One entry into the module from the host: its steps counted until the end, the game's other modules' kept apart
+struct WasmPlugin::Run {
+    explicit Run(Impl& i) : impl(i), before(t_left) {
+        if (before == nullptr) t_entry = stack_here();
+        if (impl.depth++ == 0) impl.left = impl.steps;
+        t_left = &impl.left;
+    }
+    ~Run() {
+        if (--impl.depth == 0) impl.most = std::max(impl.most, impl.steps - impl.left);
+        t_left = before;
+    }
+    Run(const Run&) = delete;
+    Run& operator=(const Run&) = delete;
+    Impl& impl;
+    std::uint64_t* before;
+};
+
+void WasmPlugin::budget(std::uint64_t steps) { impl_->steps = steps; }
+std::uint64_t WasmPlugin::most_steps() const { return impl_->most; }
 
 namespace {
 // the arguments a signature names ("i(iif)": 3)
@@ -124,6 +173,10 @@ bool WasmPlugin::load(std::vector<std::uint8_t> wasm, const std::vector<HostFn>&
     impl_ = std::make_unique<Impl>();
     error_.clear();
     impl_->bytes = std::move(wasm);
+    if (std::string why; !meter_loops(impl_->bytes, why)) {
+        error_ = "not a module it can run: " + why;
+        return false;
+    }
     impl_->services = services;
     for (const HostFn& h : services) {
         const int n = args_of(h.signature);
@@ -163,6 +216,7 @@ bool WasmPlugin::load(std::vector<std::uint8_t> wasm, const std::vector<HostFn>&
         }
     }
     // an import nobody gave: refused now, not at its first call (wasm3 compiles lazily)
+    const Run run(*impl_);  // (a start function of the module's runs here)
     r = m3_CompileModule(module);
     if (r != m3Err_none) {
         error_ = std::string("it imports what the game does not give: ") + r;
@@ -203,6 +257,7 @@ bool WasmPlugin::call(const char* name, const std::vector<Value>& args, std::int
     }
     std::vector<const void*> ptrs;
     for (const Value& a : args) ptrs.push_back(&a.bits);
+    const Run run(*impl_);
     M3Result r = m3_Call(f, static_cast<std::uint32_t>(ptrs.size()), ptrs.data());
     if (r != m3Err_none) {
         M3ErrorInfo info;

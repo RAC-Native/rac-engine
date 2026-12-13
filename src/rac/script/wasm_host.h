@@ -5,7 +5,7 @@
 // ("log", "random", "hud_text" ...). Sandboxed: the module sees its own memory only; every pointer it passes is an offset
 // in that memory, checked against its size before the host reads or writes it (a bad one traps the call, never the game).
 // Deterministic: an interpreter (wasm3), no host clock, no threads, nothing the module can reach but the services given.
-// A first form (a prototype): the services are the game's to give, as HostFn; a game's profile table comes later.
+// The services are the game's to give, as HostFn: rac1's whole table is sdk/wasm/host's.
 // A module opt-in: no game builds it until it names `script` in RAC_GAME_MODULES. Needs the game's target m3 (wasm3).
 
 #include <cstddef>
@@ -76,6 +76,12 @@ struct Value {
 
 class WasmPlugin {
 public:
+    // The steps a call from the host may take (a step: a function called or a loop gone round, wasm_meter.h), nested calls
+    // into the same module counted with the outermost: one past them fails, "it ran too long". A second or so of this
+    // interpreter; not a bound on time: one step may be a service's work, or a copy of the whole memory.
+    // Its calls may nest as deep as 512 KB of the calling thread's stack ("its calls go too deep").
+    static constexpr std::uint64_t kSteps = 100'000'000;
+
     WasmPlugin();
     ~WasmPlugin();
     WasmPlugin(const WasmPlugin&) = delete;
@@ -93,11 +99,14 @@ public:
     // call this while the module is running (a nested call).
     bool call(const char* name, const std::vector<Value>& args = {}, std::int32_t* result = nullptr);
     const std::string& error() const { return error_; }
+    void budget(std::uint64_t steps);   // instead of kSteps, from the next call
+    std::uint64_t most_steps() const;   // the most a call has taken so far
     // The module's memory (for a host that gives it data, as the save callback's bytes)
     std::uint8_t* memory(std::uint32_t* size) const;
 
 private:
     struct Impl;
+    struct Run;
     std::unique_ptr<Impl> impl_;
     std::string error_;
 };

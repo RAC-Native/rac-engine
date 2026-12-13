@@ -26,6 +26,7 @@ public:
     int main(rac1_mod* mod);
     bool stopped() const;         // a call failed: the mod does nothing any more
     const std::string& error() const;
+    std::uint64_t most_steps() const;  // the most steps a callback took (wasm_host.h: kSteps ends one that goes on)
 
     struct Impl;
 

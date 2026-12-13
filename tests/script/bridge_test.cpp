@@ -259,7 +259,7 @@ int main(int argc, char** argv) {
         {"in", "argument 1 is not inside the mod's memory"}, {"out", "argument 0 is not inside the mod's memory"},
         {"count", "argument 2 is not inside the mod's memory"}, {"string", "argument 3: a text with no end"},
         {"struct", "argument 0 is not inside the mod's memory"}, {"no null", "argument 0 is NULL"},
-        {"raw", "ov: not for a WebAssembly mod"}, {"path", "mod_path: not for a WebAssembly mod"}};
+        {"endless", "it ran too long"}, {"deep", "its calls go too deep"}, {"raw", "ov: not for a WebAssembly mod"}, {"path", "mod_path: not for a WebAssembly mod"}};
     for (const auto& c : bad) {
         const std::vector<std::string> got = once(wasm, api, c.what, &error);
         check(error.find(c.why) != std::string::npos, std::string(c.what) + ": refused with: " + error);
@@ -280,6 +280,19 @@ int main(int argc, char** argv) {
         a.camera_position = nullptr;
         once(wasm, a, "out", &error);
         check(error.find("camera_position: not in this game") != std::string::npos, "a missing service: " + error);
+    }
+    {  // the steps of a call, the same each time
+        std::uint64_t steps[2];
+        for (std::uint64_t& n : steps) {
+            rac1_wasm::Bridge b;
+            rac1_mod m{};
+            check(b.load(wasm, &api) && b.main(&m) == 0, "load (steps)");
+            g_lines.clear();
+            m.test(m.user, "long", 1);
+            expect(g_lines, {"counted 1000000"}, "a long loop within the budget");
+            n = b.most_steps();
+        }
+        check(steps[0] == steps[1] && steps[0] >= 1000000 && steps[0] < 1001000, "its steps: " + std::to_string(steps[0]) + ", " + std::to_string(steps[1]));
     }
     expect(once(wasm, api, "track", &error), {"track (none)"}, "music_track_now");
     g_track = "finale";

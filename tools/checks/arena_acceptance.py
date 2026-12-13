@@ -21,6 +21,8 @@ rac::content. Two layers, each run on its own or both:
            Arena's 39 test modes and the SDK probe (tools/checks/sdk_probe, the 39 services and 6 callbacks the Arena does
            not use), both plugins built with the engine's profile and given as prebuilt; each run's trace byte-identical
            and every plugin log line the same (docs/modding.md, section 13)
+  wasm     the typed Arena as a WebAssembly mod (tests/build/rac1/m14-wasm.patch): the same source built natively and by
+           sdk/wasm/build.sh, its 39 test modes byte-identical; then a mod broken on purpose (wasm_broken/): stopped alone
   levels   the editor's workflow on each of RAC1's 19 levels (levels()): the gameplay file through the document and the
            editor's model byte-identical, the mod's files unedited the disc's; then three still mobys moved, a tie raised
            with its collision, a shrub copied, all levels in one mod, and a run into each level (the disc's and the mod's)
@@ -1054,6 +1056,106 @@ def parity(a):
     return bad
 
 
+def wasm(a):
+    """The typed Arena (--engine-arena) as a WebAssembly mod on a game with tests/build/rac1/m14-wasm.patch: the same source
+    built by the game's SDK and by sdk/wasm/build.sh, each given as prebuilt to the same game; every one of the Arena's test
+    modes plays the same, the traces byte-identical and the plugin's lines the same (but the one that names its file)."""
+    out = os.path.abspath(a.out)
+    os.makedirs(out, exist_ok=True)
+    sys.path.insert(0, os.path.join(a.game, "tools", "behav_trace"))
+    import verify_trace  # noqa: E402  (the game's)
+    src = os.path.abspath(a.engine_arena)
+    libs = {"native": build_plugin(src, PROFILE, os.path.join(out, "plugin-native")),
+            "wasm": os.path.join(out, "plugin-wasm", "rac1_mod.wasm")}
+    os.makedirs(os.path.dirname(libs["wasm"]), exist_ok=True)
+    r = subprocess.run([os.path.join(ENGINE, "sdk", "wasm", "build.sh"), libs["wasm"]] +
+                       sorted(os.path.join(src, f) for f in os.listdir(src) if f.endswith(".c")), capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit("sdk/wasm/build.sh failed:\n" + r.stdout + r.stderr)
+    bad = 0
+    for b, lib in libs.items():
+        d = os.path.join(out, b)
+        private_assets(a.assets, os.path.join(d, "assets"))
+        mods = os.path.join(d, "mods")
+        shutil.rmtree(mods, ignore_errors=True)
+        shutil.copytree(os.path.join(os.path.abspath(a.mods), "night-arena"), os.path.join(mods, "night-arena"))
+        pdir = os.path.join(mods, "night-arena", "plugin")
+        shutil.rmtree(pdir)
+        os.makedirs(os.path.join(pdir, "prebuilt"))
+        shutil.copyfile(lib, os.path.join(pdir, "prebuilt", os.path.basename(lib)))
+        r = subprocess.run(f"cd {a.game} && env RAC1_DEBUG_TOOLS=1 RAC1_ASSETS={d}/assets RAC1_MODS_DIR={mods} "
+                           f"./build/rac1-native --setup --level-mods", shell=True, capture_output=True, text=True)
+        with open(os.path.join(d, "setup.log"), "w") as f:
+            f.write(r.stdout + r.stderr)
+        built = os.path.join(d, "assets", "generated", "mods", "night-arena", "plugin")
+        held = sorted(f for f in os.listdir(built) if f.startswith("rac1_mod")) if os.path.isdir(built) else []
+        bad += say(r.returncode == 0 and held == [os.path.basename(lib)] and
+                   filecmp.cmp(os.path.join(built, held[0]), lib, shallow=False), f"{b}: the setup took {', '.join(held)}")
+    scope = f"systemd-run --user --scope -q -p MemoryMax={a.memory} -p MemorySwapMax=0 -p RuntimeMaxSec=1800 " if a.memory else ""
+    lock = f"flock {a.lock} " if a.lock else ""
+    only = set(a.only.split(",")) if a.only else None
+    for name in ARENA_MODES:
+        if only and name not in only:
+            continue
+        lines, secs = {}, {}
+        for b in libs:
+            d = os.path.join(out, b)
+            tr, log = os.path.join(d, name + ".r1bt"), os.path.join(d, name + ".log")
+            t0 = time.time()
+            subprocess.run(f"cd {a.game} && {lock}{scope}env RAC1_HEADLESS=1 RAC1_FRAMES=4200 RAC1_BEHAV_TRACE={tr} "
+                           f"RAC1_NO_MOVIES=1 RAC1_MODS=1 RAC1_MOD_CODE=1 RAC1_DEBUG_TOOLS=1 RAC1_ASSETS={d}/assets "
+                           f"RAC1_MODS_DIR={d}/mods RAC1_GOTO=night-arena@60 RAC1_SECTION_SYNC=1 RAC1_MOD_TEST={name} "
+                           f"./build/rac1-native > {log} 2>&1", shell=True)
+            secs[b] = time.time() - t0
+            lines[b] = plugin_lines(log) if os.path.exists(log) else []
+        ta, tb = (os.path.join(out, b, name + ".r1bt") for b in libs)
+        if not (os.path.exists(ta) and os.path.exists(tb)):
+            bad += say(False, f"{name}: no trace")
+            continue
+        try:
+            same, msg = verify_trace.compare_files(ta, tb, 0.0, 5)
+            msg = msg.strip().splitlines()[-1][:90]
+        except ValueError as e:
+            same, msg = filecmp.cmp(ta, tb, shallow=False), f"cut short ({str(e).split(': ', 1)[-1]})"
+        wasm_loaded = any("rac1_mod.wasm, mod ABI" in l for l in lines["wasm"])
+        la, lb = ([l.replace("rac1_mod.wasm", "rac1_mod.so") for l in lines[b]] for b in libs)
+        own = sum(l.startswith("[mod night-arena]") for l in lb)
+        bad += say(same and la == lb and wasm_loaded and own > 0,
+                   f"{name}: trace {msg}; {own} lines of the mod's {'the same' if la == lb else 'DIFFER'}; "
+                   f"{secs['native']:.0f} s native, {secs['wasm']:.0f} s wasm" + ("" if wasm_loaded else "; the wasm was NOT loaded"))
+        if same and not a.keep:
+            os.remove(ta)
+            os.remove(tb)
+    # a mod that goes wrong is stopped alone: its last line says why, the game plays to its last frame, the same as without it
+    d = os.path.join(out, "wasm")
+    mod = os.path.join(out, "mods-broken", "wasm-broken")
+    os.makedirs(os.path.join(mod, "plugin", "prebuilt"), exist_ok=True)
+    with open(os.path.join(mod, "mod.json"), "w") as f:
+        json.dump({"name": "A broken mod", "author": "rac-engine checks", "version": "1", "description": "stops on purpose"}, f)
+    subprocess.run([os.path.join(ENGINE, "sdk", "wasm", "build.sh"), os.path.join(mod, "plugin", "prebuilt", "rac1_mod.wasm"),
+                    os.path.join(ENGINE, "tools", "checks", "wasm_broken", "broken.c")], check=True)
+    subprocess.run(f"cd {a.game} && env RAC1_ASSETS={d}/assets RAC1_MODS_DIR={os.path.dirname(mod)} ./build/rac1-native "
+                   f"--setup --mod-plugins", shell=True, capture_output=True)
+    plain = None
+    for how, why in (("none", None), ("pointer", "a text with no end"), ("trap", "unreachable"), ("raw", "ov: not for a WebAssembly mod"),
+                     ("loop", "it ran too long")):
+        if only and "broken" not in only:
+            break
+        tr, log = os.path.join(d, f"broken_{how}.r1bt"), os.path.join(d, f"broken_{how}.log")
+        r = subprocess.run(f"cd {a.game} && {lock}{scope}env RAC1_HEADLESS=1 RAC1_FRAMES=1200 RAC1_BEHAV_TRACE={tr} RAC1_NO_MOVIES=1 "
+                           f"RAC1_MODS=1 RAC1_MOD_CODE=1 RAC1_DEBUG_TOOLS=1 RAC1_ASSETS={d}/assets RAC1_GOTO=0@80 RAC1_MOD_TEST={how} "
+                           f"RAC1_MODS_DIR={os.path.dirname(mod)} ./build/rac1-native > {log} 2>&1", shell=True)
+        own = [l for l in plugin_lines(log) if l.startswith("[mod wasm-broken]")]
+        plain = plain or tr
+        same = filecmp.cmp(plain, tr, shallow=False)
+        ok = r.returncode == 0 and same and len(own) > 2
+        ok = ok and (not any("stopped" in l for l in own) if why is None else
+                     why in own[-1] and sum("stopped" in l for l in own) == 1)
+        bad += say(ok, f"a mod that goes wrong ({how}): exit {r.returncode}, trace {'the same' if same else 'DIFFERENT'}; "
+                       f"{len(own)} lines, the last: {own[-1] if own else '(none)'}")
+    return bad
+
+
 def editmode(a):
     """The game's edit mode (docs/editor.md, "The in-game edit mode", step E1) on a game built with it
     (tests/build/rac1/m5-edit.patch): the Arena composed by the game's setup, then the game with --edit, driven through
@@ -1917,7 +2019,7 @@ def level_offset(path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("layer", choices=("static", "tours", "editor", "levels", "parity", "editmode"))
+    ap.add_argument("layer", choices=("static", "tours", "editor", "levels", "parity", "editmode", "wasm"))
     ap.add_argument("--game", required=True)
     ap.add_argument("--plugin")
     ap.add_argument("--assets")
@@ -1932,6 +2034,7 @@ def main():
     ap.add_argument("--reference-assets", help="parity: that build's assets")
     ap.add_argument("--engine-arena", help="parity: the engine's game gets the Arena built from this plugin source (the "
                                            "ABI 20 one) instead of the reference's library")
+    ap.add_argument("--keep", action="store_true", help="wasm: keep the traces that are the same")
     ap.add_argument("--setup-mods-dir", action="store_true",
                     help="editor: the game has tests/build/rac1/setup-mods-dir.patch: check its setup honours RAC1_MODS_DIR")
     a = ap.parse_args()
@@ -1944,6 +2047,10 @@ def main():
         if not (a.assets and a.mods):
             ap.error("editmode needs --assets and --mods")
         bad = editmode(a)
+    elif a.layer == "wasm":
+        if not (a.assets and a.mods and a.engine_arena):
+            ap.error("wasm needs --assets, --mods and --engine-arena")
+        bad = wasm(a)
     elif a.layer == "parity":
         if not (a.assets and a.mods and a.reference_game and a.reference_assets):
             ap.error("parity needs --assets, --mods, --reference-game and --reference-assets")
