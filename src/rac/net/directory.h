@@ -4,7 +4,7 @@
 // and a host puts its game on it. The player chooses the server; joining goes through the relay that server names, with an
 // ordinary session code, so nothing in the session knows how its players found each other.
 //
-//   Directory net({hello, "rac.example.org"});
+//   Directory net({.hello = hello, .server = settings.server});   // kDefaultDirectory until the player changes it
 //   each frame:  net.update(now);
 //   the list:    net.browse(true); if (net.revision() != drawn) redraw(net.games());
 //                lobby.join_code(net.join_code(game), names, now)       (or join_address(game.address, ...))
@@ -25,6 +25,9 @@
 
 namespace rac::net {
 
+// The project's own server, a game's default until the player chooses another.
+inline constexpr char kDefaultDirectory[] = "rac.daino.dev";
+
 // What a player types: "rac.example.org", "rac.example.org:8443", or a self-signed server's "https://host:port#sha256=<pin>".
 struct DirectoryAddress {
     std::string url;  // "https://host[:port]"
@@ -34,7 +37,7 @@ bool parse_directory_address(std::string_view text, DirectoryAddress& out);
 
 struct DirectoryConfig {
     Hello hello;                       // the game's: its id, its build, and its "sim:" capability
-    std::string server;                // DirectoryAddress's text
+    std::string server = kDefaultDirectory;  // the player's choice, as typed
     std::unique_ptr<HttpClient> http;  // none: open_https()
     uint64_t refresh_us = 5'000'000;   // browsing: the list is asked for this often
 };

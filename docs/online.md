@@ -971,7 +971,7 @@ The "small matchmaking server" of section 7, item 4. The server is its own proje
 [rac-native-network](https://github.com/RAC-Native/rac-native-network): a list of open games per game id, over HTTPS, next to
 a relay (9.12). Its `docs/protocol.md` is the API. `rac/net/directory.h` is the client:
 
-- **The player gives one address** (`rac.example.org`). The directory names its relay, and `LobbyModel::set_relay` hosts
+- **The player gives one address**, or keeps the project's (`kDefaultDirectory`). The directory names its relay, and `LobbyModel::set_relay` hosts
   there. A server without a domain name signs its own certificate and gives an address that ends in `#sha256=<its key>`:
   then only that key is accepted.
 - **Hosting**: `Directory::publish` each frame with what the list shows (name, mode, map, players, the game's own pairs) and
