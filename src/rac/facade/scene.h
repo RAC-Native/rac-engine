@@ -169,11 +169,12 @@ struct EffectQuad {
     enum class Shape : std::uint8_t {
         Flat,    // its corners where they are
         Facing,  // turned to the view: a corner's x to its right, y up
-        Line,    // from corner 0 to corner 1, `width` thick on the screen
+        Line,    // from corner 0 to corner 1, as thick on the screen at any depth
+        Ribbon,  // from corner 0 to corner 1, its flat side turned to the eye
     };
     Vec3 at;         // its middle, whose depth fades it
     Vec3 corner[4];  // from there; the triangles are 0 1 2 and 2 1 3
-    std::uint32_t rgba[4] = {0x80808080u, 0x80808080u, 0x80808080u, 0x80808080u};  // the corners', 0x80 = 1.0
+    std::uint32_t rgba[4] = {0x80808080u, 0x80808080u, 0x80808080u, 0x80808080u};  // the corners' (Line, Ribbon: the two ends'), 0x80 = 1.0
     float uv[4][2] = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
     std::int32_t texture = -1;  // the renderer's; -1: none
     Shape shape = Shape::Flat;
@@ -182,7 +183,8 @@ struct EffectQuad {
     float fade_far = 1.0e30f, fade_out = 0;   // nothing from this depth, all of it so much nearer
     float nearest = -1.0e30f;                 // not drawn at all nearer than this
     float ease = 0;                           // Facing: at a depth z, z / (z + ease) of its size: one does not fill the view
-    float width = 0;                          // Line: a part of half the view's height, to each side
+    float width = 0;                          // Line: a part of half the view's height, to each side. Ribbon: to each side, in the world
+    float width_end = 0;                      // Ribbon: at corner 1
 };
 struct Frame {
     std::uint64_t number = 0;
