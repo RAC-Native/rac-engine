@@ -4,4 +4,4 @@
 # The shaders (shaders/) are compiled by whoever makes the device's shader table: WorldShader names each
 # one's file and define. glslc --target-env=vulkan1.2: for 1.3 it turns discard into a
 # demotion, which the device would have to turn on (shaderDemoteToHelperInvocation).
-rac_engine_add_module(scene SOURCES world_cull.cpp world_renderer.cpp object_renderer.cpp)
+rac_engine_add_module(scene SOURCES world_cull.cpp world_renderer.cpp object_renderer.cpp shadow_renderer.cpp)

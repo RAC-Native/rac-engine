@@ -1,6 +1,7 @@
 // tests/scene/world_render_test.cpp: rac/scene/world_renderer.h and object_renderer.h on a headless Vulkan device, a made-up level's pixels looked at.
 // world_render_test <dir of the .spv> <GPU index> [bench]; run_gpu.sh builds and runs it.
 #include <rac/scene/object_renderer.h>
+#include <rac/scene/shadow_renderer.h>
 #include <rac/scene/world_renderer.h>
 
 #include "../gpu_vk/headless.h"
@@ -491,6 +492,91 @@ void bench(gpu::Device& dev) {
 }
 }  // namespace
 
+constexpr gpu::ShaderId kShadowFirst = 40;
+
+// A box's faces, as an eye at the origin looking along z sees them: those that show it their outside to `front`, the others to `back`
+void box(std::vector<Vec3>& front, std::vector<Vec3>& back, float x0, float x1, float y0, float y1, float z0, float z1) {
+    const auto quad = [&](bool faces_eye, Vec3 a, Vec3 b, Vec3 c, Vec3 d) {
+        auto& to = faces_eye ? front : back;
+        to.insert(to.end(), {a, b, c, a, c, d});
+    };
+    quad(z0 > 0, {x0, y0, z0}, {x1, y0, z0}, {x1, y1, z0}, {x0, y1, z0});
+    quad(false, {x0, y0, z1}, {x0, y1, z1}, {x1, y1, z1}, {x1, y0, z1});
+    quad(x0 > 0, {x0, y0, z0}, {x0, y1, z0}, {x0, y1, z1}, {x0, y0, z1});
+    quad(x1 < 0, {x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1}, {x1, y0, z1});
+    quad(y0 > 0, {x0, y0, z0}, {x1, y0, z0}, {x1, y0, z1}, {x0, y0, z1});
+    quad(y1 < 0, {x0, y1, z0}, {x1, y1, z0}, {x1, y1, z1}, {x0, y1, z1});
+}
+
+// A white wall at depth 30 and the shadows on it, with each way of the depth
+void shadows(gpu::Device& dev) {
+    if (!dev.caps().stencil) return std::printf("[world] no stencil: the shadows not looked at\n"), void();
+    Bench t(dev, W, H);
+    gpu::Image* ds = dev.make_image(gpu::ImageKind::DepthStencil, W, H, 1, 1);
+    if (ds == nullptr) return check(false, "a depth with a stencil");
+    {
+        Made L;
+        Mesh wall;
+        wall.part[0] = L.quad(40, 0, Surface::Opaque);
+        L.add_class(WorldKind::Shrub, wall);
+        L.add({0, 0, 30}, kWhite, kWhite);
+        L.instances.back().bounds = {{0, 0, 30}, 60};
+        WorldRenderer world(dev, 1, 2);
+        ShadowRenderer r(dev, kShadowFirst, 2);
+        std::string error;
+        const Texture tex{t.tex, {0, 0, 1, 1}};
+        if (!world.load(L.level(), {L.vertices, L.terrain, L.indices, L.ranges, L.meshes, {&tex, 1}, {}, L.colours}, error)) return check(false, error.c_str());
+        std::vector<Vec3> front, back;
+        box(front, back, -2, 2, -2, 2, 20, 40);    // the wall passes through it,
+        box(front, back, 0, 4, -2, 2, 25, 35);     // and through this one, half of it in the other
+        box(front, back, -12, -8, -2, 2, 10, 20);  // all in front of the wall: nothing of it inside
+        box(front, back, -2, 2, 6, 10, 32, 40);    // all behind
+        for (const bool reversed : {true, false}) {
+            View v;
+            v.right = {1, 0, 0}, v.up = {0, -1, 0}, v.forward = {0, 0, 1};
+            v.tan_x = kAspect, v.tan_y = 1;
+            if (!reversed) v.depth = {false, 1000.0f / 999.9f, -0.1f * 1000.0f / 999.9f};
+            for (int slot = 0; slot < 2; ++slot) {  // (the second time with another strength: what the first left does not count)
+                DrawList list;
+                cull_world(L.level(), v, list);
+                dev.wait_slot(slot);
+                dev.begin_slot(slot);
+                world.begin_frame(slot, {});
+                if (!r.begin_frame(slot, {front, back, {0, 0, 0}, slot == 0 ? 0.5f : 0.25f})) check(false, "begin_frame");
+                const float clear[4] = {0, 0, 0, 1}, far = reversed ? 0.0f : 1.0f;
+                dev.begin_rendering(t.target, ds, clear, &far);
+                dev.set_viewport(0, 0, static_cast<float>(W), static_cast<float>(H), 0, 1);
+                dev.set_scissor({0, 0, W, H});
+                if (!world.draw(v, list) || !r.draw(v, {0, 0, W, H})) check(false, "draw");
+                dev.end_rendering();
+                dev.read_image(t.target, t.back, 0);
+                dev.submit_slot(slot);
+                dev.wait_slot(slot);
+                const int dark = slot == 0 ? 128 : 191;
+                const auto at = [&](float x, float y) { return t.at_point(v, {x, y, 30}); };
+                check(is(at(-1, 0), dark, dark, dark) && is(at(3, 0), dark, dark, dark), "a shadow darkens what is inside its volume");
+                check(is(at(1, 0), dark, dark, dark), "two over each other darken once");
+                check(is(at(-20, 0), 255, 255, 255) && is(at(0, 8), 255, 255, 255) && is(at(8, 8), 255, 255, 255), "a volume in front, one behind: no shadow");
+            }
+        }
+        dev.wait_idle();
+    }
+    {  // a rendering without a stencil: refused, not drawn wrong
+        ShadowRenderer r(dev, kShadowFirst, 1);
+        const Vec3 tri[3] = {{0, 0, 5}, {1, 0, 5}, {0, 1, 5}};
+        dev.wait_slot(0);
+        dev.begin_slot(0);
+        r.begin_frame(0, {tri, {}, {0, 0, 0}, 0.5f});
+        const float clear[4] = {0, 0, 0, 1}, far = 0.0f;
+        dev.begin_rendering(t.target, t.depth, clear, &far);
+        check(!r.draw(View{}, {0, 0, W, H}), "a rendering without a stencil is refused");
+        dev.end_rendering();
+        dev.submit_slot(0);
+        dev.wait_slot(0);
+    }
+    dev.destroy(ds);
+}
+
 int main(int argc, char** argv) {
     if (argc < 3) return 2;
     const std::string dir = argv[1];
@@ -500,20 +586,25 @@ int main(int argc, char** argv) {
     std::printf("[world] on %s\n", vk.name.c_str());
     const std::vector<char> vs = file(dir + "/world.vert.spv"), fs = file(dir + "/world.frag.spv"), cs = file(dir + "/world_cutout.frag.spv"),
                             gs = file(dir + "/world_fringe.frag.spv"), ts = file(dir + "/terrain.vert.spv"), is = file(dir + "/stand_in.vert.spv"),
-                            os = file(dir + "/object.vert.spv");
+                            os = file(dir + "/object.vert.spv"), sv = file(dir + "/shadow.vert.spv"), sc = file(dir + "/shadow_cover.vert.spv"),
+                            sf = file(dir + "/shadow.frag.spv");
     const gpu::ShaderBlob blobs[] = {{1 + kWorldVert, gpu::ShaderStage::Vertex, vs.data(), vs.size()},
                                      {1 + kWorldFrag, gpu::ShaderStage::Fragment, fs.data(), fs.size()},
                                      {1 + kWorldCutoutFrag, gpu::ShaderStage::Fragment, cs.data(), cs.size()},
                                      {1 + kTerrainVert, gpu::ShaderStage::Vertex, ts.data(), ts.size()},
                                      {1 + kWorldFringeFrag, gpu::ShaderStage::Fragment, gs.data(), gs.size()},
                                      {1 + kStandInVert, gpu::ShaderStage::Vertex, is.data(), is.size()},
-                                     {kObjectVert, gpu::ShaderStage::Vertex, os.data(), os.size()}};
+                                     {kObjectVert, gpu::ShaderStage::Vertex, os.data(), os.size()},
+                                     {kShadowFirst + kShadowVert, gpu::ShaderStage::Vertex, sv.data(), sv.size()},
+                                     {kShadowFirst + kShadowCoverVert, gpu::ShaderStage::Vertex, sc.data(), sc.size()},
+                                     {kShadowFirst + kShadowFrag, gpu::ShaderStage::Fragment, sf.data(), sf.size()}};
     gpu::ShaderTable table;
-    table.blobs = blobs, table.count = 7;
+    table.blobs = blobs, table.count = std::size(blobs);
     auto dev = rac::vk::create_gpu_device(vk.c);
     if (!dev || !dev->init(table, 2, error)) return std::printf("[world] the device: %s\n", error.c_str()), 1;
     pixels(*dev);
     objects(*dev);
+    shadows(*dev);
     if (argc > 3) bench(*dev);
     std::printf("[world] %s\n", g_bad == 0 ? "passed" : "FAILED");
     return g_bad != 0;

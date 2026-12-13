@@ -6,14 +6,15 @@
 set -euo pipefail
 E=$(realpath "$1")/src; V=$(realpath "$2"); H=$(realpath "$3"); here=$(dirname "$(realpath "$0")")
 W=$(mktemp -d "${TMPDIR:-/tmp}/scene_gpu.XXXXXX"); trap 'rm -rf "${W:?}"' EXIT
-for s in world.vert world.frag object.vert; do glslc --target-env=vulkan1.2 -O "$E/rac/scene/shaders/$s" -o "$W/$s.spv"; done
+for s in world.vert world.frag object.vert shadow.vert shadow.frag; do glslc --target-env=vulkan1.2 -O "$E/rac/scene/shaders/$s" -o "$W/$s.spv"; done
 glslc --target-env=vulkan1.2 -O -DCUTOUT "$E/rac/scene/shaders/world.frag" -o "$W/world_cutout.frag.spv"
 glslc --target-env=vulkan1.2 -O -DFRINGE "$E/rac/scene/shaders/world.frag" -o "$W/world_fringe.frag.spv"
 glslc --target-env=vulkan1.2 -O -DTERRAIN "$E/rac/scene/shaders/world.vert" -o "$W/terrain.vert.spv"
+glslc --target-env=vulkan1.2 -O -DCOVER "$E/rac/scene/shaders/shadow.vert" -o "$W/shadow_cover.vert.spv"
 glslc --target-env=vulkan1.2 -O -DSTAND_IN "$E/rac/scene/shaders/world.vert" -o "$W/stand_in.vert.spv"
 C="${CXX:-g++} -std=c++20 -O2 -Wall -Wextra -Werror -I$E -I$V -I$H -DVK_NO_PROTOTYPES -DRAC_GPU_VK_STANDALONE"
 ${CC:-cc} -O1 -I"$H" -DVK_NO_PROTOTYPES -c "$V/volk.c" -o "$W/volk.o"
-$C "$here/world_render_test.cpp" "$E"/rac/scene/{world_cull,world_renderer,object_renderer}.cpp "$E/rac/vk/gpu_vk_device.cpp" "$W/volk.o" -o "$W/t" -ldl
+$C "$here/world_render_test.cpp" "$E"/rac/scene/{world_cull,world_renderer,object_renderer,shadow_renderer}.cpp "$E/rac/vk/gpu_vk_device.cpp" "$W/volk.o" -o "$W/t" -ldl
 rc=0
 "$W/t" "$W" "${4:-0}" ${5:+"$5"} > "$W/out" 2>&1 || rc=$?
 cat "$W/out"

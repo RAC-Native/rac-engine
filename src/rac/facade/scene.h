@@ -140,6 +140,14 @@ struct Object {
     Vec3 ambient{1, 1, 1};
     std::uint8_t views = 0xff;       // a bit per ViewId: drawn there
 };
+// The game's own shadows, as volumes: each reaches from its caster through what it falls on, and what lies inside is darkened.
+// Triangles in the world, three points each: `front` where the frame's view goes into a volume, `back` where it comes out (the
+// game's own choice for each face, whatever its winding)
+struct Shadows {
+    std::span<const Vec3> front, back;
+    Vec3 colour;         // what a pixel in the shadow goes towards,
+    float strength = 0;  // by how much of the way
+};
 struct Frame {
     std::uint64_t number = 0;
     std::span<const View> views;
@@ -147,6 +155,7 @@ struct Frame {
     std::span<const Placement> joints;  // model space to posed model space
     std::span<const Relit> relit;
     Wind wind;
+    Shadows shadows;
 };
 
 }  // namespace rac::scene

@@ -147,7 +147,14 @@ The objects that mix with what is behind come last, far to near, and hide their 
 
 - `tests/scene/run_gpu.sh` checks it on a made-up scene (lights, joints, far models, tinted parts, fades, two views, the fog,
   6,000 objects in one draw) on the 890M and on llvmpipe, with the validation layer.
-- Not done: any game's real objects; reflecting parts; the game's own order among things that mix; shadows (N4).
+- Not done: any game's real objects; reflecting parts; the game's own order among things that mix.
+
+**N4, the shadows, first version, 2026-12-13.** `rac/scene/shadow_renderer.h` draws the games' own shadows, which are volumes: the
+caster's outline carried along the light. `Shadows` in the scene contract holds their triangles in the world; three draws a frame
+whatever their number (the faces that go in, those that come out, the darkening of the pixels left inside), and a stencil to count
+in (`PipeKey::stencil`, `ImageKind::DepthStencil`). `tests/scene/run_gpu.sh` checks it on a wall, with both ways of the depth.
+
+- Not done: an eye inside a volume (the near plane cuts the faces that go in, as in the games' own drawing); Metal's stencil.
 
 Next: RAC1's adapter (its level to `WorldLevel` and `WorldMeshes`, then its objects to `Object` and `ObjectMeshes`) behind its
 switch, and the comparison there.

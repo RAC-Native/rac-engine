@@ -40,6 +40,7 @@ constexpr std::uint8_t format_index(ImageKind k) {
 }
 constexpr bool color_kind(ImageKind k) { return k == ImageKind::ColorF16 || k == ImageKind::ColorR8 || k == ImageKind::ColorRG16F; }
 constexpr std::uint8_t kNoDepth = 0x80;
+constexpr std::uint32_t kStencilStart = 0x80;
 constexpr std::uint8_t kJoined = 0x40;  // (another renderer's formats: the low bits' entry of joined_)
 constexpr std::uint32_t kSetsPerSlot = 4096;
 constexpr std::uint32_t kTextureBinding = kBuffers, kFrameBinding = kBuffers + 1, kInlineBinding = kBuffers + 2, kFrame1Binding = kBuffers + 3;
@@ -76,7 +77,7 @@ const VBuf* vbuf(const Buffer* b) { return static_cast<const VBuf*>(b); }
 VImg* vimg(Image* i) { return static_cast<VImg*>(i); }
 const VImg* vimg(const Image* i) { return static_cast<const VImg*>(i); }
 
-static_assert(sizeof(PipeKey) == 28, "PipeKey has no padding (its hash and == read its bytes)");
+static_assert(sizeof(PipeKey) == 32, "PipeKey has no padding (its hash and == read its bytes)");
 struct KeyHash {
     std::size_t operator()(const PipeKey& k) const {
         std::uint64_t h = 0xcbf29ce484222325ull;
@@ -148,6 +149,7 @@ public:
         rendering_ = false;
     }
     bool join_rendering(std::uint32_t colour, std::uint32_t depth, std::uint32_t stencil) override;
+    void clear_stencil(const Rect& area) override;
     void leave_rendering() override {
         target_ = nullptr;
         rendering_ = false;
@@ -315,6 +317,9 @@ private:
     std::array<VkDeviceSize, 2> last_vo_{};
     std::uint32_t last_vn_ = 0;
     VkBuffer last_ib_ = VK_NULL_HANDLE;
+    bool has_stencil() const { return rendering_ && (rt_key_ & kNoDepth) == 0 && (rt_key_ & kJoined) != 0 && joined_[rt_key_ & (kJoined - 1u)][2] != VK_FORMAT_UNDEFINED; }
+    std::uint8_t joined_key(const std::array<VkFormat, 3>& f);
+    VkFormat stencil_format_ = VK_FORMAT_UNDEFINED;  // ImageKind::DepthStencil's
     std::vector<std::array<VkFormat, 3>> joined_;  // the formats join_rendering was given: colour, depth, stencil
     std::uint8_t rt_key_ = 0;  // (the rendering's formats, a pipeline key's pad[0]: begin_rendering's)
     VkDescriptorSet last_fbset_ = VK_NULL_HANDLE;
@@ -422,6 +427,14 @@ bool VkGpuDevice::init(const ShaderTable& shaders, int slots, std::string& error
         caps_.timestamps = c_.queue_family < nq && qf[c_.queue_family].timestampValidBits != 0 && props.limits.timestampPeriod > 0;
         tick_ns_ = props.limits.timestampPeriod;
     }
+    for (const VkFormat f : {VK_FORMAT_D32_SFLOAT_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT}) {  // (one of the two: every device has)
+        VkFormatProperties fp;
+        vkGetPhysicalDeviceFormatProperties(c_.physical, f, &fp);
+        if ((fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) == 0) continue;
+        stencil_format_ = f;
+        break;
+    }
+    caps_.stencil = stencil_format_ != VK_FORMAT_UNDEFINED;
     caps_.max_image = props.limits.maxImageDimension2D;
 
     std::array<VkDescriptorSetLayoutBinding, kBuffers + 4> bindings{};
@@ -583,6 +596,12 @@ Image* VkGpuDevice::make_image(ImageKind kind, std::uint32_t w, std::uint32_t h,
         usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         im->aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
         break;
+    case ImageKind::DepthStencil:
+        if (!caps_.stencil) return nullptr;
+        fmt = stencil_format_;
+        usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+        im->aspect = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+        break;
     case ImageKind::Texture:
     case ImageKind::Picture: usage |= VK_IMAGE_USAGE_SAMPLED_BIT; break;
     case ImageKind::ColorF16:
@@ -671,7 +690,7 @@ bool VkGpuDevice::make_fbset(VImg& im) {
 }
 
 Image* VkGpuDevice::wrap_image(ImageKind kind, std::uint32_t w, std::uint32_t h, const void* native) {
-    if (kind == ImageKind::Texture || native == nullptr) return nullptr;
+    if (kind == ImageKind::Texture || kind == ImageKind::DepthStencil || native == nullptr) return nullptr;
     const auto& si = *static_cast<const GpuSharedImage*>(native);
     auto im = std::make_unique<VImg>();
     im->kind = kind;
@@ -1277,6 +1296,18 @@ VkPipeline VkGpuDevice::graphics(const PipeKey& key) {
     ds.depthTestEnable = k.depth_test != 0;
     ds.depthWriteEnable = k.depth_write != 0;
     ds.depthCompareOp = k.depth_test != 0 ? static_cast<VkCompareOp>(k.depth_test - 1) : VK_COMPARE_OP_ALWAYS;
+    if (k.stencil != kStencilOff) {
+        const bool inside = k.stencil == kStencilInside;
+        VkStencilOpState so{};
+        so.failOp = so.depthFailOp = VK_STENCIL_OP_KEEP;
+        so.passOp = inside ? VK_STENCIL_OP_KEEP : k.stencil == kStencilUp ? VK_STENCIL_OP_INCREMENT_AND_WRAP : VK_STENCIL_OP_DECREMENT_AND_WRAP;
+        so.compareOp = inside ? VK_COMPARE_OP_LESS : VK_COMPARE_OP_ALWAYS;  // (the start less than the counter)
+        so.compareMask = 0xff;
+        so.writeMask = inside ? 0 : 0xff;
+        so.reference = kStencilStart;
+        ds.stencilTestEnable = VK_TRUE;
+        ds.front = ds.back = so;
+    }
     VkPipelineColorBlendAttachmentState att{};
     att.blendEnable = k.blend != 0;
     att.srcColorBlendFactor = static_cast<VkBlendFactor>(k.src);
@@ -1356,11 +1387,13 @@ void VkGpuDevice::begin_rendering(Image* mt, Image* md, const float* clear_rgba,
     ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     if (clear_rgba != nullptr) std::memcpy(ca.clearValue.color.float32, clear_rgba, 16);
     auto da = vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
+    const bool stencil = md != nullptr && md->kind == ImageKind::DepthStencil;
     if (md != nullptr) {
         VImg& d = *vimg(md);
-        to_layout(d, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+        const VkImageLayout dl = stencil ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+        to_layout(d, dl);
         da.imageView = d.view;
-        da.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+        da.imageLayout = dl;
         da.loadOp = clear_depth != nullptr ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
         da.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         if (clear_depth != nullptr) da.clearValue.depthStencil.depth = *clear_depth;
@@ -1371,20 +1404,42 @@ void VkGpuDevice::begin_rendering(Image* mt, Image* md, const float* clear_rgba,
     ri.colorAttachmentCount = 1;
     ri.pColorAttachments = &ca;
     ri.pDepthAttachment = md != nullptr ? &da : nullptr;
+    auto sa = da;
+    if (stencil) {
+        sa.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;  // (clear_stencil first, in each rendering)
+        sa.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        ri.pStencilAttachment = &sa;
+        rt_key_ = joined_key({kColorFormats[format_index(t.kind)], stencil_format_, stencil_format_});
+    }
     vkCmdBeginRendering(cmd_, &ri);
     rendering_ = true;
     set_viewport(0.0f, 0.0f, static_cast<float>(t.w), static_cast<float>(t.h), 0.0f, 1.0f);
     set_scissor({0, 0, t.w, t.h});
 }
 
-bool VkGpuDevice::join_rendering(std::uint32_t colour, std::uint32_t depth, std::uint32_t stencil) {
-    const std::array<VkFormat, 3> f{static_cast<VkFormat>(colour), static_cast<VkFormat>(depth), static_cast<VkFormat>(stencil)};
+// A rendering's formats as rt_key_ says them, when they are not begin_rendering's own (0: too many of them)
+std::uint8_t VkGpuDevice::joined_key(const std::array<VkFormat, 3>& f) {
     auto it = std::find(joined_.begin(), joined_.end(), f);
     if (it == joined_.end()) {
-        if (joined_.size() >= kJoined) return false;
+        if (joined_.size() >= kJoined) return 0;
         it = joined_.insert(joined_.end(), f);
     }
-    rt_key_ = static_cast<std::uint8_t>(kJoined | (it - joined_.begin()));
+    return static_cast<std::uint8_t>(kJoined | (it - joined_.begin()));
+}
+
+void VkGpuDevice::clear_stencil(const Rect& area) {
+    if (!has_stencil()) return;
+    VkClearAttachment ca{};
+    ca.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT;
+    ca.clearValue.depthStencil.stencil = kStencilStart;
+    const VkClearRect cr{{{area.x, area.y}, {area.w, area.h}}, 0, 1};
+    vkCmdClearAttachments(cmd_, 1, &ca, 1, &cr);
+}
+
+bool VkGpuDevice::join_rendering(std::uint32_t colour, std::uint32_t depth, std::uint32_t stencil) {
+    const std::uint8_t key = joined_key({static_cast<VkFormat>(colour), static_cast<VkFormat>(depth), static_cast<VkFormat>(stencil)});
+    if (key == 0) return false;
+    rt_key_ = key;
     target_ = nullptr;
     rendering_ = true;
     return true;
@@ -1403,6 +1458,7 @@ void VkGpuDevice::set_scissor(Rect r) {
 }
 
 bool VkGpuDevice::before_draw(const PipeKey& k, const Bindings& b) {
+    if (k.stencil != kStencilOff && !has_stencil()) return false;
     if (!bind(VK_PIPELINE_BIND_POINT_GRAPHICS, graphics(k), b)) return false;
     if (k.vertex_layout != 0) {
         const bool two = layouts_[k.vertex_layout - 1u].stride1 != 0;
