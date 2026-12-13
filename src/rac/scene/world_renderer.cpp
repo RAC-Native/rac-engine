@@ -186,7 +186,7 @@ bool WorldRenderer::draw(const View& view, const DrawList& list) {
         gpu::PipeKey k;
         k.vs = r.first + (r.level.classes[g.cls].kind == WorldKind::Terrain ? kTerrainVert : g.part == Part::Far ? kStandInVert : kWorldVert);
         k.fs = r.first + (mixed || a.surface == Surface::Opaque ? kWorldFrag : fringe ? kWorldFringeFrag : kWorldCutoutFrag);
-        k.depth_test = kGreaterOrEqual;
+        k.depth_test = depth_test_of(view);
         k.depth_write = !mixed && !fringe;
         k.cull = a.two_sided ? 0 : 1;
         if (blend) k.blend = 1, k.src = kSrcAlpha, k.dst = kOneMinusSrcAlpha, k.src_a = 0, k.dst_a = 1;

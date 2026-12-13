@@ -116,7 +116,7 @@ struct Bench {
         dev.wait_slot(at);
         dev.begin_slot(at);
         r.begin_frame(at, relit, wind);
-        const float clear[4] = {0, 0, 0, 1}, far = 0.0f;
+        const float clear[4] = {0, 0, 0, 1}, far = v.depth.reversed ? 0.0f : 1.0f;
         dev.pass_begin(0, "world");
         dev.begin_rendering(target, depth, clear, &far);
         dev.set_viewport(0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1);
@@ -255,6 +255,15 @@ void pixels(gpu::Device& dev) {
     check(is(px({-30, 10, 61}), 0, 0, 255) && is(px({-30, 14, 61}), 0, 0, 0), "a far shrub's picture");
     check(r.stats().not_drawn == 0, "nothing left out");
     std::printf("[world]   %u draws, %u instances\n", r.stats().draws, r.stats().instances);
+
+    // the same for a picture another renderer shares: nearer is less, the rows from the bottom up
+    View o = v;
+    o.depth = {false, 1000.0f / 999.9f, -0.1f * 1000.0f / 999.9f}, o.rows_up = true;
+    t.frame(r, L.level(), o);
+    const auto low = [&](Vec3 p) { return t.at_point(v, {p.x, -p.y, p.z}); };  // (the view looks along z from 0: upside down)
+    check(is(low({0, 0, 10}), 255, 0, 0) && is(low({-5, -0.5f, 15}), 0, 255, 0) && is(low({2, 12, 30}), 128, 0, 128) && is(low({-4, 0.4f, 12}), 128, 127, 0) &&
+              is(low({0.5f, -8, 45}), 0, 0, 255) && is(low({-30, 10, 61}), 0, 0, 255),
+          "the other way of depth, the rows from the bottom up");
 
     // another eye, turned half round: the same world from behind
     View b = v;
