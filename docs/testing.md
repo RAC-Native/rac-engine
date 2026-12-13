@@ -29,7 +29,8 @@ scope of its own (8 GB, no swap, a time limit), and judges the game's profiler C
   second, a fixed ceiling and a growth limit over the last third. The short tours cannot see a steady leak (RAC2's level 3).
   They judge no speed, so a busy PC does not spoil them.
 - **Pictures.** A `*-pictures.json` scenario takes screenshots and measures what a player sees at once (`tools/smoke/pictures.py`): a
-  menu stretched in the wide view (against the same frame at 4:3), a thing the wider view drops (against 21:9), a flat colour at the sides, things that flicker, a glow out of its
+  menu stretched in the wide view (against the same frame at 4:3), a thing the wider view drops (against 21:9), a flame
+  squashed with the view (its height at 4:3), a flat colour at the sides, things that flicker, a glow out of its
   place, a strip at the edge. They need no accepted picture. Their limits come from the defects the user found by hand in RAC3:
   the new checks must fail on that build.
 - **One heavy job at a time.** `~/.rac-heavy.lock` is the PC's one lock, for every game run and heavy build in every tier:

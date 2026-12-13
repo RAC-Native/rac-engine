@@ -33,6 +33,8 @@ blue = put(put(wide, 0, 0, x, H, (0, 0, 107)), x + N, 0, W, H, (0, 0, 107))
 centre, sides, edge = {"kind": "centre", "against": "4x3", "limit": 20}, {"kind": "sides", "limit": 10}, {"kind": "edge", "limit": 10}
 glow = {"kind": "region", "box": [-0.3, 0.3, 0.0, 0.6], "channels": [-1, 0, 1], "limit": 60}
 smooth = np.full((H, W, 3), 90, np.uint8)
+fire = {"kind": "height", "against": "4x3", "box": [-0.2, 0.2, 0.2, 0.8], "hot": [190, 170, 130], "limit": 25}
+flame = put(wide, W // 2 - 30, 80, W // 2 + 30, 180, (250, 230, 40))
 CASES = [  # name, the check, the wide picture, the 4:3 one, passes
     ("the menu's shape kept", centre, menu, menu[:, x:x + N], True),
     ("the menu stretched", centre, put(wide, x - 90, 60, x + N + 90, 220, (200, 120, 20)), menu[:, x:x + N], False),
@@ -44,6 +46,10 @@ CASES = [  # name, the check, the wide picture, the 4:3 one, passes
     ("a strip at the edge", edge, put(smooth, W - 6, 0, W, H, 20), None, False),
     ("no glow on the wall", glow, smooth, None, True),
     ("a glow on the wall", glow, put(smooth, W // 2 - 90, 80, W // 2, 180, (40, 200, 240)), None, False),
+    ("a flame's height kept", fire, flame, flame[:, x:x + N], True),
+    ("a flame squashed", fire, put(wide, W // 2 - 30, 111, W // 2 + 30, 149, (250, 230, 40)), flame[:, x:x + N], False),
+    ("a flame gone", fire, wide, flame[:, x:x + N], False),
+    ("no flame in either", fire, wide, wide[:, x:x + N], None),
 ]
 bad = 0
 for name, check, a, b, want in CASES:
