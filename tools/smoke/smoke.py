@@ -249,7 +249,9 @@ def judge(sc, a):
         check("memory peak", peak <= lim["rss_mb"], "%.0f MB (limit %g)" % (peak, lim["rss_mb"]), round(peak))
     else:
         check("memory peak", None, "no play samples")
-    if len({m[0] for m in tail}) >= 5:
+    if "growth_mb" not in lim:
+        pass  # (a short run, or one that changes level)
+    elif len({m[0] for m in tail}) >= 5:
         g = slope([m[:2] for m in tail])
         check("memory growth", g <= lim["growth_mb"], "%.0f MB per 1,000 frames in the last third (limit %g)" % (g, lim["growth_mb"]), round(g, 1))
     else:

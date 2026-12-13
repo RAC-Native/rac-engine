@@ -29,7 +29,7 @@
  ],
  "expect": [],
  "known": {},
- "about": "5 minutes of play on level 1: memory only",
+ "about": "Memory only, the hero at the sticks' tutorial: the buttons alone do not leave it, so this is not play yet",
  "frames": 27500,
  "limits": {
   "rss_mb": 3000,

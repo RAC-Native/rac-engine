@@ -1,0 +1,47 @@
+{
+ "game": "deadlocked",
+ "bin": "build/deadlocked-native",
+ "args": [
+  "--boot"
+ ],
+ "play_from": 9500,
+ "frame_clock": "time",
+ "links": {
+  "assets": "{game}/assets"
+ },
+ "dirs": [
+  "{out}/card"
+ ],
+ "env": {
+  "VK_DRIVER_FILES": "/usr/share/vulkan/icd.d/radeon_icd.json",
+  "TZ": "UTC",
+  "DL_CLOCK": "1131408000",
+  "DL_FRAMES": "{frames}",
+  "DL_PAD_SCRIPT": "1500:start,1510:-,2600:cross,2610:-,3000:cross,3010:-,4100:cross,4110:-,5000:right,5010:-,5300:cross,5310:-,6200:cross,6210:-,6700:start,6710:-,7600:start,7610:-,8000:start,8010:-,8400:start,8410:-,9000:rl,9070:rr,9140:ru,9190:rd,9240:lu,9300:lu+cross,9308:lu,9348:-,9358:r1,9398:-,9418:r1+lr,9478:-,9498:square,9508:-,9528:triangle,9534:-,9554:rl,9624:rr,9694:ru,9744:rd,9794:lu,9854:lu+cross,9862:lu,9902:-,9912:r1,9952:-,9972:r1+lr,10032:-,10052:square,10062:-,10082:triangle,10088:-,10108:rl,10178:rr,10248:ru,10298:rd,10348:lu,10408:lu+cross,10416:lu,10456:-,10466:r1,10506:-,10526:r1+lr,10586:-,10606:square,10616:-,10636:triangle,10642:-,10662:rl,10732:rr,10802:ru,10852:rd,10902:lu,10962:lu+cross,10970:lu,11010:-,11020:r1,11060:-,11080:r1+lr,11140:-,11160:square,11170:-,11190:triangle,11196:-,11216:rl,11286:rr,11356:ru,11406:rd,11456:lu,11516:lu+cross,11524:lu,11564:-,11574:r1,11614:-,11634:r1+lr,11694:-,11714:square,11724:-,11744:triangle,11750:-,11770:rl,11840:rr,11910:ru,11960:rd,12010:lu,12070:lu+cross,12078:lu,12118:-,12128:r1,12168:-,12188:r1+lr,12248:-,12268:square,12278:-,12298:triangle,12304:-,12324:rl,12394:rr,12464:ru,12514:rd,12564:lu,12624:lu+cross,12632:lu,12672:-,12682:r1,12722:-,12742:r1+lr,12802:-,12822:square,12832:-,12852:triangle,12858:-,12878:rl,12948:rr,13018:ru,13068:rd,13118:lu,13178:lu+cross,13186:lu,13226:-,13236:r1,13276:-,13296:r1+lr,13356:-,13376:square,13386:-,13406:triangle,13412:-,13432:rl,13502:rr,13572:ru,13622:rd,13672:lu,13732:lu+cross,13740:lu,13780:-,13790:r1,13830:-,13850:r1+lr,13910:-,13930:square,13940:-,13960:triangle,13966:-,13986:rl,14056:rr,14126:ru,14176:rd,14226:lu,14286:lu+cross,14294:lu,14334:-,14344:r1,14384:-,14404:r1+lr,14464:-,14484:square,14494:-,14514:triangle,14520:-,14540:rl,14610:rr,14680:ru,14730:rd,14780:lu,14840:lu+cross,14848:lu,14888:-,14898:r1,14938:-,14958:r1+lr,15018:-,15038:square,15048:-,15068:triangle,15074:-,15094:rl,15164:rr,15234:ru,15284:rd,15334:lu,15394:lu+cross,15402:lu,15442:-,15452:r1,15492:-,15512:r1+lr,15572:-,15592:square,15602:-,15622:triangle,15628:-,15648:rl,15718:rr,15788:ru,15838:rd,15888:lu,15948:lu+cross,15956:lu,15996:-,16006:r1,16046:-,16066:r1+lr,16126:-,16146:square,16156:-,16176:triangle,16182:-",
+  "DL_MEMCARD_DIR": "{out}/card",
+  "DL_VK_SHOT": "10600,11620,11680,11740,12000,12500",
+  "DL_VK_SHOT_DIR": "{out}",
+  "DL_VIEW_WIDEN": "2.667"
+ },
+ "sentinels": [
+  "VUID-",
+  "[Dd]evice lost",
+  "TODO_PORT"
+ ],
+ "expect": [],
+ "known": {},
+ "about": "Level 1 past the sticks' tutorial: weapons fired and swapped, wide and 4:3 (the swap at frame 11744 stopped the game on 14 December 2026)",
+ "frames": 12600,
+ "limits": {
+  "rss_mb": 3000
+ },
+ "seconds": 1200,
+ "pictures": {},
+ "variants": {
+  "4x3": {
+   "env": {
+    "DL_VIEW_WIDEN": "1"
+   }
+  }
+ }
+}
