@@ -97,10 +97,11 @@ struct Relit {  // colours the game changed since the last frame (first: in the 
     std::span<const std::uint32_t> rgba;
 };
 struct Light {
-    Vec3 to_light, colour;
+    Vec3 to_light, colour;  // in the world, unit; 1: the surface's own colour
+    float wrap = 0;         // how much of it reaches the faces turned away from it: 0 none, 1 as those that face it
 };
 enum ObjectFlag : std::uint16_t {
-    kObjectTranslucent = 1,  // drawn after the opaque ones, far to near
+    kObjectTranslucent = 1,  // drawn after the opaque ones, far to near (as one whose opacity is under 1)
     kObjectAlphaTest = 2,
     kObjectShadow = 4,       // casts the game's own shadow
     kObjectReflective = 8,   // its reflecting parts use the level's reflection texture
@@ -109,14 +110,16 @@ struct Object {
     std::uint64_t key = 0;   // the same object has the same key from frame to frame (motion between frames, comparisons, online)
     std::uint32_t model = 0;
     std::uint32_t first_joint = 0;   // in Frame::joints
-    std::uint16_t joint_count = 0;   // 0: rigid (drawn instanced with the others of its model)
+    std::uint16_t joint_count = 0;   // 0: rigid
     std::uint16_t flags = 0;
     Placement place;
     Sphere bounds;                   // in the world, around the pose
     float distance = 3.0e38f;        // its draw distance
     float far_model = 3.0e38f;       // the depth past which its simpler mesh is drawn
-    std::uint32_t tint = 0x80808080u;  // R G B A, 0x80 = 1.0
+    std::uint32_t tint = 0x80808080u;  // R G B A, 0x80 = 1.0: the colour of its model's tinted parts, in place of theirs and the light's
+    float opacity = 1;
     Light lights[3];
+    Vec3 ambient{1, 1, 1};
     std::uint8_t views = 0xff;       // a bit per ViewId: drawn there
 };
 struct Frame {
