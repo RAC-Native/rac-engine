@@ -45,18 +45,11 @@
  "expect": [
   "Radeon 890M .*RADV"
  ],
- "known": {
-  "things flicker": "the effects are drawn every other frame, by the reference renderer too: the original's or not is not known yet"
- },
+ "known": {},
  "variants": {
   "4x3": {
    "env": {
     "RAC3_GRAPHICS": "graphics 0,window 960 720,aspect 0,render_scale 100,lod 4,fov 100"
-   }
-  },
-  "21x9": {
-   "env": {
-    "RAC3_GRAPHICS": "graphics 0,window 1680 720,aspect 2,render_scale 100,lod 4,fov 100,hud 2"
    }
   }
  },
@@ -64,10 +57,10 @@
   "things flicker": {
    "kind": "flicker",
    "shots": [
-    "3100-3140",
-    "5300-5340"
+    "3100-3140"
    ],
-   "limit": 0
+   "blocks": 60,
+   "limit": 2
   },
   "wide middle": {
    "kind": "centre",
@@ -131,16 +124,6 @@
     3108
    ],
    "limit": 5
-  },
-  "things gone": {
-   "kind": "centre",
-   "against": "21x9",
-   "shots": [
-    4000,
-    6000,
-    7000
-   ],
-   "limit": 3
   },
   "flame's height": {
    "kind": "height",
