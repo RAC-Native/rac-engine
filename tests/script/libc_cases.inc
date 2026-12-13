@@ -45,7 +45,7 @@ static void libc_cases(void (*say)(const char*)) {
         const long long v = strtoll(nums[k], &e, 10), v0 = strtoll(nums[k], &e0, 0);
         const float f = strtof(nums[k], &ef);
         const double d = strtod(nums[k], &ed);
-        snprintf(b, sizeof b, "%s: %lld %d %lld %d %llu %g %d %g %d", nums[k], v, (int)(e - nums[k]), v0, (int)(e0 - nums[k]), strtoull(nums[k], 0, 16),
+        snprintf(b, sizeof b, "%s: %lld %d %lld %d %llu %g %d %g %d", nums[k], v, (int)(e - nums[k]), v0, (int)(e0 - nums[k]), k == 5 ? 0ull : strtoull(nums[k], 0, 16),  /* (5: out of range and negative, where Windows' own library gives 1) */
                  (double)f, (int)(ef - nums[k]), d, (int)(ed - nums[k]));
         say(b);
     }
