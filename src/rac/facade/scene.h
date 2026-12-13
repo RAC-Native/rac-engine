@@ -98,6 +98,7 @@ struct Relit {  // colours the game changed since the last frame (first: in the 
 };
 struct Light {
     Vec3 to_light, colour;  // in the world, unit; 1: the surface's own colour
+    float wrap = 0;         // how much of it reaches the faces turned away from it: 0 none, 1 as those that face it
 };
 enum ObjectFlag : std::uint16_t {
     kObjectTranslucent = 1,  // drawn after the opaque ones, far to near (as one whose opacity is under 1)
@@ -119,7 +120,6 @@ struct Object {
     float opacity = 1;
     Light lights[3];
     Vec3 ambient{1, 1, 1};
-    float wrap = 0;                  // how much of a light reaches the faces turned away from it: 0 none, 1 as those that face it
     std::uint8_t views = 0xff;       // a bit per ViewId: drawn there
 };
 struct Frame {

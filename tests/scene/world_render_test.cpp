@@ -343,8 +343,7 @@ void objects(gpu::Device& dev) {
     o.push_back(object(0, {0, 0, 10}));
     o[0].ambient = {0.25f, 0.25f, 0.25f};
     o[0].lights[0] = {{0, 0, -1}, {0.5f, 0, 0}};   // in its face
-    o[0].lights[1] = {{0, 0, 1}, {0, 0.5f, 0}};    // behind it: half of it wraps
-    o[0].wrap = 0.5f;
+    o[0].lights[1] = {{0, 0, 1}, {0, 0.5f, 0}, 0.5f};  // behind it: half of it wraps
     o.push_back(object(1, {-5, 0, 12}));
     o[1].far_model = 20;
     o.push_back(object(1, {-12, 8, 30}));

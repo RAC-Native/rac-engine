@@ -5,10 +5,10 @@ struct Vertex { float px, py, pz; uint normal; float u, v; uint colour, joints, 
 struct Place { float m[12]; };
 struct Object {
     Place place;
-    float to_light[9], light[9], ambient[3], wrap;
+    float to_light[9], light[9], ambient[3], wrap[3];
     uint first_joint, last_joint;  // (first_joint ~0: rigid)
     uint tint;
-    float opacity, pad0, pad1;
+    float opacity;
 };
 struct Seen { uint object; float clear; };
 layout(std430, binding = 0) readonly buffer Vertices { Vertex vertices[]; };
@@ -55,7 +55,7 @@ void main() {
         vec3 light = vec3(objects[s.object].ambient[0], objects[s.object].ambient[1], objects[s.object].ambient[2]);
         for (int i = 0; i < 3; ++i) {
             float d = dot(vec3(objects[s.object].to_light[3 * i], objects[s.object].to_light[3 * i + 1], objects[s.object].to_light[3 * i + 2]), normal);
-            light += vec3(objects[s.object].light[3 * i], objects[s.object].light[3 * i + 1], objects[s.object].light[3 * i + 2]) * max(d, -d * objects[s.object].wrap);
+            light += vec3(objects[s.object].light[3 * i], objects[s.object].light[3 * i + 1], objects[s.object].light[3 * i + 2]) * max(d, -d * objects[s.object].wrap[i]);
         }
         colour = unpackUnorm4x8(v.colour) * (255.0 / 128.0);  // (the colours' 1.0 is 0x80)
         colour.rgb *= max(light, 0.0);

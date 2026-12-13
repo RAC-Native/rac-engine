@@ -18,10 +18,10 @@ struct Record {  // object.vert's Object
     Placement place;
     float to_light[9], light[9];
     Vec3 ambient;
-    float wrap;
+    float wrap[3];
     std::uint32_t first_joint, last_joint;
     std::uint32_t tint;
-    float opacity, pad[2];
+    float opacity;
 };
 static_assert(sizeof(Record) == 160);
 
@@ -160,8 +160,9 @@ bool ObjectRenderer::begin_frame(int slot, std::span<const Object> objects, std:
         for (std::size_t i = 0; i < 3; ++i) {
             std::memcpy(rec.to_light + 3 * i, &o.lights[i].to_light, 12);
             std::memcpy(rec.light + 3 * i, &o.lights[i].colour, 12);
+            rec.wrap[i] = o.lights[i].wrap;
         }
-        rec.ambient = o.ambient, rec.wrap = o.wrap;
+        rec.ambient = o.ambient;
         // (joints the frame does not have: drawn unposed sooner than with another's)
         const bool posed = o.joint_count != 0 && std::size_t{o.first_joint} + o.joint_count <= joints.size();
         rec.first_joint = posed ? o.first_joint : ~0u;
