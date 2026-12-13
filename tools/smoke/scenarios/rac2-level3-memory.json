@@ -1,0 +1,50 @@
+{
+ "game": "rac2",
+ "about": "5 minutes of play on level 3: memory only",
+ "bin": "build/rac2-boot",
+ "args": [
+  "{file:assets/iso-path.txt}",
+  "--frames",
+  "{frames}"
+ ],
+ "frames": 21400,
+ "play_from": 3400,
+ "seconds": 1200,
+ "dirs": [
+  "{out}/saves"
+ ],
+ "links": {
+  "assets": "{game}/assets"
+ },
+ "env": {
+  "RAC2_GPU": "Radeon",
+  "RAC2_SAVE_DIR": "{out}/saves",
+  "RAC2_WARP": "3",
+  "RAC2_VCLOCK": "1",
+  "RAC2_GPU_GS": "1",
+  "RAC2_RENDERER": "mrp",
+  "RAC2_MRP_OUTPUT": "5120x1440",
+  "RAC2_ASPECT": "3.5556",
+  "RAC2_LOD": "75",
+  "RAC2_AO": "2",
+  "RAC2_PAD_SCRIPT": "1000:cross,1010:-,1200:triangle,1210:-,1400:cross,1410:-,3400:lu,3440:lu+cross,3450:lu,3500:rr,3550:square,3560:-,3600:circle,3690:-,3700:ld,3750:ld+circle,3790:-,3800:lu,3840:lu+cross,3850:lu,3900:rr,3950:square,3960:-,4000:circle,4090:-,4100:ld,4150:ld+circle,4190:-,4200:lu,4240:lu+cross,4250:lu,4300:rr,4350:square,4360:-,4400:circle,4490:-,4500:ld,4550:ld+circle,4590:-,4600:lu,4640:lu+cross,4650:lu,4700:rr,4750:square,4760:-,4800:circle,4890:-,4900:ld,4950:ld+circle,4990:-,5000:lu,5040:lu+cross,5050:lu,5100:rr,5150:square,5160:-,5200:circle,5290:-,5300:ld,5350:ld+circle,5390:-,5400:lu,5440:lu+cross,5450:lu,5500:rr,5550:square,5560:-,5600:circle,5690:-,5700:ld,5750:ld+circle,5790:-,5800:lu,5840:lu+cross,5850:lu,5900:rr,5950:square,5960:-,6000:circle,6090:-,6100:ld,6150:ld+circle,6190:-,6200:lu,6240:lu+cross,6250:lu,6300:rr,6350:square,6360:-,6400:circle,6490:-,6500:ld,6550:ld+circle,6590:-,6600:lu,6640:lu+cross,6650:lu,6700:rr,6750:square,6760:-,6800:circle,6890:-,6900:ld,6950:ld+circle,6990:-,7000:lu,7040:lu+cross,7050:lu,7100:rr,7150:square,7160:-,7200:circle,7290:-,7300:ld,7350:ld+circle,7390:-,7400:lu,7440:lu+cross,7450:lu,7500:rr,7550:square,7560:-,7600:circle,7690:-,7700:ld,7750:ld+circle,7790:-,7800:lu,7840:lu+cross,7850:lu,7900:rr,7950:square,7960:-,8000:circle,8090:-,8100:ld,8150:ld+circle,8190:-,8200:lu,8240:lu+cross,8250:lu,8300:rr,8350:square,8360:-,8400:circle,8490:-,8500:ld,8550:ld+circle,8590:-,8600:lu,8640:lu+cross,8650:lu,8700:rr,8750:square,8760:-,8800:circle,8890:-,8900:ld,8950:ld+circle,8990:-,9000:lu,9040:lu+cross,9050:lu,9100:rr,9150:square,9160:-,9200:circle,9290:-,9300:ld,9350:ld+circle,9390:-,9400:lu,9440:lu+cross,9450:lu,9500:rr,9550:square,9560:-,9600:circle,9690:-,9700:ld,9750:ld+circle,9790:-,9800:lu,9840:lu+cross,9850:lu,9900:rr,9950:square,9960:-,10000:circle,10090:-,10100:ld,10150:ld+circle,10190:-,10200:lu,10240:lu+cross,10250:lu,10300:rr,10350:square,10360:-,10400:circle,10490:-,10500:ld,10550:ld+circle,10590:-,10600:lu,10640:lu+cross,10650:lu,10700:rr,10750:square,10760:-,10800:circle,10890:-,10900:ld,10950:ld+circle,10990:-,11000:lu,11040:lu+cross,11050:lu,11100:rr,11150:square,11160:-,11200:circle,11290:-,11300:ld,11350:ld+circle,11390:-,11400:lu,11440:lu+cross,11450:lu,11500:rr,11550:square,11560:-,11600:circle,11690:-,11700:ld,11750:ld+circle,11790:-,11800:lu,11840:lu+cross,11850:lu,11900:rr,11950:square,11960:-,12000:circle,12090:-,12100:ld,12150:ld+circle,12190:-,12200:lu,12240:lu+cross,12250:lu,12300:rr,12350:square,12360:-,12400:circle,12490:-,12500:ld,12550:ld+circle,12590:-,12600:lu,12640:lu+cross,12650:lu,12700:rr,12750:square,12760:-,12800:circle,12890:-,12900:ld,12950:ld+circle,12990:-,13000:lu,13040:lu+cross,13050:lu,13100:rr,13150:square,13160:-,13200:circle,13290:-,13300:ld,13350:ld+circle,13390:-,13400:lu,13440:lu+cross,13450:lu,13500:rr,13550:square,13560:-,13600:circle,13690:-,13700:ld,13750:ld+circle,13790:-,13800:lu,13840:lu+cross,13850:lu,13900:rr,13950:square,13960:-,14000:circle,14090:-,14100:ld,14150:ld+circle,14190:-,14200:lu,14240:lu+cross,14250:lu,14300:rr,14350:square,14360:-,14400:circle,14490:-,14500:ld,14550:ld+circle,14590:-,14600:lu,14640:lu+cross,14650:lu,14700:rr,14750:square,14760:-,14800:circle,14890:-,14900:ld,14950:ld+circle,14990:-,15000:lu,15040:lu+cross,15050:lu,15100:rr,15150:square,15160:-,15200:circle,15290:-,15300:ld,15350:ld+circle,15390:-,15400:lu,15440:lu+cross,15450:lu,15500:rr,15550:square,15560:-,15600:circle,15690:-,15700:ld,15750:ld+circle,15790:-,15800:lu,15840:lu+cross,15850:lu,15900:rr,15950:square,15960:-,16000:circle,16090:-,16100:ld,16150:ld+circle,16190:-,16200:lu,16240:lu+cross,16250:lu,16300:rr,16350:square,16360:-,16400:circle,16490:-,16500:ld,16550:ld+circle,16590:-,16600:lu,16640:lu+cross,16650:lu,16700:rr,16750:square,16760:-,16800:circle,16890:-,16900:ld,16950:ld+circle,16990:-,17000:lu,17040:lu+cross,17050:lu,17100:rr,17150:square,17160:-,17200:circle,17290:-,17300:ld,17350:ld+circle,17390:-,17400:lu,17440:lu+cross,17450:lu,17500:rr,17550:square,17560:-,17600:circle,17690:-,17700:ld,17750:ld+circle,17790:-,17800:lu,17840:lu+cross,17850:lu,17900:rr,17950:square,17960:-,18000:circle,18090:-,18100:ld,18150:ld+circle,18190:-,18200:lu,18240:lu+cross,18250:lu,18300:rr,18350:square,18360:-,18400:circle,18490:-,18500:ld,18550:ld+circle,18590:-,18600:lu,18640:lu+cross,18650:lu,18700:rr,18750:square,18760:-,18800:circle,18890:-,18900:ld,18950:ld+circle,18990:-,19000:lu,19040:lu+cross,19050:lu,19100:rr,19150:square,19160:-,19200:circle,19290:-,19300:ld,19350:ld+circle,19390:-,19400:lu,19440:lu+cross,19450:lu,19500:rr,19550:square,19560:-,19600:circle,19690:-,19700:ld,19750:ld+circle,19790:-,19800:lu,19840:lu+cross,19850:lu,19900:rr,19950:square,19960:-,20000:circle,20090:-,20100:ld,20150:ld+circle,20190:-,20200:lu,20240:lu+cross,20250:lu,20300:rr,20350:square,20360:-,20400:circle,20490:-,20500:ld,20550:ld+circle,20590:-,20600:lu,20640:lu+cross,20650:lu,20700:rr,20750:square,20760:-,20800:circle,20890:-,20900:ld,20950:ld+circle,20990:-,21000:lu,21040:lu+cross,21050:lu,21100:rr,21150:square,21160:-,21200:circle,21290:-,21300:ld,21350:ld+circle,21390:-",
+  "RAC2_PROFILER_CSV": "{out}/frames.csv"
+ },
+ "limits": {
+  "rss_mb": 3000,
+  "growth_mb": 20,
+  "tolerance": {
+   "memory peak": 200,
+   "memory growth": 30
+  }
+ },
+ "sentinels": [
+  "\\[moby-pass\\].*(within 16 KB of|PAST)",
+  "VUID-",
+  "[Dd]evice lost"
+ ],
+ "expect": [
+  "Radeon"
+ ],
+ "known": {}
+}

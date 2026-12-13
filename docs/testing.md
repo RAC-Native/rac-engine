@@ -23,6 +23,11 @@ scope of its own (8 GB, no swap, a time limit), and judges the game's profiler C
   when speed or memory got worse than the tolerance.
 - **Speed needs a quiet PC.** With another game running, or other processes using more than `others_cpu` cores, the speed is
   `NOT MEASURED` and the verdict `INCOMPLETE`, never `PASS`.
+- **What was run.** Each result records the binary's hash and time, the game's and the engine's commits, and a build made with
+  `RAC_ENGINE_DIR` (said in a `NOTE`: such a run is not the state of the branch).
+- **Memory runs.** Each game also has a `*-memory.json` scenario: 5 minutes of play (18,000 frames), resident memory every
+  second, a fixed ceiling and a growth limit over the last third. The short tours cannot see a steady leak (RAC2's level 3).
+  They judge no speed, so a busy PC does not spoil them.
 - **One heavy job at a time.** `~/.rac-heavy.lock` is the PC's one lock, for every game run and heavy build in every tier:
   `flock ~/.rac-heavy.lock <command>`. The smoke runner takes it by itself (do not wrap it: it would wait for itself), and
   also waits for games started without it.

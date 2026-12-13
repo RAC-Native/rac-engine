@@ -18,6 +18,7 @@ import argparse
 import csv
 import fcntl
 import glob
+import hashlib
 import json
 import os
 import re
@@ -84,20 +85,16 @@ def run(sc, a):
             os.remove(path)
         os.symlink(expand(to, names), path)
     lock = open(LOCK, "a")
+    signal.signal(signal.SIGALRM, lambda *_: not_run("the lock not free after %d s" % a.lock_wait))
+    signal.alarm(a.lock_wait)
+    fcntl.flock(lock, fcntl.LOCK_EX)  # (blocking: in the queue with the others' flock, not behind them all)
+    signal.alarm(0)
     t = time.time()
-    while True:  # one game at a time on this PC: the lock, and no game of a script that does not take it
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            other = {v[0] for v in procs().values()} & GAMES
-            if not other:
-                break
-            fcntl.flock(lock, fcntl.LOCK_UN)
-        except BlockingIOError:
-            other = {LOCK}
-        if time.time() - t > a.lock_wait:
-            print("smoke: not started, still running after %d s: %s\nSMOKE: NOT RUN" % (a.lock_wait, ", ".join(sorted(other))))
-            sys.exit(2)
+    while {v[0] for v in procs().values()} & GAMES:  # (a game started without the lock)
+        if time.time() - t > 300:
+            not_run("a game without the lock still runs: " + ", ".join(sorted({v[0] for v in procs().values()} & GAMES)))
         time.sleep(2)
+    built = provenance(names["game"], binary)  # (now: builds hold the lock too)
     t0 = time.time()
     busy, games, last = [], set(), procs()
     with open(os.path.join(a.out, "log"), "w") as log, open(os.path.join(a.out, "memory.csv"), "w") as mem:
@@ -119,14 +116,34 @@ def run(sc, a):
         finally:
             subprocess.run(["systemctl", "--user", "kill", "--signal=KILL", unit + ".scope"], stderr=subprocess.DEVNULL)
             p.wait()
-    info = {"binary": binary, "commit": head(names["game"]), "exit": p.returncode, "seconds": round(time.time() - t0, 1),
+    info = {"binary": binary, **built, "exit": p.returncode, "seconds": round(time.time() - t0, 1),
             "others_cpu": round(sum(busy) / max(1, len(busy)), 2), "other_games": sorted(games)}
     json.dump(info, open(os.path.join(a.out, "run.json"), "w"), indent=1)
 
 
-def head(d):
-    r = subprocess.run(["git", "-C", d, "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
-    return r.stdout.strip()
+def not_run(why):
+    print("smoke: %s\nSMOKE: NOT RUN" % why)
+    sys.exit(2)
+
+
+def git(d, *args):
+    return subprocess.run(["git", "-C", d, *args], capture_output=True, text=True).stdout.strip()
+
+
+def provenance(game, binary):
+    """what the binary is: its hash and time, the repository's commit, the engine's, and an engine the build took in its place"""
+    cache, override = os.path.join(os.path.dirname(binary), "CMakeCache.txt"), None
+    if os.path.exists(cache):
+        m = re.search(r"^RAC_ENGINE_DIR:[A-Z]*=(.*)$", open(cache, errors="replace").read(), re.M)
+        override = m.group(1) if m else ""
+    with open(binary, "rb") as f:
+        sha = hashlib.file_digest(f, "sha1").hexdigest()[:12]
+    engine = override or os.path.join(game, "engine")
+    there = os.path.isdir(engine)
+    return {"sha1": sha, "built": time.strftime("%F %T", time.localtime(os.path.getmtime(binary))),
+            "commit": git(game, "rev-parse", "--short", "HEAD"), "changed": bool(git(game, "status", "--porcelain", "-uno")),
+            "engine": git(engine, "rev-parse", "--short", "HEAD") if there else None,
+            "engine_changed": bool(git(engine, "status", "--porcelain", "-uno")) if there else None, "engine_override": override}
 
 
 def frames_so_far(out):
@@ -158,6 +175,7 @@ def judge(sc, a):
     def check(name, ok, said, value=None):
         checks[name] = {"result": "NOT MEASURED" if ok is None else "PASS" if ok else "FAIL", "said": said, "value": value}
 
+    clock = sc.get("frame_clock", "csv")  # ("time": a game with no profiler CSV, its frames taken from the run's time)
     frames = []
     try:
         for r in csv.DictReader(open(os.path.join(a.out, "frames.csv"), errors="replace")):
@@ -169,11 +187,20 @@ def judge(sc, a):
     except OSError:
         pass
     wanted = sc["frames"] - start
-    ran = info["exit"] == 0 and len(frames) >= 0.95 * wanted
-    check("ran", ran, "exit %d, %d of %d play frames in %.0f s" % (info["exit"], len(frames), wanted, info["seconds"]))
+    mem = [(int(r["frame"]), float(r["rss_mb"]), float(r["seconds"])) for r in csv.DictReader(open(os.path.join(a.out, "memory.csv")))]
+    if clock == "time":
+        mem = [(int(sc["frames"] * m[2] / info["seconds"]), m[1], m[2]) for m in mem]
+        started = info["exit"] == 0
+        check("ran", started, "exit %d in %.0f s (frames estimated from the time)" % (info["exit"], info["seconds"]))
+    else:
+        started = bool(frames)
+        check("ran", info["exit"] == 0 and len(frames) >= 0.95 * wanted,
+              "exit %d, %d of %d play frames in %.0f s" % (info["exit"], len(frames), wanted, info["seconds"]))
 
     quiet = info["others_cpu"] <= lim.get("others_cpu", 1.5) and not info["other_games"]
-    if not frames:
+    if "frame_ms" not in lim:
+        pass  # (a memory run: its speed is not judged, so it needs no quiet PC)
+    elif not frames:
         check("speed", None, "no play frames")
     else:
         frames.sort()
@@ -184,7 +211,6 @@ def judge(sc, a):
             said += "; the PC was busy: others %.1f cores%s" % (info["others_cpu"], "".join(", " + g for g in info["other_games"]))
         check("speed", good >= lim["frames_within"] if quiet else None, said, round(good, 2))
 
-    mem = [(int(r["frame"]), float(r["rss_mb"])) for r in csv.DictReader(open(os.path.join(a.out, "memory.csv")))]
     play = [m for m in mem if m[0] >= start]
     tail = [m for m in play if m[0] >= start + 2 * wanted / 3]
     if play:
@@ -193,7 +219,7 @@ def judge(sc, a):
     else:
         check("memory peak", None, "no play samples")
     if len({m[0] for m in tail}) >= 5:
-        g = slope(tail)
+        g = slope([m[:2] for m in tail])
         check("memory growth", g <= lim["growth_mb"], "%.0f MB per 1,000 frames in the last third (limit %g)" % (g, lim["growth_mb"]), round(g, 1))
     else:
         check("memory growth", None, "%d samples in the last third" % len(tail))
@@ -212,9 +238,14 @@ def judge(sc, a):
             if b is not None and name in worse and (c["value"] - b) * worse[name] > lim["tolerance"][name]:
                 c["result"], c["said"] = "FAIL", c["said"] + "; worse than the accepted run's %g" % b
     results = {c["result"] for c in checks.values()}
-    verdict = "NOT RUN" if not frames else "FAIL" if "FAIL" in results else "INCOMPLETE" if "NOT MEASURED" in results else "PASS"
+    verdict = "NOT RUN" if not started else "FAIL" if "FAIL" in results else "INCOMPLETE" if "NOT MEASURED" in results else "PASS"
     json.dump({"scenario": sc["name"], "verdict": verdict, "run": info, "checks": checks}, open(os.path.join(a.out, "result.json"), "w"), indent=1)
-    print("smoke %s, %s at %s" % (sc["name"], os.path.basename(info["binary"]), info["commit"]))
+    print("smoke %s, %s %s at %s%s, engine %s%s" % (sc["name"], os.path.basename(info["binary"]), info.get("sha1"), info["commit"],
+          " (changed)" if info.get("changed") else "", info.get("engine"), " (changed)" if info.get("engine_changed") else ""))
+    if info.get("engine_override") is None:
+        print("  NOTE: no CMakeCache.txt beside the binary: its engine is not known for sure")
+    elif info["engine_override"]:
+        print("  NOTE: built with RAC_ENGINE_DIR=%s, not the pinned engine: not the state of the branch" % info["engine_override"])
     for name, c in checks.items():
         print("  %-15s %-12s %s" % (name, c["result"], c["said"]))
     print("SMOKE: " + verdict)
