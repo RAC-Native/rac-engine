@@ -441,7 +441,7 @@ private:
     double mrp_fit_[5] = {};  // n, the sums of q, z, q q, q z
     double mrp_za_ = -480.0, mrp_zb_ = 16777216.0;
     bool mrp_zfit_ = true;
-    Rt* mrp_target(const Rt& like);
+    Rt* mrp_target(const Rt& like, bool keep = false);
     // (the MRP's frame at the window's resolution) set_output_size's box (w | h << 16; 0 none: the replica's scale); the
     // targets' scale now (0 none yet), and since which vsync the box or the display's size asked for another
     std::atomic<std::uint32_t> want_out_{0};
@@ -1036,8 +1036,10 @@ void GsCore::mrp_ao(MrpTarget& t) {
     pass_outside(0, nullptr);
 }
 
-// (the MRP's frame) the target for the frame buffer `like` is: made as large; cleared at its first draw after it was shown
-Rt* GsCore::mrp_target(const Rt& like) {
+// (the MRP's frame) the target for the frame buffer `like` is: made as large; cleared at its first draw after it was shown. The GS
+// clears nothing by itself: with `keep`, that draw blends over the frame as it was (a fade over a scene no longer drawn), its colour
+// is kept and only its depth cleared
+Rt* GsCore::mrp_target(const Rt& like, bool keep) {
     MrpTarget& t = mrp_targets_[like.fbp];
     // (its size: the frame buffer's at the MRP's scale -- the window's, or the replica's before the window gave one)
     const std::uint32_t gw = std::max(1u, like.fbw) * 64;
@@ -1090,6 +1092,7 @@ Rt* GsCore::mrp_target(const Rt& like) {
             return nullptr;
         }
         t.shown = true;
+        t.drawn = false;
     }
     t.rt->rows = std::max(t.rt->rows, like.rows);
     if (t.shown) {  // (its picture shown: the next frame's from clear)
@@ -1105,10 +1108,13 @@ Rt* GsCore::mrp_target(const Rt& like) {
             flush_batch();
             end_rendering();
         }
-        mrp_unshare(t, false);
-        dev_->clear_target(t.rt->color);
+        const bool kept = keep && t.drawn;
+        mrp_unshare(t, kept);
+        if (!kept) {
+            dev_->clear_target(t.rt->color);
+            t.rt->a_forget();
+        }
         dev_->clear_depth(t.depth);
-        t.rt->a_forget();
         t.shown = false;
         t.drawn = true;
     }
@@ -2547,7 +2553,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         for (const auto& [sp, sf] : skip2d)
             if (bits(s.prim, 0, 11) == sp && fbp == sf) return;
     if (mrp_draw) {
-        rt = mrp_target(*rt);
+        rt = mrp_target(*rt, !mrp_3d && bits(s.prim, 6, 1) != 0);  // (PRIM.ABE: blended over what the frame holds)
         if (rt == nullptr) return;
         ++st_mrp_draws_;
         // (the ambient occlusion: due once the 3D is drawn, applied before the first primitive that is not the 3D's -- the EE's 3D
