@@ -1519,6 +1519,25 @@ def session_legs(a, d, arena_mod, scope, only, games):
         s.link.request("revert")
         return out
 
+    def sky_sides(s):
+        """How much of the sky is there on the four sides, seen from 40 units over Ratchet: the part of the picture's top
+        third that is not the clear colour (nearly black), the least of the four."""
+        from PIL import Image
+        p = s.link.request("entities")["entities"][0]["pos"]
+        out = []
+        for yaw in (0.0, 90.0, 180.0, 270.0):
+            s.link.request("camera", pos=[p[0], p[1], p[2] + 40.0], yaw=yaw, pitch=0.0)
+            drawn(s)
+            path = os.path.join(os.path.dirname(s.log), "seen.ppm")
+            if os.path.exists(path):
+                os.remove(path)
+            s.link.request("shot", file=path)
+            s.link.wait_event("shot")
+            im = Image.open(path).convert("L")
+            top = im.crop((0, im.size[1] // 8, im.size[0], im.size[1] * 3 // 8)).tobytes()
+            out.append(sum(x > 16 for x in top) / len(top))
+        return min(out)
+
     def fresh(model, mod, assets, level, label, again=False, look=None):
         """A game started on the same files: its level at its start, or (again) loaded again without an edit."""
         s = game_session.GameSession(model, a.game, assets, mod, level=level, env=headless, prefix=prefix)
@@ -1532,7 +1551,7 @@ def session_legs(a, d, arena_mod, scope, only, games):
             ids = look(out)
             got = in_picture(s, ids)
             print(f"NOTE  {label}: of {len(ids)} mobys away from the game's camera, the held picture shows {len(got)}; not {[i for i in ids if i not in got]}")
-            look_result[label] = (ids, got)
+            look_result[label] = (ids, got, sky_sides(s))
         s.close()
         return out
 
@@ -1604,7 +1623,7 @@ def session_legs(a, d, arena_mod, scope, only, games):
                                               f"the game{', but ' + str(differ) if differ else ''}")
         new = fresh(model, mod, assets, None, "arena_session, a new game", look=lambda g: ["moby:%d" % k for k in range(1, 11)])
         n, apart, off = same_level(again, new)
-        ids, got = look_result["arena_session, a new game"]
+        ids, got, sky = look_result["arena_session, a new game"]
         bad += say(got == ids, f"arena_session: the Arena's crates in the held picture, seen from near with the game's camera at Ratchet's: {len(got)} of {len(ids)}")
         bad += say(n > 50 and not apart and not off, f"arena_session: the level loaded again against a game started on it: {n} "
                                                      f"entities, {len(apart)} in one only {apart[:5]}, {len(off)} elsewhere {off[:5]}")
@@ -1678,8 +1697,9 @@ def session_legs(a, d, arena_mod, scope, only, games):
         new = fresh(model, mod, assets, 0, "veldin_session, a new game", again=True, look=lambda g: sorted(
             (i for i, e in g.items() if e["kind"] == "moby" and "sphere" in e and max(abs(p - q) for p, q in zip(e["pos"], g["hero"]["pos"])) > 60.0))[::5][:40])
         n, apart, off = same_level(again, new)
-        ids, got = look_result["veldin_session, a new game"]
+        ids, got, sky = look_result["veldin_session, a new game"]
         bad += say(len(got) >= 20, f"veldin_session: of {len(ids)} mobys over 60 units from Ratchet, {len(got)} in the held picture, seen from near")
+        bad += say(sky > 0.95, f"veldin_session: the sky on all four sides of the held picture, not only where the game looked: {sky:.0%} at least")
         bad += say(n > 200 and not apart and not off, f"veldin_session: the level loaded again against one loaded again in a game started on it: {n} "
                                                       f"entities, {len(apart)} in one only {apart[:5]}, {len(off)} elsewhere {off[:5]}")
     return bad

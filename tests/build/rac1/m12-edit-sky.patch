@@ -1,0 +1,183 @@
+--- a/src/game/ovl/moby_draw.cpp
++++ b/src/game/ovl/moby_draw.cpp
+@@ -227,6 +227,7 @@
+     v0 = at << 32;
+     a0 = qlo(v[4]);
+     if (g_moby_draw_everywhere_now) {  // (host: no test of the view's; the clipping program)
++        if (lh(s8 + 0x32) <= 0) goto L_2566c0;  // (no draw distance: an object the game never shows)
+         const float y = v[1].v[1], z = v[1].v[2];
+         v[1].v[0] = y;
+         v[1].v[1] = z;
+--- a/src/game/render/mrp_lod.cpp
++++ b/src/game/render/mrp_lod.cpp
+@@ -11,6 +11,7 @@
+ #include <game/ovl/world_cull.h>
+ #include <game/ovl/moby_pass.h>
+ #include <game/ovl/moby_shadows.h>
++#include <game/ovl/sky_levels.h>
+ #include <game/render/mrp_moby_renderer.h>
+ #include <game/render/mrp_pose_memo.h>
+ #include <game/render/mrp_scene.h>
+@@ -643,6 +644,71 @@
+     g_pending.sky_tex.clear();
+ }
+ 
++// orig: (host) see mrp_lod.h
++void mrp_lod_edit_sky(uint64_t frame) {
++    static const bool verify = std::getenv("RAC1_MRP_LOD_VERIFY") != nullptr;
++    static std::array<float, 5> made{};  // (the direction, the aspect)
++    static uint64_t made_frame = ~0ull;
++    uint32_t first = 0, real_end = 0;
++    if (!g_world_mrp || !g_view_debug || vu0::running() || ee_journal_active() || !mrpw::scene_sky_pass(first, real_end)) return;
++    const glm::vec3 f = glm::normalize(g_view_debug_at - g_view_debug_eye);
++    const float aspect = g_render_aspect > 0.0f ? g_render_aspect : 4.0f / 3.0f;
++    const std::array<float, 5> want{f.x, f.y, f.z, aspect, 0.0f};
++    if (frame == made_frame && want == made) return;
++    made = want;
++    made_frame = frame;
++    const glm::vec3 left = glm::normalize(glm::cross(glm::vec3(0.0f, 0.0f, 1.0f), f)), up = glm::cross(f, left);
++    if (verify) {
++        g_verify_ram.assign(ee_get_ram_base(), ee_get_ram_base() + 0x04000000u);
++        g_verify_spr.assign(ee_get_scratchpad_base(), ee_get_scratchpad_base() + 0x4000u);
++    }
++    const Vu0Save vu0_saved(true);
++    const auto hw_saved = eer::hwregs();
++    const WorldVisible vis_saved = world_visible();
++    ee_journal_begin();
++    for (uint32_t k = 0; k < 3; ++k) {  // the camera's rows: forward, left, up
++        swc1(OV(0x00166fd0u) + 4 * k, f[static_cast<int>(k)]);
++        swc1(OV(0x00166fe0u) + 4 * k, left[static_cast<int>(k)]);
++        swc1(OV(0x00166ff0u) + 4 * k, up[static_cast<int>(k)]);
++    }
++    // the picture's tangents, a little wider (the clusters and triangles are kept or left whole by their points)
++    constexpr float kMore = 1.1f;
++    const float fov = glm::radians(60.0f), tx = kMore / render_proj_x(aspect, fov), ty = kMore / render_proj_y(fov);
++    float (*const hook)(float) = g_debug_fov_y_base;
++    g_sky_y_base = ty / (lw(0x0015ed80) != 0 ? 0.756f : 0.775f);  // (projection_setup's y tangent: the hook's x this)
++    g_debug_fov_y_base = &sky_y_base;
++    swc1(OV(0x0016caf0u), tx);
++    projection_setup();
++    g_debug_fov_y_base = hook;
++    render_view_setup();
++    sw(OV(0x001611c0u), first);
++    const uint32_t buf_b = lwu(OV(0x00173e08u)), limit = (first >= buf_b ? buf_b : lwu(OV(0x00173e04u))) + lwu(OV(0x001611ccu));
++    sky_render();
++    const uint32_t end = lwu(OV(0x001611c0u));
++    const bool ok = end > first && end <= limit;
++    std::vector<uint8_t> bytes;
++    std::vector<std::pair<uint64_t, uint32_t>> tex;
++    std::array<float, 16> a{};
++    if (ok) {
++        bytes.resize(end - first);
++        std::memcpy(bytes.data(), ee_ram_ptr(first), bytes.size());
++        mrpw::sky_texture_entries(tex);
++        for (uint32_t k = 0; k < 16; ++k) a[k] = lwc1(OV(0x00166d00u) + 4 * k);
++    }
++    g_st.pages += ee_journal_restore();
++    vu0_saved.restore();
++    eer::hwregs() = hw_saved;
++    world_visible_restore(vis_saved);
++    if (verify) {
++        const bool same = std::memcmp(g_verify_ram.data(), ee_get_ram_base(), g_verify_ram.size()) == 0 &&
++                          std::memcmp(g_verify_spr.data(), ee_get_scratchpad_base(), g_verify_spr.size()) == 0;
++        std::printf("[lod] VERIFY: the edit view's sky made, the memory %s\n", same ? "as before" : "DIFFERS");
++    }
++    if (!ok) return;  // (the part the game's camera saw stays)
++    mrpw::scene_drop_sky_shadow();
++    mrpw::scene_note_shadow(3, first, real_end, first, std::move(bytes), std::move(tex), &a);
++}
++
+ // The 3D effects' shadow (see mrp_lod.h).
+ namespace {
+ struct EffectsShadow {
+--- a/src/game/render/mrp_lod.h
++++ b/src/game/render/mrp_lod.h
+@@ -42,6 +42,10 @@
+ // the level of detail and the fog by the distance from the edit view. Only where the host chooses them (mrp_world_static_lod,
+ // mrp_world_tfrag_lod); the game's passes are not touched
+ extern bool g_mrp_world_everywhere;
++// orig: (host) the edit mode, held: the sky made again as the edit view sees it (the last game frame's, its pass run again in a
++// journal with the camera turned), in place of the part the game's camera had in front. Call it before the picture is prepared;
++// it does nothing while neither the view nor `frame` (the game's) has changed
++void mrp_lod_edit_sky(uint64_t frame);
+ // orig: (host) that distance, for a point in the level's units
+ float mrp_edit_view_distance(float x, float y, float z);
+ // orig: (host) whether the world pass `kind` (0 tfrag, 1 tie, 2 shrub, 3 the sky) needs its shadow run this frame (the LOD slider off 0,
+--- a/src/game/render/mrp_world_scene.cpp
++++ b/src/game/render/mrp_world_scene.cpp
+@@ -2040,6 +2040,22 @@
+     g_shadows.push_back(std::move(s));
+ }
+ 
++// orig: (host) see mrp_world_scene.h
++bool scene_sky_pass(uint32_t& first, uint32_t& end) {
++    for (const PassRange& r : g_passes)
++        if (r.pass == 3) {
++            first = r.first;
++            end = r.end;
++            return true;
++        }
++    return false;
++}
++
++// orig: (host) see mrp_world_scene.h
++void scene_drop_sky_shadow() {
++    g_shadows.erase(std::remove_if(g_shadows.begin(), g_shadows.end(), [](const Shadow& s) { return s.pass == 3; }), g_shadows.end());
++}
++
+ // orig: (host)
+ void sky_texture_entries(std::vector<std::pair<uint64_t, uint32_t>>& out) { sky_texture_entries_at(out, OV(0x0016051cu)); }
+ 
+--- a/src/game/render/mrp_world_scene.h
++++ b/src/game/render/mrp_world_scene.h
+@@ -146,6 +146,10 @@
+ // (`sky_a`: the projection A the sky's shadow ran with, used for its directions)
+ void scene_note_shadow(int pass, uint32_t first, uint32_t end, uint32_t base, std::vector<uint8_t>&& bytes,
+                        std::vector<std::pair<uint64_t, uint32_t>>&& sky_tex = {}, const std::array<float, 16>* sky_a = nullptr);
++// orig: (host) the sky's pass of the last game frame: where its chain starts and ends (false: no sky); and its shadow taken away,
++// for another in its place (the edit mode's, mrp_lod_edit_sky)
++bool scene_sky_pass(uint32_t& first, uint32_t& end);
++void scene_drop_sky_shadow();
+ // orig: (host) the sky asset's texture entries holding a TEX0 now (the per-frame cache 0x28b680 clears and 0x28c3c0 / 0x28c07c
+ // fill): (TEX0, the entry's EE address)
+ void sky_texture_entries(std::vector<std::pair<uint64_t, uint32_t>>& out);
+--- a/src/game/render/mrp_world_static.cpp
++++ b/src/game/render/mrp_world_static.cpp
+@@ -271,7 +271,8 @@
+     // r), (dist - r) - (z - r)); vf7 = t z - (|xy| - k r)): culled when vf3.y < 0, vf3.x >= 0 or vf7 < 0; `zv` the view depth; `clipf`
+     // the "needs clipping" test (vf8 = t z - (|xy| + k r) < 0, or z + r - vf23.x >= 0, or z - r - vf23.y < 0: v1 = vf8 | (vf4 ^ the x sign))
+     bool visible(const StaticSnapshot& S, const float sph[4], float dist, float& zv, bool& clipf) const {
+-        if (g_mrp_world_everywhere) {  // (the edit view)
++        if (g_mrp_world_everywhere) {  // (the edit view; a piece with no draw distance is one the game never shows)
++            if (!(dist > 0.0f)) return false;
+             zv = mrp_edit_view_distance(sph[0], sph[1], sph[2]);
+             clipf = false;
+             return true;
+@@ -509,7 +510,7 @@
+                 const uint32_t b = bounds + 0x20 * i;
+                 ++f.tested[0];
+                 const uint32_t mask = rb(b + 0x18), cell = rb(b + 0x19);
+-                if ((cell >= 0x80 || (mask & S.zone[cell]) == 0) && !g_mrp_world_everywhere) continue;
++                if (g_mrp_world_everywhere ? mask == 0 : cell >= 0x80 || (mask & S.zone[cell]) == 0) continue;
+                 const uint32_t dbits = ru(b + 0x14);
+                 const float dist = scaled(bits_f(static_cast<int32_t>(dbits) < static_cast<int32_t>(S.tie_max) ? dbits : S.tie_max), s);
+                 (void)tmax;
+@@ -568,7 +569,7 @@
+             const uint32_t flags = rh(c.rec + 0x14);
+             if ((flags & 1) != 0) continue;
+             const uint32_t sway = (flags & 6) >> 1;
+-            const bool variant = ru(c.rec + 0x1c) != 0 && s != 0.0f;  // (at the slider's max the far variant is off)
++            const bool variant = ru(c.rec + 0x1c) != 0 && s != 0.0f && !g_mrp_world_everywhere;  // (at the slider's max the far variant is off)
+             const uint32_t bounds = ru(c.rec + 0x18), n = rh(c.rec + 0x16);
+             std::vector<uint32_t> opaque;
+             for (uint32_t i = 0; i < n; ++i) {
+--- a/src/host/edit_mode.cpp
++++ b/src/host/edit_mode.cpp
+@@ -799,6 +799,7 @@
+         g_view_debug_eye = glm::vec3(g_view.pos[0], g_view.pos[1], g_view.pos[2]);
+         g_view_debug_at = g_view_debug_eye + glm::vec3(static_cast<float>(cp * cy), static_cast<float>(cp * sy), static_cast<float>(sp));
+         g_mrp_world_everywhere = g_moby_draw_everywhere;
++        if (g_moby_draw_everywhere) mrp_lod_edit_sky(frame);
+         g_drew_view = true;
+     } else if (g_drew_view && !g_held) {
+         g_view_debug = false;

@@ -8,7 +8,7 @@ What each step writes, and why, is in [modding.md](modding.md), sections 7 and 8
 - Python 3 with Tk (`python3 -c "import tkinter"`).
 - RAC1's assets, as rac1's setup cut them from your NTSC-U disc (`<rac1>/assets`, with `disc/levels/levelNN/`).
 - To edit in the game too: a rac1 checkout with `build/rac1-native`, built with the edit mode (the patches under
-  `tests/build/rac1/`, up to `m11-edit-view.patch`).
+  `tests/build/rac1/`, up to `m12-edit-sky.patch`).
 
 ## Open a level
 
@@ -278,8 +278,16 @@ and on Veldin everything far from Ratchet was black. With `--edit`, and only the
 
 The game's own passes are not changed. `RAC1_EDIT_VIEW_CULLED=1` gives the old picture back. The editor now holds a level five frames after
 its start, when its picture is lit. `arena_session` and `veldin_session` look at far objects from near, in the picture: 10 of the
-Arena's 10 crates and 27 of 37 on Veldin (0 and 0 before; the ten left are hidden behind others, dark or have nothing to draw). The
-sky is still the part the game's camera drew.
+Arena's 10 crates and 27 of 37 on Veldin (0 and 0 before; the ten left are hidden behind others, dark or have nothing to draw).
+
+`tests/build/rac1/m12-edit-sky.patch`, over m11-edit-view:
+
+- **the sky on every side**: while the game is held, the level's own sky code runs again with the edit view's camera, in the memory
+  journal, each time the view turns; its picture takes the place of the part the game's camera had in front. Looked at on Veldin,
+  Kerwan, Blarg, Orxon, Hoven and Kalebo; `veldin_session` measures it on four sides;
+- **what the game never shows stays hidden** (wrong in m11, on Veldin): objects with no draw distance were drawn (a grey wall by the
+  landing pad), and small scenery that has a far stand-in was drawn as that stand-in, large and wrong, near the camera. Now the
+  former are left out and the latter are drawn whole.
 
 ### Risks
 
