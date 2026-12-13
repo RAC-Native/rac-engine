@@ -101,18 +101,22 @@ passes become native. The online thread: unchanged, RAC1 first.
 
 ## 8. Built
 
-**N1 and N2's first half, 2026-12-13.** `rac/facade/scene.h` (the contract) and the opt-in module `scene`:
-`cull_world(level, view)` decides in one pass which ties and shrubs a view draws, with which detail, morph and fade, for any
-aspect, and groups them into instanced draws. It draws nothing yet, and no game uses it yet.
+**N1 and the decision half of N2, 2026-12-13.** `rac/facade/scene.h` (the contract) and the opt-in module `scene`:
+`cull_world(level, view)` decides in one pass which terrain chunks, ties and shrubs a view draws, with which detail, morph and
+fade, for any aspect, and groups them for instanced and indirect draws. It draws nothing yet, and no game uses it yet.
 
 - `tests/scene/run.sh`: made-up levels, seconds. A wide view always contains the narrow one, drawn the same way; nothing with a
   point in the picture is left out.
 - On real data, without running the game: 92 memory snapshots from 18 of RAC1's levels, each at the snapshot's own aspect and
-  2.67 times wider, against a transcription of the decision RAC1's renderer makes today (`static_frame_build`). 39,121 drawn
-  things agree, with the same details and morphs. The differences: 74 ties that the original test keeps although their box is
-  wholly outside the picture (their bounding sphere reaches behind the camera), not drawn here; and 37 shrubs with a fade
-  under 1/128, which the original's integers round to nothing.
-- One pass took at most 18 microseconds on one core (the largest of these levels has 6,840 instances). This is the decision
-  alone, not a frame.
+  2.67 times wider, against a transcription of the decisions RAC1's renderer makes today (`static_frame_build`,
+  `tfrag_decide`). 50,800 drawn things agree, with the same details and morphs. The differences: 74 ties and 167 terrain
+  chunks that the original test keeps although their box is wholly outside the picture (their bounding sphere reaches the
+  camera's plane), not drawn here; and 37 shrubs with a fade under 1/128, which the original's integers round to nothing.
+- The original sends the chunks that cross the picture's edge near the camera to a separate clipping program. The GPU clips by
+  itself, so here they are ordinary chunks; the comparison gives them the detail of their depth on both sides.
+- One pass took at most 26 microseconds on one core. This is the decision alone, not a frame.
 
-Next: the same decision for the terrain, then the world renderer on `rac::gpu::Device`.
+Next: the world renderer on `rac::gpu::Device`.
+
+**Decided (Daino, 2026-12-13):** small rounding differences in the picture are accepted in every game, RAC3 included, as long as
+nothing visible is missing or changed. A game's default still flips only when its check passes (section 5).

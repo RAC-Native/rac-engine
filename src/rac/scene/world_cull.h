@@ -1,7 +1,7 @@
 // rac/scene/world_cull.h: which of a level's world instances a view draws, and how (docs/native-engine.md, N2). One pass over the
 // instances with the view's real frustum and distances: what the PS2 games decided for 4:3 and the ports then decided again for
 // a wide picture. A pure function of its inputs (any thread, any number of views at once); the renderer turns each Group into one
-// instanced draw.
+// instanced draw (the terrain's: one draw a chunk, all with one indirect call).
 #pragma once
 
 #include <rac/facade/scene.h>
@@ -13,7 +13,7 @@ namespace rac::scene {
 
 struct Item {
     std::uint32_t instance = 0;  // in WorldLevel::instances
-    float morph = 0;             // (Tie) 0 its detail as it is .. 1 the next one's shape
+    float morph = 0;             // (Tie) 0 its detail as it is .. 1 the next one's shape; (Terrain) 1: some of its vertices morph
     float alpha = 1;             // (Shrub) its fade
     bool operator==(const Item&) const = default;
 };

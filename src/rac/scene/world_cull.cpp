@@ -30,10 +30,10 @@ struct Frustum {
         if (x < -kx * r || y < -ky * r) return Outside;
         return x >= kx * r && y >= ky * r && c.z - r >= v.near_z ? Inside : Across;
     }
-    // Every corner of the instance's box beyond one same plane
-    bool box_outside(const WorldClass& c, const Placement& p) const {
+    // Every corner of the box, placed, beyond one same plane
+    bool box_outside(const Box& box, const Placement& p) const {
         unsigned all = 0x1f;
-        for (const Vec3& k : c.box) {
+        for (const Vec3& k : box.corner) {
             const Vec3 w{p.ax.x * k.x + p.ay.x * k.y + p.az.x * k.z + p.pos.x, p.ax.y * k.x + p.ay.y * k.y + p.az.y * k.z + p.pos.y,
                          p.ax.z * k.x + p.ay.z * k.y + p.az.z * k.z + p.pos.z};
             const Vec3 e = to_view(w);
@@ -74,10 +74,24 @@ void cull_world(const WorldLevel& level, const View& view, DrawList& out) {
             if (!view.zones.empty() && (in.zone >= view.zones.size() || (view.zones[in.zone] & in.zone_groups) == 0)) continue;
             const Vec3 e = f.to_view(in.bounds.centre);
             const float limit = scaled(std::min(in.distance, c.max_distance), view.draw_distance);
-            if (e.z > limit) continue;
+            const bool terrain = c.kind == WorldKind::Terrain;
+            if (e.z - (terrain ? in.bounds.radius : 0.0f) > limit) continue;  // (a chunk goes when all of it is too far)
             const Frustum::Where w = f.sphere(e, in.bounds.radius);
             if (w == Frustum::Outside) continue;
-            if (w == Frustum::Across && c.kind == WorldKind::Tie && f.box_outside(c, level.placements[i])) continue;
+            if (w == Frustum::Across && c.kind == WorldKind::Tie && f.box_outside(c.box, level.placements[i])) continue;
+            if (terrain) {
+                if (w == Frustum::Across && f.box_outside(level.boxes[c.first_box + (i - c.first_instance)], Placement{})) continue;
+                ++out.visible;
+                const float from = e.z - in.bounds.radius, to = e.z + in.bounds.radius;
+                if (in.far_switch != 0.0f || from >= lod[2]) {
+                    put(Part::Detail2, {i, 0.0f, 1.0f});
+                } else if (to >= lod[2] || from >= lod[1]) {
+                    put(Part::Detail1, {i, to >= lod[2] ? 1.0f : 0.0f, 1.0f});
+                } else {
+                    put(Part::Detail0, {i, to >= lod[0] ? 1.0f : 0.0f, 1.0f});
+                }
+                continue;
+            }
             const float d = std::max(0.0f, e.z);
             Item it{i, 0.0f, 1.0f};
             if (c.kind == WorldKind::Tie) {

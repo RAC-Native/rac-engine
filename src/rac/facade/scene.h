@@ -3,8 +3,8 @@
 // they are today); the engine reads it and never writes it back, so a frame's scene can be read by any thread, drawn once per
 // view (split screen: one scene, several views), saved and compared without the game.
 //
-// First version: the views, the world's instances (ties and shrubs) and the objects (mobys). The terrain comes with the world
-// renderer's own step (N2); sky, water, shadows and effects with N4, the UI with N5.
+// First version: the views, the world (terrain, ties, shrubs) and the objects (mobys). Sky, water, shadows and effects come with
+// N4, the UI with N5.
 //
 // Two lifetimes: WorldLevel is fixed from a level's load to its end (its geometry and tables go to GPU buffers once); Frame is
 // one simulated frame's. Every span points into memory its giver keeps unchanged until the renderer is done with that frame.
@@ -49,6 +49,10 @@ struct View {
 enum class WorldKind : std::uint8_t {
     Tie,    // three details, the first two morphing into the next
     Shrub,  // one detail, faded out at its draw distance; may have a flat stand-in for far away
+    Terrain,  // the ground's chunks: each instance its own mesh, three details, its vertices morphing one by one with their depth
+};
+struct Box {
+    Vec3 corner[8];
 };
 struct WorldClass {
     WorldKind kind = WorldKind::Tie;
@@ -57,16 +61,19 @@ struct WorldClass {
     bool has_far = false;                // (Shrub) a far stand-in exists
     std::uint32_t first_instance = 0, instance_count = 0;  // its instances, one after another in WorldLevel::instances
     float max_distance = 3.0e38f;        // no instance is drawn farther, whatever its own distance
-    // (Tie) depth up to which detail 0 is plain, 0 morphs into 1, 1 morphs into 2; beyond the last: detail 2
+    // (Tie) depth up to which detail 0 is plain, 0 morphs into 1, 1 morphs into 2; beyond the last: detail 2.
+    // (Terrain) depth up to which a vertex is detail 0's plain, 0 morphs into 1, 1's; beyond the last: detail 2's
     float lod[3] = {};
-    Vec3 box[8];                         // its bounds' corners, in its own space
-    std::uint32_t mesh = 0;              // the renderer's, from the level's load
+    Box box;                             // (Tie) its bounds' corners, in its own space
+    std::uint32_t first_box = 0;         // (Terrain) its chunks' boxes, in the world: WorldLevel::boxes from here on
+    std::uint32_t mesh = 0;              // the renderer's, from the level's load (Terrain: its first chunk's)
 };
 // What the decision reads of an instance: 32 bytes, apart from its placement
 struct WorldInstance {
     Sphere bounds;                       // in the world
     float distance = 0;                  // its draw distance
-    float far_switch = 0;                // (Shrub with has_far) the depth where the stand-in starts to replace it; 0: always it
+    float far_switch = 0;                // (Shrub with has_far) the depth where the stand-in starts to replace it; 0: always it.
+                                         // (Terrain) not 0: drawn in detail 2 whatever its depth
     std::uint8_t zone = 0, zone_groups = 0xff;  // seen when View::zones[zone] has one of the groups
     std::uint16_t pad = 0;
     std::uint32_t colours = 0;           // its first colour in the level's table (kept on the GPU; Frame::relit says what changed)
@@ -75,7 +82,8 @@ static_assert(sizeof(WorldInstance) == 32);
 struct WorldLevel {
     std::span<const WorldClass> classes;
     std::span<const WorldInstance> instances;
-    std::span<const Placement> placements;  // as many as instances
+    std::span<const Placement> placements;  // as many as instances (Terrain: not read, its meshes are in the world)
+    std::span<const Box> boxes;             // the terrain's chunks'
     std::uint32_t generation = 0;           // another number for another level: the renderer loads its buffers again
 };
 

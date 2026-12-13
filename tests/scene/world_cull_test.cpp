@@ -20,13 +20,14 @@ struct Level {
     std::vector<WorldClass> classes;
     std::vector<WorldInstance> instances;
     std::vector<Placement> placements;
-    WorldLevel view() const { return {classes, instances, placements, 1}; }
+    std::vector<Box> boxes;
+    WorldLevel view() const { return {classes, instances, placements, boxes, 1}; }
     WorldClass& add_class(WorldKind k, float half) {
         WorldClass c;
         c.kind = k;
         c.first_instance = static_cast<std::uint32_t>(instances.size());
         c.lod[0] = 20, c.lod[1] = 40, c.lod[2] = 80;
-        for (int i = 0; i < 8; ++i) c.box[i] = {(i & 1) ? half : -half, (i & 2) ? half : -half, (i & 4) ? half : -half};
+        for (int i = 0; i < 8; ++i) c.box.corner[i] = {(i & 1) ? half : -half, (i & 2) ? half : -half, (i & 4) ? half : -half};
         return classes.emplace_back(c);
     }
     WorldInstance& add(Vec3 at, float half, float distance) {
@@ -87,6 +88,32 @@ void shrubs() {
     bool faded = false, order = true;
     for (const Group& g : d.groups) order &= !(faded && !g.faded), faded |= g.faded;
     check(faded && order, "the faded groups after the opaque ones");
+}
+
+void terrain() {
+    Level L;
+    L.add_class(WorldKind::Terrain, 0);
+    const float zs[] = {10, 20, 30, 40, 60, 80, 90, 101, 60, 103};
+    for (float z : zs) {
+        L.add({0, 0, z}, 1.0f, 100);
+        Box b;
+        for (int i = 0; i < 8; ++i) b.corner[i] = {(i & 1) ? 1.0f : -1.0f, (i & 2) ? 1.0f : -1.0f, z + ((i & 4) ? 1.0f : -1.0f)};
+        L.boxes.push_back(b);
+    }
+    L.instances[8].far_switch = 1;
+    View v;
+    DrawList d;
+    cull_world(L.view(), v, d);
+    const auto is = [&](std::uint32_t i, Part p, float m) { const Item* x = find(d, i, p); return x != nullptr && x->morph == m; };
+    check(d.visible == 9 && is(0, Part::Detail0, 0) && is(1, Part::Detail0, 1) && is(2, Part::Detail0, 1), "terrain: near");
+    check(is(3, Part::Detail0, 1) && is(4, Part::Detail1, 0) && is(5, Part::Detail1, 1) && is(6, Part::Detail2, 0), "terrain: middle, far");
+    check(is(7, Part::Detail2, 0) && is(8, Part::Detail2, 0) && !find(d, 9, Part::Detail2), "terrain: the last still reaching in, one always far, one gone");
+    // a chunk whose sphere reaches into the picture, its box beside it
+    v.eye = {3, 0, 9.5f};
+    v.tan_x = 0.3f;
+    L.instances[0].bounds.radius = 6;
+    cull_world(L.view(), v, d);
+    check(!find(d, 0, Part::Detail0), "terrain: its own box decides at the edge");
 }
 
 void zones_and_views() {
@@ -165,6 +192,7 @@ void random_levels() {
 int main() {
     details();
     shrubs();
+    terrain();
     zones_and_views();
     random_levels();
     std::printf(g_bad == 0 ? "scene: all checks passed\n" : "scene: %d failed\n", g_bad);
