@@ -2,18 +2,19 @@
 // The effects' vertices (rac/scene/effect_renderer.h), six a quad
 struct Quad {
     float at[3];
-    uint flags;  // 1 facing, 2 a line, 4 it adds, 8 it has a texture
+    uint flags;  // 1 facing, 2 a line, 4 it adds, 8 it has a texture, 16 a ribbon
     float corner[12];
     uint rgba[4];
     float uv[8];
     float fade[4];
-    float nearest, ease, width;
+    float nearest, ease, width;  // (ease: a ribbon's width at its end)
     uint layer;
 };
 layout(std430, binding = 0) readonly buffer Quads { Quad quads[]; };
 layout(push_constant) uniform Push {
     mat4 clip;
     vec4 plane;  // what one unit across and one up are in clip space; the nearest depth
+    vec4 eye;
 };
 layout(location = 0) out vec2 uv;
 layout(location = 1) out vec4 colour;
@@ -28,8 +29,8 @@ void main() {
     float z = middle.w;
     float seen = min((z - quads[i].fade[0]) * quads[i].fade[1], (quads[i].fade[2] - z) * quads[i].fade[3]);
     how = uvec2(flags, quads[i].layer);
-    uint k = (flags & 2u) != 0u ? c >> 1 : c;  // (a line: its ends are corners 0 and 1, two vertices each)
-    uv = vec2(quads[i].uv[2 * k], quads[i].uv[2 * k + 1]);
+    uint k = (flags & 18u) != 0u ? c >> 1 : c;  // (a line, a ribbon: their ends are corners 0 and 1, two vertices each)
+    uv = vec2(quads[i].uv[2 * c], quads[i].uv[2 * c + 1]);
     colour = unpackUnorm4x8(quads[i].rgba[k]) * (255.0 / 128.0);
     colour.a *= clamp(seen, 0.0, 1.0);
     vec3 arm = vec3(quads[i].corner[3 * k], quads[i].corner[3 * k + 1], quads[i].corner[3 * k + 2]);
@@ -39,6 +40,12 @@ void main() {
         gl_Position = middle;
         gl_Position.xy += arm.xy * plane.xy * (z / (z + quads[i].ease));
     } else {
+        if ((flags & 16u) != 0u) {
+            vec3 along = vec3(quads[i].corner[3] - quads[i].corner[0], quads[i].corner[4] - quads[i].corner[1], quads[i].corner[5] - quads[i].corner[2]);
+            vec3 side = cross(along, at - eye.xyz);
+            float l = length(side);
+            if (l > 0.0) arm += side * (((c & 1u) != 0u ? -1.0 : 1.0) * (k == 0u ? quads[i].width : quads[i].ease) / l);
+        }
         gl_Position = clip * vec4(at + arm, 1.0);
         if ((flags & 2u) != 0u) {
             uint o = 1u - k;

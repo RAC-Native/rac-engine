@@ -683,6 +683,8 @@ void effects(gpu::Device& dev) {
     add({0, 5, 10}, 2, 0x80808080u, true, Shape::Facing).ease = 10;  // half its size
     EffectQuad& line = add({0, -6, 10}, 0, 0x80000080u, false, Shape::Line);
     line.corner[0] = {-3, 0, 0}, line.corner[1] = {3, 0, 0}, line.rgba[1] = 0x80800000u, line.width = 0.05f;
+    EffectQuad& ribbon = add({8, -4, 10}, 0, 0x80808080u, false, Shape::Ribbon);
+    ribbon.corner[0] = {0, -2, 0}, ribbon.corner[1] = {0, 2, 0}, ribbon.rgba[1] = 0x80008000u, ribbon.width = 1, ribbon.width_end = 0.5f;
     for (const bool reversed : {true, false}) {
         View view;
         view.right = {1, 0, 0}, view.up = {0, -1, 0}, view.forward = {0, 0, 1};
@@ -714,6 +716,8 @@ void effects(gpu::Device& dev) {
         check(is(to(0.8f, 5), 255, 255, 255) && is(to(1.2f, 5), 0, 0, 0), "the size of one that faces the view, eased");
         check(is(to(-2, -6.3f), 212, 0, 43, 10) && is(to(2, -5.7f), 43, 0, 212, 10), "a line, from one colour to the other");
         check(is(to(0, -6.7f), 0, 0, 0) && is(to(0, -5.3f), 0, 0, 0), "its width");
+        check(is(to(8.7f, -5.6f), 230, 255, 230, 14), "a ribbon turned to the eye, white at its start");
+        check(is(to(8.7f, -2.3f), 0, 0, 0) && is(to(8.3f, -2.4f), 26, 255, 26, 16), "narrower, and green, at its end");
     }
     dev.wait_idle();
 }
