@@ -52,7 +52,7 @@ struct Light {
     std::string id;
     bool has_was = false;
     float was[3] = {0.0f, 0.0f, 0.0f};
-    Src src;
+    Src src{};
 };
 
 // "emit <tie|shrub|moby> <class> <offset> <r g b> <intensity> <radius> [flicker] [down] [aim dx dy dz cone] [joint n] [id ...]
@@ -73,7 +73,7 @@ struct Emit {
     std::string id;
     bool has_was = false;
     float was[3] = {0.0f, 0.0f, 0.0f};
-    Src src;
+    Src src{};
 };
 
 enum MatType : int { MAT_EMISSIVE = 0, MAT_METAL, MAT_WET, MAT_PUDDLE, MAT_LAVA, MAT_WATER, MAT_MUD, MAT_QUICKSAND, MAT_GRASS, MAT_COUNT };
@@ -88,7 +88,7 @@ struct Surface {
     float p[3] = {0.0f, 0.0f, 0.0f};  // a material's parameters (material_params names them)
     float glow = 0.0f, glow_threshold = 0.0f;  // a material's glow (0: none)
     bool global = false;
-    Src src;
+    Src src{};
 };
 struct MatParam {
     const char* name;
@@ -115,19 +115,19 @@ struct Particles {
     float lo[3] = {0.0f, 0.0f, 0.0f}, hi[3] = {0.0f, 0.0f, 0.0f};
     bool keep = false;
     bool on = true;  // (an editor's: off - not written)
-    Src src;
+    Src src{};
 };
 
 // "interior x0 y0 z0 x1 y1 z1": a box the sun does not reach
 struct Interior {
     float lo[3] = {0.0f, 0.0f, 0.0f}, hi[3] = {0.0f, 0.0f, 0.0f};
-    Src src;
+    Src src{};
 };
 
 // the lines of one value
 struct Sun {
     bool on = false;
-    float az = 0.0f, el = 0.0f;  // degrees
+    float az = 0.0f, el = 45.0f;  // degrees
 };
 struct Sky {
     bool on = false;

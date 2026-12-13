@@ -351,17 +351,25 @@ shipped one); the tools are the game's debug menu, on the game's window, one val
 base). The game reads the base, then each mod's layer in load order, and an entry of a later layer replaces the entry with
 the same key:
 
-| entry | key |
+| entry | what it replaces in the layers below |
 |---|---|
-| `light` | its `id <name>` (new, optional; the editor writes one on every light it adds); a line without one: its file and its place among the file's lights |
-| `emit` | kind, class and, with several lines for one class, `id <name>` or its place among them |
-| `emissive`, `material` | kind, class, texture (the rule `classes.txt` already follows against a level's file) |
+| `light` | the one with the same `id <name>` (new, optional), or the one whose place its `was <x y z>` names; with neither the line adds a lamp |
+| `emit` | the same, among the lines of its kind and class (`was`: the offset) |
+| `emissive`, `material` | the same kind, class and texture (either word replaces either) |
 | `sun`, `sun_rays`, `sun_rays_strength`, `sky`, `rain` | the line's word |
-| `particles` | kind |
-| `noauto` | class |
+| `particles` | every earlier layer's line of that kind (a file may have several: levels 09 and 18 do) |
+| `interior` | the same box |
+| `interior_set`, `noauto` | the number |
 
+(`was` in place of the first design's "place among the file's lights": a place number would name another lamp as soon as the
+shipped file gained one.) Inside one file nothing replaces anything, as in rac1 today. The entry replaced keeps its position in
+the list, so the shaders' slots do not move,
 and `remove <key>` drops an entry of an earlier layer (a shipped lamp a mod does not want). A mod therefore holds only what
 it changes, and a fix to the shipped files still reaches the players of the mod.
+
+**The writer (built).** Line by line: a line whose entry was not edited keeps its bytes and its line ending, whatever its numbers'
+form (rac1's Save rounded every entry's); an edited entry goes back to the line it came from, a mod's layer included; a new one
+to the base file; deleting an entry that had replaced an earlier layer's writes a `remove`.
 
 **2. One reader, in the engine.** The format, the merge and the writer that keeps comments, order and numbers
 (`ps2fpu::NearestScope`) move from rac1's `mrp_lighting.cpp` to an engine module (`rac::look`, opt-in, beside

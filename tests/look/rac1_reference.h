@@ -79,7 +79,7 @@ struct MatParam {
     float def, lo, hi;
 };
 struct NearestScope {};
-struct SunFile { bool on = false; float az = 0.0f, el = 0.0f; } g_sun_file;
+struct SunFile { bool on = false; float az = 0.0f, el = 45.0f; } g_sun_file;
 bool g_sun_rays_off = false, g_sun_snap = false;
 float g_sun_rays_strength = 1.0f;
 int g_user_light_selected = -1;
