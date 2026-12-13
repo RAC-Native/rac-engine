@@ -1,5 +1,6 @@
 // rac::edit with a stand-in game: the clock's frames, and the link's lines through a real socket on 127.0.0.1.
 #include <rac/edit/edit_link.h>
+#include <rac/edit/edit_overlay.h>
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -7,6 +8,7 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -122,9 +124,67 @@ static void link_tests() {
     CHECK(!link.is_open());
 }
 
+// The overlay: a view looking down +x from the origin (GL: the view's -z), 90 degrees across, on a 200 x 100 picture
+static void overlay_tests() {
+    // view: x_view = -y, y_view = z, z_view = -x; projection: 90 degrees vertical, aspect 2, near 0.1, far 100
+    const double n = 0.1, f = 100.0;
+    const double sx = 1.0 / 2.0, sy = 1.0;  // (1 / (aspect tan 45), 1 / tan 45)
+    float m[16] = {};
+    // columns of proj * view: world x -> clip (0, 0, -(f+n)/(f-n) * -1 ..): built row by row
+    // clip.x = sx * (-y); clip.y = sy * z; clip.z = -(f+n)/(f-n) * (-x) - 2fn/(f-n); clip.w = x
+    m[4 + 0] = static_cast<float>(-sx);                 // (y -> clip x)
+    m[8 + 1] = static_cast<float>(sy);                  // (z -> clip y)
+    m[0 + 2] = static_cast<float>((f + n) / (f - n));   // (x -> clip z)
+    m[12 + 2] = static_cast<float>(-2.0 * f * n / (f - n));
+    m[0 + 3] = 1.0f;                                    // (x -> clip w)
+    const float rect[4] = {0, 0, 200, 100};
+    rac::edit::Overlay o;
+    o.begin(m, rect, 200, 100);
+    float x = 0, y = 0;
+    const float ahead[3] = {10, 0, 0}, behind[3] = {-10, 0, 0}, up_left[3] = {10, 10, 10};
+    CHECK(o.project(ahead, x, y) && std::fabs(x - 100) < 1e-3f && std::fabs(y - 50) < 1e-3f);
+    CHECK(o.project(up_left, x, y) && std::fabs(x - 50) < 1e-3f && std::fabs(y - 0) < 1e-3f);  // (+y is left, +z up)
+    CHECK(!o.project(behind, x, y) && std::fabs(o.depth(ahead) - 10) < 1e-3f);
+    // a line from behind the view to ahead of it: only its part in front, ending at the picture's centre
+    o.line(behind, ahead, 0xffffffffu);
+    CHECK(o.segments().size() == 1);
+    // a line wholly behind: nothing
+    const float behind2[3] = {-5, 1, 1};
+    o.line(behind, behind2, 0xffffffffu);
+    CHECK(o.segments().size() == 1);
+    // a line leaving the picture: cut at its edge
+    o.clear();
+    const float a[3] = {10, 0, 0}, b[3] = {10, -40, 0};  // (to the right, past x = 200)
+    o.line(a, b, 0xffffffffu, 3.0f);
+    CHECK(o.segments().size() == 1 && std::fabs(o.segments()[0].x1 - 200) < 1e-3f && std::fabs(o.segments()[0].y1 - 50) < 1e-3f &&
+          o.segments()[0].width == 3.0f);
+    // a box ahead: its 12 edges, all on the picture
+    o.clear();
+    const float lo[3] = {9, -1, -1}, hi[3] = {11, 1, 1};
+    o.box(lo, hi, rac::edit::colour::kTrigger);
+    CHECK(o.segments().size() == 12);
+    for (const rac::edit::Segment& s : o.segments())
+        CHECK(s.x0 >= 0 && s.x0 <= 200 && s.y0 >= 0 && s.y0 <= 100 && s.rgba == rac::edit::colour::kTrigger);
+    // a sphere: three circles of 24; a path of 4 points: 3; the gizmo: 3 arrows of 3 strokes and a square of 4
+    o.clear();
+    o.sphere(ahead, 1.0f, 0xffffffffu);
+    CHECK(o.segments().size() == 72);
+    o.clear();
+    o.path({{{10, 0, 0}}, {{10, 1, 0}}, {{11, 1, 0}}, {{11, 1, 1}}}, rac::edit::colour::kPath);
+    CHECK(o.segments().size() == 3);
+    o.clear();
+    o.gizmo(ahead, 1.0f);
+    CHECK(o.segments().size() == 13);
+    // the view's rectangle within a larger picture (letterboxed): the centre moves with it
+    const float rect2[4] = {20, 10, 160, 80};
+    o.begin(m, rect2, 200, 100);
+    CHECK(o.project(ahead, x, y) && std::fabs(x - 100) < 1e-3f && std::fabs(y - 50) < 1e-3f && o.segments().empty());
+}
+
 int main() {
     clock_tests();
     link_tests();
+    overlay_tests();
     std::printf(g_failed == 0 ? "edit: all passed\n" : "edit: %d failed\n", g_failed);
     return g_failed == 0 ? 0 : 1;
 }
