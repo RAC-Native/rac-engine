@@ -909,7 +909,7 @@ void ui(gpu::Device& dev) {
     add(24, 24, 0x40800000u, Mix::Takes);
     add(40, 24, 0x40808080u, Mix::Adds);
     UiBatch& clipped = add(56, 24, 0x80808080u, Mix::Covers, Side::Right);
-    clipped.clip[0] = 56;
+    clipped.clip[0] = 56, clipped.clip[3] = 24;
     UiBatch& cut = add(8, 40, 0x80808080u, Mix::Covers, Side::Middle, 0, 2, 4);
     cut.cut = 0.5f;
     add(24, 40, 0x80808080u, Mix::Covers, Side::Middle, 1, 0, 1);  // a cell of one texel, linear: none of its neighbour
@@ -926,7 +926,7 @@ void ui(gpu::Device& dev) {
     for (const gpu::Rect& area : areas)
         for (int slot = 0; slot < 2; ++slot) {
             UiDrawList list;
-            list.width = 64, list.height = 48, list.spread = slot == 0 ? 1.0f : 0.5f;
+            list.width = 64, list.height = 48, list.spread = slot == 0 ? 1.0f : 0.5f, list.rows_up = area.x != 0 && slot == 1;
             list.vertices = v, list.batches = b;
             dev.wait_slot(slot);
             dev.begin_slot(slot);
@@ -951,13 +951,13 @@ void ui(gpu::Device& dev) {
             check(is(at(32, 8), 128, 0, 127, 3), "the middle, one over the other");
             check(is(at(5, 24), 255, 0, 0) && is(at(7, 24), 0, 255, 0) && is(at(9, 24), 0, 0, 255) && is(at(11, 24), 64, 64, 64, 3), "a texture");
             check(is(at(24, 24), 255, 255, 127, 3) && is(at(40, 24), 128, 128, 128, 3), "light taken, light added");
-            check(is(at(54, 24, Side::Right), 0, 0, 0) && is(at(58, 24, Side::Right), 255, 255, 255), "a clip that goes with its batch");
+            check(is(at(54, 22, Side::Right), 0, 0, 0) && is(at(58, 22, Side::Right), 255, 255, 255) && is(at(58, 26, Side::Right), 0, 0, 0), "a clip that goes with its batch");
             check(is(at(6, 40), 0, 0, 255) && is(at(10, 40), 0, 0, 0), "cut where there is little of it");
             check(is(at(27.5f, 40), 255, 0, 0), "a cell keeps its neighbour out");
             check(is(at(40, 40), 0, 64, 0, 3) && is(at(56, 40), 255, 0, 0), "one's colour, the other's alpha");
             check(is(at(0.5f, 47, Side::Fill), 255, 0, 255) && is(at(63.5f, 47, Side::Fill), 255, 0, 255), "from side to side");
             const UiPlace m = ui_place(list, Side::Middle, w, h), l = ui_place(list, Side::Left, w, h);
-            check(std::abs(m.x[0] - m.y[0]) < 1.0e-4f * m.x[0], "the sheet keeps its shape");
+            check(std::abs(m.x[0] - std::abs(m.y[0])) < 1.0e-4f * m.x[0], "the sheet keeps its shape");
             check(w < h ? l.x[1] == m.x[1] && m.y[1] > 0 : slot == 0 ? std::abs(l.x[1]) <= 0.5f : std::abs(l.x[1] - m.x[1] / 2) <= 0.5f, "as far to the side as asked");
             if (area.x != 0) check(is(back[static_cast<std::size_t>(area.y) * W + static_cast<std::size_t>(area.x) - 1], 0, 0, 0), "nothing outside its area");
         }

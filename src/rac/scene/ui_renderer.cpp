@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace rac::scene {
@@ -30,6 +31,7 @@ UiPlace ui_place(const UiDrawList& list, UiBatch::Side side, float w, float h) {
     const float aside = std::round((w - sw) / 2 * std::clamp(list.spread, 0.0f, 1.0f));
     if (side == Side::Left) p.x[1] -= aside;
     if (side == Side::Right) p.x[1] += aside;
+    if (list.rows_up) p.y[0] = -p.y[0], p.y[1] = h - p.y[1];
     return p;
 }
 
@@ -66,7 +68,8 @@ bool UiRenderer::draw(const gpu::Rect& area, const UiDrawList& list) {
         // (a pixel is in where its middle is)
         const auto edge = [](float v, float most) { return static_cast<std::int32_t>(std::ceil(std::clamp(v, 0.0f, most) - 0.5f)); };
         const std::int32_t x0 = edge(s.clip[0] * p.x[0] + p.x[1], w), x1 = edge(s.clip[2] * p.x[0] + p.x[1], w);
-        const std::int32_t y0 = edge(s.clip[1] * p.y[0] + p.y[1], h), y1 = edge(s.clip[3] * p.y[0] + p.y[1], h);
+        std::int32_t y0 = edge(s.clip[1] * p.y[0] + p.y[1], h), y1 = edge(s.clip[3] * p.y[0] + p.y[1], h);
+        if (list.rows_up) std::swap(y0, y1);
         if (x1 <= x0 || y1 <= y0) continue;
         r.dev.set_scissor({area.x + x0, area.y + y0, static_cast<std::uint32_t>(x1 - x0), static_cast<std::uint32_t>(y1 - y0)});
         const EffectTexture* t = s.texture >= 0 && static_cast<std::size_t>(s.texture) < r.textures.size() ? &r.textures[static_cast<std::size_t>(s.texture)] : nullptr;
