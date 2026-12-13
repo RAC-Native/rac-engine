@@ -3545,7 +3545,9 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             }
             if (hx1 <= hx0 || hy1 <= hy0) return;  // (no pixel can pass)
             const auto sx = static_cast<std::int32_t>(std::floor(static_cast<float>(hx0) * fx)), sy = static_cast<std::int32_t>(std::floor(static_cast<float>(hy0) * fy));
-            const auto ex = static_cast<std::int32_t>(std::ceil(static_cast<float>(hx1) * fx)), ey = static_cast<std::int32_t>(std::ceil(static_cast<float>(hy1) * fy));
+            // (to the sprite's far edge: its pixels are those from (x + 0.5) times the scale -- gs_vert.glsl's -- to (x1 + 0.5) times it. Cut at
+            // x1 times it, each strip left its last half GS pixel undarkened: a light line down the shadows every 32 pixels)
+            const auto ex = static_cast<std::int32_t>(std::ceil((static_cast<float>(hx1) + 0.5f) * fx)), ey = static_cast<std::int32_t>(std::ceil((static_cast<float>(hy1) + 0.5f) * fy));
             const std::int32_t nx0 = std::max(k.sc.x, sx), ny0 = std::max(k.sc.y, sy);
             const std::int32_t nx1 = std::min(k.sc.x + static_cast<std::int32_t>(k.sc.w), ex), ny1 = std::min(k.sc.y + static_cast<std::int32_t>(k.sc.h), ey);
             if (nx1 <= nx0 || ny1 <= ny0) return;
