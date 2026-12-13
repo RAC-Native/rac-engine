@@ -15,7 +15,22 @@ struct Seen {  // world.vert's
     std::uint32_t instance, colours;
     float morph;
     std::uint32_t alpha_clear;
+    float sway_x, sway_y;
 };
+// The lean of a thing the wind moves, `d2` the square of its distance from the eye. The phase's multipliers are the original's
+void sway_of(const Wind& w, const WorldClass& c, std::uint32_t phase, float d2, float& x, float& y) {
+    x = y = 0;
+    if (c.sway == 0 || d2 >= w.reach * w.reach) return;
+    constexpr float kTurn = 6.2831853f / 256.0f;
+    const auto angle = [&](std::uint32_t of, float speed) {  // (over two turns, which is where the halves close too)
+        return std::fmod(static_cast<float>(of * phase & 511u) + std::fmod(w.time, 512.0f) * speed, 512.0f) * kTurn;
+    };
+    const float a = angle(67, 1), b = angle(123, c.sway > 1 ? 2.0f : 1.0f);
+    const float gust = w.lean * (1.0f - w.gusts + w.gusts * std::sin(a) * std::sin(0.5f * a));
+    const float much = (1.0f - d2 / (w.reach * w.reach)) * (c.sway > 1 ? 1.0f : w.stiff);
+    x = (std::cos(b) * w.flutter + gust * w.gust_x) * much;
+    y = (std::sin(0.5f * b) * w.flutter + gust * w.gust_y) * much;
+}
 std::uint32_t unorm16(float v) { return static_cast<std::uint32_t>(std::clamp(v, 0.0f, 1.0f) * 65535.0f + 0.5f); }
 
 }  // namespace
@@ -38,6 +53,7 @@ struct WorldRenderer::Impl {
     std::vector<Range> ranges;
     std::vector<Mesh> meshes;
     std::vector<Texture> textures;
+    Wind wind;
     float cutout = 0;
     Stats stats;
 
@@ -110,8 +126,9 @@ bool WorldRenderer::load(const WorldLevel& level, const WorldMeshes& m, std::str
     return ok;
 }
 
-void WorldRenderer::begin_frame(int slot, std::span<const Relit> relit) {
+void WorldRenderer::begin_frame(int slot, std::span<const Relit> relit, const Wind& wind) {
     Impl& r = *p_;
+    r.wind = wind;
     r.now = slot;
     r.used = 0;
     r.stats = {};
@@ -148,7 +165,13 @@ bool WorldRenderer::draw(const View& view, const DrawList& list) {
             const Vec3& at = kind == WorldKind::Shrub ? r.level.placements[it.instance].pos : in.bounds.centre;
             const float z = (at.x - view.eye.x) * view.forward.x + (at.y - view.eye.y) * view.forward.y + (at.z - view.eye.z) * view.forward.z;
             const float left = fog_left(push, z);
-            out[i] = {it.instance, in.colours, it.morph, unorm16(it.alpha) | unorm16(left) << 16};
+            float sx = 0, sy = 0;
+            if (const WorldClass& c = r.level.classes[g.cls]; c.sway != 0 && g.part != Part::Far) {
+                const Vec3& p = r.level.placements[it.instance].pos;
+                const float x = p.x - view.eye.x, y = p.y - view.eye.y, h = p.z - view.eye.z;
+                sway_of(r.wind, c, in.phase, x * x + y * y + h * h, sx, sy);
+            }
+            out[i] = {it.instance, in.colours, it.morph, unorm16(it.alpha) | unorm16(left) << 16, sx, sy};
         }
     }
     r.used += list.items.size();

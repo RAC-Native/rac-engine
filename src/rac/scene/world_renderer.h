@@ -105,7 +105,7 @@ public:
     // classes by draw: kept by the caller. False: the device gave no memory
     bool load(const WorldLevel& level, const WorldMeshes& meshes, std::string& error);
     // Before a frame's draws, its slot already waited for (Device::wait_slot)
-    void begin_frame(int slot, std::span<const Relit> relit);
+    void begin_frame(int slot, std::span<const Relit> relit, const Wind& wind = {});
     // What `list` holds (cull_world of the loaded level and this view). Once per view of the frame. False: out of memory
     bool draw(const View& view, const DrawList& list);
     const Stats& stats() const;  // since begin_frame
