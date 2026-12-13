@@ -140,6 +140,22 @@ struct Object {
     Vec3 ambient{1, 1, 1};
     std::uint8_t views = 0xff;       // a bit per ViewId: drawn there
 };
+// The sky, round the eye wherever it goes: its parts one over the other in their order, farther than everything
+struct SkySprite {        // a star: a square that faces the view, its light added to what is behind
+    Vec3 to;              // where it is from the eye, in any unit,
+    float size = 0;       // half its diagonal in the same unit
+    float turn = 0;       // radians
+    std::uint32_t rgba = 0x80808080u;  // 0x80 = 1.0
+    std::int32_t texture = -1;         // the renderer's, from the level's load; -1: none
+};
+struct SkyPart {
+    std::int32_t shell = -1;  // the renderer's, from the level's load; -1: the stars, all of them
+    Vec3 x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1};  // how it is turned: the world's directions of its own axes
+};
+struct Sky {
+    std::span<const SkyPart> parts;
+    std::span<const SkySprite> sprites;
+};
 // The game's own shadows, as volumes: each reaches from its caster through what it falls on, and what lies inside is darkened.
 // Triangles in the world, three points each: `front` where the frame's view goes into a volume, `back` where it comes out (the
 // game's own choice for each face, whatever its winding)
@@ -156,6 +172,7 @@ struct Frame {
     std::span<const Relit> relit;
     Wind wind;
     Shadows shadows;
+    Sky sky;
 };
 
 }  // namespace rac::scene
