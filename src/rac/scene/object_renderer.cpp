@@ -209,7 +209,7 @@ bool ObjectRenderer::draw(const View& view, const ObjectList& list) {
                 gpu::PipeKey key;
                 key.vs = r.vert;
                 key.fs = r.world + (fringe ? kWorldFringeFrag : cutout && !g.mixed ? kWorldCutoutFrag : kWorldFrag);
-                key.depth_test = kGreaterOrEqual;
+                key.depth_test = depth_test_of(view);
                 // (a mixed object hides its own far side, as the original's: only what its textures let through does not cover)
                 key.depth_write = !blend && !fringe && !(g.mixed && cutout);
                 key.cull = a.two_sided ? 0 : 1;

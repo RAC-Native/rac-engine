@@ -40,6 +40,7 @@ constexpr std::uint8_t format_index(ImageKind k) {
 }
 constexpr bool color_kind(ImageKind k) { return k == ImageKind::ColorF16 || k == ImageKind::ColorR8 || k == ImageKind::ColorRG16F; }
 constexpr std::uint8_t kNoDepth = 0x80;
+constexpr std::uint8_t kJoined = 0x40;  // (another renderer's formats: the low bits' entry of joined_)
 constexpr std::uint32_t kSetsPerSlot = 4096;
 constexpr std::uint32_t kTextureBinding = kBuffers, kFrameBinding = kBuffers + 1, kInlineBinding = kBuffers + 2, kFrame1Binding = kBuffers + 3;
 constexpr std::uint64_t kInlineRing = 4u << 20;  // a slot's inline data (4 MiB: 4096 draws of a 1 KiB CLUT)
@@ -144,6 +145,11 @@ public:
     void begin_rendering(Image* target, Image* depth, const float* clear_rgba, const float* clear_depth) override;
     void end_rendering() override {
         vkCmdEndRendering(cmd_);
+        rendering_ = false;
+    }
+    bool join_rendering(std::uint32_t colour, std::uint32_t depth, std::uint32_t stencil) override;
+    void leave_rendering() override {
+        target_ = nullptr;
         rendering_ = false;
     }
     void set_viewport(float x, float y, float w, float h, float zmin, float zmax) override;
@@ -309,6 +315,7 @@ private:
     std::array<VkDeviceSize, 2> last_vo_{};
     std::uint32_t last_vn_ = 0;
     VkBuffer last_ib_ = VK_NULL_HANDLE;
+    std::vector<std::array<VkFormat, 3>> joined_;  // the formats join_rendering was given: colour, depth, stencil
     std::uint8_t rt_key_ = 0;  // (the rendering's formats, a pipeline key's pad[0]: begin_rendering's)
     VkDescriptorSet last_fbset_ = VK_NULL_HANDLE;
     void bind_index(VkBuffer ib) {
@@ -1291,6 +1298,14 @@ VkPipeline VkGpuDevice::graphics(const PipeKey& key) {
     ri.colorAttachmentCount = 1;
     ri.pColorAttachmentFormats = &kColorFormats[k.pad[0] & 3u];
     ri.depthAttachmentFormat = (k.pad[0] & kNoDepth) != 0 ? VK_FORMAT_UNDEFINED : kDepthFormat;
+    if ((k.pad[0] & kJoined) != 0) {
+        const auto& f = joined_[k.pad[0] & (kJoined - 1u)];
+        ri.colorAttachmentCount = f[0] != VK_FORMAT_UNDEFINED ? 1 : 0;
+        ri.pColorAttachmentFormats = &f[0];
+        ri.depthAttachmentFormat = f[1];
+        ri.stencilAttachmentFormat = f[2];
+        cb.attachmentCount = ri.colorAttachmentCount;
+    }
     auto gp = vk_struct<VkGraphicsPipelineCreateInfo>(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);
     gp.pNext = &ri;
     gp.stageCount = 2;
@@ -1360,6 +1375,19 @@ void VkGpuDevice::begin_rendering(Image* mt, Image* md, const float* clear_rgba,
     rendering_ = true;
     set_viewport(0.0f, 0.0f, static_cast<float>(t.w), static_cast<float>(t.h), 0.0f, 1.0f);
     set_scissor({0, 0, t.w, t.h});
+}
+
+bool VkGpuDevice::join_rendering(std::uint32_t colour, std::uint32_t depth, std::uint32_t stencil) {
+    const std::array<VkFormat, 3> f{static_cast<VkFormat>(colour), static_cast<VkFormat>(depth), static_cast<VkFormat>(stencil)};
+    auto it = std::find(joined_.begin(), joined_.end(), f);
+    if (it == joined_.end()) {
+        if (joined_.size() >= kJoined) return false;
+        it = joined_.insert(joined_.end(), f);
+    }
+    rt_key_ = static_cast<std::uint8_t>(kJoined | (it - joined_.begin()));
+    target_ = nullptr;
+    rendering_ = true;
+    return true;
 }
 
 void VkGpuDevice::set_viewport(float x, float y, float w, float h, float zmin, float zmax) {

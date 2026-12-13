@@ -259,6 +259,11 @@ public:
     // Into `target` (and `depth`, or none); a clear each when its pointer is not null, else kept
     virtual void begin_rendering(Image* target, Image* depth, const float* clear_rgba, const float* clear_depth) = 0;
     virtual void end_rendering() = 0;
+    // (between begin_external and end_external) The rendering the caller began itself in its command buffer, into its own images
+    // of these formats (the API's numbers: VkFormat; 0 none): what is drawn until leave_rendering goes into it, and the caller ends
+    // it. The viewport is the caller's or set_viewport's. No PipeKey::reads_target there. False: this device cannot
+    virtual bool join_rendering(std::uint32_t /*colour*/, std::uint32_t /*depth*/, std::uint32_t /*stencil*/) { return false; }
+    virtual void leave_rendering() {}
     // A view's rectangle (split screen: each view its own viewport and scissor inside one rendering, docs/gpu-device.md 5)
     virtual void set_viewport(float x, float y, float w, float h, float zmin, float zmax) = 0;
     // (cheap: one command, a game may set it every draw -- rac2's GS does)

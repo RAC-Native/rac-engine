@@ -38,6 +38,13 @@ struct View {
     Vec3 right{1, 0, 0}, up{0, 1, 0}, forward{0, 0, 1};  // unit, at right angles
     float tan_x = 1.0f, tan_y = 0.75f;                    // half the picture's width and height at depth 1
     float near_z = 0.1f;
+    // what the depth buffer holds. The renderers' own: reversed, near_z / depth (1 at the near plane, 0 at infinity; far is 0).
+    // not reversed: scale + offset / depth, nearer is less, for a picture that shares its depth with another renderer's
+    struct Depth {
+        bool reversed = true;
+        float scale = 0, offset = 0;
+    } depth;
+    bool rows_up = false;  // the picture's first row is its lowest (the same: another renderer's)
     // the player's options: 1 the original's distances; 0: no limit
     float draw_distance = 1.0f;
     float lod_distance = 1.0f;
