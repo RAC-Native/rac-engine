@@ -140,7 +140,8 @@ def provenance(game, binary):
         sha = hashlib.file_digest(f, "sha1").hexdigest()[:12]
     engine = override or os.path.join(game, "engine")
     there = os.path.isdir(engine)
-    return {"sha1": sha, "built": time.strftime("%F %T", time.localtime(os.path.getmtime(binary))),
+    committed = git(game, "log", "-1", "--format=%ct") or 0
+    return {"sha1": sha, "older_than_commit": os.path.getmtime(binary) < int(committed), "built": time.strftime("%F %T", time.localtime(os.path.getmtime(binary))),
             "commit": git(game, "rev-parse", "--short", "HEAD"), "changed": bool(git(game, "status", "--porcelain", "-uno")),
             "engine": git(engine, "rev-parse", "--short", "HEAD") if there else None,
             "engine_changed": bool(git(engine, "status", "--porcelain", "-uno")) if there else None, "engine_override": override}
@@ -242,6 +243,8 @@ def judge(sc, a):
     json.dump({"scenario": sc["name"], "verdict": verdict, "run": info, "checks": checks}, open(os.path.join(a.out, "result.json"), "w"), indent=1)
     print("smoke %s, %s %s at %s%s, engine %s%s" % (sc["name"], os.path.basename(info["binary"]), info.get("sha1"), info["commit"],
           " (changed)" if info.get("changed") else "", info.get("engine"), " (changed)" if info.get("engine_changed") else ""))
+    if info.get("older_than_commit"):
+        print("  NOTE: built %s, before the tree's commit %s was made: the binary may not hold it" % (info["built"], info["commit"]))
     if info.get("engine_override") is None:
         print("  NOTE: no CMakeCache.txt beside the binary: its engine is not known for sure")
     elif info["engine_override"]:
