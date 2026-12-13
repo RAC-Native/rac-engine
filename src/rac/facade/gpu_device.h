@@ -164,6 +164,7 @@ struct PipeKey {
 // Sampling a texture
 struct Sampler {
     std::uint8_t linear = 0, mip_linear = 0, clamp_u = 1, clamp_v = 1;
+    std::uint8_t anisotropic = 0;  // (linear) sharp on a surface seen at a slant, where the GPU can: up to 16 samples a pixel
 };
 
 // What a draw or a dispatch binds besides its pipeline. The shaders see set 0: storage buffers at bindings 0 .. kBuffers - 1,

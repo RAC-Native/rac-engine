@@ -343,7 +343,7 @@ private:
     VkImageLayout att_layout_ = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     VImg* target_ = nullptr;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
-    std::array<VkSampler, 16> samplers_{};
+    std::array<VkSampler, 32> samplers_{};
     struct Module {
         VkShaderModule module = VK_NULL_HANDLE;
         ShaderStage stage = ShaderStage::Vertex;
@@ -1067,8 +1067,14 @@ void VkGpuDevice::read_rect(Image* mi, Rect rc, Buffer* dst, std::uint64_t off) 
     if (back != VK_IMAGE_LAYOUT_UNDEFINED) to_layout(im, back);
 }
 
+namespace {
+unsigned sampler_bits(const Sampler& s) {
+    return (s.linear ? 1u : 0u) | (s.mip_linear ? 2u : 0u) | (s.clamp_u ? 4u : 0u) | (s.clamp_v ? 8u : 0u) | (s.anisotropic && s.linear ? 16u : 0u);
+}
+}  // namespace
+
 VkSampler VkGpuDevice::sampler(const Sampler& s) {
-    const unsigned i = (s.linear ? 1u : 0u) | (s.mip_linear ? 2u : 0u) | (s.clamp_u ? 4u : 0u) | (s.clamp_v ? 8u : 0u);
+    const unsigned i = sampler_bits(s);
     VkSampler& p = samplers_[i];
     if (p != VK_NULL_HANDLE) return p;
     auto sci = vk_struct<VkSamplerCreateInfo>(VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO);
@@ -1078,6 +1084,12 @@ VkSampler VkGpuDevice::sampler(const Sampler& s) {
     sci.addressModeV = s.clamp_v ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
     sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     sci.maxLod = VK_LOD_CLAMP_NONE;
+    if (s.anisotropic && s.linear && c_.anisotropy) {
+        VkPhysicalDeviceProperties props;
+        vkGetPhysicalDeviceProperties(c_.physical, &props);
+        sci.anisotropyEnable = VK_TRUE;
+        sci.maxAnisotropy = std::min(16.0f, props.limits.maxSamplerAnisotropy);
+    }
     if (vkCreateSampler(dev_, &sci, nullptr, &p) != VK_SUCCESS) p = VK_NULL_HANDLE;
     return p;
 }
@@ -1117,10 +1129,7 @@ bool VkGpuDevice::bind(VkPipelineBindPoint point, VkPipeline pipe, const Binding
         inl = at;
         if (b.inline_id != 0) sl.inline_ids.emplace_back(b.inline_id, at);
     }
-    auto bits = [](const Sampler& m) {
-        return static_cast<std::uint16_t>((m.linear ? 1 : 0) | (m.mip_linear ? 2 : 0) | (m.clamp_u ? 4 : 0) | (m.clamp_v ? 8 : 0));
-    };
-    const auto sm = static_cast<std::uint16_t>(bits(b.sampler) | bits(b.frame_sampler) << 4 | bits(b.frame1_sampler) << 8);
+    const auto sm = static_cast<std::uint16_t>(sampler_bits(b.sampler) | sampler_bits(b.frame_sampler) << 5 | sampler_bits(b.frame1_sampler) << 10);
     Slot::SetKey sk{b.texture, b.frame, b.frame1, sm, inl, {}, {}};
     for (int i = 0; i < kBuffers; ++i) sk.buf[static_cast<std::size_t>(i)] = b.buffers[i], sk.off[static_cast<std::size_t>(i)] = b.offsets[i];
     bool same = sl.last != VK_NULL_HANDLE && sl.last_key == sk;
@@ -1537,6 +1546,7 @@ GpuContext gpu_context_from_rac_vk(std::mutex* queue_mutex) {
     c.queue = graphics_queue();
     c.queue_mutex = queue_mutex;
     c.local_read = has_local_read();
+    c.anisotropy = has_anisotropy();
     c.provoking_vertex = false;  // (rac::vk does not turn VK_EXT_provoking_vertex on)
     return c;
 }

@@ -168,6 +168,9 @@ the world with its own corners, turned to the view or not, or a line; it says it
 buffer and the shader makes their vertices. What adds light and what covers are the same blend (the colour by its alpha already), so
 quads of both kinds keep their order in one draw; only a texture in another image ends it. `tests/scene/run_gpu.sh` checks it.
 
+`gpu::Sampler::anisotropic` came with it: without it a surface seen at a slant is as blurred as its length asks, and the edges of
+textures that do not repeat bleed into each other.
+
 Next: RAC1's adapter (its level to `WorldLevel` and `WorldMeshes`, then its objects to `Object` and `ObjectMeshes`) behind its
 switch, and the comparison there.
 

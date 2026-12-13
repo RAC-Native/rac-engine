@@ -189,6 +189,7 @@ bool has_vertex_stores();       // (M34) vertexPipelineStoresAndAtomics: the cas
 bool has_color_write_enable();  // (M44) VK_EXT_color_write_enable enabled (<PREFIX>PERF_WORLD_DYN, mrp_world_renderer.cpp draw_batch)
 bool has_post_storage();        // (M50) R8G8B8A8_UNORM + R8_UNORM optimal storage images (<PREFIX>PERF_POST_FAST, mrp_lighting.cpp)
 bool has_draw_indirect_count(); // (M51) Vulkan 1.2 drawIndirectCount (<PREFIX>PERF_CASTER_OPT, mrp_world_renderer.cpp)
+bool has_anisotropy();          // samplerAnisotropy, turned on where the GPU has it
 bool has_local_read();          // (M51) VK_KHR_dynamic_rendering_local_read (<PREFIX>PERF_DATE_LOCAL_READ, gs_draw.cpp)
 bool has_compression_control(); // (M57) VK_EXT_image_compression_control: create_image_uncompressed makes what it says
 uint32_t vendor_id();           // (M57) the device's PCI vendor (0x1002 AMD, 0x8086 Intel, 0x10de NVIDIA)
