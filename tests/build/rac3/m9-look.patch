@@ -1,0 +1,495 @@
+diff -ruN a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt	2026-12-13 02:34:20.000000000 +0100
++++ b/CMakeLists.txt	2026-12-13 16:29:35.587164414 +0100
+@@ -81,7 +81,7 @@
+     endif()
+ endif()
+ set(RAC_GAME_PS2_GROUPS xgkick ee_memory ee_interp vu_interp vu0 sif gs_state=rac3 ee_hw=rac3 ee_kernel=rac3 vu1=rac3 iop=rac3 movie=rac3 gs_emu=rac3 disc=rac3)  # (A5: the engine's PS2 definitions RAC3 takes, engine docs/a5.md "Groups")
+-set(RAC_GAME_OPT_IN content)       # (the mods: the engine's rac::content, opt-in; runtime/kernel/mods.cpp, M8 of its docs/modding.md)
++set(RAC_GAME_OPT_IN content look)  # (the mods: the engine's rac::content, opt-in; runtime/kernel/mods.cpp, M8 of its docs/modding.md; look: the level's light files, src/render/mrp_lighting.cpp, its docs/editor.md "The look")
+ # ---- online play (docs/online-mp.md step A, testing): src/net/online.h over the engine's opt-in module net. OFF: no module
+ # list is named, so the engine gives RAC3 every module but the opt-in ones, as before; ON names that same list and net ----
+ option(RAC3_NET "testing: online play, step A (src/net/online.h; needs an engine with the module net)" OFF)
+diff -ruN a/data/lights/level03.txt b/data/lights/level03.txt
+--- a/data/lights/level03.txt	1970-01-01 01:00:00.000000000 +0100
++++ b/data/lights/level03.txt	2026-12-13 16:29:35.587865648 +0100
+@@ -0,0 +1,3 @@
++# rac3-native: level 3's light file (docs/lighting.md, "The level's light file"); our choice, nothing from the disc
++# an interior, the whole level: the Starship Phoenix: its halls
++interior -100000 -100000 -100000 100000 100000 100000
+diff -ruN a/data/lights/level06.txt b/data/lights/level06.txt
+--- a/data/lights/level06.txt	1970-01-01 01:00:00.000000000 +0100
++++ b/data/lights/level06.txt	2026-12-13 16:29:35.587876689 +0100
+@@ -0,0 +1,3 @@
++# rac3-native: level 6's light file (docs/lighting.md, "The level's light file"); our choice, nothing from the disc
++# an interior, the whole level: the Phoenix again (the assault)
++interior -100000 -100000 -100000 100000 100000 100000
+diff -ruN a/data/lights/level08.txt b/data/lights/level08.txt
+--- a/data/lights/level08.txt	1970-01-01 01:00:00.000000000 +0100
++++ b/data/lights/level08.txt	2026-12-13 16:29:35.587887069 +0100
+@@ -0,0 +1,3 @@
++# rac3-native: level 8's light file (docs/lighting.md, "The level's light file"); our choice, nothing from the disc
++# an interior, the whole level: Aquatos: the station under the sea
++interior -100000 -100000 -100000 100000 100000 100000
+diff -ruN a/data/lights/level10.txt b/data/lights/level10.txt
+--- a/data/lights/level10.txt	1970-01-01 01:00:00.000000000 +0100
++++ b/data/lights/level10.txt	2026-12-13 16:29:35.587938265 +0100
+@@ -0,0 +1,3 @@
++# rac3-native: level 10's light file (docs/lighting.md, "The level's light file"); our choice, nothing from the disc
++# an interior: the hall at the start (the hero lit with set 1)
++interior_set 1
+diff -ruN a/data/lights/level21.txt b/data/lights/level21.txt
+--- a/data/lights/level21.txt	1970-01-01 01:00:00.000000000 +0100
++++ b/data/lights/level21.txt	2026-12-13 16:29:35.587898340 +0100
+@@ -0,0 +1,3 @@
++# rac3-native: level 21's light file (docs/lighting.md, "The level's light file"); our choice, nothing from the disc
++# an interior, the whole level: the halls
++interior -100000 -100000 -100000 100000 100000 100000
+diff -ruN a/data/lights/level23.txt b/data/lights/level23.txt
+--- a/data/lights/level23.txt	1970-01-01 01:00:00.000000000 +0100
++++ b/data/lights/level23.txt	2026-12-13 16:29:35.587908058 +0100
+@@ -0,0 +1,3 @@
++# rac3-native: level 23's light file (docs/lighting.md, "The level's light file"); our choice, nothing from the disc
++# an interior, the whole level: the Phoenix's bar
++interior -100000 -100000 -100000 100000 100000 100000
+diff -ruN a/data/lights/level24.txt b/data/lights/level24.txt
+--- a/data/lights/level24.txt	1970-01-01 01:00:00.000000000 +0100
++++ b/data/lights/level24.txt	2026-12-13 16:29:35.587918487 +0100
+@@ -0,0 +1,3 @@
++# rac3-native: level 24's light file (docs/lighting.md, "The level's light file"); our choice, nothing from the disc
++# an interior, the whole level: the museum's rooms
++interior -100000 -100000 -100000 100000 100000 100000
+diff -ruN a/data/lights/level28.txt b/data/lights/level28.txt
+--- a/data/lights/level28.txt	1970-01-01 01:00:00.000000000 +0100
++++ b/data/lights/level28.txt	2026-12-13 16:29:35.587928376 +0100
+@@ -0,0 +1,3 @@
++# rac3-native: level 28's light file (docs/lighting.md, "The level's light file"); our choice, nothing from the disc
++# an interior, the whole level: Aquatos's sewers
++interior -100000 -100000 -100000 100000 100000 100000
+diff -ruN a/docs/lighting.md b/docs/lighting.md
+--- a/docs/lighting.md	2026-12-13 02:34:20.000000000 +0100
++++ b/docs/lighting.md	2026-12-13 16:29:35.587214177 +0100
+@@ -58,8 +58,24 @@
+ direction toward it), its weight its share of the set's brightest; set 0's direction and key light whenever set 0 has a sun, the weight
+ the hero's sets' (blended by +0x3a); turned at most 1 degree a frame, its weight faded 1 / 30 a frame; no sun where the zone's light
+ comes from below. Three cascades at 18 / 60 / 220 units, each slice's bounding sphere in an orthographic box snapped to its texels,
+-reaching 400 units toward the sun. What rac1 adds from its level files (the level's own sun, lights placed by hand, emissive surfaces,
+-materials, particles) has no RAC3 files yet; its interiors are a table in our source (below).
++reaching 400 units toward the sun. Of what rac1 adds from its level files, RAC3 reads the level's own sun, the
++lights placed by hand and the interiors (below); emissive surfaces, materials and particles not yet.
++
++## The level's light file
++
++`data/lights/levelNN.txt`, rac1's format, read by the engine's `rac::look` when the level changes (`look_ensure` in
++`src/render/mrp_lighting.cpp`; `RAC3_LIGHTS_DIR`: another folder). Our numbers only, nothing from the disc. What RAC3 draws of it:
++
++| line | what |
++|---|---|
++| `light x y z  r g b  intensity radius flicker on` | a lamp placed by hand, with Secondary Lights All, beside the zone lights |
++| `sun <azimuth> <elevation>` | the sun's direction (degrees), where the game has a sun |
++| `sun_rays off`, `sun_rays_strength <0..2>` | the sun's rays on this level |
++| `interior x0 y0 z0 x1 y1 z1`, `interior_set <n>` | the interiors (below): a box around the camera, or the hero's light set |
++
++The others of rac1's (lights on objects, materials, glowing textures, particles) are read and counted in the log, not drawn yet. A
++mod's `look/levelNN.txt` is a layer over the file, with the changed lines only ([mods.md](mods.md)). With Graphics: Original none of
++it is seen. The files ship with the game: a package must have `data/lights` beside the program.
+ 
+ ## Interiors (M13)
+ 
+@@ -67,12 +83,11 @@
+ of the roof covers the floor and the relighting takes the key light off the walls (level 3's floor went dark, level 8's pillars
+ green). In an interior the sun is off - its weight faded to 0 over 18 frames (rac1's `kInteriorFade`, about 0.3 s), at once on a new
+ level - and the picture is the original's lighting, with the point lights and the occlusion on top. Code: `interior_here` in
+-`src/render/mrp_lighting.cpp`, the table `src/render/mrp_interiors.inc`.
++`src/render/mrp_lighting.cpp`, the places `data/lights/levelNN.txt`.
+ 
+-**Which places.** rac1 marks them in its level files (`interior` boxes around the camera, `interior_set` light sets). RAC3 has no files,
+-and the survey (below) found nothing in the game's data that says "indoors", so the places are a table of ours, level numbers and light
+-set numbers only, nothing from the disc: `{level, -1}` the whole level, `{level, n}` where the hero is lit with the level's light set n
+-(moby +0x38, rac1's `interior_set`). `RAC3_INTERIORS=0` (testing) turns the table off.
++**Which places.** rac1 marks them in its level files (`interior` boxes around the camera, `interior_set` light sets). The survey
++(below) found nothing in the game's data that says "indoors", so the places are our choice, in the level's light file: a box larger than
++the level for the whole of it, or the hero's light set (moby +0x38). `RAC3_INTERIORS=0` (testing) turns them off.
+ 
+ | Level | Mark | Why |
+ |---|---|---|
+diff -ruN a/docs/mods.md b/docs/mods.md
+--- a/docs/mods.md	2026-12-13 02:34:20.000000000 +0100
++++ b/docs/mods.md	2026-12-13 16:29:35.587238963 +0100
+@@ -13,6 +13,8 @@
+ ```
+ mods/<mod>/
+   gameplay/<level>.json        a level's gameplay file as a document (engine/tools/cook/rac3_gameplay.py), edited
++  look/level<NN>.txt           lines over the level's light file, data/lights (lamps, the sun, interiors: docs/lighting.md):
++                               a line adds an entry, `was <x y z>` at its end replaces the lamp there, `remove ...` takes one away
+   textures/<path>/             a texture table exported by engine/tools/cook/textures.py, its PNGs edited
+                                (<path> as the game looks it up: mrp/world/level1/textures_tie)
+ ```
+diff -ruN a/docs/particles.md b/docs/particles.md
+--- a/docs/particles.md	2026-12-13 02:34:20.000000000 +0100
++++ b/docs/particles.md	2026-12-13 16:29:35.587250415 +0100
+@@ -42,7 +42,7 @@
+   far in units x 1024, + 0x238 / + 0x23c the GS FOG there, 255 none: set by 0x3fec2c from the level block's 0x1dfa64.., which 0x4252f0
+   copies at the load, or from a zone's). A line's share of the fog's colour tints its colour (dust in a haze takes the haze's colour:
+   Aquatos's blue, the sewers' green); the particles fade toward the fog's colour with their distance as the scene does.
+-- **Indoors**: what falls from the sky (ash, rain, snow) is not drawn in the interiors' table's places (`mrp_interiors.inc`, M13's
++- **Indoors**: what falls from the sky (ash, rain, snow) is not drawn in the interiors (`data/lights/levelNN.txt`, M13's
+   `interior_here`), faded over 18 frames as the lighting's sun.
+ - **The time**: the game's frame counter 0x1df9c8 / 60 s: the same in every run of a test; the pause menu shows a stored frame.
+ - **No terrain, no particles**: a frame whose scene has no tfrag (the flight through space at level 8's arrival, a scene of mobys
+diff -ruN a/runtime/kernel/mods.cpp b/runtime/kernel/mods.cpp
+--- a/runtime/kernel/mods.cpp	2026-12-13 02:34:20.000000000 +0100
++++ b/runtime/kernel/mods.cpp	2026-12-13 16:29:35.587297774 +0100
+@@ -21,6 +21,7 @@
+ struct Mods {
+     rac::content::SectorOverlay sectors;
+     rac::content::ContentFs files;
++    std::vector<std::pair<std::string, fs::path>> builds;  // (by name: the first wins)
+     bool any = false;
+ };
+ 
+@@ -53,6 +54,7 @@
+             const std::string name = b.filename().string();
+             m.sectors.add_build(b, name);
+             m.files.add_mount(rac::content::Mount{name, b, priority--});
++            m.builds.emplace_back(name, b);
+             std::fprintf(stderr, "[mods] %s\n", name.c_str());
+         }
+         m.any = !builds.empty();
+@@ -76,4 +78,15 @@
+     return r.from != nullptr ? r.path.string() : fallback;
+ }
+ 
++std::vector<std::pair<std::string, std::string>> mods_layers(const std::string& sub, const std::string& rel) {
++    std::vector<std::pair<std::string, std::string>> out;
++    const Mods& m = mods();
++    for (auto it = m.builds.rbegin(); it != m.builds.rend(); ++it) {
++        const fs::path p = it->second / sub / rel;
++        std::error_code ec;
++        if (fs::is_regular_file(p, ec)) out.emplace_back(it->first, p.string());
++    }
++    return out;
++}
++
+ }  // namespace rac3
+diff -ruN a/runtime/kernel/mods.h b/runtime/kernel/mods.h
+--- a/runtime/kernel/mods.h	2026-12-13 02:34:20.000000000 +0100
++++ b/runtime/kernel/mods.h	2026-12-13 16:29:35.587308484 +0100
+@@ -5,11 +5,14 @@
+ // A mod's build: assets/generated/mods/<mod>/ (RAC3_MODS_DIR for another folder), in the order of the folders' names:
+ //   sectors/<first sector, 8 hex digits>.bin   the disc's sectors it replaces (an edited level: tools/cook/rac3_gameplay.py),
+ //                                              with its .orig: taken only when this disc's sectors are the ones it replaces
++//   look/levelNN.txt                           lines over the level's light file (data/lights; src/render/mrp_lighting.cpp)
+ //   textures/<path under assets/generated>     a texture table in place of the setup's (mrp/world/level1/textures_tie.mrpt)
+ #pragma once
+ 
+ #include <cstdint>
+ #include <string>
++#include <utility>
++#include <vector>
+ 
+ namespace rac3 {
+ 
+@@ -20,5 +23,8 @@
+ // The file to read for `rel` under the subtree `sub` ("textures", "mrp/world/level1/textures_tie.mrpt"): a mod's when one
+ // has it, else `fallback` (the game's own path).
+ std::string mods_file(const std::string& sub, const std::string& rel, const std::string& fallback);
++// Every mod's file `rel` under `sub` ("look", "level01.txt"), with the mod's name: the last one wins (the first mod by name, as
++// for every other file).
++std::vector<std::pair<std::string, std::string>> mods_layers(const std::string& sub, const std::string& rel);
+ 
+ }  // namespace rac3
+diff -ruN a/src/render/mrp_interiors.inc b/src/render/mrp_interiors.inc
+--- a/src/render/mrp_interiors.inc	2026-12-13 02:34:20.000000000 +0100
++++ b/src/render/mrp_interiors.inc	1970-01-01 01:00:00.000000000 +0100
+@@ -1,11 +0,0 @@
+-// The interiors (mrp_lighting.cpp kInteriors: {level, the hero's light set or -1 the whole level}); our choice, made by looking at
+-// each level lit and not (docs/lighting.md "Interiors"): places with a roof over them, lit by a key light from above. Level and set
+-// numbers only.
+-{3, -1},   // the Starship Phoenix: its halls
+-{6, -1},   // the Phoenix again (the assault)
+-{8, -1},   // Aquatos: the station under the sea
+-{10, 1},   // the hall at the start (the hero lit with set 1)
+-{21, -1},  // the halls
+-{23, -1},  // the Phoenix's bar
+-{24, -1},  // the museum's rooms
+-{28, -1},  // Aquatos's sewers
+diff -ruN a/src/render/mrp_lighting.cpp b/src/render/mrp_lighting.cpp
+--- a/src/render/mrp_lighting.cpp	2026-12-13 02:34:20.000000000 +0100
++++ b/src/render/mrp_lighting.cpp	2026-12-13 16:29:35.587388694 +0100
+@@ -8,6 +8,10 @@
+ #include <runtime/vk/vk_shaders.h>
+ #include <profiler/host_profiler.h>
+ 
++#include <rac/look/look.h>
++#include <runtime/ee/ps2_fpu.h>
++#include <runtime/kernel/mods.h>
++
+ #include <glad/glad.h>
+ 
+ #include <algorithm>
+@@ -286,25 +290,48 @@
+     return norm(V3{0.4f, -0.85f, 0.35f});
+ }
+ 
+-// ---- the interiors (rac1's "interior" / "interior_set" lines, our data: docs/lighting.md "Interiors") -----------------------------
+-// A hall, a ship's hold or an underwater station is lit by its zone's key light coming from above (RAC3's light sets give no other
+-// kind), so the sun's shadow of the roof covers the floor and the relighting takes the key light off every wall: there the sun is
+-// off and the picture is the original's lighting (the point lights and the occlusion on top). rac1 marks such places in its level
+-// files; RAC3 has no files, and nothing in the game's data says "indoors" (survey: docs/lighting.md), so they are this table, our
+-// choice made by looking at each level: a whole level (set -1), or the places where the hero is lit with one of the level's light
+-// sets (moby +0x38, rac1's interior_set). Level numbers and set numbers only: nothing from the disc.
+-struct InteriorMark {
+-    int level;
+-    int set;  // -1: the whole level
+-};
+-constexpr InteriorMark kInteriors[] = {
+-#include "mrp_interiors.inc"
+-};
++// ---- the level's light file (rac1's, read by the engine's rac::look; docs/lighting.md "The level's light file") ---------------------
++// data/lights/levelNN.txt (RAC3_LIGHTS_DIR for another folder) and the mods' look/levelNN.txt over it, read when the level changes:
++// lights placed by hand, the level's own sun, its sun rays, and its interiors. A hall, a ship's hold or an underwater station is lit
++// by its zone's key light coming from above (RAC3's light sets give no other kind), so the sun's shadow of the roof covers the floor
++// and the relighting takes the key light off every wall: there the sun is off and the picture is the original's lighting (the point
++// lights and the occlusion on top). Nothing in the game's data says "indoors" (survey: docs/lighting.md), so they are our choice made
++// by looking at each level: a box around the camera, or the places where the hero is lit with one of the level's light sets (moby
++// +0x38). Our numbers only: nothing from the disc. Read whether or not the lighting is on (the particles ask for the interiors).
++rac::look::Look g_look;
++int32_t g_look_level = -1;
++void look_ensure(int32_t level) {
++    if (level == g_look_level) return;
++    g_look_level = level;
++    const char* dir = std::getenv("RAC3_LIGHTS_DIR");
++    char name[32];
++    std::snprintf(name, sizeof name, "level%02d.txt", level);
++    std::vector<rac::look::File> files{{"the game's", std::string(dir != nullptr ? dir : "data/lights") + "/" + name}};
++    for (auto& [mod, path] : mods_layers("look", name)) files.push_back({mod, path});
++    {
++        const ps2fpu::NearestScope nearest;  // (the numbers read as written, whatever the thread's rounding)
++        g_look.read(std::move(files), {});
++    }
++    for (const std::string& n : g_look.notes) std::printf("[lights] %s\n", n.c_str());
++    g_look.notes.clear();
++    for (const rac::look::Look::Layer& l : g_look.level_layers())
++        if (l.exists)
++            std::printf("[lights] level %d: %s (%s)\n", level, l.file.name.c_str(), l.file.path.c_str());
++    const size_t no = g_look.emits.size() + g_look.surfaces.size() + g_look.particles.size() + g_look.noauto.size();
++    if (no > 0) std::printf("[lights] level %d: %zu lines RAC3 does not draw yet (lights on objects, materials, particles)\n", level, no);
++}
+ constexpr float kInteriorFade = 18.0f;  // (rac1's: about 0.3 s)
+-bool interior_here(const LightSnap& L) {
++bool interior_here(const RenderView& v) {
+     if (const char* e = std::getenv("RAC3_INTERIORS"); e != nullptr && std::atoi(e) == 0) return false;  // (testing: none)
+-    for (const InteriorMark& m : kInteriors)
+-        if (m.level == L.level && (m.set < 0 || (L.hero && m.set == L.hero_a))) return true;
++    const LightSnap& L = v.light;
++    look_ensure(L.level);
++    for (const rac::look::Interior& b : g_look.interiors) {
++        bool in = true;
++        for (int k = 0; k < 3; ++k) in = in && v.cam[k] >= b.lo[k] && v.cam[k] <= b.hi[k];
++        if (in) return true;
++    }
++    for (const int n : g_look.interior_sets)
++        if (L.hero && n == L.hero_a) return true;
+     return false;
+ }
+ 
+@@ -429,7 +456,7 @@
+         float dist;
+         bool game;
+     };
+-    Cand c[8 + 128];
++    Cand c[8 + 128 + 256];
+     int n = 0;
+     for (int i = 0; i < 8; ++i) {
+         const float* p = L.points[i];
+@@ -463,6 +490,22 @@
+             k.dist = len(V3{z[0], z[1], z[2]} - g.cam) - zr;
+             k.game = false;
+         }
++        for (size_t i = 0; i < g_look.lights.size() && n < 8 + 128 + 256; ++i) {  // (and those placed by hand, the level's light file's)
++            const rac::look::Light& l = g_look.lights[i];
++            if (!l.on || !(l.radius > 0.0f)) continue;
++            Cand& k = c[n++];
++            float gain = l.intensity;
++            if (l.flicker > 0.0f) {  // (a flame's: rac1's two slow waves and a fast one, per light, on the game's frames)
++                const double t = static_cast<double>(L.frame) / 60.0, ph = static_cast<double>(i) * 1.7;
++                const double w = 0.5 * std::sin(t * 7.3 + ph) + 0.3 * std::sin(t * 13.1 + ph * 2.0) + 0.2 * std::sin(t * 29.7 + ph * 3.0);
++                gain *= 1.0f - l.flicker * 0.35f * static_cast<float>(1.0 + w);
++            }
++            for (int j = 0; j < 3; ++j) k.pos[j] = l.pos[j], k.col[j] = l.col[j];
++            k.pos[3] = l.radius;
++            k.col[3] = gain;
++            k.dist = len(V3{l.pos[0], l.pos[1], l.pos[2]} - g.cam) - l.radius;
++            k.game = false;
++        }
+     }
+     std::sort(c + ngame, c + n, [](const Cand& a, const Cand& b) { return a.dist < b.dist; });
+     n = std::min(n, kMaxPts);
+@@ -522,6 +565,11 @@
+     const V3 target = game_sun(v.light, &tw, tkey);
+     const V3 tkey_dir = target;  // (the direction the game lit with: what a shadow takes the key light's term off along)
+     V3 sun_target = target;
++    look_ensure(v.light.level);
++    if (g_look.sun.on && tw > 0.0f) {  // (the level's own sun, rac1's: its direction alone, where the game has one)
++        const float az = g_look.sun.az * 3.14159265f / 180.0f, el = g_look.sun.el * 3.14159265f / 180.0f;
++        sun_target = V3{std::cos(el) * std::cos(az), std::cos(el) * std::sin(az), std::sin(el)};
++    }
+     if (const char* e = std::getenv("RAC3_SUN_DIR")) {  // (testing: the sun turned, a weight of 1 where the game has none)
+         float x = 0, y = 0, z = 0;
+         if (std::sscanf(e, "%f,%f,%f", &x, &y, &z) == 3 && x * x + y * y + z * z > 1e-6f) {
+@@ -529,7 +577,7 @@
+             sun_target = norm(V3{x, y, z});
+         }
+     }
+-    const float want_in = !g.set.sun || interior_here(v.light) ? 1.0f : 0.0f;  // (M18 Lighting Original: an interior everywhere)
++    const float want_in = !g.set.sun || interior_here(v) ? 1.0f : 0.0f;  // (M18 Lighting Original: an interior everywhere)
+     const bool new_level = v.light.level != g.level;
+     g.interior_k = new_level ? want_in : g.interior_k + std::clamp(want_in - g.interior_k, -1.0f / kInteriorFade, 1.0f / kInteriorFade);
+     if (g.interior_k > 0.5f) ++g.interior_frames;
+@@ -1478,7 +1526,7 @@
+ }
+ }  // namespace
+ 
+-bool lighting_post_wanted() { return g.active && (g.set.ao != 0 || (g.set.rays != 0 && g.sun_k > 0.01f)); }
++bool lighting_post_wanted() { return g.active && (g.set.ao != 0 || (g.set.rays != 0 && !g_look.sun_rays_off && g.sun_k > 0.01f)); }
+ 
+ namespace {
+ // (M50, RAC3_PERF_POST_FAST) Vulkan zero-copy depth/colour post pass with fused compute blur+composite:
+@@ -1927,7 +1975,7 @@
+     }
+     prof::end(ao_zone);
+     in.img[2] = ao_final;
+-    bool rays = g.set.rays != 0 && g.sun_k > 0.01f;
++    bool rays = g.set.rays != 0 && !g_look.sun_rays_off && g.sun_k > 0.01f;
+     float sun_uv[2] = {0, 0};
+     if (rays) {
+         float vv[3];
+@@ -1965,7 +2013,7 @@
+     auto fill_comp = [&](uint8_t* b) {
+         common(b);
+         f4(b, U::kPost_uMode, mode == 1 ? 1.0f : other ? 2.0f : 0.0f, other ? 1.0f : static_cast<float>(g.set.ao_intensity) / 100.0f,
+-           rays ? 1.0f : 0.0f, kGain[rs] * g.sun_k);
++           rays ? 1.0f : 0.0f, kGain[rs] * g_look.sun_rays_strength * g.sun_k);
+         const float mx = kMax[rs];
+         std::memcpy(b + U::kPost_uRaysMax, &mx, 4);
+     };
+@@ -2207,7 +2255,7 @@
+     }
+     prof::end(ao_zone);
+     // the rays: the sun's place on the screen (in front of the camera only)
+-    bool rays = g.set.rays != 0 && g.sun_k > 0.01f;
++    bool rays = g.set.rays != 0 && !g_look.sun_rays_off && g.sun_k > 0.01f;
+     float sun_uv[2] = {0, 0};
+     if (rays) {
+         float vv[3];
+@@ -2246,7 +2294,7 @@
+     glViewport(0, 0, w, h);
+     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+     post_uniforms(P.comp, t, v, w, h);
+-    glUniform4f(glGetUniformLocation(P.comp, "uMode"), mode == 1 ? 1.0f : other ? 2.0f : 0.0f, other ? 1.0f : static_cast<float>(g.set.ao_intensity) / 100.0f, rays ? 1.0f : 0.0f, kGain[rs] * g.sun_k);
++    glUniform4f(glGetUniformLocation(P.comp, "uMode"), mode == 1 ? 1.0f : other ? 2.0f : 0.0f, other ? 1.0f : static_cast<float>(g.set.ao_intensity) / 100.0f, rays ? 1.0f : 0.0f, kGain[rs] * g_look.sun_rays_strength * g.sun_k);
+     glUniform1f(glGetUniformLocation(P.comp, "uRaysMax"), kMax[rs]);
+     glDrawArrays(GL_TRIANGLES, 0, 3);
+     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+@@ -2353,7 +2401,7 @@
+     glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(rfb));
+ }
+ 
+-bool lighting_interior_here(const LightSnap& L) { return interior_here(L); }
++bool lighting_interior_here(const RenderView& v) { return interior_here(v); }
+ 
+ void lighting_zone_light(const LightSnap& L, float rgb[3], float sun[3], float* sun_weight) {
+     float w = 0, key[4];
+diff -ruN a/src/render/mrp_lighting.h b/src/render/mrp_lighting.h
+--- a/src/render/mrp_lighting.h	2026-12-13 02:34:20.000000000 +0100
++++ b/src/render/mrp_lighting.h	2026-12-13 16:29:35.587424451 +0100
+@@ -19,8 +19,8 @@
+ //    draw of the frame's scene, depth only, into each cascade.
+ //
+ // What RAC3 lacks against rac1 (docs/lighting.md "RAC3"): no off-view casters (rac1's mrp_world_static capsules: only what the frame
+-// draws casts), no static cache (every caster drawn each frame), no level files (lights placed by hand, the level's own sun,
+-// emissive surfaces, materials; the interiors are a table in our source, mrp_interiors.inc), no automatic emitters, the mobys relit as the world is (their colours are the EE
++// draws casts), no static cache (every caster drawn each frame), of the level files (data/lights/levelNN.txt, the engine's rac::look) the lights
++// placed by hand, the sun, its rays and the interiors alone (no emissive surfaces, materials, lights on objects), no automatic emitters, the mobys relit as the world is (their colours are the EE
+ // skinning's, lit already: rac1's SH_SPLIT needs its GPU skinning's two colours, not ported).
+ #ifndef RAC3_RENDER_MRP_LIGHTING_H
+ #define RAC3_RENDER_MRP_LIGHTING_H
+@@ -113,10 +113,10 @@
+ void lighting_vk_post_depth_forget();  // (M41) no longer valid (each world place's start: the replica draws between places)
+ 
+ // (M14) what the ambient particles (mrp_particles.h) read of the lighting, with the lighting on or off (read only: nothing drawn):
+-// whether the hero is in one of the interiors' table's places (mrp_interiors.inc); the zone's light (the hero's light sets' two
++// whether the camera or the hero is in one of the interiors of the level's light file; the zone's light (the hero's light sets' two
+ // lights' colours summed, blended by +0x3a: rac1's mrp_lighting_zone_light) and the direction toward the game's sun (game_sun's;
+ // weight 0: none); the frame's depth mapping and screen scales (lighting_set_depth's: Z = A + B / w, Fx, Fy; 0 not known)
+-bool lighting_interior_here(const LightSnap& L);
++bool lighting_interior_here(const RenderView& v);
+ void lighting_zone_light(const LightSnap& L, float rgb[3], float sun[3], float* sun_weight);
+ void lighting_depth_map(float zab[2], float focal[2]);
+ 
+diff -ruN a/src/render/mrp_particles.cpp b/src/render/mrp_particles.cpp
+--- a/src/render/mrp_particles.cpp	2026-12-13 02:34:20.000000000 +0100
++++ b/src/render/mrp_particles.cpp	2026-12-13 16:29:35.587464867 +0100
+@@ -47,7 +47,7 @@
+     float alpha;
+     bool additive;  // glows: added to the picture (embers, fireflies, motes)
+     bool emissive;  // their own light: not dimmed by the zone's (embers, fireflies)
+-    bool outdoors;  // what falls from the sky: not drawn in the interiors (mrp_interiors.inc)
++    bool outdoors;  // what falls from the sky: not drawn in the interiors (data/lights)
+     float streak;   // rain: the streak's length in seconds of its motion
+     float min_px;   // the smallest drawn size, pixels (smaller: the alpha lowered instead)
+     float soft;     // the distance over which a particle fades into the surface behind it (units)
+@@ -498,7 +498,7 @@
+         g.cam_vel = next ? d : V3f{0, 0, 0};
+         g.cam = cam;
+         // the interiors: what falls from the sky faded out there (the lighting's fade; at once on a new level)
+-        const float want = lighting_interior_here(L) ? 1.0f : 0.0f;
++        const float want = lighting_interior_here(v) ? 1.0f : 0.0f;
+         g.interior_k = L.level != g.level ? want : g.interior_k + std::clamp(want - g.interior_k, -1.0f / kInteriorFade, 1.0f / kInteriorFade);
+         g.level = L.level;
+         g.frame = L.frame;
+diff -ruN a/src/render/mrp_particles.h b/src/render/mrp_particles.h
+--- a/src/render/mrp_particles.h	2026-12-13 02:34:20.000000000 +0100
++++ b/src/render/mrp_particles.h	2026-12-13 16:29:35.587483342 +0100
+@@ -12,7 +12,7 @@
+ //  - the light: the zone's (the hero's light sets, as rac1's), so the particles are dim where the game's light is;
+ //  - the air's colour: the level's fog colour (its block's, 0x1dfa64) tints the dust and the ash by the line's share, and the
+ //    particles fade into the fog as the scene does;
+-//  - indoors: what falls from the sky (rain, snow, ash) is not drawn in the interiors' table's places (mrp_interiors.inc, the lighting's).
++//  - indoors: what falls from the sky (rain, snow, ash) is not drawn in the interiors (the level's light file, the lighting's).
+ // rac1's sky grid (the collision seen from above: no rain under a roof), its lava sources and its rain splashes are not ported
+ // (RAC3's collision is not read yet; docs/particles.md).
+ //
+diff -ruN a/src/setup/mod_cook.cpp b/src/setup/mod_cook.cpp
+--- a/src/setup/mod_cook.cpp	2026-12-13 02:34:20.000000000 +0100
++++ b/src/setup/mod_cook.cpp	2026-12-13 16:29:35.587820514 +0100
+@@ -3,6 +3,7 @@
+ // runtime/kernel/mods.cpp reads it) by the engine's cookers (rac::content's ToolCooker, the engine's docs/modding.md, M8):
+ //   textures        <mod>/textures/<path>/ (a folder the engine's tools/cook/textures.py exported) -> textures/<path>.mrpt
+ //   rac3-gameplay   <mod>/gameplay/<level>.json (tools/cook/rac3_gameplay.py's documents) -> sectors/<lba>.bin and .orig
++//   look            <mod>/look/levelNN.txt (lines over the level's light file) -> look/levelNN.txt, copied
+ // A step whose build is usable (its record names this step's version and the mod's inputs as they are) is not run again. A
+ // build whose mod folder is gone is removed, so the game never reads a mod that is no longer there.
+ //
+@@ -95,6 +96,20 @@
+             }
+             ++cooked;
+         }
++        // (look/: lines over the levels' light files, read by the game as they are: copied)
++        fs::remove_all(build / "look", ec);
++        if (fs::is_directory(mod / "look", ec)) {
++            fs::create_directories(build / "look", ec);
++            for (const fs::directory_entry& e : fs::directory_iterator(mod / "look", ec)) {
++                if (!e.is_regular_file() || e.path().extension() != ".txt") continue;
++                std::error_code cec;
++                fs::copy_file(e.path(), build / "look" / e.path().filename(), fs::copy_options::overwrite_existing, cec);
++                if (cec) {
++                    ++bad;
++                    std::printf("[mods] %s: look/%s: not copied\n", n.c_str(), e.path().filename().string().c_str());
++                }
++            }
++        }
+         std::printf("[mods] %s: %d step(s) cooked, %d up to date\n", n.c_str(), cooked, kept);
+     }
+     if (names.empty()) std::printf("[mods] no mods in %s\n", mods.string().c_str());
