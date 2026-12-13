@@ -1,0 +1,103 @@
+--- a/runtime/gs/gs_emu.cpp
++++ b/runtime/gs/gs_emu.cpp
+@@ -1903,6 +1903,8 @@
+ }
+ 
+ uint32_t Gs::read_image(uint8_t* dst, uint32_t qwc) {
++    void g3_read(Gs & gs, uint32_t qwc);
++    g3_read(*this, qwc);
+     const uint32_t n = static_cast<uint32_t>(std::min<size_t>(qwc, rd_left_ / 16));
+     std::memcpy(dst, rd_.data() + rd_pos_, n * 16);
+     rd_pos_ += n * 16;
+@@ -2243,7 +2245,68 @@
+     return dropped;
+ }
+ 
++
++// ---- G3 (rac-engine docs/gs.md, scratch only): the replica's input captured for a replay (RAC2_G3_CAPTURE=<file>,
++// RAC2_G3_FROM=<vsync>, RAC2_G3_VSYNCS=<n>). Records: 'S' the memory and registers at the start; 'G' a gif call (qwc, vu,
++// start, path, the data); 'R' a local -> host read (qwc); 'V' a vsync (the PCRTC's 7 registers); 'E' the end.
++namespace g3 {
++FILE* g_out = nullptr;
++long g_vs = 0, g_from = -1, g_to = -1;
++bool g_on = false;
++void put(const void* p, size_t n) { std::fwrite(p, 1, n, g_out); }
++void begin_if(Gs& gs) {
++    if (g_on || g_from < 0 || g_vs < g_from) return;
++    g_on = true;
++    put("S", 1);
++    put(gs.vram(), 4u * 1024 * 1024);
++    uint64_t r[Gs::kRegs];
++    gs.regs_get(r);
++    put(r, sizeof r);
++}
++}  // namespace g3
++void g3_init() {
++    static bool done = false;
++    if (done) return;
++    done = true;
++    const char* f = std::getenv("RAC2_G3_CAPTURE");
++    if (f == nullptr) return;
++    std::string cmd = std::string("zstd -q -1 -f -o '") + f + "'";
++    g3::g_out = popen(cmd.c_str(), "w");
++    g3::g_from = std::getenv("RAC2_G3_FROM") != nullptr ? std::atol(std::getenv("RAC2_G3_FROM")) : 0;
++    g3::g_to = g3::g_from + (std::getenv("RAC2_G3_VSYNCS") != nullptr ? std::atol(std::getenv("RAC2_G3_VSYNCS")) : 200);
++}
++void g3_vsync(Gs& gs, const uint64_t* crtc7) {
++    g3_init();
++    if (g3::g_out == nullptr) return;
++    if (g3::g_on) {
++        g3::put("V", 1);
++        g3::put(crtc7, 56);
++    }
++    ++g3::g_vs;
++    if (g3::g_on && g3::g_vs >= g3::g_to) {
++        g3::put("E", 1);
++        pclose(g3::g_out);
++        g3::g_out = nullptr;
++        std::fprintf(stderr, "[g3] capture done at vsync %ld\n", g3::g_vs);
++        return;
++    }
++    g3::begin_if(gs);
++}
++void g3_read(Gs& gs, uint32_t qwc) {
++    if (g3::g_out == nullptr || !g3::g_on || &gs != &gs_global()) return;
++    g3::put("R", 1);
++    g3::put(&qwc, 4);
++}
+ void Gs::gif(const uint8_t* p, uint32_t qwc) {
++    if (g3::g_out != nullptr && g3::g_on && this == &gs_global()) {
++        g3::put("G", 1);
++        g3::put(&qwc, 4);
++        const uint8_t vu = vu_kick_ ? 1 : 0, path = static_cast<uint8_t>(gif_path_);
++        g3::put(&vu, 1);
++        g3::put(&vu_start_, 4);
++        g3::put(&path, 1);
++        g3::put(p, qwc * 16ull);
++    }
+     gif_switch_path(gif_tag_path());
+     if (mirror_ != nullptr) mirror_->gif(p, qwc);
+     if (world_gif_ != nullptr) world_gif_(p, qwc);
+--- a/runtime/gs/gs_emu.h
++++ b/runtime/gs/gs_emu.h
+@@ -608,6 +608,7 @@
+ 
+ // The one GS the game's packets and uploads (libgraph's image loads, the frame's chain) go to.
+ Gs& gs_global();
++void g3_vsync(Gs& gs, const uint64_t* crtc7);  // (G3, scratch only)
+ // gs_global().vif1_chain(capture) on a worker thread (the capture kept alive until chain_join); chain_join waits for it
+ // (before anything else uses gs_global(): the drawing, the next chain, libgraph's image transfers)
+ void chain_start_async(const Gs::ChainCapture& c);
+--- a/runtime/recomp/rc_gpu.cpp
++++ b/runtime/recomp/rc_gpu.cpp
+@@ -3301,6 +3301,10 @@
+     mrp::world_chain_vsync();
+     mrp::fx_vsync();
+     mrp::d2_vsync();
++    {
++        const uint64_t c7[7] = {c.pmode, c.smode2, c.dispfb1, c.display1, c.dispfb2, c.display2, c.bgcolor};
++        gs::g3_vsync(gs::gs_global(), c7);
++    }
+     if (!g_gs_thread.on()) gs::gs_global().squeeze_frame();  // (else on the GS's thread)
+     if (g_gs_thread.on()) g_gs_thread.vsync(c);
+     else if (g_backend != nullptr) g_backend->vsync(gs::gs_global(), c);

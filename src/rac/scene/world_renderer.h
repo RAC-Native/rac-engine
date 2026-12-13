@@ -1,0 +1,118 @@
+// rac/scene/world_renderer.h: the world drawn natively on rac::gpu::Device (docs/native-engine.md, N2). A level's vertices,
+// indices, placements and colours go to the GPU once, at its load; a frame sends only the colours that changed and, for each thing
+// the view draws (world_cull.h), 16 bytes. Same mesh, same draw: its instances go together.
+//
+// The caller owns the rendering: between Device::begin_rendering and end_rendering, its viewport set, its depth cleared to 0 (the
+// depth is reversed: 1 at the near plane, 0 at infinity, so far things keep their precision). One thread, the device's.
+#pragma once
+
+#include <rac/facade/gpu_device.h>
+#include <rac/scene/world_cull.h>
+
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string>
+
+namespace rac::scene {
+
+struct Vertex {
+    Vec3 pos;
+    Vec3 morph;                 // what the next detail's shape adds to pos
+    float u = 0, v = 0;
+    // three indices of 10 bits from its instance's first colour: its own, then the two whose mean it morphs to
+    std::uint32_t colours = 0;
+    std::uint32_t layer = 0;    // of its range's texture array
+};
+static_assert(sizeof(Vertex) == 40);
+// The ground's. A vertex a coarser detail lacks goes, over the depths of WorldClass::lod, to the middle of two it has (which may
+// be on their way themselves), so that a chunk's details, and its neighbours at another detail, join without a crack
+struct TerrainVertex {
+    Vec3 pos;
+    float u = 0, v = 0;
+    std::uint32_t colour = 0;      // from its instance's first
+    std::uint32_t layer = 0;
+    std::uint32_t detail = 2;      // the coarsest detail that has it: 2 stays, 1 goes over lod[1] .. lod[2], 0 over lod[0] .. lod[1]
+    std::uint32_t parents[2] = {}; // in WorldMeshes::terrain; of a coarser detail than its own
+};
+static_assert(sizeof(TerrainVertex) == 40);
+constexpr std::uint32_t vertex_colours(std::uint32_t own, std::uint32_t a, std::uint32_t b) { return own | a << 10 | b << 20; }
+
+enum class Surface : std::uint8_t {
+    Opaque,
+    Cutout,  // its texture's opaque pixels cover, the others are only mixed with what is behind (WorldMeshes::cutout)
+    Blend,   // mixed with what is behind, drawn after the others
+};
+// Triangles of one mesh drawn with one state: every texture of one size is a layer of one array, so a mesh has few of them
+struct Range {
+    std::uint32_t first_index = 0, index_count = 0;
+    std::int32_t vertex_base = 0;
+    std::uint16_t texture = 0;  // in WorldMeshes::textures
+    Surface surface = Surface::Opaque;
+    bool two_sided = true;
+};
+struct Mesh {  // the ranges of each Part (an empty one is not drawn)
+    struct Span {
+        std::uint32_t first = 0, count = 0;
+    } part[4];
+};
+// A far shrub's picture (Part::Far of its mesh): its vertices' x goes away from the eye, y across, z up (the world's z), from the
+// instance's place. All its colours are one
+struct StandIn {
+    float width = 1, height = 1;  // what y and z are multiplied by
+    std::uint32_t colour = 0x80808080;
+    std::uint32_t pad = 0;
+};
+struct Texture {
+    const gpu::Image* image = nullptr;  // an array of layers, ready to be sampled (Device::sample); the caller's, kept while loaded
+    gpu::Sampler sampler;
+};
+struct WorldMeshes {
+    std::span<const Vertex> vertices;
+    std::span<const TerrainVertex> terrain;  // (the terrain's ranges index these)
+    std::span<const std::uint32_t> indices;
+    std::span<const Range> ranges;
+    std::span<const Mesh> meshes;       // WorldClass::mesh (the terrain's: + the chunk)
+    std::span<const Texture> textures;
+    std::span<const StandIn> stand_ins;      // by instance (may stop short: the others as they are)
+    std::span<const std::uint32_t> colours;  // the level's table (R G B A, 0x80 = 1.0)
+    float cutout = 0.75f;  // the opacity from which a cutout's pixel covers
+};
+
+// The shaders this renderer needs in the device's table, from `first` on (its ids are the caller's to place)
+enum WorldShader : std::uint32_t {
+    kWorldVert,        // world.vert
+    kWorldFrag,        // world.frag
+    kWorldCutoutFrag,  // world.frag, CUTOUT
+    kWorldFringeFrag,  // world.frag, FRINGE
+    kTerrainVert,      // world.vert, TERRAIN
+    kStandInVert,      // world.vert, STAND_IN
+    kWorldShaders
+};
+
+class WorldRenderer {
+public:
+    struct Stats {
+        std::uint32_t draws = 0, instances = 0, not_drawn = 0;
+        std::uint64_t triangles = 0;
+    };
+    WorldRenderer(gpu::Device& device, gpu::ShaderId first, int slots);
+    ~WorldRenderer();
+    WorldRenderer(const WorldRenderer&) = delete;
+    WorldRenderer& operator=(const WorldRenderer&) = delete;
+
+    // The level's buffers, in place of the ones before (it waits for the GPU). `level`'s spans are read during the call, and its
+    // classes by draw: kept by the caller. False: the device gave no memory
+    bool load(const WorldLevel& level, const WorldMeshes& meshes, std::string& error);
+    // Before a frame's draws, its slot already waited for (Device::wait_slot)
+    void begin_frame(int slot, std::span<const Relit> relit);
+    // What `list` holds (cull_world of the loaded level and this view). Once per view of the frame. False: out of memory
+    bool draw(const View& view, const DrawList& list);
+    const Stats& stats() const;  // since begin_frame
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> p_;
+};
+
+}  // namespace rac::scene

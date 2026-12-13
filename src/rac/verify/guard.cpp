@@ -197,6 +197,10 @@ void translate(const Spec& spec, std::vector<Piece>& out) {
     }
 }
 
+#if RAC_KNOB_GUARD_FULL
+int derived_name_id(const std::string& name, int table_id);
+#endif
+
 const Table* build_table(uint32_t gen) {
     auto* t = new Table;
     t->gen = gen;
@@ -204,7 +208,11 @@ const Table* build_table(uint32_t gen) {
         if (s.absolute)
             t->pieces.push_back({s.lo, s.hi, s.id});
 #if RAC_KNOB_GUARD_FULL
-        else if (!s.table.empty()) {
+        else if (!s.table.empty() && g_extra.derive_named != nullptr) {
+            std::vector<GuardNamedRange> pieces;
+            g_extra.derive_named(s.table, pieces, t->sources);
+            for (const GuardNamedRange& r : pieces) t->pieces.push_back({r.lo, r.hi, r.name.empty() ? s.id : derived_name_id(r.name, s.id)});
+        } else if (!s.table.empty()) {
             std::vector<GuardRange> pieces;
             g_extra.derive(s.table, pieces, t->sources);
             for (const GuardRange& r : pieces) t->pieces.push_back({r.lo, r.hi, s.id});
@@ -576,6 +584,27 @@ void put_u32(uint32_t at, uint32_t v) { std::memcpy(g_census + at, &v, 4); }
 void put_u64(uint32_t at, uint64_t v) { std::memcpy(g_census + at, &v, 8); }
 void put_str(uint32_t at, uint32_t n, const std::string& s) { std::memcpy(g_census + at, s.c_str(), std::min<size_t>(s.size(), n - 1)); }
 
+#if RAC_KNOB_GUARD_FULL
+// a derived piece's range by its name (the table's lock held): made the first time, its name added to the census file's header;
+// past the header's room, the table's own range
+int derived_name_id(const std::string& name, int table_id) {
+    for (size_t i = 0; i < g_names.size(); ++i)
+        if (g_names[i] == name) return static_cast<int>(i);
+    if (g_names.size() >= g_names.capacity() || g_names.size() >= static_cast<size_t>(kMaxRanges) || g_names.size() >= 8191) {
+        static int warned = 0;
+        if (warned++ < 4) std::fprintf(stderr, "[bridge-guard] no room for the range %s: counted as %s\n", name.c_str(), g_names[table_id].c_str());
+        return table_id;
+    }
+    g_names.push_back(name);  // (no reallocation: reserved, other threads may read the names)
+    const auto id = static_cast<uint32_t>(g_names.size() - 1);
+    if (g_census != nullptr && g_mode == Mode::Census) {
+        put_str(0x400 + id * 48, 48, name);
+        put_u32(0x18, id + 1);
+    }
+    return static_cast<int>(id);
+}
+#endif
+
 #if RAC_KNOB_GUARD_FULL && defined(_WIN32)
 void census_write_at_exit() {  // (no shared file mapping here: the table is written at a normal exit only)
     if (std::FILE* f = std::fopen(g_census_path.c_str(), "wb")) {
@@ -730,6 +759,7 @@ void guard_lent(GuardLentFn fn) {
 
 bool guard_init(const GuardGame& game, const GuardExtra& extra) {
     g_extra = extra;
+    g_names.reserve(static_cast<size_t>(kMaxRanges));  // (derive_named's names added later: never moved)
     return guard_init(game);
 }
 #else
