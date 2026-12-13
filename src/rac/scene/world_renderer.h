@@ -4,8 +4,6 @@
 //
 // The caller owns the rendering: between Device::begin_rendering and end_rendering, its viewport set, its depth cleared to 0 (the
 // depth is reversed: 1 at the near plane, 0 at infinity, so far things keep their precision). One thread, the device's.
-//
-// Not drawn yet: a shrub's far stand-in (Part::Far), counted in Stats::not_drawn.
 #pragma once
 
 #include <rac/facade/gpu_device.h>
@@ -42,7 +40,7 @@ constexpr std::uint32_t vertex_colours(std::uint32_t own, std::uint32_t a, std::
 
 enum class Surface : std::uint8_t {
     Opaque,
-    Cutout,  // its texture's pixels under half opaque are holes
+    Cutout,  // its texture's opaque pixels cover, the others are only mixed with what is behind (WorldMeshes::cutout)
     Blend,   // mixed with what is behind, drawn after the others
 };
 // Triangles of one mesh drawn with one state: every texture of one size is a layer of one array, so a mesh has few of them
@@ -58,6 +56,13 @@ struct Mesh {  // the ranges of each Part (an empty one is not drawn)
         std::uint32_t first = 0, count = 0;
     } part[4];
 };
+// A far shrub's picture (Part::Far of its mesh): its vertices' x goes away from the eye, y across, z up (the world's z), from the
+// instance's place. All its colours are one
+struct StandIn {
+    float width = 1, height = 1;  // what y and z are multiplied by
+    std::uint32_t colour = 0x80808080;
+    std::uint32_t pad = 0;
+};
 struct Texture {
     const gpu::Image* image = nullptr;  // an array of layers, ready to be sampled (Device::sample); the caller's, kept while loaded
     gpu::Sampler sampler;
@@ -69,11 +74,21 @@ struct WorldMeshes {
     std::span<const Range> ranges;
     std::span<const Mesh> meshes;       // WorldClass::mesh (the terrain's: + the chunk)
     std::span<const Texture> textures;
+    std::span<const StandIn> stand_ins;      // by instance (may stop short: the others as they are)
     std::span<const std::uint32_t> colours;  // the level's table (R G B A, 0x80 = 1.0)
+    float cutout = 0.75f;  // the opacity from which a cutout's pixel covers
 };
 
 // The shaders this renderer needs in the device's table, from `first` on (its ids are the caller's to place)
-enum WorldShader : std::uint32_t { kWorldVert, kWorldFrag, kWorldCutoutFrag, kTerrainVert, kWorldShaders };
+enum WorldShader : std::uint32_t {
+    kWorldVert,        // world.vert
+    kWorldFrag,        // world.frag
+    kWorldCutoutFrag,  // world.frag, CUTOUT
+    kWorldFringeFrag,  // world.frag, FRINGE
+    kTerrainVert,      // world.vert, TERRAIN
+    kStandInVert,      // world.vert, STAND_IN
+    kWorldShaders
+};
 
 class WorldRenderer {
 public:

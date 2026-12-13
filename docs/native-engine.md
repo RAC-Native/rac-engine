@@ -125,9 +125,16 @@ details meet without cracks.
 
 - `tests/scene/run_gpu.sh`: the pixels of a made-up level, seconds, with Vulkan's validation layer, on the 890M and on the
   software device (llvmpipe) the gpu workflow uses.
-- Not done: a shrub's far stand-in; a level of a real game; the comparison with a game's present picture. No game uses it yet.
+- The fog is one value for a tie or a shrub and by vertex for the terrain; colours and fog go straight across the screen; a
+  cutout's pixels under the threshold are mixed without writing depth (the GS's AFAIL RGB_ONLY), in a second draw: as the
+  original's.
+- On real data, without running the game: eight memory snapshots of five of RAC1's levels, their models, textures and colours
+  converted by a scratch tool, drawn on the 890M. The pictures show the levels' terrain, buildings and plants, whole to the eye.
+- Not done: the comparison with the game's present picture; the far shrubs' own textures (they are only in the level's GS memory,
+  a game's adapter reads them there; the drawing itself is tested); wind; point lights and the enhanced lighting. No game uses it
+  yet.
 
-Next: one of RAC1's real levels through it.
+Next: RAC1's adapter (its level to `WorldLevel` and `WorldMeshes`) behind its switch, and the comparison there.
 
 **Decided (Daino, 2026-12-13):** small rounding differences in the picture are accepted in every game, RAC3 included, as long as
 nothing visible is missing or changed. A game's default still flips only when its check passes (section 5).
