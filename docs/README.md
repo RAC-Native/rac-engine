@@ -18,6 +18,7 @@ as branches merge (last checked 2026-12-12: `engine-1.0` 81951d4, `net` 960a85a,
 | Document | What it is for | Branch |
 |----------|----------------|--------|
 | [DESIGN.md](DESIGN.md) | The engine's layout, how a game plugs in, the build, versioning, the env-var rule, the staged migration (A to D) | all |
+| [native-engine.md](native-engine.md) | The native engine: what is still emulated or recompiled per game, the native systems that replace it, their order, lighter tests | `design/native` |
 | [compat.md](compat.md) | For each game, the engine commit its gate last passed on | all |
 | [inventory.md](inventory.md) | The host modules rac1 and rac3 both carry, and what each holds | all |
 | [a5.md](a5.md) | Stage A5: the PS2 runtime's interpreters and replicas moved into `rac::ps2` | `engine-1.0` |

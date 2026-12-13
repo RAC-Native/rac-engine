@@ -29,3 +29,5 @@ jobs:
         run: cmake -S tests/build -B ../b -DGAME=rac1 -DGAME_DIR=$PWD/../rac1 -DDEPS_DIR=$PWD/../deps
       - name: build
         run: cmake --build ../b -j 3
+      - name: The scene contract and the world culling (made-up levels)
+        run: tests/scene/run.sh .

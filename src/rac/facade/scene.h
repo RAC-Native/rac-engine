@@ -1,0 +1,119 @@
+// rac/facade/scene.h: what a game hands the engine's native renderers (docs/native-engine.md, N1). Plain host data in world
+// units and IEEE floats: no PS2 address, packet, register or fixed-point number. The game fills it (from its records, whatever
+// they are today); the engine reads it and never writes it back, so a frame's scene can be read by any thread, drawn once per
+// view (split screen: one scene, several views), saved and compared without the game.
+//
+// First version: the views, the world's instances (ties and shrubs) and the objects (mobys). The terrain comes with the world
+// renderer's own step (N2); sky, water, shadows and effects with N4, the UI with N5.
+//
+// Two lifetimes: WorldLevel is fixed from a level's load to its end (its geometry and tables go to GPU buffers once); Frame is
+// one simulated frame's. Every span points into memory its giver keeps unchanged until the renderer is done with that frame.
+#pragma once
+
+#include <rac/core/views.h>
+
+#include <cstdint>
+#include <span>
+
+namespace rac::scene {
+
+struct Vec3 {
+    float x = 0, y = 0, z = 0;
+};
+// A placement: world = x * ax + y * ay + z * az + pos (the axes carry the scale)
+struct Placement {
+    Vec3 ax{1, 0, 0}, ay{0, 1, 0}, az{0, 0, 1}, pos;
+};
+struct Sphere {
+    Vec3 centre;
+    float radius = 0;
+};
+
+// ---- a view ----
+// The camera as it is drawn: the tangents are the real picture's (any aspect, any field of view), so whatever is decided from a
+// view is right for its sides too; there is no 4:3 view to widen afterwards.
+struct View {
+    ViewId id{};
+    Vec3 eye;
+    Vec3 right{1, 0, 0}, up{0, 1, 0}, forward{0, 0, 1};  // unit, at right angles
+    float tan_x = 1.0f, tan_y = 0.75f;                    // half the picture's width and height at depth 1
+    float near_z = 0.1f;
+    // the player's options: 1 the original's distances; 0: no limit
+    float draw_distance = 1.0f;
+    float lod_distance = 1.0f;
+    // the zones seen from here (the level's own visibility), a byte of 8 groups each; empty: all of them
+    std::span<const std::uint8_t> zones;
+};
+
+// ---- the world, fixed for a level ----
+enum class WorldKind : std::uint8_t {
+    Tie,    // three details, the first two morphing into the next
+    Shrub,  // one detail, faded out at its draw distance; may have a flat stand-in for far away
+};
+struct WorldClass {
+    WorldKind kind = WorldKind::Tie;
+    bool hidden = false;
+    std::uint8_t sway = 0;               // 0 still; else how the wind moves it
+    bool has_far = false;                // (Shrub) a far stand-in exists
+    std::uint32_t first_instance = 0, instance_count = 0;  // its instances, one after another in WorldLevel::instances
+    float max_distance = 3.0e38f;        // no instance is drawn farther, whatever its own distance
+    // (Tie) depth up to which detail 0 is plain, 0 morphs into 1, 1 morphs into 2; beyond the last: detail 2
+    float lod[3] = {};
+    Vec3 box[8];                         // its bounds' corners, in its own space
+    std::uint32_t mesh = 0;              // the renderer's, from the level's load
+};
+// What the decision reads of an instance: 32 bytes, apart from its placement
+struct WorldInstance {
+    Sphere bounds;                       // in the world
+    float distance = 0;                  // its draw distance
+    float far_switch = 0;                // (Shrub with has_far) the depth where the stand-in starts to replace it; 0: always it
+    std::uint8_t zone = 0, zone_groups = 0xff;  // seen when View::zones[zone] has one of the groups
+    std::uint16_t pad = 0;
+    std::uint32_t colours = 0;           // its first colour in the level's table (kept on the GPU; Frame::relit says what changed)
+};
+static_assert(sizeof(WorldInstance) == 32);
+struct WorldLevel {
+    std::span<const WorldClass> classes;
+    std::span<const WorldInstance> instances;
+    std::span<const Placement> placements;  // as many as instances
+    std::uint32_t generation = 0;           // another number for another level: the renderer loads its buffers again
+};
+
+// ---- one frame ----
+struct Relit {  // colours the game changed since the last frame (first: in the level's table)
+    std::uint32_t first = 0;
+    std::span<const std::uint32_t> rgba;
+};
+struct Light {
+    Vec3 to_light, colour;
+};
+enum ObjectFlag : std::uint16_t {
+    kObjectTranslucent = 1,  // drawn after the opaque ones, far to near
+    kObjectAlphaTest = 2,
+    kObjectShadow = 4,       // casts the game's own shadow
+    kObjectReflective = 8,   // its reflecting parts use the level's reflection texture
+};
+struct Object {
+    std::uint64_t key = 0;   // the same object has the same key from frame to frame (motion between frames, comparisons, online)
+    std::uint32_t model = 0;
+    std::uint32_t first_joint = 0;   // in Frame::joints
+    std::uint16_t joint_count = 0;   // 0: rigid (drawn instanced with the others of its model)
+    std::uint16_t flags = 0;
+    Placement place;
+    Sphere bounds;                   // in the world, around the pose
+    float distance = 3.0e38f;        // its draw distance
+    float far_model = 3.0e38f;       // the depth past which its simpler mesh is drawn
+    std::uint32_t tint = 0x80808080u;  // R G B A, 0x80 = 1.0
+    Light lights[3];
+    std::uint8_t views = 0xff;       // a bit per ViewId: drawn there
+};
+struct Frame {
+    std::uint64_t number = 0;
+    std::span<const View> views;
+    std::span<const Object> objects;
+    std::span<const Placement> joints;  // model space to posed model space
+    std::span<const Relit> relit;
+    float wind_time = 0;
+};
+
+}  // namespace rac::scene

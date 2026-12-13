@@ -1,0 +1,168 @@
+// rac/scene/world_cull.cpp: see world_cull.h.
+#include <rac/scene/world_cull.h>
+
+#include <algorithm>
+#include <cmath>
+
+namespace rac::scene {
+namespace {
+
+Vec3 sub(const Vec3& a, const Vec3& b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+float dot(const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
+constexpr float kNoLimit = 3.0e38f;
+// An option's distance: 0 is no limit
+float scaled(float distance, float scale) { return scale > 0.0f ? std::min(distance * scale, kNoLimit) : kNoLimit; }
+
+struct Frustum {
+    const View& v;
+    float kx, ky;  // the side planes' lengths: a sphere's reach along x / y at a plane
+    explicit Frustum(const View& view)
+        : v(view), kx(std::sqrt(1.0f + view.tan_x * view.tan_x)), ky(std::sqrt(1.0f + view.tan_y * view.tan_y)) {}
+    Vec3 to_view(const Vec3& p) const {
+        const Vec3 d = sub(p, v.eye);
+        return {dot(d, v.right), dot(d, v.up), dot(d, v.forward)};
+    }
+    enum Where { Outside, Across, Inside };
+    Where sphere(const Vec3& c, float r) const {
+        if (c.z + r <= v.near_z) return Outside;
+        const float x = v.tan_x * c.z - std::fabs(c.x), y = v.tan_y * c.z - std::fabs(c.y);
+        if (x < -kx * r || y < -ky * r) return Outside;
+        return x >= kx * r && y >= ky * r && c.z - r >= v.near_z ? Inside : Across;
+    }
+    // Every corner of the instance's box beyond one same plane
+    bool box_outside(const WorldClass& c, const Placement& p) const {
+        unsigned all = 0x1f;
+        for (const Vec3& k : c.box) {
+            const Vec3 w{p.ax.x * k.x + p.ay.x * k.y + p.az.x * k.z + p.pos.x, p.ax.y * k.x + p.ay.y * k.y + p.az.y * k.z + p.pos.y,
+                         p.ax.z * k.x + p.ay.z * k.y + p.az.z * k.z + p.pos.z};
+            const Vec3 e = to_view(w);
+            const float tx = v.tan_x * e.z, ty = v.tan_y * e.z;
+            all &= (e.x > tx ? 1u : 0u) | (-e.x > tx ? 2u : 0u) | (e.y > ty ? 4u : 0u) | (-e.y > ty ? 8u : 0u) | (e.z < v.near_z ? 16u : 0u);
+            if (all == 0) return false;
+        }
+        return true;
+    }
+};
+
+constexpr std::size_t kLists = 8;  // a class's lists: its parts, opaque then faded
+constexpr float kFade = 8.0f;  // the depth a shrub and its stand-in cross over, and a shrub fades out over (its stand-in alone: twice that)
+
+}  // namespace
+
+void cull_world(const WorldLevel& level, const View& view, DrawList& out) {
+    thread_local std::vector<Item> lists[kLists];
+    thread_local std::vector<Item> faded_items;
+    thread_local std::vector<Group> faded;
+    out.items.clear();
+    out.groups.clear();
+    out.tested = out.visible = 0;
+    faded_items.clear();
+    faded.clear();
+    const Frustum f(view);
+
+    for (std::uint32_t ci = 0; ci < level.classes.size(); ++ci) {
+        const WorldClass& c = level.classes[ci];
+        if (c.hidden) continue;
+        for (auto& l : lists) l.clear();
+        const auto put = [](Part p, const Item& it) { lists[static_cast<std::size_t>(p) + (it.alpha < 1.0f ? 4 : 0)].push_back(it); };
+        const float lod[3] = {scaled(c.lod[0], view.lod_distance), scaled(c.lod[1], view.lod_distance), scaled(c.lod[2], view.lod_distance)};
+
+        for (std::uint32_t i = c.first_instance; i < c.first_instance + c.instance_count; ++i) {
+            const WorldInstance& in = level.instances[i];
+            ++out.tested;
+            if (!view.zones.empty() && (in.zone >= view.zones.size() || (view.zones[in.zone] & in.zone_groups) == 0)) continue;
+            const Vec3 e = f.to_view(in.bounds.centre);
+            const float limit = scaled(std::min(in.distance, c.max_distance), view.draw_distance);
+            if (e.z > limit) continue;
+            const Frustum::Where w = f.sphere(e, in.bounds.radius);
+            if (w == Frustum::Outside) continue;
+            if (w == Frustum::Across && c.kind == WorldKind::Tie && f.box_outside(c, level.placements[i])) continue;
+            const float d = std::max(0.0f, e.z);
+            Item it{i, 0.0f, 1.0f};
+            if (c.kind == WorldKind::Tie) {
+                ++out.visible;
+                if (d <= lod[0]) {
+                    put(Part::Detail0, it);
+                } else if (d > lod[2]) {
+                    put(Part::Detail2, it);
+                } else if (d <= lod[1]) {
+                    it.morph = (d - lod[0]) / (lod[1] - lod[0]);
+                    put(Part::Detail0, it);
+                } else {
+                    it.morph = (d - lod[1]) / (lod[2] - lod[1]);
+                    put(Part::Detail1, it);
+                }
+                continue;
+            }
+            // a shrub: whole up to kFade before its distance, then fading; with a stand-in, replaced by it past far_switch
+            const float out_fade = std::min((limit - e.z) / kFade, 1.0f);
+            float near_alpha = out_fade, far_alpha = 0.0f;
+            if (c.has_far && view.draw_distance > 0.0f) {  // (no limit: no stand-ins)
+                const float past = d - in.far_switch * view.draw_distance;
+                if (in.far_switch <= 0.0f || past >= kFade) {
+                    near_alpha = 0.0f;
+                    far_alpha = std::min((limit - e.z) / (2.0f * kFade), 1.0f);
+                } else {
+                    near_alpha = past <= 0.0f ? 1.0f : 1.0f - past / kFade;
+                    far_alpha = past <= 0.0f ? 0.0f : past / kFade;
+                }
+            }
+            if (near_alpha <= 0.0f && far_alpha <= 0.0f) continue;
+            ++out.visible;
+            if (near_alpha > 0.0f) put(Part::Detail0, {i, 0.0f, near_alpha});
+            if (far_alpha > 0.0f) put(Part::Far, {i, 0.0f, far_alpha});
+        }
+
+        for (std::size_t k = 0; k < kLists; ++k) {
+            if (lists[k].empty()) continue;
+            std::vector<Item>& items = k < 4 ? out.items : faded_items;
+            Group g{ci, static_cast<Part>(k & 3), k >= 4, static_cast<std::uint32_t>(items.size()), static_cast<std::uint32_t>(lists[k].size())};
+            items.insert(items.end(), lists[k].begin(), lists[k].end());
+            (k < 4 ? out.groups : faded).push_back(g);
+        }
+    }
+    const auto base = static_cast<std::uint32_t>(out.items.size());
+    out.items.insert(out.items.end(), faded_items.begin(), faded_items.end());
+    for (Group g : faded) {
+        g.first += base;
+        out.groups.push_back(g);
+    }
+}
+
+ListDiff compare(const DrawList& want, const DrawList& got) {
+    struct Key {
+        std::uint32_t instance;
+        Part part;
+        Item item;
+    };
+    const auto keys = [](const DrawList& l) {
+        std::vector<Key> k;
+        k.reserve(l.items.size());
+        for (const Group& g : l.groups)
+            for (std::uint32_t i = g.first; i < g.first + g.count; ++i) k.push_back({l.items[i].instance, g.part, l.items[i]});
+        std::sort(k.begin(), k.end(), [](const Key& a, const Key& b) { return a.instance != b.instance ? a.instance < b.instance : a.part < b.part; });
+        return k;
+    };
+    const std::vector<Key> a = keys(want), b = keys(got);
+    ListDiff d;
+    std::size_t i = 0, j = 0;
+    while (i < a.size() || j < b.size()) {
+        if (j == b.size() || (i < a.size() && a[i].instance < b[j].instance)) {
+            ++d.missing, ++i;
+        } else if (i == a.size() || b[j].instance < a[i].instance) {
+            ++d.extra, ++j;
+        } else if (a[i].part == b[j].part) {
+            ++d.same;
+            d.max_morph = std::max(d.max_morph, std::fabs(a[i].item.morph - b[j].item.morph));
+            d.max_alpha = std::max(d.max_alpha, std::fabs(a[i].item.alpha - b[j].item.alpha));
+            ++i, ++j;
+        } else {
+            ++d.other_detail;
+            (a[i].part < b[j].part ? i : j)++;
+        }
+    }
+    return d;
+}
+
+}  // namespace rac::scene

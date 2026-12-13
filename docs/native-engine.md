@@ -1,0 +1,118 @@
+# The native engine: no emulation, no recompiled code
+
+Plan, 2026-12-13 (branch `design/native`). Daino's order: first finish the engine, replacing everything that is still emulated
+or recompiled with native code made for today's hardware; then attach the games and get the base games right; then multiplayer.
+RAC1's multiplayer goes on in parallel. The measure is his mini PC's integrated GPU (Radeon 890M).
+
+The target design is not new: it is the one Daino confirmed for RAC1 (rac1 `native/DESIGN.md`, sections 7 to 10:
+`RenderSnapshot`, `UiDrawList`, `MobyPool`, `ClassRegistry`, IEEE floats, no `ee_memory`). This plan makes it the engine's, for
+four games, and says who does what in which order.
+
+## 1. What is still emulated or recompiled (13 December)
+
+"Engine form" = the layer already lives in `rac::ps2` (docs/a5.md): shared, but still a model of the PS2's hardware.
+
+| Layer | RAC1 | RAC3 | RAC2 | Deadlocked |
+|---|---|---|---|---|
+| Game logic | by hand (337k lines) | recompiled: 66 files, 1.5 GB; 9k lines by hand | recompiled: 367 files, 712 MB; 34k lines by hand | recompiled: 40 files, 819 MB; 4k lines by hand |
+| Game state | PS2 memory layout; objects (stage 7b) in progress | PS2 memory | PS2 memory | PS2 memory |
+| Float rules (`ps2_fpu`) | emulated | emulated | emulated | emulated |
+| Vector unit programs | 18 generated files, as reference and fallback | engine form + by hand | own copy (4.9k lines) | own copy (3.6k lines) |
+| What the renderer reads | PS2 draw lists (DMA chains); terrain, ties and shrubs already decided by host code | PS2 draw lists; the whole draw frame runs **twice** for a wide view | PS2 draw lists | PS2 draw lists |
+| Graphics chip (GS) | replica as reference; 2D still read through its memory | replica inside every frame | replica on the GPU (`gs`, `gs_gpu`) inside every frame | the same family |
+| Sound (IOP, 989snd) | engine form | engine form | own copy | own copy |
+| Movies (IPU) | engine form over FFmpeg | engine form over FFmpeg | own copy | own copy |
+| Kernel, disc, boot | stand-ins | engine form (real boot code runs) | own copy | own copy |
+
+RAC1's other 4 generated files are skinning, drop shadows, world culling and world lighting.
+
+## 2. What costs on the 890M
+
+- **RAC3**, 3440x1440 wide: 34 to 42 fps. The wide view's own host work is 35 to 40 % of the game thread, the moby pass about
+  30 %; the GPU takes about 19 ms. All of it comes from rebuilding a picture out of PS2 draw lists.
+- **RAC2**, 5120x1440: the GPU is the limit, 15 to 22 ms.
+- **RAC1**: the game's update is 1 to 3 ms; objects and world passes are the largest parts.
+- Sound, movies and the kernel layer do not show in any of the profiles. They go for cleanliness, not for speed.
+
+So the renderer's input comes first.
+
+## 3. One dependency that sets the order
+
+A PS2 layer can be deleted only when its last user is gone, and for RAC2, RAC3 and Deadlocked that user is their recompiled code.
+"Engine first, games after" therefore means: **the engine builds and proves each native system now, with RAC1 as its first user**
+(RAC1 has no recompiled logic left); each other game switches to it as soon as it can fill its input, and the old layer goes when
+the last game has switched. The R5900 and VU interpreters are not shipped in the end but stay under `tests/` as the oracle that
+ports are checked against.
+
+## 4. The native systems, in order
+
+| # | System | What it is | What it removes | Engine | First user, then |
+|---|---|---|---|---|---|
+| N1 | **Scene contract** (`rac/facade/scene.h`) | one read-only record per frame, drawn once per view: cameras, world instances, objects with their joints (first version); terrain with N2, sky, water, shadows and effects with N4, UI with N5. No PS2 address or packet in it | nothing yet | this thread | - |
+| N2 | **World renderer** | terrain, ties, shrubs: geometry and colours in GPU buffers from the level's load; one culling pass that takes the real view (any aspect) and detail; instanced draws | double runs, `ee_journal`, the world's VU programs and chains | this thread | RAC1, RAC3 (its tie records are ready), RAC2 |
+| N3 | **Object renderer** | joints computed once, skinning on the GPU, repeated rigid objects instanced | CPU skinning, the moby VU programs, `ee_copy` | this thread | RAC1, then RAC3, RAC2, Deadlocked |
+| N4 | **Effects, sky, water, shadows** | world-space quads and strips, few draws | the effects' GIF packets | this thread | as N3 |
+| N5 | **UI** (`UiDrawList`) | HUD, menus, text from atlases | the GS replica's last use in a frame | this thread; each game's menus are its own | RAC1 (stage 9), others as their menus are ported |
+| N6 | **Objects and classes** (`MobyPool`, `ClassRegistry`) | typed host records instead of 0x100-byte PS2 ones | the PS2 layout of game state | lifted from RAC1's stage 7 | RAC1 thread, then ports |
+| N7 | **Sound** (`rac::audio`) | native sequencer, voices, mixer, streams | IOP, SIF, 989snd's emulated side | this thread | RAC1, others |
+| N8 | **Movies and files** | decoder to GPU texture, files from the asset folder | IPU, disc and SIF layers | this thread | RAC1, others |
+| N9 | **Floats and memory** | IEEE floats with the original's divide rules where the game needs them | `ps2_fpu`, `ee_memory` | per game, last | RAC1 (stage 10) |
+
+N2 and N3 help both the CPU (no chains, no second run) and the GPU (instancing, opaque first with early depth, fewer target
+reads). N6 to N8 can run beside them.
+
+**Game code** (rows "game logic") is the largest amount. It is ported in each game's thread, on RAC1's names where the
+function is the same (about half of RAC1's ported functions have a counterpart in RAC3), and the shared ones move into the engine
+once (DESIGN.md stages C and D; the camera is the first).
+
+Every system takes players and views (`rac/core/views.h`) from its first version: split screen, co-op and online use the
+same scene, one per view.
+
+**Targets on the 890M**, quiet machine, Daino's own settings: RAC3 at 3440x1440 and RAC2 at 5120x1440 at a steady 60, with
+the game thread under 8 ms and the GPU under 12 ms. These are goals; nothing in this plan has been measured yet.
+
+## 5. Keeping the games working
+
+- Each system is an opt-in module behind the game's switch, with three values: the old path, the native one, and **check** (both
+  run and are compared). The old path stays the default until the check passes; then the default flips; then the old path goes.
+- The "same object files" proof used so far cannot judge a new renderer. It stays for code that is only moved.
+- A native picture may differ from the PS2's by rounding. The limit is written per system before its default flips: the centre of
+  the picture against the old path within a small tolerance, no missing or extra object anywhere.
+- Work lands on branches; no `main` is touched.
+
+## 6. Lighter tests that see the bugs
+
+| When | What runs | Aim |
+|---|---|---|
+| Every change | build, unit and facade tests, the system's check mode on recorded scenes, no game run | minutes |
+| Every step of a system | short runs on two or three levels that use what changed, **at 16:9 and at 32:9**, comparing object lists (what was drawn) as well as pictures | under 15 minutes |
+| Before a default flips or a branch merges | the long gate | once |
+
+The long gates compare mostly with PS2 memory and with the port's own earlier pictures: a defect already in the reference passes,
+and Daino found several by playing. Comparing the list of drawn objects with what the view should contain finds missing and
+extra ones without judging pixels; effects and shadows still need pictures compared with the original's. The scene contract makes that list
+cheap: it can be saved to a file and replayed without the game.
+
+## 7. Who does what
+
+This thread: N1 to N5, N7, N8 in the engine. RAC1's thread: stage 7 (N6), then filling the scene from its native records. RAC3's
+thread: tie records (done to T3) into N2, then objects. RAC2's and Deadlocked's threads: their ports, and filling the scene as
+passes become native. The online thread: unchanged, RAC1 first.
+
+## 8. Built
+
+**N1 and N2's first half, 2026-12-13.** `rac/facade/scene.h` (the contract) and the opt-in module `scene`:
+`cull_world(level, view)` decides in one pass which ties and shrubs a view draws, with which detail, morph and fade, for any
+aspect, and groups them into instanced draws. It draws nothing yet, and no game uses it yet.
+
+- `tests/scene/run.sh`: made-up levels, seconds. A wide view always contains the narrow one, drawn the same way; nothing with a
+  point in the picture is left out.
+- On real data, without running the game: 92 memory snapshots from 18 of RAC1's levels, each at the snapshot's own aspect and
+  2.67 times wider, against a transcription of the decision RAC1's renderer makes today (`static_frame_build`). 39,121 drawn
+  things agree, with the same details and morphs. The differences: 74 ties that the original test keeps although their box is
+  wholly outside the picture (their bounding sphere reaches behind the camera), not drawn here; and 37 shrubs with a fade
+  under 1/128, which the original's integers round to nothing.
+- One pass took at most 18 microseconds on one core (the largest of these levels has 6,840 instances). This is the decision
+  alone, not a frame.
+
+Next: the same decision for the terrain, then the world renderer on `rac::gpu::Device`.
