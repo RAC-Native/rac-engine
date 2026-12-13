@@ -48,10 +48,11 @@ void LobbyModel::finish(LobbyEnd::Why why, Reason reason, std::string detail) {
     ++revision_;
 }
 
-SessionConfig LobbyModel::session_config(std::vector<std::string> names) const {
+SessionConfig LobbyModel::session_config(std::vector<std::string> names, const std::optional<HostKey>& key) const {
     SessionConfig c;
     c.endpoint.hello = config_.hello;
     c.endpoint.seed = config_.seed;
+    c.endpoint.host_key = key;
     c.local_names = std::move(names);
     c.drop_in = config_.drop_in;
     return c;
@@ -141,12 +142,13 @@ bool LobbyModel::join_code(std::string_view text, std::vector<std::string> names
     pending_->set_punching(config_.punching);
     relay_t_ = pending_.get();
     pending_names_ = std::move(names);
+    pending_key_ = c.key;
     state_ = LobbyState::kFinding;
     ++revision_;
     return true;
 }
 
-bool LobbyModel::join_address(const Address& at, std::vector<std::string> names, uint64_t now) {
+bool LobbyModel::join_address(const Address& at, std::vector<std::string> names, uint64_t now, const std::optional<HostKey>& key) {
     if (state_ != LobbyState::kIdle && state_ != LobbyState::kEnded) return false;
     reset();
     std::unique_ptr<Transport> t = config_.open(0);
@@ -154,7 +156,7 @@ bool LobbyModel::join_address(const Address& at, std::vector<std::string> names,
         finish(LobbyEnd::Why::kCannotOpen);
         return true;
     }
-    session_ = Session::join(std::move(t), session_config(std::move(names)), at, now);
+    session_ = Session::join(std::move(t), session_config(std::move(names), key), at, now);
     if (!session_->valid()) {
         finish(LobbyEnd::Why::kSession, Reason::kNone, session_->error());
         return true;
@@ -263,7 +265,13 @@ std::string LobbyModel::code() const {
 
 std::string LobbyModel::full_code() const {
     if (!is_host() || !relay_t_ || !relay_t_->ready()) return {};
-    return format_code(relay_t_->code(), host_relay_);
+    const HostKey key = session_->endpoint().host_key();
+    return format_code(relay_t_->code(), host_relay_, &key);
+}
+
+std::optional<HostKey> LobbyModel::host_key() const {
+    if (!is_host()) return std::nullopt;
+    return session_->endpoint().host_key();
 }
 
 void LobbyModel::update(uint64_t now) {
@@ -278,7 +286,7 @@ void LobbyModel::update(uint64_t now) {
         pending_->poll(now);
         if (pending_->ready()) {
             const Address host = pending_->host_address();
-            session_ = Session::join(std::move(pending_), session_config(pending_names_), host, now);
+            session_ = Session::join(std::move(pending_), session_config(pending_names_, pending_key_), host, now);
             state_ = LobbyState::kConnecting;
             ++revision_;
         } else if (pending_->failed()) {

@@ -22,6 +22,10 @@ public:
     virtual Address local_address() const = 0;
     // called by the Endpoint at the start of each update (a transport with its own state to keep alive: relay.h)
     virtual void poll(uint64_t /*now_us*/) {}
+    // for a transport with more than one way to a peer (relay.h): the way the last datagram to that address went, and the peer
+    // acknowledged one that went that way. Only that proves a way: whoever sees the traffic can send on what it saw
+    virtual uint32_t last_path(const Address& /*to*/) const { return 0; }
+    virtual void arrived(const Address& /*to*/, uint32_t /*path*/) {}
 };
 
 // UDP over the OS (POSIX sockets, Winsock). Non-blocking; broadcast allowed (LAN discovery).

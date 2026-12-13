@@ -67,9 +67,10 @@ DirectoryConfig config(FakeServer::Script& s) {
     return c;
 }
 
+const std::string kKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";  // the bytes 0 to 31
 std::string game(const std::string& id, const std::string& more) {
     return R"({"id":")" + id + R"(","game_id":2,"sim":"abc","protocol_major":1,"name":"N","players":1,"max_players":4,"state":"lobby",)"
-           R"("password":false,"drop_in":false,"age_s":3)" + more + "}";
+           R"("password":false,"drop_in":false,"age_s":3,"key":")" + kKey + '"' + more + "}";
 }
 const std::string kCode = R"(,"join":{"code":"K7QM-2XA"})";
 
@@ -131,7 +132,9 @@ void test_browse() {
                                 game("b", R"(,"join":{"address":"203.0.113.5:47100"})") + "," +
                                 game("elsewhere", R"(,"join":{"code":"K7QM-2XA@evil.example"})") + "," +
                                 game("no-join", "") + "," + game("low-port", R"(,"join":{"address":"203.0.113.5:53"})") + "," +
-                                game("loop", R"(,"join":{"address":"loop:3"})") + "]}"};
+                                game("loop", R"(,"join":{"address":"loop:3"})") + "," +
+                                game("keyed", R"(,"join":{"code":"K7QM-2XA#)" + kKey + "\"}") + "," +
+                                R"({"id":"no-key","game_id":2,"sim":"abc","protocol_major":1,"name":"N","join":{"code":"K7QM-2XA"}}]})"};
     CHECK(s.count(list) == 0);  // not browsing
     net.browse(true);
     net.update(now);
@@ -139,7 +142,8 @@ void test_browse() {
     net.update(now);
     CHECK(net.revision() != before);
     CHECK(net.games().size() == 2);  // the others cannot be joined, or lead elsewhere
-    CHECK(net.games()[0].id == "a" && net.games()[0].joinable() && net.join_code(net.games()[0]) == "K7QM-2XA@relay.example.org:47110");
+    CHECK(net.games()[0].id == "a" && net.games()[0].joinable() && net.join_code(net.games()[0]) == "K7QM-2XA@relay.example.org:47110#" + kKey);
+    CHECK(net.games()[1].key[31] == 31);
     CHECK(net.games()[1].address.to_string() == "203.0.113.5:47100" && net.join_code(net.games()[1]).empty());
 
     std::string foreign = game("x", kCode);
@@ -214,13 +218,18 @@ void test_publish() {
         step(1);
         CHECK(s.count(create) == 0 && !net.publish_problem().empty());
 
-        e.code = "K7QM-2XA@relay.example.org";  // its port is the default one
+        e.code = "K7QM-2XA@relay.example.org";  // not a full one: no key
+        net.publish(e);
+        step(1);
+        CHECK(s.count(create) == 0 && net.publish_problem().find("key") != std::string::npos);
+
+        e.code = "K7QM-2XA@relay.example.org#" + kKey;  // its port is the default one
         net.publish(e);
         step(1);
         CHECK(s.count(create) == 1 && net.published() && net.publish_problem().empty());
         Json sent;
         CHECK(Json::parse(s.last().body, sent));
-        CHECK(sent["name"].text() == "Maktar  night \xc3\xa8\xf0\x9f\x98\x80" && sent["code"].text() == "K7QM-2XA" && sent["sim"].text() == "abc");
+        CHECK(sent["name"].text() == "Maktar  night \xc3\xa8\xf0\x9f\x98\x80" && sent["code"].text() == "K7QM-2XA" && sent["sim"].text() == "abc" && sent["key"].text() == kKey);
         CHECK(sent["protocol_major"].whole(9) == 1 && sent["extra"]["difficulty"].text() == "hard" && sent["state"].text() == "lobby");
 
         step(14);
@@ -256,7 +265,7 @@ void test_publish() {
         CHECK(s.count(create) == 2 && net.published());
 
         // a new code: off the list, and on it again
-        e.code = "0000-001@relay.example.org:47110";
+        e.code = "0000-001@relay.example.org:47110#" + kKey;
         net.publish(e);
         step(0);
         step(0);

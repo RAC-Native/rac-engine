@@ -217,6 +217,39 @@ void test_late_member(uint64_t seed) {
     w.check_equal();
 }
 
+void test_greedy_member() {
+    // a member that asks for the state over and over gets it once a second; one whose counter never stops does not grow the
+    // host's log for good, and the short log still replays to the state
+    World w(5);
+    w.lobby(2);
+    Machine& h = w.m[0];
+    Machine& g = w.m[1];
+    ProgressConfig pc{kKinds};
+    pc.max_log = 1000;
+    h.p = std::make_unique<Progress>(*h.session, pc);
+    for (uint32_t id = 1; id <= 100; ++id) w.record(h, 0, id, 1);
+    w.settle(30);
+    const uint64_t before = h.p->stats().messages_sent;
+    for (int f = 0; f < 120; ++f) {
+        for (int i = 0; i < 20; ++i) g.session->send(kHostMember, Channel::kReliable, 26, nullptr, 0);  // kAsk
+        w.frame();
+    }
+    const uint64_t answers = (h.p->stats().messages_sent - before) / 3;  // (two of events, the end)
+    CHECK(answers >= 1 && answers <= 3);
+    size_t longest = 0;
+    for (uint64_t v = 1; v <= 5000; ++v) {
+        w.record(g, 1, 7, v);
+        if (v % 10 == 0) w.frame();
+        longest = std::max(longest, h.p->log().size());
+    }
+    w.settle(120);
+    CHECK(longest <= 1060 && h.p->log_rewritten() > 0);
+    std::map<uint64_t, uint64_t> replay;
+    for (const ProgressEvent& ev : h.p->log()) merge_into(replay, ev.kind, ev.id, ev.value);
+    CHECK(replay == h.p->state());
+    w.check_equal();
+}
+
 void test_with_lockstep() {
     // Progress beside a Lockstep: its messages pass through Lockstep::poll to the game
     World w(17);
@@ -251,6 +284,7 @@ int main() {
     test_merged(102, true);
     test_merged(103, true);
     test_late_member(111);
+    test_greedy_member();
     test_with_lockstep();
     return finish("net_progress");
 }

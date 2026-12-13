@@ -46,14 +46,31 @@ void make_keypair(KeyPair& k, const uint8_t secret[kKeySize]) {
     crypto_x25519_public_key(k.pub, k.secret);
 }
 
+namespace {
+bool shared_secret(uint8_t shared[kKeySize], const uint8_t my_secret[kKeySize], const uint8_t their_pub[kKeySize]) {
+    crypto_x25519(shared, my_secret, their_pub);
+    uint8_t any = 0;
+    for (size_t i = 0; i < kKeySize; ++i) any |= shared[i];
+    return any != 0;
+}
+}  // namespace
+
+bool host_proof(const uint8_t my_secret[kKeySize], const uint8_t their_pub[kKeySize], const uint8_t* data, size_t size,
+                uint8_t out[kProofSize]) {
+    uint8_t shared[kKeySize];
+    if (!shared_secret(shared, my_secret, their_pub)) return false;
+    crypto_blake2b_keyed(out, kProofSize, shared, sizeof shared, data, size);
+    crypto_wipe(shared, sizeof shared);
+    return true;
+}
+
+bool same(const uint8_t* a, const uint8_t* b) { return crypto_verify32(a, b) == 0; }
+
 bool derive_keys(const uint8_t my_secret[kKeySize], const uint8_t their_pub[kKeySize], const uint8_t client_pub[kKeySize],
                  const uint8_t server_pub[kKeySize], uint64_t nonce, uint8_t client_to_server[kKeySize],
                  uint8_t server_to_client[kKeySize]) {
     uint8_t shared[kKeySize];
-    crypto_x25519(shared, my_secret, their_pub);
-    uint8_t zero = 0;
-    for (uint8_t b : shared) zero |= b;
-    if (zero == 0) return false;
+    if (!shared_secret(shared, my_secret, their_pub)) return false;
     static const char kLabel[] = "rac::net 1 keys";
     uint8_t msg[sizeof kLabel + 2 * kKeySize + 8];
     size_t at = 0;

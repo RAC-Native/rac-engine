@@ -214,6 +214,42 @@ void test_dedicated() {
     CHECK(named);
 }
 
+void test_made_up_checksums(bool dedicated) {
+    // a guest that reports hashes of ticks nobody has played, of the same tick again and of one long gone: none is kept, none
+    // counts, and the others are not accused
+    World w(17);
+    w.lobby(dedicated);
+    if (dedicated) w.m[0].alive = false;
+    auto run = [&](size_t ticks) {
+        for (int f = 0; f < 3000 && w.min_ticks() < ticks; ++f) {
+            if (dedicated) w.m[0].ls->update(w.now + kStep);
+            w.frame();
+        }
+    };
+    run(100);
+    Session& hostile = *w.m[2].session;
+    auto report = [&](uint32_t tick) {
+        std::vector<uint8_t> body;
+        Writer b(body);
+        b.u32(tick);
+        b.u64(0xbadbadbad);
+        CHECK(hostile.send(kHostMember, Channel::kReliable, 18, body.data(), body.size()));  // kChecksum
+    };
+    for (uint32_t i = 1; i <= 100; ++i) report(1'000'020 + 30 * i);
+    for (uint32_t i = 0; i < 100; ++i) report(30 * (i % 3));
+    run(300);
+    LockstepConfig many{1, 4, 30};
+    many.capacity = 65;
+    CHECK(!Lockstep(*w.m[0].session, many).valid());  // (a tick's slots are the bits of a u64)
+    many.capacity = 64;
+    CHECK(Lockstep(*w.m[0].session, many).valid());
+    CHECK(w.m[0].ls->stats().checksums_refused == 200);
+    uint32_t dt;
+    uint8_t dm;
+    CHECK(!w.m[0].ls->poll_desync(dt, dm));
+    for (auto& x : w.m) CHECK(x.desyncs.empty());
+}
+
 void test_desync() {
     World w(11);
     w.lobby();
@@ -393,6 +429,8 @@ void test_wait_loop_quiet() {
 int main() {
     test_wait_loop_quiet();
     for (uint64_t seed : {1ull, 2ull, 3ull}) test_in_sync(seed);
+    test_made_up_checksums(false);
+    test_made_up_checksums(true);
     test_desync();
     test_leave();
     test_dedicated();

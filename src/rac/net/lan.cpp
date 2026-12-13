@@ -6,6 +6,8 @@
 namespace rac::net {
 
 namespace {
+constexpr size_t kMaxServers = 256;  // more answers than a LAN has: somebody is making them up
+
 EndpointConfig browser_config(const LanBrowserConfig& c) {
     EndpointConfig e;
     e.hello = c.hello;
@@ -32,6 +34,7 @@ void LanBrowser::update(uint64_t now) {
         if (e.kind != Event::Kind::kServerFound) continue;
         auto it = std::find_if(servers_.begin(), servers_.end(), [&](const LanServer& s) { return s.address == e.address; });
         const bool fresh = it == servers_.end();
+        if (e.game_id != config_.hello.game_id || (fresh && servers_.size() >= kMaxServers)) continue;
         if (fresh) it = servers_.insert(servers_.end(), LanServer{});
         LanServer before = *it;
         LanServer& s = *it;

@@ -7,19 +7,22 @@
 //   Directory net({.hello = hello, .server = settings.server});   // kDefaultDirectory until the player changes it
 //   each frame:  net.update(now);
 //   the list:    net.browse(true); if (net.revision() != drawn) redraw(net.games());
-//                lobby.join_code(net.join_code(game), names, now)       (or join_address(game.address, ...))
+//                lobby.join_code(net.join_code(game), names, now)       (or join_address(game.address, names, now, game.key))
 //   a host:      lobby.set_relay(net.relay()); lobby.host(...); then each frame, while the game is open to everyone:
 //                net.publish({.name = "Veldin together", .mode = "coop", .code = lobby.full_code(), ...});   net.unpublish()
 //
+// Every listed game has its host's key, so a relay, or anyone else on the way, cannot stand in for the host (online.md 9.27).
 // A game sees only its own games: the directory keeps a list per game id, and what it sends for another is dropped here too.
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 #include "address.h"
+#include "host_key.h"
 #include "https.h"
 #include "protocol.h"
 
@@ -48,9 +51,10 @@ struct DirectoryEntry {
     std::string mode, map;         // the game's own words for them
     std::string code;              // the host's code with its relay (LobbyModel::full_code()), which must be the directory's ...
     uint16_t port = 0;             // ... or an open UDP port on this machine. It publishes this machine's address: ask first
+    std::optional<HostKey> key;    // with port: LobbyModel::host_key() (a full code has it)
     int players = 1, max_players = 4;
     bool playing = false;          // the game has started
-    bool password = false;         // shown to players; the session enforces it
+    bool password = false;         // shown to players; asking for it is the game's work (EndpointConfig::accept), not the session's
     bool drop_in = false;          // it can be joined while it plays
     std::vector<std::pair<std::string, std::string>> extra;  // the game's own (difficulty, rules), 16 at most
     bool operator==(const DirectoryEntry&) const = default;
@@ -61,6 +65,7 @@ struct DirectoryGame {
     std::string id, name, mode, map, build;
     std::string code;      // joined through the relay (Directory::join_code) ...
     Address address;       // ... or directly
+    HostKey key{};         // the host's
     int players = 0, max_players = 0;
     bool playing = false, password = false, drop_in = false;
     bool compatible = false;  // the same protocol and the same simulation: the only ones this build can join
@@ -90,7 +95,7 @@ public:
     void browse(bool on);
     void refresh() { next_list_ = 0; }
     const std::vector<DirectoryGame>& games() const { return games_; }  // newest first
-    std::string join_code(const DirectoryGame& game) const;             // for LobbyModel::join_code, with the relay in it
+    std::string join_code(const DirectoryGame& game) const;             // for LobbyModel::join_code, with the relay and the key in it
 
     void publish(DirectoryEntry entry);  // list this game, or change it; call it as often as wanted
     void unpublish();

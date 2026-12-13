@@ -7,6 +7,7 @@
 namespace rac::net {
 
 namespace {
+constexpr uint64_t kJoinWithinUs = 10'000'000;  // a peer connected this long that has not sent its JOIN gives its place back
 
 enum : uint32_t {
     kJoin = 2,     // guest -> host: u8 count, names
@@ -47,6 +48,7 @@ bool read_roster(Reader& r, Roster& out) {
     if (s) x.settings.assign(s, s + n);
     const uint64_t count = r.varint();
     if (!r.ok() || count > kMaxPlayers || phase > 1) return false;
+    uint64_t taken = 0;
     for (uint64_t i = 0; i < count && r.ok(); ++i) {
         SessionPlayer p;
         p.slot = r.u8();
@@ -54,6 +56,8 @@ bool read_roster(Reader& r, Roster& out) {
         p.local_index = r.u8();
         p.ready = r.u8() != 0;
         p.name = r.str(kMaxNameSize);
+        if (p.slot >= kMaxPlayers || (taken >> p.slot & 1) || p.member >= kAllMembers) return false;
+        taken |= uint64_t{1} << p.slot;
         x.players.push_back(std::move(p));
     }
     if (!r.ok()) return false;
@@ -386,6 +390,7 @@ void Session::update(uint64_t now) {
                     }
                     Member m;
                     m.peer = e.peer;
+                    m.since = now;
                     // the lowest free member number
                     for (uint8_t id = 1; id < kNoMember - 1; ++id) {
                         bool taken = false;
@@ -430,6 +435,10 @@ void Session::update(uint64_t now) {
         }
         if (ended_) return;
     }
+    std::vector<PeerId> idle;  // (closed outside the loop: disconnect() comes back as an event, which forgets the member)
+    for (const Member& m : members_)
+        if (!m.joined && now - m.since > kJoinWithinUs) idle.push_back(m.peer);
+    for (const PeerId p : idle) endpoint_->disconnect(p, 0);
 }
 
 void Session::on_message(const Event& e) {

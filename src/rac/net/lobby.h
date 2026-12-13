@@ -13,6 +13,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -83,7 +84,9 @@ public:
     // actions (false: not now, e.g. already in a lobby; a failure later shows as state() kEnded and end())
     bool host(const HostOptions& options, uint64_t now_us);
     bool join_code(std::string_view code, std::vector<std::string> local_names, uint64_t now_us);
-    bool join_address(const Address& at, std::vector<std::string> local_names, uint64_t now_us);
+    // key: the host's, when it is known (a network directory's games have it): nobody else is accepted
+    bool join_address(const Address& at, std::vector<std::string> local_names, uint64_t now_us,
+                      const std::optional<HostKey>& key = std::nullopt);
     bool join_lan(const LanServer& server, std::vector<std::string> local_names, uint64_t now_us);
     void browse_lan(bool on);
     bool set_ready(bool ready);
@@ -108,7 +111,10 @@ public:
     const LobbyEnd& end() const { return end_; }
     bool is_host() const { return session_ && session_->is_host(); }
     std::string code() const;                    // the host's, formatted ("" until the relay answers, or without one)
-    std::string full_code() const;               // the same, always naming its relay: for use outside this build's defaults
+    // the same, always with its relay and this host's key: to copy and paste, and for a network directory. Who joins with it
+    // is sure to reach this host; with code() alone, as sure as the relay is honest
+    std::string full_code() const;
+    std::optional<HostKey> host_key() const;     // the host's own
     const std::string& relay_problem() const { return relay_problem_; }  // a host's relay that failed (the LAN still works)
     const std::vector<LobbyRow>& rows() const { return rows_; }
     const std::vector<LanServer>& lan() const;
@@ -120,7 +126,7 @@ public:
 private:
     void finish(LobbyEnd::Why why, Reason reason = Reason::kNone, std::string detail = {});
     void rebuild_rows();
-    SessionConfig session_config(std::vector<std::string> names) const;
+    SessionConfig session_config(std::vector<std::string> names, const std::optional<HostKey>& key = std::nullopt) const;
     std::vector<uint8_t> envelope(const std::vector<uint8_t>& game, bool pause) const;
 
     LobbyConfig config_;
@@ -130,6 +136,7 @@ private:
     RelayTransport* relay_t_ = nullptr;               // the session's transport when relayed (owned by it, or by pending_)
     std::unique_ptr<RelayTransport> pending_;         // a joiner's, until the relay answers
     std::vector<std::string> pending_names_;
+    std::optional<HostKey> pending_key_;
     std::string host_relay_;                          // the relay a host registered with
     std::string relay_problem_;
     std::unique_ptr<LanBrowser> lan_;

@@ -7,6 +7,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <functional>
 
 #include "check.h"
 
@@ -54,6 +55,7 @@ struct Pair {
     RelayTransport *host_t = nullptr, *guest_t = nullptr;
     std::unique_ptr<Session> host, guest;
     uint32_t got = 0;  // messages the guest received
+    std::function<std::unique_ptr<Transport>(std::unique_ptr<Transport>)> guest_wrap;
     explicit Pair(uint64_t seed) : net(seed) {}
 
     void frame() {
@@ -86,7 +88,9 @@ struct Pair {
         host = Session::host(std::move(ht), config("Ratchet", 1));
         frames(40);  // (a lost request is sent again after 250 ms)
         if (!host_t->ready()) return false;
-        auto gt = RelayTransport::join(make(net, gk), at, host_t->code(), 2);
+        auto gs = make(net, gk);
+        if (guest_wrap) gs = guest_wrap(std::move(gs));
+        auto gt = RelayTransport::join(std::move(gs), at, host_t->code(), 2);
         guest_t = gt.get();
         auto keep = std::move(gt);
         frames(40);
@@ -159,10 +163,73 @@ void test_fallback() {
     CHECK(p.talk());
 }
 
+// a guest's socket with an onlooker who sees everything it sends
+class Watched final : public Transport {
+public:
+    Watched(std::unique_ptr<Transport> t, std::function<void(const uint8_t*, size_t)> see) : t_(std::move(t)), see_(std::move(see)) {}
+    bool send(const Address& to, const uint8_t* data, size_t size) override {
+        see_(data, size);
+        return t_->send(to, data, size);
+    }
+    int receive(Address& from, uint8_t* buf, size_t capacity) override { return t_->receive(from, buf, capacity); }
+    Address local_address() const override { return t_->local_address(); }
+
+private:
+    std::unique_ptr<Transport> t_;
+    std::function<void(const uint8_t*, size_t)> see_;
+};
+
+void test_stolen_path(bool data_too) {
+    // the onlooker sends the guest's probes on as its own, before the guest's arrive, and goes on for as long as the game; with
+    // data_too, everything the guest sends, so that what the host hears from it is authentic: the host must not send the guest's
+    // datagrams to it
+    Pair p(41);
+    p.net.set_conditions({15'000, 0, 0.0, 0.0});
+    auto onlooker = p.net.create();
+    std::vector<uint8_t> probe, direct;
+    auto forge = [&] {
+        const Address host_at = p.guest_t->peer_public_address(p.host_t->local_address());
+        for (uint8_t kind : {10, 11}) {
+            probe[4] = kind;
+            onlooker->send(host_at, probe.data(), probe.size());
+        }
+    };
+    p.guest_wrap = [&](std::unique_ptr<Transport> t) {
+        return std::make_unique<Watched>(std::move(t), [&](const uint8_t* d, size_t size) {
+            if (data_too && size > 9 && (d[4] == 6 || d[4] == 12)) {  // (FORWARD u32 to, DIRECT u32 from: the same then)
+                direct.assign(d, d + size);
+                direct[4] = 12;
+                const Address me = p.guest_t->local_address();
+                std::memcpy(direct.data() + 5, me.bytes, 4);
+                onlooker->send(p.guest_t->peer_public_address(p.host_t->local_address()), direct.data(), direct.size());
+            }
+            if (size != 21 || (d[4] != 10 && d[4] != 11)) return;
+            probe.assign(d, d + size);
+            forge();
+        });
+    };
+    CHECK(p.setup(kOpen, kOpen));
+    size_t thrown = 0;
+    for (int i = 0; i < 60 * 70; ++i) {
+        if (!probe.empty()) forge();
+        p.frame();
+        Address from;
+        uint8_t buf[1500];
+        int n;
+        while ((n = onlooker->receive(from, buf, sizeof buf)) >= 0) thrown += n > 5 && buf[4] == 12;
+        if (i % 300 == 0) CHECK(p.talk());
+    }
+    CHECK(thrown > 0 && thrown < 300);  // (it did fool the host into trying, and not for long)
+    CHECK(!p.host_t->direct(p.guest_t->local_address()));
+    CHECK(!p.host->ended() && !p.guest->ended() && p.talk());
+}
+
 }  // namespace
 
 int main() {
     test_matrix();
     test_fallback();
+    test_stolen_path(false);
+    test_stolen_path(true);
     return finish("net_punch");
 }

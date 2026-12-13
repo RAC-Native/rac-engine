@@ -64,6 +64,7 @@ struct LockstepStats {
     uint64_t stalls = 0;           // advance() calls that had to wait for inputs
     uint64_t messages_sent = 0;
     uint64_t messages_received = 0;
+    uint64_t checksums_refused = 0;  // a host's: guests' reports for a tick out of reach, or a second one for the same tick
 };
 
 class Lockstep {
@@ -131,6 +132,7 @@ private:
         std::map<uint32_t, std::vector<uint8_t>> inputs;  // by tick: its players' records
         uint32_t next_needed;                 // the first tick of its inputs not yet here
         uint32_t acked;                       // the first complete tick it does not have
+        uint32_t next_checksum = 0;           // the first tick it has not reported a hash for (they come in order, once each)
         bool gone = false;
         uint32_t gone_from = 0;               // ticks from here: zero inputs
     };
@@ -170,7 +172,7 @@ private:
     uint32_t host_acked_ = 0;                            // a guest: the first tick of its inputs the host lacks
     std::vector<Remote> remotes_;                        // the host's
     std::map<uint32_t, uint64_t> host_hashes_;
-    std::map<uint32_t, std::vector<std::pair<uint8_t, uint64_t>>> guest_hashes_;
+    std::map<uint32_t, std::map<uint8_t, uint64_t>> guest_hashes_;  // tick -> member -> its hash
     std::deque<std::pair<uint32_t, uint8_t>> desyncs_;
     void member_joined(uint8_t member);
     std::vector<uint8_t> slot_added_body(uint32_t tick, uint8_t member, const std::vector<uint8_t>& slots) const;
