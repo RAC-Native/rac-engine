@@ -44,7 +44,8 @@ struct ProgressEvent {
 
 struct ProgressConfig {
     std::vector<Merge> kinds;        // by kind: its rule (at most 65535 kinds)
-    size_t max_entries = 1u << 20;   // (kind, id) pairs held: more from a peer is refused (a broken or hostile peer)
+    size_t max_entries = 1u << 16;   // (kind, id) pairs held: more from a peer is refused (a broken or hostile peer)
+    size_t max_log = 1u << 17;       // the host's log: past it (and past twice the pairs held) it is made short again, see log()
 };
 
 struct ProgressStats {
@@ -68,8 +69,11 @@ public:
     const std::map<uint64_t, uint64_t>& state() const { return state_; }
     // a guest: the host's state has come (its snapshot); the host: always
     bool synced() const { return host_ || synced_; }
-    // the host's: every event that changed the campaign's state, in order (the game saves it); a guest's: empty
+    // the host's: every event that changed the campaign's state, in order (the game saves it); a guest's: empty. A log past
+    // max_log is replaced with the state itself, an event per pair: it replays to the same. A game that saves only what was
+    // added since the last time saves it whole when log_rewritten() has changed
     const std::vector<ProgressEvent>& log() const { return log_; }
+    uint32_t log_rewritten() const { return log_rewritten_; }
     // the length of the host's log when this machine was last told (the host: its own)
     uint32_t log_seen() const { return host_ ? static_cast<uint32_t>(log_.size()) : log_seen_; }
 
@@ -87,6 +91,8 @@ private:
     // merged into state_: true when it changed; false also when refused (counted)
     bool merge(const ProgressEvent& ev, bool& refused);
     void send_events(uint8_t to, uint32_t type, const std::vector<ProgressEvent>& events);
+    void append(const ProgressEvent& ev);
+    std::vector<ProgressEvent> state_events() const;
     void host_events(uint8_t from, const std::vector<ProgressEvent>& events);
 
     Session& session_;
@@ -98,6 +104,12 @@ private:
     uint32_t log_seen_ = 0;
     std::map<uint64_t, uint64_t> state_;
     std::vector<ProgressEvent> log_;
+    uint32_t log_rewritten_ = 0;
+    struct Ask {
+        bool waiting = false, answered = false;
+        uint64_t at = 0;  // the last answer
+    };
+    std::map<uint8_t, Ask> asks_;  // the host's: who asked for the state
     std::vector<ProgressEvent> to_report_;  // a guest's: recorded, not yet sent
     std::deque<ProgressEvent> polled_;
     ProgressStats stats_;

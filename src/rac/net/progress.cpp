@@ -16,6 +16,7 @@ enum : uint32_t {
     kSynced = 27,  // host -> the guest that asked, reliable: u32 the log's length
 };
 // a message's events: the worst event is 3 + 5 + 10 bytes of varints
+constexpr uint64_t kAnswerEveryUs = 1'000'000;  // a member's asks: the first at once, then one answer a second (it is the whole state)
 constexpr size_t kPerMessage = (kMaxMessageSize - 2) / 18;
 
 bool read_events(const SessionEvent& e, std::vector<ProgressEvent>& out) {
@@ -77,7 +78,7 @@ bool Progress::record(uint16_t kind, uint32_t id, uint64_t value) {
     ++stats_.recorded;
     const ProgressEvent ev{kind, id, state_[key(kind, id)]};
     if (host_) {
-        log_.push_back(ev);
+        append(ev);
         send_events(kAllMembers, kEvents, {ev});
     } else {
         to_report_.push_back(ev);
@@ -88,6 +89,20 @@ bool Progress::record(uint16_t kind, uint32_t id, uint64_t value) {
 uint64_t Progress::value(uint16_t kind, uint32_t id) const {
     auto it = state_.find(key(kind, id));
     return it == state_.end() ? 0 : it->second;
+}
+
+std::vector<ProgressEvent> Progress::state_events() const {
+    std::vector<ProgressEvent> events;
+    events.reserve(state_.size());
+    for (const auto& [k, v] : state_) events.push_back({static_cast<uint16_t>(k >> 32), static_cast<uint32_t>(k), v});
+    return events;
+}
+
+void Progress::append(const ProgressEvent& ev) {
+    log_.push_back(ev);
+    if (log_.size() <= config_.max_log || log_.size() <= 2 * state_.size()) return;
+    log_ = state_events();
+    ++log_rewritten_;
 }
 
 void Progress::send_events(uint8_t to, uint32_t type, const std::vector<ProgressEvent>& events) {
@@ -112,7 +127,7 @@ void Progress::host_events(uint8_t from, const std::vector<ProgressEvent>& event
         bool refused;
         if (merge(ev, refused)) {
             const ProgressEvent now{ev.kind, ev.id, state_[key(ev.kind, ev.id)]};
-            log_.push_back(now);
+            append(now);
             changed.push_back(now);
             polled_.push_back(now);
             ++stats_.applied;
@@ -136,14 +151,7 @@ bool Progress::on_event(const SessionEvent& e) {
         }
         host_events(e.member, events);
     } else if (host_ && e.type == kAsk) {
-        // the merged state, as events, then the log's length
-        events.reserve(state_.size());
-        for (const auto& [k, v] : state_) events.push_back({static_cast<uint16_t>(k >> 32), static_cast<uint32_t>(k), v});
-        send_events(e.member, kEvents, events);
-        std::vector<uint8_t> body;
-        Writer w(body);
-        w.u32(static_cast<uint32_t>(log_.size()));
-        if (session_.send(e.member, Channel::kReliable, kSynced, body.data(), body.size())) ++stats_.messages_sent;
+        asks_[e.member].waiting = true;  // (update() answers)
     } else if (!host_ && e.member == kHostMember && e.type == kEvents) {
         if (!read_events(e, events)) {
             ++stats_.refused;
@@ -164,15 +172,25 @@ bool Progress::on_event(const SessionEvent& e) {
             ++stats_.refused;
             return true;
         }
-        log_seen_ = std::max(log_seen_, n);
+        log_seen_ = n;
         synced_ = true;
     }
     return true;
 }
 
 void Progress::update(uint64_t now_us) {
-    (void)now_us;
-    if (!valid() || host_ || session_.member() == kNoMember || session_.ended()) return;
+    if (!valid()) return;
+    for (auto& [member, ask] : asks_) {
+        if (!ask.waiting || (ask.answered && now_us - ask.at < kAnswerEveryUs)) continue;
+        ask = {false, true, now_us};
+        // the merged state, as events, then the log's length
+        send_events(member, kEvents, state_events());
+        std::vector<uint8_t> body;
+        Writer w(body);
+        w.u32(static_cast<uint32_t>(log_.size()));
+        if (session_.send(member, Channel::kReliable, kSynced, body.data(), body.size())) ++stats_.messages_sent;
+    }
+    if (host_ || session_.member() == kNoMember || session_.ended()) return;
     if (!asked_) {
         asked_ = session_.send(kHostMember, Channel::kReliable, kAsk, nullptr, 0);
         stats_.messages_sent += asked_;
