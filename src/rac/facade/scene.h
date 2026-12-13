@@ -164,6 +164,26 @@ struct Shadows {
     Vec3 colour;         // what a pixel in the shadow goes towards,
     float strength = 0;  // by how much of the way
 };
+// A flat thing in the world, drawn over what is there and hidden by what is nearer: a puff of smoke, a spark, a beam, a trail, a glow
+struct EffectQuad {
+    enum class Shape : std::uint8_t {
+        Flat,    // its corners where they are
+        Facing,  // turned to the view: a corner's x to its right, y up
+        Line,    // from corner 0 to corner 1, `width` thick on the screen
+    };
+    Vec3 at;         // its middle, whose depth fades it
+    Vec3 corner[4];  // from there; the triangles are 0 1 2 and 2 1 3
+    std::uint32_t rgba[4] = {0x80808080u, 0x80808080u, 0x80808080u, 0x80808080u};  // the corners', 0x80 = 1.0
+    float uv[4][2] = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
+    std::int32_t texture = -1;  // the renderer's; -1: none
+    Shape shape = Shape::Flat;
+    bool adds = false;          // its light is added to what is behind; else it covers as much as its alpha says
+    float fade_near = -1.0e30f, fade_in = 0;  // nothing up to this depth, all of it so much farther
+    float fade_far = 1.0e30f, fade_out = 0;   // nothing from this depth, all of it so much nearer
+    float nearest = -1.0e30f;                 // not drawn at all nearer than this
+    float ease = 0;                           // Facing: at a depth z, z / (z + ease) of its size: one does not fill the view
+    float width = 0;                          // Line: a part of half the view's height, to each side
+};
 struct Frame {
     std::uint64_t number = 0;
     std::span<const View> views;
@@ -173,6 +193,7 @@ struct Frame {
     Wind wind;
     Shadows shadows;
     Sky sky;
+    std::span<const EffectQuad> effects;  // in their order: the first are behind
 };
 
 }  // namespace rac::scene
