@@ -198,7 +198,7 @@ void test_publish() {
         };
         step(0);
         DirectoryEntry e;
-        e.name = "  Maktar\n \xe2\x80\xae night ";
+        e.name = "  Maktar\n \xe2\x80\xae night \xc3\xa8\xf0\x9f\x98\x80\xe9 \xc0\xaf\xed\xa0\x80\xf0\x9f ";  // and bytes that are not UTF-8
         e.mode = "coop";
         e.extra = {{"difficulty", "hard"}};
         net.publish(e);
@@ -220,7 +220,7 @@ void test_publish() {
         CHECK(s.count(create) == 1 && net.published() && net.publish_problem().empty());
         Json sent;
         CHECK(Json::parse(s.last().body, sent));
-        CHECK(sent["name"].text() == "Maktar  night" && sent["code"].text() == "K7QM-2XA" && sent["sim"].text() == "abc");
+        CHECK(sent["name"].text() == "Maktar  night \xc3\xa8\xf0\x9f\x98\x80" && sent["code"].text() == "K7QM-2XA" && sent["sim"].text() == "abc");
         CHECK(sent["protocol_major"].whole(9) == 1 && sent["extra"]["difficulty"].text() == "hard" && sent["state"].text() == "lobby");
 
         step(14);

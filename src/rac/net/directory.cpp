@@ -14,26 +14,33 @@ constexpr size_t kMaxGames = 200;
 
 uint64_t backoff_us(int failures) { return std::min<uint64_t>(60, uint64_t{5} << std::min(failures - 1, 4)) * 1'000'000; }
 
-// The text without characters that control or reorder a line (C0 and C1 controls, zero-width, line breaks, direction), cut to
-// max bytes at a character's start. It goes both ways: what a game sends, and what a server sends to be drawn.
+// The length of the UTF-8 character at the start of s and its code point, or 0 if there is none (cut, overlong, a surrogate).
+size_t character(std::string_view s, uint32_t& c) {
+    const auto first = static_cast<unsigned char>(s[0]);
+    const size_t n = first < 0x80 ? 1 : first >= 0xc2 && first < 0xe0 ? 2 : first >= 0xe0 && first < 0xf0 ? 3 : first >= 0xf0 && first < 0xf5 ? 4 : 0;
+    if (n == 0 || n > s.size()) return 0;
+    c = n == 1 ? first : first & (0x7fu >> n);
+    for (size_t i = 1; i < n; ++i) {
+        const auto next = static_cast<unsigned char>(s[i]);
+        if ((next & 0xc0) != 0x80) return 0;
+        c = (c << 6) | (next & 0x3f);
+    }
+    const bool bad = (n == 3 && c < 0x800) || (n == 4 && (c < 0x10000 || c > 0x10ffff)) || (c >= 0xd800 && c < 0xe000);
+    return bad ? 0 : n;
+}
+
+// The text without what is not UTF-8 and without characters that control or reorder a line (C0 and C1 controls, zero-width,
+// line breaks, direction), cut to max bytes at a character's start. It goes both ways: what a game sends, and what a server
+// sends to be drawn.
 std::string line(std::string_view text, size_t max) {
     std::string s;
-    for (size_t i = 0; i < text.size(); ++i) {
-        const auto at = [&](size_t k) { return i + k < text.size() ? static_cast<unsigned char>(text[i + k]) : 0; };
-        const unsigned a = at(0), b = at(1), c = at(2);
-        if (a < 0x20 || a == 0x7f) continue;
-        if (a == 0xc2 && b >= 0x80 && b < 0xa0) {  // U+0080 .. U+009F
-            i += 1;
-            continue;
-        }
-        const bool invisible = (a == 0xe2 && b == 0x80 && ((c >= 0x8b && c <= 0x8f) || (c >= 0xa8 && c <= 0xae))) ||  // U+200B .. 200F, 2028 .. 202E
-                               (a == 0xe2 && b == 0x81 && c >= 0xa0 && c <= 0xaf) ||                                   // U+2060 .. 206F
-                               (a == 0xef && b == 0xbb && c == 0xbf);                                                  // U+FEFF
-        if (invisible) {
-            i += 2;
-            continue;
-        }
-        s += text[i];
+    while (!text.empty()) {
+        uint32_t c = 0;
+        const size_t n = character(text, c);
+        const bool hidden = c < 0x20 || (c >= 0x7f && c < 0xa0) || c == 0x061c || (c >= 0x200b && c <= 0x200f) ||
+                            (c >= 0x2028 && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f) || c == 0xfeff;
+        if (n && !hidden) s += text.substr(0, n);
+        text.remove_prefix(n ? n : 1);
     }
     if (s.size() > max) {
         while (max > 0 && (static_cast<unsigned char>(s[max]) & 0xc0) == 0x80) --max;
