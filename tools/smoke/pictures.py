@@ -2,7 +2,7 @@
 (shot_<frame>.ppm in the run's directory), with no accepted picture to compare with.
 
 A scenario's "pictures": check name -> {"kind", "shots" (frames, or "a-b" / "a-b/step"), "limit", ..}. Kinds, and what "value" is:
-  centre   the 4:3 middle of a wide picture against the same frame of a 4:3 run ("against": a variant's name): the % of 16 x 16 blocks
+  centre   the middle of a wide picture against the same frame of a narrower run ("against": a variant's name, 4:3 or 21:9): the % of 16 x 16 blocks
            that differ by more than 12 of 255. A menu stretched with the picture, a thing missing in the wide view.
   sides    the % of the side bands (outside the 4:3 middle) that is one flat colour, black aside: a clear that shows through.
   edge     the largest step (of 255) between two neighbouring columns in the last 20 at either side: a strip left out of a full-screen effect.
@@ -116,6 +116,6 @@ def judge(out, c):
     except ValueError as e:
         return None, "a picture not read: %s" % e, None
     v, n = max(vs)
-    unit = {"centre": "% of the middle differs from 4:3", "sides": "% of the sides one flat colour", "edge": " levels of step at the edge",
+    unit = {"centre": "%% of the middle differs from %s" % c.get("against"), "sides": "% of the sides one flat colour", "edge": " levels of step at the edge",
             "region": " of colour in the box"}[c["kind"]]
     return v <= c["limit"], "%.1f%s at frame %d (limit %g)" % (v, unit, n, c["limit"]), round(v, 1)
