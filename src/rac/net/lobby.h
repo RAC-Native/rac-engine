@@ -96,6 +96,8 @@ public:
     bool start(uint64_t seed);                                     // host, everyone ready
     bool kick(uint8_t member);                                     // host
     void leave(uint64_t now_us);
+    // the relay to host with from now on ("host[:port]", empty: the default): a network directory's (directory.h)
+    void set_relay(std::string relay) { config_.relay = std::move(relay); }
     void reset();  // back to kIdle (after kEnded, to the Multiplayer menu)
 
     // until kRunning: the session's update and events (game messages and departures come out of poll); after, rows only
@@ -106,6 +108,7 @@ public:
     const LobbyEnd& end() const { return end_; }
     bool is_host() const { return session_ && session_->is_host(); }
     std::string code() const;                    // the host's, formatted ("" until the relay answers, or without one)
+    std::string full_code() const;               // the same, always naming its relay: for use outside this build's defaults
     const std::string& relay_problem() const { return relay_problem_; }  // a host's relay that failed (the LAN still works)
     const std::vector<LobbyRow>& rows() const { return rows_; }
     const std::vector<LanServer>& lan() const;
@@ -127,7 +130,7 @@ private:
     RelayTransport* relay_t_ = nullptr;               // the session's transport when relayed (owned by it, or by pending_)
     std::unique_ptr<RelayTransport> pending_;         // a joiner's, until the relay answers
     std::vector<std::string> pending_names_;
-    std::string host_relay_;                          // the relay a host registered with ("" when it is the default)
+    std::string host_relay_;                          // the relay a host registered with
     std::string relay_problem_;
     std::unique_ptr<LanBrowser> lan_;
     uint64_t lan_revision_ = 0;

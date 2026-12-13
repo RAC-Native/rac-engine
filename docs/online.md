@@ -329,7 +329,7 @@ messages pending.
 - **The server's identity** (later): the key exchange (9.10) is anonymous, so a machine on the path between client and
   server could stand in for both. A server key that clients pin, or that the matchmaking server vouches for, closes that;
   additive (a capability).
-- **NAT traversal and a relay** (N2), the **matchmaking server** (later, an extra), **congestion control** beyond the
+- **NAT traversal and a relay** (N2), the **matchmaking server** (9.26), **congestion control** beyond the
   window (a send budget from the measured loss and round trip).
 
 ### 9.6b Blocks (N2's first step: done)
@@ -486,12 +486,12 @@ unchanged:
   sizes and who talks to whom, never a plaintext (the test checks every byte the relay received).
 - **No amplification, no state for free**: requests are padded to 256 bytes and every answer is smaller; one datagram in is
   at most one out. A client is forgotten after 30 s of silence (a host's session with it); clients send a keepalive every
-  5 s. A client whose relay stops answering for 30 s fails (`failed()`): the game says so.
+  5 s. `RelayConfig::max_per_source` limits the clients at once from one IPv4 address or IPv6 /64 (64 in `rac-net-server`),
+  so one machine cannot fill the table. A client whose relay stops answering for 30 s fails (`failed()`): the game says so.
 - **Its own wire** (magic `RACR`), outside the protocol's version prefix: a relay knows nothing of games, so any build of any
   game can use any relay. Changes to it follow 9.3's rules (new kinds are added; an unknown kind is dropped).
 
-Left for later, each additive: codes shown as short words (now a number), a relay list in the launcher, rate limits per
-address, a relay that forwards over IPv6 to IPv4 clients.
+Left for later, each additive: codes shown as short words (now a number), a relay list in the launcher, a relay that forwards over IPv6 to IPv4 clients.
 
 Proof: `net_relay`: a host and two guests run a whole Session (lobby, ready, start, a guest-to-guest message) through a
 relay on the simulated network; nothing the relay received contains the message or a player's name; 40 s of play keep
@@ -964,3 +964,36 @@ the newest records of each side, the early records: `send_signature`), and other
 a new record goes out on the update that sees it. Test: `net_lockstep`'s `test_wait_loop_quiet` (a guest's 20 000 updates
 in 100 ms send at most 30 messages, the play then goes on in sync; without the pacing: 20 000).
 
+
+### 9.26 The network directory: a public list of games (2026-12-13)
+
+The "small matchmaking server" of section 7, item 4. The server is its own project,
+[rac-native-network](https://github.com/RAC-Native/rac-native-network): a list of open games per game id, over HTTPS, next to
+a relay (9.12). Its `docs/protocol.md` is the API. `rac/net/directory.h` is the client:
+
+- **The player gives one address**, or keeps the project's (`kDefaultDirectory`). The directory names its relay, and `LobbyModel::set_relay` hosts
+  there. A server without a domain name signs its own certificate and gives an address that ends in `#sha256=<its key>`:
+  then only that key is accepted.
+- **Hosting**: `Directory::publish` each frame with what the list shows (name, mode, map, players, the game's own pairs) and
+  `LobbyModel::full_code()`. The client sends what changed, a heartbeat otherwise, and lists the game again when the server
+  restarted. `unpublish`, or the Directory's end, takes it off.
+- **Joining**: `browse(true)`, `games()`, then `LobbyModel::join_code(directory.join_code(game))`. The session does not know
+  how its players met, so everything above it is unchanged.
+- **Games stay apart** at every step: the server keeps a list per `game_id`, the client asks only for its own and drops
+  anything else, and the handshake refuses another game, protocol major or `sim:` id (9.3). A game of another build is on
+  the list but not `joinable()`, so a menu can say why.
+- **What the server sends is not trusted**: JSON read whole or not at all, sizes and counts bounded, texts cleaned of
+  control and direction characters, a code that names another relay dropped.
+- **HTTPS** (`rac/net/https.h`) is the system's: WinHTTP, or libcurl opened with `dlopen` on Linux and macOS, so no game
+  links or ships a TLS library, and a system without one only loses the list. Requests run on one thread; `update` never
+  waits. Another platform (Android, a console) gives its own `HttpClient` in `DirectoryConfig`. On exit the last requests
+  have a second to go out.
+
+This is the one part of `net` with a thread and a dependency on the system's HTTPS; nothing runs until a game makes a
+`Directory`.
+
+Proof: `net_directory` (the JSON reader on malformed and cut texts; addresses; browsing, another game's rows dropped, a
+server that fails, is no directory or is too new; publishing: the heartbeat, a change, a lost update sent again, a restart, a
+new code, a refusal not repeated, leaving). Against the real server, on Linux and with the Windows build under Wine: listed,
+found, unlisted on exit; a wrong pinned key and an unknown certificate refused before anything is sent; a public certificate
+accepted. Not run: real Windows, macOS.

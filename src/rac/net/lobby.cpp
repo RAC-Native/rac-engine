@@ -83,7 +83,7 @@ bool LobbyModel::host(const HostOptions& o, uint64_t now) {
             r->set_punching(config_.punching);
             relay_t_ = r.get();
             t = std::move(r);
-            host_relay_ = relay == config_.default_relay ? std::string() : relay;
+            host_relay_ = relay;
         }
     } else if (o.relay) {
         relay_problem_ = "no relay set";
@@ -257,6 +257,11 @@ bool LobbyModel::poll(SessionEvent& out) {
 }
 
 std::string LobbyModel::code() const {
+    if (!is_host() || !relay_t_ || !relay_t_->ready()) return {};
+    return format_code(relay_t_->code(), host_relay_ == config_.default_relay ? std::string() : host_relay_);
+}
+
+std::string LobbyModel::full_code() const {
     if (!is_host() || !relay_t_ || !relay_t_->ready()) return {};
     return format_code(relay_t_->code(), host_relay_);
 }
