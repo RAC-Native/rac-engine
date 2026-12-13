@@ -50,6 +50,8 @@ struct EndpointConfig {
     uint64_t handshake_retry_us = 250'000;      // a handshake packet sent again after this
     uint64_t keepalive_us = 100'000;            // an empty packet when nothing else was sent for this long
     size_t reliable_window = 256;               // reliable messages in flight per connection (more wait, in order)
+    // message types on kSequenced, each way: a place is kept for each, for as long as the connection lasts
+    size_t max_sequenced_types = 256;
     uint64_t seed = 0;  // 0: secrets and keys from the OS's random source. Else from this seed: tests only (predictable keys)
     // optional: a last say on a connection that negotiated (bans, passwords in a capability, a full team ...)
     std::function<bool(const Address&, const Hello&)> accept;
@@ -99,8 +101,8 @@ public:
     // closes it now (the peer is told, three times, with `why`: a close reason, protocol.h); a kDisconnected event follows
     // with kLocalClose
     void disconnect(PeerId peer, uint64_t now_us, Reason why = Reason::kRemoteClose);
-    // queues a message (sent at the next update); false: no such connected peer, a payload over kMaxMessageSize, or a
-    // reliable queue of 32,768 messages (the peer is not keeping up)
+    // queues a message (sent at the next update); false: no such connected peer, a payload over kMaxMessageSize, a
+    // reliable queue of 32,768 messages (the peer is not keeping up), or a type too many on kSequenced
     bool send(PeerId peer, Channel channel, uint32_t type, const void* data, size_t size);
     void broadcast(Channel channel, uint32_t type, const void* data, size_t size);
     // a message larger than kMaxMessageSize (a state transfer, a custom map), kMaxBlockSize at most, on the reliable channel

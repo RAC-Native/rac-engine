@@ -25,6 +25,7 @@ constexpr uint64_t kClockEveryUs = 100'000;
 // in a loop calls update() thousands of times a second: 35 000 datagrams a second from a guest receiving the host's state,
 // online.md 9.25)
 constexpr uint64_t kResendEveryUs = 4'000;
+constexpr uint32_t kHashesKept = 64;  // checksums kept each way
 constexpr uint32_t kAhead = 4096;  // ticks accepted ahead of the first one missing (more: a broken or hostile peer)
 
 }  // namespace
@@ -462,15 +463,24 @@ void Lockstep::on_message(const SessionEvent& e) {
         const uint32_t tick = r.u32();
         const uint64_t hash = r.u64();
         if (!r.ok() || !checksum_due(tick)) return;
+        // (a guest simulates only what this host completed; and one older than the hashes kept has nothing to meet)
+        Remote* from = nullptr;
+        for (Remote& rm : remotes_)
+            if (rm.member == e.member && !rm.gone) from = &rm;
+        if (!from || tick < from->next_checksum || tick >= complete_upto_ ||
+            complete_upto_ - tick > uint64_t{kHashesKept} * config_.checksum_interval) {
+            ++stats_.checksums_refused;
+            return;
+        }
+        from->next_checksum = tick + 1;
         auto own = host_hashes_.find(tick);
         if (local_slots_.empty()) {
             // a dedicated host: once every live guest has reported, the members whose hash is not the majority's (on a
             // tie, every member) are named
             auto& seen = guest_hashes_[tick];
-            seen.push_back({e.member, hash});
-            size_t live = 0;
-            for (const Remote& rm : remotes_) live += !rm.gone;
-            if (seen.size() < live) return;
+            seen[e.member] = hash;
+            for (const Remote& rm : remotes_)
+                if (!rm.gone && !seen.count(rm.member)) return;
             std::map<uint64_t, size_t> votes;
             for (auto& [m, h] : seen) ++votes[h];
             if (votes.size() > 1) {
@@ -497,7 +507,7 @@ void Lockstep::on_message(const SessionEvent& e) {
             }
             guest_hashes_.erase(tick);
         } else if (own == host_hashes_.end()) {
-            guest_hashes_[tick].push_back({e.member, hash});
+            guest_hashes_[tick][e.member] = hash;
         } else if (own->second != hash) {
             desyncs_.push_back({tick, e.member});
             std::vector<uint8_t> body;
@@ -623,9 +633,9 @@ void Lockstep::trim() {
     own_.erase(own_.begin(), own_.lower_bound(keep_own));
     for (Remote& rm : remotes_) rm.inputs.erase(rm.inputs.begin(), rm.inputs.lower_bound(complete_upto_));
     early_.erase(early_.begin(), early_.lower_bound(complete_upto_));
-    // (the last 64 hashes each way: a guest's report later than that is not compared)
-    while (host_hashes_.size() > 64) host_hashes_.erase(host_hashes_.begin());
-    while (guest_hashes_.size() > 64) guest_hashes_.erase(guest_hashes_.begin());
+    // (a guest's report later than that is not compared)
+    while (host_hashes_.size() > kHashesKept) host_hashes_.erase(host_hashes_.begin());
+    while (guest_hashes_.size() > kHashesKept) guest_hashes_.erase(guest_hashes_.begin());
 }
 
 }  // namespace rac::net

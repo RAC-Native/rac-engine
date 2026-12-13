@@ -14,9 +14,10 @@ namespace {
 
 enum : uint8_t {
     kRegister = 1, kRegistered = 2, kJoin = 3, kJoined = 4, kNoJoin = 5, kForward = 6, kDeliver = 7,
-    kPeerInfo = 8, kPeer = 9, kProbe = 10, kProbeAck = 11, kDirect = 12,
+    kPeerInfo = 8, kPeer = 9, kProbe = 10, kProbeAck = 11, kDirect = 12, kChallenge = 13,
 };
 constexpr size_t kRequestSize = 256;
+constexpr uint64_t kCookieBucketUs = 10'000'000, kMinuteUs = 60'000'000;
 constexpr size_t kMaxRelayed = 1400;  // a datagram the relay carries (an Endpoint's are 1,200 at most)
 constexpr uint64_t kRetryUs = 250'000, kKeepaliveUs = 5'000'000, kGiveUpUs = 10'000'000, kSilentUs = 30'000'000;
 // punching: probes every 100 ms for 2 s, again after 30 s if no path; a direct path probed every second, and given up
@@ -50,10 +51,11 @@ uint64_t splitmix(uint64_t& s) {
     return z ^ (z >> 31);
 }
 
-uint64_t random64(uint64_t& seed_state, bool seeded) {
-    uint64_t v = 0;
-    if (!seeded && crypto::random_bytes(&v, sizeof v)) return v;
-    return splitmix(seed_state);
+// false: the OS's random source failed
+bool random64(uint64_t& seed_state, bool seeded, uint64_t& v) {
+    if (!seeded) return crypto::random_bytes(&v, sizeof v);
+    v = splitmix(seed_state);
+    return true;
 }
 
 }  // namespace
@@ -63,7 +65,7 @@ uint64_t random64(uint64_t& seed_state, bool seeded) {
 RelayTransport::RelayTransport(std::unique_ptr<Transport> inner, const Address& relay, bool host, uint32_t code, uint64_t seed)
     : inner_(std::move(inner)), relay_(relay), host_(host), code_(code) {
     uint64_t s = seed;
-    nonce_ = random64(s, seed != 0);
+    if (!random64(s, seed != 0, nonce_)) state_ = State::kFailed;
 }
 
 std::unique_ptr<RelayTransport> RelayTransport::host(std::unique_ptr<Transport> inner, const Address& relay, uint64_t seed) {
@@ -82,6 +84,8 @@ void RelayTransport::request() {
     w.u8(host_ ? kRegister : kJoin);
     w.u64(nonce_);
     if (!host_) w.u32(code_);
+    w.u64(cookie_bucket_);
+    w.u64(cookie_);
     buf.resize(kRequestSize, 0);
     inner_->send(relay_, buf.data(), buf.size());
 }
@@ -279,6 +283,14 @@ int RelayTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
         }
         const uint64_t nonce = r.u64();
         if (!r.ok() || nonce != nonce_) continue;
+        if (kind == kChallenge) {
+            const uint64_t bucket = r.u64(), cookie = r.u64();
+            if (!r.ok() || state_ == State::kFailed || cookie == cookie_) continue;  // (the same again: the next retry)
+            cookie_bucket_ = bucket;
+            cookie_ = cookie;
+            request();
+            continue;
+        }
         if (kind == kRegistered && host_) {
             code_ = r.u32();
             id_ = host_id_ = r.u32();
@@ -303,7 +315,8 @@ int RelayTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
 RelayServer::RelayServer(std::unique_ptr<Transport> transport, RelayConfig config)
     : transport_(std::move(transport)), config_(config), rng_(config.seed) {
     for (size_t i = 0; i < sizeof secret_; i += 8) {
-        const uint64_t v = random64(rng_, config_.seed != 0);
+        uint64_t v = 0;
+        valid_ = random64(rng_, config_.seed != 0, v) && valid_;
         std::memcpy(secret_ + i, &v, 8);
     }
 }
@@ -328,12 +341,20 @@ void RelayServer::forget(uint32_t id) {
 
 uint32_t RelayServer::new_code() {
     for (;;) {
-        const uint32_t c = static_cast<uint32_t>(random64(rng_, config_.seed != 0));
+        uint64_t v = 0;
+        valid_ = random64(rng_, config_.seed != 0, v) && valid_;
+        if (!valid_) return 0;
+        const uint32_t c = static_cast<uint32_t>(v);
         if (c != 0 && sessions_.find(c) == sessions_.end()) return c;
     }
 }
 
 void RelayServer::update(uint64_t now) {
+    if (!valid_) return;
+    if (now - wrong_codes_since_ >= kMinuteUs) {
+        wrong_codes_since_ = now;
+        wrong_codes_.clear();
+    }
     transport_->poll(now);
     uint8_t buf[kMaxRelayed + 64];
     Address from;
@@ -439,6 +460,7 @@ void RelayServer::on_datagram(const Address& from, const uint8_t* data, size_t s
     }
     const uint64_t nonce = r.u64();
     const uint32_t code = kind == kJoin ? r.u32() : 0;
+    const uint64_t bucket = r.u64(), cookie = r.u64();
     if (!r.ok() || size < kRequestSize) {  // (unpadded: no answer)
         ++rejected_;
         return;
@@ -455,6 +477,19 @@ void RelayServer::on_datagram(const Address& from, const uint8_t* data, size_t s
     }
     if (known != clients_.end()) {  // (the same address, a new nonce: a fresh start; the old entry goes at its expiry)
         ++rejected_;
+        return;
+    }
+    // a new address proves that it gets our answers before anything is kept for it (as the Endpoint's handshake)
+    const uint64_t current = now / kCookieBucketUs;
+    if ((bucket != current && bucket + 1 != current) || cookie != handshake_cookie(secret_, from, nonce, bucket)) {
+        std::vector<uint8_t> out;
+        Writer w(out);
+        w.u32(kRelayMagic);
+        w.u8(kChallenge);
+        w.u64(nonce);
+        w.u64(current);
+        w.u64(handshake_cookie(secret_, from, nonce, current));
+        transport_->send(from, out.data(), out.size());
         return;
     }
     if (config_.max_per_source) {
@@ -476,10 +511,20 @@ void RelayServer::on_datagram(const Address& from, const uint8_t* data, size_t s
         }
         c.is_host = true;
         c.code = new_code();
+        if (!valid_) return;
         sessions_[c.code] = {c.id};
         reply(kRegistered, nonce, {c.code, c.id});
     } else {
+        // (not answered, a right code either: the answers would tell which codes exist)
+        if (config_.max_wrong_codes) {
+            const auto wrong = wrong_codes_.find(source_of(from));
+            if (wrong != wrong_codes_.end() && wrong->second >= config_.max_wrong_codes) {
+                ++rejected_;
+                return;
+            }
+        }
         auto s = sessions_.find(code);
+        if (s == sessions_.end()) ++wrong_codes_[source_of(from)];
         if (s == sessions_.end() || s->second.size() >= config_.max_clients) {
             reply(kNoJoin, nonce, {});
             return;

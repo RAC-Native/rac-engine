@@ -254,7 +254,10 @@ bool Endpoint::send(PeerId id, Channel channel, uint32_t type, const void* data,
         p.reliable.push_back(std::move(m));
         p.stats.reliable_pending = p.reliable.size();
     } else {
-        if (channel == Channel::kSequenced) m.id = p.sequenced_next[type]++;
+        if (channel == Channel::kSequenced) {
+            if (p.sequenced_next.size() >= config_.max_sequenced_types && !p.sequenced_next.count(type)) return false;
+            m.id = p.sequenced_next[type]++;
+        }
         p.unreliable.push_back(std::move(m));
     }
     return true;
@@ -825,7 +828,6 @@ void Endpoint::on_data(const Address& from, const uint8_t* packet, Reader& outer
                 p->block_type = btype;
                 p->block_size = total;
                 p->block.clear();
-                p->block.reserve(total);
             }
             p->block.insert(p->block.end(), b.cursor(), b.cursor() + n);
             if (p->block.size() < p->block_size) return;
@@ -863,8 +865,15 @@ void Endpoint::on_data(const Address& from, const uint8_t* packet, Reader& outer
             case Channel::kUnreliable: deliver(m.channel, m.type, m.data, m.size); break;
             case Channel::kSequenced: {
                 auto it = p->sequenced_last.find(m.type);
-                if (it != p->sequenced_last.end() && !seq_newer(m.id, it->second)) break;
-                p->sequenced_last[m.type] = m.id;
+                if (it != p->sequenced_last.end()) {
+                    if (!seq_newer(m.id, it->second)) break;
+                    it->second = m.id;
+                } else if (type_agreed(p->negotiation, m.type) && p->sequenced_last.size() < config_.max_sequenced_types) {
+                    p->sequenced_last.emplace(m.type, m.id);
+                } else {
+                    ++p->stats.messages_unknown;
+                    break;
+                }
                 deliver(m.channel, m.type, m.data, m.size);
                 break;
             }

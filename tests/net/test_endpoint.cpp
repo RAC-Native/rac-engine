@@ -503,6 +503,40 @@ void test_replayed_after_the_wrap() {
     CHECK(!server.connected(sp));
 }
 
+// a peer that makes up message types: what it may leave behind is bounded, and the types in use go on
+void test_made_up_types() {
+    World w(23);
+    EndpointConfig hostile = client_config();
+    hostile.max_sequenced_types = 100'000;
+    EndpointConfig sc = server_config();
+    sc.max_sequenced_types = 16;
+    Endpoint server(w.net.create(), sc);
+    Endpoint client(w.net.create(), hostile);
+    w.eps = {&server, &client};
+    PeerId sp;
+    const PeerId cp = connect_pair(w, server, client, sp);
+    const uint8_t x = 1;
+    client.send(cp, Channel::kSequenced, kType, &x, 1);
+    w.step(3);
+    size_t got = 0;
+    for (const Event& e : drain(server)) got += e.kind == Event::Kind::kMessage;
+    CHECK(got == 1);
+    for (uint32_t i = 1; i <= 1000; ++i) {
+        client.send(cp, Channel::kSequenced, kType + i, &x, 1);
+        if (i % 50 == 0) w.step();
+    }
+    w.step(3);
+    got = 0;
+    for (const Event& e : drain(server)) got += e.kind == Event::Kind::kMessage;
+    CHECK(got == 15 && server.stats(sp)->messages_unknown == 985);
+    client.send(cp, Channel::kSequenced, kType, &x, 1);
+    w.step(3);
+    CHECK(drain(server).size() == 1);
+    // and one that keeps to the limit is told when it sends
+    for (uint32_t i = 0; i < 16; ++i) CHECK(server.send(sp, Channel::kSequenced, kType + i, &x, 1));
+    CHECK(!server.send(sp, Channel::kSequenced, kType + 16, &x, 1) && server.send(sp, Channel::kSequenced, kType, &x, 1));
+}
+
 void test_blocks(uint64_t seed) {
     // blocks of 0 bytes, one piece, many pieces and 2 MiB, between ordinary reliable messages, on a bad network: each
     // delivered whole, intact, in its place in the order
@@ -664,6 +698,7 @@ int main() {
     for (uint64_t seed : {1ull, 2ull}) test_garbage(seed);
     test_replayed_from_peer_address();
     test_replayed_after_the_wrap();
+    test_made_up_types();
     for (uint64_t seed : {4ull, 5ull}) test_blocks(seed);
     test_encrypted();
     // (the hashes of rac1's join: 131,916 bytes; its state: megabytes)

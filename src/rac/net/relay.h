@@ -19,6 +19,7 @@
 //   JOIN      (3)  guest -> relay: u64 nonce, u32 code, padded to 256 bytes  (again every 5 s)
 //   JOINED    (4)  relay -> guest: u64 nonce, u32 id, u32 the host's id
 //   NOJOIN    (5)  relay -> guest: u64 nonce                                  (no such code, or the session is full)
+//   CHALLENGE(13)  relay -> client: u64 nonce, u64 bucket, u64 cookie          (REGISTER or JOIN again, the two after its fields)
 //   FORWARD   (6)  client -> relay: u32 to id, the datagram
 //   DELIVER   (7)  relay -> client: u32 from id, the datagram
 // Hole punching (online.md 9.15): a direct path between two clients, the relay the fallback.
@@ -30,8 +31,9 @@
 // The token (SipHash of the relay's secret, the session and the pair) proves a probe comes from the peer the relay
 // introduced; the Endpoints' encryption still authenticates every datagram, so a probe can at worst cost a fallback.
 // A forward is delivered only between clients of the same session; a client not heard from for 30 s is forgotten (a host:
-// with its session). Answers are smaller than the padded requests, and a forward is one datagram for one, so the relay
-// amplifies nothing.
+// with its session). Nothing is remembered of an address that has not sent back a cookie, and a source that tries many wrong
+// codes is not answered for the rest of the minute. Answers are smaller than the padded requests, and a forward is one
+// datagram for one, so the relay amplifies nothing.
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -89,6 +91,7 @@ private:
     bool host_;
     State state_ = State::kStarting;
     uint64_t nonce_ = 0;
+    uint64_t cookie_bucket_ = 0, cookie_ = 0;  // the relay's, sent with every request once known
     uint32_t code_ = 0, id_ = 0, host_id_ = 0;
     uint64_t started_ = 0, last_request_ = 0, last_answer_ = 0, now_ = 0;
     bool timed_ = false;
@@ -103,12 +106,14 @@ struct RelayConfig {
     size_t max_sessions = 4096;
     size_t max_clients = 64;  // per session, the host included
     size_t max_per_source = 0;  // clients at once from one IPv4 address or IPv6 /64 (players behind one router share it); 0: no limit
+    size_t max_wrong_codes = 30;  // a minute, from one such source; then its JOINs wait for the next. 0: no limit
     uint64_t seed = 0;        // 0: codes from the OS's random source
 };
 
 class RelayServer {
 public:
     RelayServer(std::unique_ptr<Transport> transport, RelayConfig config);
+    bool valid() const { return valid_; }  // false: the OS's random source failed, and it serves nobody
     void update(uint64_t now_us);
     size_t sessions() const { return sessions_.size(); }
     size_t clients() const { return clients_.size(); }
@@ -132,11 +137,14 @@ private:
     std::unique_ptr<Transport> transport_;
     RelayConfig config_;
     uint64_t rng_ = 0;
-    uint8_t secret_[16] = {};  // the punching tokens' key
+    bool valid_ = true;
+    uint8_t secret_[16] = {};  // the cookies' and the punching tokens' key
     uint32_t next_id_ = 1;
     std::unordered_map<Address, Client, AddressHash> clients_;        // by address
     std::unordered_map<uint32_t, Address> by_id_;
     std::unordered_map<Address, size_t, AddressHash> per_source_;     // clients, by source_of() their address
+    std::unordered_map<Address, size_t, AddressHash> wrong_codes_;    // this minute's, by source_of()
+    uint64_t wrong_codes_since_ = 0;
     std::map<uint32_t, std::vector<uint32_t>> sessions_;              // code -> ids (the host first)
     uint64_t forwarded_ = 0, rejected_ = 0;
 };

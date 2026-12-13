@@ -7,6 +7,8 @@
 namespace rac::net {
 
 namespace {
+constexpr uint64_t kJoinWithinUs = 10'000'000;  // a peer connected this long that has not sent its JOIN gives its place back
+
 
 enum : uint32_t {
     kJoin = 2,     // guest -> host: u8 count, names
@@ -386,6 +388,7 @@ void Session::update(uint64_t now) {
                     }
                     Member m;
                     m.peer = e.peer;
+                    m.since = now;
                     // the lowest free member number
                     for (uint8_t id = 1; id < kNoMember - 1; ++id) {
                         bool taken = false;
@@ -430,6 +433,10 @@ void Session::update(uint64_t now) {
         }
         if (ended_) return;
     }
+    std::vector<PeerId> idle;  // (closed outside the loop: disconnect() comes back as an event, which forgets the member)
+    for (const Member& m : members_)
+        if (!m.joined && now - m.since > kJoinWithinUs) idle.push_back(m.peer);
+    for (const PeerId p : idle) endpoint_->disconnect(p, 0);
 }
 
 void Session::on_message(const Event& e) {

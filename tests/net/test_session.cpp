@@ -264,10 +264,36 @@ void test_relay_block_old_host() {
     CHECK(!a->send_block(b->member(), kType + 3, x.data(), x.size()));
 }
 
+// a peer that connects and never joins gives its place back; the players who joined stay
+void test_never_joins() {
+    World w;
+    auto host = Session::host(w.net.create(), config({"Ratchet"}, 1));
+    const Address at = host->endpoint().transport().local_address();
+    auto a = Session::join(w.net.create(), config({"Clank"}, 2), at, w.now);
+    w.add(host.get());
+    w.add(a.get());
+    EndpointConfig c = config({}, 5).endpoint;
+    c.hello.capabilities = {{kCapabilitySession, 3, true}};
+    Endpoint silent(w.net.create(), c);
+    silent.connect(at, w.now);
+    auto run = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            w.step();
+            silent.update(w.now);
+        }
+    };
+    run(300);
+    CHECK(host->endpoint().peers().size() == 2);
+    run(400);
+    CHECK(host->endpoint().peers().size() == 1 && a->member() != kNoMember && !a->ended());
+    CHECK(host->roster().players.size() == 2);
+}
+
 int main() {
     test_lobby();
     test_blocks();
     test_relay_block_old_host();
     test_big_table();
+    test_never_joins();
     return finish("net_session");
 }
