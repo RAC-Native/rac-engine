@@ -37,7 +37,7 @@ The main menu gets **Multiplayer** (single player stays as it is). It offers:
    (2 .. the game's `kMaxPlayers`), and who can join:
    - **LAN only**: no relay;
    - **Friends with the code** (the default): the relay, plus LAN;
-   - **(later)** listed on a matchmaking server.
+   - **Everyone**: the same, and on the public list of the network the player chose (online.md 9.26).
 
    Optional: a password (a required capability, so a wrong one is refused in the handshake with its own message).
 2. **Opening**: "Opening the game…" while the port is opened and the relay registers (usually under a second). If the
