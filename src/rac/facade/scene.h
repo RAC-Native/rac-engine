@@ -247,6 +247,7 @@ struct UiDrawList {
     float width = 640, height = 480;
     float shape = 4.0f / 3.0f;  // the sheet's width over its height, as it is seen
     float spread = 0;           // 0 .. 1 of the way from the sheet's sides to the view's
+    bool rows_up = false;       // the target's first row is the picture's lowest (as View's)
     std::span<const UiVertex> vertices;
     std::span<const UiBatch> batches;  // in their order: the first are behind
 };

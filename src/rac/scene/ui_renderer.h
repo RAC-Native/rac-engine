@@ -40,7 +40,7 @@ private:
     std::unique_ptr<Impl> p_;
 };
 
-// Where the sheet's x and y are in a view of w by h pixels: x * [0] + [1], y * [2] + [3], from its top left corner. (For a game that asks
+// Where the sheet's x and y are in a view of w by h pixels: x * x[0] + x[1], y * y[0] + y[1], from its first column and row. (For a game that asks
 // what the pointer is on)
 struct UiPlace {
     float x[2], y[2];
