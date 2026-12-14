@@ -98,6 +98,38 @@ struct Net {
     }
 };
 
+// a lobby with a Start of its own (start_now): not while a guest is not ready, and then nothing changes; the host needs no
+// readiness of its own; alone, at once
+void test_start_now() {
+    Net w;
+    w.add_relay("relay.test", 5);
+    LobbyModel a(w.config(1)), b(w.config(2)), c(w.config(3));
+    w.lobbies = {&a, &b, &c};
+    HostOptions o;
+    o.local_names = {"Ratchet"};
+    CHECK(a.host(o, w.now));
+    w.frames(20);
+    CHECK(b.join_code(a.code(), {"Clank"}, w.now));
+    w.frames(60);
+    CHECK(!b.start_now(1));  // (a guest)
+    CHECK(a.not_ready().size() == 1 && a.not_ready()[0].name == "Clank" && b.not_ready().size() == 1 && b.not_ready()[0].local);
+    CHECK(!a.start_now(1) && a.state() == LobbyState::kHosting && !a.rows()[0].ready);
+    CHECK(b.set_ready(true));
+    w.frames(30);
+    CHECK(a.not_ready().empty() && b.not_ready().empty());
+    CHECK(b.set_ready(false));
+    w.frames(30);
+    CHECK(!a.start_now(1));
+    CHECK(b.set_ready(true));
+    w.frames(30);
+    CHECK(a.start_now(1) && a.state() == LobbyState::kRunning);
+    w.frames(30);
+    CHECK(b.state() == LobbyState::kRunning);
+    CHECK(c.host(o, w.now));
+    w.frames(20);
+    CHECK(c.start_now(1) && c.state() == LobbyState::kRunning);
+}
+
 void test_flow() {
     Net w;
     w.add_relay("relay.test", 5);
@@ -325,6 +357,7 @@ void test_punching_choice() {
 
 int main() {
     test_codes();
+    test_start_now();
     test_flow();
     test_kick_and_close();
     test_other_relay_and_errors();

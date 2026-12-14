@@ -1072,3 +1072,16 @@ or made by another host that shows the right public key, does not connect; packe
 `net_relay`: 1,000 made-up addresses leave nothing, a wrong code too many is not answered. `net_lockstep`: made-up reports are
 refused and accuse nobody. `net_session`: the silent guest is closed, the made-up tables dropped. `net_lobby`: the full code, and one with another key.
 
+### 9.28 Starting together from a lobby: StartGate (2026-12-14)
+
+`Session::start` tells every member at once, but their games then load for different times, and a game that travels (a co-op
+campaign: every machine to the host's level) cannot begin before all are there. `rac::net::StartGate` (`start_gate.h`,
+capability `engine.start_gate`, service message 31) is made on every member at `kStarted`. Each says `here()` when it has loaded;
+the host opens the gate once the members of the start are all there, itself included, and tells everyone who is missing
+meanwhile, for a waiting line. A member that leaves is not waited for. After `limit_us` (60 s from the first one there) it opens
+without the late ones and names them: the game lets them in as late joiners (9.20) or drops them. What "here" means and what
+follows (a state transfer, a Lockstep) stay the game's. `LobbyModel::start_now` is a lobby's Start button: the host's own
+readiness is given by pressing it, and `not_ready()` names who is still waited for before that.
+
+Proof: `net_start_gate` (loss, delay and jitter: not open before all are there, the same missing members on every machine, one
+leaves, one never arrives, the host itself late, the host alone) and `net_lobby`.
