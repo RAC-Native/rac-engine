@@ -85,6 +85,10 @@ bool UiRenderer::draw(const gpu::Rect& area, const UiDrawList& list) {
         const Texture in = t != nullptr ? t->in : Texture{};
         b.texture = in.image, b.sampler = in.sampler;
         const bool takes = s.mix == Mix::Takes;
+        // (VkCompareOp + 1: less 1, less or equal 3, greater 4, greater or equal 6, always 7)
+        const int nearer = s.nearer_alone ? (list.reversed_depth ? 4 : 1) : list.reversed_depth ? 6 : 3;
+        key.depth_test = static_cast<std::uint8_t>(s.tests_depth ? nearer + 1 : s.writes_depth ? 7 + 1 : 0);
+        key.depth_write = s.writes_depth ? 1 : 0;
         key.blend_op = takes ? 2 : 0, key.alpha_op = takes ? 1 : 0, key.dst = takes ? 1 : kOneMinusSrcAlpha;  // (VkBlendOp: what is behind less this; the alpha as ever)
         ok &= r.dev.draw(key, b, at.first + s.first, s.count);
     }

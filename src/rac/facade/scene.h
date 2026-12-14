@@ -224,7 +224,7 @@ struct UiVertex {
     float uv[2] = {};
     float cell[4] = {0, 0, -1, -1};    // the texture is read between these u, v and u, v alone (a glyph in its page); the first more than the second: anywhere
     std::uint32_t rgba = 0x80808080u;  // 0x80 = 1.0
-    std::uint32_t rest = 0;
+    float depth = 0;                   // what the depth buffer would hold there (UiBatch::tests_depth, writes_depth)
 };
 static_assert(sizeof(UiVertex) == 40);
 struct UiBatch {
@@ -242,6 +242,9 @@ struct UiBatch {
     bool texture_alpha = true;   // and the alpha
     bool vertex_colour = true;   // false: the colour is the texture's as it is
     float cut = 0;               // nothing drawn where the alpha is less
+    // among what is in the picture already (a mark over a thing in the world): hidden by what is nearer, hiding what comes after
+    bool tests_depth = false, writes_depth = false;
+    bool nearer_alone = false;   // what is as near hides it too
     float clip[4] = {-1.0e30f, -1.0e30f, 1.0e30f, 1.0e30f};  // x, y to x, y on the sheet, moved as the batch is
 };
 struct UiDrawList {
@@ -249,6 +252,7 @@ struct UiDrawList {
     float shape = 4.0f / 3.0f;  // the sheet's width over its height, as it is seen
     float spread = 0;           // 0 .. 1 of the way from the sheet's sides to the view's
     bool rows_up = false;       // the target's first row is the picture's lowest (as View's)
+    bool reversed_depth = true; // nearer is more (as View::depth)
     std::span<const UiVertex> vertices;
     std::span<const UiBatch> batches;  // in their order: the first are behind
 };
