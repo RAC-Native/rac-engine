@@ -6,3 +6,6 @@ The engine's own code is MIT, Daino Selvatico ([LICENSE](LICENSE)). These parts 
   `RAC_KNOB_COROUTINE` 1): taken in stage A1 from rac1-native-game (native/1.0 c49b96ba), which adapted them from
   [rac2-native-game](https://github.com/RAC-Native/rac2-native-game) (`src/platform/`, commit 2af0c6b; MIT,
   © 2026 rac2-native contributors; that project's `src/platform/` derives from rac1-native-game's).
+- `src/rac/sound/989snd` (`rac::sound`): the 989snd sound driver reimplemented by the OpenGOAL project
+  ([jak-project](https://github.com/open-goal/jak-project), commit efb21c3e; ISC, © 2021 - 2024 Ziemas), adapted by rac1 and rac3
+  (its README.md; the licence beside it).

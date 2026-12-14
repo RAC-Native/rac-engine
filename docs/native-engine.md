@@ -192,3 +192,14 @@ of the picture: hidden by what is nearer, hiding what comes after it. A list is 
 - Not done: any game's interface; panels drawn into a texture first and the objects turning in them (RAC1's Vendor and pause menu); what
   reads the picture behind it. And this replaces the drawing alone: RAC1's 2D textures still come out of the model of the GS's memory,
   which stays in a frame until they are taken from where the game uploads them, a step of its own.
+
+**N7, the sound, first step, 2026-12-14.** The player was never recompiled code: each game has its own copy of OpenGOAL's 989snd, four
+copies that went apart. `src/rac/sound` (module `sound`, opt-in) is one, from rac1's and rac3's. A game plays every sound twice: one
+player answers it, on its own time, the other is heard and goes on through a load. The first made a whole mix for nobody;
+`Player::Advance` lets its sounds go by instead.
+
+- `tests/sound/run.sh`, with no game run: 40 s of a random script on each of rac1's 20 banks and 99 of rac3's (by each one's rules).
+  The answers and the sound are those of the game's own copy, sample for sample, and the answers the same heard or not. 1/60 s costs
+  130 us heard and 26 us not (rac1's banks, at most about 40 sounds at once, on a busy machine).
+- Four more banks on rac3's disc, each the size of the one before it, do not play in either copy.
+- Next: the commands without the mailbox (SIF's batches of words), rac2's and Deadlocked's differences, the streams read by the host.

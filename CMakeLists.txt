@@ -60,6 +60,7 @@ set(RAC_ENGINE_MODULES
     verify    # stage A3 (the behaviour trace's file, the bridge guard's core)
     gs        # the PS2 GS replica shared by rac2 and Deadlocked (docs/gs.md; opt-in, below)
     gs_gpu    # the GS drawn on rac::gpu::Device: rac2's GPU core (docs/gs.md section 10; opt-in, below)
+    sound     # the sound player, one copy for the games (docs/native-engine.md, N7; opt-in, below)
     ps2       # stage A4 / A5 (the PS2 runtime)
     scene     # the native renderers' scene: what a view draws (docs/native-engine.md; opt-in, below)
     facade    # stage B (contracts the games implement)
@@ -67,7 +68,7 @@ set(RAC_ENGINE_MODULES
 )
 # The modules a game gets only by naming them in RAC_GAME_MODULES: with RAC_GAME_MODULES unset ("all of them") these are
 # left out, so a game's build stays what it was when one is added (docs/modding.md, section 11, M0).
-set(RAC_ENGINE_OPT_IN_MODULES gs gs_gpu scene)
+set(RAC_ENGINE_OPT_IN_MODULES gs gs_gpu scene sound)
 # What a module needs of the others (core: every one's), for a game that chooses its modules. The same as the DEPS and
 # PRIVATE_DEPS of src/rac/<module>/CMakeLists.txt.
 set(RAC_ENGINE_NEEDS_io platform)
