@@ -140,6 +140,7 @@ enum Stencil : std::uint8_t {
     kStencilUp,      // one more where the depth test passes
     kStencilDown,    // one less there
     kStencilInside,  // drawn only where it is more than it was at the start
+    kStencilMark,    // where it is drawn: one more than the start whatever it was, so bit 0 is set (and only there, after clear_stencil)
 };
 struct PipeKey {
     ShaderId vs = 0, fs = 0;

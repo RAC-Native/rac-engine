@@ -923,6 +923,54 @@ void shadows(gpu::Device& dev) {
         dev.submit_slot(0);
         dev.wait_slot(0);
     }
+    {  // the objects' pixels marked: what is seen of them, not what another hides, nor those drawn without
+        Models M;
+        Mesh white, green;
+        white.part[0] = M.quad(1, Surface::Opaque, kWhite);
+        green.part[0] = M.quad(1, Surface::Opaque, kGreen);
+        M.models = {white, green};
+        const Texture tex[1] = {{t.tex, {}, 0}};
+        ObjectRenderer r(dev, 1, kObjectVert, 2);
+        std::string error;
+        if (!r.load({M.vertices, M.indices, M.ranges, M.models, tex}, error)) return check(false, error.c_str());
+        const std::vector<Object> o{object(0, {-4, 0, 10}), object(0, {0, 0, 12}), object(1, {0, 0, 10}), object(1, {4, 0, 10})};
+        View v;
+        v.right = {1, 0, 0}, v.up = {0, -1, 0}, v.forward = {0, 0, 1};
+        v.tan_x = kAspect, v.tan_y = 1;
+        dev.wait_slot(0);
+        dev.begin_slot(0);
+        r.begin_frame(0, o, {});
+        const float clear[4] = {0, 0, 0, 1}, far = 0.0f;
+        dev.begin_rendering(t.target, ds, clear, &far);
+        dev.set_viewport(0, 0, static_cast<float>(W), static_cast<float>(H), 0, 1);
+        dev.set_scissor({0, 0, W, H});
+        dev.clear_stencil({0, 0, W, H});
+        for (const std::uint32_t model : {1u, 0u}) {  // (the green ones first, without)
+            ObjectList list;
+            cull_objects(o, v, list);
+            std::erase_if(list.groups, [&](const ObjectGroup& g) { return g.model != model; });
+            if (!r.draw(v, list, model == 0)) check(false, "draw");
+        }
+        struct {
+            float clip[16], colour[4];
+        } blue{{}, {0, 0, 1, 1}};
+        gpu::Bindings b;
+        b.push_size = sizeof blue;
+        std::memcpy(b.push, &blue, sizeof blue);
+        gpu::PipeKey key;
+        key.vs = kShadowFirst + kShadowCoverVert, key.fs = kShadowFirst + kShadowFrag;
+        key.stencil = gpu::kStencilInside;
+        check(dev.draw(key, b, 0, 3), "the marks read");
+        dev.end_rendering();
+        dev.read_image(t.target, t.back, 0);
+        dev.submit_slot(0);
+        dev.wait_slot(0);
+        const auto at = [&](float x, float z) { return t.at_point(v, {x, 0, z}); };
+        check(is(at(-4, 10), 0, 0, 255), "an object's pixels are marked");
+        check(is(at(0, 10), 0, 255, 0), "not where another hides it");
+        check(is(at(4, 10), 0, 255, 0) && is(at(-8, 10), 0, 0, 0), "nor another's, nor what is empty");
+        dev.wait_idle();
+    }
     dev.destroy(ds);
 }
 
