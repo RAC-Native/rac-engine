@@ -976,6 +976,8 @@ void ui(gpu::Device& dev) {
     plain.texture_colour = false;
     UiBatch& own = add(56, 40, 0x80000000u, Mix::Covers, Side::Middle, 0, 0, 1);  // the texture's colour as it is
     own.vertex_colour = false;
+    add(8, 32, 0x80808080u, Mix::Covers, Side::Middle, 0);  // its right side three times nearer than its left
+    for (std::size_t i = v.size() - 6; i < v.size(); ++i) v[i].over = v[i].at[0] > 8 ? 3.0f : 1.0f;
     const auto deep = [&](float x, std::uint32_t rgba, float depth, bool tests, bool writes, bool nearer = false) {
         UiBatch& s = add(x, 8, rgba, Mix::Solid);
         s.tests_depth = tests, s.writes_depth = writes, s.nearer_alone = nearer;
@@ -1032,6 +1034,7 @@ void ui(gpu::Device& dev) {
             check(is(at(32, 8), 128, 0, 127, 3), "the middle, one over the other");
             check(is(at(24, 8), 0, 255, 0) && is(at(48, 8), 0, 0, 255), "among the depths of the picture");
             check(is(at(5, 24), 255, 0, 0) && is(at(7, 24), 0, 255, 0) && is(at(9, 24), 0, 0, 255) && is(at(11, 24), 64, 64, 64, 3), "a texture");
+            check(is(at(5.4f, 32), 0, 255, 0) && is(at(7, 32), 0, 0, 255) && is(at(9, 32), 64, 64, 64, 3), "a texture in perspective");
             check(is(at(24, 24), 255, 255, 127, 3) && is(at(40, 24), 128, 128, 128, 3), "light taken, light added");
             check(is(at(54, 22, Side::Right), 0, 0, 0) && is(at(58, 22, Side::Right), 255, 255, 255) && is(at(58, 26, Side::Right), 0, 0, 0), "a clip that goes with its batch");
             check(is(at(6, 40), 0, 0, 255) && is(at(10, 40), 0, 0, 0), "cut where there is little of it");

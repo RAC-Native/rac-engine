@@ -226,8 +226,9 @@ struct UiVertex {
     float cell[4] = {0, 0, -1, -1};    // the texture is read between these u, v and u, v alone (a glyph in its page); the first more than the second: anywhere
     std::uint32_t rgba = 0x80808080u;  // 0x80 = 1.0
     float depth = 0;                   // what the depth buffer would hold there (UiBatch::tests_depth, writes_depth)
+    float over = 1;                    // one over its distance: a triangle whose three are not the same has its texture in perspective
 };
-static_assert(sizeof(UiVertex) == 40);
+static_assert(sizeof(UiVertex) == 44);
 struct UiBatch {
     enum class Mix : std::uint8_t { Solid, Covers, Adds, Takes };  // (SurfaceBatch's)
     enum class Side : std::uint8_t {

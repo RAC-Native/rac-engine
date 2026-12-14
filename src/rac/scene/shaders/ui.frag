@@ -7,7 +7,7 @@ layout(push_constant) uniform Push {
     uint flags, layer;  // 1 the texture's colour, 2 its alpha, 4 the vertices' colour, 8 solid, 16 it adds
     float opacity;       // (less than 0: the alpha's own)
 };
-layout(location = 0) in vec2 uv;
+layout(location = 0) in vec3 uv;
 layout(location = 1) in vec4 colour;
 layout(location = 2) flat in vec4 cell;
 layout(location = 0) out vec4 pixel;
@@ -15,7 +15,8 @@ layout(location = 0) out vec4 pixel;
 void main() {
     vec4 c = vec4((flags & 4u) != 0u ? colour.rgb : vec3(1.0), colour.a);
     if ((flags & 3u) != 0u) {
-        vec4 t = texture(tex, vec3(cell.x <= cell.z ? clamp(uv, cell.xy, cell.zw) : uv, float(layer)));
+        vec2 at = uv.xy / uv.z;
+        vec4 t = texture(tex, vec3(cell.x <= cell.z ? clamp(at, cell.xy, cell.zw) : at, float(layer)));
         if ((flags & 1u) != 0u) c.rgb *= t.rgb;
         if ((flags & 2u) != 0u) c.a *= t.a;
     }

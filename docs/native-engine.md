@@ -189,9 +189,10 @@ a cell a vertex (a glyph that does not take its neighbour's pixels). A batch may
 of the picture: hidden by what is nearer, hiding what comes after it. A list is drawn over any part of the target, one for each view.
 `tests/scene/run_gpu.sh` checks it in a wide view, a narrow one and a corner.
 
-- Not done: any game's interface; panels drawn into a texture first and the objects turning in them (RAC1's Vendor and pause menu); what
-  reads the picture behind it. And this replaces the drawing alone: RAC1's 2D textures still come out of the model of the GS's memory,
-  which stays in a frame until they are taken from where the game uploads them, a step of its own.
+- A vertex may say how near it is (`UiVertex::over`): its texture is then in perspective, its colour straight across, as the PS2's.
+- RAC1 gives it its HUD, menus, panels drawn into a texture first, and the models turning in them (`RAC1_NATIVE_UI=1`, off by default).
+- Not done: what reads the picture behind it. And this replaces the drawing alone: RAC1's 2D textures still come out of the model of
+  the GS's memory, which stays in a frame until they are taken from where the game uploads them, a step of its own.
 
 **N7, the sound, first step, 2026-12-14.** The player was never recompiled code: each game has its own copy of OpenGOAL's 989snd, four
 copies that went apart. `src/rac/sound` (module `sound`, opt-in) is one, from rac1's and rac3's. A game plays every sound twice: one
