@@ -211,6 +211,12 @@ the game draws today; (3) point lights and what glows; (4) casting from the engi
 (5) the speed on the 890M, several runs a side. To mind: while the point lights are per pixel the world's colours must not carry them too
 (`mrp_lighting_points_freeze`), and there are no drop shadows with this lighting on.
 
+Step 1, 2026-12-14, in the engine alone: `SunLight` in the scene contract (the sun, the key light the level's colours were made with, the
+weight), `WorldRenderer::set_light`, the world's shaders compiled a second time with LIT (`rac/scene/light.h` lists them). The shaders of a
+frame without it compile to the same bytes as before. `tests/scene/run_gpu.sh`: a sun of no weight, and one where the key light was, give
+the same picture byte for byte, from three views; a turned one the colours worked out by hand. No game fills the record yet, and RAC1
+still draws the world itself with this lighting on: without the shadows, the point lights and what glows the engine's would lack them.
+
 **N7, the sound, first step, 2026-12-14.** The player was never recompiled code: each game has its own copy of OpenGOAL's 989snd, four
 copies that went apart. `src/rac/sound` (module `sound`, opt-in) is one, from rac1's and rac3's. A game plays every sound twice: one
 player answers it, on its own time, the other is heard and goes on through a load. The first made a whole mix for nobody;

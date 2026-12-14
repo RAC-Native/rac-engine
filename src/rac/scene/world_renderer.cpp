@@ -1,4 +1,5 @@
 // rac/scene/world_renderer.cpp: see world_renderer.h.
+#include <rac/scene/light.h>
 #include <rac/scene/view_push.h>
 #include <rac/scene/world_renderer.h>
 
@@ -54,6 +55,8 @@ struct WorldRenderer::Impl {
     std::vector<Mesh> meshes;
     std::vector<Texture> textures;
     Wind wind;
+    SunLight sun;
+    gpu::ShaderId lit = 0;
     float cutout = 0;
     Stats stats;
 
@@ -129,6 +132,7 @@ bool WorldRenderer::load(const WorldLevel& level, const WorldMeshes& m, std::str
 void WorldRenderer::begin_frame(int slot, std::span<const Relit> relit, const Wind& wind) {
     Impl& r = *p_;
     r.wind = wind;
+    r.sun = {};
     r.now = slot;
     r.used = 0;
     r.stats = {};
@@ -145,6 +149,8 @@ void WorldRenderer::begin_frame(int slot, std::span<const Relit> relit, const Wi
         for (const auto& [at, n] : s.stale) std::memcpy(s.colours->ptr + std::size_t{4} * at, r.colours.data() + at, std::size_t{4} * n);
     s.stale.clear();
 }
+
+void WorldRenderer::set_light(const SunLight& sun, gpu::ShaderId lit) { p_->sun = sun, p_->lit = lit; }
 
 bool WorldRenderer::draw(const View& view, const DrawList& list, const std::function<bool()>& between) {
     Impl& r = *p_;
@@ -179,6 +185,9 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
     gpu::Bindings b;
     b.buffers[1] = r.places, b.buffers[2] = s.colours, b.buffers[3] = s.seen, b.buffers[4] = r.stand_ins;
     b.push_size = sizeof push;
+    const bool lit = r.sun.on;
+    const LightData light = light_data(r.sun, view);
+    if (lit) b.inline_data = &light, b.inline_size = sizeof light, b.inline_id = light_id();
 
     // (what fades covers and hides as a cutout does, as long as there is enough of it left; not a stand-in, over what it stands for)
     const auto mixes = [](const Group& g, const Range& a) { return a.surface == Surface::Blend || (g.faded && g.part == Part::Far); };
@@ -186,8 +195,14 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
         const bool mixed = mixes(g, a), fringe = !mixed && pass == 2;
         const bool blend = mixed || g.faded || a.surface == Surface::Cutout;
         gpu::PipeKey k;
-        k.vs = r.first + (r.level.classes[g.cls].kind == WorldKind::Terrain ? kTerrainVert : g.part == Part::Far ? kStandInVert : kWorldVert);
-        k.fs = r.first + (mixed || (a.surface == Surface::Opaque && !g.faded) ? kWorldFrag : fringe ? kWorldFringeFrag : kWorldCutoutFrag);
+        const bool terrain = r.level.classes[g.cls].kind == WorldKind::Terrain, whole = mixed || (a.surface == Surface::Opaque && !g.faded);
+        if (lit) {
+            k.vs = r.lit + (terrain ? kLitTerrainVert : g.part == Part::Far ? kLitStandInVert : kLitWorldVert);
+            k.fs = r.lit + (whole ? kLitWorldFrag : fringe ? kLitWorldFringeFrag : kLitWorldCutoutFrag);
+        } else {
+            k.vs = r.first + (terrain ? kTerrainVert : g.part == Part::Far ? kStandInVert : kWorldVert);
+            k.fs = r.first + (whole ? kWorldFrag : fringe ? kWorldFringeFrag : kWorldCutoutFrag);
+        }
         k.depth_test = depth_test_of(view);
         k.depth_write = !mixed && !fringe;
         k.cull = a.two_sided ? 0 : 1;

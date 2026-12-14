@@ -137,7 +137,7 @@ struct Object {
     float far_model = 3.0e38f;       // the depth past which its simpler mesh is drawn
     std::uint32_t tint = 0x80808080u;  // R G B A, 0x80 = 1.0: the colour of its model's tinted parts, in place of theirs and the light's
     float opacity = 1;
-    Light lights[3];
+    Light lights[3];                 // the first: the key light, which a shadow of SunLight's hides
     Vec3 ambient{1, 1, 1};
     std::uint8_t views = 0xff;       // a bit per ViewId: drawn there
 };
@@ -261,6 +261,17 @@ struct UiDrawList {
     std::span<const UiBatch> batches;  // in their order: the first are behind
 };
 
+// The enhanced lighting's sun. A level's colours hold its key light already (where each face is turned to, never what is in the way):
+// its share is taken off them and given back from where the sun is, as far as it is seen. Colours: 1 is the surface's own, as Light's
+struct SunLight {
+    bool on = false;     // false: the original's lighting, nothing below is read
+    Vec3 to_sun{0, 0, 1}, to_key{0, 0, 1};  // unit, in the world; the same unless the game moves its sun
+    Vec3 key_colour;
+    float key_away = 0;  // how much of it the colours lack on the faces turned away from it: 0 nothing, 1 as much as those that face it have
+    float weight = 0;    // 0: the colours as they are (inside, at night) .. 1
+    float strength = 0;  // how much of the sun its shadows hide: 0 .. 1
+};
+
 struct Frame {
     std::uint64_t number = 0;
     std::span<const View> views;
@@ -268,7 +279,8 @@ struct Frame {
     std::span<const Placement> joints;  // model space to posed model space
     std::span<const Relit> relit;
     Wind wind;
-    Shadows shadows;
+    Shadows shadows;  // (none while `sun` is on: the objects cast their own)
+    SunLight sun;
     Sky sky;
     std::span<const EffectQuad> effects;  // in their order: the first are behind
     std::span<const SurfaceVertex> surface_vertices;

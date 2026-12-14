@@ -1,5 +1,6 @@
 // tests/scene/world_render_test.cpp: rac/scene/world_renderer.h and object_renderer.h on a headless Vulkan device, a made-up level's pixels looked at.
 // world_render_test <dir of the .spv> <GPU index> [bench]; run_gpu.sh builds and runs it.
+#include <rac/scene/light.h>
 #include <rac/scene/object_renderer.h>
 #include <rac/scene/shadow_renderer.h>
 #include <rac/scene/effect_renderer.h>
@@ -30,6 +31,7 @@ std::vector<char> file(const std::string& p) {
     std::ifstream f(p, std::ios::binary);
     return {std::istreambuf_iterator<char>(f), {}};
 }
+constexpr gpu::ShaderId kLitFirst = 80;
 constexpr std::uint32_t W = 160, H = 90;
 constexpr float kAspect = static_cast<float>(W) / static_cast<float>(H);
 constexpr std::uint32_t kWhite = 0x80808080u, kRed = 0x80000080u, kGreen = 0x80008000u, kBlue = 0x80800000u;
@@ -95,6 +97,7 @@ struct Bench {
     gpu::Buffer *staging, *back;
     std::uint32_t w, h;
     int at = 0;
+    SunLight sun;  // (frame: handed to the renderer when it is on)
     Bench(gpu::Device& d, std::uint32_t w_, std::uint32_t h_) : dev(d), w(w_), h(h_) {
         target = dev.make_image(gpu::ImageKind::Target, w, h, 1, 1);
         depth = dev.make_image(gpu::ImageKind::Depth, w, h, 1, 1);
@@ -121,6 +124,7 @@ struct Bench {
         dev.wait_slot(at);
         dev.begin_slot(at);
         r.begin_frame(at, relit, wind);
+        if (sun.on) r.set_light(sun, kLitFirst);
         const float clear[4] = {0, 0, 0, 1}, far = v.depth.reversed ? 0.0f : 1.0f;
         dev.pass_begin(0, "world");
         dev.begin_rendering(target, depth, clear, &far);
@@ -285,6 +289,49 @@ void pixels(gpu::Device& dev) {
     b.eye = {0, 0, 30}, b.forward = {0, 0, -1}, b.right = {-1, 0, 0};
     t.frame(r, L.level(), b);
     check(is(t.at_point(b, {0, 0, 15}), 0, 255, 0), "from behind, the other one is in front");
+
+    // the sun in the place of the colours' key light. What faces the view has the normal 0, 0, -1
+    const auto picture = [&] { return std::vector<std::uint8_t>(t.back->ptr, t.back->ptr + t.back->size); };
+    for (const View& w : {v, o, b}) {
+        t.sun = {};
+        t.frame(r, L.level(), w);
+        const std::vector<std::uint8_t> plain = picture();
+        t.sun.on = true, t.sun.to_sun = {0.6f, 0, 0.8f}, t.sun.to_key = {0, 0, -1}, t.sun.key_colour = {0.5f, 0.5f, 0.5f}, t.sun.key_away = 0.5f, t.sun.strength = 0.7f;
+        t.frame(r, L.level(), w);
+        check(picture() == plain && r.stats().not_drawn == 0, "a sun of no weight: the same picture, byte for byte");
+        t.sun.weight = 1, t.sun.to_sun = t.sun.to_key;
+        t.frame(r, L.level(), w);
+        check(picture() == plain, "a sun where the key light was: the same too");
+    }
+    t.sun.key_colour = {0.25f, 0.25f, 0.25f}, t.sun.to_sun = {0.8660254f, 0, -0.5f}, t.sun.key_away = 0;
+    t.frame(r, L.level(), v);
+    show("red, the sun at 60 degrees", px({0, 0, 10}));
+    check(is(px({0, 0, 10}), 223, 0, 0, 1) && is(px({-5, -0.5f, 15}), 0, 223, 0, 1), "a sun at a slant: an eighth less");
+    t.sun.to_sun = {0, 0, 1}, t.sun.key_away = 0.5f;
+    t.frame(r, L.level(), v);
+    check(is(px({0, 0, 10}), 159, 0, 0, 1), "a sun behind it: its share off, and what the other side lacks");
+    t.sun.weight = 0.5f;
+    t.frame(r, L.level(), v);
+    check(is(px({0, 0, 10}), 207, 0, 0, 1), "at half its weight");
+    t.sun.weight = 1, t.sun.key_away = 0;
+    t.frame(r, L.level(), v);
+    show("cutout, fringe", px({5.5f, 0.7f, 10}));
+    check(is(px({4.5f, 0, 10}), 191, 191, 191, 1) && is(px({5.5f, 0.7f, 10}), 96, 0, 0, 1) && is(px({5.5f, 0, 10}), 96, 96, 0, 1), "a cutout's pixels, both kinds");
+    t.sun.key_colour = {0.25f, 0, 0}, t.sun.to_sun = {0, 0, -1}, t.sun.to_key = {0, 0, 1};
+    t.frame(r, L.level(), v);
+    check(is(px({-5, -0.5f, 15}), 64, 255, 0, 1) && is(px({0.5f, -8, 45}), 64, 0, 255, 1), "light where there was none: a tie, the terrain");
+    t.sun.to_sun = {1, 0, 0};
+    t.frame(r, L.level(), v);
+    show("a far picture from the side", px({-30, 10, 61}));
+    check(is(px({-30, 10, 61}), 60, 0, 255, 1) && is(px({-5, -0.5f, 15}), 0, 255, 0, 1), "a far shrub's picture, turned to the eye");
+    t.sun.to_sun = {0, 0, 1}, t.sun.to_key = {0, 0, -1};
+    t.frame(r, L.level(), b);
+    check(is(t.at_point(b, {0, 0, 15}), 64, 255, 0, 1), "from behind: the side that is seen");
+    t.frame(r, L.level(), o);
+    check(is(low({-5, -0.5f, 15}), 0, 255, 0, 1) && is(low({0, 0, 10}), 191, 0, 0, 1), "the rows from the bottom up");
+    t.sun = {};
+    t.frame(r, L.level(), v);
+    check(is(px({0, 0, 10}), 255, 0, 0), "and none again");
 
     const std::uint32_t blue[1] = {kBlue};
     const Relit relit[1] = {{0, blue}};
@@ -1065,8 +1112,16 @@ int main(int argc, char** argv) {
                             sf = file(dir + "/shadow.frag.spv"), kv = file(dir + "/sky.vert.spv"), kf = file(dir + "/sky.frag.spv"),
                             pv = file(dir + "/sky_sprite.vert.spv"), pf = file(dir + "/sky_sprite.frag.spv"), ev = file(dir + "/effect.vert.spv"),
                             ef = file(dir + "/effect.frag.spv"), uv = file(dir + "/surface.vert.spv"), uf = file(dir + "/surface.frag.spv"),
-                            iv = file(dir + "/ui.vert.spv"), ip = file(dir + "/ui.frag.spv");
-    const gpu::ShaderBlob blobs[] = {{1 + kWorldVert, gpu::ShaderStage::Vertex, vs.data(), vs.size()},
+                            iv = file(dir + "/ui.vert.spv"), ip = file(dir + "/ui.frag.spv"), lv = file(dir + "/lit_world.vert.spv"),
+                            lt = file(dir + "/lit_terrain.vert.spv"), ls = file(dir + "/lit_stand_in.vert.spv"), lf = file(dir + "/lit_world.frag.spv"),
+                            lc = file(dir + "/lit_cutout.frag.spv"), lg = file(dir + "/lit_fringe.frag.spv");
+    const gpu::ShaderBlob blobs[] = {{kLitFirst + kLitWorldVert, gpu::ShaderStage::Vertex, lv.data(), lv.size()},
+                                     {kLitFirst + kLitTerrainVert, gpu::ShaderStage::Vertex, lt.data(), lt.size()},
+                                     {kLitFirst + kLitStandInVert, gpu::ShaderStage::Vertex, ls.data(), ls.size()},
+                                     {kLitFirst + kLitWorldFrag, gpu::ShaderStage::Fragment, lf.data(), lf.size()},
+                                     {kLitFirst + kLitWorldCutoutFrag, gpu::ShaderStage::Fragment, lc.data(), lc.size()},
+                                     {kLitFirst + kLitWorldFringeFrag, gpu::ShaderStage::Fragment, lg.data(), lg.size()},
+                                     {1 + kWorldVert, gpu::ShaderStage::Vertex, vs.data(), vs.size()},
                                      {1 + kWorldFrag, gpu::ShaderStage::Fragment, fs.data(), fs.size()},
                                      {1 + kWorldCutoutFrag, gpu::ShaderStage::Fragment, cs.data(), cs.size()},
                                      {1 + kTerrainVert, gpu::ShaderStage::Vertex, ts.data(), ts.size()},
