@@ -144,6 +144,7 @@ private:
     void on_datagram(const Address& from, const uint8_t* data, size_t size, uint64_t now);
     uint32_t new_code();
     void forget(uint32_t id);
+    void remove(const Address& a);
 
     std::unique_ptr<Transport> transport_;
     RelayConfig config_;
