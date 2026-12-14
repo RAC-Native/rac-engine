@@ -687,10 +687,13 @@ void effects(gpu::Device& dev) {
     line.corner[0] = {-3, 0, 0}, line.corner[1] = {3, 0, 0}, line.rgba[1] = 0x80800000u, line.width = 0.05f;
     EffectQuad& ribbon = add({8, -4, 10}, 0, 0x80808080u, false, Shape::Ribbon);
     ribbon.corner[0] = {0, -2, 0}, ribbon.corner[1] = {0, 2, 0}, ribbon.rgba[1] = 0x80008000u, ribbon.width = 1, ribbon.width_end = 0.5f;
+    add({-9, -5, 10}, 1, 0x80000080u, false).clear = 0.25f;     // red, three quarters of it fog
+    add({-9, 8, 10}, 1, 0x40000080u, true).clear = 0;           // half of the fog's colour added
     for (const bool reversed : {true, false}) {
         View view;
         view.right = {1, 0, 0}, view.up = {0, -1, 0}, view.forward = {0, 0, 1};
         view.tan_x = kAspect, view.tan_y = 1;
+        view.fog_colour = {0, 0.2f, 0.8f};
         if (!reversed) view.depth = {false, 1000.0f / 999.9f, -0.1f * 1000.0f / 999.9f};
         DrawList list;
         cull_world(L.level(), view, list);
@@ -716,6 +719,8 @@ void effects(gpu::Device& dev) {
         check(is(to(4, 4), 64, 64, 64, 3), "faded for being far");
         check(is(to(4, -4), 0, 0, 0), "too near to be drawn");
         check(is(to(0.8f, 5), 255, 255, 255) && is(to(1.2f, 5), 0, 0, 0), "the size of one that faces the view, eased");
+        check(is(to(-9, -5), 64, 38, 153, 3), "one in the fog");
+        check(is(to(-9, 8), 0, 26, 102, 3), "what adds, all fog");
         check(is(to(-2, -6.3f), 212, 0, 43, 10) && is(to(2, -5.7f), 43, 0, 212, 10), "a line, from one colour to the other");
         check(is(to(0, -6.7f), 0, 0, 0) && is(to(0, -5.3f), 0, 0, 0), "its width");
         check(is(to(8.7f, -5.6f), 230, 255, 230, 14), "a ribbon turned to the eye, white at its start");

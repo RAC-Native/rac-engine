@@ -185,6 +185,7 @@ struct EffectQuad {
     float ease = 0;                           // Facing: at a depth z, z / (z + ease) of its size: one does not fill the view
     float width = 0;                          // Line: a part of half the view's height, to each side. Ribbon: to each side, in the world
     float width_end = 0;                      // Ribbon: at corner 1
+    float clear = 1;                          // what the fog leaves of its colour; the rest is the view's fog_colour
 };
 // Seas, lava, flows, glows lying on the ground: triangles the game moves every frame, in the world
 struct SurfaceVertex {

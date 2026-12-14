@@ -2,7 +2,7 @@
 // The effects' vertices (rac/scene/effect_renderer.h), six a quad
 struct Quad {
     float at[3];
-    uint flags;  // 1 facing, 2 a line, 4 it adds, 8 it has a texture, 16 a ribbon
+    uint flags;  // 1 facing, 2 a line, 4 it adds, 8 it has a texture, 16 a ribbon; from bit 24 the fog's part, of 255
     float corner[12];
     uint rgba[4];
     float uv[8];
@@ -15,10 +15,12 @@ layout(push_constant) uniform Push {
     mat4 clip;
     vec4 plane;  // what one unit across and one up are in clip space; the nearest depth
     vec4 eye;
+    vec4 fog;  // its colour
 };
 layout(location = 0) out vec2 uv;
 layout(location = 1) out vec4 colour;
 layout(location = 2) flat out uvec2 how;  // flags, layer
+layout(location = 3) flat out vec4 haze;  // the fog's colour and its part
 
 void main() {
     uint i = gl_VertexIndex / 6;
@@ -29,6 +31,7 @@ void main() {
     float z = middle.w;
     float seen = min((z - quads[i].fade[0]) * quads[i].fade[1], (quads[i].fade[2] - z) * quads[i].fade[3]);
     how = uvec2(flags, quads[i].layer);
+    haze = vec4(fog.rgb, float(flags >> 24) / 255.0);
     uint k = (flags & 18u) != 0u ? c >> 1 : c;  // (a line, a ribbon: their ends are corners 0 and 1, two vertices each)
     uv = vec2(quads[i].uv[2 * c], quads[i].uv[2 * c + 1]);
     colour = unpackUnorm4x8(quads[i].rgba[k]) * (255.0 / 128.0);
