@@ -28,6 +28,7 @@ struct SkyRenderer::Impl {
     std::vector<SkyRange> ranges;
     std::vector<SkyMeshes::Shell> shells;
     std::vector<Texture> textures;
+    bool flat = false;
     std::vector<gpu::Buffer*> sprites;  // by slot
     int now = 0;
     std::span<const SkyPart> parts;
@@ -58,6 +59,7 @@ bool SkyRenderer::load(const SkyMeshes& m, std::string& error) {
     r.drop(r.vertices), r.drop(r.indices);
     r.ranges.clear(), r.shells.clear(), r.parts = {}, r.stars.clear();
     r.textures.assign(m.textures.begin(), m.textures.end());
+    r.flat = m.flat;
     if (m.vertices.empty() || m.indices.empty()) return true;  // (stars alone, or nothing)
     r.vertices = r.dev.make_buffer(gpu::BufferKind::Storage, m.vertices.size_bytes());
     r.indices = r.dev.make_buffer(gpu::BufferKind::Index, m.indices.size_bytes());
@@ -104,7 +106,7 @@ bool SkyRenderer::draw(const View& view) {
         float plane[4];
     } push{};
     const ViewPush of_view = view_push(view);
-    push.plane[0] = 1.0f / view.tan_x, push.plane[1] = (view.rows_up ? 1.0f : -1.0f) / view.tan_y, push.plane[2] = view.depth.reversed ? 0.0f : 1.0f;
+    push.plane[0] = 1.0f / view.tan_x, push.plane[1] = (view.rows_up ? 1.0f : -1.0f) / view.tan_y, push.plane[2] = view.depth.reversed ? 0.0f : 1.0f, push.plane[3] = r.flat ? 1.0f : 0.0f;
     gpu::Bindings b;
     b.push_size = sizeof push;
     gpu::PipeKey key;
