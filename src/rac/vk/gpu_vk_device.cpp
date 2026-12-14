@@ -1334,11 +1334,12 @@ VkPipeline VkGpuDevice::graphics(const PipeKey& key) {
         const bool inside = k.stencil == kStencilInside;
         VkStencilOpState so{};
         so.failOp = so.depthFailOp = VK_STENCIL_OP_KEEP;
-        so.passOp = inside ? VK_STENCIL_OP_KEEP : k.stencil == kStencilUp ? VK_STENCIL_OP_INCREMENT_AND_WRAP : VK_STENCIL_OP_DECREMENT_AND_WRAP;
+        const bool mark = k.stencil == kStencilMark;
+        so.passOp = inside ? VK_STENCIL_OP_KEEP : mark ? VK_STENCIL_OP_REPLACE : k.stencil == kStencilUp ? VK_STENCIL_OP_INCREMENT_AND_WRAP : VK_STENCIL_OP_DECREMENT_AND_WRAP;
         so.compareOp = inside ? VK_COMPARE_OP_LESS : VK_COMPARE_OP_ALWAYS;  // (the start less than the counter)
         so.compareMask = 0xff;
         so.writeMask = inside ? 0 : 0xff;
-        so.reference = kStencilStart;
+        so.reference = mark ? kStencilStart + 1 : kStencilStart;
         ds.stencilTestEnable = VK_TRUE;
         ds.front = ds.back = so;
     }

@@ -76,7 +76,9 @@ public:
     void set_light(const SunLight& sun, gpu::ShaderId lit, const gpu::Image* cascades = nullptr, std::span<const PointLight> points = {},
                    std::span<const Glow> glows = {});
     // What `list` holds (cull_objects of those objects and this view), after the world. Once per view of the frame
-    bool draw(const View& view, const ObjectList& list);
+    // `mark`: their pixels in the stencil too (kStencilMark), for what treats them apart on the finished picture, as an ambient
+    // occlusion gentler on characters. The rendering has a stencil then, or nothing is drawn
+    bool draw(const View& view, const ObjectList& list, bool mark = false);
     // What `list` holds (cull_casters' of those objects) into a map of the sun's, as WorldRenderer::cast
     bool cast(const CastView& map, const View& view, const ObjectList& list, gpu::ShaderId cast);
     const Stats& stats() const;  // since begin_frame

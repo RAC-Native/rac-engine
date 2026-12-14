@@ -228,7 +228,7 @@ void ObjectRenderer::set_light(const SunLight& sun, gpu::ShaderId lit, const gpu
         if (l.on_objects) p_->points.push_back(l);
 }
 
-bool ObjectRenderer::draw(const View& view, const ObjectList& list) {
+bool ObjectRenderer::draw(const View& view, const ObjectList& list, bool mark) {
     Impl& r = *p_;
     if (r.vertices == nullptr || r.objects.empty() || list.items.empty()) return true;
     Impl::Slot& s = r.slot[static_cast<std::size_t>(r.now)];
@@ -278,6 +278,7 @@ bool ObjectRenderer::draw(const View& view, const ObjectList& list) {
                 // (a mixed object hides its own far side, as the original's: only what its textures let through does not cover)
                 key.depth_write = hides && !blend && !fringe && !(g.mixed && cutout && !in_order);
                 key.cull = a.two_sided ? 0 : 1;
+                if (mark) key.stencil = gpu::kStencilMark;
                 if (pass != 0) key.blend = 1, key.src = kSrcAlpha, key.dst = kOneMinusSrcAlpha, key.src_a = 0, key.dst_a = 1;
                 b.texture = r.textures[a.texture].image;
                 b.sampler = r.textures[a.texture].sampler;
