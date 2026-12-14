@@ -24,6 +24,11 @@ namespace RAC_PS2_NS {
 inline constexpr u32 SPR_BASE = 0x70000000u;
 inline constexpr size_t SPR_SIZE = 0x4000;
 
+// The host's bytes after the RAM's end and after the scratchpad's. The inline paths test only where an access starts: one of up to
+// this many bytes (any scalar, quadword or small record) that runs past the end lands here and not on the host's own memory.
+// They are no EE address: a longer access goes through ee_ram_ptr_range, which refuses one that does not fit.
+inline constexpr size_t EE_SLACK = 256;
+
 // Initialize the virtual memory buffers (RAM and scratchpad).
 void init_memory();
 
@@ -108,6 +113,9 @@ RAC_PS2_HOT_INLINE const void* ee_ram_ptr_read(u32 vaddr) {
     return ee_ram_ptr_slow(vaddr, false);
 }
 const void* ee_ram_ptr_const(u32 vaddr);  // (rac3's)
+// A pointer to `n` bytes in one piece, for the copies below when they are longer than EE_SLACK: throws when they run past the
+// end of the RAM or the scratchpad they start in. `write`: the journal saves every page of them
+void* ee_ram_ptr_range(u32 vaddr, size_t n, bool write);
 
 // On the EE address 0 is ordinary (kernel) memory: the original code reads it through null class
 // slots and the like. The host treats 0 as a null pointer unless this is set (rac1: <PREFIX>REAL_HERO).
@@ -208,13 +216,13 @@ const u8* ee_bytes_view(u32 vaddr, size_t n, std::vector<u8>& tmp);
 // (a little-endian host: the plain copies, inline)
 inline void ee_copy_in(u32 vaddr, const void* src, size_t n) {
     if (n == 0) return;
-    void* p = ee_ram_ptr_write(vaddr, static_cast<u32>(n));
+    void* p = n <= EE_SLACK ? ee_ram_ptr_write(vaddr, static_cast<u32>(n)) : ee_ram_ptr_range(vaddr, n, true);
     if (p == nullptr) throw std::runtime_error("Attempted write to null pointer");
     std::memcpy(p, src, n);
 }
 inline void ee_copy_out(void* dst, u32 vaddr, size_t n) {
     if (n == 0) return;
-    const void* p = ee_ram_ptr_read(vaddr);
+    const void* p = n <= EE_SLACK ? ee_ram_ptr_read(vaddr) : ee_ram_ptr_range(vaddr, n, false);
     if (p == nullptr) throw std::runtime_error("Attempted read from null pointer");
     std::memcpy(dst, p, n);
 }
@@ -222,7 +230,7 @@ inline void ee_bytes_to_words(u8* base, size_t off, const void* src, size_t n) {
 inline void ee_words_to_bytes(void* dst, const u8* base, size_t off, size_t n) { std::memcpy(dst, base + off, n); }
 inline void ee_zero(u32 vaddr, size_t n) {
     if (n == 0) return;
-    void* p = ee_ram_ptr_write(vaddr, static_cast<u32>(n));
+    void* p = n <= EE_SLACK ? ee_ram_ptr_write(vaddr, static_cast<u32>(n)) : ee_ram_ptr_range(vaddr, n, true);
     if (p == nullptr) throw std::runtime_error("Attempted write to null pointer");
     std::memset(p, 0, n);
 }

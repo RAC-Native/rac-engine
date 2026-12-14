@@ -143,8 +143,8 @@ u32 ee_ram_size() { return RAM_SIZE; }
 void init_memory() {
     if (RAM_SIZE == 0) {
         g_ram_reserved = ee_session_ram_max();
-        g_ram_block = static_cast<u8*>(::rac::platform::memory_reserve(g_ram_reserved));
-        if (g_ram_block == nullptr || !::rac::platform::memory_commit(g_ram_block, RAM_BASE_SIZE))
+        g_ram_block = static_cast<u8*>(::rac::platform::memory_reserve(g_ram_reserved + EE_SLACK));
+        if (g_ram_block == nullptr || !::rac::platform::memory_commit(g_ram_block, RAM_BASE_SIZE + EE_SLACK))
             throw std::runtime_error("EE memory: the address space could not be reserved");
         RAM_SIZE = RAM_BASE_SIZE;
         
@@ -184,7 +184,7 @@ void init_memory() {
         }
     }
     if (g_scratchpad_buffer.empty()) {
-        g_scratchpad_buffer.resize(SCRATCHPAD_SIZE, 0);
+        g_scratchpad_buffer.resize(SCRATCHPAD_SIZE + EE_SLACK, 0);
     }
     static bool guard_read = false;  // (<PREFIX>BRIDGE_GUARD, read once)
     if (!guard_read) {
@@ -196,7 +196,7 @@ void init_memory() {
 }
 
 void shutdown_memory() {
-    ::rac::platform::memory_release(g_ram_block, g_ram_reserved);
+    ::rac::platform::memory_release(g_ram_block, g_ram_reserved + EE_SLACK);
     g_ram_block = nullptr;
     g_ram_reserved = 0;
     RAM_SIZE = 0;
@@ -312,7 +312,7 @@ size_t ee_journal_commit(std::vector<EeByteRun>& out) {
         byte_runs(g_journal_data.data() + i * JPAGE, g_ram_block + static_cast<size_t>(p) * JPAGE, JPAGE, p * JPAGE, out);
         g_journal_seen[p] = 0;
     }
-    byte_runs(g_journal_spr.data(), g_scratchpad_buffer.data(), g_scratchpad_buffer.size(), 0x70000000u, out);
+    byte_runs(g_journal_spr.data(), g_scratchpad_buffer.data(), SCRATCHPAD_SIZE, 0x70000000u, out);
     g_journal_pages.clear();
     return out.size() - n0;
 }
@@ -399,9 +399,11 @@ bool ee_session_memory(u32 bytes) {
     if (RAM_SIZE == 0 || g_journal_on || bytes < RAM_BASE_SIZE || bytes > g_ram_reserved || (bytes & (bytes - 1)) != 0) return false;
     if (bytes == RAM_SIZE) return true;
     if (bytes > RAM_SIZE) {
-        if (!::rac::platform::memory_commit(g_ram_block, bytes)) return false;
+        if (!::rac::platform::memory_commit(g_ram_block, bytes + EE_SLACK)) return false;
+        std::memset(g_ram_block + RAM_SIZE, 0, EE_SLACK);  // (the end's slack is RAM from now on)
     } else {
-        ::rac::platform::memory_discard(g_ram_block, bytes, RAM_SIZE);  // (zeros when a session's memory is on again)
+        ::rac::platform::memory_discard(g_ram_block, bytes, RAM_SIZE + EE_SLACK);  // (zeros when a session's memory is on again)
+        if (!::rac::platform::memory_commit(g_ram_block, bytes + EE_SLACK)) throw std::runtime_error("EE memory: the RAM's end could not be given back");
     }
     std::fprintf(stderr, "[EE Memory] %u MB (%s)\n", bytes >> 20, bytes > RAM_BASE_SIZE ? "a session's memory" : "as the original");
     RAM_SIZE = bytes;
@@ -566,7 +568,7 @@ void ee_read_watch_report() {
 
 void init_memory() {
     if (g_ram_buffer.empty()) {
-        g_ram_buffer.resize(RAM_SIZE, 0);
+        g_ram_buffer.resize(RAM_SIZE + EE_SLACK, 0);
         
         // Load the base ELF PT_LOAD segment if available
         // the disc's own boot ELF (SCUS_973.53, or the PAL disc's SCES_524.56), its PT_LOAD as its program
@@ -605,7 +607,7 @@ void init_memory() {
         }
     }
     if (g_scratchpad_buffer.empty()) {
-        g_scratchpad_buffer.resize(SCRATCHPAD_SIZE, 0);
+        g_scratchpad_buffer.resize(SCRATCHPAD_SIZE + EE_SLACK, 0);
     }
     fast_path_update(false);
 }
@@ -798,7 +800,7 @@ size_t ee_journal_commit(std::vector<EeByteRun>& out) {
     }
     g_skip_lo = g_skip_hi = 0;
     g_skip_fn = nullptr;
-    byte_runs(g_journal_spr.data(), g_scratchpad_buffer.data(), g_scratchpad_buffer.size(), 0x70000000u, out);
+    byte_runs(g_journal_spr.data(), g_scratchpad_buffer.data(), SCRATCHPAD_SIZE, 0x70000000u, out);
     g_journal_pages.clear();
     return out.size() - n0;
 }
@@ -890,11 +892,11 @@ bool ee_is_valid_addr(u32 vaddr, u32 size) {
     }
     
     if (vaddr < RAM_SIZE) {
-        return (vaddr + size <= RAM_SIZE);
+        return size <= RAM_SIZE - vaddr;  // (not vaddr + size: it wraps in 32 bits)
     }
     
     if (vaddr >= SCRATCHPAD_START && vaddr < SCRATCHPAD_END) {
-        return (vaddr - SCRATCHPAD_START + size <= SCRATCHPAD_SIZE);
+        return size <= SCRATCHPAD_SIZE - (vaddr - SCRATCHPAD_START);
     }
     
     return false;
@@ -913,6 +915,24 @@ void ee_debug_backtrace() {
 }
 
 #endif
+
+void* ee_ram_ptr_range(u32 vaddr, size_t n, bool write) {
+    if (n <= RAM_SIZE) {
+        void* const ptr = ee_ram_ptr_slow(vaddr, write, static_cast<u32>(n));
+        if (ptr == nullptr) return nullptr;  // (a null address: the caller's error)
+        const u8* const p = static_cast<const u8*>(ptr);
+        const u8* const ram = ee_get_ram_base();
+        const u8* const spr = ee_get_scratchpad_base();
+        ptrdiff_t left = 0x8000;  // (g_ee_oob_is_zero's scratch, from its middle)
+        if (p >= ram && p < ram + RAM_SIZE) left = ram + RAM_SIZE - p;
+        else if (p >= spr && p < spr + SCRATCHPAD_SIZE) left = spr + SCRATCHPAD_SIZE - p;
+        if (n <= static_cast<size_t>(left)) return ptr;
+    }
+    ee_debug_backtrace();
+    char text[96];
+    std::snprintf(text, sizeof text, "EE memory: %zu bytes at 0x%08x run past the end", n, vaddr);
+    throw std::out_of_range(text);
+}
 
 #if defined(RAC_PS2_EE_WORDS_BE) && RAC_PS2_EE_WORDS_BE
 // ---- EE memory as host-native words on a big-endian host (ee_memory.h; rac1 port/wiiu's) ----
@@ -944,21 +964,21 @@ void ee_words_to_bytes(void* dst, const u8* base, size_t off, size_t n) {
 
 void ee_copy_in(u32 vaddr, const void* src, size_t n) {
     if (n == 0) return;
-    u8* p = static_cast<u8*>(ee_ram_ptr_write(vaddr, static_cast<u32>(n)));
+    u8* p = static_cast<u8*>(n <= EE_SLACK ? ee_ram_ptr_write(vaddr, static_cast<u32>(n)) : ee_ram_ptr_range(vaddr, n, true));
     if (p == nullptr) throw std::runtime_error("Attempted write to null pointer");
     ee_bytes_to_words(p - (vaddr & 3u), vaddr & 3u, src, n);
 }
 
 void ee_copy_out(void* dst, u32 vaddr, size_t n) {
     if (n == 0) return;
-    const u8* p = static_cast<const u8*>(ee_ram_ptr_read(vaddr));
+    const u8* p = static_cast<const u8*>(n <= EE_SLACK ? ee_ram_ptr_read(vaddr) : ee_ram_ptr_range(vaddr, n, false));
     if (p == nullptr) throw std::runtime_error("Attempted read from null pointer");
     ee_words_to_bytes(dst, p - (vaddr & 3u), vaddr & 3u, n);
 }
 
 void ee_zero(u32 vaddr, size_t n) {
     if (n == 0) return;
-    u8* p = static_cast<u8*>(ee_ram_ptr_write(vaddr, static_cast<u32>(n)));
+    u8* p = static_cast<u8*>(n <= EE_SLACK ? ee_ram_ptr_write(vaddr, static_cast<u32>(n)) : ee_ram_ptr_range(vaddr, n, true));
     if (p == nullptr) throw std::runtime_error("Attempted write to null pointer");
     u8* base = p - (vaddr & 3u);
     size_t i = 0;
