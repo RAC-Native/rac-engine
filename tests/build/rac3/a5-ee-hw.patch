@@ -1,0 +1,1256 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index ba34a68..9d11060 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -58,7 +58,7 @@ set(RAC_KNOB_COROUTINE 0)          # (the game's coroutine: ucontext; Windows: t
+ set(RAC_KNOB_WIN32_THREAD_LIST 0)  # (Windows: the profiler's thread list a system snapshot at each sample)
+ set(RAC_KNOB_JOBS_ONE_CALLER 0)    # (the job pool: no mutex for two callers at once)
+ set(RAC_KNOB_VK_RAY_TRACING 0)     # (the device's ray queries left off: RAC3 has no Water Reflections)
+-set(RAC_GAME_PS2_GROUPS xgkick ee_memory ee_interp vu_interp vu0 sif gs_state=rac3)  # (A5: the engine's PS2 definitions RAC3 takes, engine docs/a5.md "Groups")
++set(RAC_GAME_PS2_GROUPS xgkick ee_memory ee_interp vu_interp vu0 sif gs_state=rac3 ee_hw=rac3)  # (A5: the engine's PS2 definitions RAC3 takes, engine docs/a5.md "Groups")
+ # (local engine work: -DRAC_ENGINE_DIR=<a rac-engine checkout> instead of the submodule; tools/native/gate.sh refuses it)
+ set(RAC_ENGINE_DIR "" CACHE PATH "a rac-engine checkout to build instead of the submodule engine/ (local engine work only)")
+ if(RAC_ENGINE_DIR)
+@@ -127,13 +127,11 @@ add_dependencies(rac3_vk rac3_vk_shaders)
+ # ---- runtime/ : the PS2 hardware layer only (EE / VU / GS), no game logic ----
+ add_library(rac3_runtime STATIC
+     runtime/kernel/disc.cpp
+-    runtime/kernel/ee_hw.cpp
+     runtime/kernel/ee_kernel.cpp
+     runtime/iop/iop_modules.cpp
+     runtime/iop/snd989_iop.cpp
+     runtime/iop/snd989_stream.cpp
+     runtime/ipu/movie_hw.cpp
+-    runtime/vu/vif_unpack.cpp
+     runtime/vu/vu1.cpp
+     runtime/gs/gs_emu.cpp
+     runtime/gs/gs_store.cpp
+diff --git a/runtime/kernel/ee_hw.cpp b/runtime/kernel/ee_hw.cpp
+deleted file mode 100644
+index 51a2b31..0000000
+--- a/runtime/kernel/ee_hw.cpp
++++ /dev/null
+@@ -1,809 +0,0 @@
+-#include <runtime/kernel/ee_hw.h>
+-#include <runtime/kernel/ee_hw_observe.h>
+-
+-#include <runtime/kernel/ee_kernel.h>
+-#include <runtime/kernel/ee_memory.h>
+-#include <runtime/kernel/ee_read_watch.h>
+-#include <runtime/vu/vu0.h>
+-
+-#include <algorithm>
+-#include <atomic>
+-#include <chrono>
+-#include <cstdlib>
+-#include <cstring>
+-#include <memory>
+-#include <condition_variable>
+-#include <mutex>
+-#include <thread>
+-#include <vector>
+-
+-#include <cstdio>
+-#include <cstring>
+-#include <unordered_map>
+-
+-#include <pthread.h>
+-#include <platform/platform.h>
+-
+-namespace rac3 {
+-
+-SprDmaObserver g_spr_dma_observer = nullptr;
+-DmaKickObserver g_dma_kick_observer = nullptr;
+-void (*g_gs_priv_sync)() = nullptr;
+-Vif1StreamObserver g_vif1_stream_observer = nullptr;
+-DmaReadHook g_dma_read_hook = nullptr;
+-const uint8_t* const* g_dma_page_table = nullptr;
+-DmaPageFill g_dma_page_fill = nullptr;
+-const uint8_t* g_dma_spr_view = nullptr;
+-uint32_t hw_dma_view_read32(uint32_t addr) {
+-    const uint32_t a = addr & 0x01fffffcu;
+-    if (g_dma_page_table != nullptr)
+-        if (const uint8_t* p = g_dma_page_table[a / 4096u]) {
+-            uint32_t w;
+-            std::memcpy(&w, p + (a & 4095u), 4);
+-            return w;
+-        }
+-    return ee_read<uint32_t>(a);
+-}
+-namespace {
+-// (M31) a copy whose size the compiler cannot bound (the C library's memcpy, not an inline rep movs: the walk's pieces are small)
+-[[gnu::noinline]] void copy_out(uint8_t* to, const uint8_t* from, size_t n) { std::memcpy(to, from, n); }
+-}  // namespace
+-uint64_t g_dma_sink_transfers = 0;
+-uint64_t g_dma_sink_hash = 0xcbf29ce484222325ull;
+-bool g_dma_sink_hash_on = false;
+-namespace {
+-void sink_note(int ch, const uint8_t* p, size_t n) {
+-    ++g_dma_sink_transfers;
+-    if (!g_dma_sink_hash_on) return;
+-    uint64_t h = (g_dma_sink_hash ^ static_cast<uint64_t>(ch)) * 0x100000001b3ull;
+-    for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
+-    g_dma_sink_hash = h;
+-}
+-}  // namespace
+-
+-namespace {
+-std::unordered_map<uint32_t, uint32_t> g_regs;
+-std::unordered_map<uint32_t, uint64_t> g_gs_priv;
+-
+-uint32_t base_of(int ch) { return ch == 0 ? 0x10008000u : ch == 1 ? 0x10009000u : 0x1000a000u; }
+-
+-uint32_t reg(uint32_t a) {
+-    const auto it = g_regs.find(a);
+-    return it == g_regs.end() ? 0u : it->second;
+-}
+-
+-DmaSink g_sink = nullptr;
+-uint32_t g_dma_pending = 0;  // (hw_dma_flush)
+-uint32_t g_dma_silent = 0;   // (hw_dma_silence: bit ch, that channel's next walk hands nothing on)
+-bool g_dma_quiet = false;    // (hw_dma_quiet)
+-GsReadback g_gs_readback = nullptr;
+-bool g_gs_finish = false;  // GS CSR's FINISH (hw_gs_finish)
+-
+-// a source-chain or normal transfer on channel `ch` (0 VIF0, 1 VIF1, 2 GIF), the DMAC's walk of the tags
+-bool g_keep_sources = false;          // (testing: hw_dma_sources)
+-std::vector<DmaSource> g_sources;
+-
+-// (M43, testing: RAC3_WALK_STATS=1) the walks' copies counted: the bytes, those read from memory's own pages and from the widened view's
+-// images (M31's page table), the streams' storage made again (and the bytes moved); at exit
+-bool walk_stats_on() {
+-    static const bool on = std::getenv("RAC3_WALK_STATS") != nullptr;
+-    return on;
+-}
+-std::atomic<uint64_t> g_ws_copy_ns{0};
+-std::atomic<uint64_t> g_ws_walks{0}, g_ws_bytes{0}, g_ws_tab_live{0}, g_ws_tab_img{0}, g_ws_spr{0}, g_ws_words{0}, g_ws_grows{0}, g_ws_grow_bytes{0};
+-struct WalkStatsReport {
+-    ~WalkStatsReport() {
+-        if (walk_stats_on())
+-            std::fprintf(stderr, "[ee_hw] (M43) walks %llu: %llu MB copied (by the page table: %llu MB memory's pages, %llu MB images; %llu MB the scratchpad; %llu MB a word at a time); the streams' storage made again %llu times (%llu MB moved)\n",
+-                         (unsigned long long)g_ws_walks.load(), (unsigned long long)(g_ws_bytes.load() >> 20), (unsigned long long)(g_ws_tab_live.load() >> 20),
+-                         (unsigned long long)(g_ws_tab_img.load() >> 20), (unsigned long long)(g_ws_spr.load() >> 20), (unsigned long long)(g_ws_words.load() >> 20),
+-                         (unsigned long long)g_ws_grows.load(), (unsigned long long)(g_ws_grow_bytes.load() >> 20));
+-    }
+-} g_ws_report;
+-
+-// (M24) a transfer's stream: bytes appended without zero-filling them first, the storage kept from one transfer to the next
+-// (std::vector's resize zero-fills before the copy over it: two passes over every byte a frame's chains carry)
+-// (M31) the storage a DmaStream from the walk's pool (ee_hw_observe.h): handed to the stream sink whole, or kept by an observer;
+-// the walk then takes another from the pool (a buffer whose last holder dropped it), whose capacity is kept
+-std::mutex g_pool_m;
+-std::vector<DmaStream*> g_pool;
+-constexpr size_t kPoolMax = 32;
+-DmaStreamRef pool_get() {
+-    DmaStream* d = nullptr;
+-    {
+-        const std::lock_guard<std::mutex> lk(g_pool_m);
+-        if (!g_pool.empty()) {
+-            d = g_pool.back();
+-            g_pool.pop_back();
+-        }
+-    }
+-    if (d == nullptr) d = new DmaStream;
+-    d->n = 0;
+-    return DmaStreamRef(d, [](DmaStream* x) {
+-        {
+-            const std::lock_guard<std::mutex> lk(g_pool_m);
+-            if (g_pool.size() < kPoolMax) {
+-                g_pool.push_back(x);
+-                return;
+-            }
+-        }
+-        delete x;
+-    });
+-}
+-struct StreamBuf {
+-    DmaStreamRef s;
+-    uint8_t* data() { return s->p.get(); }
+-    size_t size() const { return s->n; }
+-    bool empty() const { return s->n == 0; }
+-    void clear() {
+-        if (!s || s.use_count() > 1) s = pool_get();  // (held elsewhere: not written again)
+-        s->n = 0;
+-    }
+-    uint8_t* grow(size_t k) {  // (k bytes appended, not initialised: the caller writes them)
+-        DmaStream& d = *s;
+-        if (d.n + k > d.cap) {
+-            if (walk_stats_on()) g_ws_grows.fetch_add(1, std::memory_order_relaxed), g_ws_grow_bytes.fetch_add(d.n, std::memory_order_relaxed);
+-            const size_t c = std::max(d.n + k, d.cap * 2 + 4096);
+-            std::unique_ptr<uint8_t[]> q(new uint8_t[c]);
+-            if (d.n != 0) std::memcpy(q.get(), d.p.get(), d.n);
+-            d.p = std::move(q);
+-            d.cap = c;
+-        }
+-        d.n += k;
+-        return d.p.get() + d.n - k;
+-    }
+-};
+-StreamBuf g_stream_bufs[4];  // (one per nesting depth; a deeper one gets its own)
+-int g_stream_depth = 0;
+-DmaSink g_stream_plain = nullptr;      // (hw_set_dma_stream_sink)
+-DmaStreamSink g_stream_sink = nullptr;
+-const DmaStreamRef* g_stream_now = nullptr;  // (hw_dma_stream_now)
+-// (M31) RAC3_PERF_SINK_HANDOFF=0: the stream copied into the sink's queue, as before
+-bool handoff_on() {
+-    static const bool on = std::getenv("RAC3_PERF_SINK_HANDOFF") == nullptr || std::atoi(std::getenv("RAC3_PERF_SINK_HANDOFF")) != 0;
+-    return on;
+-}
+-
+-// (M38) RAC3_PERF_WALK_COPY: a VIF1 / GIF walk's copies of the transferred bytes into its stream (main memory's, or the widened
+-// view's page images: M31) noted as the tags are walked and made at the walk's end, before the stream's observers and the sink have
+-// it, by the game's thread and a thread of its own (`rac3-dmacopy`) taking pieces in turn: the same bytes at the same places (the
+-// sources are not written while the walk runs: the game's thread is in it). =0: each copy made as its tag is met, as before (M38
+-// measured no gain then, its threads not placed yet); =1 on, the default since M43 (after M39's placement: the widened view's part sends
+-// 0.3-0.4 ms a frame shorter, docs/performance.md "M43"); =2: also every piece compared with its source after (a summary at exit). The
+-// game's thread's waits for the copy thread are timed (at exit).
+-struct WalkPend {
+-    size_t at;
+-    const uint8_t* src;
+-    uint32_t len;
+-};
+-int walk_copy_mode() {
+-    static const int m = std::getenv("RAC3_PERF_WALK_COPY") == nullptr ? 1 : std::atoi(std::getenv("RAC3_PERF_WALK_COPY"));
+-    return m;
+-}
+-struct CopyThread {
+-    std::mutex m;
+-    std::condition_variable cv;
+-    bool has = false, busy = false;
+-    uint8_t* dst = nullptr;
+-    const WalkPend* jobs = nullptr;
+-    size_t n = 0;
+-    std::atomic<size_t>* next = nullptr;
+-    CopyThread() {
+-        std::thread([this] {
+-            pthread_setname_np(pthread_self(), "rac3-dmacopy");
+-            platform::place_thread(platform::ThreadKind::Helper);  // (M39: its cores, RAC3_PERF_AFFINITY)
+-            for (;;) {
+-                {
+-                    std::unique_lock<std::mutex> lk(m);
+-                    cv.wait(lk, [&] { return has; });
+-                    has = false;
+-                }
+-                run(dst, jobs, n, *next);
+-                {
+-                    const std::lock_guard<std::mutex> lk(m);
+-                    busy = false;
+-                }
+-                cv.notify_all();
+-            }
+-        }).detach();
+-    }
+-    static void run(uint8_t* d, const WalkPend* j, size_t n, std::atomic<size_t>& next) {
+-        for (;;) {
+-            const size_t i0 = next.fetch_add(16, std::memory_order_relaxed);
+-            if (i0 >= n) return;
+-            for (size_t i = i0; i < std::min(n, i0 + 16); ++i) copy_out(d + j[i].at, j[i].src, j[i].len);
+-        }
+-    }
+-};
+-CopyThread& copy_thread() {
+-    static CopyThread* t = new CopyThread;  // (never destroyed: its thread waits for work until the process ends)
+-    return *t;
+-}
+-std::atomic<uint64_t> g_wc_walks{0}, g_wc_shared{0}, g_wc_bytes{0}, g_wc_checked{0}, g_wc_differ{0}, g_wc_wait_ns{0};
+-struct WalkCopyReport {
+-    ~WalkCopyReport() {
+-        if (g_wc_walks.load() != 0)
+-            std::fprintf(stderr, "[ee_hw] (M38) the walks' copies made at their end: %llu walks (%llu shared with the copy thread, the game's thread waited %.1f ms for it), %llu MB; checked %llu pieces, %llu differ\n",
+-                         static_cast<unsigned long long>(g_wc_walks.load()), static_cast<unsigned long long>(g_wc_shared.load()),
+-                         static_cast<double>(g_wc_wait_ns.load()) / 1e6, static_cast<unsigned long long>(g_wc_bytes.load() >> 20),
+-                         static_cast<unsigned long long>(g_wc_checked.load()), static_cast<unsigned long long>(g_wc_differ.load()));
+-    }
+-} g_wc_report;
+-// the noted copies made (into `d`, the stream's storage now)
+-void walk_pend_run(uint8_t* d, std::vector<WalkPend>& jobs, size_t bytes, int mode) {
+-    if (jobs.empty()) return;
+-    g_wc_walks.fetch_add(1, std::memory_order_relaxed);
+-    g_wc_bytes.fetch_add(bytes, std::memory_order_relaxed);
+-    std::atomic<size_t> next{0};
+-    if (bytes >= (256u << 10) && jobs.size() >= 64) {
+-        CopyThread& t = copy_thread();
+-        {
+-            const std::lock_guard<std::mutex> lk(t.m);
+-            t.dst = d;
+-            t.jobs = jobs.data();
+-            t.n = jobs.size();
+-            t.next = &next;
+-            t.has = true;
+-            t.busy = true;
+-        }
+-        t.cv.notify_all();
+-        CopyThread::run(d, jobs.data(), jobs.size(), next);
+-        const auto t0 = std::chrono::steady_clock::now();
+-        std::unique_lock<std::mutex> lk(t.m);
+-        t.cv.wait(lk, [&] { return !t.busy; });
+-        g_wc_wait_ns.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()),
+-                               std::memory_order_relaxed);
+-        g_wc_shared.fetch_add(1, std::memory_order_relaxed);
+-    } else {
+-        CopyThread::run(d, jobs.data(), jobs.size(), next);
+-    }
+-    if (mode == 2)
+-        for (const WalkPend& j : jobs) {
+-            g_wc_checked.fetch_add(1, std::memory_order_relaxed);
+-            if (std::memcmp(d + j.at, j.src, j.len) != 0 && g_wc_differ.fetch_add(1) < 10) std::fprintf(stderr, "[ee_hw] (M38) a walk's copy differs at %zu\n", j.at);
+-        }
+-    jobs.clear();
+-}
+-std::vector<WalkPend> g_walk_pend[8];  // (one per nesting depth)
+-
+-void dma_chain(int ch, uint32_t base) {
+-    // a silent walk (hw_dma_silence): the DMAC's work as always, nothing handed to the sink or the observers
+-    const bool silent = (g_dma_silent >> ch & 1u) != 0;
+-    g_dma_silent &= ~(1u << ch);
+-    const DmaSink sink = silent ? nullptr : g_sink;
+-    uint32_t chcr = reg(base);
+-    const uint32_t mode = (chcr >> 2) & 3;
+-    const bool tte = (chcr & 0x40u) != 0, tie = (chcr & 0x80u) != 0;
+-    struct Depth {
+-        Depth() { ++g_stream_depth; }
+-        ~Depth() { --g_stream_depth; }
+-    } depth;
+-    if (walk_stats_on()) g_ws_walks.fetch_add(1, std::memory_order_relaxed);
+-    StreamBuf local;
+-    StreamBuf& stream = g_stream_depth <= 4 ? g_stream_bufs[g_stream_depth - 1] : local;  // the transfer's data, in order, for the sink
+-    stream.clear();
+-    const int wc = g_stream_depth <= 8 ? walk_copy_mode() : 0;  // (M38: the copies noted, made at the walk's end)
+-    std::vector<WalkPend>& pend = g_walk_pend[std::min(g_stream_depth, 8) - 1];
+-    pend.clear();
+-    size_t pend_bytes = 0;
+-    // an address of the DMAC: bit 31 set, the scratchpad (its 16 KB), else main memory
+-    const DmaReadHook read_hook = g_dma_read_hook;
+-    const uint8_t* const* const page_table = g_dma_page_table;  // (M31: the bytes read in place of memory's)
+-    const DmaPageFill page_fill = g_dma_page_fill;
+-    const uint8_t* const spr_view = g_dma_spr_view;
+-    auto page_at = [page_table, page_fill](uint32_t pn) -> const uint8_t* {
+-        const uint8_t* p = page_table[pn];
+-        return p != nullptr ? p : page_fill(pn);
+-    };
+-    auto word_at = [read_hook, page_table, page_at, spr_view](uint32_t a) -> uint32_t {
+-        if ((a & 0x80000000u) != 0) {
+-            uint32_t w;
+-            std::memcpy(&w, (spr_view != nullptr ? spr_view : ee_get_scratchpad_base()) + (a & 0x3ffcu), 4);
+-            return w;
+-        }
+-        if (page_table != nullptr) {
+-            uint32_t w;
+-            std::memcpy(&w, page_at((a & 0x01fffffcu) / 4096u) + (a & 0xffcu), 4);
+-            return w;
+-        }
+-        if (read_hook != nullptr) read_hook(a & 0x01fffffcu, 4);
+-        return ee_read<uint32_t>(a & 0x01fffffcu);
+-    };
+-    auto tag_at = [&](uint32_t a) { return static_cast<uint64_t>(word_at(a)) | static_cast<uint64_t>(word_at(a + 4)) << 32; };
+-    auto copy = [&](uint32_t addr, uint32_t bytes) {
+-        if (sink == nullptr || ch == 0) return;
+-        const size_t at = stream.size();
+-        stream.grow(bytes);
+-        if (walk_stats_on()) {
+-            g_ws_bytes.fetch_add(bytes, std::memory_order_relaxed);
+-            if ((addr & 0x80000000u) != 0) g_ws_spr.fetch_add(bytes, std::memory_order_relaxed);
+-        }
+-        // (main memory without its wrap or the null page: its bytes at once, as word_at's words; M24: also while the journal is on -
+-        // a read saves nothing - but not while a read watch or the access map notes the reads, ee_read_watch.h)
+-        const uint32_t ram = addr & 0x01fffffcu;
+-        static const bool fast_journal = std::getenv("RAC3_PERF_DMA_COPY") == nullptr || std::atoi(std::getenv("RAC3_PERF_DMA_COPY")) != 0;
+-        if (read_hook != nullptr && page_table == nullptr && (addr & 0x80000000u) == 0 && bytes != 0) {  // (the range, wrapped at 32 MB as word_at reads it)
+-            if (static_cast<uint64_t>(ram) + bytes <= 0x02000000u) read_hook(ram, bytes);
+-            else read_hook(ram, 0x02000000u - ram), read_hook(0, bytes - (0x02000000u - ram));
+-        }
+-        if ((addr & 0x80000000u) == 0 && ram != 0 && (addr & 3u) == 0 && static_cast<uint64_t>(ram) + bytes <= 0x02000000u &&
+-            (!ee_journal_active() || (fast_journal && !ee_read_watch_any()))) {
+-            if (page_table == nullptr) {
+-                if (wc == 0) {
+-                    std::memcpy(stream.data() + at, ee_get_ram_base() + ram, bytes);
+-                    return;
+-                }
+-                for (uint32_t o = 0; o < bytes;) {  // (M38: noted, in pieces of at most 64 KB)
+-                    const uint32_t len = std::min<uint32_t>(0x10000u, bytes - o);
+-                    pend.push_back({at + o, ee_get_ram_base() + ram + o, len});
+-                    o += len;
+-                }
+-                pend_bytes += bytes;
+-                return;
+-            }
+-            // (M31) page by page: the table's bytes (memory's page itself where nothing replaces it)
+-            for (uint32_t o = 0; o < bytes;) {
+-                const uint32_t a = ram + o, pn = a / 4096u, in = a & 4095u, len = std::min<uint32_t>(4096u - in, bytes - o);
+-                if (walk_stats_on()) {
+-                    const uint8_t* src = page_at(pn);
+-                    (src == ee_get_ram_base() + static_cast<size_t>(pn) * 4096u ? g_ws_tab_live : g_ws_tab_img).fetch_add(len, std::memory_order_relaxed);
+-                    if (wc == 0) {
+-                        const auto t0 = std::chrono::steady_clock::now();
+-                        copy_out(stream.data() + at + o, src + in, len);
+-                        g_ws_copy_ns.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()), std::memory_order_relaxed);
+-                        o += len;
+-                        continue;
+-                    }
+-                }
+-                if (wc == 0) copy_out(stream.data() + at + o, page_at(pn) + in, len);
+-                else pend.push_back({at + o, page_at(pn) + in, len});
+-                o += len;
+-            }
+-            pend_bytes += bytes;
+-            return;
+-        }
+-        if (walk_stats_on()) g_ws_words.fetch_add(bytes, std::memory_order_relaxed);
+-        for (uint32_t k = 0; k < bytes; k += 4) {
+-            const uint32_t w = word_at((addr & 0x80000000u) | ((addr + k) & 0x7ffffffcu));
+-            std::memcpy(stream.data() + at + k, &w, 4);
+-        }
+-    };
+-    auto data = [&](uint32_t addr, uint32_t qwc) {
+-        if (qwc != 0) copy(addr & 0xfffffff0u, qwc * 16);
+-    };
+-    struct Flush {  // (the stream handed on as the transfer stops, whatever path it stops by)
+-        StreamBuf& s;
+-        int ch;
+-        DmaSink to;
+-        ~Flush() {
+-            if (to != nullptr && !s.empty()) {
+-                sink_note(ch, s.data(), s.size());
+-                if (g_stream_sink != nullptr && to == g_stream_plain && handoff_on()) {  // (M31: the buffer handed over)
+-                    DmaStreamRef out = std::move(s.s);
+-                    out->ch = ch;
+-                    s.s = pool_get();
+-                    g_stream_sink(std::move(out));
+-                } else {
+-                    to(ch, s.data(), s.size());
+-                }
+-            }
+-        }
+-    } flush{stream, ch, sink};
+-    struct PendDone {  // (M38: the noted copies made before the stream is handed on, whatever path the walk stops by)
+-        std::vector<WalkPend>& p;
+-        StreamBuf& s;
+-        size_t& bytes;
+-        int mode;
+-        ~PendDone() {
+-            if (!p.empty()) walk_pend_run(s.data(), p, bytes, mode);
+-        }
+-    } pend_done{pend, stream, pend_bytes, wc};
+-    if (mode == 0 && ch == 1 && (chcr & 1u) == 0) {  // normal, VIF1 to memory: the GS's local memory read (BUSDIR 1)
+-        const uint32_t madr = reg(base + 0x10) & 0x01fffff0u, qwc = reg(base + 0x20) & 0xffffu;
+-        if (g_gs_readback != nullptr && (hw_gs_priv(0x1040) & 1u) != 0 && qwc != 0)
+-            g_gs_readback(static_cast<uint8_t*>(ee_ram_ptr_write(madr, qwc * 16)), qwc * 16), sink_note(-1, ee_get_ram_base() + madr, qwc * 16);
+-        g_regs[base + 0x10] = reg(base + 0x10) + 16 * qwc;
+-        g_regs[base + 0x20] = 0;
+-        g_regs[base] = chcr & ~0x100u;
+-        return;
+-    }
+-    const bool keep = (g_keep_sources || g_vif1_stream_observer != nullptr) && ch == 1 && sink != nullptr;
+-    if (keep) g_sources.clear();
+-    if (mode == 0) {  // normal: QWC quadwords from MADR
+-        if (keep) g_sources.push_back({0, reg(base + 0x10)});
+-        if (ch == 0) {  // VIF0: its codes (the micro programs' MPG)
+-            std::vector<uint32_t> words((reg(base + 0x20) & 0xffffu) * 4);
+-            for (size_t k = 0; k < words.size(); ++k) words[k] = ee_read<uint32_t>(((reg(base + 0x10) & 0x7ffffff0u) + 4 * static_cast<uint32_t>(k)) & 0x01fffffcu);
+-            vu0::vif0_send(words);
+-        }
+-        data(reg(base + 0x10), reg(base + 0x20) & 0xffffu);
+-        g_regs[base + 0x10] = reg(base + 0x10) + 16 * (reg(base + 0x20) & 0xffffu);
+-        g_regs[base + 0x20] = 0;
+-        g_regs[base] = chcr & ~0x100u;
+-        return;
+-    }
+-    if (mode != 1) {
+-        std::fprintf(stderr, "[ee_hw] DMA ch%d mode %u not modelled\n", ch, mode);
+-        g_regs[base] = chcr & ~0x100u;
+-        return;
+-    }
+-    uint32_t tadr = reg(base + 0x30);
+-    static const bool seg_trace = std::getenv("RAC3_DMA_SEGS") != nullptr;  // testing: each VIF1 chain run, where it starts and stops
+-    struct SegLog {
+-        bool on;
+-        int ch;
+-        uint32_t start, chcr;
+-        uint32_t* tadr_end;
+-        uint64_t* last_tag;
+-        ~SegLog() {
+-            if (on && ch == 1)
+-                std::fprintf(stderr, "[seg] start %08x chcr %03x -> stop at %08x, last tag %016llx\n", start, chcr & 0x1ff, *tadr_end,
+-                             static_cast<unsigned long long>(*last_tag));
+-        }
+-    };
+-    uint64_t seg_last_tag = 0;
+-    SegLog seg_log{seg_trace, ch, tadr, chcr, &tadr, &seg_last_tag};
+-    uint32_t asr0 = reg(base + 0x40), asr1 = reg(base + 0x50);
+-    int asp = static_cast<int>((chcr >> 4) & 3);
+-    if (ch == 0) {  // VIF0: VU0's micro programs (the VIF codes MPG), the whole chain
+-        vu0::vif0_send_chain(tadr, tte);
+-    }
+-    uint32_t top = tadr;  // (testing: hw_dma_sources) the tag at the chain's own level
+-    uint32_t madr_end = reg(base + 0x10);  // (M24: MADR kept here while the tags are walked, not in the registers' map at each tag)
+-    for (int guard = 0; guard < 0x100000; ++guard) {
+-        const uint64_t tag = tag_at(tadr & 0xfffffff0u);
+-        if (keep) {
+-            if (asp == 0) top = tadr;
+-            g_sources.push_back({static_cast<uint32_t>(stream.size()), top});
+-        }
+-        seg_last_tag = tag;
+-        const uint32_t qwc = static_cast<uint32_t>(tag & 0xffff), id = static_cast<uint32_t>(tag >> 28) & 7;
+-        const bool irq = (tag >> 31) & 1;
+-        const uint32_t addr = static_cast<uint32_t>(tag >> 32) & 0xfffffff0u;
+-        if (tte && ch == 1) {  // the tag's quadword: its lower half as VIF NOPs, its upper half the VIF codes (the data stays aligned)
+-            std::memset(stream.grow(8), 0, 8);
+-            copy(tadr + 8, 8);
+-        }
+-        static const bool tag_trace = std::getenv("RAC3_DMA_TAGS") != nullptr;  // testing: each tag of the VIF1 / GIF chains
+-        if (tag_trace && ch != 0)
+-            std::fprintf(stderr, "[dma] ch%d stream %zu: tag @%08x %016llx\n", ch, stream.size(), tadr, static_cast<unsigned long long>(tag));
+-        chcr = (chcr & 0xffffu) | (static_cast<uint32_t>(tag) & 0xffff0000u);  // the TAG field: the tag's upper half
+-        bool end = false;
+-        uint32_t next = tadr + 16;
+-        switch (id) {
+-        case 0: data(addr, qwc); end = true; break;                                     // refe (TADR + 16)
+-        case 1: data(tadr + 16, qwc); next = tadr + 16 + qwc * 16; break;              // cnt
+-        case 2: data(tadr + 16, qwc); next = addr; break;                               // next
+-        case 3: case 4: data(addr, qwc); break;                                         // ref / refs
+-        case 5:                                                                          // call
+-            data(tadr + 16, qwc);
+-            if (asp == 0) asr0 = tadr + 16 + qwc * 16;
+-            else asr1 = tadr + 16 + qwc * 16;
+-            asp = std::min(asp + 1, 2);
+-            next = addr;
+-            break;
+-        case 6:                                                                          // ret
+-            data(tadr + 16, qwc);
+-            if (asp > 0) {
+-                --asp;
+-                next = asp == 1 ? asr1 : asr0;
+-            } else {
+-                end = true;
+-            }
+-            break;
+-        default: data(tadr + 16, qwc); end = true; break;                               // end
+-        }
+-        madr_end = (id == 0 || id == 3 || id == 4 ? addr : tadr + 16) + qwc * 16;  // MADR past the data (written at the end)
+-        tadr = next;
+-        if (end || (irq && tie)) break;
+-    }
+-    g_regs[base + 0x10] = madr_end;
+-    g_regs[base + 0x20] = 0;
+-    if (!pend.empty()) walk_pend_run(stream.data(), pend, pend_bytes, wc);  // (M38: before the stream's observers read it)
+-    // testing: RAC3_SKIP_SEG=<marker hex> drops the VIF1 runs that stop on a tag with that marker (bits 16-25: a pass)
+-    static const uint32_t skip_seg = std::getenv("RAC3_SKIP_SEG") ? static_cast<uint32_t>(std::strtoul(std::getenv("RAC3_SKIP_SEG"), nullptr, 16)) : 0;
+-    if (skip_seg != 0 && ch == 1 && ((static_cast<uint32_t>(seg_last_tag) >> 16) & 0x3ff) == skip_seg) stream.clear();
+-    // (the host's world renderer: the stream's pieces before the sink has them, ee_hw_observe.h)
+-    if (keep && g_vif1_stream_observer != nullptr && !stream.empty()) {
+-        const DmaStreamRef* was = g_stream_now;
+-        g_stream_now = &stream.s;
+-        g_vif1_stream_observer(stream.data(), stream.size(), g_sources.data(), g_sources.size());
+-        g_stream_now = was;
+-    }
+-    g_regs[base + 0x30] = tadr;
+-    g_regs[base + 0x40] = asr0;
+-    g_regs[base + 0x50] = asr1;
+-    chcr = (chcr & ~0x30u) | (static_cast<uint32_t>(asp) << 4);
+-    g_regs[base] = chcr & ~0x100u;
+-}
+-
+-// (M53) RAC3_PERF_SPR_SPAN: 1 (default) a scratchpad transfer's quadwords moved as spans - the run of quadwords before the scratchpad's
+-// 16 KB wrap and the RAM's 32 MB one, one copy each (toSPR always; fromSPR when every byte of the span is ee_write's inline case: RAM 1 ..
+-// g_fast_last, no journal, no watch - else that span quadword by quadword through ee_ram_ptr_write as before); the same bytes to the
+-// same places. 0: quadword by quadword as before; 2 (testing): quadword by quadword, each span then compared with its source (a summary
+-// at exit)
+-int spr_span_mode() {
+-    static const int m = [] {
+-        const char* e = std::getenv("RAC3_PERF_SPR_SPAN");
+-        return e == nullptr ? 1 : std::atoi(e);
+-    }();
+-    return m;
+-}
+-uint64_t g_spr_span_n[4] = {0, 0, 0, 0};  // (spans copied whole; quadword by quadword; compared (=2); differing)
+-struct SprSpanReport {
+-    ~SprSpanReport() {
+-        if (g_spr_span_n[0] + g_spr_span_n[1] != 0)
+-            std::fprintf(stderr, "[perf] spr span (M53): %llu spans copied whole, %llu quadword by quadword; compared %llu, %llu differ\n",
+-                         static_cast<unsigned long long>(g_spr_span_n[0]), static_cast<unsigned long long>(g_spr_span_n[1]),
+-                         static_cast<unsigned long long>(g_spr_span_n[2]), static_cast<unsigned long long>(g_spr_span_n[3]));
+-    }
+-} g_spr_span_report;
+-void spr_span_move(int ch, uint8_t* spr, uint32_t madr, uint32_t sadr, uint32_t qwc) {
+-    uint8_t* const ram0 = ee_get_ram_base();
+-    const int mode = spr_span_mode();
+-    for (uint32_t q = 0; q < qwc;) {
+-        const uint32_t ram = ((madr + q * 16) & ~15u) & 0x01ffffffu;
+-        const uint32_t sa = (sadr + q * 16) & 0x3ff0u;
+-        // (the quadwords up to the scratchpad's wrap and the RAM's: the old loop's addresses run on by 16 there)
+-        const uint32_t k = std::min({qwc - q, (0x4000u - sa) / 16u, (0x02000000u - ram) / 16u});
+-        const uint32_t n = k * 16u;
+-        uint8_t* const sp = spr + sa;
+-        const bool fast_w = ch == 9 || (ram - 1u < ee_detail::g_fast_last && ram + n - 2u < ee_detail::g_fast_last);
+-        if (mode == 1 && fast_w) {
+-            if (ch == 9) std::memcpy(sp, ram0 + ram, n);
+-            else std::memcpy(ram0 + ram, sp, n);
+-            ++g_spr_span_n[0];
+-        } else {
+-            for (uint32_t i = 0; i < k; ++i) {
+-                if (ch == 9) std::memcpy(sp + 16 * i, ram0 + ram + 16 * i, 16);
+-                else std::memcpy(ee_ram_ptr_write(ram + 16 * i, 16), sp + 16 * i, 16);
+-            }
+-            ++g_spr_span_n[1];
+-            if (mode == 2 && fast_w) {
+-                ++g_spr_span_n[2];
+-                if (std::memcmp(sp, ram0 + ram, n) != 0) ++g_spr_span_n[3];
+-            }
+-        }
+-        q += k;
+-    }
+-}
+-
+-// a scratchpad channel's transfer, whole at once (ch 9: RAM -> SPR, normal or source chain; ch 8: SPR -> RAM, normal)
+-void dma_spr(int ch) {
+-    const uint32_t base = ch == 8 ? 0x1000d000u : 0x1000d400u;
+-    const uint32_t chcr = reg(base), mode = (chcr >> 2) & 3;
+-    uint32_t sadr = reg(base + 0x80) & 0x3ff0u;
+-    uint8_t* spr = ee_get_scratchpad_base();
+-    // qwc quadwords between RAM at `madr` and the scratchpad at sadr (which wraps at 16 KB)
+-    auto move = [&](uint32_t madr, uint32_t qwc) {
+-        if (spr_span_mode() != 0) {  // (M53, RAC3_PERF_SPR_SPAN: the quadwords in spans, below)
+-            spr_span_move(ch, spr, madr, sadr, qwc);
+-            sadr = (sadr + qwc * 16) & 0x3ff0u;
+-            return;
+-        }
+-        for (uint32_t q = 0; q < qwc; ++q) {
+-            const uint32_t ram = ((madr + q * 16) & ~15u) & 0x01ffffffu;
+-            uint8_t* sp = spr + ((sadr + q * 16) & 0x3ff0u);
+-            if (ch == 9) std::memcpy(sp, ee_get_ram_base() + ram, 16);
+-            else std::memcpy(ee_ram_ptr_write(ram, 16), sp, 16);
+-        }
+-        sadr = (sadr + qwc * 16) & 0x3ff0u;
+-    };
+-    if (mode == 0) {
+-        move(reg(base + 0x10), reg(base + 0x20) & 0xffffu);
+-    } else if (mode == 1 && ch == 9) {  // source chain: the tags in RAM from TADR
+-        const bool tte = (chcr & 0x40u) != 0;
+-        uint32_t tadr = reg(base + 0x30);
+-        for (int guard = 0; guard < 0x100000; ++guard) {
+-            const uint64_t tag = ee_read<uint64_t>(tadr & 0x01fffff0u);
+-            const uint32_t qwc = static_cast<uint32_t>(tag & 0xffff), id = static_cast<uint32_t>(tag >> 28) & 7;
+-            const uint32_t addr = static_cast<uint32_t>(tag >> 32) & 0x7ffffff0u;
+-            if (tte) move(tadr, 1);  // (the tag's quadword itself)
+-            bool end = false;
+-            uint32_t next = tadr + 16;
+-            switch (id) {
+-            case 0: move(addr, qwc); end = true; break;                                // refe
+-            case 1: move(tadr + 16, qwc); next = tadr + 16 + qwc * 16; break;         // cnt
+-            case 2: move(tadr + 16, qwc); next = addr; break;                          // next
+-            case 3: case 4: move(addr, qwc); break;                                    // ref / refs
+-            default: move(tadr + 16, qwc); end = true; break;                          // end (call / ret: not met)
+-            }
+-            g_regs[base + 0x10] = (id == 0 || id == 3 || id == 4 ? addr : tadr + 16) + qwc * 16;
+-            tadr = next;
+-            if (end || (((tag >> 31) & 1) != 0 && (chcr & 0x80u) != 0)) break;
+-        }
+-        g_regs[base + 0x30] = tadr;
+-    } else {
+-        std::fprintf(stderr, "[ee_hw] SPR DMA ch%d mode %u not modelled\n", ch, mode);
+-        return;
+-    }
+-    g_regs[base + 0x80] = sadr;
+-    g_regs[base + 0x20] = 0;
+-}
+-}  // namespace
+-
+-uint32_t hw_read32(uint32_t addr) {
+-    addr &= 0x1ffffffcu;
+-    if (g_dma_pending != 0 && ((addr >= 0x10008000u && addr < 0x1000b000u) || (addr >= 0x1000e000u && addr < 0x1000f000u)))
+-        hw_dma_flush();  // (the EE looks at the DMAC: the transfers it started are done by now)
+-    if ((addr >> 16) == 0x1200u) {
+-        if (addr == 0x12001000u && g_gs_priv_sync != nullptr) g_gs_priv_sync();  // (CSR)
+-        return addr == 0x12001000u && g_gs_finish ? 2u : 0u;  // (0, as in the interpreter; CSR's FINISH)
+-    }
+-    return reg(addr);
+-}
+-
+-uint64_t hw_read64(uint32_t addr) {
+-    addr &= 0x1ffffff8u;
+-    if (g_dma_pending != 0 && ((addr >= 0x10008000u && addr < 0x1000b000u) || (addr >= 0x1000e000u && addr < 0x1000f000u))) hw_dma_flush();
+-    if ((addr >> 16) == 0x1200u) {
+-        if (addr == 0x12001000u && g_gs_priv_sync != nullptr) g_gs_priv_sync();  // (CSR)
+-        return addr == 0x12001000u && g_gs_finish ? 2u : 0u;
+-    }
+-    return static_cast<uint64_t>(reg(addr)) | (static_cast<uint64_t>(reg(addr + 4)) << 32);
+-}
+-
+-void hw_write64(uint32_t addr, uint64_t value) {
+-    addr &= 0x1ffffff8u;
+-    if ((addr >> 16) == 0x1200u) {
+-        if (addr == 0x12001000u && g_gs_priv_sync != nullptr) g_gs_priv_sync();  // (CSR)
+-        if (addr == 0x12001000u && (value & 2u) != 0) g_gs_finish = false;  // (CSR: FINISH cleared)
+-        g_gs_priv[addr & 0xffffu] = value;
+-        return;
+-    }
+-    hw_write32(addr, static_cast<uint32_t>(value));
+-    hw_write32(addr + 4, static_cast<uint32_t>(value >> 32));
+-}
+-
+-void hw_set_dma_sink(DmaSink sink) { g_sink = sink; }
+-void hw_set_dma_stream_sink(DmaSink plain, DmaStreamSink owned) {
+-    g_stream_plain = plain;
+-    g_stream_sink = owned;
+-}
+-const DmaStreamRef* hw_dma_stream_now() { return g_stream_now; }
+-DmaSink hw_dma_sink() { return g_sink; }
+-
+-void hw_dma_sources_keep(bool on) { g_keep_sources = on; }
+-
+-const std::vector<DmaSource>& hw_dma_sources() { return g_sources; }
+-
+-void hw_set_gs_readback(GsReadback reader) { g_gs_readback = reader; }
+-
+-void hw_gs_finish() { g_gs_finish = true; }
+-
+-bool hw_write128(uint32_t addr, uint64_t lo, uint64_t hi) {
+-    const uint32_t a = addr & 0x1ffffff0u;
+-    if (a != 0x10004000u && a != 0x10005000u && a != 0x10006000u) return false;
+-    uint8_t q[16];
+-    std::memcpy(q, &lo, 8);
+-    std::memcpy(q + 8, &hi, 8);
+-    if (a == 0x10004000u) {  // VIF0's FIFO: its codes (MPG)
+-        std::vector<uint32_t> words(4);
+-        std::memcpy(words.data(), q, 16);
+-        vu0::vif0_send(words);
+-    } else if (g_sink != nullptr && !g_dma_quiet) {
+-        if (g_keep_sources) g_sources.clear();  // (testing: hw_dma_sources, none for a FIFO's quadword)
+-        sink_note(a == 0x10005000u ? 1 : 2, q, 16);
+-        g_sink(a == 0x10005000u ? 1 : 2, q, 16);
+-    }
+-    return true;
+-}
+-
+-uint64_t hw_gs_priv(uint32_t offset) {
+-    const auto it = g_gs_priv.find(offset);
+-    return it == g_gs_priv.end() ? 0 : it->second;
+-}
+-
+-void hw_dma_flush() {
+-    while (g_dma_pending != 0) {
+-        const int ch = __builtin_ctz(g_dma_pending);
+-        g_dma_pending &= ~(1u << ch);
+-        const uint32_t base = ch == 0 ? 0x10008000u : ch == 1 ? 0x10009000u : 0x1000a000u;
+-        if ((reg(base) & 0x100u) == 0) continue;
+-        dma_chain(ch, base);
+-        kernel_raise_dmac(ch);
+-    }
+-}
+-
+-void hw_write32(uint32_t addr, uint32_t value) {
+-    addr &= 0x1ffffffcu;
+-    if ((addr >> 16) == 0x1200u) {
+-        if (addr == 0x12001000u && g_gs_priv_sync != nullptr) g_gs_priv_sync();  // (CSR)
+-        if (addr == 0x12001000u && (value & 2u) != 0) g_gs_finish = false;  // (CSR: FINISH cleared)
+-        g_gs_priv[addr & 0xffffu] = value;
+-        return;
+-    }
+-    if (g_dma_pending != 0 && addr >= 0x10008000u && addr < 0x1000b000u) {
+-        const int ch = static_cast<int>((addr - 0x10008000u) >> 12);
+-        if ((g_dma_pending >> ch & 1u) != 0) hw_dma_flush();  // (that channel's transfer done before the EE changes it)
+-    }
+-    g_regs[addr] = value;
+-    if ((addr == 0x1000d000u || addr == 0x1000d400u) && (value & 0x100u) != 0) {
+-        const uint32_t ob = addr == 0x1000d000u ? 0x1000d000u : 0x1000d400u;
+-        const uint32_t madr = reg(ob + 0x10), qwc = reg(ob + 0x20) & 0xffffu, sadr = reg(ob + 0x80) & 0x3ff0u;
+-        dma_spr(addr == 0x1000d000u ? 8 : 9);
+-        if (g_spr_dma_observer != nullptr && ((value >> 2) & 3u) == 0) g_spr_dma_observer(addr == 0x1000d000u ? 8 : 9, madr, qwc, sadr);
+-        g_regs[addr] = value & ~0x100u;  // STR cleared: the transfer is complete
+-        kernel_raise_dmac(addr == 0x1000d000u ? 8 : 9);
+-        return;
+-    }
+-    // VIF0 0x10008000, VIF1 0x10009000, GIF 0x1000a000: the transfer runs later (hw_dma_flush): on the PS2 the DMAC
+-    // walks the chain while the EE goes on, and the game writes the chain's later tags after starting it
+-    if ((value & 0x100u) != 0 && (addr == 0x10008000u || addr == 0x10009000u || addr == 0x1000a000u)) {
+-        const int ch = addr == 0x10008000u ? 0 : addr == 0x10009000u ? 1 : 2;
+-        g_dma_pending |= 1u << ch;
+-        if (g_dma_kick_observer != nullptr) g_dma_kick_observer(ch, reg(base_of(ch) + 0x30));
+-        return;
+-    }
+-    if ((value & 0x100u) != 0 && (addr == 0x1000b000u || addr == 0x1000b400u || addr == 0x1000c000u || addr == 0x1000c400u ||
+-                                  addr == 0x1000c800u)) {
+-        g_regs[addr] = value & ~0x100u;
+-        static const uint32_t base[] = {0x10008000u, 0x10009000u, 0x1000a000u, 0x1000b000u, 0x1000b400u, 0x1000c000u, 0x1000c400u, 0x1000c800u};
+-        for (int ch = 0; ch < 8; ++ch)
+-            if (base[ch] == addr) kernel_raise_dmac(ch);  // its end's interrupt, delivered when time passes
+-    }
+-}
+-
+-void hw_reset() {
+-    g_dma_pending = 0;
+-    g_dma_silent = 0;
+-    g_dma_quiet = false;
+-    g_gs_finish = false;
+-    g_regs.clear();
+-    g_gs_priv.clear();
+-}
+-
+-uint32_t hw_vsync_field_flip() {
+-    g_gs_priv[0x1000] ^= 0x2000u;
+-    return static_cast<uint32_t>(g_gs_priv[0x1000] >> 13) & 1;
+-}
+-
+-HwState hw_state_save() { return HwState{g_regs, g_gs_priv, g_dma_pending}; }
+-
+-void hw_state_restore(const HwState& s) {
+-    g_regs = s.regs;
+-    g_gs_priv = s.gs_priv;
+-    g_dma_pending = s.dma_pending;
+-}
+-
+-uint32_t hw_dma_silent() { return g_dma_silent; }
+-void hw_dma_silent_set(uint32_t channels) { g_dma_silent = channels; }
+-
+-void hw_dma_quiet(bool on) { g_dma_quiet = on; }
+-
+-void hw_dma_silence(uint32_t channels) { g_dma_silent |= channels & g_dma_pending; }
+-
+-uint32_t hw_dma_pending() { return g_dma_pending; }
+-
+-uint32_t hw_dma_chcr(int ch) { return reg(base_of(ch)); }
+-
+-uint64_t hw_walk_stat_bytes() { return g_ws_bytes.load(std::memory_order_relaxed); }
+-uint64_t hw_walk_stat_copy_ns() { return g_ws_copy_ns.load(std::memory_order_relaxed); }
+-
+-void hw_dma_walk_copy(int ch, uint32_t tadr, uint32_t chcr) {
+-    if (ch < 0 || ch > 2) return;
+-    const uint32_t base = base_of(ch);
+-    const uint32_t keep_regs[] = {base, base + 0x10, base + 0x20, base + 0x30, base + 0x40, base + 0x50};
+-    uint32_t saved[6];
+-    bool had[6];
+-    for (int i = 0; i < 6; ++i) {
+-        const auto it = g_regs.find(keep_regs[i]);
+-        had[i] = it != g_regs.end();
+-        saved[i] = had[i] ? it->second : 0;
+-    }
+-    const uint32_t silent = g_dma_silent;
+-    g_dma_silent &= ~(1u << ch);
+-    if (chcr != 0) {
+-        g_regs[base] = chcr | 0x100u;
+-        g_regs[base + 0x30] = tadr;
+-        g_regs[base + 0x20] = 0;
+-    }
+-    dma_chain(ch, base);
+-    g_dma_silent = silent;
+-    for (int i = 0; i < 6; ++i) {
+-        if (had[i]) g_regs[keep_regs[i]] = saved[i];
+-        else g_regs.erase(keep_regs[i]);
+-    }
+-}
+-
+-}  // namespace rac3
+diff --git a/runtime/kernel/ee_hw.h b/runtime/kernel/ee_hw.h
+index db7bcc0..0aa4817 100644
+--- a/runtime/kernel/ee_hw.h
++++ b/runtime/kernel/ee_hw.h
+@@ -1,73 +1,3 @@
+-// The EE's hardware registers (0x10000000..0x1000ffff) as the port reads and writes them: only the parts the
+-// ported code reaches are modelled; every other register keeps what was written and reads it back (0 until written).
+-//
+-// Modelled: the DMA channels' transfers run to their end (or, in source chain mode, to a tag with IRQ set when the
+-// channel's TIE is), at the write that sets CHCR.STR: the chain's tags walked as the DMAC does (refe / cnt / next / ref /
+-// refs / call / ret / end, the two-level call stack), CHCR's TAG field (bits 16..31: the last tag's) and its MADR / TADR /
+-// QWC left as the DMAC leaves them; the channel's end raised as an interrupt (runtime/kernel/ee_kernel.h), delivered
+-// when the EE lets time pass. VIF0 (channel 0) gives VU0 its micro programs (runtime/vu/vu0.h). The scratchpad channels'
+-// data is copied; VIF1's and the GIF's goes to a sink (hw_set_dma_sink).
+-// Before: the scratchpad DMA channels (fromSPR ch 8 at 0x1000d000, toSPR ch 9 at 0x1000d400) in normal mode,
+-// run to their end at the write that sets CHCR.STR, which is then cleared (the EE User's Manual, DMAC chapter:
+-// +0x00 CHCR, +0x10 MADR, +0x20 QWC, +0x80 SADR). The R5900 interpreter (runtime/ee/ee_interpreter.cpp) does the
+-// same for the original code, so a port and its original leave the same memory.
++// (A5) the engine's rac/ps2/ee_hw.h (engine/src/rac/ps2/forms/ee_hw/rac3; its .cpp the module rac::ps2's), in RAC3's namespace through RAC_PS2_NS
+ #pragma once
+-
+-#include <cstddef>
+-#include <cstdint>
+-#include <vector>
+-#include <unordered_map>
+-
+-namespace rac3 {
+-
+-uint32_t hw_read32(uint32_t addr);
+-void hw_write32(uint32_t addr, uint32_t value);
+-// 64-bit accesses (ld / sd): the GS's privileged registers (0x12000000..0x12001fff) are 64 bits wide. They keep what was
+-// written (for the host's display); they read 0, as the interpreter has them (CSR's waits are host code), except CSR's
+-// FINISH bit (hw_gs_finish).
+-uint64_t hw_read64(uint32_t addr);
+-void hw_write64(uint32_t addr, uint64_t value);
+-// The data a VIF1 / GIF DMA transfer carries (channel 1 or 2): the transfer's whole stream, in order (for VIF1 with TTE,
+-// each tag's upper 64 bits, its VIF codes, before its data), handed to the sink the host's VIF1 / GS set (none: not read)
+-using DmaSink = void (*)(int channel, const uint8_t* bytes, size_t n);
+-// A quadword stored into a FIFO (sq to 0x10004000 VIF0, 0x10005000 VIF1, 0x10006000 GIF): handed on as its DMA channel's
+-// data would be (VIF0: VU0's codes; VIF1 / GIF: the sink). false: not a FIFO address.
+-bool hw_write128(uint32_t addr, uint64_t lo, uint64_t hi);
+-void hw_set_dma_sink(DmaSink sink);
+-// Testing (the frame hooks' check, src/mrp/frame_hooks.h): the VIF1 stream handed to the sink now, as the chain's pieces in
+-// order: each one's offset in the stream and the address of the chain's tag it came from, at the chain's own level (a CALL's
+-// callee's pieces carry the CALL's tag: the tags the game appended to the frame's packet). Kept only while
+-// hw_dma_sources_keep(true); empty for a FIFO's quadword. The sink reads it while it runs (the sink on the game's thread).
+-struct DmaSource {
+-    uint32_t offset, tag;
+-};
+-void hw_dma_sources_keep(bool on);
+-const std::vector<DmaSource>& hw_dma_sources();
+-// The last value written to a GS privileged register (0x12000000 + offset), for the host's display.
+-uint64_t hw_gs_priv(uint32_t offset);
+-// The GS -> EE direction (libgraph's StoreImage, 0x12ce48 in RAC3): with BUSDIR (0x12001040) 1, a VIF1 transfer in
+-// normal mode with CHCR.DIR 0 reads the GS's local memory (the transfer TRXDIR 1 set up) into EE memory at MADR, QWC
+-// quadwords: the reader the host's GS sets (none: the transfer leaves the memory as it was).
+-using GsReadback = void (*)(uint8_t* dst, uint32_t bytes);
+-void hw_set_gs_readback(GsReadback reader);
+-// The GS's FINISH event (its FINISH register written, the drawing before it done at once in the replica): CSR's FINISH
+-// (bit 1) reads 1 until the EE clears it (CSR written with bit 1 set). Every other bit of CSR reads 0, as before.
+-void hw_gs_finish();
+-// Forgets every register written (a new run: the oracle's cases, a new boot).
+-void hw_reset();
+-// A vsync: GS_CSR's FIELD (bit 13) flips. Returns the new field.
+-uint32_t hw_vsync_field_flip();
+-// The registers as a whole (the oracle puts them back before each run of a case).
+-struct HwState {
+-    std::unordered_map<uint32_t, uint32_t> regs;
+-    std::unordered_map<uint32_t, uint64_t> gs_priv;
+-    uint32_t dma_pending = 0;  // (bit ch: a VIF0 / VIF1 / GIF transfer started and not run yet)
+-};
+-// The VIF0 / VIF1 / GIF transfers started and not run yet, run now (the DMAC worked on them while the EE ran on: their
+-// chains read as the EE has written them by now). Called when the EE looks at the DMAC (its registers read), lets time
+-// pass (the delays, the vsync, a path sync), or starts the same channel again.
+-void hw_dma_flush();
+-HwState hw_state_save();
+-void hw_state_restore(const HwState& s);
+-
+-}  // namespace rac3
++#include <rac/ps2/ee_hw.h>
+diff --git a/runtime/kernel/ee_hw_observe.h b/runtime/kernel/ee_hw_observe.h
+index a7d5557..7ce67f1 100644
+--- a/runtime/kernel/ee_hw_observe.h
++++ b/runtime/kernel/ee_hw_observe.h
+@@ -1,109 +1,3 @@
+-// An observer of the scratchpad DMA transfers (runtime/kernel/ee_hw.h), for the host's checks (the MRP's moby skinning
+-// check, src/mrp/moby_mrp.h): kept out of ee_hw.h, which the generated code includes (through src/game/lib/ee_regs.h).
++// (A5) the engine's rac/ps2/ee_hw_observe.h (engine/src/rac/ps2/forms/ee_hw/rac3; its .cpp the module rac::ps2's), in RAC3's namespace through RAC_PS2_NS
+ #pragma once
+-
+-#include <cstdint>
+-#include <cstddef>
+-#include <memory>
+-
+-#include <runtime/kernel/ee_hw.h>
+-
+-namespace rac3 {
+-
+-// Called on the game's thread right after a normal-mode scratchpad transfer ran (ch 8 fromSPR, ch 9 toSPR; the write
+-// that set CHCR.STR): MADR, QWC and SADR as the EE set them before the start. No effect on the transfer.
+-using SprDmaObserver = void (*)(int ch, uint32_t madr, uint32_t qwc, uint32_t sadr);
+-// (none: no call)
+-extern SprDmaObserver g_spr_dma_observer;
+-
+-// Called on the game's thread when the EE starts a VIF0 / VIF1 / GIF transfer (the write that sets CHCR.STR; the walk runs
+-// later, hw_dma_flush): the channel and its TADR. The widened view (src/render/view_widen.h) sends its picture of the frame's
+-// packet there, and silences the transfer (hw_dma_silence). nullptr: none.
+-using DmaKickObserver = void (*)(int ch, uint32_t tadr);
+-extern DmaKickObserver g_dma_kick_observer;
+-
+-// Called on the game's thread before it reads or writes the GS's CSR (its FINISH, set by the GS replica through hw_gs_finish;
+-// the other privileged registers are the game's alone): the host's DMA sink, when it runs on a thread of its own (src/host/gs_display.cpp), done with what
+-// was sent first. nullptr: none.
+-extern void (*g_gs_priv_sync)();
+-
+-// The VIF1 / GIF transfers handed to the DMA sink and the GS reads into EE memory so far (testing: the hand ports' check,
+-// src/host/port_check.h, asserts that the code it runs twice sends none).
+-extern uint64_t g_dma_sink_transfers;
+-// A hash of what they carried (FNV-1a over each one's channel and bytes, in order): the same transfers on both sides. Made only
+-// while g_dma_sink_hash_on (M24: the port check sets it; hashing every byte the sink is handed cost 5 ms a frame on level 1).
+-extern uint64_t g_dma_sink_hash;
+-extern bool g_dma_sink_hash_on;
+-
+-
+-// (host, M24) Called by a VIF1 / GIF chain's walk before it reads EE RAM at [addr, addr + bytes) (the tags and the data; RAM
+-// addresses, without the scratchpad's): the widened view's packet parts (src/render/view_widen.cpp) put the picture's bytes in
+-// memory there first. nullptr: none.
+-using DmaReadHook = void (*)(uint32_t addr, uint32_t bytes);
+-extern DmaReadHook g_dma_read_hook;
+-// (host, M31) The bytes a VIF1 / GIF chain's walk reads for RAM page `pn` (4 KB) in place of memory's (the widened view's packet
+-// parts: the picture's pages merged beside memory, RAC3_PERF_VIEW_OVERLAY): g_dma_page_table[pn], or where that is nullptr (not
+-// decided yet) g_dma_page_fill(pn)'s, which decides it (memory's page itself where nothing replaces it). The scratchpad's 16 KB
+-// likewise (g_dma_spr_view; nullptr: the scratchpad's). nullptr table: memory's, as before (g_dma_read_hook then).
+-using DmaPageFill = const uint8_t* (*)(uint32_t pn);
+-extern const uint8_t* const* g_dma_page_table;
+-extern DmaPageFill g_dma_page_fill;
+-extern const uint8_t* g_dma_spr_view;
+-// A word of RAM as the walk going on reads it (the table's page where it is decided already, without deciding one; else memory):
+-// for the stream observers, which read the chain's tags
+-uint32_t hw_dma_view_read32(uint32_t addr);
+-
+-// The host's runs of the game's code whose drawing is not shown (the widened view's second draw frame, src/render/view_widen.h).
+-// While quiet, a FIFO's quadword is not handed on. A silent transfer (hw_dma_silence: those of `channels` started and not run
+-// yet) runs as any other - its tags walked, VU0's codes sent, the GS read into memory, the DMAC's registers and the interrupt as
+-// always - but hands nothing to the sink or the observers. The silent channels are hardware state beside hw_state_save's
+-// (src/host/ee_run_state.h saves both).
+-void hw_dma_quiet(bool on);
+-void hw_dma_silence(uint32_t channels);
+-uint32_t hw_dma_silent();
+-void hw_dma_silent_set(uint32_t channels);
+-uint32_t hw_dma_pending();
+-// The transfer channel `ch` (1 or 2) was started with, walked now from its registers into the sink and the observers as the
+-// DMAC would, the DMAC's registers left as they are and no interrupt: a copy of it for the picture (the transfer itself still
+-// runs later, as before; the host silences it). With `chcr` not 0: the transfer that CHCR and TADR would start instead.
+-void hw_dma_walk_copy(int ch, uint32_t tadr = 0, uint32_t chcr = 0);
+-// (M43, testing: RAC3_WALK_STATS) the bytes the walks have copied so far
+-uint64_t hw_walk_stat_bytes();
+-uint64_t hw_walk_stat_copy_ns();  // (the page table's copies' time)
+-// The DMA sink set (hw_set_dma_sink).
+-DmaSink hw_dma_sink();
+-// A channel's CHCR as last written (no transfer run for it).
+-uint32_t hw_dma_chcr(int ch);
+-
+-// (host, M31) A transfer's stream as the DMAC's walk built it (its bytes, in order), held by a shared reference: handed to the DMA sink
+-// whole (RAC3_PERF_SINK_HANDOFF: the sink's thread runs it from this buffer, no copy into its queue) and kept by the world scene's
+-// capture as slices (RAC3_PERF_CAPTURE_SLICES, src/render/mrp_world_scene.h: the ranges' bytes copied out by the scene's workers).
+-// Nobody writes it once the walk is done; the buffer goes back to the walk's pool when its last holder drops it.
+-struct DmaStream {
+-    std::unique_ptr<uint8_t[]> p;
+-    size_t n = 0, cap = 0;
+-    int ch = 0;
+-    const uint8_t* data() const { return p.get(); }
+-};
+-using DmaStreamRef = std::shared_ptr<DmaStream>;
+-// The sink that takes a stream by its buffer, used in place of `plain` (the sink set with hw_set_dma_sink) when that one is the
+-// walk's sink. nullptr: none (every stream handed to the sink as bytes, as before).
+-using DmaStreamSink = void (*)(DmaStreamRef s);
+-void hw_set_dma_stream_sink(DmaSink plain, DmaStreamSink owned);
+-// During a VIF1 stream observer's call (g_vif1_stream_observer, below): the stream's buffer (the observer may keep a reference:
+-// the walk takes another buffer for its next transfer). nullptr outside an observer's call.
+-const DmaStreamRef* hw_dma_stream_now();
+-
+-}  // namespace rac3
+-
+-namespace rac3 {
+-
+-// Called on the game's thread when a VIF1 source-chain transfer has built its stream, before the stream goes to the DMA sink:
+-// the stream (`bytes`, `n`) and its pieces (each one's offset in the stream and the tag it came from at the chain's own level,
+-// as hw_dma_sources has them; the pieces are kept for this call whenever the observer is set). The host's world renderer
+-// (src/render/mrp_world_scene.h) takes its world passes' pieces there (their bytes are what the DMA reads). nullptr: none.
+-struct DmaSource;
+-using Vif1StreamObserver = void (*)(const uint8_t* bytes, size_t n, const DmaSource* pieces, size_t npieces);
+-extern Vif1StreamObserver g_vif1_stream_observer;
+-
+-}  // namespace rac3
++#include <rac/ps2/ee_hw_observe.h>
+diff --git a/runtime/vu/vif_unpack.cpp b/runtime/vu/vif_unpack.cpp
+deleted file mode 100644
+index 8567f8f..0000000
+--- a/runtime/vu/vif_unpack.cpp
++++ /dev/null
+@@ -1,175 +0,0 @@
+-#include "vif_unpack.h"
+-#include <cstring>
+-#include <iostream>
+-
+-namespace rac3 {
+-
+-static inline float uint_to_float(uint32_t u) {
+-    float f;
+-    std::memcpy(&f, &u, 4);
+-    return f;
+-}
+-
+-static inline uint32_t float_to_uint(float f) {
+-    uint32_t u;
+-    std::memcpy(&u, &f, 4);
+-    return u;
+-}
+-
+-static uint32_t apply_mask(VifState& vif_state, uint32_t data, int component, int cycle, bool is_write, uint32_t original) {
+-    int mask_shift = ((cycle % 4) * 8) + (component * 2);
+-    uint32_t mask_val = (vif_state.mask >> mask_shift) & 3;
+-    if (!is_write) mask_val = 3; // If not written by unpack, it is masked out (or filled)
+-
+-    switch (mask_val) {
+-        case 0: return data;
+-        case 1: 
+-            if (component == 0) return vif_state.r0;
+-            if (component == 1) return vif_state.r1;
+-            if (component == 2) return vif_state.r2;
+-            return vif_state.r3;
+-        case 2:
+-            if (component == 0) return vif_state.c0;
+-            if (component == 1) return vif_state.c1;
+-            if (component == 2) return vif_state.c2;
+-            return vif_state.c3;
+-        case 3:
+-        default:
+-            return original;
+-    }
+-}
+-
+-void unpack_vifcode(VUState& vu_state, VifState& vif_state, const uint8_t* stream, size_t size) {
+-    size_t offset = 0;
+-    while (offset < size) {
+-        // Ensure we have at least a 32-bit VIFcode
+-        if (offset + 4 > size) break;
+-        
+-        uint32_t vifcode;
+-        std::memcpy(&vifcode, stream + offset, 4);
+-        offset += 4;
+-        
+-        uint32_t cmd = (vifcode >> 24) & 0xFF;
+-        uint32_t num = (vifcode >> 16) & 0xFF;
+-        uint32_t imm = vifcode & 0xFFFF;
+-        
+-        // STMASK
+-        if ((cmd & 0x7F) == 0x20) {
+-            if (offset + 4 <= size) {
+-                std::memcpy(&vif_state.mask, stream + offset, 4);
+-                offset += 4;
+-            }
+-            continue;
+-        }
+-        
+-        // STROW
+-        if ((cmd & 0x7F) == 0x30) {
+-            if (offset + 16 <= size) {
+-                std::memcpy(&vif_state.r0, stream + offset, 4);
+-                std::memcpy(&vif_state.r1, stream + offset + 4, 4);
+-                std::memcpy(&vif_state.r2, stream + offset + 8, 4);
+-                std::memcpy(&vif_state.r3, stream + offset + 12, 4);
+-                offset += 16;
+-            }
+-            continue;
+-        }
+-        
+-        // STCOL
+-        if ((cmd & 0x7F) == 0x31) {
+-            if (offset + 16 <= size) {
+-                std::memcpy(&vif_state.c0, stream + offset, 4);
+-                std::memcpy(&vif_state.c1, stream + offset + 4, 4);
+-                std::memcpy(&vif_state.c2, stream + offset + 8, 4);
+-                std::memcpy(&vif_state.c3, stream + offset + 12, 4);
+-                offset += 16;
+-            }
+-            continue;
+-        }
+-        
+-        // NOP
+-        if (cmd == 0x00) continue;
+-        
+-        // Check for UNPACK
+-        if ((cmd & 0x60) == 0x60) {
+-            bool m_bit = (cmd & 0x10) != 0;
+-            uint32_t vn = (cmd >> 2) & 3;
+-            uint32_t vl = cmd & 3;
+-            uint32_t addr = imm & 0x3FF;
+-            bool usn = (imm & 0x4000) != 0;
+-            
+-            if (num == 0) num = 256;
+-            
+-            for (uint32_t i = 0; i < num; ++i) {
+-                uint32_t dest_addr = (addr + i) * 16;
+-                if (dest_addr >= sizeof(vu_state.mem)) break;
+-                
+-                uint32_t* mem_ptr = reinterpret_cast<uint32_t*>(&vu_state.mem[dest_addr]);
+-                uint32_t orig[4] = {mem_ptr[0], mem_ptr[1], mem_ptr[2], mem_ptr[3]};
+-                uint32_t data[4] = {0, 0, 0, 0};
+-                bool write_mask[4] = {false, false, false, false};
+-                
+-                auto read_val = [&]() -> uint32_t {
+-                    if (vl == 0) { // 32-bit
+-                        if (offset + 4 > size) return 0;
+-                        uint32_t v; std::memcpy(&v, stream + offset, 4); offset += 4;
+-                        return v;
+-                    } else if (vl == 1) { // 16-bit
+-                        if (offset + 2 > size) return 0;
+-                        uint16_t v; std::memcpy(&v, stream + offset, 2); offset += 2;
+-                        return usn ? (uint32_t)v : (uint32_t)(int32_t)(int16_t)v;
+-                    } else if (vl == 2) { // 8-bit
+-                        if (offset + 1 > size) return 0;
+-                        uint8_t v; std::memcpy(&v, stream + offset, 1); offset += 1;
+-                        return usn ? (uint32_t)v : (uint32_t)(int32_t)(int8_t)v;
+-                    }
+-                    return 0; // V4-5 not supported
+-                };
+-                
+-                if (vn == 0) { // S
+-                    uint32_t val = read_val();
+-                    data[0] = data[1] = data[2] = data[3] = val;
+-                    write_mask[0] = write_mask[1] = write_mask[2] = write_mask[3] = true;
+-                } else if (vn == 1) { // V2
+-                    data[0] = read_val(); data[1] = read_val();
+-                    write_mask[0] = write_mask[1] = true;
+-                } else if (vn == 2) { // V3
+-                    data[0] = read_val(); data[1] = read_val(); data[2] = read_val();
+-                    write_mask[0] = write_mask[1] = write_mask[2] = true;
+-                } else if (vn == 3) { // V4
+-                    if (vl == 3) { // V4-5 special
+-                        if (offset + 2 > size) break;
+-                        uint16_t v; std::memcpy(&v, stream + offset, 2); offset += 2;
+-                        data[0] = (v & 0x001F) << 3;
+-                        data[1] = ((v >> 5) & 0x001F) << 3;
+-                        data[2] = ((v >> 10) & 0x001F) << 3;
+-                        data[3] = ((v >> 15) & 0x0001) << 7;
+-                    } else {
+-                        data[0] = read_val(); data[1] = read_val(); data[2] = read_val(); data[3] = read_val();
+-                    }
+-                    write_mask[0] = write_mask[1] = write_mask[2] = write_mask[3] = true;
+-                }
+-                
+-                for (int c = 0; c < 4; ++c) {
+-                    if (m_bit) {
+-                        mem_ptr[c] = apply_mask(vif_state, data[c], c, i, write_mask[c], orig[c]);
+-                    } else {
+-                        if (write_mask[c]) {
+-                            mem_ptr[c] = data[c];
+-                        } else {
+-                            // Default fill from ROW if not written and no MASK is applied
+-                            if (c == 0) mem_ptr[c] = vif_state.r0;
+-                            else if (c == 1) mem_ptr[c] = vif_state.r1;
+-                            else if (c == 2) mem_ptr[c] = vif_state.r2;
+-                            else mem_ptr[c] = vif_state.r3;
+-                        }
+-                    }
+-                }
+-            }
+-            
+-            // Align offset to 4 bytes after unpack
+-            while (offset % 4 != 0) offset++;
+-        }
+-    }
+-}
+-
+-} // namespace rac3
+diff --git a/runtime/vu/vif_unpack.h b/runtime/vu/vif_unpack.h
+index 655d0a1..e2f7cbc 100644
+--- a/runtime/vu/vif_unpack.h
++++ b/runtime/vu/vif_unpack.h
+@@ -1,29 +1,3 @@
+-#ifndef RAC3_RUNTIME_VU_VIF_UNPACK_H
+-#define RAC3_RUNTIME_VU_VIF_UNPACK_H
+-
+-#include <cstdint>
+-#include <cstddef>
+-#include <vector>
+-#include "vu_interpreter.h"
+-
+-namespace rac3 {
+-
+-struct VifState {
+-    uint32_t mask;
+-    uint32_t r0, r1, r2, r3;
+-    uint32_t c0, c1, c2, c3;
+-    uint32_t mode;
+-
+-    VifState() : mask(0), r0(0), r1(0), r2(0), r3(0), c0(0), c1(0), c2(0), c3(0), mode(0) {}
+-};
+-
+-/**
+- * unpack_vifcode
+- * Parses a VIFcode stream containing UNPACK, STMASK, STROW, STCOL commands
+- * and writes the unpacked data directly into the provided VUState memory.
+- */
+-void unpack_vifcode(VUState& vu_state, VifState& vif_state, const uint8_t* stream, size_t size);
+-
+-} // namespace rac3
+-
+-#endif // RAC3_RUNTIME_VU_VIF_UNPACK_H
++// (A5) the engine's rac/ps2/vif_unpack.h (engine/src/rac/ps2/forms/ee_hw/rac3; its .cpp the module rac::ps2's), in RAC3's namespace through RAC_PS2_NS
++#pragma once
++#include <rac/ps2/vif_unpack.h>

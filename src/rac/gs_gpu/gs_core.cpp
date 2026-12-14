@@ -441,7 +441,7 @@ private:
     double mrp_fit_[5] = {};  // n, the sums of q, z, q q, q z
     double mrp_za_ = -480.0, mrp_zb_ = 16777216.0;
     bool mrp_zfit_ = true;
-    Rt* mrp_target(const Rt& like);
+    Rt* mrp_target(const Rt& like, bool keep = false);
     // (the MRP's frame at the window's resolution) set_output_size's box (w | h << 16; 0 none: the replica's scale); the
     // targets' scale now (0 none yet), and since which vsync the box or the display's size asked for another
     std::atomic<std::uint32_t> want_out_{0};
@@ -1036,8 +1036,10 @@ void GsCore::mrp_ao(MrpTarget& t) {
     pass_outside(0, nullptr);
 }
 
-// (the MRP's frame) the target for the frame buffer `like` is: made as large; cleared at its first draw after it was shown
-Rt* GsCore::mrp_target(const Rt& like) {
+// (the MRP's frame) the target for the frame buffer `like` is: made as large; cleared at its first draw after it was shown. The GS
+// clears nothing by itself: with `keep`, that draw blends over the frame as it was (a fade over a scene no longer drawn), its colour
+// is kept and only its depth cleared
+Rt* GsCore::mrp_target(const Rt& like, bool keep) {
     MrpTarget& t = mrp_targets_[like.fbp];
     // (its size: the frame buffer's at the MRP's scale -- the window's, or the replica's before the window gave one)
     const std::uint32_t gw = std::max(1u, like.fbw) * 64;
@@ -1090,6 +1092,7 @@ Rt* GsCore::mrp_target(const Rt& like) {
             return nullptr;
         }
         t.shown = true;
+        t.drawn = false;
     }
     t.rt->rows = std::max(t.rt->rows, like.rows);
     if (t.shown) {  // (its picture shown: the next frame's from clear)
@@ -1105,10 +1108,13 @@ Rt* GsCore::mrp_target(const Rt& like) {
             flush_batch();
             end_rendering();
         }
-        mrp_unshare(t, false);
-        dev_->clear_target(t.rt->color);
+        const bool kept = keep && t.drawn;
+        mrp_unshare(t, kept);
+        if (!kept) {
+            dev_->clear_target(t.rt->color);
+            t.rt->a_forget();
+        }
         dev_->clear_depth(t.depth);
-        t.rt->a_forget();
         t.shown = false;
         t.drawn = true;
     }
@@ -2116,11 +2122,22 @@ void GsCore::draw_tfrag_cpu(gs::Gs& gs, const gs::Primitive& p) {
 #endif  // RAC_GS_GPU_MRP
 
 #if RAC_GS_GPU_MRP
+namespace {
+// What is worked out from a template's geometry alone goes by its geometry: TieTemplate::geo, the first template that has it, where
+// the game's templates tell (else each template its own)
+template <class T>
+const void* tie_geometry(const T& t) {
+    if constexpr (requires { t.geo; }) {
+        if (t.geo != nullptr) return t.geo;
+    }
+    return &t;
+}
+}  // namespace
 std::uint32_t GsCore::tie_base(const mrp::TieTemplate& t) {
     if (t.moby) return 0;  // (a moby chunk's vertices: its record's)
     const bool cache = tie_tpl_cache();
     if (cache && t.draw_base_core == core_id_ && t.draw_base_gen == tie_tpl_gen_) return t.draw_base;
-    auto it = tie_bases_.find(&t);
+    auto it = tie_bases_.find(tie_geometry(t));
     if (it != tie_bases_.end()) {
         if (cache) t.draw_base_core = core_id_, t.draw_base_gen = tie_tpl_gen_, t.draw_base = it->second;
         return it->second;
@@ -2147,7 +2164,7 @@ std::uint32_t GsCore::tie_base(const mrp::TieTemplate& t) {
     }
     const std::uint32_t base = static_cast<std::uint32_t>(tie_tpl_off_ / 16);
     tie_tpl_off_ += bytes;
-    tie_bases_.emplace(&t, base);
+    tie_bases_.emplace(tie_geometry(t), base);
     if (cache) t.draw_base_core = core_id_, t.draw_base_gen = tie_tpl_gen_, t.draw_base = base;
     return base;
 }
@@ -2156,12 +2173,12 @@ std::uint32_t GsCore::tie_base(const mrp::TieTemplate& t) {
 #if RAC_GS_GPU_MRP
 const GsCore::TiePlanRef& GsCore::tie_plan_ref(const mrp::TieTemplate& t) {
     if (tie_tpl_cache() && t.draw_ref_core == core_id_) return *static_cast<const TiePlanRef*>(t.draw_ref);
-    auto it = tie_refs_.find(&t);
+    auto it = tie_refs_.find(tie_geometry(t));
     if (it != tie_refs_.end()) {
         if (tie_tpl_cache()) t.draw_ref_core = core_id_, t.draw_ref = &it->second;
         return it->second;
     }
-    TiePlanRef& pr = tie_refs_[&t];
+    TiePlanRef& pr = tie_refs_[tie_geometry(t)];
     if (tie_tpl_cache()) t.draw_ref_core = core_id_, t.draw_ref = &pr;
     const mrp::TiePlan& pl = t.plan;
     pr.groups.resize(pl.groups.size());
@@ -2547,7 +2564,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         for (const auto& [sp, sf] : skip2d)
             if (bits(s.prim, 0, 11) == sp && fbp == sf) return;
     if (mrp_draw) {
-        rt = mrp_target(*rt);
+        rt = mrp_target(*rt, !mrp_3d && bits(s.prim, 6, 1) != 0);  // (PRIM.ABE: blended over what the frame holds)
         if (rt == nullptr) return;
         ++st_mrp_draws_;
         // (the ambient occlusion: due once the 3D is drawn, applied before the first primitive that is not the 3D's -- the EE's 3D
@@ -3305,7 +3322,11 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     if ((mrp_3d || mrp_eez) && mrp_full()) {
         static const bool no_screen = std::getenv(RAC_ENV("MRP_NO_SCREEN_MIP")) != nullptr, no_smooth = std::getenv(RAC_ENV("MRP_NO_SMOOTH")) != nullptr;  // (testing)
         if (!no_screen && full_tex_drawn) pu.flags |= 1u << 26;  // (the GS's own levels keep its LOD: its atlases' levels are not always a chain)
-        if (!no_smooth) pu.flags |= 1u << 27;
+        // (not a primitive whose texture is its own target: the game counts there in the GS's integers. Its shadows' volumes multiply the
+        // frame's alpha, 127, by 130 / 128 for a front face and by 127 / 128 for a back one, each rounded down: 128, then 127 again
+        // where both cover the pixel. Unrounded, the target's rounding to the nearest made it 129, then 128: the whole volume dark)
+        const bool counts = fetch && (pu.flags & 1u) != 0;
+        if (!no_smooth && !counts) pu.flags |= 1u << 27;
         static const bool own_bilinear = [] {  // (testing, RAC2_MRP_GPU_BILINEAR=0: the bilinear filter always gs_main.glsl's own, four fetches)
             const char* e = std::getenv(RAC_ENV("MRP_GPU_BILINEAR"));
             return e != nullptr && std::atoi(e) == 0;
@@ -3524,7 +3545,9 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             }
             if (hx1 <= hx0 || hy1 <= hy0) return;  // (no pixel can pass)
             const auto sx = static_cast<std::int32_t>(std::floor(static_cast<float>(hx0) * fx)), sy = static_cast<std::int32_t>(std::floor(static_cast<float>(hy0) * fy));
-            const auto ex = static_cast<std::int32_t>(std::ceil(static_cast<float>(hx1) * fx)), ey = static_cast<std::int32_t>(std::ceil(static_cast<float>(hy1) * fy));
+            // (to the sprite's far edge: its pixels are those from (x + 0.5) times the scale -- gs_vert.glsl's -- to (x1 + 0.5) times it. Cut at
+            // x1 times it, each strip left its last half GS pixel undarkened: a light line down the shadows every 32 pixels)
+            const auto ex = static_cast<std::int32_t>(std::ceil((static_cast<float>(hx1) + 0.5f) * fx)), ey = static_cast<std::int32_t>(std::ceil((static_cast<float>(hy1) + 0.5f) * fy));
             const std::int32_t nx0 = std::max(k.sc.x, sx), ny0 = std::max(k.sc.y, sy);
             const std::int32_t nx1 = std::min(k.sc.x + static_cast<std::int32_t>(k.sc.w), ex), ny1 = std::min(k.sc.y + static_cast<std::int32_t>(k.sc.h), ey);
             if (nx1 <= nx0 || ny1 <= ny0) return;

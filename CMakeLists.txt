@@ -12,7 +12,7 @@
 #   set(RAC_GAME_TRACE_ID 3)           # (optional) R1BT's game word; default RAC_GAME_ID (rac1 keeps 0)
 #   set(RAC_GAME_MAX_VIEWS 4)          # (optional) the views the sim keeps (view v player v's: split screen); default 1
 #   set(RAC_GAME_MAX_PLAYERS 4)        # (optional) the players in the game here, at least the views; default the views
-#   set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (optional) checked below
+#   set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (optional) checked below; these three always, with ps2, gs, gs_gpu or engine
 #   include(engine/cmake/RacArch.cmake) and rac_engine_arch()  # (optional, with the options above) -march from a cache variable
 #   set(RAC_GAME_RENDERER_ROW "Options > Graphics > Renderer")   # where its options choose the renderer (vk)
 #   set(RAC_GAME_PROFILER_ZONES <path>/rac_game/profiler_zones.def)  # its profiler's stages (src/rac/profiler/zones.def)
@@ -45,7 +45,7 @@ rac_engine_write_config()
 # One directory per module, include as <rac/<module>/...>, target rac::<module>. Dependencies point downwards only.
 # core (env.h) and pad have code since stage A0 (DESIGN.md section 8); audio, platform, io and vk_safety since A1;
 # profiler, jobs and vk since A2; verify since A3; the others are still empty. The game's own targets used: glad, glfw
-# (profiler), volk, glfw, imgui (vk).
+# (profiler), volk, glfw, imgui (vk), m3 (script).
 set(RAC_ENGINE_MODULES
     core      # env lookup with the game's prefix, the description: the one module every other may use
     platform  # stage A1 (the OS: coroutine, files, folders, processes, threads)
@@ -56,11 +56,16 @@ set(RAC_ENGINE_MODULES
     jobs      # stage A2
     vk_safety # stage A1 (the Vulkan safety net; in src/rac/vk)
     vk        # stage A2 (the device context)
+    vk_gpu_device # rac::gpu::Device on Vulkan on the game's own device (in src/rac/vk/gpu_device; opt-in, below)
     mtl       # the GPU device on Metal (rac::gpu::Device, docs/gpu-device.md; macOS, RAC_KNOB_MTL_GPU_DEVICE)
     verify    # stage A3 (the behaviour trace's file, the bridge guard's core)
     gs        # the PS2 GS replica shared by rac2 and Deadlocked (docs/gs.md; opt-in, below)
     gs_gpu    # the GS drawn on rac::gpu::Device: rac2's GPU core (docs/gs.md section 10; opt-in, below)
     sound     # the sound player, one copy for the games (docs/native-engine.md, N7; opt-in, below)
+    net       # online / LAN play (docs/online.md section 9); opt-in, below
+    content   # the content file system: mods' mounts and overrides (docs/modding.md; opt-in, below)
+    script    # mod code as WebAssembly, on the game's wasm3 (docs/modding.md, section 5; opt-in, below)
+    edit      # the editor's link: the game in edit mode (docs/editor.md; opt-in, below)
     ps2       # stage A4 / A5 (the PS2 runtime)
     scene     # the native renderers' scene: what a view draws (docs/native-engine.md; opt-in, below)
     facade    # stage B (contracts the games implement)
@@ -68,7 +73,7 @@ set(RAC_ENGINE_MODULES
 )
 # The modules a game gets only by naming them in RAC_GAME_MODULES: with RAC_GAME_MODULES unset ("all of them") these are
 # left out, so a game's build stays what it was when one is added (docs/modding.md, section 11, M0).
-set(RAC_ENGINE_OPT_IN_MODULES gs gs_gpu scene sound)
+set(RAC_ENGINE_OPT_IN_MODULES gs gs_gpu vk_gpu_device net content script edit scene sound)  # (net: online / LAN play, docs/online.md section 9)
 # What a module needs of the others (core: every one's), for a game that chooses its modules. The same as the DEPS and
 # PRIVATE_DEPS of src/rac/<module>/CMakeLists.txt.
 set(RAC_ENGINE_NEEDS_io platform)
@@ -85,10 +90,23 @@ set(RAC_ENGINE_NEEDS_gs_gpu gs)
 if(RAC_KNOB_GS_GPU_PROFILER)  # (src/rac/gs_gpu/CMakeLists.txt)
     list(APPEND RAC_ENGINE_NEEDS_gs_gpu profiler)
 endif()
+# (a ps2 group's form may need other modules: the names in its forms/<group>/<form>/needs.txt, src/rac/ps2/CMakeLists.txt)
+string(REGEX MATCHALL "[a-z0-9_]+=[a-z0-9_]+" _rac_ps2_forms "${RAC_GAME_PS2_GROUPS}")
+foreach(_rac_e IN LISTS _rac_ps2_forms)
+    string(REPLACE "=" "/" _rac_e "${_rac_e}")
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/rac/ps2/forms/${_rac_e}/needs.txt)
+        file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/src/rac/ps2/forms/${_rac_e}/needs.txt _rac_n REGEX "^[a-z0-9_]+$")
+        list(APPEND RAC_ENGINE_NEEDS_ps2 ${_rac_n})
+    endif()
+endforeach()
+set(RAC_ENGINE_NEEDS_content platform)  # (cook_tools: run_quiet, python_program)
 rac_engine_choose_modules(RAC_ENGINE_CHOSEN)
+rac_engine_check_float_options(${RAC_ENGINE_CHOSEN})
 foreach(_rac_m IN LISTS RAC_ENGINE_CHOSEN)
     if(_rac_m STREQUAL "vk_safety")
         add_subdirectory(src/rac/vk/safety)
+    elseif(_rac_m STREQUAL "vk_gpu_device")
+        add_subdirectory(src/rac/vk/gpu_device)
     else()
         add_subdirectory(src/rac/${_rac_m})
     endif()

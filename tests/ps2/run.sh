@@ -1,0 +1,23 @@
+#!/bin/bash
+# tests/ps2/run.sh <engine tree> [a real 989snd bank ...]: the PS2 runtime's bounds, with no game and no game data (seconds).
+set -uo pipefail
+E=$(realpath "$1")/src; shift; here=$(dirname "$(realpath "$0")")
+W=$(mktemp -d "${TMPDIR:-/tmp}/ps2.XXXXXX"); trap 'rm -rf "${W:?}"' EXIT
+CXX=${CXX:-g++}; F="-std=c++20 -O1 -g -Wall -Wextra -frounding-math -ffp-contract=off -fno-strict-aliasing -fsanitize=address,undefined -I$E"
+bad=0
+$CXX $F "$here/snd989_bank_test.cpp" -o "$W/bank" && "$W/bank" "$@" || bad=1
+cat > "$W/rac_game_config.h" <<CFG
+#define RAC_GAME_NAMESPACE t
+#define RAC_GAME_ENV_PREFIX "RAC9_"
+#define RAC_GAME_NAME "t"
+#define RAC_GAME_APP_NAME "t"
+CFG
+for form in rac3: rac1:-DRAC_PS2_EE_SESSION=1; do
+    echo "# the form of ${form%%:*}"
+    if $CXX $F -I"$W" -DRAC_PS2_NS=t ${form#*:} "$here/ee_memory_test.cpp" "$E/rac/ps2/ee_memory.cpp" "$here/stubs.cpp" -ldl -o "$W/mem"; then
+        "$W/mem" 2>"$W/err" || { bad=1; grep -vE '^\[EE Memory\]' "$W/err" | head -12; }
+        # (the whole reserved range in use: nothing after it but what the engine set apart)
+        [[ $form != rac1* ]] || RAC9_SESSION_RAM_MB=64 "$W/mem" 2>"$W/err" || { bad=1; grep -vE '^\[EE Memory\]' "$W/err" | head -12; }
+    else bad=1; fi
+done
+exit $bad

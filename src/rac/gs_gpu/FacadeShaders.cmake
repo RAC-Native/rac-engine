@@ -5,8 +5,6 @@
 # <rac/gs_gpu/gs_facade_shaders.h>, whose embedded_shaders() is the table for facade::make_device (no shader files at run time).
 # The optional shaders (the MRP's AO) are made when <dir> has them. Needs Python 3 and glslc when called; a game that does not
 # call it needs neither, and no game's objects change (an INTERFACE target, headers only).
-set(_rac_gs_gpu_facade_dir ${CMAKE_CURRENT_LIST_DIR})
-
 function(rac_gs_gpu_facade_shaders target)
     cmake_parse_arguments(ARG "" "SHADERS_DIR;TARGET_ENV" "" ${ARGN})
     if(NOT ARG_SHADERS_DIR OR NOT IS_DIRECTORY "${ARG_SHADERS_DIR}")
@@ -17,7 +15,7 @@ function(rac_gs_gpu_facade_shaders target)
     endif()
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     find_program(RAC_GLSLC glslc HINTS ${Vulkan_GLSLC_EXECUTABLE} REQUIRED)
-    set(script ${_rac_gs_gpu_facade_dir}/facade_shaders.py)
+    set(script ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/facade_shaders.py)  # (this file's directory from any caller's scope)
     set(out ${CMAKE_CURRENT_BINARY_DIR}/generated/${target})
     set(glsl ${out}/glsl)
     file(MAKE_DIRECTORY ${glsl})

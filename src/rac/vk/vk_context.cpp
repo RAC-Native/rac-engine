@@ -5,7 +5,8 @@
 #include <rac/profiler/host_profiler.h>
 #include <rac/platform/platform.h>
 // The knobs (src/rac/vk/CMakeLists.txt), each rac3's value when unset:
-//   RAC_KNOB_VK_GPU_CHOICE  0 Automatic only (rac3); 1 rac1's GPU row (list_gpus, set_gpu_choice, device_name, <PREFIX>GPU, [gpu] lines)
+//   RAC_KNOB_VK_GPU_CHOICE  0 Automatic only (rac3); 1 rac1's GPU row (list_gpus, set_gpu_choice, device_name, <PREFIX>GPU, [gpu] lines);
+//                           2 as 1, and a kind (integrated, discrete) also chooses: its first device
 //   RAC_KNOB_VK_PERF        1 rac3's M34 .. M58 as rac3 has them (the extra device features turned on where the device has them, each
 //                           switch on unless =0); 0 rac1's device and frame: those features never turned on nor logged, each switch off
 //                           unless =1 (<PREFIX>VK_BEGIN_BARRIER, PERF_VK_STATE_CACHE, PERF_COPY_BARRIERS, PERF_READ_STAGE, PERF_WORLD_DYN)
@@ -1479,6 +1480,12 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
                 char* end = nullptr;
                 const long idx = std::strtol(env, &end, 10);
                 if (*end == '\0' && idx >= 0 && static_cast<size_t>(idx) < infos.size()) want = static_cast<int>(idx);
+#if RAC_KNOB_VK_GPU_CHOICE >= 2
+                else if (std::strcmp(env, "integrated") == 0 || std::strcmp(env, "discrete") == 0)  // (a kind: its first device)
+                    for (size_t i = 0; i < infos.size() && want < 0; ++i) {
+                        if (std::strcmp(infos[i].type, env) == 0) want = static_cast<int>(i);
+                    }
+#endif
                 else  // (not a number of the list - "4070" - a part of a name)
                     for (size_t i = 0; i < infos.size() && want < 0; ++i)
                         if (gpu_contains(infos[i].name, env) || gpu_contains(infos[i].uuid, env)) want = static_cast<int>(i);
@@ -1488,6 +1495,12 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
             }
         } else if (!g_gpu_name.empty() || !g_gpu_uuid.empty()) {
             want_text = "the GPU row's choice '" + g_gpu_name + "'";
+#if RAC_KNOB_VK_GPU_CHOICE >= 2
+            if (g_gpu_uuid.empty() && (g_gpu_name == "integrated" || g_gpu_name == "discrete"))  // (a kind: its first device)
+                for (size_t i = 0; i < infos.size() && want < 0; ++i) {
+                    if (g_gpu_name == infos[i].type) want = static_cast<int>(i);
+                }
+#endif
             for (size_t i = 0; i < infos.size() && want < 0; ++i)  // (the UUID first: it stays when an eGPU moves; then the name)
                 if (!g_gpu_uuid.empty() && infos[i].uuid == g_gpu_uuid) want = static_cast<int>(i);
             for (size_t i = 0; i < infos.size() && want < 0; ++i)

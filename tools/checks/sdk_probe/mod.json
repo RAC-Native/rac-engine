@@ -1,0 +1,6 @@
+{
+  "name": "SDK probe",
+  "author": "rac-engine checks",
+  "version": "1",
+  "description": "Calls each ABI 19 service the Arena does not call, harmlessly, and logs what it got (engine parity check)."
+}

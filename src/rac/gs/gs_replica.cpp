@@ -542,6 +542,28 @@ void Gs::content_put(uint64_t key, const std::shared_ptr<const TexImage>& img) {
     }
 }
 
+// `s`'s image from here on `img`. A game that loads its textures into a ring of slots gives ever new TEX0s: each kept its last decode
+// for good (RC2's level 3: 1 GB in two minutes). Past the budget the least recently used half give their images back; what they read
+// (rd_lo / rd_hi) stays, by which their next use finds the decode in tex_content_, or makes it again
+void Gs::snap_take(TexSnap& s, std::shared_ptr<const TexImage> img) {
+    if (s.img != nullptr) tex_snaps_px_ -= s.img->px.size();
+    s.img = std::move(img);
+    s.id = s.img->id;
+    tex_snaps_px_ += s.img->px.size();
+    constexpr uint64_t kMaxPx = 32ull << 20;  // 128 MB of decodes, as tex_content_'s
+    if (tex_snaps_px_ <= kMaxPx) return;
+    std::vector<uint64_t> lasts;
+    for (const auto& [k, e] : tex_snaps_)
+        if (e.img != nullptr) lasts.push_back(e.last);
+    std::nth_element(lasts.begin(), lasts.begin() + static_cast<long>(lasts.size() / 2), lasts.end());
+    const uint64_t cut = lasts[lasts.size() / 2];
+    for (auto& [k, e] : tex_snaps_)
+        if (e.img != nullptr && e.last < cut && &e != &s) {
+            tex_snaps_px_ -= e.img->px.size();
+            e.img = nullptr;
+        }
+}
+
 std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa) {
     std::lock_guard<std::recursive_mutex> lock(tex_mu_);
     ++tex_uses_;
@@ -552,9 +574,11 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
         last_snap_texa_ = texa;
     }
     TexSnap& s = *last_snap_;
-    if (s.img != nullptr) {
-        if (s.gen == gen_) return s.img;
-        if (!snap_stale(s)) {  // the memory it read is as it was: the same image
+    const bool read_before = s.last != 0;  // (decoded before: its ranges known, its image perhaps given back)
+    s.last = tex_uses_;
+    if (read_before) {
+        if (s.img != nullptr && s.gen == gen_) return s.img;
+        if (s.img != nullptr && !snap_stale(s)) {  // the memory it read is as it was: the same image
             s.gen = gen_;
             wr_open_ = false;  // (a change from here on is later than the snapshot)
             s.seq = wr_seq_;
@@ -567,7 +591,7 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
                 if (it != tex_content_.end()) {
                     if (g_tex_stats) ++g_ts_hit;
                     it->second.last = tex_uses_;
-                    s.img = it->second.img;
+                    snap_take(s, it->second.img);
                     s.gen = gen_;
                     wr_open_ = false;
                     s.seq = wr_seq_;
@@ -577,11 +601,11 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
         }
     }
     if (g_tex_stats && (++g_ts_dec & 0xfff) == 0)
-        std::fprintf(stderr, "[tex] %llu decodes, %llu taken by content; %zu held (%llu M texels)\n", (unsigned long long)g_ts_dec,
-                     (unsigned long long)g_ts_hit, tex_content_.size(), (unsigned long long)(tex_content_px_ >> 20));
+        std::fprintf(stderr, "[tex] %llu decodes, %llu taken by content; %zu held (%llu M texels), %zu TEX0s (%llu M)\n", (unsigned long long)g_ts_dec,
+                     (unsigned long long)g_ts_hit, tex_content_.size(), (unsigned long long)(tex_content_px_ >> 20), tex_snaps_.size(), (unsigned long long)(tex_snaps_px_ >> 20));
     auto img = new_tex_image();
     img->id = ++tex_ids_;
-    img->prev = s.img != nullptr ? s.img->id : 0;
+    img->prev = s.id;
     img->w = 1 << std::min(10u, bits(tex0, 26, 4));
     img->h = 1 << std::min(10u, bits(tex0, 30, 4));
     img->px.resize(static_cast<size_t>(img->w) * img->h);
@@ -620,7 +644,7 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
     s.gen = gen_;
     wr_open_ = false;
     s.seq = wr_seq_;
-    s.img = img;
+    snap_take(s, img);
     if (!g_no_tex_content)
         if (const uint64_t key = content_key(tex0, texa, s.rd_lo, s.rd_hi); key != 0) content_put(key, img);
     return img;
@@ -1019,6 +1043,7 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
     }
     if (static_cast<int>(queue_.size()) < need) return;
     if (draw && type != 0) {
+        if (hooks_ != nullptr) hooks_->draw_begin(*this);
         // (with a sink, one primitive reused: its vertices' storage kept, no allocation per kick)
         Primitive local;
         Primitive& p = prim_sink_ ? kick_ : local;
@@ -1058,7 +1083,25 @@ namespace {
 // (testing: 0 the quadword loop, 2 both, compared) the VU programs' triangle tags made at once
 const int g_packed_tris = std::getenv(RAC_ENV("PACKED_TRIS")) == nullptr ? 1 : std::atoi(std::getenv(RAC_ENV("PACKED_TRIS")));
 }  // namespace
-bool Gs::packed_ok() const { return g_packed_tris != 0 && batch_runs_ && prim_sink_; }
+bool Gs::packed_ok() const { return g_packed_tris != 0 && batch_runs_ && prim_sink_ && (hooks_ == nullptr || hooks_->packed_ok()); }
+
+void Gs::save_parse(ParseState& s) const {
+    std::copy(std::begin(regs_), std::end(regs_), std::begin(s.regs));
+    s.cur = cur_, s.queue = queue_;
+    s.xfer = xfer_, s.xx = xx_, s.xy = xy_, s.xpend = xpend_;
+    s.tag_left = tag_left_, s.tag_flg = tag_flg_, s.tag_nreg = tag_nreg_, s.tag_reg = tag_reg_, s.tag_regs = tag_regs_;
+    std::copy(std::begin(path_tags_), std::end(path_tags_), std::begin(s.path_tags));
+    s.tag_path = tag_path_;
+}
+
+void Gs::restore_parse(const ParseState& s) {
+    std::copy(std::begin(s.regs), std::end(s.regs), std::begin(regs_));
+    cur_ = s.cur, queue_ = s.queue;
+    xfer_ = s.xfer, xx_ = s.xx, xy_ = s.xy, xpend_ = s.xpend;
+    tag_left_ = s.tag_left, tag_flg_ = s.tag_flg, tag_nreg_ = s.tag_nreg, tag_reg_ = s.tag_reg, tag_regs_ = s.tag_regs;
+    std::copy(std::begin(s.path_tags), std::end(s.path_tags), std::begin(path_tags_));
+    tag_path_ = s.tag_path;
+}
 
 void Gs::write_reg(uint32_t reg, uint64_t v) {
     reg &= 0x7f;
@@ -1476,8 +1519,13 @@ bool Gs::gif_chain_end() {
 
 void Gs::gif(const uint8_t* p, uint32_t qwc) {
     gif_switch_path(gif_tag_path());
-    if (hooks_ != nullptr) hooks_->gif(*this, p, qwc);  // (rac2: its replica's mirror, the world's register file, the 2D's reader)
     reading_gif_ = true;
+    // (rac2: its replica's mirror, the world's register file, the 2D's reader; true: its own reader took the transfer)
+    if (hooks_ != nullptr && hooks_->gif(*this, p, qwc)) {
+        reading_gif_ = false;
+        flush_run();
+        return;
+    }
     for (uint32_t i = 0; i < qwc; ++i) {
         const uint8_t* q = p + i * 16;
         if (tag_left_ == 0) {
@@ -1493,7 +1541,7 @@ void Gs::gif(const uint8_t* p, uint32_t qwc) {
             tag_left_ = tag_flg_ == 0 ? nloop * tag_nreg_ : tag_flg_ == 1 ? nloop * tag_nreg_ : nloop;
             // ST, RGBAQ, XYZF2 vertices of a VU program's triangles, all here: made at once
             if (tag_flg_ == 0 && tag_nreg_ == 3 && (tag_regs_ & 0xfff) == 0x412 && nloop != 0 && g_packed_tris && batch_runs_ && prim_sink_ &&
-                vu_kick_ && queue_.empty() && ((regs_[0x00] & 7) == 3 || (regs_[0x00] & 7) == 4) &&
+                (hooks_ == nullptr || hooks_->packed_ok()) && vu_kick_ && queue_.empty() && ((regs_[0x00] & 7) == 3 || (regs_[0x00] & 7) == 4) &&
                 static_cast<uint64_t>(i) + 1 + 3ull * nloop <= qwc) {
                 if (g_packed_tris == 2) packed_tris_check(q + 16, nloop);
                 else packed_tris(q + 16, nloop);

@@ -34,3 +34,9 @@ set(RAC_KNOB_EE_INTERP 1)
 set(RAC_KNOB_VU_INTERP 1)
 # ps2 (A5, vu0.cpp): no vif0_send / run_to_mbit of its own
 set(RAC_KNOB_VU0_INTERLOCK 0)
+# ps2 (A5, sif_rpc / iop_ram): rac1's form
+set(RAC_KNOB_SIF_FULL 0)
+# ps2 (A5): the definitions taken from the engine, by group (docs/a5.md, "Groups")
+if(NOT DEFINED RAC_GAME_PS2_GROUPS)
+    set(RAC_GAME_PS2_GROUPS xgkick ee_memory ee_interp vu_interp vu0 sif ee_copy=rac1 vu1=rac1 iop=rac1 movie=rac1 gs_emu=rac1 disc=rac1)
+endif()

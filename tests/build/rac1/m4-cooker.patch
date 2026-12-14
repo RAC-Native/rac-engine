@@ -1,0 +1,417 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -490,11 +490,13 @@
+     src/setup/level_music.cpp
+     src/setup/level_pictures.cpp
+     src/setup/mod_plugins.cpp
++    src/setup/mod_cookers.cpp
+     src/setup/save_cli.cpp
+ )
+ target_include_directories(rac1_setup PUBLIC ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src)
+ target_link_libraries(rac1_setup PUBLIC rac1_formats rac1_game rac1_runtime)
+-target_link_libraries(rac1_setup PRIVATE stb_vorbis)  # a level mod's .ogg music and sounds (level_music.cpp)
++target_link_libraries(rac1_setup PRIVATE stb_vorbis)
++target_link_libraries(rac1_setup PRIVATE $<LINK_ONLY:rac::content>)  # (M4: the cookers, src/setup/mod_cookers.cpp)  # a level mod's .ogg music and sounds (level_music.cpp)
+ # the mods' plugins (src/setup/mod_plugins.cpp) are built with the tools the game was built with
+ target_compile_definitions(rac1_setup PRIVATE RAC1_PLUGIN_CMAKE="${CMAKE_COMMAND}" RAC1_PLUGIN_GENERATOR="${CMAKE_GENERATOR}"
+                                               RAC1_PLUGIN_CC="${CMAKE_C_COMPILER}" RAC1_PLUGIN_CXX="${CMAKE_CXX_COMPILER}"
+--- a/runtime/kernel/mods.cpp
++++ b/runtime/kernel/mods.cpp
+@@ -9,8 +9,10 @@
+ // submodule, as platform.h is: rac1_runtime's flags stay what they were (rac::content linked as $<LINK_ONLY:...>).
+ #if __has_include(<rac/content/content_fs.h>)
+ #include <rac/content/content_fs.h>
++#include <rac/content/cook.h>
+ #else
+ #include "../../engine/src/rac/content/content_fs.h"
++#include "../../engine/src/rac/content/cook.h"
+ #endif
+ 
+ #include <json.hpp>  // (nlohmann::json, bundled with TinyGLTF)
+@@ -23,6 +25,7 @@
+ #include <fstream>
+ #include <map>
+ #include <mutex>
++#include <optional>
+ #include <sstream>
+ 
+ namespace rac1 {
+@@ -378,60 +381,53 @@
+ std::filesystem::path mods_level_build_dir(const std::string& folder) { return std::filesystem::path(io::asset_path("generated/mods")) / folder; }
+ 
+ // orig: (none) — enhancement (mods.h)
+-// orig: (none) — enhancement: the stamp of `files` (their paths, sizes and bytes)
+-static uint64_t files_stamp(std::vector<std::pair<std::string, std::filesystem::path>> files) {
+-    uint64_t h = 1469598103934665603ull;  // (FNV-1a, 64 bits)
+-    auto mix = [&h](const void* p, size_t n) {
+-        const auto* b = static_cast<const uint8_t*>(p);
+-        for (size_t i = 0; i < n; ++i) h = (h ^ b[i]) * 1099511628211ull;
+-    };
+-    std::sort(files.begin(), files.end());
+-    std::vector<char> buf(1 << 16);
+-    for (const auto& [rel, path] : files) {
+-        mix(rel.data(), rel.size() + 1);
+-        std::ifstream f(path, std::ios::binary);
+-        uint64_t n = 0;
+-        while (f) {
+-            f.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+-            const auto got = static_cast<size_t>(f.gcount());
+-            mix(buf.data(), got);
+-            n += got;
+-        }
+-        mix(&n, sizeof n);
+-    }
+-    return h;
+-}
++// orig: (none) — enhancement (mods.h): the stamps and the checks are the engine's cooker interface's (rac/content/cook.h,
++// engine docs/modding.md step M4: rac1's stamps and words, bit for bit); the records' JSON stays read here
++uint64_t mods_level_inputs_stamp(const std::filesystem::path& mod_dir) { return rac::content::inputs_stamp(mod_dir, {"level"}, {"mod.json"}); }
+ 
+ // orig: (none) — enhancement (mods.h)
+-uint64_t mods_level_inputs_stamp(const std::filesystem::path& mod_dir) {
+-    std::vector<std::pair<std::string, std::filesystem::path>> files = files_under(mod_dir / "level");
+-    for (auto& f : files) f.first = "level/" + f.first;
+-    files.emplace_back("mod.json", mod_dir / "mod.json");
+-    return files_stamp(std::move(files));
++uint64_t mods_plugin_inputs_stamp(const std::filesystem::path& mod_dir) { return rac::content::inputs_stamp(mod_dir, {"plugin"}, {}); }
++
++namespace {
++// a build's record (build.json, plugin.json) as the engine's check reads it: none, damaged, or its version and its stamp
++std::optional<rac::content::BuildRecord> build_record(const std::filesystem::path& file, const char* version_key) {
++    std::ifstream f(file, std::ios::binary);
++    if (!f) return std::nullopt;
++    std::stringstream ss;
++    ss << f.rdbuf();
++    const nlohmann::json j = nlohmann::json::parse(ss.str(), nullptr, false);
++    rac::content::BuildRecord r;
++    if (j.is_discarded() || !j.is_object()) {
++        r.damaged = true;
++        return r;
++    }
++    if (version_key != nullptr) {
++        const auto v = j.find(version_key);
++        if (v != j.end() && v->is_number_integer()) r.version = v->get<int64_t>();
++    }
++    r.inputs = field(j, "inputs", "", 32);
++    return r;
+ }
++}  // namespace
+ 
+ // orig: (none) — enhancement (mods.h)
+-uint64_t mods_plugin_inputs_stamp(const std::filesystem::path& mod_dir) {
+-    std::vector<std::pair<std::string, std::filesystem::path>> files = files_under(mod_dir / "plugin");
+-    for (auto& f : files) f.first = "plugin/" + f.first;
+-    return files_stamp(std::move(files));
++std::string mods_level_build_check(const ModInfo& m) {
++    const std::filesystem::path dir = mods_level_build_dir(m.folder);
++    return rac::content::build_check(dir, build_record(dir / "build.json", "composer"), kLevelComposerVersion,
++                                     mods_level_inputs_stamp(m.dir), {"data.wad", "gameplay.bin"});
+ }
+ 
+ // orig: (none) — enhancement (mods.h)
+ std::string mods_plugin_build_check(const ModInfo& m) {
+     const std::filesystem::path dir = mods_level_build_dir(m.folder) / "plugin";
+-    std::ifstream f(dir / "plugin.json", std::ios::binary);
+-    if (!f) return "needs setup (its code is not built: run the setup)";
+-    std::stringstream ss;
+-    ss << f.rdbuf();
+-    const nlohmann::json j = nlohmann::json::parse(ss.str(), nullptr, false);
+-    if (j.is_discarded() || !j.is_object()) return "needs setup (its plugin.json is damaged)";
+-    char want[24];
+-    std::snprintf(want, sizeof want, "%016llx", static_cast<unsigned long long>(mods_plugin_inputs_stamp(m.dir)));
+-    if (field(j, "inputs", "", 32) != want) return "needs setup (its code changed since it was built)";
+-    std::error_code ec;
+-    if (!std::filesystem::is_regular_file(dir / kPluginFile, ec)) return std::string("needs setup (no ") + kPluginFile + " built)";
+-    return "";
++    rac::content::BuildWords w;
++    w.record = "plugin.json";
++    w.versioned = false;
++    w.none = "needs setup (its code is not built: run the setup)";
++    w.damaged = "needs setup (its plugin.json is damaged)";
++    w.changed = "needs setup (its code changed since it was built)";
++    w.missing = "needs setup (no {file} built)";
++    return rac::content::build_check(dir, build_record(dir / "plugin.json", nullptr), 0, mods_plugin_inputs_stamp(m.dir), {kPluginFile}, w);
+ }
+ 
+ // orig: (none) — enhancement (mods.h)
+@@ -449,27 +445,6 @@
+ }
+ 
+ // orig: (none) — enhancement (mods.h)
+-std::string mods_level_build_check(const ModInfo& m) {
+-    const std::filesystem::path dir = mods_level_build_dir(m.folder);
+-    std::ifstream f(dir / "build.json", std::ios::binary);
+-    if (!f) return "needs setup (no build in " + dir.generic_string() + ": run the setup)";
+-    std::stringstream ss;
+-    ss << f.rdbuf();
+-    const nlohmann::json j = nlohmann::json::parse(ss.str(), nullptr, false);
+-    if (j.is_discarded() || !j.is_object()) return "needs setup (its build.json is damaged)";
+-    const auto v = j.find("composer");
+-    if (v == j.end() || !v->is_number_integer() || v->get<int64_t>() != kLevelComposerVersion) return "needs setup (built by another version)";
+-    char want[24];
+-    std::snprintf(want, sizeof want, "%016llx", static_cast<unsigned long long>(mods_level_inputs_stamp(m.dir)));
+-    if (field(j, "inputs", "", 32) != want) return "needs setup (the mod's files changed since its build)";
+-    for (const char* file : {"data.wad", "gameplay.bin"}) {
+-        std::error_code ec;
+-        if (!std::filesystem::is_regular_file(dir / file, ec)) return std::string("needs setup (its build has no ") + file + ")";
+-    }
+-    return "";
+-}
+-
+-// orig: (none) — enhancement (mods.h)
+ std::vector<const ModInfo*> mods_levels() {
+     std::vector<const ModInfo*> out;
+     for (const ModInfo& m : g_mods)
+--- a/src/setup/level_compose.cpp
++++ b/src/setup/level_compose.cpp
+@@ -2,6 +2,7 @@
+ // level_file.h, level_gameplay.h, level_collision.h); which parts of the base level are kept follows what the game's
+ // level setup (src/game/ovl/level_setup.cpp, level_load.cpp) reads.
+ #include "level_compose.h"
++#include "mod_cookers.h"
+ 
+ #include "level_music.h"
+ #include "level_pictures.h"
+@@ -14,6 +15,7 @@
+ #include <formats/scene_wad.h>
+ #include <formats/wad_encode.h>
+ #include <formats/world_mrp.h>
++#include <io/asset_paths.h>
+ #include <game/enhance/pool.h>
+ #include <platform/platform.h>
+ #include <runtime/kernel/disc.h>
+@@ -3312,8 +3314,27 @@
+ 
+ }  // namespace
+ 
+-// orig: (host) see level_compose.h
++// orig: (host) see level_compose.h: the setup's entry, through the engine's cooker interface (mod_cookers.h): the check
++// first (unless `force`), then the level cooker's cook, which is compose_level_build below
+ bool compose_level_mod(const std::string& folder, bool force) {
++    if (!force) {
++        ModInfo m;
++        m.folder = folder;
++        m.dir = mods_dir() / folder;
++        if (mods_manifest_read(m) && m.level && mods_level_build_check(m).empty()) {
++            std::cout << "[compose] " << folder << ": up to date\n";
++            return true;
++        }
++    }
++    rac::content::CookRequest r;
++    r.mod_dir = mods_dir() / folder;
++    r.build_dir = mods_level_build_dir(folder);
++    r.data_root = io::asset_path("");
++    return level_cooker().cook(r).ok;
++}
++
++// orig: (host) see level_compose.h
++bool compose_level_build(const std::string& folder) {
+     ModInfo m;
+     m.folder = folder;
+     m.dir = mods_dir() / folder;
+@@ -3326,10 +3347,6 @@
+         return false;
+     }
+     const fs::path out_dir = mods_level_build_dir(folder);
+-    if (!force && mods_level_build_check(m).empty()) {
+-        std::cout << "[compose] " << folder << ": up to date\n";
+-        return true;
+-    }
+     Log log;
+     log.say(fmt("%s: the level \"%s\" (format %d) on level %d", folder.c_str(), m.level_id.c_str(), m.level_format, m.level_base));
+     const fs::path ldir = m.dir / "level";
+--- a/src/setup/level_compose.h
++++ b/src/setup/level_compose.h
+@@ -31,6 +31,9 @@
+ // on stderr) when it cannot be.
+ bool compose_level_mod(const std::string& folder, bool force);
+ 
++// orig: (host) the composer itself: mods/<folder> composed into its build, always (the level cooker's cook, mod_cookers.h)
++bool compose_level_build(const std::string& folder);
++
+ // orig: (host) every level mod in mods/ composed whose build is missing or old (`force`: all). False when one failed.
+ bool compose_level_mods(bool force);
+ 
+--- a/src/setup/mod_plugins.cpp
++++ b/src/setup/mod_plugins.cpp
+@@ -1,6 +1,8 @@
+ // See mod_plugins.h. Not a port: our own tool.
+ #include "mod_plugins.h"
++#include "mod_cookers.h"
+ 
++#include <io/asset_paths.h>
+ #include <runtime/kernel/mods.h>
+ 
+ #include <algorithm>
+@@ -67,8 +69,27 @@
+ 
+ }  // namespace
+ 
+-// orig: (host) see mod_plugins.h
++// orig: (host) see mod_plugins.h: the setup's entry, through the engine's cooker interface (mod_cookers.h)
+ bool build_mod_plugin(const std::string& folder, bool force) {
++    std::error_code ec;
++    if (!force && fs::is_directory(mods_dir() / folder / "plugin", ec)) {
++        ModInfo m;
++        m.folder = folder;
++        m.dir = mods_dir() / folder;
++        if (mods_plugin_build_check(m).empty()) {
++            std::cout << "[plugin] " << folder << ": up to date\n";
++            return true;
++        }
++    }
++    rac::content::CookRequest r;
++    r.mod_dir = mods_dir() / folder;
++    r.build_dir = mods_level_build_dir(folder) / "plugin";
++    r.data_root = io::asset_path("");
++    return plugin_cooker().cook(r).ok;
++}
++
++// orig: (host) see mod_plugins.h
++bool build_plugin_now(const std::string& folder) {
+     ModInfo m;
+     m.folder = folder;
+     m.dir = mods_dir() / folder;
+@@ -79,10 +100,6 @@
+     std::error_code ec;
+     const fs::path src = m.dir / "plugin";
+     if (!fs::is_directory(src, ec)) return fail("no plugin/ folder");
+-    if (!force && mods_plugin_build_check(m).empty()) {
+-        std::cout << "[plugin] " << folder << ": up to date\n";
+-        return true;
+-    }
+     const fs::path out = fs::absolute(mods_level_build_dir(folder) / "plugin", ec);
+     const fs::path work = fs::absolute(mods_level_build_dir(folder) / "plugin-build", ec);
+     fs::remove_all(out, ec);
+--- a/src/setup/mod_plugins.h
++++ b/src/setup/mod_plugins.h
+@@ -14,6 +14,9 @@
+ // orig: (host) mods/<folder>'s plugin built (`force`: even when current); false (said on stderr) when it cannot be
+ bool build_mod_plugin(const std::string& folder, bool force);
+ 
++// orig: (host) the builder itself: mods/<folder>'s plugin built, always (the plugin cooker's cook, mod_cookers.h)
++bool build_plugin_now(const std::string& folder);
++
+ // orig: (host) every mod's plugin in mods/ built whose build is missing or old (`force`: all); false when one failed
+ bool build_mod_plugins(bool force);
+ 
+--- /dev/null
++++ b/src/setup/mod_cookers.h
+@@ -0,0 +1,27 @@
++// The setup's cookers (engine docs/modding.md, step M4): rac1's level composer (level_compose.h) and plugin builder
++// (mod_plugins.h) behind the engine's cooker interface (engine/src/rac/content/cook.h). The setup's entries
++// (compose_level_mod, build_mod_plugin) and the game's checks (mods_level_build_check, mods_plugin_build_check) go through
++// them: a cooker names its version, the stamp of what it reads, the files a usable build has, and cooks. What they make is
++// what rac1's setup made before, byte for byte (the engine's arena_acceptance.py parity checks it).
++#ifndef RAC1_SETUP_MOD_COOKERS_H
++#define RAC1_SETUP_MOD_COOKERS_H
++
++#if __has_include(<rac/content/cook.h>)
++#include <rac/content/cook.h>
++#else
++#include "../../engine/src/rac/content/cook.h"
++#endif
++
++namespace rac1::setup {
++
++// orig: (host) the level composer as a cooker: "level", version kLevelComposerVersion, its inputs mod.json and level/,
++// its outputs data.wad and gameplay.bin; its cook is compose_level_build (the request's mod folder in mods/, its build
++// in mods_level_build_dir)
++rac::content::Cooker& level_cooker();
++// orig: (host) the plugin builder as a cooker: "plugin", version RAC1_MOD_ABI (not checked: a plugin of an older ABI
++// still loads), its inputs plugin/, its output the library; its cook is build_plugin_now
++rac::content::Cooker& plugin_cooker();
++
++}  // namespace rac1::setup
++
++#endif
+--- /dev/null
++++ b/src/setup/mod_cookers.cpp
+@@ -0,0 +1,87 @@
++// See mod_cookers.h.
++#include "mod_cookers.h"
++
++#include "level_compose.h"
++#include "mod_plugins.h"
++
++#include <runtime/kernel/mods.h>
++
++#include <filesystem>
++#include <iostream>
++#include <string>
++#include <vector>
++
++#include "../../sdk/rac1_mod.h"
++
++namespace rac1::setup {
++
++namespace fs = std::filesystem;
++
++namespace {
++
++// the request's mod folder, when it is a folder of mods/ and its build goes where the game reads it: the folder's name
++bool request_folder(const rac::content::CookRequest& r, const fs::path& build, std::string& folder, rac::content::CookResult& out) {
++    folder = r.mod_dir.filename().string();
++    std::error_code ec;
++    if (folder.empty() || !fs::equivalent(r.mod_dir.parent_path(), mods_dir(), ec)) {
++        out.log = r.mod_dir.generic_string() + ": not a folder of " + mods_dir().generic_string();
++        return false;
++    }
++    if (fs::absolute(r.build_dir, ec).lexically_normal() != fs::absolute(build, ec).lexically_normal()) {
++        out.log = r.build_dir.generic_string() + ": the game reads this mod's build from " + build.generic_string();
++        return false;
++    }
++    return true;
++}
++
++class LevelCooker final : public rac::content::Cooker {
++public:
++    const char* name() const override { return "level"; }
++    std::int64_t version() const override { return kLevelComposerVersion; }
++    std::uint64_t inputs(const fs::path& mod_dir) const override { return mods_level_inputs_stamp(mod_dir); }
++    std::vector<std::string> outputs() const override { return {"data.wad", "gameplay.bin"}; }
++    rac::content::CookResult cook(const rac::content::CookRequest& r) override {
++        rac::content::CookResult out;
++        std::string folder;
++        if (!request_folder(r, mods_level_build_dir(r.mod_dir.filename().string()), folder, out)) {
++            std::cerr << "[compose] " << out.log << "\n";
++            return out;
++        }
++        out.ok = compose_level_build(folder);
++        out.log = (r.build_dir / "compose.log").generic_string();
++        return out;
++    }
++};
++
++class PluginCooker final : public rac::content::Cooker {
++public:
++    const char* name() const override { return "plugin"; }
++    std::int64_t version() const override { return RAC1_MOD_ABI; }
++    std::uint64_t inputs(const fs::path& mod_dir) const override { return mods_plugin_inputs_stamp(mod_dir); }
++    std::vector<std::string> outputs() const override { return {kPluginFile}; }
++    rac::content::CookResult cook(const rac::content::CookRequest& r) override {
++        rac::content::CookResult out;
++        std::string folder;
++        if (!request_folder(r, mods_level_build_dir(r.mod_dir.filename().string()) / "plugin", folder, out)) {
++            std::cerr << "[plugin] " << out.log << "\n";
++            return out;
++        }
++        out.ok = build_plugin_now(folder);
++        out.log = (r.build_dir / "build.log").generic_string();
++        return out;
++    }
++};
++
++}  // namespace
++
++rac::content::Cooker& level_cooker() {
++    static LevelCooker c;
++    return c;
++}
++
++rac::content::Cooker& plugin_cooker() {
++    static PluginCooker c;
++    return c;
++}
++
++}  // namespace rac1::setup
