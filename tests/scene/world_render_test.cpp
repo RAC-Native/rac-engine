@@ -952,6 +952,15 @@ void ui(gpu::Device& dev) {
     deep(48, 0x80000080u, 0.5f, true, true);         // red
     deep(48, 0x80008000u, 0.75f, true, false);       // green before it, hiding nothing
     deep(48, 0x80800000u, 0.625f, true, false, true);  // blue between the two
+    // (a thing whose left half alone hides what comes after; and one as much there as it is told)
+    UiBatch& half = add(16, 40, 0x80808080u, Mix::Covers, Side::Middle, 0, 2, 4);  // (blue, then a quarter of white)
+    half.writes_depth = true, half.depth_cut = 0.5f;
+    for (std::size_t i = v.size() - 6; i < v.size(); ++i) v[i].depth = 0.5f;
+    UiBatch& under = add(16, 40, 0x80800080u, Mix::Solid);
+    under.tests_depth = true;
+    for (std::size_t i = v.size() - 6; i < v.size(); ++i) v[i].depth = 0.25f;
+    UiBatch& told = add(48, 40, 0x00808080u, Mix::Covers);
+    told.opacity = 0.25f;
     const std::size_t of_sheet = b.size();
     UiBatch& fill = add(32, 46, 0x80800080u, Mix::Covers, Side::Fill);
     for (std::size_t i = v.size() - 6; i < v.size(); ++i) v[i].at[0] = v[i].at[0] < 32 ? 0.0f : 64.0f, v[i].at[1] = v[i].at[1] < 46 ? 46.0f : 48.0f;
@@ -992,6 +1001,8 @@ void ui(gpu::Device& dev) {
             check(is(at(6, 40), 0, 0, 255) && is(at(10, 40), 0, 0, 0), "cut where there is little of it");
             check(is(at(27.5f, 40), 255, 0, 0), "a cell keeps its neighbour out");
             check(is(at(40, 40), 0, 64, 0, 3) && is(at(56, 40), 255, 0, 0), "one's colour, the other's alpha");
+            check(is(at(14, 40), 0, 0, 255) && is(at(18, 40), 255, 0, 255), "the depth of a part of it alone");
+            check(is(at(48, 40), 64, 64, 64, 3), "as much of it as it is told");
             check(is(at(0.5f, 47, Side::Fill), 255, 0, 255) && is(at(63.5f, 47, Side::Fill), 255, 0, 255), "from side to side");
             const UiPlace m = ui_place(list, Side::Middle, w, h), l = ui_place(list, Side::Left, w, h);
             check(std::abs(m.x[0] - std::abs(m.y[0])) < 1.0e-4f * m.x[0], "the sheet keeps its shape");

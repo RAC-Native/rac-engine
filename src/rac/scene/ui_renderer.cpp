@@ -17,7 +17,8 @@ enum : std::uint32_t { kTextureColour = 1, kTextureAlpha = 2, kVertexColour = 4,
 struct Push {  // ui.vert's and ui.frag's
     float place[4];  // the sheet to clip space: x * [0] + [1], y * [2] + [3]
     float cut;
-    std::uint32_t flags, layer, rest;
+    std::uint32_t flags, layer;
+    float opacity;
 };
 }  // namespace
 
@@ -77,20 +78,30 @@ bool UiRenderer::draw(const gpu::Rect& area, const UiDrawList& list) {
         using Mix = UiBatch::Mix;
         Push push{};
         push.place[0] = 2 * p.x[0] / w, push.place[1] = 2 * p.x[1] / w - 1, push.place[2] = 2 * p.y[0] / h, push.place[3] = 2 * p.y[1] / h - 1;
-        push.cut = s.cut;
+        push.opacity = s.opacity;
         push.flags = (t != nullptr && s.texture_colour ? kTextureColour : 0u) | (t != nullptr && s.texture_alpha ? kTextureAlpha : 0u) |
                      (s.vertex_colour || t == nullptr || !s.texture_colour ? kVertexColour : 0u) | (s.mix == Mix::Solid ? kSolid : 0u) | (s.mix == Mix::Adds || s.mix == Mix::Takes ? kAdds : 0u);
         push.layer = t != nullptr ? t->layer : 0;
-        std::memcpy(b.push, &push, sizeof push);
         const Texture in = t != nullptr ? t->in : Texture{};
         b.texture = in.image, b.sampler = in.sampler;
         const bool takes = s.mix == Mix::Takes;
         // (VkCompareOp + 1: less 1, less or equal 3, greater 4, greater or equal 6, always 7)
         const int nearer = s.nearer_alone ? (list.reversed_depth ? 4 : 1) : list.reversed_depth ? 6 : 3;
         key.depth_test = static_cast<std::uint8_t>(s.tests_depth ? nearer + 1 : s.writes_depth ? 7 + 1 : 0);
-        key.depth_write = s.writes_depth ? 1 : 0;
         key.blend_op = takes ? 2 : 0, key.alpha_op = takes ? 1 : 0, key.dst = takes ? 1 : kOneMinusSrcAlpha;  // (VkBlendOp: what is behind less this; the alpha as ever)
-        ok &= r.dev.draw(key, b, at.first + s.first, s.count);
+        const auto pass = [&](float cut, bool colour, bool depth) {
+            push.cut = cut;
+            std::memcpy(b.push, &push, sizeof push);
+            key.write_mask = colour ? 0xf : 0, key.depth_write = depth ? 1 : 0;
+            ok &= r.dev.draw(key, b, at.first + s.first, s.count);
+        };
+        if (s.writes_depth && s.depth_cut > s.cut) {  // (the depth of fewer pixels, then the colour of those it did not hide)
+            pass(s.depth_cut, false, true);
+            if (s.tests_depth) key.depth_test = static_cast<std::uint8_t>((list.reversed_depth ? 6 : 3) + 1);
+            pass(s.cut, true, false);
+        } else {
+            pass(s.cut, true, s.writes_depth);
+        }
     }
     r.dev.set_scissor(area);
     return ok;

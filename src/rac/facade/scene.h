@@ -245,6 +245,8 @@ struct UiBatch {
     // among what is in the picture already (a mark over a thing in the world): hidden by what is nearer, hiding what comes after
     bool tests_depth = false, writes_depth = false;
     bool nearer_alone = false;   // what is as near hides it too
+    float depth_cut = 0;         // the depth written only where the alpha is this much (the colour wherever `cut` lets it)
+    float opacity = -1;          // from 0: how much of it there is, whatever the vertices and the texture say (the cuts go by theirs)
     float clip[4] = {-1.0e30f, -1.0e30f, 1.0e30f, 1.0e30f};  // x, y to x, y on the sheet, moved as the batch is
 };
 struct UiDrawList {
