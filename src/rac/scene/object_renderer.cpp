@@ -58,7 +58,7 @@ void cull_objects(std::span<const Object> objects, const View& view, ObjectList&
         if (z + r <= view.near_z || z - r > scaled(o.distance, view.draw_distance)) continue;
         if (view.tan_x * z - std::fabs(along(view.right)) < -kx * r || view.tan_y * z - std::fabs(along(view.up)) < -ky * r) continue;
         const bool far = z > scaled(o.far_model, view.lod_distance);
-        kept.push_back({static_cast<std::uint32_t>(i), o.model, static_cast<std::uint8_t>(far), (o.flags & kObjectTranslucent) != 0 || o.opacity < 1.0f, z});
+        kept.push_back({static_cast<std::uint32_t>(i), o.model, static_cast<std::uint8_t>(far), (o.flags & (kObjectTranslucent | kObjectInOrder)) != 0 || o.opacity < 1.0f, z});
     }
     // (the order is a whole one, so that the same objects give the same list)
     std::sort(kept.begin(), kept.end(), [order](const Kept& a, const Kept& b) {
@@ -259,21 +259,24 @@ bool ObjectRenderer::draw(const View& view, const ObjectList& list) {
         for (const ObjectGroup& g : list.groups) {
             if (g.mixed != (pass == 3) || g.model >= r.models.size()) continue;
             const Mesh& m = r.models[g.model];
-            const bool hides = !g.mixed || (r.objects[list.items[g.first]].flags & kObjectHidesNothing) == 0;
+            const Object& first = r.objects[list.items[g.first]];
+            const bool hides = !g.mixed || (first.flags & kObjectHidesNothing) == 0;
+            const bool in_order = g.mixed && hides && (first.flags & kObjectInOrder) != 0 && first.opacity >= 1.0f;
             const Mesh::Span& part = m.part[g.part != 0 && m.part[1].count != 0 ? 1 : 0];
-            for (std::uint32_t k = part.first; k < part.first + part.count; ++k) {
-                const Range& a = r.ranges[k];
+            for (std::uint32_t n = 0; n < part.count * (in_order ? 2 : 1); ++n) {
+                const Range& a = r.ranges[part.first + (in_order ? n / 2 : n)];
                 const bool cutout = a.surface == Surface::Cutout, blend = a.surface == Surface::Blend;
+                if (in_order && n % 2 != 0 && !cutout) continue;  // (a cutout's are two draws: what covers, then what mixes)
                 if (!g.mixed && !(blend ? pass == 2 : cutout ? pass >= 1 : pass == 0)) continue;
-                const bool fringe = pass == 2 && cutout;
+                const bool fringe = cutout && (in_order ? n % 2 != 0 : pass == 2);
                 gpu::PipeKey key;
-                const bool covers = cutout && !g.mixed;
+                const bool covers = cutout && (!g.mixed || in_order);
                 key.vs = lit ? r.lit + kLitObjectVert : r.vert;
                 key.fs = lit ? r.lit + (fringe ? kLitObjectFringeFrag : covers ? kLitObjectCutoutFrag : kLitObjectFrag)
                              : r.world + (fringe ? kWorldFringeFrag : covers ? kWorldCutoutFrag : kWorldFrag);
                 key.depth_test = depth_test_of(view);
                 // (a mixed object hides its own far side, as the original's: only what its textures let through does not cover)
-                key.depth_write = hides && !blend && !fringe && !(g.mixed && cutout);
+                key.depth_write = hides && !blend && !fringe && !(g.mixed && cutout && !in_order);
                 key.cull = a.two_sided ? 0 : 1;
                 if (pass != 0) key.blend = 1, key.src = kSrcAlpha, key.dst = kOneMinusSrcAlpha, key.src_a = 0, key.dst_a = 1;
                 b.texture = r.textures[a.texture].image;
