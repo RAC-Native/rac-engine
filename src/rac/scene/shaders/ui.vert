@@ -5,7 +5,7 @@ struct Vertex {
     float uv[2];
     float cell[4];
     uint rgba;
-    uint rest;
+    float depth;
 };
 layout(std430, binding = 0) readonly buffer Vertices { Vertex vertices[]; };
 layout(push_constant) uniform Push {
@@ -19,7 +19,7 @@ layout(location = 2) flat out vec4 cell;
 
 void main() {
     uint i = gl_VertexIndex;
-    gl_Position = vec4(vertices[i].at[0] * place.x + place.y, vertices[i].at[1] * place.z + place.w, 0.0, 1.0);
+    gl_Position = vec4(vertices[i].at[0] * place.x + place.y, vertices[i].at[1] * place.z + place.w, vertices[i].depth, 1.0);
     uv = vec2(vertices[i].uv[0], vertices[i].uv[1]);
     colour = unpackUnorm4x8(vertices[i].rgba) * (255.0 / 128.0);
     cell = vec4(vertices[i].cell[0], vertices[i].cell[1], vertices[i].cell[2], vertices[i].cell[3]);

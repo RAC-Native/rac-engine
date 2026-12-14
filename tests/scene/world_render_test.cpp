@@ -933,20 +933,34 @@ void ui(gpu::Device& dev) {
     plain.texture_colour = false;
     UiBatch& own = add(56, 40, 0x80000000u, Mix::Covers, Side::Middle, 0, 0, 1);  // the texture's colour as it is
     own.vertex_colour = false;
+    const auto deep = [&](float x, std::uint32_t rgba, float depth, bool tests, bool writes, bool nearer = false) {
+        UiBatch& s = add(x, 8, rgba, Mix::Solid);
+        s.tests_depth = tests, s.writes_depth = writes, s.nearer_alone = nearer;
+        for (std::size_t i = v.size() - 6; i < v.size(); ++i) v[i].depth = depth;
+    };
+    deep(24, 0x80808080u, 0.5f, false, true);        // white, which hides
+    deep(24, 0x80000080u, 0.4f, true, true);         // red behind it
+    deep(24, 0x80008000u, 0.5f, true, true);         // green as near
+    deep(24, 0x80800000u, 0.5f, true, true, true);   // blue, for which that is not enough
+    deep(48, 0x80000080u, 0.5f, true, true);         // red
+    deep(48, 0x80008000u, 0.75f, true, false);       // green before it, hiding nothing
+    deep(48, 0x80800000u, 0.625f, true, false, true);  // blue between the two
     const std::size_t of_sheet = b.size();
     UiBatch& fill = add(32, 46, 0x80800080u, Mix::Covers, Side::Fill);
     for (std::size_t i = v.size() - 6; i < v.size(); ++i) v[i].at[0] = v[i].at[0] < 32 ? 0.0f : 64.0f, v[i].at[1] = v[i].at[1] < 46 ? 46.0f : 48.0f;
     (void)fill;
+    std::vector<UiVertex> other_way = v;
+    for (UiVertex& a : other_way) a.depth = 1 - a.depth;
     const gpu::Rect areas[] = {{0, 0, W, H}, {W / 2 - H / 4, 0, H / 2, H}, {W / 2, H / 2, W / 2, H / 2}};  // wide, narrow, a corner
     for (const gpu::Rect& area : areas)
         for (int slot = 0; slot < 2; ++slot) {
             UiDrawList list;
             list.width = 64, list.height = 48, list.spread = slot == 0 ? 1.0f : 0.5f, list.rows_up = area.x != 0 && slot == 1;
-            list.vertices = v, list.batches = b;
+            list.reversed_depth = slot == 0, list.vertices = slot == 0 ? v : other_way, list.batches = b;
             dev.wait_slot(slot);
             dev.begin_slot(slot);
             r.begin_frame(slot);
-            const float clear[4] = {0, 0, 0, 1}, far = 0;
+            const float clear[4] = {0, 0, 0, 1}, far = slot == 0 ? 0.0f : 1.0f;
             dev.begin_rendering(t.target, t.depth, clear, &far);
             check(r.draw(area, list), "the interface drawn");
             list.batches = {b.data() + of_sheet, 1};
@@ -964,6 +978,7 @@ void ui(gpu::Device& dev) {
             };
             check(is(at(8, 8, Side::Left), 255, 0, 0) && is(at(56, 8, Side::Right), 0, 255, 0), "what belongs to a side");
             check(is(at(32, 8), 128, 0, 127, 3), "the middle, one over the other");
+            check(is(at(24, 8), 0, 255, 0) && is(at(48, 8), 0, 0, 255), "among the depths of the picture");
             check(is(at(5, 24), 255, 0, 0) && is(at(7, 24), 0, 255, 0) && is(at(9, 24), 0, 0, 255) && is(at(11, 24), 64, 64, 64, 3), "a texture");
             check(is(at(24, 24), 255, 255, 127, 3) && is(at(40, 24), 128, 128, 128, 3), "light taken, light added");
             check(is(at(54, 22, Side::Right), 0, 0, 0) && is(at(58, 22, Side::Right), 255, 255, 255) && is(at(58, 26, Side::Right), 0, 0, 0), "a clip that goes with its batch");
