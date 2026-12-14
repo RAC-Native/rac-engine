@@ -21,7 +21,7 @@ struct Vertex {
     Vec3 pos;
     Vec3 morph;                 // what the next detail's shape adds to pos
     float u = 0, v = 0;
-    // three indices of 10 bits from its instance's first colour: its own, then the two whose mean it morphs to
+    // from its instance's first colour: vertex_colours(its own, the two whose mean it morphs to), or vertex_colour(its own, that stays)
     std::uint32_t colours = 0;
     std::uint32_t layer = 0;    // of its range's texture array
 };
@@ -37,7 +37,8 @@ struct TerrainVertex {
     std::uint32_t parents[2] = {}; // in WorldMeshes::terrain; of a coarser detail than its own
 };
 static_assert(sizeof(TerrainVertex) == 40);
-constexpr std::uint32_t vertex_colours(std::uint32_t own, std::uint32_t a, std::uint32_t b) { return own | a << 10 | b << 20; }
+constexpr std::uint32_t vertex_colours(std::uint32_t own, std::uint32_t a, std::uint32_t b) { return own | a << 10 | b << 20; }  // (each under 1024)
+constexpr std::uint32_t vertex_colour(std::uint32_t own) { return own | 1u << 31; }  // (under 2^31)
 
 enum class Surface : std::uint8_t {
     Opaque,
