@@ -3,6 +3,7 @@
 
 #include <rac/ps2/iop_ram.h>
 #include <rac/core/env.h>
+#include <rac/platform/platform.h>
 #include <rac/ps2/snd989_iop.h>
 #include <rac/ps2/snd989_stream.h>
 
@@ -78,8 +79,8 @@ void cdvd_scmd(uint32_t fno, uint32_t send, uint32_t, uint32_t recv, uint32_t rs
             const std::time_t now = net != 0 ? static_cast<std::time_t>(net)
                                     : fixed != nullptr ? static_cast<std::time_t>(std::strtoll(fixed, nullptr, 10)) : std::time(nullptr);
             std::tm t{};
-            if (net != 0) gmtime_r(&now, &t);  // (online: the host's wall time in every time zone)
-            else localtime_r(&now, &t);
+            if (net != 0) ::rac::platform::utc_time(now, &t);  // (online: the host's wall time in every time zone)
+            else ::rac::platform::local_time(now, &t);
             auto bcd = [](int v) { return static_cast<uint8_t>(((v / 10) % 10) << 4 | (v % 10)); };
             const uint8_t c[8] = {0, bcd(t.tm_sec), bcd(t.tm_min), bcd(t.tm_hour), 0, bcd(t.tm_mday), bcd(t.tm_mon + 1), bcd(t.tm_year % 100)};
             for (int k = 0; k < 8; ++k) ee_write<uint8_t>((recv & 0x1fffffffu) + 4 + static_cast<uint32_t>(k), c[k]);
