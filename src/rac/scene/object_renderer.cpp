@@ -1,4 +1,5 @@
 // rac/scene/object_renderer.cpp: see object_renderer.h.
+#include <rac/scene/light.h>
 #include <rac/scene/object_renderer.h>
 #include <rac/scene/view_push.h>
 
@@ -88,6 +89,9 @@ struct ObjectRenderer::Impl {
     std::vector<Range> ranges;
     std::vector<Mesh> models;
     std::vector<Texture> textures;
+    SunLight sun;
+    gpu::ShaderId lit = 0;
+    const gpu::Image* cascades = nullptr;
     float cutout = 0;
     Stats stats;
 
@@ -148,6 +152,7 @@ bool ObjectRenderer::begin_frame(int slot, std::span<const Object> objects, std:
     r.used = 0;
     r.stats = {};
     r.objects = {};
+    r.sun = {};
     Impl::Slot& s = r.slot[static_cast<std::size_t>(slot)];
     r.drop_old(s);
     static_assert(sizeof(Placement) == 48);  // (object.vert's Place)
@@ -174,6 +179,8 @@ bool ObjectRenderer::begin_frame(int slot, std::span<const Object> objects, std:
     return true;
 }
 
+void ObjectRenderer::set_light(const SunLight& sun, gpu::ShaderId lit, const gpu::Image* cascades) { p_->sun = sun, p_->lit = lit, p_->cascades = cascades; }
+
 bool ObjectRenderer::draw(const View& view, const ObjectList& list) {
     Impl& r = *p_;
     if (r.vertices == nullptr || r.objects.empty() || list.items.empty()) return true;
@@ -195,6 +202,9 @@ bool ObjectRenderer::draw(const View& view, const ObjectList& list) {
     b.buffers[0] = r.vertices, b.buffers[1] = s.objects, b.buffers[2] = s.joints, b.buffers[3] = s.seen;
     b.push_size = sizeof push;
     std::memcpy(b.push, &push, sizeof push);
+    const bool lit = r.sun.on;
+    const LightData light = light_data(r.sun, view);
+    if (lit) bind_light(b, light, r.cascades);
     // what covers, then the cutouts, then what mixes: the opaque objects' parts first, then the mixed objects whole
     for (int pass = 0; pass < 4; ++pass)
         for (const ObjectGroup& g : list.groups) {
@@ -208,8 +218,10 @@ bool ObjectRenderer::draw(const View& view, const ObjectList& list) {
                 if (!g.mixed && !(blend ? pass == 2 : cutout ? pass >= 1 : pass == 0)) continue;
                 const bool fringe = pass == 2 && cutout;
                 gpu::PipeKey key;
-                key.vs = r.vert;
-                key.fs = r.world + (fringe ? kWorldFringeFrag : cutout && !g.mixed ? kWorldCutoutFrag : kWorldFrag);
+                const bool covers = cutout && !g.mixed;
+                key.vs = lit ? r.lit + kLitObjectVert : r.vert;
+                key.fs = lit ? r.lit + (fringe ? kLitObjectFringeFrag : covers ? kLitObjectCutoutFrag : kLitObjectFrag)
+                             : r.world + (fringe ? kWorldFringeFrag : covers ? kWorldCutoutFrag : kWorldFrag);
                 key.depth_test = depth_test_of(view);
                 // (a mixed object hides its own far side, as the original's: only what its textures let through does not cover)
                 key.depth_write = hides && !blend && !fringe && !(g.mixed && cutout);

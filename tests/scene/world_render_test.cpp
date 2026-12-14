@@ -1,5 +1,6 @@
 // tests/scene/world_render_test.cpp: rac/scene/world_renderer.h and object_renderer.h on a headless Vulkan device, a made-up level's pixels looked at.
 // world_render_test <dir of the .spv> <GPU index> [bench]; run_gpu.sh builds and runs it.
+#include <rac/scene/light.h>
 #include <rac/scene/object_renderer.h>
 #include <rac/scene/shadow_renderer.h>
 #include <rac/scene/effect_renderer.h>
@@ -30,6 +31,7 @@ std::vector<char> file(const std::string& p) {
     std::ifstream f(p, std::ios::binary);
     return {std::istreambuf_iterator<char>(f), {}};
 }
+constexpr gpu::ShaderId kLitFirst = 80;
 constexpr std::uint32_t W = 160, H = 90;
 constexpr float kAspect = static_cast<float>(W) / static_cast<float>(H);
 constexpr std::uint32_t kWhite = 0x80808080u, kRed = 0x80000080u, kGreen = 0x80008000u, kBlue = 0x80800000u;
@@ -95,6 +97,8 @@ struct Bench {
     gpu::Buffer *staging, *back;
     std::uint32_t w, h;
     int at = 0;
+    SunLight sun;  // (frame, objects: handed to the renderer when it is on)
+    const gpu::Image* cascades = nullptr;
     Bench(gpu::Device& d, std::uint32_t w_, std::uint32_t h_) : dev(d), w(w_), h(h_) {
         target = dev.make_image(gpu::ImageKind::Target, w, h, 1, 1);
         depth = dev.make_image(gpu::ImageKind::Depth, w, h, 1, 1);
@@ -121,6 +125,7 @@ struct Bench {
         dev.wait_slot(at);
         dev.begin_slot(at);
         r.begin_frame(at, relit, wind);
+        if (sun.on) r.set_light(sun, kLitFirst, cascades);
         const float clear[4] = {0, 0, 0, 1}, far = v.depth.reversed ? 0.0f : 1.0f;
         dev.pass_begin(0, "world");
         dev.begin_rendering(target, depth, clear, &far);
@@ -140,6 +145,7 @@ struct Bench {
         dev.wait_slot(at);
         dev.begin_slot(at);
         if (!r.begin_frame(at, o, joints)) check(false, "begin_frame");
+        if (sun.on) r.set_light(sun, kLitFirst, cascades);
         const float clear[4] = {0, 0, 0, 1}, far = 0.0f;
         dev.pass_begin(0, "objects");
         dev.begin_rendering(target, depth, clear, &far);
@@ -166,6 +172,34 @@ struct Bench {
         if (px < w && py < h) std::memcpy(&c, back->ptr + std::size_t{4} * (std::size_t{py} * w + px), 4);
         return c;
     }
+};
+// The sun behind the eye (towards -z) and what it meets first: everything left of x 0 is hidden, and all that only the far cascade
+// holds. The near one, 16 to a side, fills a quarter of its layer; the far one is 128 to a side
+struct Cascades {
+    static constexpr std::uint32_t kSide = 64;
+    gpu::Device& dev;
+    gpu::Image* map;
+    explicit Cascades(gpu::Device& d, SunLight& sun) : dev(d), map(d.make_image(gpu::ImageKind::DepthLayers, kSide, kSide, 2, 1)) {
+        gpu::Buffer* b = dev.make_buffer(gpu::BufferKind::Staging, std::uint64_t{4} * kSide * kSide * 2);
+        std::vector<float> z(kSide * kSide * 2, 0.0f);
+        for (std::uint32_t y = 0; y < kSide; ++y)
+            for (std::uint32_t x = 16; x < 32; ++x) z[y * kSide + x] = 1.0f;
+        std::memcpy(b->ptr, z.data(), z.size() * 4);
+        dev.begin_slot(0);
+        for (std::uint32_t k = 0; k < 2; ++k) dev.upload_image(map, k, 0, b, std::uint64_t{4} * kSide * kSide * k);
+        dev.sample(map);
+        dev.submit_slot(0);
+        dev.wait_slot(0);
+        dev.destroy(b);
+        sun.cascade_count = 2;
+        for (std::uint32_t k = 0; k < 2; ++k) {
+            SunLight::Cascade& c = sun.cascades[k];
+            const float side = k == 0 ? 16.0f : 128.0f;
+            c.to_map[0] = c.to_map[5] = 1 / side, c.to_map[10] = 0.01f, c.to_map[12] = c.to_map[13] = 0.5f, c.to_map[15] = 1;
+            c.part = k == 0 ? 0.5f : 1.0f, c.texel = side / (static_cast<float>(kSide) * c.part);
+        }
+    }
+    ~Cascades() { dev.wait_idle(), dev.destroy(map); }
 };
 bool is(std::uint32_t c, int r, int g, int b, int tol = 2) {
     const auto near = [&](std::uint32_t v, int want) { return std::abs(static_cast<int>(v & 255u) - want) <= tol; };
@@ -285,6 +319,73 @@ void pixels(gpu::Device& dev) {
     b.eye = {0, 0, 30}, b.forward = {0, 0, -1}, b.right = {-1, 0, 0};
     t.frame(r, L.level(), b);
     check(is(t.at_point(b, {0, 0, 15}), 0, 255, 0), "from behind, the other one is in front");
+
+    // the sun in the place of the colours' key light. What faces the view has the normal 0, 0, -1
+    const auto picture = [&] { return std::vector<std::uint8_t>(t.back->ptr, t.back->ptr + t.back->size); };
+    for (const View& w : {v, o, b}) {
+        t.sun = {};
+        t.frame(r, L.level(), w);
+        const std::vector<std::uint8_t> plain = picture();
+        t.sun.on = true, t.sun.to_sun = {0.6f, 0, 0.8f}, t.sun.to_key = {0, 0, -1}, t.sun.key_colour = {0.5f, 0.5f, 0.5f}, t.sun.key_away = 0.5f, t.sun.strength = 0.7f;
+        t.frame(r, L.level(), w);
+        check(picture() == plain && r.stats().not_drawn == 0, "a sun of no weight: the same picture, byte for byte");
+        t.sun.weight = 1, t.sun.to_sun = t.sun.to_key;
+        t.frame(r, L.level(), w);
+        check(picture() == plain, "a sun where the key light was: the same too");
+    }
+    t.sun.key_colour = {0.25f, 0.25f, 0.25f}, t.sun.to_sun = {0.8660254f, 0, -0.5f}, t.sun.key_away = 0;
+    t.frame(r, L.level(), v);
+    show("red, the sun at 60 degrees", px({0, 0, 10}));
+    check(is(px({0, 0, 10}), 223, 0, 0, 1) && is(px({-5, -0.5f, 15}), 0, 223, 0, 1), "a sun at a slant: an eighth less");
+    t.sun.to_sun = {0, 0, 1}, t.sun.key_away = 0.5f;
+    t.frame(r, L.level(), v);
+    check(is(px({0, 0, 10}), 159, 0, 0, 1), "a sun behind it: its share off, and what the other side lacks");
+    t.sun.weight = 0.5f;
+    t.frame(r, L.level(), v);
+    check(is(px({0, 0, 10}), 207, 0, 0, 1), "at half its weight");
+    t.sun.weight = 1, t.sun.key_away = 0;
+    t.frame(r, L.level(), v);
+    show("cutout, fringe", px({5.5f, 0.7f, 10}));
+    check(is(px({4.5f, 0, 10}), 191, 191, 191, 1) && is(px({5.5f, 0.7f, 10}), 96, 0, 0, 1) && is(px({5.5f, 0, 10}), 96, 96, 0, 1), "a cutout's pixels, both kinds");
+    t.sun.key_colour = {0.25f, 0, 0}, t.sun.to_sun = {0, 0, -1}, t.sun.to_key = {0, 0, 1};
+    t.frame(r, L.level(), v);
+    check(is(px({-5, -0.5f, 15}), 64, 255, 0, 1) && is(px({0.5f, -8, 45}), 64, 0, 255, 1), "light where there was none: a tie, the terrain");
+    t.sun.to_sun = {1, 0, 0};
+    t.frame(r, L.level(), v);
+    show("a far picture from the side", px({-30, 10, 61}));
+    check(is(px({-30, 10, 61}), 60, 0, 255, 1) && is(px({-5, -0.5f, 15}), 0, 255, 0, 1), "a far shrub's picture, turned to the eye");
+    t.sun.to_sun = {0, 0, 1}, t.sun.to_key = {0, 0, -1};
+    t.frame(r, L.level(), b);
+    check(is(t.at_point(b, {0, 0, 15}), 64, 255, 0, 1), "from behind: the side that is seen");
+    t.frame(r, L.level(), o);
+    check(is(low({-5, -0.5f, 15}), 0, 255, 0, 1) && is(low({0, 0, 10}), 191, 0, 0, 1), "the rows from the bottom up");
+    {  // its shadows: a colour of 1, half of it the sun's, loses 0.7 of that half
+        t.sun = {};
+        t.sun.on = true, t.sun.weight = 1, t.sun.strength = 0.7f, t.sun.to_sun = t.sun.to_key = {0, 0, -1}, t.sun.key_colour = {0.5f, 0.5f, 0.5f};
+        t.frame(r, L.level(), v);
+        const std::vector<std::uint8_t> open = picture();
+        const Cascades c(dev, t.sun);
+        t.frame(r, L.level(), v);
+        check(picture() == open && r.stats().not_drawn == 0, "cascades without their image: nothing hides the sun");
+        t.cascades = c.map;
+        t.frame(r, L.level(), v);
+        show("hidden", px({-0.9f, 0, 10})), show("seen", px({0.9f, 0, 10})), show("at the edge", px({0.95f, 0, 10}));
+        check(is(px({-0.9f, 0, 10}), 166, 0, 0, 1) && is(px({0.9f, 0, 10}), 255, 0, 0, 1), "the sun hidden, and seen");
+        const std::uint32_t half = px({0.03f, 0, 10});
+        check((half & 255) > 195 && (half & 255) < 225, "between them a soft edge");
+        check(is(px({-5, -0.5f, 15}), 0, 166, 0, 1) && is(px({4.5f, 0, 10}), 255, 255, 255, 1), "elsewhere in the near cascade");
+        check(is(px({0.5f, -8.5f, 45}), 0, 0, 166, 1), "past the near cascade, the far one: the terrain");
+        t.sun.weight = 0.5f;
+        t.frame(r, L.level(), v);
+        check(is(px({-0.9f, 0, 10}), 210, 0, 0, 1), "at half its weight, half the shadow");
+        t.sun.weight = 1, t.sun.to_sun = {0, 0, 1}, t.sun.key_away = 0.5f;
+        t.frame(r, L.level(), v);
+        check(is(px({-0.9f, 0, 10}), 64, 0, 0, 1) && is(px({0.9f, 0, 10}), 64, 0, 0, 1), "turned away from the sun: no shadow on it");
+        t.cascades = nullptr;
+    }
+    t.sun = {};
+    t.frame(r, L.level(), v);
+    check(is(px({0, 0, 10}), 255, 0, 0), "and none again");
 
     const std::uint32_t blue[1] = {kBlue};
     const Relit relit[1] = {{0, blue}};
@@ -456,6 +557,33 @@ void objects(gpu::Device& dev) {
     for (Object& k : o) k.views = 0xff;
     t.objects(r, o, joints, {&f, 1});
     check(is(px({-5, 0, 12}), 128, 0, 128), "the fog");
+
+    // the enhanced lighting's sun hides an object's first light, not its others nor a tint
+    t.objects(r, o, joints, {&v, 1});
+    const std::vector<std::uint8_t> unlit(t.back->ptr, t.back->ptr + t.back->size);
+    t.sun.on = true, t.sun.strength = 0.7f, t.sun.to_sun = t.sun.to_key = {0, 0, -1};
+    const Cascades c(dev, t.sun);
+    t.cascades = c.map;
+    t.objects(r, o, joints, {&v, 1});
+    check(std::equal(unlit.begin(), unlit.end(), t.back->ptr) && r.stats().not_drawn == 0, "a sun of no weight: the same objects, byte for byte");
+    t.sun.weight = 1;
+    std::vector<Object> sunny;
+    for (const Vec3& at : {Vec3{-3, 0, 12}, Vec3{3, 0, 12}, Vec3{7.04f, 3, 14}, Vec3{-3, -4, 12}, Vec3{-3, 4, 12}}) {
+        sunny.push_back(object(0, at));
+        sunny.back().ambient = {0.25f, 0.25f, 0.25f};
+        sunny.back().lights[0] = {{0, 0, -1}, {0.5f, 0.5f, 0.5f}};
+        sunny.back().lights[1] = {{0, 0, -1}, {0, 0, 0.25f}};
+    }
+    sunny[3].model = 3, sunny[3].tint = kGreen, sunny[4].model = 4;
+    t.objects(r, sunny, {}, {&v, 1});
+    show("an object in the shadow", px({-3, 0, 12}));
+    show("between two cascades", px({7.04f, 3, 14}));
+    check(is(px({-3, 0, 12}), 102, 102, 166, 1) && is(px({3, 0, 12}), 191, 191, 255, 1), "an object hidden from the sun, and one it sees");
+    check(is(px({7.04f, 3, 14}), 147, 147, 210, 6), "between the two cascades, some of each");
+    check(is(px({-3, -4, 12}), 0, 255, 0, 1), "a tint has no shadow");
+    check(is(px({-3.5f, 4, 12}), 102, 102, 166, 1) && is(px({-2.5f, 4, 12}), 51, 0, 0, 1), "a cutout's pixels, both kinds");
+    check(r.stats().not_drawn == 0, "none left out");
+    t.sun = {}, t.cascades = nullptr;
 
     // a crowd of one model: one draw, whatever was drawn before
     std::vector<Object> many;
@@ -1065,8 +1193,21 @@ int main(int argc, char** argv) {
                             sf = file(dir + "/shadow.frag.spv"), kv = file(dir + "/sky.vert.spv"), kf = file(dir + "/sky.frag.spv"),
                             pv = file(dir + "/sky_sprite.vert.spv"), pf = file(dir + "/sky_sprite.frag.spv"), ev = file(dir + "/effect.vert.spv"),
                             ef = file(dir + "/effect.frag.spv"), uv = file(dir + "/surface.vert.spv"), uf = file(dir + "/surface.frag.spv"),
-                            iv = file(dir + "/ui.vert.spv"), ip = file(dir + "/ui.frag.spv");
-    const gpu::ShaderBlob blobs[] = {{1 + kWorldVert, gpu::ShaderStage::Vertex, vs.data(), vs.size()},
+                            iv = file(dir + "/ui.vert.spv"), ip = file(dir + "/ui.frag.spv"), lv = file(dir + "/lit_world.vert.spv"),
+                            lt = file(dir + "/lit_terrain.vert.spv"), ls = file(dir + "/lit_stand_in.vert.spv"), lf = file(dir + "/lit_world.frag.spv"),
+                            lc = file(dir + "/lit_cutout.frag.spv"), lg = file(dir + "/lit_fringe.frag.spv"), lo = file(dir + "/lit_object.vert.spv"),
+                            of = file(dir + "/lit_object.frag.spv"), oc = file(dir + "/lit_object_cutout.frag.spv"), og = file(dir + "/lit_object_fringe.frag.spv");
+    const gpu::ShaderBlob blobs[] = {{kLitFirst + kLitWorldVert, gpu::ShaderStage::Vertex, lv.data(), lv.size()},
+                                     {kLitFirst + kLitTerrainVert, gpu::ShaderStage::Vertex, lt.data(), lt.size()},
+                                     {kLitFirst + kLitStandInVert, gpu::ShaderStage::Vertex, ls.data(), ls.size()},
+                                     {kLitFirst + kLitWorldFrag, gpu::ShaderStage::Fragment, lf.data(), lf.size()},
+                                     {kLitFirst + kLitWorldCutoutFrag, gpu::ShaderStage::Fragment, lc.data(), lc.size()},
+                                     {kLitFirst + kLitWorldFringeFrag, gpu::ShaderStage::Fragment, lg.data(), lg.size()},
+                                     {kLitFirst + kLitObjectVert, gpu::ShaderStage::Vertex, lo.data(), lo.size()},
+                                     {kLitFirst + kLitObjectFrag, gpu::ShaderStage::Fragment, of.data(), of.size()},
+                                     {kLitFirst + kLitObjectCutoutFrag, gpu::ShaderStage::Fragment, oc.data(), oc.size()},
+                                     {kLitFirst + kLitObjectFringeFrag, gpu::ShaderStage::Fragment, og.data(), og.size()},
+                                     {1 + kWorldVert, gpu::ShaderStage::Vertex, vs.data(), vs.size()},
                                      {1 + kWorldFrag, gpu::ShaderStage::Fragment, fs.data(), fs.size()},
                                      {1 + kWorldCutoutFrag, gpu::ShaderStage::Fragment, cs.data(), cs.size()},
                                      {1 + kTerrainVert, gpu::ShaderStage::Vertex, ts.data(), ts.size()},

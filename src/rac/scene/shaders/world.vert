@@ -1,7 +1,11 @@
 #version 450
+#ifdef LIT
+#extension GL_GOOGLE_include_directive : require
+#include "light.glsl"
+#endif
 // The world's vertices (rac/scene/world_renderer.h): read from storage buffers, placed, morphed, lit by the level's colours.
 // TERRAIN: the ground's, whose vertices go one by one, each by its own depth, to the middle of two of the next detail's.
-// STAND_IN: a far shrub's picture, turned to the eye round the vertical.
+// STAND_IN: a far shrub's picture, turned to the eye round the vertical. LIT: the pixels know where they are (light.glsl).
 #ifdef TERRAIN
 struct Vertex { float px, py, pz, u, v; uint colour, layer, detail, parent_a, parent_b; };
 #else
@@ -27,6 +31,9 @@ layout(push_constant) uniform Push {
 layout(location = 0) out vec3 uvl;
 layout(location = 1) noperspective out vec4 colour;
 layout(location = 2) noperspective out float clear_;
+#ifdef LIT
+layout(location = 3) out vec3 from_eye;  // in the world
+#endif
 
 vec3 place(Place p, vec3 v) {
     return vec3(p.m[0], p.m[1], p.m[2]) * v.x + vec3(p.m[3], p.m[4], p.m[5]) * v.y + vec3(p.m[6], p.m[7], p.m[8]) * v.z +
@@ -60,16 +67,25 @@ void main() {
         if (t > 0.0) at = towards(at, middle(coarse(v.parent_a, p, s.colours), coarse(v.parent_b, p, s.colours)), t);
     }
     gl_Position = clip * vec4(place(p, at.pos), 1.0);
+#ifdef LIT
+    from_eye = place(p, at.pos) - light.eye.xyz;
+#endif
     colour = at.colour * (255.0 / 128.0);  // (the colours' 1.0 is 0x80)
 #elif defined(STAND_IN)
     StandIn w = stand_ins[s.instance];
     vec2 to = normalize(place(p, vec3(0.0)) - bands.xyz).xy;
     gl_Position = clip * vec4(place(p, vec3(0.0)) + vec3(to * v.px + vec2(to.y, -to.x) * v.py * w.width, v.pz * w.height), 1.0);
+#ifdef LIT
+    from_eye = place(p, vec3(0.0)) + vec3(to * v.px + vec2(to.y, -to.x) * v.py * w.width, v.pz * w.height) - light.eye.xyz;
+#endif
     colour = vec4(unpackUnorm4x8(w.colour).rgb * (255.0 / 128.0), 1.0);
 #else
     vec3 at = place(p, vec3(v.px, v.py, v.pz) + vec3(v.dx, v.dy, v.dz) * s.morph);
     at.xy += vec2(s.sway_x, s.sway_y) * (at.z - p.m[11]);  // (the wind: by its height over its place)
     gl_Position = clip * vec4(at, 1.0);
+#ifdef LIT
+    from_eye = at - light.eye.xyz;
+#endif
     vec4 c0 = unpackUnorm4x8(colours[s.colours + (v.colours & 1023u)]);
     vec4 c1 = unpackUnorm4x8(colours[s.colours + ((v.colours >> 10) & 1023u)]);
     vec4 c2 = unpackUnorm4x8(colours[s.colours + ((v.colours >> 20) & 1023u)]);
