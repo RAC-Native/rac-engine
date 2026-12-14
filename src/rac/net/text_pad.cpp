@@ -17,10 +17,16 @@ bool address_char(char c) {
     return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || c == '.' || c == ':' || c == '-' || c == '[' || c == ']';
 }
 
+// the last character, all its bytes when it has more than one (UTF-8: a name set elsewhere)
+void drop_last(std::string& s) {
+    while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xc0) == 0x80) s.pop_back();
+    if (!s.empty()) s.pop_back();
+}
+
 }  // namespace
 
 TextPad::TextPad(Kind kind, std::string text, size_t max_size) : kind_(kind), max_(max_size), text_(std::move(text)) {
-    if (text_.size() > max_) text_.resize(max_);
+    while (text_.size() > max_) drop_last(text_);
 }
 
 const std::vector<std::string>& TextPad::keys() const {
@@ -65,8 +71,7 @@ bool TextPad::type(char c) {
 }
 
 void TextPad::erase() {
-    if (text_.empty()) return;
-    text_.pop_back();
+    drop_last(text_);
     if (kind_ == Kind::kCode && text_.size() == 5 && text_.back() == '-') text_.pop_back();
 }
 

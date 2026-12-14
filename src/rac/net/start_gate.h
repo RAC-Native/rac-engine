@@ -40,7 +40,7 @@ public:
     void update(uint64_t now_us);
 
 private:
-    void arrived(uint8_t member);
+    bool not_missing(uint8_t member);  // true: it was
 
     Session& session_;
     StartGateConfig config_;
@@ -48,8 +48,8 @@ private:
     bool host_;
     bool own_here_ = false, own_said_ = false;
     bool open_ = false, dirty_ = true;
-    size_t expected_ = 0;       // the members of the start still in the session
-    uint64_t first_us_ = 0;     // the host's: when the first member was there
+    bool any_here_ = false, timing_ = false;
+    uint64_t first_us_ = 0;     // the host's: when the first member was there (timing_)
     std::vector<uint8_t> missing_;
 };
 

@@ -74,6 +74,13 @@ void test_others() {
     for (int i = 0; i < 9; ++i) n.erase();
     CHECK(n.text().empty() && !n.complete() && n.type(' ') && !n.complete());
 
+    TextPad u(TextPad::Kind::kName, "Da\xc3\xacno", 12);  // (a name set elsewhere: a letter of two bytes goes whole)
+    u.erase();
+    u.erase();
+    u.erase();
+    CHECK(u.text() == "Da");
+    CHECK(TextPad(TextPad::Kind::kName, "Da\xc3\xacno", 3).text() == "Da");
+
     TextPad m(TextPad::Kind::kName, "", 12);
     m.move(Move::kLeft);
     CHECK(m.key() == '0');
