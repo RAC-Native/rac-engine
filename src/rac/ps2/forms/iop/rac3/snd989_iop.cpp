@@ -30,6 +30,7 @@
 #include <rac/core/env.h>
 
 #include <rac/ps2/iop_ram.h>
+#include <rac/ps2/snd989_bank.h>
 #include <rac/ps2/snd989_stream.h>
 #include <cstdint>  // (the game's movies: their functions declared below)
 #include <rac/ps2/ns.h>  // (the game's disc: its functions declared below)
@@ -446,16 +447,6 @@ uint32_t bank_load(std::vector<u8> d, const char* where, uint32_t at) {
     return handle;
 }
 
-// A bank's size from its header (a word reader at its start): the end of its last chunk
-// orig: (none)
-template <class Word>
-uint32_t bank_size(Word word) {
-    const uint32_t chunks = word(4);
-    uint32_t end = 8 + chunks * 8;
-    for (uint32_t i = 0; i < chunks && i < 8; ++i) end = std::max(end, word(8 + i * 8) + word(12 + i * 8));
-    return end;
-}
-
 // The loader: 0x57 the bank at the EE address in the send buffer (snd_BankLoadFromEE: the level's banks, from its
 // WAD in EE memory); 3 the bank on the disc at the sector and byte offset in the send buffer (snd_BankLoadByLoc, the
 // front end's bank); 0x59 the bank in IOP memory (snd_BankLoadFromIOP, put there by SIF DMA); its handle to the receive
@@ -471,30 +462,32 @@ void loader_server(uint32_t fno, uint32_t send, uint32_t, uint32_t recv, uint32_
         std::vector<u8> head(2048 * 2);
         if (disc_read(lsn + off / 2048, 2, head.data())) {
             const uint32_t o = off % 2048;
-            const uint32_t end = bank_size([&](uint32_t k) {
+            const uint32_t end = ::rac::ps2::snd989_bank_end([&](uint32_t k) {
                 uint32_t v = 0;
                 if (o + k + 4 <= head.size()) std::memcpy(&v, &head[o + k], 4);
                 return v;
             });
             std::vector<u8> all(((o + end + 2047) / 2048) * 2048);
-            if (disc_read(lsn + off / 2048, static_cast<uint32_t>(all.size() / 2048), all.data()))
+            if (end == 0) std::fprintf(stderr, "[989snd] no bank at sector 0x%08x\n", lsn);
+            else if (disc_read(lsn + off / 2048, static_cast<uint32_t>(all.size() / 2048), all.data()))
                 handle = bank_load(std::vector<u8>(all.begin() + o, all.begin() + o + end), "sector", lsn);
         }
     } else if (fno == 0x57) {
         const uint32_t addr = word(send) & 0x1fffffffu;
-        const uint32_t end = bank_size([&](uint32_t k) { return word(addr + k); });
+        const uint32_t end = ::rac::ps2::snd989_bank_end([&](uint32_t k) { return word(addr + k); });
         std::vector<u8> d(end);
         for (uint32_t i = 0; i < end; ++i) d[i] = ee_read<uint8_t>(addr + i);
-        handle = bank_load(d, "EE", addr);
+        if (end != 0) handle = bank_load(d, "EE", addr);
+        else std::fprintf(stderr, "[989snd] no bank at EE 0x%08x\n", addr);
     } else if (fno == 0x59) {
         const uint32_t addr = word(send);
         const uint8_t* ram = iop_ram();
-        const uint32_t end = bank_size([&](uint32_t k) {
+        const uint32_t end = ::rac::ps2::snd989_bank_end([&](uint32_t k) {
             uint32_t v = 0;
-            if (addr + k + 4 <= kIopRamSize) std::memcpy(&v, ram + addr + k, 4);
+            if (addr < kIopRamSize && k + 4 <= kIopRamSize - addr) std::memcpy(&v, ram + addr + k, 4);
             return v;
         });
-        if (addr < kIopRamSize && end <= kIopRamSize - addr) handle = bank_load(std::vector<u8>(ram + addr, ram + addr + end), "IOP", addr);
+        if (end != 0 && addr < kIopRamSize && end <= kIopRamSize - addr) handle = bank_load(std::vector<u8>(ram + addr, ram + addr + end), "IOP", addr);
         else std::fprintf(stderr, "[989snd] no bank at IOP 0x%08x\n", addr);
     } else if (game().reported.insert(0x10000 | fno).second) {
         std::fprintf(stderr, "[989snd] loader function 0x%x not handled\n", fno);

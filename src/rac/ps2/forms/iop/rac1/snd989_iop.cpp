@@ -20,6 +20,7 @@
 #include <rac/ps2/snd989_iop.h>
 #include <rac/core/env.h>
 
+#include <rac/ps2/snd989_bank.h>
 #include <rac/ps2/snd989_stream.h>
 
 #include <cstdint>  // (the game's movies: their functions declared below)
@@ -409,30 +410,29 @@ void loader_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, u
         std::vector<u8> head(2048 * 2);
         if (disc_read(lsn + off / 2048, 2, head.data())) {
             const uint32_t o = off % 2048;
-            uint32_t chunks = 0;
-            std::memcpy(&chunks, &head[o + 4], 4);
-            uint32_t end = 8 + chunks * 8;
-            for (uint32_t i = 0; i < chunks && i < 8 && o + 16 + i * 8 <= head.size(); ++i) {
-                uint32_t co = 0, cs = 0;
-                std::memcpy(&co, &head[o + 8 + i * 8], 4);
-                std::memcpy(&cs, &head[o + 12 + i * 8], 4);
-                end = std::max(end, co + cs);
-            }
+            const uint32_t end = ::rac::ps2::snd989_bank_end([&](uint32_t k) {
+                uint32_t v = 0;
+                if (o + k + 4 <= head.size()) std::memcpy(&v, &head[o + k], 4);
+                return v;
+            });
             std::vector<u8> all(((o + end + 2047) / 2048) * 2048);
-            if (disc_read(lsn + off / 2048, static_cast<uint32_t>(all.size() / 2048), all.data())) {
+            if (end == 0) std::fprintf(stderr, "[989snd] no bank at sector 0x%08x\n", lsn);
+            else if (disc_read(lsn + off / 2048, static_cast<uint32_t>(all.size() / 2048), all.data())) {
                 std::vector<u8> d(all.begin() + o, all.begin() + o + end);
                 handle = bank_load(d, "sector", lsn);
             }
         }
     } else if (fno == 0x57) {
         const uint32_t addr = word(send);
-        const uint32_t chunks = word(addr + 4);
-        uint32_t end = 8 + chunks * 8;
-        for (uint32_t i = 0; i < chunks && i < 8; ++i) end = std::max(end, word(addr + 8 + i * 8) + word(addr + 12 + i * 8));
+        const uint32_t end = ::rac::ps2::snd989_bank_end([&](uint32_t k) { return word(addr + k); });
         std::vector<u8> d(end);
         for (uint32_t i = 0; i < end; ++i) d[i] = ee_read<uint8_t>(addr + i);
-        if (g_snd989_bank_filter != nullptr) g_snd989_bank_filter(d);  // (the host's: another release's bank)
-        handle = bank_load(d, "EE", addr);
+        if (end == 0) {
+            std::fprintf(stderr, "[989snd] no bank at EE 0x%08x\n", addr);
+        } else {
+            if (g_snd989_bank_filter != nullptr) g_snd989_bank_filter(d);  // (the host's: another release's bank)
+            handle = bank_load(d, "EE", addr);
+        }
     } else if (game().reported.insert(0x10000 | fno).second) {
         std::fprintf(stderr, "[989snd] loader function 0x%x not handled\n", fno);
     }
