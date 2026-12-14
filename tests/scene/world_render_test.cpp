@@ -542,7 +542,7 @@ Object object(std::uint32_t model, Vec3 at) {
 void objects(gpu::Device& dev) {
     Bench t(dev, W, H);
     Models M;
-    Mesh plain, far, bent, tinted, cut, box;
+    Mesh plain, far, bent, tinted, cut, box, lamp;
     plain.part[0] = M.quad(1, Surface::Opaque, kWhite);
     far.part[0] = M.quad(1, Surface::Opaque, kRed);
     far.part[1] = M.quad(1, Surface::Opaque, kBlue);
@@ -552,7 +552,9 @@ void objects(gpu::Device& dev) {
     cut.part[0] = M.quad(1, Surface::Cutout, kWhite, 1);
     box.part[0] = M.quad(1, Surface::Opaque, kRed, 0, 0);       // its front, then its back
     box.part[0].count += M.quad(1, Surface::Opaque, kGreen, 0, 1).count;
-    M.models = {plain, far, bent, tinted, cut, box};
+    lamp.part[0] = M.quad(1, Surface::Cutout, kWhite, 1, -0.5f);  // its beam, then the glass behind it
+    lamp.part[0].count += M.quad(1, Surface::Opaque, kGreen, 0, 0).count;
+    M.models = {plain, far, bent, tinted, cut, box, lamp};
     const Texture tex[1] = {{t.tex, {}, 0}};
     ObjectRenderer r(dev, 1, kObjectVert, 2);
     std::string error;
@@ -610,6 +612,16 @@ void objects(gpu::Device& dev) {
     nested[0].flags = kObjectHidesNothing;
     t.objects(r, nested, {}, {&v, 1}, true, MixedOrder::Given);
     check(is(px({0, 0, 10}), 64, 128, 0), "a shell that hides nothing");
+
+    // a beam over its lamp's glass, and the glass drawn after it
+    std::vector<Object> lamps{object(6, {0, 0, 10})};
+    t.objects(r, lamps, {}, {&v, 1});
+    const bool over = !is(px({0.5f, 0.6f, 10}), 0, 255, 0) && !is(px({-0.5f, 0, 10}), 0, 255, 0);
+    lamps[0].flags = kObjectInOrder;
+    t.objects(r, lamps, {}, {&v, 1});
+    show("in order", px({0.5f, 0.6f, 10}));
+    check(over && is(px({0.5f, 0.6f, 10}), 0, 255, 0) && !is(px({-0.5f, 0, 10}), 0, 255, 0) && r.stats().not_drawn == 0,
+          "parts in their order: one that covers hides what was mixed before it, not what covers nearer");
 
     // an object of one view alone, in a frame of two
     View w[2] = {v, v};
