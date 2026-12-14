@@ -315,14 +315,14 @@ std::vector<uint8_t> request(uint8_t kind, uint64_t nonce, uint32_t code, const 
 }
 
 // one request and, after its CHALLENGE, the same again: the last answer (empty: none)
-std::vector<uint8_t> ask(Scripted& wire, RelayServer& relay, uint64_t now, uint8_t kind, const Address& from, uint32_t code = 0) {
+std::vector<uint8_t> ask(Scripted& wire, RelayServer& relay, uint64_t now, uint8_t kind, const Address& from, uint32_t code = 0, uint64_t nonce = 5) {
     wire.out.clear();
-    wire.in.emplace_back(from, request(kind, 5, code));
+    wire.in.emplace_back(from, request(kind, nonce, code));
     relay.update(now);
     if (wire.out.size() != 1 || wire.out[0].second[4] != 13) return wire.out.empty() ? std::vector<uint8_t>{} : wire.out[0].second;
     const auto challenge = wire.out[0].second;
     wire.out.clear();
-    wire.in.emplace_back(from, request(kind, 5, code, challenge));
+    wire.in.emplace_back(from, request(kind, nonce, code, challenge));
     relay.update(now);
     return wire.out.empty() ? std::vector<uint8_t>{} : wire.out[0].second;
 }
@@ -351,6 +351,31 @@ void test_an_address_is_proven_first() {
     CHECK(relay.clients() == 0);
     const auto registered = ask(wire, relay, 61'000'000, 1, Address::ipv4(10, 0, 0, 7, 9));
     CHECK(relay.clients() == 1 && registered.size() > 4 && registered[4] == 2);
+}
+
+// a game closed and opened again at once on the same address: registered again, the old session and its guest gone; the new
+// nonce alone, without its cookie, changes nothing
+void test_opened_again() {
+    auto owned = std::make_unique<Scripted>();
+    Scripted& wire = *owned;
+    RelayConfig rc;
+    rc.seed = 6;
+    rc.max_per_source = 2;
+    RelayServer relay(std::move(owned), rc);
+    const Address host = Address::ipv4(10, 0, 0, 1, 7), other = Address::ipv4(10, 0, 1, 1, 7);
+    const auto first = ask(wire, relay, 1'000'000, 1, host, 0, 1);
+    const auto second = ask(wire, relay, 1'000'000, 1, other, 0, 2);
+    CHECK(relay.sessions() == 2 && relay.clients() == 2);
+    wire.in.emplace_back(host, request(1, 3, 0));
+    relay.update(2'000'000);
+    CHECK(relay.sessions() == 2 && relay.clients() == 2);
+    for (uint64_t n = 10; n < 15; ++n) {  // (more times than one source may have clients)
+        const auto again = ask(wire, relay, 2'000'000, 1, host, 0, n);
+        CHECK(again.size() > 4 && again[4] == 2 && again != first);
+        CHECK(relay.sessions() == 2 && relay.clients() == 2);
+    }
+    relay.update(40'000'000);  // (both silent: nothing left behind)
+    CHECK(relay.sessions() == 0 && relay.clients() == 0);
 }
 
 // one source that tries codes: after a minute's share it is not answered, not even with a right one
@@ -416,6 +441,7 @@ void test_one_source_cannot_fill_it() {
 }  // namespace
 
 int main() {
+    test_opened_again();
     test_an_address_is_proven_first();
     test_codes_cannot_be_searched();
     test_one_source_cannot_fill_it();

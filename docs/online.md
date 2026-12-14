@@ -489,7 +489,9 @@ unchanged:
 - **No amplification, no state for free**: a new address gets CHALLENGE, with a cookie as in 9.4, and is remembered only
   when it sends that back (2026-12-14: a client from before it cannot use a relay from after it, nothing was deployed).
   Requests are padded to 256 bytes and every answer is smaller; one datagram in is at most one out. A client is forgotten
-  after 30 s of silence (a host's session with it); clients send a keepalive every 5 s. `RelayConfig::max_per_source` limits
+  after 30 s of silence (a host's session with it); clients send a keepalive every 5 s. A game closed and opened again on its
+  port asks with a new nonce from a known address: once it has sent its own cookie back, the old client (a host's session
+  with it) is forgotten and the new one registered at once, instead of unanswered until the old one's 30 s. `RelayConfig::max_per_source` limits
   the clients at once from one IPv4 address or IPv6 /64 (64 in `rac-net-server`), so one machine cannot fill the table; and
   after `max_wrong_codes` in a minute its JOINs are not answered until the next, so codes cannot be searched. A client whose
   relay stops answering for 30 s fails (`failed()`): the game says so.
