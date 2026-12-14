@@ -194,7 +194,7 @@ of the picture: hidden by what is nearer, hiding what comes after it. A list is 
 - Not done: what reads the picture behind it. And this replaces the drawing alone: RAC1's 2D textures still come out of the model of
   the GS's memory, which stays in a frame until they are taken from where the game uploads them, a step of its own.
 
-**N4b, the enhanced lighting: the plan, 2026-12-14 (nothing built yet).** RAC1's is our own code, about 11,800 lines in its tree. It falls
+**N4b, the enhanced lighting: the plan, 2026-12-14 (steps 1 to 5 done the same day, in RAC1 behind switches that are off).** RAC1's is our own code, about 11,800 lines in its tree. It falls
 into four parts, and only the first is the engine's to take over:
 
 - **Inside the renderers (the engine's):** the sun's cascades, cast and received; the world's colour with the key light's share taken off and
@@ -235,7 +235,9 @@ Step 3b, the same day, the engine's side: what shines by itself (`Glow`), by a t
 table `set_light` is given): no darker than the level's own colours make it, times a strength, from a brightness on. A game whose marks are
 by class, as RAC1's objects', gives the marked texture a layer of its own.
 In RAC1, the same day: the point lights and what glows compared on its levels 2, 5 and 6, at most 0.05 % of the world's pixels apart because
-of the lighting. Two things still to explain: a lamp's beam over its glass on level 2, a patch of sand on level 0.
+of the lighting. Two things were apart beyond that. A lamp's beam over its glass on level 2: the model's parts must be drawn in their order
+(`kObjectInOrder`). A rock at the screen's edge on level 0: the game's fault, its clipping program adds the point light to vertex colours that
+already have it.
 
 Step 4, the same day, the engine's side: the sun's maps drawn from the engine's own meshes. `CastView` is a map's box; `cull_casters` says what
 reaches it, in view or not (a thing the view draws casts in the shape it is drawn in, another by its distance, a shrub whole: RAC1's rules);
@@ -243,6 +245,22 @@ reaches it, in view or not (a thing the view draws casts in the shape it is draw
 another renderer's rendering, or a layer of the device's own (`Device::begin_depth`), which the games without cascades will need. Vulkan
 alone: Metal says no to both. `tests/scene/run_gpu.sh` casts and then receives: a thing behind the eye, a cutout, the terrain's moving vertices,
 an object. Who chooses the boxes, and keeps the still maps from frame to frame, is the game for now.
+
+Step 4 in RAC1, the same day (`RAC1_NATIVE_CAST=1` beside `RAC1_NATIVE_LIGHTING=1`): the engine draws the game's cascades, the game still
+chooses the boxes and keeps the still maps. Nine pictures on three levels (four of them, on levels 0 and 2, where shadows show) against the
+game's maps: no pixel over 16 of 255. The game leaves out the shadow of a tie whose zone is not seen; the engine does not.
+
+Step 5, the speed on the 890M, 2560x1440, three runs a side in turns, the mean of frames 601 to 1800. The surface detail, the occlusion, the
+sun's rays, grass and particles were off:
+
+| | level 0, frame | GPU | level 3, frame | GPU |
+|---|---|---|---|---|
+| the game draws | 5.97 ms | 4.30 | 7.37 ms | 5.90 |
+| the engine, the game's shadow maps | 3.86 | 2.27 | 5.60 | 3.77 |
+| the engine, its own shadow maps | 3.38 | 2.12 | 5.13 | 3.52 |
+
+At these settings at most 0.55 % of the pixels are over 16 from the game's picture, mostly edges; a few far lamps on level 3 are not explained.
+Still the game's or refused: the occlusion's marks, the materials, the points' own shadows, ray tracing, reflections, grass, particles.
 
 **N7, the sound, first step, 2026-12-14.** The player was never recompiled code: each game has its own copy of OpenGOAL's 989snd, four
 copies that went apart. `src/rac/sound` (module `sound`, opt-in) is one, from rac1's and rac3's. A game plays every sound twice: one
