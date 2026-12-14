@@ -44,6 +44,9 @@ struct SkyMeshes {
     std::span<const SkyRange> ranges;
     std::span<const Shell> shells;
     std::span<const Texture> textures;  // layer 0 of each
+    // the shells' textures and colours go straight across each triangle on the picture, as on the PS2 when a game gives no depth with
+    // them (Q = 1): what such a game's clouds look like. Not so: in perspective
+    bool flat = false;
 };
 
 class SkyRenderer {

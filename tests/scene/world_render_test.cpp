@@ -670,6 +670,33 @@ void sky(gpu::Device& dev) {
         show("the pane", t.at_point(view, {4, 0, 10}));
         check(is(t.at_point(view, {4, 0, 10}), 128, 0, 127, 3), "what mixes has the sky behind it");
     }
+    // a wide sheet that goes away from the eye, black at its near side and white at its far one: the middle of it on the picture is grey
+    // when it is flat, and darker in perspective
+    v = {{{-1, -1, 1}, 0xff000000u, 0, 0}, {{-1, 1, 1}, 0xff000000u, 0, 1}, {{4, -4, 4}, 0xffffffffu, 1, 0}, {{4, 4, 4}, 0xffffffffu, 1, 1}};
+    const std::uint32_t sheet[] = {0, 1, 2, 2, 1, 3};
+    const SkyRange one[] = {{0, 6, -1}};
+    const SkyMeshes::Shell shell[] = {{0, 1}};
+    for (const bool flat : {false, true}) {
+        if (!r.load({v, sheet, one, shell, tex, flat}, error)) return check(false, error.c_str());
+        View view;
+        view.right = {1, 0, 0}, view.up = {0, -1, 0}, view.forward = {0, 0, 1};
+        view.tan_x = kAspect, view.tan_y = 1;
+        dev.wait_slot(0);
+        dev.begin_slot(0);
+        if (!r.begin_frame(0, {{parts, 1}, {}})) check(false, "begin_frame");
+        const float clear[4] = {0, 0, 0, 1}, far = 0;
+        dev.begin_rendering(t.target, t.depth, clear, &far);
+        dev.set_viewport(0, 0, static_cast<float>(W), static_cast<float>(H), 0, 1);
+        dev.set_scissor({0, 0, W, H});
+        if (!r.draw(view)) check(false, "draw");
+        dev.end_rendering();
+        dev.read_image(t.target, t.back, 0);
+        dev.submit_slot(0);
+        dev.wait_slot(0);
+        const std::uint32_t middle = t.at_point(view, {0, 0, 1});
+        show(flat ? "the middle of a flat sheet" : "the middle of one in perspective", middle);
+        check(flat ? is(middle, 128, 128, 128, 4) : is(middle, 51, 51, 51, 4), "a sheet that goes away");
+    }
     dev.wait_idle();
 }
 

@@ -10,10 +10,14 @@ layout(std430, binding = 0) readonly buffer Vertices { Vertex vertices[]; };
 #endif
 layout(push_constant) uniform Push {
     mat4 clip;
-    vec4 plane;  // what one unit across and one up are in clip space; the farthest depth
+    vec4 plane;  // what one unit across and one up are in clip space; the farthest depth; not 0: the shells' textures out of perspective
 };
 layout(location = 0) out vec2 uv;
 layout(location = 1) out vec4 colour;
+#ifndef SPRITE
+layout(location = 2) noperspective out vec2 flat_uv;
+layout(location = 3) noperspective out vec4 flat_colour;
+#endif
 
 void main() {
 #ifdef SPRITE
@@ -29,6 +33,7 @@ void main() {
     gl_Position = clip * vec4(v.x, v.y, v.z, 0.0);
     uv = vec2(v.u, v.v);
     colour = unpackUnorm4x8(v.rgba);
+    flat_uv = uv, flat_colour = colour;
 #endif
     gl_Position.z = plane.z * gl_Position.w;
 }
