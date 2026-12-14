@@ -313,7 +313,7 @@ private:
     std::unordered_map<PipeKey, id<MTLRenderPipelineState>, KeyHash, KeyEq> pipes_;
     std::unordered_map<std::uint32_t, id<MTLDepthStencilState>> depth_states_;
     std::uint64_t render_inline_id_ = 0;  // (Bindings::inline_id) the inline data's id the render encoder has, 0 none
-    std::array<id<MTLSamplerState>, 16> samplers_{};
+    std::array<id<MTLSamplerState>, 32> samplers_{};
     std::vector<id<MTLCommandBuffer>> slots_;
     id<MTLCommandBuffer> cmd_ = nil;
     id<MTLRenderCommandEncoder> render_ = nil;
@@ -476,7 +476,7 @@ void MetalGpuDevice::blit_image(Image* ms, Rect s, Image* md, Rect d, bool linea
 }
 
 id<MTLSamplerState> MetalGpuDevice::sampler(const Sampler& s) {
-    const unsigned i = (s.linear ? 1u : 0u) | (s.mip_linear ? 2u : 0u) | (s.clamp_u ? 4u : 0u) | (s.clamp_v ? 8u : 0u);
+    const unsigned i = (s.linear ? 1u : 0u) | (s.mip_linear ? 2u : 0u) | (s.clamp_u ? 4u : 0u) | (s.clamp_v ? 8u : 0u) | (s.anisotropic && s.linear ? 16u : 0u);
     __strong id<MTLSamplerState>& p = samplers_[i];
     if (p != nil) return p;
     MTLSamplerDescriptor* sd = [MTLSamplerDescriptor new];
@@ -484,6 +484,7 @@ id<MTLSamplerState> MetalGpuDevice::sampler(const Sampler& s) {
     sd.mipFilter = s.mip_linear ? MTLSamplerMipFilterLinear : MTLSamplerMipFilterNearest;
     sd.sAddressMode = s.clamp_u ? MTLSamplerAddressModeClampToEdge : MTLSamplerAddressModeRepeat;
     sd.tAddressMode = s.clamp_v ? MTLSamplerAddressModeClampToEdge : MTLSamplerAddressModeRepeat;
+    if (s.anisotropic && s.linear) sd.maxAnisotropy = 16;
     p = [dev_ newSamplerStateWithDescriptor:sd];
     return p;
 }

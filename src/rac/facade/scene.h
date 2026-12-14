@@ -1,0 +1,278 @@
+// rac/facade/scene.h: what a game hands the engine's native renderers (docs/native-engine.md, N1). Plain host data in world
+// units and IEEE floats: no PS2 address, packet, register or fixed-point number. The game fills it (from its records, whatever
+// they are today); the engine reads it and never writes it back, so a frame's scene can be read by any thread, drawn once per
+// view (split screen: one scene, several views), saved and compared without the game.
+//
+// First version: the views, the world (terrain, ties, shrubs) and the objects (mobys). Sky, water, shadows and effects come with
+// N4, the UI with N5.
+//
+// Two lifetimes: WorldLevel is fixed from a level's load to its end (its geometry and tables go to GPU buffers once); Frame is
+// one simulated frame's. Every span points into memory its giver keeps unchanged until the renderer is done with that frame.
+#pragma once
+
+#include <rac/core/views.h>
+
+#include <cstdint>
+#include <span>
+
+namespace rac::scene {
+
+struct Vec3 {
+    float x = 0, y = 0, z = 0;
+};
+// A placement: world = x * ax + y * ay + z * az + pos (the axes carry the scale)
+struct Placement {
+    Vec3 ax{1, 0, 0}, ay{0, 1, 0}, az{0, 0, 1}, pos;
+};
+struct Sphere {
+    Vec3 centre;
+    float radius = 0;
+};
+
+// ---- a view ----
+// The camera as it is drawn: the tangents are the real picture's (any aspect, any field of view), so whatever is decided from a
+// view is right for its sides too; there is no 4:3 view to widen afterwards.
+struct View {
+    ViewId id{};
+    Vec3 eye;
+    Vec3 right{1, 0, 0}, up{0, 1, 0}, forward{0, 0, 1};  // unit, at right angles
+    float tan_x = 1.0f, tan_y = 0.75f;                    // half the picture's width and height at depth 1
+    float near_z = 0.1f;
+    // what the depth buffer holds. The renderers' own: reversed, near_z / depth (1 at the near plane, 0 at infinity; far is 0).
+    // not reversed: scale + offset / depth, nearer is less, for a picture that shares its depth with another renderer's
+    struct Depth {
+        bool reversed = true;
+        float scale = 0, offset = 0;
+    } depth;
+    bool rows_up = false;  // the picture's first row is its lowest (the same: another renderer's)
+    // the player's options: 1 the original's distances; 0: no limit
+    float draw_distance = 1.0f;
+    float lod_distance = 1.0f;
+    // the zones seen from here (the level's own visibility), a byte of 8 groups each; empty: all of them
+    std::span<const std::uint8_t> zones;
+    // the fog: how much of a thing's own colour is left, falling in a line from fog_near to fog_far (1, 1: no fog)
+    Vec3 fog_colour;
+    float fog_near = 0, fog_far = 1;     // depths
+    float fog_near_clear = 1, fog_far_clear = 1;
+};
+
+// ---- the world, fixed for a level ----
+enum class WorldKind : std::uint8_t {
+    Tie,    // three details, the first two morphing into the next
+    Shrub,  // one detail, faded out at its draw distance; may have a flat stand-in for far away
+    Terrain,  // the ground's chunks: each instance its own mesh, three details, its vertices morphing one by one with their depth
+};
+struct Box {
+    Vec3 corner[8];
+};
+struct WorldClass {
+    WorldKind kind = WorldKind::Tie;
+    bool hidden = false;
+    std::uint8_t sway = 0;               // 0 still; 1 stiff (Wind::stiff of it); 2 loose, its flutter twice as fast
+    bool has_far = false;                // (Shrub) a far stand-in exists
+    std::uint32_t first_instance = 0, instance_count = 0;  // its instances, one after another in WorldLevel::instances
+    float max_distance = 3.0e38f;        // no instance is drawn farther, whatever its own distance
+    // (Tie) depth up to which detail 0 is plain, 0 morphs into 1, 1 morphs into 2; beyond the last: detail 2.
+    // (Terrain) depth up to which a vertex is detail 0's plain, 0 morphs into 1, 1's; beyond the last: detail 2's
+    float lod[3] = {};
+    Box box;                             // (Tie) its bounds' corners, in its own space
+    std::uint32_t first_box = 0;         // (Terrain) its chunks' boxes, in the world: WorldLevel::boxes from here on
+    std::uint32_t mesh = 0;              // the renderer's, from the level's load (Terrain: its first chunk's)
+};
+// What the decision reads of an instance: 32 bytes, apart from its placement
+struct WorldInstance {
+    Sphere bounds;                       // in the world
+    float distance = 0;                  // its draw distance
+    float far_switch = 0;                // (Shrub with has_far) the depth where the stand-in starts to replace it; 0: always it.
+                                         // (Terrain) not 0: drawn in detail 2 whatever its depth
+    std::uint8_t zone = 0, zone_groups = 0xff;  // seen when View::zones[zone] has one of the groups
+    std::uint16_t phase = 0;             // (its class sways) its own, so that no two move together: 0 .. 511
+    std::uint32_t colours = 0;           // its first colour in the level's table (kept on the GPU; Frame::relit says what changed)
+};
+static_assert(sizeof(WorldInstance) == 32);
+struct WorldLevel {
+    std::span<const WorldClass> classes;
+    std::span<const WorldInstance> instances;
+    std::span<const Placement> placements;  // as many as instances (Terrain: not read, its meshes are in the world)
+    std::span<const Box> boxes;             // the terrain's chunks'
+    std::uint32_t generation = 0;           // another number for another level: the renderer loads its buffers again
+};
+
+// ---- one frame ----
+// The wind leans what sways along the ground by so much a unit of height: two gusts over each other lean it one way, a flutter turns
+// round it. It fades out with the square of the distance
+struct Wind {
+    float time = 0;                  // in 60ths of a second (any fraction: the swing is smooth at every frame rate)
+    float lean = 0;                  // the gusts' strength
+    float gusts = 0;                 // how much of it comes and goes: 0 steady, 1 all of it
+    float gust_x = 0, gust_y = 0;    // where the gusts lean to
+    float flutter = 0;
+    float stiff = 1;                 // what a class of sway 1 takes of it all
+    float reach = 0;                 // beyond this distance nothing moves
+};
+struct Relit {  // colours the game changed since the last frame (first: in the level's table)
+    std::uint32_t first = 0;
+    std::span<const std::uint32_t> rgba;
+};
+struct Light {
+    Vec3 to_light, colour;  // in the world, unit; 1: the surface's own colour
+    float wrap = 0;         // how much of it reaches the faces turned away from it: 0 none, 1 as those that face it
+};
+enum ObjectFlag : std::uint16_t {
+    kObjectTranslucent = 1,  // drawn after the opaque ones, far to near (as one whose opacity is under 1)
+    kObjectAlphaTest = 2,
+    kObjectShadow = 4,       // casts the game's own shadow
+    kObjectReflective = 8,   // its reflecting parts use the level's reflection texture
+    kObjectHidesNothing = 16,  // mixed with what is behind, it leaves the depths alone: what is drawn after it inside it is seen too
+};
+struct Object {
+    std::uint64_t key = 0;   // the same object has the same key from frame to frame (motion between frames, comparisons, online)
+    std::uint32_t model = 0;
+    std::uint32_t first_joint = 0;   // in Frame::joints
+    std::uint16_t joint_count = 0;   // 0: rigid
+    std::uint16_t flags = 0;
+    Placement place;
+    Sphere bounds;                   // in the world, around the pose
+    float distance = 3.0e38f;        // its draw distance
+    float far_model = 3.0e38f;       // the depth past which its simpler mesh is drawn
+    std::uint32_t tint = 0x80808080u;  // R G B A, 0x80 = 1.0: the colour of its model's tinted parts, in place of theirs and the light's
+    float opacity = 1;
+    Light lights[3];
+    Vec3 ambient{1, 1, 1};
+    std::uint8_t views = 0xff;       // a bit per ViewId: drawn there
+};
+// The sky, round the eye wherever it goes: its parts one over the other in their order, farther than everything
+struct SkySprite {        // a star: a square that faces the view, its light added to what is behind
+    Vec3 to;              // where it is from the eye, in any unit,
+    float size = 0;       // half its diagonal in the same unit
+    float turn = 0;       // radians
+    std::uint32_t rgba = 0x80808080u;  // 0x80 = 1.0
+    std::int32_t texture = -1;         // the renderer's, from the level's load; -1: none
+};
+struct SkyPart {
+    std::int32_t shell = -1;  // the renderer's, from the level's load; -1: the stars, all of them
+    Vec3 x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1};  // how it is turned: the world's directions of its own axes
+};
+struct Sky {
+    std::span<const SkyPart> parts;
+    std::span<const SkySprite> sprites;
+};
+// The game's own shadows, as volumes: each reaches from its caster through what it falls on, and what lies inside is darkened.
+// Triangles in the world, three points each: `front` where the frame's view goes into a volume, `back` where it comes out (the
+// game's own choice for each face, whatever its winding)
+struct Shadows {
+    std::span<const Vec3> front, back;
+    Vec3 colour;         // what a pixel in the shadow goes towards,
+    float strength = 0;  // by how much of the way
+};
+// A flat thing in the world, drawn over what is there and hidden by what is nearer: a puff of smoke, a spark, a beam, a trail, a glow
+struct EffectQuad {
+    enum class Shape : std::uint8_t {
+        Flat,    // its corners where they are
+        Facing,  // turned to the view: a corner's x to its right, y up
+        Line,    // from corner 0 to corner 1, as thick on the screen at any depth
+        Ribbon,  // from corner 0 to corner 1, its flat side turned to the eye
+    };
+    Vec3 at;         // its middle, whose depth fades it
+    Vec3 corner[4];  // from there; the triangles are 0 1 2 and 2 1 3
+    std::uint32_t rgba[4] = {0x80808080u, 0x80808080u, 0x80808080u, 0x80808080u};  // the corners' (Line, Ribbon: the two ends'), 0x80 = 1.0
+    float uv[4][2] = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
+    std::int32_t texture = -1;  // the renderer's; -1: none
+    Shape shape = Shape::Flat;
+    bool adds = false;          // its light is added to what is behind; else it covers as much as its alpha says
+    float fade_near = -1.0e30f, fade_in = 0;  // nothing up to this depth, all of it so much farther
+    float fade_far = 1.0e30f, fade_out = 0;   // nothing from this depth, all of it so much nearer
+    float nearest = -1.0e30f;                 // not drawn at all nearer than this
+    float ease = 0;                           // Facing: at a depth z, z / (z + ease) of its size: one does not fill the view
+    float width = 0;                          // Line: a part of half the view's height, to each side. Ribbon: to each side, in the world
+    float width_end = 0;                      // Ribbon: at corner 1
+    float clear = 1;                          // what the fog leaves of its colour; the rest is the view's fog_colour
+};
+// Seas, lava, flows, glows lying on the ground: triangles the game moves every frame, in the world
+struct SurfaceVertex {
+    Vec3 at;
+    float uv[2] = {};
+    std::uint32_t rgba = 0x80808080u;  // 0x80 = 1.0
+    float clear = 1;                   // what the fog leaves of its colour, before the batch's clear_least and clear_most
+    std::uint32_t rest = 0;
+};
+static_assert(sizeof(SurfaceVertex) == 32);
+struct SurfaceBatch {
+    enum class Mix : std::uint8_t {
+        Solid,   // hides what is behind
+        Covers,  // as much as its alpha says
+        Adds,    // its light added to what is behind
+        Takes,   // its light taken from what is behind
+    };
+    std::uint32_t first = 0, count = 0;  // vertices, three a triangle
+    std::int32_t texture = -1;           // the renderer's; -1: none
+    std::int32_t next = -1;              // another of the same image it turns into,
+    float turned = 0;                    // this much of the way
+    Mix mix = Mix::Covers;
+    bool writes_depth = false;
+    float depth_cut = 0;  // the depth written only where the alpha is this much
+    bool texture_alpha = true;  // false: the alpha is the vertices' alone
+    float opacity = -1;         // from 0: the alpha, whatever the vertices and the texture say
+    float cut = 0;              // nothing drawn where the alpha is less
+    Vec3 fog_colour;
+    float clear_least = 0, clear_most = 1;
+};
+// ---- the interface: HUD, menus, text ----
+// Triangles on a sheet of the interface's own units (width x height of them, x to the right, y down), which is as high as the view and
+// keeps its shape in the middle of it whatever the view's. A view narrower than the sheet shows all of it, less high.
+struct UiVertex {
+    float at[2] = {};
+    float uv[2] = {};
+    float cell[4] = {0, 0, -1, -1};    // the texture is read between these u, v and u, v alone (a glyph in its page); the first more than the second: anywhere
+    std::uint32_t rgba = 0x80808080u;  // 0x80 = 1.0
+    float depth = 0;                   // what the depth buffer would hold there (UiBatch::tests_depth, writes_depth)
+    float over = 1;                    // one over its distance: a triangle whose three are not the same has its texture in perspective
+};
+static_assert(sizeof(UiVertex) == 44);
+struct UiBatch {
+    enum class Mix : std::uint8_t { Solid, Covers, Adds, Takes };  // (SurfaceBatch's)
+    enum class Side : std::uint8_t {
+        Middle,       // where the sheet is
+        Left, Right,  // as far towards the view's side as UiDrawList::spread says
+        Fill,         // the sheet's sides at the view's: a fade, a background
+    };
+    std::uint32_t first = 0, count = 0;  // vertices, three a triangle
+    std::int32_t texture = -1;           // the renderer's; -1: none
+    Mix mix = Mix::Covers;
+    Side side = Side::Middle;
+    bool texture_colour = true;  // false: the colour is the vertices' alone,
+    bool texture_alpha = true;   // and the alpha
+    bool vertex_colour = true;   // false: the colour is the texture's as it is
+    float cut = 0;               // nothing drawn where the alpha is less
+    // among what is in the picture already (a mark over a thing in the world): hidden by what is nearer, hiding what comes after
+    bool tests_depth = false, writes_depth = false;
+    bool nearer_alone = false;   // what is as near hides it too
+    float depth_cut = 0;         // the depth written only where the alpha is this much (the colour wherever `cut` lets it)
+    float opacity = -1;          // from 0: how much of it there is, whatever the vertices and the texture say (the cuts go by theirs)
+    float clip[4] = {-1.0e30f, -1.0e30f, 1.0e30f, 1.0e30f};  // x, y to x, y on the sheet, moved as the batch is
+};
+struct UiDrawList {
+    float width = 640, height = 480;
+    float shape = 4.0f / 3.0f;  // the sheet's width over its height, as it is seen
+    float spread = 0;           // 0 .. 1 of the way from the sheet's sides to the view's
+    bool rows_up = false;       // the target's first row is the picture's lowest (as View's)
+    bool reversed_depth = true; // nearer is more (as View::depth)
+    std::span<const UiVertex> vertices;
+    std::span<const UiBatch> batches;  // in their order: the first are behind
+};
+
+struct Frame {
+    std::uint64_t number = 0;
+    std::span<const View> views;
+    std::span<const Object> objects;
+    std::span<const Placement> joints;  // model space to posed model space
+    std::span<const Relit> relit;
+    Wind wind;
+    Shadows shadows;
+    Sky sky;
+    std::span<const EffectQuad> effects;  // in their order: the first are behind
+    std::span<const SurfaceVertex> surface_vertices;
+    std::span<const SurfaceBatch> surfaces;  // in their order
+};
+
+}  // namespace rac::scene

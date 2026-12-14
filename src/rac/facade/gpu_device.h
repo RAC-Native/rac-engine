@@ -61,6 +61,7 @@ enum class ImageKind : std::uint8_t {
     ColorF16,   // RGBA16F
     ColorR8,    // R8 unorm
     ColorRG16F, // RG16F
+    DepthStencil, // (Caps::stencil) a Depth with an 8-bit stencil, for PipeKey::stencil
 };
 struct Image {
     ImageKind kind = ImageKind::Texture;
@@ -132,6 +133,13 @@ struct ShaderTable {
 
 // Everything a pipeline is made from; two draws with equal keys use the same pipeline. Numbers are Vulkan's (a device maps
 // them to its own API's)
+// PipeKey::stencil: a counter a pixel, from where clear_stencil put it (both faces, whatever their winding)
+enum Stencil : std::uint8_t {
+    kStencilOff,
+    kStencilUp,      // one more where the depth test passes
+    kStencilDown,    // one less there
+    kStencilInside,  // drawn only where it is more than it was at the start
+};
 struct PipeKey {
     ShaderId vs = 0, fs = 0;
     std::uint8_t blend = 0;          // 0 off; else on with the factors and the operation below
@@ -149,11 +157,14 @@ struct PipeKey {
     std::uint8_t alpha_op = 0;       // the alpha's operation: 0 blend_op's; else VkBlendOp + 1 (rac2's GS: add, whatever the colour's)
     std::uint8_t pad[1] = {};  // (the device's own: the rendering's formats, which it takes from begin_rendering's images)
     std::uint32_t variant = 0;       // the game's own bits (rac2's kGsPipe* shader choices): part of the key, not read by the device
+    std::uint8_t stencil = 0;        // (Caps::stencil) Stencil; the rendering has a DepthStencil or is a joined one with a stencil
+    std::uint8_t rest[3] = {};       // (0)
 };
 
 // Sampling a texture
 struct Sampler {
     std::uint8_t linear = 0, mip_linear = 0, clamp_u = 1, clamp_v = 1;
+    std::uint8_t anisotropic = 0;  // (linear) sharp on a surface seen at a slant, where the GPU can: up to 16 samples a pixel
 };
 
 // What a draw or a dispatch binds besides its pipeline. The shaders see set 0: storage buffers at bindings 0 .. kBuffers - 1,
@@ -197,6 +208,7 @@ struct Caps {
     bool color_formats = false;   // the ImageKind Color* images, make_mips
     bool dynamic_depth = false;   // PipeKey's depth_test / depth_write set per draw, the same pipeline for any of them (Vulkan 1.3's
                                   // extended dynamic state; Metal's depth-stencil state)
+    bool stencil = false;         // ImageKind::DepthStencil, PipeKey::stencil, clear_stencil (Vulkan; Metal: not yet)
     std::uint32_t max_image = 8192;  // the largest image's side
 };
 
@@ -259,6 +271,13 @@ public:
     // Into `target` (and `depth`, or none); a clear each when its pointer is not null, else kept
     virtual void begin_rendering(Image* target, Image* depth, const float* clear_rgba, const float* clear_depth) = 0;
     virtual void end_rendering() = 0;
+    // (between begin_external and end_external) The rendering the caller began itself in its command buffer, into its own images
+    // of these formats (the API's numbers: VkFormat; 0 none): what is drawn until leave_rendering goes into it, and the caller ends
+    // it. The viewport is the caller's or set_viewport's. No PipeKey::reads_target there. False: this device cannot
+    virtual bool join_rendering(std::uint32_t /*colour*/, std::uint32_t /*depth*/, std::uint32_t /*stencil*/) { return false; }
+    virtual void leave_rendering() {}
+    // (Caps::stencil; inside a rendering) the stencil's counters of `area` put back at their start
+    virtual void clear_stencil(const Rect& /*area*/) {}
     // A view's rectangle (split screen: each view its own viewport and scissor inside one rendering, docs/gpu-device.md 5)
     virtual void set_viewport(float x, float y, float w, float h, float zmin, float zmax) = 0;
     // (cheap: one command, a game may set it every draw -- rac2's GS does)

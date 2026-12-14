@@ -3,7 +3,7 @@
 name: build
 on:
   push:
-    branches: [engine-1.0, 'ci/**']
+    branches: [engine-1.0, design/native, 'ci/**']
   workflow_dispatch:
 jobs:
   modules:
@@ -29,3 +29,7 @@ jobs:
         run: cmake -S tests/build -B ../b -DGAME=rac1 -DGAME_DIR=$PWD/../rac1 -DDEPS_DIR=$PWD/../deps
       - name: build
         run: cmake --build ../b -j 3
+      - name: The scene contract and the world culling (made-up levels)
+        run: tests/scene/run.sh .
+      - name: The sound player (made-up voices)
+        run: tests/sound/run.sh .

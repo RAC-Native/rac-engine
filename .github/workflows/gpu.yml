@@ -4,7 +4,7 @@
 name: gpu
 on:
   push:
-    branches: [design/gpu-device, design/deadlocked, 'ci/**']
+    branches: [design/gpu-device, design/deadlocked, design/native, 'ci/**']
   workflow_dispatch:
 jobs:
   vulkan:
@@ -23,6 +23,8 @@ jobs:
         run: tests/facade/run.sh .
       - name: the Vulkan device's self-test
         run: VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation tests/gpu_vk/run.sh . ../deps/volk-src ../deps/vulkan_headers-src/include
+      - name: The native world renderer's pixels (a made-up level, with the validation layer)
+        run: VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation tests/scene/run_gpu.sh . ../deps/volk-src ../deps/vulkan_headers-src/include
       - name: G2b, the GS on the GPU against rac2's own (docs/gs.md sections 9 and 10; rac2's public repository at native/1.0 6a7b4f1; docs/gs-g6.md 0d)
         run: |
           git init -q ../rac2 && git -C ../rac2 fetch -q --depth 1 https://github.com/RAC-Native/rac2-native-game.git 6a7b4f1996c784c3c25a3d86330723b9a93b505f
