@@ -97,6 +97,11 @@ public:
     bool set_game_settings(const std::vector<uint8_t>& settings);  // host, in the lobby
     bool set_host_can_pause(bool on);                              // host, in the lobby
     bool start(uint64_t seed);                                     // host, everyone ready
+    // host: the same from a lobby with a Start of its own: choosing it is the host's readiness. false: a guest is not ready
+    // (not_ready()), and nothing changed
+    bool start_now(uint64_t seed);
+    // the guests whose readiness a start still waits for, one row per player
+    std::vector<LobbyRow> not_ready() const;
     bool kick(uint8_t member);                                     // host
     void leave(uint64_t now_us);
     // the relay to host with from now on ("host[:port]", empty: the default): a network directory's (directory.h)
