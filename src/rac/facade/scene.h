@@ -279,6 +279,19 @@ struct SunLight {
     std::uint32_t cascade_count = 0;  // 0: nothing hides it
 };
 
+// A light of the enhanced lighting, pixel by pixel: it falls off in a line to nothing at `radius`, and adds half its colour to what faces
+// it close by. No shadows of its own. The level's colours must not carry it too
+struct PointLight {
+    Vec3 at;
+    float radius = 0;
+    Vec3 colour;     // 1 is the surface's own, as Light's
+    float down = 0;  // 0 .. 1: how much of it is a lamp on a ceiling, a pool of light below it
+    Vec3 aim{0, 0, 0};  // unit, where it shines to; none: every way
+    float cone = 0;     // with an aim: the cosine of the angle where it ends
+    bool on_objects = true;  // false: the objects have it already, among their own lights
+};
+inline constexpr std::size_t kMostPointLights = 128;  // a frame's; the others are left out, and counted
+
 struct Frame {
     std::uint64_t number = 0;
     std::span<const View> views;
@@ -288,6 +301,7 @@ struct Frame {
     Wind wind;
     Shadows shadows;  // (none while `sun` is on: the objects cast their own)
     SunLight sun;
+    std::span<const PointLight> points;  // (read while `sun` is on, whatever its weight)
     Sky sky;
     std::span<const EffectQuad> effects;  // in their order: the first are behind
     std::span<const SurfaceVertex> surface_vertices;

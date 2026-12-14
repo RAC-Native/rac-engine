@@ -224,6 +224,14 @@ both through the binding `frame1` already had, so no pipeline's layout changed. 
 Checked on a made-up map (`tests/scene/run_gpu.sh`). To do: RAC1's adapter filling the record from its own cascades, then the
 comparison in the game.
 
+Step 2 in RAC1, the same day: its adapter fills the record (`RAC1_NATIVE_LIGHTING=1`, off). Compared with the game's own picture on its levels
+2 and 4, the sun changes 10 to 62 % of the world's pixels and at most 0.1 % are apart because of it.
+
+Step 3a, the same day, the engine's side: `PointLight` in the scene contract, up to 128 a frame, handed to `set_light`. The falloff, the pool
+below a ceiling's lamp and the cone are RAC1's. Each view sorts them into its own 32 x 18 tiles (`light.h`), so a split screen needs nothing
+more. An object leaves out those it already has among its three (`on_objects`). They have no shadows of their own: a game that wants those
+(`RAC1_POINT_SHADOWS`) still draws itself. Next: RAC1's adapter, then what glows (3b), which needs a strength by texture.
+
 **N7, the sound, first step, 2026-12-14.** The player was never recompiled code: each game has its own copy of OpenGOAL's 989snd, four
 copies that went apart. `src/rac/sound` (module `sound`, opt-in) is one, from rac1's and rac3's. A game plays every sound twice: one
 player answers it, on its own time, the other is heard and goes on through a load. The first made a whole mix for nobody;

@@ -70,7 +70,8 @@ public:
     bool begin_frame(int slot, std::span<const Object> objects, std::span<const Placement> joints);
     // This frame's sun, which hides the objects' first lights where it is hidden, until the next begin_frame; `lit`: where the device's table has LitShader's (light.h); `cascades`: the image of
     // SunLight::cascades (ImageKind::DepthLayers, ready to be sampled). Not given, or not on: the same pipelines and pixels as ever
-    void set_light(const SunLight& sun, gpu::ShaderId lit, const gpu::Image* cascades = nullptr);
+    // `points`: the frame's point lights, those not for objects left out
+    void set_light(const SunLight& sun, gpu::ShaderId lit, const gpu::Image* cascades = nullptr, std::span<const PointLight> points = {});
     // What `list` holds (cull_objects of those objects and this view), after the world. Once per view of the frame
     bool draw(const View& view, const ObjectList& list);
     const Stats& stats() const;  // since begin_frame
