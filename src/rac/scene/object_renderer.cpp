@@ -200,6 +200,7 @@ bool ObjectRenderer::draw(const View& view, const ObjectList& list) {
         for (const ObjectGroup& g : list.groups) {
             if (g.mixed != (pass == 3) || g.model >= r.models.size()) continue;
             const Mesh& m = r.models[g.model];
+            const bool hides = !g.mixed || (r.objects[list.items[g.first]].flags & kObjectHidesNothing) == 0;
             const Mesh::Span& part = m.part[g.part != 0 && m.part[1].count != 0 ? 1 : 0];
             for (std::uint32_t k = part.first; k < part.first + part.count; ++k) {
                 const Range& a = r.ranges[k];
@@ -211,7 +212,7 @@ bool ObjectRenderer::draw(const View& view, const ObjectList& list) {
                 key.fs = r.world + (fringe ? kWorldFringeFrag : cutout && !g.mixed ? kWorldCutoutFrag : kWorldFrag);
                 key.depth_test = depth_test_of(view);
                 // (a mixed object hides its own far side, as the original's: only what its textures let through does not cover)
-                key.depth_write = !blend && !fringe && !(g.mixed && cutout);
+                key.depth_write = hides && !blend && !fringe && !(g.mixed && cutout);
                 key.cull = a.two_sided ? 0 : 1;
                 if (pass != 0) key.blend = 1, key.src = kSrcAlpha, key.dst = kOneMinusSrcAlpha, key.src_a = 0, key.dst_a = 1;
                 b.texture = r.textures[a.texture].image;

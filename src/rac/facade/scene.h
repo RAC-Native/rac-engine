@@ -123,6 +123,7 @@ enum ObjectFlag : std::uint16_t {
     kObjectAlphaTest = 2,
     kObjectShadow = 4,       // casts the game's own shadow
     kObjectReflective = 8,   // its reflecting parts use the level's reflection texture
+    kObjectHidesNothing = 16,  // mixed with what is behind, it leaves the depths alone: what is drawn after it inside it is seen too
 };
 struct Object {
     std::uint64_t key = 0;   // the same object has the same key from frame to frame (motion between frames, comparisons, online)
