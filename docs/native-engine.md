@@ -287,7 +287,8 @@ player answers it, on its own time, the other is heard and goes on through a loa
 - **rac2's and Deadlocked's, 2026-12-14.** Deadlocked's driver goes by RAC3's rules (`SetGroupCurve`, the duckers): 253 banks from its
   disc, the same answers and the same sound as its own copy. RAC2's own rule is the SPU2's 48 voices: a tone with none free takes
   another's or does not play, and its 52 sound slots count on it (`Player::SetVoiceLimit(48)`; the default is no limit, as before).
-  85 banks, the same answers as its own copy, voices sounding included, two of them at the limit. The sound itself is not the same:
+  85 banks, the same answers as its own copy, voices sounding included, two of them at the limit. (Banks found by their header
+  in the discs' plain bytes: those inside a level's compressed data are not among them, in any of the four games.) The sound itself is not the same:
   that copy is the oldest, with no reverb, no noise tones and a master volume that upstream read at half; the engine's is louder, so
   the game's own levels for streams and films are to be looked at when it takes it.
 - For RAC2 the thread that renders beside the game's calls `snd::RandUseGame()`, and so does the game's: one generator, in place of
