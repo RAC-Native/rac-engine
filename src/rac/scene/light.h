@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstring>
 #include <span>
+#include <vector>
 
 namespace rac::scene {
 
@@ -113,6 +114,22 @@ inline void bind_points(gpu::Bindings& b, LightData& light, FrameData& memory, s
     if (p.buffer == nullptr) return;
     b.buffers[7] = p.buffer, b.offsets[7] = std::uint64_t{p.first} * sizeof(PointData);
     light.texel[3] = static_cast<float>(std::min(lights.size(), kMostPointLights));
+}
+
+// The frame's glows, bound where world.frag reads them. Returns how many: 0, none or no memory
+inline std::uint32_t bind_glows(gpu::Bindings& b, FrameData& memory, std::span<const Glow> glows) {
+    struct alignas(256) Block {  // (a buffer is bound from where it starts)
+        Glow of[32];
+    };
+    static_assert(sizeof(Block) == 32 * sizeof(Glow));
+    if (glows.empty()) return 0;
+    static thread_local std::vector<Block> all;
+    all.assign((glows.size() + 31) / 32, {});
+    for (std::size_t i = 0; i < glows.size(); ++i) all[i / 32].of[i % 32] = glows[i];
+    const FrameData::Place p = memory.add(std::span<const Block>(all));
+    if (p.buffer == nullptr) return 0;
+    b.buffers[6] = p.buffer, b.offsets[6] = std::uint64_t{p.first} * sizeof(Block);
+    return static_cast<std::uint32_t>(glows.size());
 }
 
 }  // namespace rac::scene

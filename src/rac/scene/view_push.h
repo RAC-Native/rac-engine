@@ -16,6 +16,7 @@ struct ViewPush {
     float fog[4];
     float fog_colour[4];
     float bands[4];
+    float glow[4];  // (LIT) where the texture's layers start among the frame's glows, how many those are
 };
 static_assert(sizeof(ViewPush) <= gpu::kPushBytes);
 

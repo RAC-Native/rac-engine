@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <utility>
 #include <vector>
@@ -59,7 +60,8 @@ struct WorldRenderer::Impl {
     gpu::ShaderId lit = 0;
     const gpu::Image* cascades = nullptr;
     std::vector<PointLight> points;
-    FrameData memory;  // (the views' point lights)
+    std::vector<Glow> glows;
+    FrameData memory;  // (the views' point lights, the glows)
     float cutout = 0;
     Stats stats;
 
@@ -154,7 +156,8 @@ void WorldRenderer::begin_frame(int slot, std::span<const Relit> relit, const Wi
     s.stale.clear();
 }
 
-void WorldRenderer::set_light(const SunLight& sun, gpu::ShaderId lit, const gpu::Image* cascades, std::span<const PointLight> points) {
+void WorldRenderer::set_light(const SunLight& sun, gpu::ShaderId lit, const gpu::Image* cascades, std::span<const PointLight> points, std::span<const Glow> glows) {
+    p_->glows.assign(glows.begin(), glows.end());
     p_->sun = sun, p_->lit = lit, p_->cascades = cascades;
     p_->points.clear();
     for (const PointLight& l : points)
@@ -196,7 +199,13 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
     b.push_size = sizeof push;
     const bool lit = r.sun.on;
     LightData light = light_data(r.sun, view);
-    if (lit) bind_points(b, light, r.memory, r.points, view), bind_light(b, light, r.cascades);
+    std::uint32_t glows = 0;
+    if (lit) bind_points(b, light, r.memory, r.points, view), glows = bind_glows(b, r.memory, r.glows), bind_light(b, light, r.cascades);
+    const auto glow_of = [&](const Texture& t) {  // (pushed with a draw's texture)
+        if (glows == 0) return;
+        const float g[2] = {static_cast<float>(t.first_glow), static_cast<float>(glows)};
+        std::memcpy(b.push + offsetof(ViewPush, glow), g, sizeof g);
+    };
 
     // (what fades covers and hides as a cutout does, as long as there is enough of it left; not a stand-in, over what it stands for)
     const auto mixes = [](const Group& g, const Range& a) { return a.surface == Surface::Blend || (g.faded && g.part == Part::Far); };
@@ -219,6 +228,7 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
         const Texture& t = r.textures[a.texture];
         b.texture = t.image;
         b.sampler = t.sampler;
+        glow_of(t);
         if (!r.dev.draw_instanced(k, b, r.indices, a.first_index, a.index_count, a.vertex_base, static_cast<std::uint32_t>(base) + first, count)) {
             ++r.stats.not_drawn;
             return;

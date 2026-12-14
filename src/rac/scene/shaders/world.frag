@@ -15,6 +15,9 @@ layout(push_constant) uniform Push {
     vec4 fog;
     vec4 fog_colour;
     vec4 bands;
+#ifdef LIT
+    vec4 glow;  // where the texture's layers start in `glows`, how many those are
+#endif
 };
 layout(location = 0) in vec3 uvl;
 layout(location = 1) noperspective in vec4 colour;
@@ -22,6 +25,7 @@ layout(location = 2) noperspective in float clear_;
 layout(location = 0) out vec4 pixel;
 #ifdef LIT
 layout(location = 3) in vec3 from_eye;
+layout(std430, binding = 6) readonly buffer Glows { vec2 glows[]; };  // strength, from which brightness
 
 #ifdef OBJECT
 layout(location = 4) noperspective in vec3 unkeyed;  // the colour without its key light
@@ -48,12 +52,22 @@ vec3 lit(vec3 c) {
     }
     return light.texel.w == 0.0 ? c : c + points_light(from_eye, n);
 }
+// What shines by itself: no darker than the level's own colours make it (`own`)
+vec3 glowing(vec3 c, vec3 own, vec3 t) {
+    float at = glow.x + floor(uvl.z + 0.5);
+    if (at >= glow.y) return c;
+    vec2 g = glows[uint(at)];
+    if (g.x <= 0.0) return c;
+    float much = g.y > 0.0 ? smoothstep(g.y - 0.04, g.y + 0.04, max(t.r, max(t.g, t.b))) : 1.0;
+    return mix(c, max(c, own * g.x), much);
+}
 #endif
 
 void main() {
     vec4 t = texture(tex, uvl);
 #ifdef LIT
     vec4 c = t * vec4(lit(colour.rgb), colour.a);
+    c.rgb = glowing(c.rgb, t.rgb * colour.rgb, t.rgb);
 #else
     vec4 c = t * colour;
 #endif

@@ -64,9 +64,11 @@ struct StandIn {
     std::uint32_t colour = 0x80808080;
     std::uint32_t pad = 0;
 };
+inline constexpr std::uint32_t kNoGlow = 1u << 20;
 struct Texture {
     const gpu::Image* image = nullptr;  // an array of layers, ready to be sampled (Device::sample); the caller's, kept while loaded
     gpu::Sampler sampler;
+    std::uint32_t first_glow = kNoGlow;  // where its layers start among the frame's glows (set_light)
 };
 struct WorldMeshes {
     std::span<const Vertex> vertices;
@@ -109,8 +111,9 @@ public:
     void begin_frame(int slot, std::span<const Relit> relit, const Wind& wind = {});
     // This frame's sun, until the next begin_frame; `lit`: where the device's table has LitShader's (light.h); `cascades`: the image of
     // SunLight::cascades (ImageKind::DepthLayers, ready to be sampled). Not given, or not on: the same pipelines and pixels as ever
-    // `points`: the frame's point lights
-    void set_light(const SunLight& sun, gpu::ShaderId lit, const gpu::Image* cascades = nullptr, std::span<const PointLight> points = {});
+    // `points`: `glows`: what shines by itself, by Texture::first_glow; the frame's point lights
+    void set_light(const SunLight& sun, gpu::ShaderId lit, const gpu::Image* cascades = nullptr, std::span<const PointLight> points = {},
+                   std::span<const Glow> glows = {});
     // What `list` holds (cull_world of the loaded level and this view). Once per view of the frame. False: out of memory
     // `between`: after what covers and before what mixes with what is behind it (the sky's place: rac/scene/sky_renderer.h)
     bool draw(const View& view, const DrawList& list, const std::function<bool()>& between = {});

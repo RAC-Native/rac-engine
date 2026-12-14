@@ -230,7 +230,10 @@ Step 2 in RAC1, the same day: its adapter fills the record (`RAC1_NATIVE_LIGHTIN
 Step 3a, the same day, the engine's side: `PointLight` in the scene contract, up to 128 a frame, handed to `set_light`. The falloff, the pool
 below a ceiling's lamp and the cone are RAC1's. Each view sorts them into its own 32 x 18 tiles (`light.h`), so a split screen needs nothing
 more. An object leaves out those it already has among its three (`on_objects`). They have no shadows of their own: a game that wants those
-(`RAC1_POINT_SHADOWS`) still draws itself. Next: RAC1's adapter, then what glows (3b), which needs a strength by texture.
+(`RAC1_POINT_SHADOWS`) still draws itself. 
+Step 3b, the same day, the engine's side: what shines by itself (`Glow`), by a texture's layer (`Texture::first_glow` and the layer, in the
+table `set_light` is given): no darker than the level's own colours make it, times a strength, from a brightness on. A game whose marks are
+by class, as RAC1's objects', gives the marked texture a layer of its own.
 
 **N7, the sound, first step, 2026-12-14.** The player was never recompiled code: each game has its own copy of OpenGOAL's 989snd, four
 copies that went apart. `src/rac/sound` (module `sound`, opt-in) is one, from rac1's and rac3's. A game plays every sound twice: one
