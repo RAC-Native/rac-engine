@@ -140,6 +140,7 @@ struct Object {
     float far_model = 3.0e38f;       // the depth past which its simpler mesh is drawn
     std::uint32_t tint = 0x80808080u;  // R G B A, 0x80 = 1.0: the colour of its model's tinted parts, in place of theirs and the light's
     float opacity = 1;
+    float covers_from = 1.0f / 16;   // fading: its pixels, their textures' opacity and its own together, hide the rest of it from here on
     Light lights[3];                 // the first: the key light, which a shadow of SunLight's hides
     Vec3 ambient{1, 1, 1};
     std::uint8_t views = 0xff;       // a bit per ViewId: drawn there
@@ -269,7 +270,7 @@ struct UiDrawList {
 struct SunLight {
     bool on = false;     // false: the original's lighting, nothing below is read
     Vec3 to_sun{0, 0, 1}, to_key{0, 0, 1};  // unit, in the world; the same unless the game moves its sun
-    Vec3 key_colour;
+    Vec3 key_colour;     // (the objects have theirs, Object::lights: this is their materials' highlight)
     float key_away = 0;  // how much of it the colours lack on the faces turned away from it: 0 nothing, 1 as much as those that face it have
     float weight = 0;    // 0: the colours as they are (inside, at night) .. 1
     float strength = 0;  // how much of the sun its shadows hide: 0 .. 1
@@ -280,6 +281,8 @@ struct SunLight {
         float part = 1;         // how much of the image's side it fills, from 0, 0
     } cascades[3];
     std::uint32_t cascade_count = 0;  // 0: nothing hides it
+    Vec3 sky{0.52f, 0.58f, 0.68f};    // what a Material mirrors: above; 1 is white
+    float clock = 0;                  // seconds, those that move
 };
 
 // A map of what the sun meets first, as it is drawn: a box of the world, seen from the sun
@@ -300,12 +303,22 @@ struct PointLight {
     float down = 0;  // 0 .. 1: how much of it is a lamp on a ceiling, a pool of light below it
     Vec3 aim{0, 0, 0};  // unit, where it shines to; none: every way
     float cone = 0;     // with an aim: the cosine of the angle where it ends
-    bool on_objects = true;  // false: the objects have it already, among their own lights
+    bool on_objects = true;  // false: the objects' colours have it already, among their own lights; their materials shine of it
 };
-// What shines by itself, with the enhanced lighting: a texture's layer is no darker than the level's own colours make it, times `strength`
+// What a texture's layer is made of, with the enhanced lighting
+enum class Material : std::uint32_t {
+    Plain,
+    Metal,  // a: how rough, 0 a mirror .. 1 brushed; b: how much of a metal
+    Wet,    // a: how wet; b: how rough
+    Lava,   // a: how bright, b: how much that pulses; c: the brightness of its texture's from which it shines. It flows
+    Mud,    // a: how wet; b: how much it moves
+};
+// .. and whether it shines by itself: no darker than the level's own colours make it, times `strength`
 struct Glow {
     float strength = 0;  // 0: it does not
     float from = 0;      // .. where its brightest channel is this much; 0: all of it
+    Material material = Material::Plain;
+    float a = 0, b = 0, c = 0;
 };
 inline constexpr std::size_t kMostPointLights = 128;  // a frame's; the others are left out, and counted
 

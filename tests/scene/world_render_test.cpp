@@ -287,6 +287,13 @@ void pixels(gpu::Device& dev) {
     L.instances.back().bounds = {{0, -10, 30}, 2};
     L.boxes.push_back({});
     for (int i = 0; i < 8; ++i) L.boxes[0].corner[i] = {(i & 1) ? 1.0f : -1.0f, (i & 2) ? -7.0f : -11.0f, (i & 4) ? 30.1f : 29.9f};
+    Mesh rich;  // its colour is one of many, and halfway to the next detail still its own
+    rich.part[0] = L.quad(1, 0, Surface::Opaque);
+    for (std::size_t i = L.vertices.size() - 4; i < L.vertices.size(); ++i) L.vertices[i].colours = vertex_colour(1500);
+    L.add_class(WorldKind::Tie, rich);
+    L.add({15, 10, 30}, kRed, kRed);
+    L.colours.resize(L.instances.back().colours + 1501, kGreen);
+    L.colours.back() = kBlue;
 
     const Texture tex[1] = {{t.tex, {}, 3}};
     WorldRenderer r(dev, 1, 2);
@@ -303,6 +310,7 @@ void pixels(gpu::Device& dev) {
     const std::uint32_t mid = px({2, 12, 30});
     show("halfway: red to blue, moved by 2", mid);
     check(is(mid, 128, 0, 128) && is(px({0.5f, 12, 30}), 0, 0, 0), "a tie halfway: its shape and its colour");
+    check(is(px({15, 10, 30}), 0, 0, 255), "a vertex whose colour is past the first 1024");
     check(is(px({4.5f, 0, 10}), 255, 255, 255) && is(px({5.5f, 0, 10}), 128, 127, 0) && is(px({5.5f, 0.7f, 10}), 128, 0, 0),
           "a cutout: what covers, and what lets a thing behind it through");
     const std::uint32_t g = px({-4, 0.4f, 12});
@@ -622,6 +630,16 @@ void objects(gpu::Device& dev) {
     show("a fading object, its back first", px({0, 0, 10}));
     check(is(px({0, 0, 10}), 255, 128, 128) && r.stats().not_drawn == 0, "a fading object is one layer, whatever its parts' order");
 
+    // .. and hides from its own opacity on: a quarter there
+    std::vector<Object> thin{object(4, {0, 0, 9}), object(0, {0, 0, 10})};
+    for (Object& k : thin) k.opacity = 0.5f;
+    t.objects(r, thin, {}, {&v, 1}, true, MixedOrder::Given);
+    check(is(px({0.6f, 0, 10}), 64, 0, 0), "a fading cutout that hides from a sixteenth on");
+    thin[0].covers_from = 0.3f;
+    t.objects(r, thin, {}, {&v, 1}, true, MixedOrder::Given);
+    show("one that hides from 0.3 on", px({0.6f, 0, 10}));
+    check(is(px({0.6f, 0, 10}), 160, 128, 128), "one that hides from 0.3 on");
+
     // a beam over its lamp's glass, and the glass drawn after it
     std::vector<Object> lamps{object(6, {0, 0, 10})};
     t.objects(r, lamps, {}, {&v, 1});
@@ -682,6 +700,31 @@ void objects(gpu::Device& dev) {
     t.glows = {{1, 0}};
     t.objects(r, sunny, {}, {&v, 1});
     check(is(px({-3, 0, 12}), 191, 191, 255, 1), "an object that shines, in the shadow");
+    // what they are made of, by hand: a white square, half of its light the sun's, under a blue sky
+    t.sun.strength = 1, t.sun.sky = {0, 0, 1}, t.sun.key_colour = {0.5f, 0.5f, 0.5f};
+    std::vector<Object> made{object(0, {0, 0, 10}), object(0, {-3, 0, 12})};
+    for (Object& k : made) k.ambient = {0.5f, 0.5f, 0.5f}, k.lights[0] = {{0, 0, -1}, {0.5f, 0.5f, 0.5f}};
+    t.glows = {{0, 0, Material::Metal, 1, 1}};
+    t.objects(r, made, {}, {&v, 1});
+    show("metal in the shadow", px({-3, 0, 12}));
+    check(is(px({-3, 0, 12}), 96, 96, 99, 1), "metal in the shadow: no highlight, less of the sky");
+    t.cascades = nullptr;
+    const auto of = [&](const Glow& g) { return t.glows = {g}, t.objects(r, made, {}, {&v, 1}), px({0, 0, 10}); };
+    const std::uint32_t metal = of({0, 0, Material::Metal, 1, 1});
+    show("metal", metal);
+    check(is(metal, 230, 230, 249, 1), "brushed metal: the sun's highlight, the sky under it");
+    t.points = {{{0, 0, 6}, 8, {0, 1, 0}}};
+    t.points[0].on_objects = false;
+    check(is(of({0, 0, Material::Metal, 1, 1}), 230, 235, 249, 1) && is(of({}), 255, 255, 255, 1), "a lamp the objects have already shines on their metal alone");
+    t.points.clear();
+    const std::uint32_t wet = of({0, 0, Material::Wet, 1, 1}), mud = of({0, 0, Material::Mud, 1, 0});
+    show("wet", wet), show("mud", mud);
+    check(is(wet, 155, 155, 157, 1) && is(mud, 208, 208, 209, 1), "wet, and mud");
+    check(is(of({0.95f, 0, Material::Wet, 1, 1}), 242, 242, 242, 1), "one that shines too");
+    t.sun.to_sun = {0, 0, 1};
+    check(is(of({0, 0, Material::Lava, 0.9f, 0}), 230, 230, 230, 1) && is(of({0, 0, Material::Lava, 0.5f, 0}), 217, 217, 217, 1) && is(of({0, 0, Material::Lava, 0.9f, 0, 1.1f}), 217, 217, 217, 1),
+          "lava, brighter than its light or not, and from a brightness on");
+    check(r.stats().not_drawn == 0, "none of them left out");
     t.glows.clear();
     t.sun = {}, t.cascades = nullptr;
 

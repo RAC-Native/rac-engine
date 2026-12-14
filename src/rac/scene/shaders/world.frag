@@ -4,6 +4,7 @@
 #include "light.glsl"
 #include "sun.glsl"
 #include "points.glsl"
+#include "material.glsl"
 #endif
 // The world's pixels. A cutout's are drawn twice: CUTOUT those opaque enough to cover what is behind (with their depth), FRINGE
 // the others, only mixed. The other surfaces' shader has no discard, so that the depth test runs before it.
@@ -25,7 +26,7 @@ layout(location = 2) noperspective in float clear_;
 layout(location = 0) out vec4 pixel;
 #ifdef LIT
 layout(location = 3) in vec3 from_eye;
-layout(std430, binding = 6) readonly buffer Glows { vec2 glows[]; };  // strength, from which brightness
+layout(std430, binding = 6) readonly buffer Glows { Glow glows[]; };
 
 #ifdef OBJECT
 layout(location = 4) noperspective in vec3 unkeyed;  // the colour without its key light
@@ -35,28 +36,28 @@ vec3 share(vec3 n, vec3 to) {
     float d = dot(n, to);
     return light.key_colour.rgb * max(d, light.key.w * d);
 }
+vec3 face = vec3(0.0);  // towards the eye; none: a triangle seen on its edge
+float seen = 1.0;       // the sun, 0 .. 1
 vec3 lit(vec3 c) {
-    if (light.sun.w == 0.0 && light.texel.w == 0.0) return c;
     vec3 n = cross(dFdx(from_eye), dFdy(from_eye));
     float len = length(n);
     if (!(len > 0.0)) return c;  // (a triangle seen on its edge)
-    n /= dot(n, from_eye) > 0.0 ? -len : len;  // (towards the eye, whatever its winding)
+    n /= dot(n, from_eye) > 0.0 ? -len : len;  // (whatever its winding)
+    face = n;
     vec3 at = light.eye.xyz + from_eye;
     if (light.sun.w != 0.0) {
 #ifdef OBJECT
-        c = mix(unkeyed, c, 1.0 - (1.0 - sun_seen(at, n)) * light.key_colour.w * light.sun.w);
+        seen = sun_seen(at, n);
+        c = mix(unkeyed, c, 1.0 - (1.0 - seen) * light.key_colour.w * light.sun.w);
 #else
-        float seen = dot(n, light.sun.xyz) > 0.0 ? 1.0 - (1.0 - sun_seen(at, n)) * light.key_colour.w : 1.0;
-        c = max(c + light.sun.w * (share(n, light.sun.xyz) * seen - share(n, light.key.xyz)), 0.0);
+        if (dot(n, light.sun.xyz) > 0.0) seen = sun_seen(at, n);
+        c = max(c + light.sun.w * (share(n, light.sun.xyz) * (1.0 - (1.0 - seen) * light.key_colour.w) - share(n, light.key.xyz)), 0.0);
 #endif
     }
     return light.texel.w == 0.0 ? c : c + points_light(from_eye, n);
 }
 // What shines by itself: no darker than the level's own colours make it (`own`)
-vec3 glowing(vec3 c, vec3 own, vec3 t) {
-    float at = glow.x + floor(uvl.z + 0.5);
-    if (at >= glow.y) return c;
-    vec2 g = glows[uint(at)];
+vec3 glowing(vec3 c, vec3 own, vec3 t, vec2 g) {
     if (g.x <= 0.0) return c;
     float much = g.y > 0.0 ? smoothstep(g.y - 0.04, g.y + 0.04, max(t.r, max(t.g, t.b))) : 1.0;
     return mix(c, max(c, own * g.x), much);
@@ -64,11 +65,18 @@ vec3 glowing(vec3 c, vec3 own, vec3 t) {
 #endif
 
 void main() {
-    vec4 t = texture(tex, uvl);
 #ifdef LIT
-    vec4 c = t * vec4(lit(colour.rgb), colour.a);
-    c.rgb = glowing(c.rgb, t.rgb * colour.rgb, t.rgb);
+    float which = glow.x + floor(uvl.z + 0.5);
+    Glow g = Glow(vec2(0.0), 0u, 0.0, 0.0, 0.0);
+    if (which < glow.y) g = glows[uint(which)];
+    vec4 t = texture(tex, vec3(flowing(uvl.xy, light.eye.xyz + from_eye, g), uvl.z));
+    vec3 l = lit(colour.rgb);
+    vec4 c = t * vec4(l, colour.a);
+    vec3 own = t.rgb * colour.rgb;
+    if (g.material != 0u && face != vec3(0.0)) c.rgb = made_of(g, c.rgb, own, t.rgb, l, from_eye, face, seen);
+    c.rgb = glowing(c.rgb, own, t.rgb, g.shine);
 #else
+    vec4 t = texture(tex, uvl);
     vec4 c = t * colour;
 #endif
 #ifdef CUTOUT

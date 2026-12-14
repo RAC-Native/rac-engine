@@ -36,6 +36,7 @@ struct LightData {  // light.glsl's Light
     float sun[4];
     float key[4];
     float key_colour[4];
+    float sky[4];
     float texel[4];
     float part[4];
     float to_map[3][16];
@@ -51,7 +52,7 @@ inline LightData light_data(const SunLight& l, const View& v) {
     LightData d{{v.eye.x, v.eye.y, v.eye.z, 0},
                 {l.to_sun.x, l.to_sun.y, l.to_sun.z, l.weight},
                 {l.to_key.x, l.to_key.y, l.to_key.z, l.key_away},
-                {l.key_colour.x, l.key_colour.y, l.key_colour.z, l.strength}, {}, {}, {}};
+                {l.key_colour.x, l.key_colour.y, l.key_colour.z, l.strength}, {l.sky.x, l.sky.y, l.sky.z, l.clock}, {}, {}, {}};
     const std::uint32_t n = std::min<std::uint32_t>(l.cascade_count, 3);
     d.eye[3] = static_cast<float>(n);
     for (std::uint32_t k = 0; k < n; ++k) {
@@ -77,12 +78,15 @@ struct alignas(256) PointData {  // points.glsl's Points (aligned: a buffer is b
     } points[kMostPointLights];
 };
 // The lights as a view has them: each in the tiles its reach's box covers. A light behind the eye, or outside the picture, is in none
-inline void point_data(std::span<const PointLight> lights, const View& v, PointData& d) {
+// (`objects`: those on_objects come first, and they alone light a colour)
+inline void point_data(std::span<const PointLight> lights, const View& v, PointData& d, bool objects = false) {
     const auto dot = [](const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
     d = {};
     const Vec3 r{v.right.x / v.tan_x, v.right.y / v.tan_x, v.right.z / v.tan_x}, u{v.up.x / v.tan_y, v.up.y / v.tan_y, v.up.z / v.tan_y};
     std::memcpy(d.across, &r, 12), std::memcpy(d.up, &u, 12), std::memcpy(d.ahead, &v.forward, 12);
-    for (std::size_t i = 0; i < std::min(lights.size(), kMostPointLights); ++i) {
+    const std::size_t n = std::min(lights.size(), kMostPointLights);
+    d.ahead[3] = static_cast<float>(objects ? std::count_if(lights.begin(), lights.begin() + static_cast<std::ptrdiff_t>(n), [](const PointLight& l) { return l.on_objects; }) : static_cast<std::ptrdiff_t>(n));
+    for (std::size_t i = 0; i < n; ++i) {
         const PointLight& l = lights[i];
         const bool aimed = l.aim.x != 0 || l.aim.y != 0 || l.aim.z != 0;
         d.points[i] = {{l.at.x, l.at.y, l.at.z, l.radius}, {l.colour.x, l.colour.y, l.colour.z, l.down}, {l.aim.x, l.aim.y, l.aim.z, aimed ? 2 + l.cone : 0}};
@@ -106,10 +110,10 @@ inline void point_data(std::span<const PointLight> lights, const View& v, PointD
     }
 }
 // Those of a view, for its lit draws: in the slot's memory, bound where points.glsl reads them. None, or no memory: none are lit
-inline void bind_points(gpu::Bindings& b, LightData& light, FrameData& memory, std::span<const PointLight> lights, const View& v) {
+inline void bind_points(gpu::Bindings& b, LightData& light, FrameData& memory, std::span<const PointLight> lights, const View& v, bool objects = false) {
     if (lights.empty()) return;
     static thread_local PointData d;
-    point_data(lights, v, d);
+    point_data(lights, v, d, objects);
     const FrameData::Place p = memory.add(std::span<const PointData>(&d, 1));
     if (p.buffer == nullptr) return;
     b.buffers[7] = p.buffer, b.offsets[7] = std::uint64_t{p.first} * sizeof(PointData);
@@ -121,7 +125,7 @@ inline std::uint32_t bind_glows(gpu::Bindings& b, FrameData& memory, std::span<c
     struct alignas(256) Block {  // (a buffer is bound from where it starts)
         Glow of[32];
     };
-    static_assert(sizeof(Block) == 32 * sizeof(Glow));
+    static_assert(sizeof(Block) == 32 * sizeof(Glow) && sizeof(Glow) == 24);
     if (glows.empty()) return 0;
     static thread_local std::vector<Block> all;
     all.assign((glows.size() + 31) / 32, {});
