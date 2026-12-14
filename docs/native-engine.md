@@ -194,6 +194,23 @@ of the picture: hidden by what is nearer, hiding what comes after it. A list is 
 - Not done: what reads the picture behind it. And this replaces the drawing alone: RAC1's 2D textures still come out of the model of
   the GS's memory, which stays in a frame until they are taken from where the game uploads them, a step of its own.
 
+**N4b, the enhanced lighting: the plan, 2026-12-14 (nothing built yet).** RAC1's is our own code, about 11,800 lines in its tree. It falls
+into four parts, and only the first is the engine's to take over:
+
+- **Inside the renderers (the engine's):** the sun's cascades, cast and received; the world's colour with the key light's share taken off and
+  put back from the sun's side (`colour + w * (K(n, sun) * v - K(n, key))`); an object's colour with and without its key light; point lights
+  per pixel, sorted into tiles; the textures that glow. One lighting record in the scene contract, which a game fills or leaves empty: empty,
+  nothing changes.
+- **On the finished picture:** ambient occlusion and the sun's rays. They read the frame's depth, which the engine writes as the game's
+  renderer does: they stay as they are until the record is there. The occlusion wants the objects marked in the stencil.
+- **Data and editors:** a level's lights, the sun's and the interiors' files, the search for lamps. They stay in the game and fill the record.
+- **Later:** ray tracing, reflections, grass, ambient particles. With one of them on the game draws the world, and says so.
+
+Order, each with its own check: (1) the record with the sun's weight at 0 must give the same picture as none; (2) receiving, from the cascades
+the game draws today; (3) point lights and what glows; (4) casting from the engine's own meshes, which must include what is out of the view;
+(5) the speed on the 890M, several runs a side. To mind: while the point lights are per pixel the world's colours must not carry them too
+(`mrp_lighting_points_freeze`), and there are no drop shadows with this lighting on.
+
 **N7, the sound, first step, 2026-12-14.** The player was never recompiled code: each game has its own copy of OpenGOAL's 989snd, four
 copies that went apart. `src/rac/sound` (module `sound`, opt-in) is one, from rac1's and rac3's. A game plays every sound twice: one
 player answers it, on its own time, the other is heard and goes on through a load. The first made a whole mix for nobody;
