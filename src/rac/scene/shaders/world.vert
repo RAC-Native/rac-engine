@@ -46,11 +46,10 @@ float gone(Vertex v, Place p) {  // how far on its way to its parents' middle
     if (v.detail > 1u) return 0.0;
     vec2 band = v.detail == 0u ? bands.xy : bands.zw;
 #ifdef CAST
-    float depth = dot(fog, vec4(place(p, vec3(v.px, v.py, v.pz)), 1.0));
+    return clamp((dot(fog, vec4(place(p, vec3(v.px, v.py, v.pz)), 1.0)) - band.x) * band.y, 0.0, 1.0);
 #else
-    float depth = (clip * vec4(place(p, vec3(v.px, v.py, v.pz)), 1.0)).w;
+    return clamp(((clip * vec4(place(p, vec3(v.px, v.py, v.pz)), 1.0)).w - band.x) * band.y, 0.0, 1.0);
 #endif
-    return clamp((depth - band.x) * band.y, 0.0, 1.0);
 }
 Point plain(Vertex v, uint first) { return Point(vec3(v.px, v.py, v.pz), unpackUnorm4x8(colours[first + v.colour])); }
 Point middle(Point a, Point b) { return Point(0.5 * (a.pos + b.pos), 0.5 * (a.colour + b.colour)); }
