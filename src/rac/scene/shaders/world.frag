@@ -3,11 +3,12 @@
 #extension GL_GOOGLE_include_directive : require
 #include "light.glsl"
 #include "sun.glsl"
+#include "points.glsl"
 #endif
 // The world's pixels. A cutout's are drawn twice: CUTOUT those opaque enough to cover what is behind (with their depth), FRINGE
 // the others, only mixed. The other surfaces' shader has no discard, so that the depth test runs before it.
 // LIT: the level's colours with their key light's share taken off and the sun's, from where it is and as far as it is seen, put in
-// its place; OBJECT: an object's, whose key light is hidden where the sun is.
+// its place, then the point lights'; OBJECT: an object's, whose key light is hidden where the sun is.
 layout(binding = 8) uniform sampler2DArray tex;
 layout(push_constant) uniform Push {
     mat4 clip;
@@ -31,18 +32,21 @@ vec3 share(vec3 n, vec3 to) {
     return light.key_colour.rgb * max(d, light.key.w * d);
 }
 vec3 lit(vec3 c) {
-    if (light.sun.w == 0.0) return c;
+    if (light.sun.w == 0.0 && light.texel.w == 0.0) return c;
     vec3 n = cross(dFdx(from_eye), dFdy(from_eye));
     float len = length(n);
     if (!(len > 0.0)) return c;  // (a triangle seen on its edge)
     n /= dot(n, from_eye) > 0.0 ? -len : len;  // (towards the eye, whatever its winding)
     vec3 at = light.eye.xyz + from_eye;
+    if (light.sun.w != 0.0) {
 #ifdef OBJECT
-    return mix(unkeyed, c, 1.0 - (1.0 - sun_seen(at, n)) * light.key_colour.w * light.sun.w);
+        c = mix(unkeyed, c, 1.0 - (1.0 - sun_seen(at, n)) * light.key_colour.w * light.sun.w);
 #else
-    float seen = dot(n, light.sun.xyz) > 0.0 ? 1.0 - (1.0 - sun_seen(at, n)) * light.key_colour.w : 1.0;
-    return max(c + light.sun.w * (share(n, light.sun.xyz) * seen - share(n, light.key.xyz)), 0.0);
+        float seen = dot(n, light.sun.xyz) > 0.0 ? 1.0 - (1.0 - sun_seen(at, n)) * light.key_colour.w : 1.0;
+        c = max(c + light.sun.w * (share(n, light.sun.xyz) * seen - share(n, light.key.xyz)), 0.0);
 #endif
+    }
+    return light.texel.w == 0.0 ? c : c + points_light(from_eye, n);
 }
 #endif
 

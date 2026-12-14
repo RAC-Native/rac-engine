@@ -58,10 +58,12 @@ struct WorldRenderer::Impl {
     SunLight sun;
     gpu::ShaderId lit = 0;
     const gpu::Image* cascades = nullptr;
+    std::vector<PointLight> points;
+    FrameData memory;  // (the views' point lights)
     float cutout = 0;
     Stats stats;
 
-    Impl(gpu::Device& d, gpu::ShaderId f, int n) : dev(d), first(f), slots(n), slot(static_cast<std::size_t>(n)) {}
+    Impl(gpu::Device& d, gpu::ShaderId f, int n) : dev(d), first(f), slots(n), slot(static_cast<std::size_t>(n)), memory(d, n) {}
     void drop(gpu::Buffer*& b) {
         if (b != nullptr) dev.destroy(b);
         b = nullptr;
@@ -134,6 +136,7 @@ void WorldRenderer::begin_frame(int slot, std::span<const Relit> relit, const Wi
     Impl& r = *p_;
     r.wind = wind;
     r.sun = {};
+    r.memory.begin(slot);
     r.now = slot;
     r.used = 0;
     r.stats = {};
@@ -151,7 +154,12 @@ void WorldRenderer::begin_frame(int slot, std::span<const Relit> relit, const Wi
     s.stale.clear();
 }
 
-void WorldRenderer::set_light(const SunLight& sun, gpu::ShaderId lit, const gpu::Image* cascades) { p_->sun = sun, p_->lit = lit, p_->cascades = cascades; }
+void WorldRenderer::set_light(const SunLight& sun, gpu::ShaderId lit, const gpu::Image* cascades, std::span<const PointLight> points) {
+    p_->sun = sun, p_->lit = lit, p_->cascades = cascades;
+    p_->points.clear();
+    for (const PointLight& l : points)
+        p_->points.push_back(l);
+}
 
 bool WorldRenderer::draw(const View& view, const DrawList& list, const std::function<bool()>& between) {
     Impl& r = *p_;
@@ -187,8 +195,8 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
     b.buffers[1] = r.places, b.buffers[2] = s.colours, b.buffers[3] = s.seen, b.buffers[4] = r.stand_ins;
     b.push_size = sizeof push;
     const bool lit = r.sun.on;
-    const LightData light = light_data(r.sun, view);
-    if (lit) bind_light(b, light, r.cascades);
+    LightData light = light_data(r.sun, view);
+    if (lit) bind_points(b, light, r.memory, r.points, view), bind_light(b, light, r.cascades);
 
     // (what fades covers and hides as a cutout does, as long as there is enough of it left; not a stand-in, over what it stands for)
     const auto mixes = [](const Group& g, const Range& a) { return a.surface == Surface::Blend || (g.faded && g.part == Part::Far); };

@@ -92,10 +92,12 @@ struct ObjectRenderer::Impl {
     SunLight sun;
     gpu::ShaderId lit = 0;
     const gpu::Image* cascades = nullptr;
+    std::vector<PointLight> points;
+    FrameData memory;  // (the views' point lights)
     float cutout = 0;
     Stats stats;
 
-    Impl(gpu::Device& d, gpu::ShaderId w, gpu::ShaderId v, int n) : dev(d), world(w), vert(v), slot(static_cast<std::size_t>(n)) {}
+    Impl(gpu::Device& d, gpu::ShaderId w, gpu::ShaderId v, int n) : dev(d), world(w), vert(v), slot(static_cast<std::size_t>(n)), memory(d, n) {}
     void drop(gpu::Buffer*& b) {
         if (b != nullptr) dev.destroy(b);
         b = nullptr;
@@ -153,6 +155,7 @@ bool ObjectRenderer::begin_frame(int slot, std::span<const Object> objects, std:
     r.stats = {};
     r.objects = {};
     r.sun = {};
+    r.memory.begin(slot);
     Impl::Slot& s = r.slot[static_cast<std::size_t>(slot)];
     r.drop_old(s);
     static_assert(sizeof(Placement) == 48);  // (object.vert's Place)
@@ -179,7 +182,12 @@ bool ObjectRenderer::begin_frame(int slot, std::span<const Object> objects, std:
     return true;
 }
 
-void ObjectRenderer::set_light(const SunLight& sun, gpu::ShaderId lit, const gpu::Image* cascades) { p_->sun = sun, p_->lit = lit, p_->cascades = cascades; }
+void ObjectRenderer::set_light(const SunLight& sun, gpu::ShaderId lit, const gpu::Image* cascades, std::span<const PointLight> points) {
+    p_->sun = sun, p_->lit = lit, p_->cascades = cascades;
+    p_->points.clear();
+    for (const PointLight& l : points)
+        if (l.on_objects) p_->points.push_back(l);
+}
 
 bool ObjectRenderer::draw(const View& view, const ObjectList& list) {
     Impl& r = *p_;
@@ -203,8 +211,8 @@ bool ObjectRenderer::draw(const View& view, const ObjectList& list) {
     b.push_size = sizeof push;
     std::memcpy(b.push, &push, sizeof push);
     const bool lit = r.sun.on;
-    const LightData light = light_data(r.sun, view);
-    if (lit) bind_light(b, light, r.cascades);
+    LightData light = light_data(r.sun, view);
+    if (lit) bind_points(b, light, r.memory, r.points, view), bind_light(b, light, r.cascades);
     // what covers, then the cutouts, then what mixes: the opaque objects' parts first, then the mixed objects whole
     for (int pass = 0; pass < 4; ++pass)
         for (const ObjectGroup& g : list.groups) {

@@ -99,6 +99,7 @@ struct Bench {
     int at = 0;
     SunLight sun;  // (frame, objects: handed to the renderer when it is on)
     const gpu::Image* cascades = nullptr;
+    std::vector<PointLight> points;
     Bench(gpu::Device& d, std::uint32_t w_, std::uint32_t h_) : dev(d), w(w_), h(h_) {
         target = dev.make_image(gpu::ImageKind::Target, w, h, 1, 1);
         depth = dev.make_image(gpu::ImageKind::Depth, w, h, 1, 1);
@@ -125,7 +126,7 @@ struct Bench {
         dev.wait_slot(at);
         dev.begin_slot(at);
         r.begin_frame(at, relit, wind);
-        if (sun.on) r.set_light(sun, kLitFirst, cascades);
+        if (sun.on) r.set_light(sun, kLitFirst, cascades, points);
         const float clear[4] = {0, 0, 0, 1}, far = v.depth.reversed ? 0.0f : 1.0f;
         dev.pass_begin(0, "world");
         dev.begin_rendering(target, depth, clear, &far);
@@ -145,7 +146,7 @@ struct Bench {
         dev.wait_slot(at);
         dev.begin_slot(at);
         if (!r.begin_frame(at, o, joints)) check(false, "begin_frame");
-        if (sun.on) r.set_light(sun, kLitFirst, cascades);
+        if (sun.on) r.set_light(sun, kLitFirst, cascades, points);
         const float clear[4] = {0, 0, 0, 1}, far = 0.0f;
         dev.pass_begin(0, "objects");
         dev.begin_rendering(target, depth, clear, &far);
@@ -397,6 +398,40 @@ void pixels(gpu::Device& dev) {
     t.sun = {};
     t.frame(r, L.level(), v);
     check(is(px({0, 0, 10}), 255, 0, 0), "and none again");
+    {  // the point lights, one 4 before the green square, 5 off the middle: half its colour, less by the distance
+        t.sun.on = true;
+        t.frame(r, L.level(), v);
+        const std::vector<std::uint8_t> open = picture();
+        t.points = {{{-5, -0.5f, 11}, 8, {1, 0, 0}}};
+        t.frame(r, L.level(), v);
+        show("under a lamp", px({-5, -0.5f, 15}));
+        check(is(px({-5, -0.5f, 15}), 64, 255, 0, 1) && r.stats().not_drawn == 0, "a point light on what faces it");
+        check(is(px({0.5f, -8.5f, 45}), 0, 0, 255) && is(px({4.5f, 0, 10}), 255, 255, 255), "not past its reach");
+        t.points[0].at.z = 19;
+        t.frame(r, L.level(), v);
+        check(same(open, t.back->ptr, 1), "nor from behind");
+        t.points[0].at.z = 11, t.points[0].aim = {0, 0, 1}, t.points[0].cone = 0.5f;
+        t.frame(r, L.level(), v);
+        check(is(px({-5, -0.5f, 15}), 64, 255, 0, 1), "aimed at it");
+        t.points[0].aim = {1, 0, 0};
+        t.frame(r, L.level(), v);
+        check(same(open, t.back->ptr, 1), "aimed elsewhere");
+        t.points[0].aim = {0, 0, 0}, t.points[0].down = 1;
+        t.frame(r, L.level(), v);
+        check(is(px({-5, -0.5f, 15}), 0, 255, 0, 1), "a ceiling's, not on what is beside it");
+        // a hundred and more: the last counts as the first, and from each view's own tiles
+        t.points.assign(kMostPointLights, {{400, 0, 15}, 8, {1, 1, 1}});
+        t.points.back() = {{-5, -0.5f, 11}, 8, {1, 0, 0}};
+        for (const View& w : {v, o}) {
+            t.frame(r, L.level(), w);
+            check(is(w.rows_up ? low({-5, -0.5f, 15}) : px({-5, -0.5f, 15}), 64, 255, 0, 1), "the last of them all, the rows from the top and from the bottom");
+        }
+        View in = v;
+        in.eye = {-5, -0.5f, 12};
+        t.frame(r, L.level(), in);
+        check(is(t.at_point(in, {-5, -0.5f, 15}), 64, 255, 0, 1), "the eye within its reach");
+        t.points.clear(), t.sun = {};
+    }
 
     const std::uint32_t blue[1] = {kBlue};
     const Relit relit[1] = {{0, blue}};
@@ -594,6 +629,15 @@ void objects(gpu::Device& dev) {
     check(is(px({-3, -4, 12}), 0, 255, 0, 1), "a tint has no shadow");
     check(is(px({-3.5f, 4, 12}), 102, 102, 166, 1) && is(px({-2.5f, 4, 12}), 51, 0, 0, 1), "a cutout's pixels, both kinds");
     check(r.stats().not_drawn == 0, "none left out");
+    // a point light, over the shadow; not where the objects have it among their own
+    t.points = {{{-3, 0, 8}, 8, {0, 0.5f, 0}}};
+    t.objects(r, sunny, {}, {&v, 1});
+    show("a lamp in the shadow", px({-3, 0, 12}));
+    check(is(px({-3, 0, 12}), 102, 134, 166, 1), "a point light on an object in the shadow");
+    t.points[0].on_objects = false;
+    t.objects(r, sunny, {}, {&v, 1});
+    check(is(px({-3, 0, 12}), 102, 102, 166, 1), "one the objects have already");
+    t.points.clear();
     t.sun = {}, t.cascades = nullptr;
 
     // a crowd of one model: one draw, whatever was drawn before
