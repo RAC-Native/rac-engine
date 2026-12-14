@@ -180,12 +180,14 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
     b.buffers[1] = r.places, b.buffers[2] = s.colours, b.buffers[3] = s.seen, b.buffers[4] = r.stand_ins;
     b.push_size = sizeof push;
 
+    // (what fades covers and hides as a cutout does, as long as there is enough of it left; not a stand-in, over what it stands for)
+    const auto mixes = [](const Group& g, const Range& a) { return a.surface == Surface::Blend || (g.faded && g.part == Part::Far); };
     const auto draw = [&](const Group& g, const Range& a, std::uint32_t first, std::uint32_t count, int pass) {
-        const bool mixed = g.faded || a.surface == Surface::Blend, fringe = !mixed && pass == 2;
-        const bool blend = mixed || a.surface == Surface::Cutout;
+        const bool mixed = mixes(g, a), fringe = !mixed && pass == 2;
+        const bool blend = mixed || g.faded || a.surface == Surface::Cutout;
         gpu::PipeKey k;
         k.vs = r.first + (r.level.classes[g.cls].kind == WorldKind::Terrain ? kTerrainVert : g.part == Part::Far ? kStandInVert : kWorldVert);
-        k.fs = r.first + (mixed || a.surface == Surface::Opaque ? kWorldFrag : fringe ? kWorldFringeFrag : kWorldCutoutFrag);
+        k.fs = r.first + (mixed || (a.surface == Surface::Opaque && !g.faded) ? kWorldFrag : fringe ? kWorldFringeFrag : kWorldCutoutFrag);
         k.depth_test = depth_test_of(view);
         k.depth_write = !mixed && !fringe;
         k.cull = a.two_sided ? 0 : 1;
@@ -223,8 +225,10 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
                 const Mesh::Span& m = r.meshes[mesh].part[part];
                 for (std::uint32_t k = m.first; k < m.first + m.count; ++k) {
                     const Range& a = r.ranges[k];
-                    const bool mixed = g.faded || a.surface == Surface::Blend, cutout = a.surface == Surface::Cutout;
-                    if (mixed ? pass == 2 : cutout ? pass >= 1 : pass == 0) draw(g, a, g.first + i, each, pass);
+                    const bool mixed = mixes(g, a), cutout = a.surface == Surface::Cutout;
+                    if (g.faded && !mixed) {
+                        if (pass == 2) draw(g, a, g.first + i, each, 1), draw(g, a, g.first + i, each, 2);
+                    } else if (mixed ? pass == 2 : cutout ? pass >= 1 : pass == 0) draw(g, a, g.first + i, each, pass);
                 }
             }
         }

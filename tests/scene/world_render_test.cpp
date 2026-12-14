@@ -209,6 +209,13 @@ void pixels(gpu::Device& dev) {
     glass.part[0] = L.quad(1, 0, Surface::Blend);
     L.add_class(WorldKind::Shrub, glass);
     L.add({-4, 1.2f, 12}, 0x40000080u, kWhite);  // half red before the green one
+    Mesh fades;  // a near side, then a far one, which is drawn after it
+    fades.part[0] = L.quad(1, 0, Surface::Opaque);
+    L.quad(1, 1, Surface::Opaque, {}, {0, 0, 1});
+    fades.part[0].count = 2;
+    L.add_class(WorldKind::Shrub, fades);
+    L.add({-8, -4, 20}, kWhite, kWhite);
+    L.instances.back().distance = 27.5f;
     // one chunk: a square at depth 30, its vertices of detail 0 halfway to others 4 higher, which are of detail 1 and, at depth
     // 60, halfway to others 2 to the right. So the square is drawn 2 higher and 0.5 to the right
     Mesh ground;
@@ -253,6 +260,9 @@ void pixels(gpu::Device& dev) {
     const std::uint32_t g = px({-4, 0.4f, 12});
     show("half red over green", g);
     check(is(g, 128, 127, 0), "what mixes, over what is behind");
+    const std::uint32_t side = px({-7.5f, -4, 20});
+    show("one that fades", side);
+    check((side & 255) > 160 && (side & 255) < 250 && is(side, side & 255, side & 255, side & 255), "one that fades: its near side hides its far one");
     // (the middle of the parents, at depth 60 and halfway there: the square at depth 45, its centre at x 0.5, y -8)
     check(is(px({0.5f, -8, 45}), 0, 0, 255) && is(px({1.1f, -8, 45}), 0, 0, 255) && is(px({-1.2f, -8, 45}), 0, 0, 0) && is(px({0.5f, -9.8f, 45}), 0, 0, 0) &&
               is(px({0, -10, 30}), 0, 0, 0),
