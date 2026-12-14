@@ -8,10 +8,13 @@
 #else
 #include <arpa/inet.h>
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
+#include <random>
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
@@ -55,9 +58,29 @@ void Link::poll(const std::function<std::string(int, const std::string&)>&) {}
 void Link::broadcast(const std::string&) {}
 bool Link::send(int, const std::string&) { return false; }
 bool Link::write_all(int, const std::string&) { return false; }
+int Link::clients() const { return 0; }
+void Link::drop(Client&) {}
+void Link::sweep() {}
 void Link::close() {}
 
 #else
+
+namespace {
+constexpr size_t kLineMax = 1u << 20;  // (a line longer than this: not the editor)
+constexpr size_t kClientsMax = 16;
+constexpr int kStuckMs = 2000;  // (a client that takes nothing for so long is let go: the game waits for it meanwhile)
+
+std::string new_token() {
+    std::random_device rd;  // (the system's own random numbers)
+    std::string s;
+    for (int i = 0; i < 4; ++i) {
+        char part[9];
+        std::snprintf(part, sizeof part, "%08x", static_cast<unsigned>(rd()));
+        s += part;
+    }
+    return s;
+}
+}  // namespace
 
 bool Link::open(std::uint16_t port, std::string& why) {
     close();
@@ -82,6 +105,9 @@ bool Link::open(std::uint16_t port, std::string& why) {
     ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
     listener_ = fd;
     port_ = ntohs(a.sin_port);
+    token_ = new_token();
+    std::printf("[edit] token %s\n", token_.c_str());  // (the editor's: it reads the game's log)
+    std::fflush(stdout);
     return true;
 }
 
@@ -93,80 +119,107 @@ bool Link::write_all(int fd, const std::string& s) {
             at += static_cast<size_t>(k);
             continue;
         }
-        if (k < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
-            ::usleep(200);  // (a full send buffer: the editor reads; lines are short)
-            continue;
+        if (k < 0 && errno == EINTR) continue;
+        if (k < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {  // (a full send buffer: the editor is reading, or never will)
+            pollfd p{fd, POLLOUT, 0};
+            if (::poll(&p, 1, kStuckMs) > 0) continue;
         }
         return false;
     }
     return true;
 }
 
+// clients_ keeps its places while poll goes through it, whatever on_line calls (broadcast, send, close): a client gone is only
+// marked (fd -1), and swept when nobody is going through them
+void Link::drop(Client& c) {
+    if (c.fd >= 0) ::close(c.fd);
+    c.fd = -1;
+}
+
+void Link::sweep() {
+    if (polling_) return;
+    clients_.erase(std::remove_if(clients_.begin(), clients_.end(), [](const Client& c) { return c.fd < 0; }), clients_.end());
+}
+
+int Link::clients() const {
+    return static_cast<int>(std::count_if(clients_.begin(), clients_.end(), [](const Client& c) { return c.fd >= 0 && c.known; }));
+}
+
 void Link::poll(const std::function<std::string(int, const std::string&)>& on_line) {
-    if (listener_ < 0) return;
+    if (listener_ < 0 || polling_) return;
+    struct Going {  // (on_line may throw)
+        Link& l;
+        explicit Going(Link& link) : l(link) { l.polling_ = true; }
+        ~Going() {
+            l.polling_ = false;
+            l.sweep();
+        }
+    } going(*this);
     for (;;) {
         const int c = ::accept(listener_, nullptr, nullptr);
         if (c < 0) break;
+        if (clients_.size() >= kClientsMax) {
+            ::close(c);
+            continue;
+        }
         ::fcntl(c, F_SETFL, ::fcntl(c, F_GETFL) | O_NONBLOCK);
         const int one = 1;
         ::setsockopt(c, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-        clients_.push_back(Client{c, next_id_++, {}});
+        clients_.push_back(Client{c, next_id_++, false, {}});
     }
     char buf[4096];
-    for (size_t i = 0; i < clients_.size();) {
-        Client& cl = clients_[i];
-        bool gone = false;
-        for (;;) {
-            const ssize_t k = ::recv(cl.fd, buf, sizeof buf, 0);
+    for (size_t i = 0; i < clients_.size(); ++i) {
+        std::string in = std::move(clients_[i].in);
+        while (clients_[i].fd >= 0 && in.size() <= kLineMax) {
+            const ssize_t k = ::recv(clients_[i].fd, buf, sizeof buf, 0);
             if (k > 0) {
-                cl.in.append(buf, static_cast<size_t>(k));
+                in.append(buf, static_cast<size_t>(k));
                 continue;
             }
-            if (k == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) gone = true;
+            if (k == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) drop(clients_[i]);
             break;
         }
-        size_t nl;
-        while (!gone && (nl = cl.in.find('\n')) != std::string::npos) {
-            std::string line = cl.in.substr(0, nl);
-            cl.in.erase(0, nl + 1);
+        size_t at = 0, nl;
+        while (clients_[i].fd >= 0 && (nl = in.find('\n', at)) != std::string::npos) {
+            std::string line = in.substr(at, nl - at);
+            at = nl + 1;
             if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (!clients_[i].known) {  // (its first line is the token, or it is let go unheard: a web page's request, another program)
+                if (line == token_) clients_[i].known = true;
+                else drop(clients_[i]);
+                continue;
+            }
             if (line.empty()) continue;
-            const int id = cl.id, fd = cl.fd;
-            const std::string answer = on_line(id, line);  // (may broadcast: clients_ is not changed by it)
-            if (!answer.empty() && !write_all(fd, answer + "\n")) gone = true;
+            const std::string answer = on_line(clients_[i].id, line);
+            if (clients_[i].fd >= 0 && !answer.empty() && !write_all(clients_[i].fd, answer + "\n")) drop(clients_[i]);
         }
-        if (gone) {
-            ::close(clients_[i].fd);
-            clients_.erase(clients_.begin() + static_cast<std::ptrdiff_t>(i));
-        } else {
-            ++i;
-        }
+        in.erase(0, at);
+        if (in.size() > (clients_[i].known ? kLineMax : token_.size() + 1)) drop(clients_[i]);
+        clients_[i].in = std::move(in);
     }
 }
 
 void Link::broadcast(const std::string& line) {
-    for (size_t i = 0; i < clients_.size();) {
-        if (write_all(clients_[i].fd, line + "\n")) {
-            ++i;
-        } else {
-            ::close(clients_[i].fd);
-            clients_.erase(clients_.begin() + static_cast<std::ptrdiff_t>(i));
-        }
-    }
+    for (Client& c : clients_)
+        if (c.fd >= 0 && c.known && !write_all(c.fd, line + "\n")) drop(c);
+    sweep();
 }
 
 bool Link::send(int client, const std::string& line) {
-    for (const Client& c : clients_)
-        if (c.id == client) return write_all(c.fd, line + "\n");
-    return false;
+    bool sent = false;
+    for (Client& c : clients_)
+        if (c.fd >= 0 && c.known && c.id == client && !(sent = write_all(c.fd, line + "\n"))) drop(c);
+    sweep();
+    return sent;
 }
 
 void Link::close() {
-    for (const Client& c : clients_) ::close(c.fd);
-    clients_.clear();
+    for (Client& c : clients_) drop(c);
+    sweep();
     if (listener_ >= 0) ::close(listener_);
     listener_ = -1;
     port_ = 0;
+    token_.clear();
 }
 
 #endif

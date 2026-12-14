@@ -123,7 +123,9 @@ Cook, then reload, makes the level from the source again: what you see then is w
 
 ### The protocol
 
-JSON lines over TCP on 127.0.0.1, one request and one answer per line, and events from the game (`picked`, `level_loaded`,
+The client's first line is the link's token, which the game prints in its log at each start (`[edit] token <token>`; `port_from_log`
+in `tools/editor/edit_link.py` reads it with the port): other programs and a browser's pages can reach the port, so a client that
+says anything else first is let go unheard. Then JSON lines over TCP on 127.0.0.1, one request and one answer per line, and events from the game (`picked`, `level_loaded`,
 `paused`). Every request names the editor's entity ids, never memory addresses: the game maps ids to its objects (a moby's
 uid, a tie's index, a level.txt line's id from `level_model.py`). What is game-shaped (the kinds, their fields, which can
 move) the game sends at `hello`, so the editor has no `if game ==`. The same requests serve RAC3 once it loads mods (M8),

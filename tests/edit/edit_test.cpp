@@ -87,7 +87,7 @@ static void link_tests() {
     std::thread editor([&] {
         const int fd = connect_to(port);
         CHECK(fd >= 0);
-        const std::string two = "hello\r\nstep 3\n";  // (two lines in one write, one with \r\n)
+        const std::string two = link.token() + "\nhello\r\nstep 3\n";  // (two lines in one write, one with \r\n)
         ::send(fd, two.data(), two.size(), 0);
         a1 = read_line(fd);
         a2 = read_line(fd);
@@ -122,6 +122,91 @@ static void link_tests() {
     CHECK(!other.open(port, why) && !why.empty());
     link.close();
     CHECK(!link.is_open());
+}
+
+// Who the link listens to, and what a client that goes, floods or sleeps does to the others
+static void client_tests() {
+    rac::edit::Link link;
+    std::string why;
+    CHECK(link.open(0, why));
+    const std::string token = link.token();
+    CHECK(token.size() == 32);
+    std::vector<std::string> got;
+    auto on_line = [&](int, const std::string& line) {
+        got.push_back(line);
+        if (line == "all") link.broadcast("event");
+        if (line == "bye") link.close();
+        return "ok " + line;
+    };
+    auto say = [](int fd, const std::string& s) { CHECK(::send(fd, s.data(), s.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(s.size())); };
+    auto polls = [&](int n) {
+        for (int i = 0; i < n; ++i) {
+            link.poll(on_line);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    };
+    // a web page's request, its body a command; another token; a line too long to be one; one command, then the token
+    for (const std::string& s : {std::string("POST / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\nquit\n"), std::string(32, '0') + "\nquit\n",
+                                 std::string(5000, 'x'), "quit\n" + token + "\nquit\n"}) {
+        const int fd = connect_to(link.port());
+        say(fd, s);
+        polls(5);
+        CHECK(got.empty() && link.clients() == 0 && read_line(fd).empty());
+        ::close(fd);
+    }
+    // the token in two parts; then each open has its own
+    const int a = connect_to(link.port());
+    say(a, token.substr(0, 10));
+    polls(3);
+    CHECK(link.clients() == 0);
+    say(a, token.substr(10) + "\none\n");
+    polls(3);
+    CHECK(got.size() == 1 && got[0] == "one" && read_line(a) == "ok one" && link.clients() == 1);
+    // three clients, the first and the last gone (reset, so that a write to them fails), while the second's line tells everybody
+    const int first = connect_to(link.port());
+    polls(2);
+    say(first, token + "\n");
+    polls(2);
+    const int b = connect_to(link.port()), c = connect_to(link.port());
+    say(b, token + "\n");
+    say(c, token + "\n");
+    polls(3);
+    CHECK(link.clients() == 4);
+    const linger now{1, 0};
+    for (const int gone : {a, c}) ::setsockopt(gone, SOL_SOCKET, SO_LINGER, &now, sizeof now);
+    got.clear();
+    say(first, "all\nafter\n");
+    link.poll([&](int id, const std::string& line) {
+        if (line == "all") ::close(a), ::close(c);  // (they go in the middle of it)
+        return on_line(id, line);
+    });
+    CHECK(got.size() == 2 && got[1] == "after");
+    CHECK(read_line(first) == "event" && read_line(first) == "ok all" && read_line(first) == "ok after");
+    CHECK(read_line(b) == "event");
+    polls(2);
+    CHECK(link.clients() == 2);
+    // 2 MB with no end of line
+    std::thread flood([&] {
+        const std::string mb(1 << 20, 'x');
+        for (int i = 0; i < 2; ++i) ::send(b, mb.data(), mb.size(), MSG_NOSIGNAL);
+    });
+    for (int i = 0; i < 2000 && link.clients() == 2; ++i) polls(1);
+    CHECK(link.clients() == 1);
+    flood.join();
+    ::close(b);
+    // a client that reads nothing: the game goes on without it
+    const auto t0 = std::chrono::steady_clock::now();
+    link.broadcast(std::string(64 << 20, 'y'));
+    CHECK(link.clients() == 0 && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(10));
+    ::close(first);
+    // closed from on_line, the rest of the client's lines unheard
+    const int d = connect_to(link.port());
+    say(d, token + "\nbye\nmore\n");
+    got.clear();
+    polls(3);
+    CHECK(got.size() == 1 && !link.is_open() && link.clients() == 0);
+    ::close(d);
+    CHECK(link.open(0, why) && link.token() != token);
 }
 
 // The overlay: a view looking down +x from the origin (GL: the view's -z), 90 degrees across, on a 200 x 100 picture
@@ -184,6 +269,7 @@ static void overlay_tests() {
 int main() {
     clock_tests();
     link_tests();
+    client_tests();
     overlay_tests();
     std::printf(g_failed == 0 ? "edit: all passed\n" : "edit: %d failed\n", g_failed);
     return g_failed == 0 ? 0 : 1;
