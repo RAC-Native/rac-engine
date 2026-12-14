@@ -18,6 +18,7 @@ enum : uint8_t {
 };
 constexpr size_t kRequestSize = 256;
 constexpr uint64_t kCookieBucketUs = 10'000'000, kMinuteUs = 60'000'000;
+constexpr uint64_t kReopenAfterUs = 1'000'000;  // a client silent this long may be replaced by a new one at its address
 constexpr size_t kMaxRelayed = 1400;  // a datagram the relay carries (an Endpoint's are 1,200 at most)
 constexpr uint64_t kRetryUs = 250'000, kKeepaliveUs = 5'000'000, kGiveUpUs = 10'000'000, kSilentUs = 30'000'000;
 // punching: probes every 100 ms for 2 s, again after 30 s if no path; a direct path probed every second, and given up
@@ -506,7 +507,13 @@ void RelayServer::on_datagram(const Address& from, const uint8_t* data, size_t s
             reply(kJoined, nonce, {c.id, sessions_.at(c.code).front()});
         return;
     }
-    // a new address, or a known one with a new nonce (a game closed and opened again on its port), proves that it gets our answers before anything is kept for it (as the Endpoint's handshake)
+    // (a client in use is not replaced: the new nonce may be an old game's datagram come late, or an onlooker's)
+    if (known != clients_.end() && now - known->second.last_seen < kReopenAfterUs) {
+        ++rejected_;
+        return;
+    }
+    // a new address, or a known one with a new nonce (a game closed and opened again on its port), proves that it gets our
+    // answers before anything is kept for it (as the Endpoint's handshake)
     const uint64_t current = now / kCookieBucketUs;
     if ((bucket != current && bucket + 1 != current) || cookie != handshake_cookie(secret_, from, nonce, bucket)) {
         std::vector<uint8_t> out;

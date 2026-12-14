@@ -315,7 +315,8 @@ std::vector<uint8_t> request(uint8_t kind, uint64_t nonce, uint32_t code, const 
 }
 
 // one request and, after its CHALLENGE, the same again: the last answer (empty: none)
-std::vector<uint8_t> ask(Scripted& wire, RelayServer& relay, uint64_t now, uint8_t kind, const Address& from, uint32_t code = 0, uint64_t nonce = 5) {
+std::vector<uint8_t> ask(Scripted& wire, RelayServer& relay, uint64_t now, uint8_t kind, const Address& from, uint32_t code = 0,
+                         uint64_t nonce = 5) {
     wire.out.clear();
     wire.in.emplace_back(from, request(kind, nonce, code));
     relay.update(now);
@@ -354,7 +355,7 @@ void test_an_address_is_proven_first() {
 }
 
 // a game closed and opened again at once on the same address: registered again, the old session and its guest gone; the new
-// nonce alone, without its cookie, changes nothing
+// nonce alone, without its cookie, changes nothing, and neither does one while the client is in use
 void test_opened_again() {
     auto owned = std::make_unique<Scripted>();
     Scripted& wire = *owned;
@@ -370,10 +371,14 @@ void test_opened_again() {
     relay.update(2'000'000);
     CHECK(relay.sessions() == 2 && relay.clients() == 2);
     for (uint64_t n = 10; n < 15; ++n) {  // (more times than one source may have clients)
-        const auto again = ask(wire, relay, 2'000'000, 1, host, 0, n);
+        const uint64_t at = 2'000'000 + (n - 10) * 1'000'000;
+        const auto again = ask(wire, relay, at, 1, host, 0, n);
         CHECK(again.size() > 4 && again[4] == 2 && again != first);
         CHECK(relay.sessions() == 2 && relay.clients() == 2);
+        CHECK(ask(wire, relay, at + 999'999, 1, host, 0, n - 1).empty());  // (the old game's, come late)
+        CHECK(ask(wire, relay, at + 999'999, 1, host, 0, 99).empty());
     }
+    CHECK(ask(wire, relay, 6'999'999, 1, host, 0, 14).size() > 4);  // (still there)
     relay.update(40'000'000);  // (both silent: nothing left behind)
     CHECK(relay.sessions() == 0 && relay.clients() == 0);
 }
