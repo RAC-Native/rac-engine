@@ -1085,3 +1085,16 @@ readiness is given by pressing it, and `not_ready()` names who is still waited f
 
 Proof: `net_start_gate` (loss, delay and jitter: not open before all are there, the same missing members on every machine, one
 leaves, one never arrives, the host itself late, the host alone) and `net_lobby`.
+
+### 9.29 Out of sync: the host's state again (2026-12-14)
+
+Until now a mismatch of the state's hashes was only reported, and the machines played on apart. `Lockstep::resync()`, the
+host's, stops the stream at T, the first tick not complete, and tells every machine (a desync message, 19, that names no member, reliable: every number
+from 16 to 31 is taken; a guest of an older build only logs it). Every machine plays up to T. There the host is `holding()`, and the game hands out its state
+as to a drop-in's newcomer (9.20, 9.23): each guest sends its pages' hashes, gets the pages that differ, and checks the whole
+state's hash. `release()` then lets the stream go on. Hashes of ticks before T are dropped on both sides, so one divergence makes
+one resync and not one for each report on its way.
+
+When to ask is the game's: rac1 asks at the first mismatch, waits for a frame its state may go over at (in play, no dialogue
+stream), and waits longer each time when mismatches keep coming. A dedicated host has no state to give and refuses.
+Tests: `net_lockstep`, `test_resync` (one machine's state spoiled in the middle of a run with loss and jitter).

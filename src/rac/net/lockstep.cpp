@@ -12,7 +12,8 @@ enum : uint32_t {
     kGuestInputs = 16,  // guest -> host, unreliable: u32 the first complete tick it lacks, u32 first, u16 count, records
     kHostInputs = 17,   // host -> guest, unreliable: u32 the first of its ticks the host lacks, u32 first, u16 count, ticks
     kChecksum = 18,     // guest -> host, reliable: u32 tick, u64 hash
-    kDesync = 19,       // host -> guests, reliable: u32 tick, u8 member
+    kDesync = 19,       // host -> guests, reliable: u32 tick, u8 member; member kNoMember: not a mismatch but the tick the host
+                        // holds at to give its state again (resync, online.md 9.29)
     kEarlyInputs = 20,  // host -> guests, unreliable: u32 first, u16 count, per tick: u64 slots known, their records
     kClock = 21,        // host -> guests, unreliable, ten a second: f64 the host's clock in ticks when sent
     kSlotAdded = 22,    // host -> guests, reliable (to the newcomer also repeated until its inputs come): u32 tick, u8 member,
@@ -225,6 +226,7 @@ void Lockstep::report_checksum(uint32_t tick, uint64_t hash) {
         send_(host_member(), Channel::kReliable, kChecksum, body.data(), body.size());
         return;
     }
+    if (tick < resync_tick_) return;  // (before the state the host is about to give: known to differ)
     host_hashes_[tick] = hash;
     auto it = guest_hashes_.find(tick);
     if (it == guest_hashes_.end()) return;
@@ -245,6 +247,41 @@ bool Lockstep::poll_desync(uint32_t& tick, uint8_t& member) {
     tick = desyncs_.front().first;
     member = desyncs_.front().second;
     desyncs_.pop_front();
+    return true;
+}
+
+bool Lockstep::resync() {
+    if (!host_ || !valid() || local_slots_.empty() || hold_from_ != kNoHold) return false;
+    const uint32_t t = complete_upto_;
+    hold_from_ = t;
+    resync_from(t);
+    std::vector<uint8_t> body;
+    Writer w(body);
+    w.u32(t);
+    w.u8(kNoMember);
+    send_all(Channel::kReliable, kDesync, body.data(), body.size());
+    return true;
+}
+
+void Lockstep::resync_from(uint32_t tick) {
+    resync_tick_ = tick;
+    resyncs_.push_back(tick);
+    host_hashes_.clear();  // (every one is of a tick before it)
+    guest_hashes_.clear();
+    desyncs_.clear();
+}
+
+std::vector<uint8_t> Lockstep::resync_members() const {
+    std::vector<uint8_t> out;
+    for (const Remote& rm : remotes_)
+        if (!rm.gone && rm.member != kNoMember && rm.from < resync_tick_) out.push_back(rm.member);
+    return out;
+}
+
+bool Lockstep::poll_resync(uint32_t& tick) {
+    if (resyncs_.empty()) return false;
+    tick = resyncs_.front();
+    resyncs_.pop_front();
     return true;
 }
 
@@ -463,7 +500,7 @@ void Lockstep::on_message(const SessionEvent& e) {
     } else if (host_ && e.type == kChecksum) {
         const uint32_t tick = r.u32();
         const uint64_t hash = r.u64();
-        if (!r.ok() || !checksum_due(tick)) return;
+        if (!r.ok() || !checksum_due(tick) || tick < resync_tick_) return;
         // (a guest simulates only what this host completed; and one older than the hashes kept has nothing to meet)
         Remote* from = nullptr;
         for (Remote& rm : remotes_)
@@ -540,7 +577,9 @@ void Lockstep::on_message(const SessionEvent& e) {
     } else if (!host_ && e.type == kDesync && e.member == host_member()) {
         const uint32_t tick = r.u32();
         const uint8_t member = r.u8();
-        if (r.ok()) desyncs_.push_back({tick, member});
+        if (!r.ok()) return;
+        if (member != kNoMember) desyncs_.push_back({tick, member});
+        else if (tick >= tick_) resync_from(tick);
     }
 }
 

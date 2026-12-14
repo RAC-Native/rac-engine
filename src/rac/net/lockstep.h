@@ -104,6 +104,15 @@ public:
     bool waiting() const { return awaiting_; }
     bool holding() const { return host_ && hold_from_ != kNoHold && tick_ == hold_from_; }
     void release();
+    // out of sync (online.md 9.29): the host stops the stream at T, the first tick not complete, and every machine is told
+    // (poll_resync). Each simulates up to T; there the host holds (holding()), its game gives the others its state as a
+    // drop-in's (state_sync.h), and release() lets the stream go on from the same state everywhere. Reports of ticks before
+    // T are dropped from then on. false: not the host, no player here (a dedicated host has no state), or already holding
+    bool resync();
+    bool poll_resync(uint32_t& tick);
+    // the host: the members to give the state to at the last resync's tick (in the stream before it and still here: a
+    // newcomer joining at that very tick gets its own)
+    std::vector<uint8_t> resync_members() const;
     // a room's host (room != 0): a member enters the room running (as a drop-in: its slots from the first tick not complete,
     // held there with hold_on_join until release(), the game handing it the room's state); a member leaves the room (zeros
     // from its first missing tick, as a member leaving the session). The moving member makes a new Lockstep for the room it
@@ -175,9 +184,12 @@ private:
     std::map<uint32_t, std::map<uint8_t, uint64_t>> guest_hashes_;  // tick -> member -> its hash
     std::deque<std::pair<uint32_t, uint8_t>> desyncs_;
     void member_joined(uint8_t member);
+    void resync_from(uint32_t tick);
     std::vector<uint8_t> slot_added_body(uint32_t tick, uint8_t member, const std::vector<uint8_t>& slots) const;
     bool awaiting_ = false;                              // joined running: until the host's slot event for this machine
     uint32_t hold_from_ = kNoHold;                       // the host's: no tick completed from here until release()
+    uint32_t resync_tick_ = 0;                           // the last resync's tick: older hashes are not compared
+    std::deque<uint32_t> resyncs_;
     struct Joiner {                                      // the host's: a newcomer told its tick until its inputs come
         uint8_t member;
         uint32_t tick;
