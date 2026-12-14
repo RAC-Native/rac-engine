@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <utility>
 
@@ -93,7 +94,8 @@ struct ObjectRenderer::Impl {
     gpu::ShaderId lit = 0;
     const gpu::Image* cascades = nullptr;
     std::vector<PointLight> points;
-    FrameData memory;  // (the views' point lights)
+    std::vector<Glow> glows;
+    FrameData memory;  // (the views' point lights, the glows)
     float cutout = 0;
     Stats stats;
 
@@ -182,7 +184,8 @@ bool ObjectRenderer::begin_frame(int slot, std::span<const Object> objects, std:
     return true;
 }
 
-void ObjectRenderer::set_light(const SunLight& sun, gpu::ShaderId lit, const gpu::Image* cascades, std::span<const PointLight> points) {
+void ObjectRenderer::set_light(const SunLight& sun, gpu::ShaderId lit, const gpu::Image* cascades, std::span<const PointLight> points, std::span<const Glow> glows) {
+    p_->glows.assign(glows.begin(), glows.end());
     p_->sun = sun, p_->lit = lit, p_->cascades = cascades;
     p_->points.clear();
     for (const PointLight& l : points)
@@ -212,7 +215,13 @@ bool ObjectRenderer::draw(const View& view, const ObjectList& list) {
     std::memcpy(b.push, &push, sizeof push);
     const bool lit = r.sun.on;
     LightData light = light_data(r.sun, view);
-    if (lit) bind_points(b, light, r.memory, r.points, view), bind_light(b, light, r.cascades);
+    std::uint32_t glows = 0;
+    if (lit) bind_points(b, light, r.memory, r.points, view), glows = bind_glows(b, r.memory, r.glows), bind_light(b, light, r.cascades);
+    const auto glow_of = [&](const Texture& t) {  // (pushed with a draw's texture)
+        if (glows == 0) return;
+        const float g[2] = {static_cast<float>(t.first_glow), static_cast<float>(glows)};
+        std::memcpy(b.push + offsetof(ViewPush, glow), g, sizeof g);
+    };
     // what covers, then the cutouts, then what mixes: the opaque objects' parts first, then the mixed objects whole
     for (int pass = 0; pass < 4; ++pass)
         for (const ObjectGroup& g : list.groups) {
@@ -237,6 +246,7 @@ bool ObjectRenderer::draw(const View& view, const ObjectList& list) {
                 if (pass != 0) key.blend = 1, key.src = kSrcAlpha, key.dst = kOneMinusSrcAlpha, key.src_a = 0, key.dst_a = 1;
                 b.texture = r.textures[a.texture].image;
                 b.sampler = r.textures[a.texture].sampler;
+                glow_of(r.textures[a.texture]);
                 if (!r.dev.draw_instanced(key, b, r.indices, a.first_index, a.index_count, a.vertex_base, base + g.first, g.count)) {
                     ++r.stats.not_drawn;
                     continue;

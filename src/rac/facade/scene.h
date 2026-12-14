@@ -290,6 +290,11 @@ struct PointLight {
     float cone = 0;     // with an aim: the cosine of the angle where it ends
     bool on_objects = true;  // false: the objects have it already, among their own lights
 };
+// What shines by itself, with the enhanced lighting: a texture's layer is no darker than the level's own colours make it, times `strength`
+struct Glow {
+    float strength = 0;  // 0: it does not
+    float from = 0;      // .. where its brightest channel is this much; 0: all of it
+};
 inline constexpr std::size_t kMostPointLights = 128;  // a frame's; the others are left out, and counted
 
 struct Frame {
@@ -301,7 +306,8 @@ struct Frame {
     Wind wind;
     Shadows shadows;  // (none while `sun` is on: the objects cast their own)
     SunLight sun;
-    std::span<const PointLight> points;  // (read while `sun` is on, whatever its weight)
+    std::span<const PointLight> points;  // (these two read while `sun` is on, whatever its weight)
+    std::span<const Glow> glows;         // by Texture::first_glow and the layer
     Sky sky;
     std::span<const EffectQuad> effects;  // in their order: the first are behind
     std::span<const SurfaceVertex> surface_vertices;

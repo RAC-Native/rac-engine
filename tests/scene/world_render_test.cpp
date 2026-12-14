@@ -100,6 +100,7 @@ struct Bench {
     SunLight sun;  // (frame, objects: handed to the renderer when it is on)
     const gpu::Image* cascades = nullptr;
     std::vector<PointLight> points;
+    std::vector<Glow> glows;
     Bench(gpu::Device& d, std::uint32_t w_, std::uint32_t h_) : dev(d), w(w_), h(h_) {
         target = dev.make_image(gpu::ImageKind::Target, w, h, 1, 1);
         depth = dev.make_image(gpu::ImageKind::Depth, w, h, 1, 1);
@@ -126,7 +127,7 @@ struct Bench {
         dev.wait_slot(at);
         dev.begin_slot(at);
         r.begin_frame(at, relit, wind);
-        if (sun.on) r.set_light(sun, kLitFirst, cascades, points);
+        if (sun.on) r.set_light(sun, kLitFirst, cascades, points, glows);
         const float clear[4] = {0, 0, 0, 1}, far = v.depth.reversed ? 0.0f : 1.0f;
         dev.pass_begin(0, "world");
         dev.begin_rendering(target, depth, clear, &far);
@@ -146,7 +147,7 @@ struct Bench {
         dev.wait_slot(at);
         dev.begin_slot(at);
         if (!r.begin_frame(at, o, joints)) check(false, "begin_frame");
-        if (sun.on) r.set_light(sun, kLitFirst, cascades, points);
+        if (sun.on) r.set_light(sun, kLitFirst, cascades, points, glows);
         const float clear[4] = {0, 0, 0, 1}, far = 0.0f;
         dev.pass_begin(0, "objects");
         dev.begin_rendering(target, depth, clear, &far);
@@ -286,7 +287,7 @@ void pixels(gpu::Device& dev) {
     L.boxes.push_back({});
     for (int i = 0; i < 8; ++i) L.boxes[0].corner[i] = {(i & 1) ? 1.0f : -1.0f, (i & 2) ? -7.0f : -11.0f, (i & 4) ? 30.1f : 29.9f};
 
-    const Texture tex[1] = {{t.tex, {}}};
+    const Texture tex[1] = {{t.tex, {}, 3}};
     WorldRenderer r(dev, 1, 2);
     std::string error;
     const WorldMeshes m{L.vertices, L.terrain, L.indices, L.ranges, L.meshes, tex, L.stand_ins, L.colours};
@@ -430,7 +431,25 @@ void pixels(gpu::Device& dev) {
         in.eye = {-5, -0.5f, 12};
         t.frame(r, L.level(), in);
         check(is(t.at_point(in, {-5, -0.5f, 15}), 64, 255, 0, 1), "the eye within its reach");
-        t.points.clear(), t.sun = {};
+        t.points.clear();
+        // what shines by itself, its key light taken off: red's layer is the 3rd, the cutout's the 4th
+        t.sun.weight = 1, t.sun.to_key = {0, 0, -1}, t.sun.to_sun = {0, 0, 1}, t.sun.key_colour = {0.5f, 0.5f, 0.5f};
+        t.glows.assign(40, {});
+        t.frame(r, L.level(), v);
+        check(is(px({0, 0, 10}), 128, 0, 0, 1) && is(px({4.5f, 0, 10}), 128, 128, 128, 1), "no glow: as dark as the light leaves it");
+        t.glows[3] = {1, 0};
+        t.frame(r, L.level(), v);
+        check(is(px({0, 0, 10}), 255, 0, 0, 1) && is(px({4.5f, 0, 10}), 128, 128, 128, 1), "a layer that shines, the other not");
+        t.glows[3] = {0.75f, 0}, t.glows[4] = {1, 0};
+        t.frame(r, L.level(), v);
+        check(is(px({0, 0, 10}), 191, 0, 0, 1) && is(px({4.5f, 0, 10}), 255, 255, 255, 1), "each its own");
+        t.glows[3] = {1, 1}, t.glows[4] = {1, 1.1f};
+        t.frame(r, L.level(), v);
+        check(is(px({0, 0, 10}), 191, 0, 0, 1) && is(px({4.5f, 0, 10}), 128, 128, 128, 1), "from a brightness on: at its edge half, under it none");
+        t.glows[3] = {0.25f, 0};
+        t.frame(r, L.level(), v);
+        check(is(px({0, 0, 10}), 128, 0, 0, 1), "never darker than it was");
+        t.glows.clear(), t.sun = {};
     }
 
     const std::uint32_t blue[1] = {kBlue};
@@ -533,7 +552,7 @@ void objects(gpu::Device& dev) {
     box.part[0] = M.quad(1, Surface::Opaque, kRed, 0, 0);       // its front, then its back
     box.part[0].count += M.quad(1, Surface::Opaque, kGreen, 0, 1).count;
     M.models = {plain, far, bent, tinted, cut, box};
-    const Texture tex[1] = {{t.tex, {}}};
+    const Texture tex[1] = {{t.tex, {}, 0}};
     ObjectRenderer r(dev, 1, kObjectVert, 2);
     std::string error;
     check(r.load({M.vertices, M.indices, M.ranges, M.models, tex}, error), "the models on the GPU");
@@ -638,6 +657,10 @@ void objects(gpu::Device& dev) {
     t.objects(r, sunny, {}, {&v, 1});
     check(is(px({-3, 0, 12}), 102, 102, 166, 1), "one the objects have already");
     t.points.clear();
+    t.glows = {{1, 0}};
+    t.objects(r, sunny, {}, {&v, 1});
+    check(is(px({-3, 0, 12}), 191, 191, 255, 1), "an object that shines, in the shadow");
+    t.glows.clear();
     t.sun = {}, t.cascades = nullptr;
 
     // a crowd of one model: one draw, whatever was drawn before
