@@ -542,6 +542,28 @@ void Gs::content_put(uint64_t key, const std::shared_ptr<const TexImage>& img) {
     }
 }
 
+// `s`'s image from here on `img`. A game that loads its textures into a ring of slots gives ever new TEX0s: each kept its last decode
+// for good (RC2's level 3: 1 GB in two minutes). Past the budget the least recently used half give their images back; what they read
+// (rd_lo / rd_hi) stays, by which their next use finds the decode in tex_content_, or makes it again
+void Gs::snap_take(TexSnap& s, std::shared_ptr<const TexImage> img) {
+    if (s.img != nullptr) tex_snaps_px_ -= s.img->px.size();
+    s.img = std::move(img);
+    s.id = s.img->id;
+    tex_snaps_px_ += s.img->px.size();
+    constexpr uint64_t kMaxPx = 32ull << 20;  // 128 MB of decodes, as tex_content_'s
+    if (tex_snaps_px_ <= kMaxPx) return;
+    std::vector<uint64_t> lasts;
+    for (const auto& [k, e] : tex_snaps_)
+        if (e.img != nullptr) lasts.push_back(e.last);
+    std::nth_element(lasts.begin(), lasts.begin() + static_cast<long>(lasts.size() / 2), lasts.end());
+    const uint64_t cut = lasts[lasts.size() / 2];
+    for (auto& [k, e] : tex_snaps_)
+        if (e.img != nullptr && e.last < cut && &e != &s) {
+            tex_snaps_px_ -= e.img->px.size();
+            e.img = nullptr;
+        }
+}
+
 std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa) {
     std::lock_guard<std::recursive_mutex> lock(tex_mu_);
     ++tex_uses_;
@@ -552,9 +574,11 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
         last_snap_texa_ = texa;
     }
     TexSnap& s = *last_snap_;
-    if (s.img != nullptr) {
-        if (s.gen == gen_) return s.img;
-        if (!snap_stale(s)) {  // the memory it read is as it was: the same image
+    const bool read_before = s.last != 0;  // (decoded before: its ranges known, its image perhaps given back)
+    s.last = tex_uses_;
+    if (read_before) {
+        if (s.img != nullptr && s.gen == gen_) return s.img;
+        if (s.img != nullptr && !snap_stale(s)) {  // the memory it read is as it was: the same image
             s.gen = gen_;
             wr_open_ = false;  // (a change from here on is later than the snapshot)
             s.seq = wr_seq_;
@@ -567,7 +591,7 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
                 if (it != tex_content_.end()) {
                     if (g_tex_stats) ++g_ts_hit;
                     it->second.last = tex_uses_;
-                    s.img = it->second.img;
+                    snap_take(s, it->second.img);
                     s.gen = gen_;
                     wr_open_ = false;
                     s.seq = wr_seq_;
@@ -577,11 +601,11 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
         }
     }
     if (g_tex_stats && (++g_ts_dec & 0xfff) == 0)
-        std::fprintf(stderr, "[tex] %llu decodes, %llu taken by content; %zu held (%llu M texels)\n", (unsigned long long)g_ts_dec,
-                     (unsigned long long)g_ts_hit, tex_content_.size(), (unsigned long long)(tex_content_px_ >> 20));
+        std::fprintf(stderr, "[tex] %llu decodes, %llu taken by content; %zu held (%llu M texels), %zu TEX0s (%llu M)\n", (unsigned long long)g_ts_dec,
+                     (unsigned long long)g_ts_hit, tex_content_.size(), (unsigned long long)(tex_content_px_ >> 20), tex_snaps_.size(), (unsigned long long)(tex_snaps_px_ >> 20));
     auto img = new_tex_image();
     img->id = ++tex_ids_;
-    img->prev = s.img != nullptr ? s.img->id : 0;
+    img->prev = s.id;
     img->w = 1 << std::min(10u, bits(tex0, 26, 4));
     img->h = 1 << std::min(10u, bits(tex0, 30, 4));
     img->px.resize(static_cast<size_t>(img->w) * img->h);
@@ -620,7 +644,7 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
     s.gen = gen_;
     wr_open_ = false;
     s.seq = wr_seq_;
-    s.img = img;
+    snap_take(s, img);
     if (!g_no_tex_content)
         if (const uint64_t key = content_key(tex0, texa, s.rd_lo, s.rd_hi); key != 0) content_put(key, img);
     return img;

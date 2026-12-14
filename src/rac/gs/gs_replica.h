@@ -384,6 +384,8 @@ private:
         std::shared_ptr<const TexImage> img;
         uint64_t seq = 0;
         uint32_t rd_lo[2] = {0, 0}, rd_hi[2] = {0, 0};  // the texture's bytes, and its CLUT's
+        uint64_t last = 0;  // (tex_uses_ at its last use: snap_take)
+        uint64_t id = 0;    // its image's, kept when the image is given back (TexImage::prev of the next decode)
     };
     struct TexKeyHash {
         size_t operator()(const std::pair<uint64_t, uint64_t>& k) const { return static_cast<size_t>((k.first * 0x9e3779b97f4a7c15ull) ^ (k.second + (k.first >> 29))); }
@@ -405,6 +407,8 @@ private:
         TexMutex& operator=(const TexMutex&) { return *this; }
     };
     TexMutex tex_mu_;
+    uint64_t tex_snaps_px_ = 0;  // texels held by tex_snaps_ (an image two of them hold counted twice)
+    void snap_take(TexSnap& s, std::shared_ptr<const TexImage> img);
     uint64_t tex_content_px_ = 0;  // texels held by tex_content_
     uint64_t content_key(uint64_t tex0, uint64_t texa, const uint32_t lo[2], const uint32_t hi[2]) const;  // 0: too wide to hash
     void content_put(uint64_t key, const std::shared_ptr<const TexImage>& img);

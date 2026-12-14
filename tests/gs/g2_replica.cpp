@@ -26,6 +26,7 @@
 #include <cstring>
 #include <random>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 FakeVu1& g2_rac2_vu();  // (rac2_stubs.cpp: rac2's VU1)
@@ -41,6 +42,7 @@ struct Fail {
 long g_fails = 0;
 long g_prims = 0, g_tex = 0, g_mips = 0, g_checks = 0;
 long g_packed = 0;
+long g_again = 0;  // (images under another id than rac2's: made again past the budget, or after one that was)
 long g_chains = 0, g_tags = 0, g_skipped = 0;  // (PATH1 transfers fed while the replicas take their triangle tags at once)
 std::string g_where;
 
@@ -63,10 +65,26 @@ bool same_tex(const std::shared_ptr<const A::TexImage>& a, const std::shared_ptr
     if ((a == nullptr) != (b == nullptr)) return false;
     if (a == nullptr) return true;
     ++g_tex;
-    return a->w == b->w && a->h == b->h && a->px == b->px && a->id == b->id && a->prev == b->prev;
+    return a->w == b->w && a->h == b->h && a->px == b->px;
 }
+// The ids: the engine's replica gives a texture's decode back past a budget (Gs::snap_take) and makes it again under a new id, rac2's
+// keeps every one. So not the same numbers, but each engine id one rac2 image for good (the GPU's caches go by it), never an older
+// id's, and `prev` the id of the decode it replaces: of rac2's `prev`, or of this very image (made again)
+struct Ids {
+    std::unordered_map<uint64_t, uint64_t> of;  // the engine's id -> rac2's
+    bool same(const A::TexImage& a, const B::TexImage& b) {
+        if (a.id == 0 || a.prev >= a.id) return false;
+        const auto [it, fresh] = of.emplace(a.id, b.id);
+        if (it->second != b.id) return false;
+        if (a.id != b.id && fresh) ++g_again;
+        if (a.prev == b.prev && a.id == b.id) return true;
+        if (a.prev == 0) return b.prev == 0;
+        const auto p = of.find(a.prev);
+        return p == of.end() || p->second == b.prev || p->second == b.id;  // (not found: a decode no primitive was compared with)
+    }
+};
 
-void compare(const A::Primitive& a, const B::Primitive& b) {
+void compare(const A::Primitive& a, const B::Primitive& b, Ids& ids) {
     ++g_prims;
     if (a.type != b.type) return fail("type " + std::to_string(a.type) + " / " + std::to_string(b.type));
     if (!same_state(a.st, b.st)) return fail("drawing state");
@@ -76,9 +94,11 @@ void compare(const A::Primitive& a, const B::Primitive& b) {
     if (a.tex_frame != b.tex_frame || a.mip_lo != b.mip_lo || a.mip_n != b.mip_n || std::memcmp(a.mip_tex0, b.mip_tex0, sizeof a.mip_tex0) != 0)
         return fail("texture / mip levels");
     if (!same_tex(a.tex, b.tex)) return fail("texels");
+    if (a.tex != nullptr && !ids.same(*a.tex, *b.tex)) return fail("texture's id");
     for (int l = 0; l < 3; ++l) {
         if (a.mip_tex[l] != nullptr) ++g_mips;
         if (!same_tex(a.mip_tex[l], b.mip_tex[l])) return fail("mip level " + std::to_string(l + 1) + " texels");
+        if (a.mip_tex[l] != nullptr && !ids.same(*a.mip_tex[l], *b.mip_tex[l])) return fail("mip level " + std::to_string(l + 1) + " id");
     }
     if (a.vu != b.vu || a.vu_start != b.vu_start || a.clip != b.clip) return fail("marks");
     // (rac2's marks with no game state set: all clear, as the engine's `marks`)
@@ -90,6 +110,7 @@ struct Pair {
     B::Gs b;
     std::vector<A::Primitive> pa;
     std::vector<B::Primitive> pb;
+    Ids ids;
     bool draw = true;
     Pair(bool batch, bool draw_) : draw(draw_) {
         a.set_primitive_sink([this](A::Primitive& p) {
@@ -117,7 +138,7 @@ struct Pair {
     void compare_now() {
         ++g_checks;
         if (pa.size() != pb.size()) fail("primitive count " + std::to_string(pa.size()) + " / " + std::to_string(pb.size()));
-        for (size_t i = 0; i < pa.size() && i < pb.size(); ++i) compare(pa[i], pb[i]);
+        for (size_t i = 0; i < pa.size() && i < pb.size(); ++i) compare(pa[i], pb[i], ids);
         pa.clear();
         pb.clear();
         if (std::memcmp(a.vram(), b.vram(), A::kVram) != 0) {
@@ -427,8 +448,8 @@ int main(int argc, char** argv) {
         run_chains(static_cast<uint64_t>(sd) * 1299709, scenes / 2);
     }
     std::printf("g2: %ld VIF1 chains (%ld tags, %ld skipped) walked\n", g_chains, g_tags, g_skipped);
-    std::printf("g2: %ld transfers (%ld on PATH1 with packed_tris), %ld primitives (%ld textures, %ld mip levels) compared: %s\n", g_checks,
-                g_packed, g_prims, g_tex, g_mips,
+    std::printf("g2: %ld transfers (%ld on PATH1 with packed_tris), %ld primitives (%ld textures, %ld mip levels, %ld images under a new id) compared: %s\n", g_checks,
+                g_packed, g_prims, g_tex, g_mips, g_again,
                 g_fails == 0 ? "the same" : (std::to_string(g_fails) + " differences").c_str());
     return g_fails == 0 ? 0 : 1;
 }
