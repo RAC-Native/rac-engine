@@ -124,7 +124,7 @@ struct ObjectRenderer::Impl {
     std::vector<PointLight> points;
     std::vector<Glow> glows;
     FrameData memory;  // (the views' point lights, the glows)
-    float cutout = 0, fading = 0;
+    float cutout = 0;
     Stats stats;
 
     Impl(gpu::Device& d, gpu::ShaderId w, gpu::ShaderId v, int n) : dev(d), world(w), vert(v), slot(static_cast<std::size_t>(n)), memory(d, n) {}
@@ -172,7 +172,7 @@ bool ObjectRenderer::load(const ObjectMeshes& m, std::string& error) {
     r.ranges.assign(m.ranges.begin(), m.ranges.end());
     r.models.assign(m.models.begin(), m.models.end());
     r.textures.assign(m.textures.begin(), m.textures.end());
-    r.cutout = m.cutout, r.fading = m.fading;
+    r.cutout = m.cutout;
     const auto make = [&](gpu::BufferKind kind, const void* data, std::size_t bytes) {
         gpu::Buffer* b = r.dev.make_buffer(kind, std::max<std::size_t>(bytes, 16));
         if (b != nullptr && bytes != 0) std::memcpy(b->ptr, data, bytes);
@@ -224,8 +224,9 @@ void ObjectRenderer::set_light(const SunLight& sun, gpu::ShaderId lit, const gpu
     p_->glows.assign(glows.begin(), glows.end());
     p_->sun = sun, p_->lit = lit, p_->cascades = cascades;
     p_->points.clear();
-    for (const PointLight& l : points)
-        if (l.on_objects) p_->points.push_back(l);
+    for (const bool on : {true, false})  // (those that light their colours first)
+        for (const PointLight& l : points)
+            if (l.on_objects == on) p_->points.push_back(l);
 }
 
 bool ObjectRenderer::draw(const View& view, const ObjectList& list, bool mark) {
@@ -248,7 +249,7 @@ bool ObjectRenderer::draw(const View& view, const ObjectList& list, bool mark) {
     const bool lit = r.sun.on;
     LightData light = light_data(r.sun, view);
     std::uint32_t glows = 0;
-    if (lit) bind_points(b, light, r.memory, r.points, view), glows = bind_glows(b, r.memory, r.glows), bind_light(b, light, r.cascades);
+    if (lit) bind_points(b, light, r.memory, r.points, view, true), glows = bind_glows(b, r.memory, r.glows), bind_light(b, light, r.cascades);
     const auto glow_of = [&](const Texture& t) {  // (pushed with a draw's texture)
         if (glows == 0) return;
         const float g[2] = {static_cast<float>(t.first_glow), static_cast<float>(glows)};
@@ -266,7 +267,7 @@ bool ObjectRenderer::draw(const View& view, const ObjectList& list, bool mark) {
             if (g.mixed && hides && first.opacity < 1.0f) {
                 // a fading object is one layer: its depth first, so that only what is nearest of it is mixed, whatever the order it is in
                 const auto covers_from = [&](float a) { std::memcpy(b.push + offsetof(ViewPush, fog_colour) + 3 * sizeof(float), &a, sizeof a); };
-                covers_from(r.fading);
+                covers_from(first.covers_from);
                 for (std::uint32_t n = part.first; n < part.first + part.count; ++n) {
                     const Range& a = r.ranges[n];
                     if (a.surface == Surface::Blend) continue;

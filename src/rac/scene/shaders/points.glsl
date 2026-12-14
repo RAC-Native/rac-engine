@@ -6,20 +6,31 @@ struct PointLight {
 };
 const ivec2 kTiles = ivec2(32, 18);
 layout(std430, binding = 7) readonly buffer Points {
-    vec4 across, up, ahead;  // a thing's place in the picture, from the eye
+    vec4 across, up, ahead;  // a thing's place in the picture, from the eye; ahead.w: how many, the first, light its colour
     uvec4 tiles[kTiles.x * kTiles.y];  // the lights that may reach it, a bit each
     PointLight points[];
 };
-vec3 points_light(vec3 from_eye, vec3 n) {
-    vec3 sum = vec3(0.0);
+uvec4 points_near(vec3 from_eye) {
     vec2 seen = vec2(dot(from_eye, across.xyz), dot(from_eye, up.xyz)) / max(dot(from_eye, ahead.xyz), 1e-6);
     ivec2 tile = clamp(ivec2(floor((seen * 0.5 + 0.5) * vec2(kTiles))), ivec2(0), kTiles - 1);
-    uvec4 left = tiles[tile.y * kTiles.x + tile.x];
+    return tiles[tile.y * kTiles.x + tile.x];
+}
+float point_aim(PointLight p, vec3 to) {
+    if (p.aim.w == 0.0) return 1.0;
+    float edge = p.aim.w - 2.0;
+    return smoothstep(edge, edge + (1.0 - edge) * 0.4, dot(-to, p.aim.xyz));
+}
+vec3 points_light(vec3 from_eye, vec3 n) {
+    vec3 sum = vec3(0.0);
+    uvec4 left = points_near(from_eye);
+    int count = int(ahead.w);
     vec3 at = light.eye.xyz + from_eye;
     for (int w = 0; w < 4; ++w) {
         uint bits = left[w];
         while (bits != 0u) {
-            PointLight p = points[32 * w + findLSB(bits)];
+            int i = 32 * w + findLSB(bits);
+            if (i >= count) return sum;
+            PointLight p = points[i];
             bits &= bits - 1u;
             vec3 to = p.at.xyz - at;
             float d2 = dot(to, to);
@@ -30,11 +41,7 @@ vec3 points_light(vec3 from_eye, vec3 n) {
             if (facing <= 0.0) continue;
             float much = 1.0 - d / p.at.w;
             much = mix(much, much * much * max(to.z, 0.0), p.colour.w);
-            if (p.aim.w != 0.0) {
-                float edge = p.aim.w - 2.0;
-                much *= smoothstep(edge, edge + (1.0 - edge) * 0.4, dot(-to, p.aim.xyz));
-            }
-            sum += p.colour.rgb * (facing * much * 0.5);
+            sum += p.colour.rgb * (facing * much * point_aim(p, to) * 0.5);
         }
     }
     return sum;
