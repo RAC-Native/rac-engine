@@ -598,12 +598,13 @@ VU_COP2_INLINE void cop2_execute(VUState& state, uint32_t opcode, u128* ee_gprs,
                 break;
             }
             case 46: { // VOPMSUB
-                if (fd != 0) {
-                    if (dest_x) state.vf[fd].u[0] = update_mac_flag(state, 0, acc_x - fs_y * ft_z); else clear_mac_flag(state, 0);
-                    if (dest_y) state.vf[fd].u[1] = update_mac_flag(state, 1, acc_y - fs_z * ft_x); else clear_mac_flag(state, 1);
-                    if (dest_z) state.vf[fd].u[2] = update_mac_flag(state, 2, acc_z - fs_x * ft_y); else clear_mac_flag(state, 2);
-                    clear_mac_flag(state, 3);
-                }
+                // (into vf0 too: the result is dropped, the MAC flags are set as by any FMAC - tie A's back-face test reads them)
+                VUVector drop;
+                VUVector& d = fd != 0 ? state.vf[fd] : drop;
+                if (dest_x) d.u[0] = update_mac_flag(state, 0, acc_x - fs_y * ft_z); else clear_mac_flag(state, 0);
+                if (dest_y) d.u[1] = update_mac_flag(state, 1, acc_y - fs_z * ft_x); else clear_mac_flag(state, 1);
+                if (dest_z) d.u[2] = update_mac_flag(state, 2, acc_z - fs_x * ft_y); else clear_mac_flag(state, 2);
+                clear_mac_flag(state, 3);
                 update_status_flag(state);
                 break;
             }
