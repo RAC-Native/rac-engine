@@ -124,7 +124,7 @@ struct ObjectRenderer::Impl {
     std::vector<PointLight> points;
     std::vector<Glow> glows;
     FrameData memory;  // (the views' point lights, the glows)
-    float cutout = 0;
+    float cutout = 0, fading = 0;
     Stats stats;
 
     Impl(gpu::Device& d, gpu::ShaderId w, gpu::ShaderId v, int n) : dev(d), world(w), vert(v), slot(static_cast<std::size_t>(n)), memory(d, n) {}
@@ -172,7 +172,7 @@ bool ObjectRenderer::load(const ObjectMeshes& m, std::string& error) {
     r.ranges.assign(m.ranges.begin(), m.ranges.end());
     r.models.assign(m.models.begin(), m.models.end());
     r.textures.assign(m.textures.begin(), m.textures.end());
-    r.cutout = m.cutout;
+    r.cutout = m.cutout, r.fading = m.fading;
     const auto make = [&](gpu::BufferKind kind, const void* data, std::size_t bytes) {
         gpu::Buffer* b = r.dev.make_buffer(kind, std::max<std::size_t>(bytes, 16));
         if (b != nullptr && bytes != 0) std::memcpy(b->ptr, data, bytes);
@@ -263,6 +263,26 @@ bool ObjectRenderer::draw(const View& view, const ObjectList& list, bool mark) {
             const bool hides = !g.mixed || (first.flags & kObjectHidesNothing) == 0;
             const bool in_order = g.mixed && hides && (first.flags & kObjectInOrder) != 0 && first.opacity >= 1.0f;
             const Mesh::Span& part = m.part[g.part != 0 && m.part[1].count != 0 ? 1 : 0];
+            if (g.mixed && hides && first.opacity < 1.0f) {
+                // a fading object is one layer: its depth first, so that only what is nearest of it is mixed, whatever the order it is in
+                const auto covers_from = [&](float a) { std::memcpy(b.push + offsetof(ViewPush, fog_colour) + 3 * sizeof(float), &a, sizeof a); };
+                covers_from(r.fading);
+                for (std::uint32_t n = part.first; n < part.first + part.count; ++n) {
+                    const Range& a = r.ranges[n];
+                    if (a.surface == Surface::Blend) continue;
+                    gpu::PipeKey key;
+                    key.vs = lit ? r.lit + kLitObjectVert : r.vert;  // (the same, or the depths would not be)
+                    key.fs = lit ? r.lit + kLitObjectCutoutFrag : r.world + kWorldCutoutFrag;
+                    key.depth_test = depth_test_of(view), key.depth_write = 1;
+                    key.cull = a.two_sided ? 0 : 1;
+                    key.write_mask = 0;
+                    b.texture = r.textures[a.texture].image;
+                    b.sampler = r.textures[a.texture].sampler;
+                    if (r.dev.draw_instanced(key, b, r.indices, a.first_index, a.index_count, a.vertex_base, base + g.first, g.count)) ++r.stats.draws;
+                    else ++r.stats.not_drawn;
+                }
+                covers_from(r.cutout);
+            }
             for (std::uint32_t n = 0; n < part.count * (in_order ? 2 : 1); ++n) {
                 const Range& a = r.ranges[part.first + (in_order ? n / 2 : n)];
                 const bool cutout = a.surface == Surface::Cutout, blend = a.surface == Surface::Blend;

@@ -54,6 +54,7 @@ struct ObjectMeshes {
     std::span<const Mesh> models;        // Object::model: part 0 its mesh, 1 the one for far away (empty: the same)
     std::span<const Texture> textures;
     float cutout = 0.75f;                // as WorldMeshes::cutout
+    float fading = 1.0f / 16;            // a fading object's pixels, its textures' opacity and its own together, hide the rest of it from here on
 };
 
 class ObjectRenderer {
