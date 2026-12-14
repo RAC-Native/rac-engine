@@ -214,7 +214,7 @@ the game draws today; (3) point lights and what glows; (4) casting from the engi
 Step 1, 2026-12-14, in the engine alone: `SunLight` in the scene contract (the sun, the key light the level's colours were made with, the
 weight), `WorldRenderer::set_light`, the world's shaders compiled a second time with LIT (`rac/scene/light.h` lists them). The shaders of a
 frame without it compile to the same bytes as before. `tests/scene/run_gpu.sh`: a sun of no weight, and one where the key light was, give
-the same picture byte for byte, from three views; a turned one the colours worked out by hand. No game fills the record yet, and RAC1
+the same picture from three views (byte for byte on llvmpipe; on the 890M under 1 % of the bytes are one step of 255 apart); a turned one the colours worked out by hand. No game fills the record yet, and RAC1
 still draws the world itself with this lighting on: without the shadows, the point lights and what glows the engine's would lack them.
 
 Step 2, the same day, the engine's side: the sun's shadows received by the world and the objects, from up to three cascades the game hands

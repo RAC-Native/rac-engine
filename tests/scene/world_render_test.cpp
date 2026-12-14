@@ -173,6 +173,17 @@ struct Bench {
         return c;
     }
 };
+// How far apart two pictures are: how many of their bytes, and by how much at most
+bool same(const std::vector<std::uint8_t>& a, const std::uint8_t* b, int most) {
+    std::size_t n = 0;
+    int worst = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        const int d = std::abs(static_cast<int>(a[i]) - b[i]);
+        n += d != 0, worst = std::max(worst, d);
+    }
+    if (n != 0) std::printf("[world]   %zu of %zu bytes apart, by %d at most\n", n, a.size(), worst);
+    return worst <= most;
+}
 // The sun behind the eye (towards -z) and what it meets first: everything left of x 0 is hidden, and all that only the far cascade
 // holds. The near one, 16 to a side, fills a quarter of its layer; the far one is 128 to a side
 struct Cascades {
@@ -328,10 +339,10 @@ void pixels(gpu::Device& dev) {
         const std::vector<std::uint8_t> plain = picture();
         t.sun.on = true, t.sun.to_sun = {0.6f, 0, 0.8f}, t.sun.to_key = {0, 0, -1}, t.sun.key_colour = {0.5f, 0.5f, 0.5f}, t.sun.key_away = 0.5f, t.sun.strength = 0.7f;
         t.frame(r, L.level(), w);
-        check(picture() == plain && r.stats().not_drawn == 0, "a sun of no weight: the same picture, byte for byte");
+        check(same(plain, t.back->ptr, 1) && r.stats().not_drawn == 0, "a sun of no weight: the same picture to a step of 255");
         t.sun.weight = 1, t.sun.to_sun = t.sun.to_key;
         t.frame(r, L.level(), w);
-        check(picture() == plain, "a sun where the key light was: the same too");
+        check(same(plain, t.back->ptr, 1), "a sun where the key light was: the same too");
     }
     t.sun.key_colour = {0.25f, 0.25f, 0.25f}, t.sun.to_sun = {0.8660254f, 0, -0.5f}, t.sun.key_away = 0;
     t.frame(r, L.level(), v);
@@ -565,7 +576,7 @@ void objects(gpu::Device& dev) {
     const Cascades c(dev, t.sun);
     t.cascades = c.map;
     t.objects(r, o, joints, {&v, 1});
-    check(std::equal(unlit.begin(), unlit.end(), t.back->ptr) && r.stats().not_drawn == 0, "a sun of no weight: the same objects, byte for byte");
+    check(same(unlit, t.back->ptr, 1) && r.stats().not_drawn == 0, "a sun of no weight: the same objects to a step of 255");
     t.sun.weight = 1;
     std::vector<Object> sunny;
     for (const Vec3& at : {Vec3{-3, 0, 12}, Vec3{3, 0, 12}, Vec3{7.04f, 3, 14}, Vec3{-3, -4, 12}, Vec3{-3, 4, 12}}) {
