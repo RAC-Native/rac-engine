@@ -22,7 +22,6 @@
 #include <cstring>
 #include <unordered_map>
 
-#include <pthread.h>
 #include <rac/platform/platform.h>
 
 namespace RAC_PS2_NS {
@@ -195,7 +194,7 @@ struct CopyThread {
     std::atomic<size_t>* next = nullptr;
     CopyThread() {
         std::thread([this] {
-            pthread_setname_np(pthread_self(), RAC_GAME_NAME "-dmacopy");
+            ::rac::platform::set_thread_name(RAC_GAME_NAME "-dmacopy");
             ::rac::platform::place_thread(::rac::platform::ThreadKind::Helper);  // (M39: its cores, RAC3_PERF_AFFINITY)
             for (;;) {
                 {
