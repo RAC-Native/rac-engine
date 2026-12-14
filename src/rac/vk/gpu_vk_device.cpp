@@ -193,7 +193,7 @@ private:
             const Image* tex;
             const Image* frame;
             const Image* frame1;
-            std::uint16_t sampler;  // (the three samplers' bits)
+            std::uint32_t sampler;  // (the three samplers' bits)
             std::uint64_t inl;
             std::array<const Buffer*, kBuffers> buf;
             std::array<std::uint64_t, kBuffers> off;
@@ -343,7 +343,7 @@ private:
     VkImageLayout att_layout_ = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     VImg* target_ = nullptr;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
-    std::array<VkSampler, 32> samplers_{};
+    std::array<VkSampler, 64> samplers_{};
     struct Module {
         VkShaderModule module = VK_NULL_HANDLE;
         ShaderStage stage = ShaderStage::Vertex;
@@ -363,6 +363,7 @@ private:
     VBuf* dummy_ = nullptr;  // (a binding left unset)
     VImg* white_ = nullptr;  // (no texture: a 1x1 white array)
     VImg* blank_ = nullptr;  // (no frame: a 1x1 picture)
+    VImg* far_ = nullptr;    // (no cascades: a 1x1 depth of 1)
     bool defaults_ready_ = false;
     bool rendering_ = false;
 };
@@ -373,6 +374,7 @@ VkGpuDevice::~VkGpuDevice() {
     destroy(dummy_);
     destroy(white_);
     destroy(blank_);
+    destroy(far_);
     for (Slot& s : slots_) {
         destroy(s.ring);
         if (s.queries) vkDestroyQueryPool(dev_, s.queries, nullptr);
@@ -419,6 +421,7 @@ bool VkGpuDevice::init(const ShaderTable& shaders, int slots, std::string& error
     caps_.provoking_last = c_.provoking_vertex;
     caps_.dynamic_depth = true;  // (Vulkan 1.3: extended dynamic state is core)
     caps_.color_formats = true;
+    caps_.shadow_maps = true;
     {
         std::uint32_t nq = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(c_.physical, &nq, nullptr);
@@ -519,7 +522,8 @@ bool VkGpuDevice::init(const ShaderTable& shaders, int slots, std::string& error
     dummy_ = static_cast<VBuf*>(make_buffer(BufferKind::Storage, 256));
     white_ = static_cast<VImg*>(make_image(ImageKind::Texture, 1, 1, 1, 1));
     blank_ = static_cast<VImg*>(make_image(ImageKind::Picture, 1, 1, 1, 1));
-    if (dummy_ == nullptr || white_ == nullptr || blank_ == nullptr) {
+    far_ = static_cast<VImg*>(make_image(ImageKind::DepthLayers, 1, 1, 1, 1));
+    if (dummy_ == nullptr || white_ == nullptr || blank_ == nullptr || far_ == nullptr) {
         error = "the default binding objects could not be made";
         return false;
     }
@@ -583,7 +587,8 @@ Image* VkGpuDevice::make_image(ImageKind kind, std::uint32_t w, std::uint32_t h,
     im->kind = kind;
     im->w = w;
     im->h = h;
-    im->layers = kind == ImageKind::Texture ? std::max(1u, layers) : 1;
+    const bool layered = kind == ImageKind::Texture || kind == ImageKind::DepthLayers;
+    im->layers = layered ? std::max(1u, layers) : 1;
     im->mips = kind == ImageKind::Texture || color_kind(kind) ? std::max(1u, mips) : 1;
     VkFormat fmt = kColorFormats[format_index(kind)];
     VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -594,6 +599,11 @@ Image* VkGpuDevice::make_image(ImageKind kind, std::uint32_t w, std::uint32_t h,
     case ImageKind::Depth:
         fmt = kDepthFormat;
         usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        im->aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+        break;
+    case ImageKind::DepthLayers:
+        fmt = kDepthFormat;
+        usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
         im->aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
         break;
     case ImageKind::DepthStencil:
@@ -643,7 +653,7 @@ Image* VkGpuDevice::make_image(ImageKind kind, std::uint32_t w, std::uint32_t h,
     }
     auto vci = vk_struct<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
     vci.image = im->image;
-    vci.viewType = kind == ImageKind::Texture ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+    vci.viewType = layered ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
     vci.format = fmt;
     vci.subresourceRange = {im->aspect, 0, im->mips, 0, im->layers};
     if (vkCreateImageView(dev_, &vci, nullptr, &im->view) != VK_SUCCESS) {
@@ -700,7 +710,7 @@ Image* VkGpuDevice::wrap_image(ImageKind kind, std::uint32_t w, std::uint32_t h,
     im->view = si.view;
     if (si.layout != nullptr) im->layout = si.layout;
     im->wrapped = true;
-    if (kind == ImageKind::Depth) im->aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+    if (kind == ImageKind::Depth || kind == ImageKind::DepthLayers) im->aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
     if (kind == ImageKind::Target && c_.local_read && !make_fbset(*im)) return nullptr;
     return im.release();
 }
@@ -838,6 +848,8 @@ void VkGpuDevice::ready_defaults() {  // (the white texture's and the blank pict
     const float black[4] = {0, 0, 0, 1};
     clear_image(blank_, black);
     to_layout(*blank_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    clear_depth(far_, 1.0f);
+    to_layout(*far_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     defaults_ready_ = true;
 }
 
@@ -973,7 +985,7 @@ void VkGpuDevice::upload_image(Image* mt, std::uint32_t layer, std::uint32_t mip
     to_layout(t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkBufferImageCopy r{};
     r.bufferOffset = off;
-    r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, layer, 1};
+    r.imageSubresource = {t.aspect, mip, layer, 1};
     r.imageExtent = {std::max(1u, t.w >> mip), std::max(1u, t.h >> mip), 1};
     vkCmdCopyBufferToImage(cmd_, vbuf(src)->buf, t.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
 }
@@ -1069,7 +1081,8 @@ void VkGpuDevice::read_rect(Image* mi, Rect rc, Buffer* dst, std::uint64_t off) 
 
 namespace {
 unsigned sampler_bits(const Sampler& s) {
-    return (s.linear ? 1u : 0u) | (s.mip_linear ? 2u : 0u) | (s.clamp_u ? 4u : 0u) | (s.clamp_v ? 8u : 0u) | (s.anisotropic && s.linear ? 16u : 0u);
+    return (s.linear ? 1u : 0u) | (s.mip_linear ? 2u : 0u) | (s.clamp_u ? 4u : 0u) | (s.clamp_v ? 8u : 0u) | (s.anisotropic && s.linear ? 16u : 0u) |
+           (s.compare ? 32u : 0u);
 }
 }  // namespace
 
@@ -1084,6 +1097,8 @@ VkSampler VkGpuDevice::sampler(const Sampler& s) {
     sci.addressModeV = s.clamp_v ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
     sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     sci.maxLod = VK_LOD_CLAMP_NONE;
+    sci.compareEnable = s.compare ? VK_TRUE : VK_FALSE;
+    sci.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
     if (s.anisotropic && s.linear && c_.anisotropy) {
         VkPhysicalDeviceProperties props;
         vkGetPhysicalDeviceProperties(c_.physical, &props);
@@ -1098,10 +1113,15 @@ bool VkGpuDevice::bind(VkPipelineBindPoint point, VkPipeline pipe, const Binding
     if (pipe == VK_NULL_HANDLE) return false;
     VImg* tex = b.texture != nullptr ? const_cast<VImg*>(vimg(b.texture)) : white_;
     VImg* fr = b.frame != nullptr ? const_cast<VImg*>(vimg(b.frame)) : blank_;
-    VImg* fr1 = b.frame1 != nullptr ? const_cast<VImg*>(vimg(b.frame1)) : blank_;
+    VImg* fr1 = b.frame1 != nullptr ? const_cast<VImg*>(vimg(b.frame1)) : b.frame1_sampler.compare ? far_ : blank_;
     if (tex->kind != ImageKind::Texture || (fr->kind == ImageKind::Texture && fr->view2d == VK_NULL_HANDLE) ||
         (fr1->kind == ImageKind::Texture && fr1->view2d == VK_NULL_HANDLE)) {
         std::fprintf(stderr, "[gpu-vk] Bindings: the texture must be a Texture, a frame a Target, Picture, Depth, Color* or one-layer Texture\n");
+        return false;
+    }
+    if (b.sampler.compare || b.frame_sampler.compare || fr->kind == ImageKind::DepthLayers ||
+        (fr1->kind == ImageKind::DepthLayers) != (b.frame1_sampler.compare != 0)) {
+        std::fprintf(stderr, "[gpu-vk] Bindings: a DepthLayers is frame1's, with Sampler::compare\n");
         return false;
     }
     for (VImg* im : {tex, fr, fr1})
@@ -1129,7 +1149,7 @@ bool VkGpuDevice::bind(VkPipelineBindPoint point, VkPipeline pipe, const Binding
         inl = at;
         if (b.inline_id != 0) sl.inline_ids.emplace_back(b.inline_id, at);
     }
-    const auto sm = static_cast<std::uint16_t>(sampler_bits(b.sampler) | sampler_bits(b.frame_sampler) << 5 | sampler_bits(b.frame1_sampler) << 10);
+    const auto sm = static_cast<std::uint32_t>(sampler_bits(b.sampler) | sampler_bits(b.frame_sampler) << 6 | sampler_bits(b.frame1_sampler) << 12);
     Slot::SetKey sk{b.texture, b.frame, b.frame1, sm, inl, {}, {}};
     for (int i = 0; i < kBuffers; ++i) sk.buf[static_cast<std::size_t>(i)] = b.buffers[i], sk.off[static_cast<std::size_t>(i)] = b.offsets[i];
     bool same = sl.last != VK_NULL_HANDLE && sl.last_key == sk;

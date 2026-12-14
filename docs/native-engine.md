@@ -217,6 +217,13 @@ frame without it compile to the same bytes as before. `tests/scene/run_gpu.sh`: 
 the same picture byte for byte, from three views; a turned one the colours worked out by hand. No game fills the record yet, and RAC1
 still draws the world itself with this lighting on: without the shadows, the point lights and what glows the engine's would lack them.
 
+Step 2, the same day, the engine's side: the sun's shadows received by the world and the objects, from up to three cascades the game hands
+over (`SunLight::cascades`, their image to `set_light`). The filter, the offsets and the band between two cascades are RAC1's. An object's
+first light is its key light: a shadow hides that one alone. The device has a new image kind (`DepthLayers`) and a comparing sampler,
+both through the binding `frame1` already had, so no pipeline's layout changed. Vulkan only: Metal says no (`Caps::shadow_maps`).
+Checked on a made-up map (`tests/scene/run_gpu.sh`). To do: RAC1's adapter filling the record from its own cascades, then the
+comparison in the game.
+
 **N7, the sound, first step, 2026-12-14.** The player was never recompiled code: each game has its own copy of OpenGOAL's 989snd, four
 copies that went apart. `src/rac/sound` (module `sound`, opt-in) is one, from rac1's and rac3's. A game plays every sound twice: one
 player answers it, on its own time, the other is heard and goes on through a load. The first made a whole mix for nobody;

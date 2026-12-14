@@ -62,6 +62,7 @@ enum class ImageKind : std::uint8_t {
     ColorR8,    // R8 unorm
     ColorRG16F, // RG16F
     DepthStencil, // (Caps::stencil) a Depth with an 8-bit stencil, for PipeKey::stencil
+    DepthLayers,  // (Caps::shadow_maps) 32-bit float depths in layers, uploaded or wrapped: frame1 alone, with Sampler::compare
 };
 struct Image {
     ImageKind kind = ImageKind::Texture;
@@ -165,6 +166,7 @@ struct PipeKey {
 struct Sampler {
     std::uint8_t linear = 0, mip_linear = 0, clamp_u = 1, clamp_v = 1;
     std::uint8_t anisotropic = 0;  // (linear) sharp on a surface seen at a slant, where the GPU can: up to 16 samples a pixel
+    std::uint8_t compare = 0;      // (frame1, a DepthLayers) how much of what is sampled is no nearer than the value asked: 0 .. 1
 };
 
 // What a draw or a dispatch binds besides its pipeline. The shaders see set 0: storage buffers at bindings 0 .. kBuffers - 1,
@@ -183,7 +185,8 @@ struct Bindings {
     const Image* frame = nullptr;      // a Target, a Picture or a one-layer Texture (its mip 0 .. ), sampled as one image (binding 9;
                                        // none: a black 1x1)
     Sampler frame_sampler;             // (the frame's; nearest and clamped unless set)
-    const Image* frame1 = nullptr;     // a second image sampled as one (binding 11; none: a black 1x1), as `frame`
+    const Image* frame1 = nullptr;     // a second image sampled as one (binding 11; none: a black 1x1), as `frame`; with
+                                       // frame1_sampler.compare a DepthLayers, sampled as an array (none: as far as can be)
     Sampler frame1_sampler;
     std::uint8_t push[kPushBytes] = {};
     std::uint32_t push_size = 0;
@@ -209,6 +212,7 @@ struct Caps {
     bool dynamic_depth = false;   // PipeKey's depth_test / depth_write set per draw, the same pipeline for any of them (Vulkan 1.3's
                                   // extended dynamic state; Metal's depth-stencil state)
     bool stencil = false;         // ImageKind::DepthStencil, PipeKey::stencil, clear_stencil (Vulkan; Metal: not yet)
+    bool shadow_maps = false;     // ImageKind::DepthLayers, Sampler::compare (Vulkan; Metal: not yet)
     std::uint32_t max_image = 8192;  // the largest image's side
 };
 

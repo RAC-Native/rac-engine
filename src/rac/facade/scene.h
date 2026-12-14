@@ -270,6 +270,13 @@ struct SunLight {
     float key_away = 0;  // how much of it the colours lack on the faces turned away from it: 0 nothing, 1 as much as those that face it have
     float weight = 0;    // 0: the colours as they are (inside, at night) .. 1
     float strength = 0;  // how much of the sun its shadows hide: 0 .. 1
+    // the maps of what the sun meets first, the nearest to the eye first, each a layer of the image the renderer is given
+    struct Cascade {
+        float to_map[16] = {};  // the world to it, column by column: x, y 0 .. 1 and the depth, 0 towards the sun .. 1
+        float texel = 0;        // how much of the world one of its texels is
+        float part = 1;         // how much of the image's side it fills, from 0, 0
+    } cascades[3];
+    std::uint32_t cascade_count = 0;  // 0: nothing hides it
 };
 
 struct Frame {

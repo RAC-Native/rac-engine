@@ -57,6 +57,7 @@ struct WorldRenderer::Impl {
     Wind wind;
     SunLight sun;
     gpu::ShaderId lit = 0;
+    const gpu::Image* cascades = nullptr;
     float cutout = 0;
     Stats stats;
 
@@ -150,7 +151,7 @@ void WorldRenderer::begin_frame(int slot, std::span<const Relit> relit, const Wi
     s.stale.clear();
 }
 
-void WorldRenderer::set_light(const SunLight& sun, gpu::ShaderId lit) { p_->sun = sun, p_->lit = lit; }
+void WorldRenderer::set_light(const SunLight& sun, gpu::ShaderId lit, const gpu::Image* cascades) { p_->sun = sun, p_->lit = lit, p_->cascades = cascades; }
 
 bool WorldRenderer::draw(const View& view, const DrawList& list, const std::function<bool()>& between) {
     Impl& r = *p_;
@@ -187,7 +188,7 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
     b.push_size = sizeof push;
     const bool lit = r.sun.on;
     const LightData light = light_data(r.sun, view);
-    if (lit) b.inline_data = &light, b.inline_size = sizeof light, b.inline_id = light_id();
+    if (lit) bind_light(b, light, r.cascades);
 
     // (what fades covers and hides as a cutout does, as long as there is enough of it left; not a stand-in, over what it stands for)
     const auto mixes = [](const Group& g, const Range& a) { return a.surface == Surface::Blend || (g.faded && g.part == Part::Far); };
