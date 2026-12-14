@@ -3,20 +3,26 @@
 One list of every document, with the branch it is on today. The engine's work runs on many branches that merge into
 `engine-1.0` (and `engine-1.0` into `main` at the first engine version's final merge), so a document may not be on the
 branch you are reading yet: the third column says where to find it. This list lives on `engine-1.0`; it is kept current
-as branches merge (last checked 2026-12-12: `engine-1.0` 81951d4, `net` 960a85a, `design/modding` 342034e).
+as branches merge (last checked 2026-12-14: `engine-1.0` 810eae5, `net` ea33133, `design/modding` 443a8df, `design/native` 9e7e8a9).
+
+**Start here:** [overview.md](overview.md): how the engine and the four games fit together (what a game describes, the
+modules and who uses them, what is shared and what is not, rendering, sound, memory, saves, input, online play, mods).
+It is on `engine-1.0`.
 
 **For players and modders** (how to use something, not how it is built):
 
 | Document | What it is for | Branch |
 |----------|----------------|--------|
 | [editor.md](editor.md) | Editing RAC1's original levels with the editor (`tools/editor/rac_editor.py`): what you need, the steps, playing the result | `design/modding` |
-| [online-ui.md](online-ui.md) | The online screens every game shares: host, join, codes, LAN list, the messages a player sees | `net` |
+| [online-ui.md](online-ui.md) | The online screens every game shares: host, join, codes, LAN list, the public list of games, the on-screen keyboard, the messages a player sees | `net` |
 | rac1 [`docs/multiplayer.md`](https://github.com/RAC-Native/rac1-native-game/blob/claude/project-thread-hm1caj/docs/multiplayer.md) | How to play RAC1 together: split screen, LAN, over the internet with a relay and a code (`rac-net-server --relay`) | rac1 `claude/project-thread-hm1caj` |
 
 **Design and architecture:**
 
 | Document | What it is for | Branch |
 |----------|----------------|--------|
+| [overview.md](overview.md) | The engine and the games: modules, pins, what is shared, the big systems | `engine-1.0` |
+| [native-engine.md](native-engine.md) | The native engine plan: what is still emulated or recompiled, and how each part becomes native code for today's hardware | `design/native` |
 | [DESIGN.md](DESIGN.md) | The engine's layout, how a game plugs in, the build, versioning, the env-var rule, the staged migration (A to D) | all |
 | [compat.md](compat.md) | For each game, the engine commit its gate last passed on | all |
 | [inventory.md](inventory.md) | The host modules rac1 and rac3 both carry, and what each holds | all |
@@ -34,7 +40,7 @@ as branches merge (last checked 2026-12-12: `engine-1.0` 81951d4, `net` 960a85a,
 
 | Document | What it is for | Branch |
 |----------|----------------|--------|
-| [online.md](online.md) | The online design (sections 1-8) and the code as built (section 9: protocol, transport, sessions, relay, LAN list, NAT punching, `rac-net-server`, lockstep, co-op slots, the change log 9.x) | `net` (an earlier draft on `engine-1.0`) |
+| [online.md](online.md) | The online design (sections 1-8) and the code as built (section 9: protocol, transport, sessions, relay, LAN list, NAT punching, `rac-net-server`, lockstep, co-op slots, the network directory and `rac.daino.dev` (9.26), the host's identity in codes (9.27), StartGate (9.28), the change log 9.x) | `net` (an earlier draft on `engine-1.0`) |
 | [online-n0.md](online-n0.md) | N0: players, views and the input record in the game contracts | `net` |
 | [online-ui.md](online-ui.md) | The lobby and session UI flow, `LobbyModel` | `net` |
 
