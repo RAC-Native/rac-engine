@@ -48,7 +48,13 @@ class VagVoice : public Voice {
 class VoiceManager {
  public:
   VoiceManager(Synth& synth);
-  void StartTone(std::shared_ptr<VagVoice> voice);
+  // False: the voice limit left no voice for it, the tone does not play (its voice is dead)
+  bool StartTone(std::shared_ptr<VagVoice> voice);
+  // rac2: at most `n` voices at once, the streams' counted (the SPU2 has 48); 0, the default: no limit. With none free a tone
+  // takes the voice of the lowest priority (one releasing first, then the oldest) when that is not above its own, else it does
+  // not play. A sound whose tones all fail ends, so the sounds alive stay bounded as on the console: RAC2's 52 sound slots
+  // count on it
+  void SetVoiceLimit(int n) { mVoiceLimit = n; }
   void Pause(std::shared_ptr<VagVoice> voice);
   void Unpause(std::shared_ptr<VagVoice> voice);
   void SetPanTable(VolPair* table) { mPanTable = table; };
@@ -103,6 +109,7 @@ class VoiceManager {
   std::array<Ducker, 4> mDuckers{};  // rac3
   u32 mExternalSounding{0};          // rac3
   GroupCurve mGroupCurve{GroupCurve::SquaredVolume};
+  int mVoiceLimit{0};                // rac2
 
   const VolPair* mPanTable{nullptr};
 };

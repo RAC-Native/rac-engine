@@ -80,6 +80,15 @@ class Player {
     std::scoped_lock lock(mTickLock);
     mVmanager.SetGroupCurve(curve);
   }
+  // rac2: at most `n` voices at once (VoiceManager::SetVoiceLimit), 0: no limit
+  void SetVoiceLimit(int n) {
+    std::scoped_lock lock(mTickLock);
+    mVmanager.SetVoiceLimit(n);
+  }
+  int LiveVoices() {  // rac2: a debug count
+    std::scoped_lock lock(mTickLock);
+    return mSynth.Live();
+  }
   // rac3: the IRX's 0x60 (0x1bd48): ducker `index` set from its six words, or off (null)
   void SetDucker(s32 index, const s32* params) {
     std::scoped_lock lock(mTickLock);

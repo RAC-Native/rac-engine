@@ -55,3 +55,4 @@ rac1's copy (native/1.0), with what rac3 had added to its own: the duckers, RAC3
 by default), command 0x64, the LFOs' phase, the block registers kept by each player (in rac1 one table was shared by the game's
 player and the audible one, on two threads), `NetReset`. `Voice::Skip`, `Synth::Advance` and `Player::Advance` are the engine's:
 time gone by with nothing mixed, for a player whose answers alone are wanted. `tests/sound/run.sh` compares it with the games' copies.
+RAC2's voice limit (`Player::SetVoiceLimit`, `LiveVoices`) is there too, off unless asked for; Deadlocked's copy had nothing rac3's had not.

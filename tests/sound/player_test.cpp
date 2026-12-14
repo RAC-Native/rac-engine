@@ -1,12 +1,17 @@
 // tests/sound/player_test.cpp: the sound player (src/rac/sound) without a game.
 //   player_test voices                 made-up voices Run and Skipped beside each other
+//   player_test limit                  RAC2's voice limit: whose voice a tone takes
 //   player_test <heard|unheard> <bank> one real bank played by a fixed random script: a line with the hash of all the player
 //                                      answered, and one with the hash of what it sounded like
-// Built against another copy of the player too (run.sh): SOUND_TREE_RAC1 / SOUND_TREE_RAC3 leave out what that one lacks.
+// Built against another copy of the player too (run.sh): SOUND_TREE_RAC1 / _RAC2 / _RAC3 leave out what that one lacks.
+#if defined(SOUND_TREE_RAC1) || defined(SOUND_TREE_RAC2) || defined(SOUND_TREE_RAC3)
+#define SOUND_TREE
+#endif
 #include "game/sound/989snd/player.h"
 #include "game/sound/989snd/util.h"
 #include "game/sound/common/synth.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -42,7 +47,7 @@ std::vector<u16> sample(Random& r, int blocks) {
     return s;
 }
 
-#if !defined(SOUND_TREE_RAC1) && !defined(SOUND_TREE_RAC3)
+#if !defined(SOUND_TREE)
 int voices() {
     Random r{0x9e3779b97f4a7c15ull};
     int wrong = 0, died = 0, at_edge = 0;
@@ -85,6 +90,51 @@ int voices() {
 }
 #endif
 
+#if !defined(SOUND_TREE)
+int limit() {
+    std::vector<u16> s(16 * 8);
+    s[0] = 0x400, s[15 * 8] = 0x300;  // (round and round)
+    int wrong = 0;
+    const auto expect = [&](bool ok, const char* what) { wrong += !ok, ok ? 0 : std::printf("[sound] limit: not so: %s\n", what); };
+    const auto tone = [&](s8 priority) {
+        snd::Tone t{};
+        t.Priority = priority, t.Vol = 127, t.CenterNote = 60, t.MapHigh = 127, t.ADSR1 = 0x00ff, t.ADSR2 = 0x1fc0, t.Sample = reinterpret_cast<u8*>(s.data());
+        return t;
+    };
+    snd::Tone least = tone(5), low = tone(10), mid = tone(50), high = tone(90);
+    for (const int n : {0, 4}) {
+        snd::Synth synth;
+        snd::VoiceManager vm(synth);
+        vm.SetVoiceLimit(n);
+        const auto start = [&](snd::Tone& t, bool plays = true) {
+            auto v = std::make_shared<snd::VagVoice>(t);
+            v->basevol = {0x1000, 0x1000}, v->start_note = 60;
+            const bool did = vm.StartTone(v);
+            expect(did == plays && v->Dead() == !plays, "a tone plays or not");
+            synth.Tick();
+            return v;
+        };
+        auto a = start(mid), b = start(low), c = start(low), d = start(high);
+        if (n == 0) {
+            for (int i = 0; i < 100; ++i) start(low);
+            expect(synth.Live() == 104 && !a->Dead() && !b->Dead(), "no limit: all play");
+            continue;
+        }
+        auto e = start(mid);
+        expect(b->Dead() && !c->Dead() && synth.Live() == 4, "the lowest priority, the oldest of two");
+        auto f = start(low);
+        expect(c->Dead() && !f->Dead(), "one of its own priority");
+        a->KeyOff();
+        auto g = start(mid);
+        expect(a->Dead() && !f->Dead(), "one releasing first");
+        start(least, false);
+        expect(synth.Live() == 4 && !d->Dead() && !e->Dead() && !f->Dead() && !g->Dead(), "none below it: it does not play");
+    }
+    std::printf("[sound] the voice limit: %d wrong\n", wrong);
+    return wrong != 0;
+}
+#endif
+
 int bank(bool heard, const char* path) {
     std::ifstream f(path, std::ios::binary);
     std::vector<u8> d((std::istreambuf_iterator<char>(f)), {});
@@ -92,9 +142,14 @@ int bank(bool heard, const char* path) {
     const snd::BankHandle b = p.LoadBank(d);
     if (b == nullptr) return std::printf("not a bank\n"), 2;
     Random r{0x2545f4914f6cdd1dull};
+#if !defined(SOUND_TREE_RAC2)
     p.SetMixerMode(0, 1);
     p.SetGroupVoiceRange(1, 24, 47), p.SetGroupVoiceRange(2, 24, 47);
     p.SetReverbMode(5, 0, 0), p.SetReverbDepth(0x3000, 0x3000);
+#endif
+#if defined(SOUND_RAC2) && !defined(SOUND_TREE_RAC2)
+    p.SetVoiceLimit(48);
+#endif
 #if defined(SOUND_RAC3)
     const s32 duck[6] = {6, 0x3b, 0x6000, 0x8000, 0x18000, 0};
     p.SetDucker(0, duck);
@@ -113,6 +168,7 @@ int bank(bool heard, const char* path) {
     std::vector<snd::s16Output> out(800);
     Hash answers, sound;
     std::uint64_t ended = 0, loud = 0;
+    int most = 0;
     std::uint32_t next = 0;
     double us = 0;
     constexpr int kFrames = 2400;  // (40 s)
@@ -136,7 +192,9 @@ int bank(bool heard, const char* path) {
             case 1: p.SetSoundVolPan(static_cast<s32>(h), r.in(0, 0x400), r.in(0, 359)); break;
             case 2: p.SetSoundPmod(static_cast<s32>(h), r.in(-0x600, 0x600)); break;
             case 3: p.SetSoundPBend(static_cast<s32>(h), r.in(-0x4000, 0x4000)); break;
+#if !defined(SOUND_RAC2)  // (its driver's server has no such command)
             case 4: p.AutoPan(static_cast<s32>(h), r.in(0, 359), 0, 30, 4); break;
+#endif
             case 5: p.PauseSound(static_cast<s32>(h)); break;
             case 6: case 7: case 8: p.ContinueSound(static_cast<s32>(h)); break;
             default: break;
@@ -147,7 +205,7 @@ int bank(bool heard, const char* path) {
         if (r.below(200) == 0) p.SetMasterVolume(static_cast<u32>(r.below(7)), r.in(0, 0x400));
         if (r.below(900) == 0) p.StopAllSounds();
         const auto t0 = std::chrono::steady_clock::now();
-#if !defined(SOUND_TREE_RAC1) && !defined(SOUND_TREE_RAC3)
+#if !defined(SOUND_TREE)
         if (!heard) p.Advance(800);
         else
 #endif
@@ -157,6 +215,9 @@ int bank(bool heard, const char* path) {
 #if defined(SOUND_RAC3)
         answers.add(p.TakeDuckChanges());
 #endif
+#if defined(SOUND_RAC2)
+        answers.add(p.LiveVoices()), most = std::max(most, p.LiveVoices());
+#endif
         if (heard) {
             sound.add(out.data(), out.size() * sizeof out[0]);
             for (const auto& o : out) loud += o.left > 1000 || o.left < -1000;
@@ -164,6 +225,9 @@ int bank(bool heard, const char* path) {
     }
     answers.add(snd::Rand());  // (as many drawn)
     std::printf("answers %016llx ended %llu\n", static_cast<unsigned long long>(answers.h), static_cast<unsigned long long>(ended));
+#if defined(SOUND_RAC2)
+    std::printf("most voices %d\n", most);
+#endif
     if (heard) std::printf("sound %016llx loud %llu\n", static_cast<unsigned long long>(sound.h), static_cast<unsigned long long>(loud));
     std::fprintf(stderr, "%.1f\n", us / kFrames);
     return 0;
@@ -171,8 +235,9 @@ int bank(bool heard, const char* path) {
 }  // namespace
 
 int main(int argc, char** argv) {
-#if !defined(SOUND_TREE_RAC1) && !defined(SOUND_TREE_RAC3)
+#if !defined(SOUND_TREE)
     if (argc == 2 && std::strcmp(argv[1], "voices") == 0) return voices();
+    if (argc == 2 && std::strcmp(argv[1], "limit") == 0) return limit();
 #endif
     if (argc == 3) return bank(std::strcmp(argv[1], "heard") == 0, argv[2]);
     return 2;

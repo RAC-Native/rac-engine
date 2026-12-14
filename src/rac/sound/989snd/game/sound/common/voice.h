@@ -31,6 +31,10 @@ class Voice {
 
   void KeyOff();
 
+  // rac2: the voice taken by another tone (VoiceManager::SetVoiceLimit): silent at once
+  void Steal() { mADSR.Stop(); }
+  bool Releasing() const { return mADSR.GetPhase() == ADSR::Phase::Release; }
+
   bool Dead() {
     if (mAlloc == AllocationType::Permanent) {
       return false;

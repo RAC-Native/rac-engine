@@ -575,7 +575,7 @@ the same before), none of the facade's.
 ## 15. A scene of the game's own inside the picture (2026-12-14)
 
 For a game whose 2D, effects or characters are still the GS's while its world is drawn by `rac/scene`. The game puts a marker in the
-primitives' order (`gs::Primitive::type` = `kScene`, 11; `group` its id, `st` the state in force) and the core calls it there
+primitives' order (`gs::Primitive::type` = `kScene`, 100; `group` its id, `st` the state in force) and the core calls it there
 (gs_hooks.h): `scene_prepare` outside any rendering, exactly once a marker, then `scene_draw` inside the MRP target's rendering, with its
 depth. What is drawn before and after hides it and is hidden by it. Off unless a game sends the marker; the facade's device only.
 

@@ -264,7 +264,13 @@ Since then, the same day: the occlusion's marks in the stencil; a fading object 
 is each object's own threshold, `Object::covers_from`); the materials of RAC1's light files, metal, wet, lava and mud (`Glow::material`,
 material.glsl). The materials against the game's, 1280x720, levels 0, 2, 3, 6 and 7, five pictures each: at most 1.00 % of the pixels more
 than 16 of 255 apart and 0.14 % more than 48, thin edges of leaves and shadows; without the materials the same pictures are up to 30 %
-apart. No validation error. Their cost on the 890M is not measured yet.
+apart. No validation error. Their cost on the 890M, 2560x1440, two runs a side in turns, frames 601 to 1800, the GPU's time (other work was
+on the machine, so the whole frame's time says less):
+
+| GPU | level 0, without | with materials | level 3, without | with materials |
+|---|---|---|---|---|
+| the game draws | 4.16 ms | 4.97 | 5.88 ms | 7.17 |
+| the engine, its own shadow maps | 2.31 | 2.82 | 3.82 | 4.67 |
 
 Still the game's, each refused with its reason printed once: the points' own shadows, the grass, Surface Detail High's mirror and lava
 shimmer, the seas and lava of the effects' program while the lighting is on, ray tracing, reflections, the ambient particles.
@@ -278,4 +284,12 @@ player answers it, on its own time, the other is heard and goes on through a loa
   The answers and the sound are those of the game's own copy, sample for sample, and the answers the same heard or not. 1/60 s costs
   130 us heard and 26 us not (rac1's banks, at most about 40 sounds at once, on a busy machine).
 - Four more banks on rac3's disc, each the size of the one before it, do not play in either copy.
-- Next: the commands without the mailbox (SIF's batches of words), rac2's and Deadlocked's differences, the streams read by the host.
+- **rac2's and Deadlocked's, 2026-12-14.** Deadlocked's driver goes by RAC3's rules (`SetGroupCurve`, the duckers): 253 banks from its
+  disc, the same answers and the same sound as its own copy. RAC2's own rule is the SPU2's 48 voices: a tone with none free takes
+  another's or does not play, and its 52 sound slots count on it (`Player::SetVoiceLimit(48)`; the default is no limit, as before).
+  85 banks, the same answers as its own copy, voices sounding included, two of them at the limit. The sound itself is not the same:
+  that copy is the oldest, with no reverb, no noise tones and a master volume that upstream read at half; the engine's is louder, so
+  the game's own levels for streams and films are to be looked at when it takes it.
+- For RAC2 the thread that renders beside the game's calls `snd::RandUseGame()`, and so does the game's: one generator, in place of
+  `RandShare`.
+- Next: the commands without the mailbox (SIF's batches of words), the streams read by the host.

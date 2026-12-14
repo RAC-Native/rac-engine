@@ -452,6 +452,14 @@ void Synth::Advance(int n) {
   mVoices.remove_if([n](std::shared_ptr<Voice>& v) { return v->Skip(n); });
 }
 
+int Synth::Live() {
+  int n = 0;
+  for (auto& v : mVoices) {
+    n += v->Dead() ? 0 : 1;
+  }
+  return n;
+}
+
 void Synth::AddVoice(std::shared_ptr<Voice> voice) {
   if (voice->Slot() >= 0) {
     mSlots[voice->Slot()] = voice;

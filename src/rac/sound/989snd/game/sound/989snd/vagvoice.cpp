@@ -15,7 +15,24 @@ VoiceManager::VoiceManager(Synth& synth) : mSynth(synth) {
   mGroupDuck.fill(0x10000);
 }
 
-void VoiceManager::StartTone(std::shared_ptr<VagVoice> voice) {
+bool VoiceManager::StartTone(std::shared_ptr<VagVoice> voice) {
+  if (mVoiceLimit > 0 && mSynth.Live() >= mVoiceLimit) {  // rac2
+    std::shared_ptr<VagVoice> victim;
+    for (auto& w : mVoices) {  // (newest first: a later one of equal rank is older)
+      auto v = w.lock();
+      if (v == nullptr || v->Dead() || v->tone.Priority > voice->tone.Priority) {
+        continue;
+      }
+      if (victim == nullptr || (v->Releasing() && !victim->Releasing()) ||
+          (v->Releasing() == victim->Releasing() && v->tone.Priority <= victim->tone.Priority)) {
+        victim = v;
+      }
+    }
+    if (victim == nullptr) {
+      return false;
+    }
+    victim->Steal();
+  }
   s16 left = AdjustVolToGroup(voice->basevol.left, voice->group);
   s16 right = AdjustVolToGroup(voice->basevol.right, voice->group);
 
@@ -40,6 +57,7 @@ void VoiceManager::StartTone(std::shared_ptr<VagVoice> voice) {
   mVoices.emplace_front(voice);
   mSynth.AllocVoice(*voice, voice->group, voice->tone.Priority);  // rac1: its SPU2 voice's core
   mSynth.AddVoice(voice);
+  return true;
 }
 VolPair VoiceManager::MakeVolume(int vol1, int pan1, int vol2, int pan2, int vol3, int pan3) {
   // Scale up as close as we can to max positive 16bit volume

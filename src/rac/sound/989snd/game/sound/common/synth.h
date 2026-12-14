@@ -38,6 +38,8 @@ class Synth {
   // rac-engine: `n` Ticks nobody listens to: the voices go on and end at the same sample, nothing is mixed
   void Advance(int n);
   void AddVoice(std::shared_ptr<Voice> voice);
+  // rac2: the voices sounding, the tones' and the streams'
+  int Live();
   // rac1: the IRX's voice allocation (0x14d60) for the cores: the lowest free voice of the group's range (0x4e
   // snd_SetGroupVoiceRange, 0x0d snd_SetMixerMode), when none the one it would steal (the lowest priority, the
   // oldest); the voice's core from it. Nothing is stolen here (the host has no voice limit).

@@ -2,8 +2,10 @@
 # tests/sound/run.sh <engine tree>: the sound player without a game (seconds): voices that nobody hears end as the heard ones.
 # With banks of your own (none is in this repository):
 #   SOUND_BANKS='<files>'     each played heard and unheard: the same answers
-#   SOUND_RAC3=1              by RAC3's driver's rules
+#   SOUND_RAC3=1              by RAC3's driver's rules (Deadlocked's too)
+#   SOUND_RAC2=1              by RAC2's: 48 voices at most
 #   SOUND_OTHER=<tree>        and by another copy of the player (the directory with game/sound in it): the same answers and sound
+#                             (RAC2's older copy: how many of its answers are the same, no more)
 set -euo pipefail
 E=$(realpath "$1"); here=$(dirname "$(realpath "$0")")
 W=$(mktemp -d "${TMPDIR:-/tmp}/sound.XXXXXX"); trap 'rm -rf "${W:?}"' EXIT
@@ -13,8 +15,10 @@ build() { # tree, output, flags
 }
 rules=(); other=(-DSOUND_TREE_RAC1)
 [ -z "${SOUND_RAC3:-}" ] || rules=(-DSOUND_RAC3) other=(-DSOUND_TREE_RAC3)
+[ -z "${SOUND_RAC2:-}" ] || rules=(-DSOUND_RAC2) other=(-DSOUND_TREE_RAC2)
 build "$E/src/rac/sound/989snd" ours ${rules[@]+"${rules[@]}"}
 "$W/ours" voices
+"$W/ours" limit
 [ -n "${SOUND_BANKS:-}" ] || exit 0
 [ -z "${SOUND_OTHER:-}" ] || build "$(realpath "$SOUND_OTHER")" other ${rules[@]+"${rules[@]}"} "${other[@]}"
 n=0 bad=0

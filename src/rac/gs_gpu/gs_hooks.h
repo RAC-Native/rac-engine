@@ -38,7 +38,7 @@ struct PrimMarks {
 
 // Where a scene of the game's own renderer (rac/scene) goes: the picture of the MRP's 3D at its place in the GS's order. The marker is
 // a gs::Primitive of type kScene: `group` the game's id, `st` the state in force there (FRAME, SCISSOR, XYOFFSET), no vertices
-constexpr int kScene = 11;
+constexpr int kScene = 100;  // (far from the games' own markers: RAC1's 7 to 10, RAC3's 11)
 struct SceneTarget {
     rac::gpu::Device* device = nullptr;  // the one the GS is drawn with (the facade's)
     int slot = 0;                        // of kGsSlots: its commands are being recorded
