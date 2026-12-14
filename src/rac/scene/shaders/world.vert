@@ -91,10 +91,14 @@ void main() {
 #ifdef LIT
     from_eye = at - light.eye.xyz;
 #endif
-    vec4 c0 = unpackUnorm4x8(colours[s.colours + (v.colours & 1023u)]);
-    vec4 c1 = unpackUnorm4x8(colours[s.colours + ((v.colours >> 10) & 1023u)]);
-    vec4 c2 = unpackUnorm4x8(colours[s.colours + ((v.colours >> 20) & 1023u)]);
-    colour = mix(c0, 0.5 * (c1 + c2), s.morph) * (255.0 / 128.0);  // (the colours' 1.0 is 0x80)
+    bool stays = (v.colours & 0x80000000u) != 0u;
+    vec4 own = unpackUnorm4x8(colours[s.colours + (v.colours & (stays ? 0x7fffffffu : 1023u))]);
+    if (!stays) {
+        vec4 a = unpackUnorm4x8(colours[s.colours + ((v.colours >> 10) & 1023u)]);
+        vec4 b = unpackUnorm4x8(colours[s.colours + ((v.colours >> 20) & 1023u)]);
+        own = mix(own, 0.5 * (a + b), s.morph);
+    }
+    colour = own * (255.0 / 128.0);  // (the colours' 1.0 is 0x80)
 #endif
     vec2 alpha_clear = unpackUnorm2x16(s.alpha_clear);
     colour.a *= alpha_clear.x;
