@@ -22,6 +22,9 @@
 #include <rac_gs_gpu_mrp.h>
 #endif
 
+namespace rac::gpu {
+class Device;
+}
 namespace rac::gs_gpu {
 
 // A primitive's marks, as the game reads them (rac2's gs_emu Primitive fields)
@@ -31,6 +34,24 @@ struct PrimMarks {
     std::uint8_t sub = 0;  // 1 from a substitute, 2 from the real range it stands for
     std::uint8_t fx = 0;   // kicked inside an effects range: its kind
     std::uint32_t fx_id = 0;
+};
+
+// Where a scene of the game's own renderer (rac/scene) goes: the picture of the MRP's 3D at its place in the GS's order. The marker is
+// a gs::Primitive of type kScene: `group` the game's id, `st` the state in force there (FRAME, SCISSOR, XYOFFSET), no vertices
+constexpr int kScene = 11;
+struct SceneTarget {
+    rac::gpu::Device* device = nullptr;  // the one the GS is drawn with (the facade's)
+    int slot = 0;                        // of kGsSlots: its commands are being recorded
+    std::uint32_t w = 0, h = 0;          // the target's pixels; 0: there is none, scene_draw does not follow
+    float sx = 1, sy = 1;                // its pixels in one of the GS's
+    float x0 = 0, y0 = 0;                // the GS's window coordinates at its top left (XYOFFSET)
+    // the picture a game's view fills, in its pixels: around the GS's (2048, 2048), as far as its top left each way, and the half
+    // pixel the GS's own vertices are moved by. Not the whole target, which has rows no game shows
+    float view_x = 0, view_y = 0, view_w = 0, view_h = 0;
+    std::int32_t clip_x = 0, clip_y = 0;  // the scissor, in its pixels
+    std::uint32_t clip_w = 0, clip_h = 0;
+    float near_z = 0.125f;               // its depth is this over the GS's w: scene::View::near_z, View::Depth reversed (the view's
+                                         // depth in another unit than w: near_z in that unit)
 };
 
 struct Hooks {
@@ -50,6 +71,13 @@ struct Hooks {
     virtual bool texture_assets_ready() { return false; }
     virtual bool world_native_on() { return false; }
     virtual bool world_assets_start() { return false; }
+    // A scene's marker met, both on the thread that calls Backend::draw, inside that call. The core draws each primitive it is given
+    // once, in order: scene_prepare is called exactly once a marker, whatever can be drawn, outside any rendering (the renderers'
+    // begin_frame, the uploads); scene_draw at once after it, inside the target's rendering, the viewport SceneTarget's view
+    // and the scissor its clip (the game may set its own), or not at all: nothing may depend on it. One marker a slot: a renderer's
+    // begin_frame starts its slot's memory again. Not called with a device that is not the facade's
+    virtual void scene_prepare(std::uint32_t id, const SceneTarget& t) { (void)id, (void)t; }
+    virtual void scene_draw(std::uint32_t id, const SceneTarget& t) { (void)id, (void)t; }
     // the view's tangents (the MRP's ambient occlusion's projection; 0: unknown)
     virtual float view_tan_x() { return 0.0f; }
     virtual float view_tan_y() { return 0.0f; }

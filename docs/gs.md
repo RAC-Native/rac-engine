@@ -571,3 +571,17 @@ The engine's side now costs the same as rac2's or less, its draws less on every 
 still the same pictures and memory; the G3 live run on the facade (levels 7 and 2) gives the same counts as before (144, 173).
 Under the validation layer the replay's only errors are rac2's own device's (a push-constant range, at pipeline creation;
 the same before), none of the facade's.
+
+## 15. A scene of the game's own inside the picture (2026-12-14)
+
+For a game whose 2D, effects or characters are still the GS's while its world is drawn by `rac/scene`. The game puts a marker in the
+primitives' order (`gs::Primitive::type` = `kScene`, 11; `group` its id, `st` the state in force) and the core calls it there
+(gs_hooks.h): `scene_prepare` outside any rendering, exactly once a marker, then `scene_draw` inside the MRP target's rendering, with its
+depth. What is drawn before and after hides it and is hidden by it. Off unless a game sends the marker; the facade's device only.
+
+- The depth: 0.125 / w, so `View::near_z` is `SceneTarget::near_z` and `View::depth` the renderers' own (reversed).
+- The viewport is the GS's: around (2048, 2048), half a pixel on as its vertices are. Not the whole target, which has rows no game shows.
+- A world no longer sent to the GS no longer feeds the fit of the GS's Z to 1 / w (`mrp_fit_`), by which the mobys' and the EE's 3D find
+  their depth: under 64 samples in a frame the last fit stays. To be looked at when a game's world is drawn this way.
+
+`tests/gs/run_scene_marker.sh`: a square of WorldRenderer's among the GS's triangles, at the GS's size and at twice that.

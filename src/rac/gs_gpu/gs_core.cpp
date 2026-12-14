@@ -16,6 +16,7 @@
 #include <rac/gs_gpu/gs_core.h>
 
 #include <rac/core/env.h>
+#include <rac/facade/gpu_device.h>
 #include <rac/gs_gpu/gs_hooks.h>
 
 #include <rac/gs/gs_raster.h>
@@ -416,6 +417,8 @@ private:
     // drawn into it that is not the 3D's, before it is read, before it is shown)
     std::atomic<int> ao_mode_{0}, ao_intensity_{75};
     void mrp_ao(MrpTarget& t);
+    void mrp_ao_owed(MrpTarget& t, const gs::DrawState& s);
+    void draw_scene(gs::Gs& gs, const gs::Primitive& p);
     // (the MRP's 2D: an in-place pass -- a frame read and written back by sprites in strips -- reads the frame as it was when
     // the pass began, not as its strips have left it: the last such pass's state and target, 0 / null after any other draw)
     std::uint64_t mrp_pass_key_ = 0;
@@ -2437,10 +2440,67 @@ void GsCore::pp_end() {
     pp_cov_.clear();
 }
 
+// (the MRP's 3D drawn with this state: its target's ambient occlusion to be applied)
+void GsCore::mrp_ao_owed(MrpTarget& t, const gs::DrawState& s) {
+    static const bool ao_env = std::getenv(RAC_ENV("AO")) != nullptr;  // (once: a getenv a primitive was 3 % of this thread)
+    t.ao_due = !t.ao_done && (ao_mode_.load(std::memory_order_relaxed) != 0 || ao_env);
+    t.ao_cx = 2048.0f - static_cast<float>(bits(s.xyoffset, 0, 16)) / 16.0f;
+    t.ao_cy = 2048.0f - static_cast<float>(bits(s.xyoffset, 32, 16)) / 16.0f;
+}
+
+// A scene of the game's own (gs_hooks.h's kScene), into the MRP's target of its frame buffer
+void GsCore::draw_scene(gs::Gs& gs, const gs::Primitive& p) {
+    SceneTarget t;
+    t.device = dev_->scene_device();
+    if (t.device == nullptr) return;
+    const gs::DrawState& s = p.st;
+    const std::uint32_t fbp = bits(s.frame, 0, 9) * 32, fbw = bits(s.frame, 16, 6), fpsm = bits(s.frame, 24, 6);
+    const std::uint32_t x0 = bits(s.scissor, 0, 11), y0 = bits(s.scissor, 32, 11);
+    const std::uint32_t x1 = std::min(bits(s.scissor, 16, 11) + 1, fbw * 64), y1 = std::min(bits(s.scissor, 48, 11) + 1, kRtRows);
+    Rt* rt = nullptr;
+    if (mrp_ && x0 < x1 && y0 < y1 && (is32(fpsm) || is16(fpsm))) rt = target(gs, fbp, fbw, fpsm, y1);
+    if (rt != nullptr) {
+        mrp_3d_fbps_.insert(fbp);
+        rt = mrp_target(*rt, false);
+    }
+    flush_batch();
+    end_rendering();
+    t.slot = slot_i_;
+    if (rt != nullptr) {
+        t.w = rt->color->w, t.h = rt->color->h;
+        t.sx = rt->sx, t.sy = rt->sy;
+        t.x0 = static_cast<float>(bits(s.xyoffset, 0, 16)) / 16.0f, t.y0 = static_cast<float>(bits(s.xyoffset, 32, 16)) / 16.0f;
+        t.view_x = 0.5f * t.sx, t.view_y = 0.5f * t.sy;
+        t.view_w = 2 * (2048.0f - t.x0) * t.sx, t.view_h = 2 * (2048.0f - t.y0) * t.sy;
+        t.near_z = kMrpDepth;
+        const auto at = [](std::uint32_t v, float k, std::uint32_t most) { return std::min(static_cast<std::uint32_t>(std::lround(static_cast<float>(v) * k)), most); };
+        const std::uint32_t cx = at(x0, t.sx, t.w), cy = at(y0, t.sy, t.h);
+        t.clip_x = static_cast<std::int32_t>(cx), t.clip_y = static_cast<std::int32_t>(cy);
+        t.clip_w = at(x1, t.sx, t.w) - cx, t.clip_h = at(y1, t.sy, t.h) - cy;
+    }
+    hooks().scene_prepare(p.group, t);
+    if (rt == nullptr || t.clip_w == 0 || t.clip_h == 0 || !(t.view_w > 0 && t.view_h > 0)) return;
+    MrpTarget& mt = mrp_targets_[fbp];
+    mrp_ao_owed(mt, s);
+    set_target(rt, mt.depth);
+    ensure_rendering();
+    if (!rendering_) return;
+    t.device->set_viewport(t.view_x, t.view_y, t.view_w, t.view_h, 0, 1);
+    t.device->set_scissor({t.clip_x, t.clip_y, t.clip_w, t.clip_h});
+    hooks().scene_draw(p.group, t);
+    end_rendering();  // (the next draw begins it again, its own state with it)
+    rt->copy_valid = false;
+    rt->a_forget();
+    if (!rt->gpu_dirty) rt->gd_lo = y0, rt->gd_hi = y1;
+    rt->gpu_dirty = true;
+    rt->gd_lo = std::min(rt->gd_lo, y0), rt->gd_hi = std::max(rt->gd_hi, y1);
+}
+
 void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     if (pp_rt_ != nullptr && (p.type != 6 || std::memcmp(&p.st, &pp_st_, sizeof p.st) != 0)) pp_end();  // (another state: the pass is over)
     if (!mrp_pass_kept_) mrp_pass_rt_ = nullptr;  // (an in-place pass ends at any other draw)
     mrp_pass_kept_ = false;
+    if (p.type == kScene) return draw_scene(gs, p);
 #if RAC_GS_GPU_MRP
     const bool tie = p.type == 9, tfrag = p.type == 10;
 #else
@@ -2571,10 +2631,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         // tested against its depth, the water, the effects, still the 3D's)
         MrpTarget& mt = mrp_targets_[fbp];
         if (mrp_3d) {
-            static const bool ao_env = std::getenv(RAC_ENV("AO")) != nullptr;  // (once: a getenv a primitive was 3 % of this thread)
-            mt.ao_due = !mt.ao_done && (ao_mode_.load(std::memory_order_relaxed) != 0 || ao_env);
-            mt.ao_cx = 2048.0f - static_cast<float>(bits(s.xyoffset, 0, 16)) / 16.0f;
-            mt.ao_cy = 2048.0f - static_cast<float>(bits(s.xyoffset, 32, 16)) / 16.0f;
+            mrp_ao_owed(mt, s);
         } else if (mt.ao_due && !(bits(s.test, 16, 1) != 0 && (bits(s.test, 17, 2) >= 2 || bits(s.zbuf, 32, 1) == 0))) {
             mrp_ao(mt);
         }

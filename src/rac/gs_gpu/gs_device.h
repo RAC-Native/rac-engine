@@ -181,6 +181,8 @@ public:
     virtual bool init(bool tie, bool tie_verify, std::string& error) = 0;
     virtual const GsCaps& caps() const = 0;
     virtual const char* tag() const = 0;  // the logs' prefix ("gs-vk")
+#define RAC_GS_GPU_SCENE 1
+    virtual rac::gpu::Device* scene_device() { return nullptr; }  // what the game's own scenes are drawn with (kScene); null: none here
 
     // ---- resources (null: failed) ----
     virtual GsBuffer* make_buffer(GsBufferKind kind, std::uint64_t size) = 0;

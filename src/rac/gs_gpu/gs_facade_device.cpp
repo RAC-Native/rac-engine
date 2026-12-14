@@ -328,6 +328,9 @@ public:
         return true;
     }
     const R::GsCaps& caps() const override { return caps_; }
+#ifdef RAC_GS_GPU_SCENE
+    G::Device* scene_device() override { return &d_; }
+#endif
     const char* tag() const override { return "gs-facade"; }
 
     R::GsBuffer* make_buffer(R::GsBufferKind kind, std::uint64_t size) override {

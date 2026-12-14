@@ -260,7 +260,14 @@ sun's rays, grass and particles were off:
 | the engine, its own shadow maps | 3.38 | 2.12 | 5.13 | 3.52 |
 
 At these settings at most 0.55 % of the pixels are over 16 from the game's picture, mostly edges; a few far lamps on level 3 are not explained.
-Still the game's or refused: the occlusion's marks, the materials, the points' own shadows, ray tracing, reflections, grass, particles.
+Since then, the same day: the occlusion's marks in the stencil; a fading object is one layer (its depth first, then its colour; what hides
+is each object's own threshold, `Object::covers_from`); the materials of RAC1's light files, metal, wet, lava and mud (`Glow::material`,
+material.glsl). The materials against the game's, 1280x720, levels 0, 2, 3, 6 and 7, five pictures each: at most 1.00 % of the pixels more
+than 16 of 255 apart and 0.14 % more than 48, thin edges of leaves and shadows; without the materials the same pictures are up to 30 %
+apart. No validation error. Their cost on the 890M is not measured yet.
+
+Still the game's, each refused with its reason printed once: the points' own shadows, the grass, Surface Detail High's mirror and lava
+shimmer, the seas and lava of the effects' program while the lighting is on, ray tracing, reflections, the ambient particles.
 
 **N7, the sound, first step, 2026-12-14.** The player was never recompiled code: each game has its own copy of OpenGOAL's 989snd, four
 copies that went apart. `src/rac/sound` (module `sound`, opt-in) is one, from rac1's and rac3's. A game plays every sound twice: one
