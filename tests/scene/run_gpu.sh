@@ -13,6 +13,8 @@ glslc --target-env=vulkan1.2 -O -DTERRAIN "$E/rac/scene/shaders/world.vert" -o "
 for s in vert frag; do glslc --target-env=vulkan1.2 -O -DSPRITE "$E/rac/scene/shaders/sky.$s" -o "$W/sky_sprite.$s.spv"; done
 glslc --target-env=vulkan1.2 -O -DCOVER "$E/rac/scene/shaders/shadow.vert" -o "$W/shadow_cover.vert.spv"
 glslc --target-env=vulkan1.2 -O -DSTAND_IN "$E/rac/scene/shaders/world.vert" -o "$W/stand_in.vert.spv"
+cut() { glslc --target-env=vulkan1.2 -O -DCUT "${@:3}" "$E/rac/scene/shaders/$1" -o "$W/$2.spv"; }
+cut world.vert cut_world.vert; cut world.vert cut_terrain.vert -DTERRAIN; cut world.vert cut_stand_in.vert -DSTAND_IN; cut object.vert cut_object.vert
 lit() { glslc --target-env=vulkan1.2 -O -DLIT "${@:3}" "$E/rac/scene/shaders/$1" -o "$W/$2.spv"; }
 lit world.vert lit_world.vert; lit world.vert lit_terrain.vert -DTERRAIN; lit world.vert lit_stand_in.vert -DSTAND_IN
 lit world.frag lit_world.frag; lit world.frag lit_cutout.frag -DCUTOUT; lit world.frag lit_fringe.frag -DFRINGE

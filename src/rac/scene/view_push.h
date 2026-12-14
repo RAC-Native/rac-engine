@@ -16,7 +16,7 @@ struct ViewPush {
     float fog[4];
     float fog_colour[4];
     float bands[4];
-    float glow[4];  // (LIT) where the texture's layers start among the frame's glows, how many those are
+    float glow[4];  // (LIT) where the texture's layers start among the frame's glows, how many those are; (CUT) the plane
 };
 static_assert(sizeof(ViewPush) <= gpu::kPushBytes);
 
@@ -35,7 +35,18 @@ inline ViewPush view_push(const View& v) {
     p.fog[1] = v.fog_far > v.fog_near ? 1.0f / (v.fog_far - v.fog_near) : 0.0f;
     p.fog[2] = v.fog_near_clear, p.fog[3] = v.fog_far_clear;
     p.fog_colour[0] = v.fog_colour.x, p.fog_colour[1] = v.fog_colour.y, p.fog_colour[2] = v.fog_colour.z;
+    if (v.cut.on) p.glow[0] = v.cut.normal.x, p.glow[1] = v.cut.normal.y, p.glow[2] = v.cut.normal.z, p.glow[3] = -v.cut.from;
     return p;
+}
+// Whether the view's cut leaves nothing of a sphere
+inline bool cut_away(const View& v, const Sphere& s) {
+    return v.cut.on && v.cut.normal.x * s.centre.x + v.cut.normal.y * s.centre.y + v.cut.normal.z * s.centre.z + s.radius < v.cut.from;
+}
+// VkCullModeFlagBits: what is seen from behind. A mirrored view (its three axes the other hand) turns every triangle over
+inline std::uint8_t back_of(const View& v) {
+    const Vec3 &r = v.right, &u = v.up, &f = v.forward;
+    const float hand = (r.y * u.z - r.z * u.y) * f.x + (r.z * u.x - r.x * u.z) * f.y + (r.x * u.y - r.y * u.x) * f.z;
+    return hand > 0.0f ? 2 : 1;
 }
 // What the fog leaves of a colour at depth z
 inline float fog_left(const ViewPush& p, float z) {
@@ -44,5 +55,10 @@ inline float fog_left(const ViewPush& p, float z) {
 
 constexpr std::uint8_t depth_test_of(const View& v) { return v.depth.reversed ? 6 + 1 : 3 + 1; }  // VkCompareOp + 1: what is nearer or as near
 constexpr std::uint8_t kSrcAlpha = 6, kOneMinusSrcAlpha = 7;  // VkBlendFactor
+// Mixed by its alpha; the picture's own alpha left as it is, or what is covered (View::covers)
+inline void mix_by_alpha(gpu::PipeKey& k, const View& v) {
+    k.blend = 1, k.src = kSrcAlpha, k.dst = kOneMinusSrcAlpha;
+    k.src_a = v.covers ? 1 : 0, k.dst_a = v.covers ? kOneMinusSrcAlpha : 1;
+}
 
 }  // namespace rac::scene

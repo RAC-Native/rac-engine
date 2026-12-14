@@ -1,5 +1,6 @@
 // rac/scene/world_cull.cpp: see world_cull.h.
 #include <rac/scene/cast.h>
+#include <rac/scene/view_push.h>
 #include <rac/scene/world_cull.h>
 
 #include <algorithm>
@@ -89,6 +90,7 @@ void cull_world(const WorldLevel& level, const View& view, DrawList& out) {
             const WorldInstance& in = level.instances[i];
             ++out.tested;
             if (!view.zones.empty() && (in.zone >= view.zones.size() || (view.zones[in.zone] & in.zone_groups) == 0)) continue;
+            if (cut_away(view, in.bounds)) continue;
             const Vec3 e = f.to_view(in.bounds.centre);
             const float limit = scaled(std::min(in.distance, c.max_distance), view.draw_distance);
             const bool terrain = c.kind == WorldKind::Terrain;

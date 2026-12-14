@@ -131,7 +131,7 @@ bool SkyRenderer::draw(const View& view) {
         }
         if (static_cast<std::size_t>(part.shell) >= r.shells.size()) continue;
         key.vs = r.first + kSkyVert, key.fs = r.first + kSkyFrag;
-        key.src = kSrcAlpha, key.dst = kOneMinusSrcAlpha, key.src_a = 0, key.dst_a = 1;
+        mix_by_alpha(key, view);
         b.buffers[0] = r.vertices;
         const SkyMeshes::Shell& s = r.shells[static_cast<std::size_t>(part.shell)];
         for (std::uint32_t i = s.first; i < s.first + s.count; ++i) {

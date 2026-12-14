@@ -67,6 +67,8 @@ public:
 
     // The models, in place of the ones before (it waits for the GPU). False: the device gave no memory
     bool load(const ObjectMeshes& meshes, std::string& error);
+    // Where the device's table has CutShader's, as WorldRenderer::set_cut
+    void set_cut(gpu::ShaderId cut);
     // Before a frame's draws, its slot already waited for: the frame's objects and joints, kept by the caller until its last draw.
     // False: out of memory, nothing of this frame is drawn
     bool begin_frame(int slot, std::span<const Object> objects, std::span<const Placement> joints);

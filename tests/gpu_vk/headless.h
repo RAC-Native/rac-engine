@@ -70,6 +70,7 @@ struct Headless {
         VkPhysicalDeviceFeatures can{}, on{};
         vkGetPhysicalDeviceFeatures(c.physical, &can);
         on.samplerAnisotropy = can.samplerAnisotropy;
+        on.shaderClipDistance = can.shaderClipDistance;  // (a view with a cut: rac/scene)
         c.anisotropy = can.samplerAnisotropy == VK_TRUE;
         const float pri = 1.0f;
         VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, nullptr, 0, c.queue_family, 1, &pri};

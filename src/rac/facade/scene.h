@@ -54,6 +54,15 @@ struct View {
     Vec3 fog_colour;
     float fog_near = 0, fog_far = 1;     // depths
     float fog_near_clear = 1, fog_far_clear = 1;
+    // a picture that another one uses (a mirror's, a cube map's face), cleared to nothing:
+    bool plain = false;   // in the level's and the objects' own colours, whatever the frame's light (set_light)
+    bool covers = false;  // its alpha says where something was drawn, what mixes with nothing behind it by how much it is there
+    // nothing is drawn where dot(normal, point) < from: what is under the water. Plain with it, and the renderers need CutShader's
+    struct Cut {
+        bool on = false;
+        Vec3 normal{0, 0, 1};
+        float from = 0;
+    } cut;
 };
 
 // ---- the world, fixed for a level ----

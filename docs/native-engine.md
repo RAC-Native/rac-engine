@@ -244,6 +244,40 @@ another renderer's rendering, or a layer of the device's own (`Device::begin_dep
 alone: Metal says no to both. `tests/scene/run_gpu.sh` casts and then receives: a thing behind the eye, a cutout, the terrain's moving vertices,
 an object. Who chooses the boxes, and keeps the still maps from frame to frame, is the game for now.
 
+Step 4 in RAC1, the same day (`RAC1_NATIVE_CAST=1` beside `RAC1_NATIVE_LIGHTING=1`): the engine draws the game's cascades, the game still
+chooses the boxes and keeps the still maps. Nine pictures on three levels (four of them, on levels 0 and 2, where shadows show) against the
+game's maps: no pixel over 16 of 255. The game leaves out the shadow of a tie whose zone is not seen; the engine does not.
+
+Step 5, the speed on the 890M, 2560x1440, three runs a side in turns, the mean of frames 601 to 1800. The surface detail, the occlusion, the
+sun's rays, grass and particles were off:
+
+| | level 0, frame | GPU | level 3, frame | GPU |
+|---|---|---|---|---|
+| the game draws | 5.97 ms | 4.30 | 7.37 ms | 5.90 |
+| the engine, the game's shadow maps | 3.86 | 2.27 | 5.60 | 3.77 |
+| the engine, its own shadow maps | 3.38 | 2.12 | 5.13 | 3.52 |
+
+At these settings at most 0.55 % of the pixels are over 16 from the game's picture, mostly edges; a few far lamps on level 3 are not explained.
+Since then, the same day: the occlusion's marks in the stencil; a fading object is one layer (its depth first, then its colour; what hides
+is each object's own threshold, `Object::covers_from`); the materials of RAC1's light files, metal, wet, lava and mud (`Glow::material`,
+material.glsl). The materials against the game's, 1280x720, levels 0, 2, 3, 6 and 7, five pictures each: at most 1.00 % of the pixels more
+than 16 of 255 apart and 0.14 % more than 48, thin edges of leaves and shadows; without the materials the same pictures are up to 30 %
+apart. No validation error. Their cost on the 890M, 2560x1440, two runs a side in turns, frames 601 to 1800, the GPU's time (other work was
+on the machine, so the whole frame's time says less):
+
+| GPU | level 0, without | with materials | level 3, without | with materials |
+|---|---|---|---|---|
+| the game draws | 4.16 ms | 4.97 | 5.88 ms | 7.17 |
+| the engine, its own shadow maps | 2.31 | 2.82 | 3.82 | 4.67 |
+
+A picture another one uses, the same day: a view may have a cut (`View::cut`: nothing is drawn under a plane), leave the light out (`plain`)
+and write into its alpha what it covers (`covers`), which is what water asks of its mirror and of the faces of a cube map. `CutShader` are the
+vertex shaders with a clip distance, given once (`set_cut`); every other view's are the same bytes as before. A mirrored view, its axes the
+other hand, turns what is seen from behind over. `tests/scene/run_gpu.sh`: each kind of surface, as it is and turned over.
+
+Still the game's, each refused with its reason printed once: the points' own shadows, the grass, Surface Detail High's mirror and lava
+shimmer, the seas and lava of the effects' program while the lighting is on, ray tracing, reflections, the ambient particles.
+
 **N7, the sound, first step, 2026-12-14.** The player was never recompiled code: each game has its own copy of OpenGOAL's 989snd, four
 copies that went apart. `src/rac/sound` (module `sound`, opt-in) is one, from rac1's and rac3's. A game plays every sound twice: one
 player answers it, on its own time, the other is heard and goes on through a load. The first made a whole mix for nobody;

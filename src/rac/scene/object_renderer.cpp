@@ -51,7 +51,7 @@ void cull_objects(std::span<const Object> objects, const View& view, ObjectList&
     const float kx = std::sqrt(1.0f + view.tan_x * view.tan_x), ky = std::sqrt(1.0f + view.tan_y * view.tan_y);
     for (std::size_t i = 0; i < objects.size(); ++i) {
         const Object& o = objects[i];
-        if ((o.views >> static_cast<unsigned>(view.id) & 1) == 0 || o.opacity <= 0.0f) continue;
+        if ((o.views >> static_cast<unsigned>(view.id) & 1) == 0 || o.opacity <= 0.0f || cut_away(view, o.bounds)) continue;
         const Vec3 d{o.bounds.centre.x - view.eye.x, o.bounds.centre.y - view.eye.y, o.bounds.centre.z - view.eye.z};
         const auto along = [&](const Vec3& a) { return d.x * a.x + d.y * a.y + d.z * a.z; };
         const float z = along(view.forward), r = o.bounds.radius;
@@ -119,7 +119,7 @@ struct ObjectRenderer::Impl {
     std::vector<Mesh> models;
     std::vector<Texture> textures;
     SunLight sun;
-    gpu::ShaderId lit = 0;
+    gpu::ShaderId lit = 0, cut = 0;
     const gpu::Image* cascades = nullptr;
     std::vector<PointLight> points;
     std::vector<Glow> glows;
@@ -229,8 +229,11 @@ void ObjectRenderer::set_light(const SunLight& sun, gpu::ShaderId lit, const gpu
             if (l.on_objects == on) p_->points.push_back(l);
 }
 
+void ObjectRenderer::set_cut(gpu::ShaderId cut) { p_->cut = cut; }
+
 bool ObjectRenderer::draw(const View& view, const ObjectList& list, bool mark) {
     Impl& r = *p_;
+    if (view.cut.on && r.cut == 0) return false;
     if (r.vertices == nullptr || r.objects.empty() || list.items.empty()) return true;
     Impl::Slot& s = r.slot[static_cast<std::size_t>(r.now)];
     if (!r.room(s, list.items.size())) return false;
@@ -246,7 +249,9 @@ bool ObjectRenderer::draw(const View& view, const ObjectList& list, bool mark) {
     b.buffers[0] = r.vertices, b.buffers[1] = s.objects, b.buffers[2] = s.joints, b.buffers[3] = s.seen;
     b.push_size = sizeof push;
     std::memcpy(b.push, &push, sizeof push);
-    const bool lit = r.sun.on;
+    const bool lit = r.sun.on && !view.plain && !view.cut.on;
+    const gpu::ShaderId vert = lit ? r.lit + kLitObjectVert : view.cut.on ? r.cut + kCutObjectVert : r.vert;
+    const std::uint8_t back = back_of(view);
     LightData light = light_data(r.sun, view);
     std::uint32_t glows = 0;
     if (lit) bind_points(b, light, r.memory, r.points, view, true), glows = bind_glows(b, r.memory, r.glows), bind_light(b, light, r.cascades);
@@ -272,10 +277,10 @@ bool ObjectRenderer::draw(const View& view, const ObjectList& list, bool mark) {
                     const Range& a = r.ranges[n];
                     if (a.surface == Surface::Blend) continue;
                     gpu::PipeKey key;
-                    key.vs = lit ? r.lit + kLitObjectVert : r.vert;  // (the same, or the depths would not be)
+                    key.vs = vert;  // (the same, or the depths would not be)
                     key.fs = lit ? r.lit + kLitObjectCutoutFrag : r.world + kWorldCutoutFrag;
                     key.depth_test = depth_test_of(view), key.depth_write = 1;
-                    key.cull = a.two_sided ? 0 : 1;
+                    key.cull = a.two_sided ? 0 : back;
                     key.write_mask = 0;
                     b.texture = r.textures[a.texture].image;
                     b.sampler = r.textures[a.texture].sampler;
@@ -292,15 +297,15 @@ bool ObjectRenderer::draw(const View& view, const ObjectList& list, bool mark) {
                 const bool fringe = cutout && (in_order ? n % 2 != 0 : pass == 2);
                 gpu::PipeKey key;
                 const bool covers = cutout && (!g.mixed || in_order);
-                key.vs = lit ? r.lit + kLitObjectVert : r.vert;
+                key.vs = vert;
                 key.fs = lit ? r.lit + (fringe ? kLitObjectFringeFrag : covers ? kLitObjectCutoutFrag : kLitObjectFrag)
                              : r.world + (fringe ? kWorldFringeFrag : covers ? kWorldCutoutFrag : kWorldFrag);
                 key.depth_test = depth_test_of(view);
                 // (a mixed object hides its own far side, as the original's: only what its textures let through does not cover)
                 key.depth_write = hides && !blend && !fringe && !(g.mixed && cutout && !in_order);
-                key.cull = a.two_sided ? 0 : 1;
+                key.cull = a.two_sided ? 0 : back;
                 if (mark) key.stencil = gpu::kStencilMark;
-                if (pass != 0) key.blend = 1, key.src = kSrcAlpha, key.dst = kOneMinusSrcAlpha, key.src_a = 0, key.dst_a = 1;
+                if (pass != 0) mix_by_alpha(key, view);
                 b.texture = r.textures[a.texture].image;
                 b.sampler = r.textures[a.texture].sampler;
                 glow_of(r.textures[a.texture]);

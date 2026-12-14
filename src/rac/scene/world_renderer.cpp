@@ -58,7 +58,7 @@ struct WorldRenderer::Impl {
     std::vector<Texture> textures;
     Wind wind;
     SunLight sun;
-    gpu::ShaderId lit = 0;
+    gpu::ShaderId lit = 0, cut = 0;
     const gpu::Image* cascades = nullptr;
     std::vector<PointLight> points;
     std::vector<Glow> glows;
@@ -165,8 +165,11 @@ void WorldRenderer::set_light(const SunLight& sun, gpu::ShaderId lit, const gpu:
         p_->points.push_back(l);
 }
 
+void WorldRenderer::set_cut(gpu::ShaderId cut) { p_->cut = cut; }
+
 bool WorldRenderer::draw(const View& view, const DrawList& list, const std::function<bool()>& between) {
     Impl& r = *p_;
+    if (view.cut.on && r.cut == 0) return false;
     if (r.vertices == nullptr || list.items.empty()) return !between || between();
     if (!r.room(list.items.size())) return false;
     Impl::Slot& s = r.slot[static_cast<std::size_t>(r.now)];
@@ -198,7 +201,8 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
     gpu::Bindings b;
     b.buffers[1] = r.places, b.buffers[2] = s.colours, b.buffers[3] = s.seen, b.buffers[4] = r.stand_ins;
     b.push_size = sizeof push;
-    const bool lit = r.sun.on;
+    const bool lit = r.sun.on && !view.plain && !view.cut.on;
+    const std::uint8_t back = back_of(view);
     LightData light = light_data(r.sun, view);
     std::uint32_t glows = 0;
     if (lit) bind_points(b, light, r.memory, r.points, view), glows = bind_glows(b, r.memory, r.glows), bind_light(b, light, r.cascades);
@@ -219,13 +223,14 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
             k.vs = r.lit + (terrain ? kLitTerrainVert : g.part == Part::Far ? kLitStandInVert : kLitWorldVert);
             k.fs = r.lit + (whole ? kLitWorldFrag : fringe ? kLitWorldFringeFrag : kLitWorldCutoutFrag);
         } else {
-            k.vs = r.first + (terrain ? kTerrainVert : g.part == Part::Far ? kStandInVert : kWorldVert);
+            if (view.cut.on) k.vs = r.cut + (terrain ? kCutTerrainVert : g.part == Part::Far ? kCutStandInVert : kCutWorldVert);
+            else k.vs = r.first + (terrain ? kTerrainVert : g.part == Part::Far ? kStandInVert : kWorldVert);
             k.fs = r.first + (whole ? kWorldFrag : fringe ? kWorldFringeFrag : kWorldCutoutFrag);
         }
         k.depth_test = depth_test_of(view);
         k.depth_write = !mixed && !fringe;
-        k.cull = a.two_sided ? 0 : 1;
-        if (blend) k.blend = 1, k.src = kSrcAlpha, k.dst = kOneMinusSrcAlpha, k.src_a = 0, k.dst_a = 1;
+        k.cull = a.two_sided ? 0 : back;
+        if (blend) mix_by_alpha(k, view);
         const Texture& t = r.textures[a.texture];
         b.texture = t.image;
         b.sampler = t.sampler;
