@@ -4,6 +4,7 @@
 #include <rac/scene/view_push.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <vector>
 
@@ -21,7 +22,7 @@ struct Quad {  // effect.vert's
     std::uint32_t layer;
 };
 static_assert(sizeof(Quad) == 144);
-enum : std::uint32_t { kFacing = 1, kLine = 2, kAdds = 4, kTextured = 8, kRibbon = 16 };
+enum : std::uint32_t { kFacing = 1, kLine = 2, kAdds = 4, kTextured = 8, kRibbon = 16, kFogged = 24 };  // (from bit 24: the fog's part of it, of 255)
 float over(float length) { return length > 0 ? 1.0f / length : 1.0e30f; }
 }  // namespace
 
@@ -75,7 +76,8 @@ bool EffectRenderer::begin_frame(int slot, std::span<const EffectQuad> quads) {
         Quad g;
         g.at = q.at;
         using Shape = EffectQuad::Shape;
-        g.flags = (q.shape == Shape::Facing ? kFacing : q.shape == Shape::Line ? kLine : q.shape == Shape::Ribbon ? kRibbon : 0u) | (q.adds ? kAdds : 0u) | (textured ? kTextured : 0u);
+        g.flags = (q.shape == Shape::Facing ? kFacing : q.shape == Shape::Line ? kLine : q.shape == Shape::Ribbon ? kRibbon : 0u) | (q.adds ? kAdds : 0u) | (textured ? kTextured : 0u) |
+                  static_cast<std::uint32_t>(std::lround((1.0f - std::clamp(q.clear, 0.0f, 1.0f)) * 255.0f)) << kFogged;
         std::memcpy(g.corner, q.corner, sizeof g.corner);
         std::memcpy(g.rgba, q.rgba, sizeof g.rgba);
         std::memcpy(g.uv, q.uv, sizeof g.uv);
@@ -97,11 +99,13 @@ bool EffectRenderer::draw(const View& view, std::uint32_t first, std::uint32_t c
         float clip[16];
         float plane[4];
         float eye[4];
+        float fog[4];
     } push{};
     const ViewPush of_view = view_push(view);
     std::memcpy(push.clip, of_view.clip, sizeof push.clip);
     push.plane[0] = 1.0f / view.tan_x, push.plane[1] = (view.rows_up ? 1.0f : -1.0f) / view.tan_y, push.plane[2] = view.near_z;
     push.eye[0] = view.eye.x, push.eye[1] = view.eye.y, push.eye[2] = view.eye.z;
+    push.fog[0] = view.fog_colour.x, push.fog[1] = view.fog_colour.y, push.fog[2] = view.fog_colour.z;
     gpu::Bindings b;
     b.push_size = sizeof push;
     std::memcpy(b.push, &push, sizeof push);
