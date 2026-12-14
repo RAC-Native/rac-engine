@@ -9,3 +9,6 @@ The engine's own code is MIT, Daino Selvatico ([LICENSE](LICENSE)). These parts 
 - wasm3 ([github.com/wasm3/wasm3](https://github.com/wasm3/wasm3), v0.5.0, commit 6b8bcb1e; MIT, © 2019 Steven Massey,
   Volodymyr Shymanskyy): the interpreter under `rac::script`. Not in this repository: a game that uses the module makes its
   target `m3`; `tests/script` fetches it at that commit.
+- `src/rac/sound/989snd` (`rac::sound`): the 989snd sound driver reimplemented by the OpenGOAL project
+  ([jak-project](https://github.com/open-goal/jak-project), commit efb21c3e; ISC, © 2021 - 2024 Ziemas), adapted by rac1 and rac3
+  (its README.md; the licence beside it).

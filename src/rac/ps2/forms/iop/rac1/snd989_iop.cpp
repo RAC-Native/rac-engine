@@ -496,6 +496,17 @@ void snd989_iop_stop() {
     g_play_places.clear();
 }
 
+void snd989_iop_advance(int frames) {
+#ifdef RAC_SOUND_PLAYER
+    Iop& io = game();
+    std::scoped_lock lock(io.render_lock);
+    if (io.player) io.player->Advance(frames);
+#else
+    int16_t out[800 * 2];
+    for (; frames > 0; frames -= 800) snd989_iop_render(out, std::min(frames, 800));
+#endif
+}
+
 void snd989_iop_render(int16_t* out, int frames, int16_t* multi, int channels, float* hp, float* hp_multi) {
     render(game(), out, frames, multi, channels, hp, hp_multi);
 }

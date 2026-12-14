@@ -31,6 +31,9 @@ void snd989_iop_stop();   // every sound stopped and bank unloaded
 // output on 5.1 / 7.1 speakers (`channels` 6 / 8 per frame, the WAVE order FL FR FC LFE, then SL SR / BL BR SL SR; the
 // voices placed by Synth::Tick), else nullptr.
 void snd989_iop_render(int16_t* out, int frames, int16_t* multi = nullptr, int channels = 2, float* hp = nullptr, float* hp_multi = nullptr);
+// The same time gone by when nobody hears the game's IOP (the mirror is what is heard): its sounds go on and end, and its replies
+// are, as after snd989_iop_render; no mix is made (with the engine's player, rac::sound; a game's own copy renders all the same)
+void snd989_iop_advance(int frames);
 // The high-precision mix (Options > Sound's Mix, a host setting): `hp` / `hp_multi` given to the renders above and below
 // get the same output in float on the s16 scale (stereo / `channels` per frame), the voices, volumes, reverb and master
 // volume summed without the SPU2's 16-bit clamps (Synth::Tick); nothing the game reads changes (only those outputs).
