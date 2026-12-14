@@ -135,7 +135,7 @@ struct Bench {
         at ^= 1;
     }
     // The objects' alone, seen by each view one over the other
-    void objects(ObjectRenderer& r, std::span<const Object> o, std::span<const Placement> joints, std::span<const View> views, bool read = true) {
+    void objects(ObjectRenderer& r, std::span<const Object> o, std::span<const Placement> joints, std::span<const View> views, bool read = true, MixedOrder order = MixedOrder::FarToNear) {
         static ObjectList list;
         dev.wait_slot(at);
         dev.begin_slot(at);
@@ -146,7 +146,7 @@ struct Bench {
         dev.set_viewport(0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1);
         dev.set_scissor({0, 0, w, h});
         for (const View& v : views) {
-            cull_objects(o, v, list);
+            cull_objects(o, v, list, order);
             if (!r.draw(v, list)) check(false, "draw");
         }
         dev.end_rendering();
@@ -434,6 +434,15 @@ void objects(gpu::Device& dev) {
     check(list.items == std::vector<std::uint32_t>{3, 1, 2, 0}, "the mixed ones far to near, after the others");
     cull_objects(shells, v, list, MixedOrder::Given);
     check(list.items == std::vector<std::uint32_t>{3, 0, 1, 2}, "the mixed ones as they are given, after the others");
+    // a shell drawn before what is in it
+    std::vector<Object> nested{object(3, {0, 0, 9}), object(3, {0, 0, 10})};
+    nested[0].tint = kRed, nested[1].tint = kGreen;
+    for (Object& k : nested) k.opacity = 0.5f;
+    t.objects(r, nested, {}, {&v, 1}, true, MixedOrder::Given);
+    check(is(px({0, 0, 10}), 128, 0, 0), "a shell that hides what is in it");
+    nested[0].flags = kObjectHidesNothing;
+    t.objects(r, nested, {}, {&v, 1}, true, MixedOrder::Given);
+    check(is(px({0, 0, 10}), 64, 128, 0), "a shell that hides nothing");
 
     // an object of one view alone, in a frame of two
     View w[2] = {v, v};
