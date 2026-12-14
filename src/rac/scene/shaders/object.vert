@@ -24,7 +24,13 @@ layout(push_constant) uniform Push {
     vec4 fog;
     vec4 fog_colour;
     vec4 bands;
+#ifdef CUT
+    vec4 cut;  // (View::cut)
+#endif
 };
+#ifdef CUT
+out gl_PerVertex { vec4 gl_Position; float gl_ClipDistance[1]; };
+#endif
 layout(location = 0) out vec3 uvl;
 layout(location = 1) noperspective out vec4 colour;
 layout(location = 2) noperspective out float clear_;
@@ -54,6 +60,9 @@ void main() {
         pos = p, normal = n;
     }
     gl_Position = clip * vec4(turn(place, pos) + origin(place), 1.0);
+#ifdef CUT
+    gl_ClipDistance[0] = dot(cut, vec4(turn(place, pos) + origin(place), 1.0));
+#endif
 #ifdef LIT
     from_eye = turn(place, pos) + (origin(place) - light.eye.xyz);
 #endif

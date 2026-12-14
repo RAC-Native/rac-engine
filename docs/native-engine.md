@@ -272,6 +272,11 @@ on the machine, so the whole frame's time says less):
 | the game draws | 4.16 ms | 4.97 | 5.88 ms | 7.17 |
 | the engine, its own shadow maps | 2.31 | 2.82 | 3.82 | 4.67 |
 
+A picture another one uses, the same day: a view may have a cut (`View::cut`: nothing is drawn under a plane), leave the light out (`plain`)
+and write into its alpha what it covers (`covers`), which is what water asks of its mirror and of the faces of a cube map. `CutShader` are the
+vertex shaders with a clip distance, given once (`set_cut`); every other view's are the same bytes as before. A mirrored view, its axes the
+other hand, turns what is seen from behind over. `tests/scene/run_gpu.sh`: each kind of surface, as it is and turned over.
+
 Still the game's, each refused with its reason printed once: the points' own shadows, the grass, Surface Detail High's mirror and lava
 shimmer, the seas and lava of the effects' program while the lighting is on, ray tracing, reflections, the ambient particles.
 

@@ -6,6 +6,7 @@
 // The world's vertices (rac/scene/world_renderer.h): read from storage buffers, placed, morphed, lit by the level's colours.
 // TERRAIN: the ground's, whose vertices go one by one, each by its own depth, to the middle of two of the next detail's.
 // STAND_IN: a far shrub's picture, turned to the eye round the vertical. LIT: the pixels know where they are (light.glsl).
+// CUT: nothing under a plane (View::cut).
 // CAST (with TERRAIN): for a map of the sun's (rac/scene/cast.h): `clip` is the map's, `fog` gives the depth in the view.
 #ifdef TERRAIN
 struct Vertex { float px, py, pz, u, v; uint colour, layer, detail, parent_a, parent_b; };
@@ -27,7 +28,16 @@ layout(push_constant) uniform Push {
     vec4 fog;         // near, 1 / (far - near), clear at near, clear at far
     vec4 fog_colour;  // w: the opacity under which a cutout's pixels do not cover
     vec4 bands;       // (STAND_IN) the eye; (TERRAIN) where detail 0's vertices start to go, 1 / how long they take; the same for detail 1's
+#ifdef CUT
+    vec4 cut;
+#endif
 };
+#ifdef CUT
+out gl_PerVertex { vec4 gl_Position; float gl_ClipDistance[1]; };
+#define KEEP(at) gl_Position = clip * vec4(at, 1.0), gl_ClipDistance[0] = dot(cut, vec4(at, 1.0))
+#else
+#define KEEP(at) gl_Position = clip * vec4(at, 1.0)
+#endif
 // (the colours and the fog go straight across the screen, as the original's)
 layout(location = 0) out vec3 uvl;
 layout(location = 1) noperspective out vec4 colour;
@@ -71,7 +81,7 @@ void main() {
         float t = gone(v, p);
         if (t > 0.0) at = towards(at, middle(coarse(v.parent_a, p, s.colours), coarse(v.parent_b, p, s.colours)), t);
     }
-    gl_Position = clip * vec4(place(p, at.pos), 1.0);
+    KEEP(place(p, at.pos));
 #ifdef LIT
     from_eye = place(p, at.pos) - light.eye.xyz;
 #endif
@@ -79,7 +89,7 @@ void main() {
 #elif defined(STAND_IN)
     StandIn w = stand_ins[s.instance];
     vec2 to = normalize(place(p, vec3(0.0)) - bands.xyz).xy;
-    gl_Position = clip * vec4(place(p, vec3(0.0)) + vec3(to * v.px + vec2(to.y, -to.x) * v.py * w.width, v.pz * w.height), 1.0);
+    KEEP(place(p, vec3(0.0)) + vec3(to * v.px + vec2(to.y, -to.x) * v.py * w.width, v.pz * w.height));
 #ifdef LIT
     from_eye = place(p, vec3(0.0)) + vec3(to * v.px + vec2(to.y, -to.x) * v.py * w.width, v.pz * w.height) - light.eye.xyz;
 #endif
@@ -87,7 +97,7 @@ void main() {
 #else
     vec3 at = place(p, vec3(v.px, v.py, v.pz) + vec3(v.dx, v.dy, v.dz) * s.morph);
     at.xy += vec2(s.sway_x, s.sway_y) * (at.z - p.m[11]);  // (the wind: by its height over its place)
-    gl_Position = clip * vec4(at, 1.0);
+    KEEP(at);
 #ifdef LIT
     from_eye = at - light.eye.xyz;
 #endif

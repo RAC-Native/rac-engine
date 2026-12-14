@@ -32,7 +32,7 @@ std::vector<char> file(const std::string& p) {
     std::ifstream f(p, std::ios::binary);
     return {std::istreambuf_iterator<char>(f), {}};
 }
-constexpr gpu::ShaderId kLitFirst = 80, kCastFirst = 96;
+constexpr gpu::ShaderId kLitFirst = 80, kCastFirst = 96, kCutFirst = 112;
 constexpr std::uint32_t W = 160, H = 90;
 constexpr float kAspect = static_cast<float>(W) / static_cast<float>(H);
 constexpr std::uint32_t kWhite = 0x80808080u, kRed = 0x80000080u, kGreen = 0x80008000u, kBlue = 0x80800000u;
@@ -1028,6 +1028,137 @@ void shadows(gpu::Device& dev) {
 
 constexpr gpu::ShaderId kSkyFirst = kShadowFirst + kShadowShaders;
 
+// A picture another one uses: cleared to nothing, in the colours as they are whatever the light, nothing of what is under a plane
+void mirrored(gpu::Device& dev) {
+    Bench t(dev, W, H);
+    Made L;
+    const auto add_one = [&](WorldKind k, std::uint32_t layer, Surface s, bool two_sided, Vec3 at, std::uint32_t colour) {
+        Mesh m;
+        m.part[0] = L.quad(1, layer, s);
+        L.ranges.back().two_sided = two_sided;
+        L.add_class(k, m);
+        L.add(at, colour, colour);
+    };
+    add_one(WorldKind::Tie, 0, Surface::Opaque, true, {0, 0, 10}, kRed);
+    add_one(WorldKind::Shrub, 1, Surface::Cutout, true, {4, 0, 10}, kWhite);
+    add_one(WorldKind::Shrub, 0, Surface::Blend, true, {-4, 0, 10}, 0x40000080u);
+    const auto turn_over = [](std::vector<std::uint32_t>& idx) { std::swap(idx[idx.size() - 1], idx[idx.size() - 2]), std::swap(idx[idx.size() - 4], idx[idx.size() - 5]); };
+    add_one(WorldKind::Tie, 0, Surface::Opaque, false, {2, 0, 10}, kGreen);  // its back to the eye
+    add_one(WorldKind::Tie, 0, Surface::Opaque, false, {7, 0, 10}, kGreen);
+    turn_over(L.indices);
+    add_one(WorldKind::Tie, 0, Surface::Opaque, true, {0, -5, 10}, kRed);  // all of it under the plane
+    Mesh far, ground;
+    far.part[3] = L.quad(1, 0, Surface::Opaque);
+    for (int i = 0; i < 4; ++i) L.vertices[L.vertices.size() - 4 + static_cast<std::size_t>(i)].pos = {0, (i & 1) ? 1.0f : -1.0f, (i & 2) ? 1.0f : -1.0f};
+    L.add_class(WorldKind::Shrub, far).has_far = true;
+    L.add({-15, 0, 60}, kRed, kRed);
+    L.instances.back().bounds.radius = 3;
+    L.stand_ins.resize(L.instances.size());
+    L.stand_ins.back() = {4, 4, kBlue, 0};
+    const auto i0 = static_cast<std::uint32_t>(L.indices.size());
+    for (int i = 0; i < 4; ++i) {
+        TerrainVertex q;
+        q.pos = {-8 + ((i & 1) ? 1.0f : -1.0f), (i & 2) ? 1.0f : -1.0f, 10};
+        q.detail = 2;
+        L.terrain.push_back(q);
+    }
+    for (std::uint32_t k : {0u, 1u, 3u, 0u, 3u, 2u}) L.indices.push_back(k);
+    L.ranges.push_back({i0, 6, 0, 0, Surface::Opaque, true});
+    ground.part[0] = {static_cast<std::uint32_t>(L.ranges.size()) - 1, 1};
+    L.add_class(WorldKind::Terrain, ground);
+    L.add({0, 0, 0}, kBlue, kBlue);
+    L.instances.back().bounds = {{-8, 0, 10}, 2};
+    L.boxes.push_back({});
+    for (int i = 0; i < 8; ++i) L.boxes[0].corner[i] = {(i & 1) ? -7.0f : -9.0f, (i & 2) ? 1.0f : -1.0f, (i & 4) ? 10.1f : 9.9f};
+    Models M;
+    Mesh plain, one;
+    plain.part[0] = M.quad(1, Surface::Opaque, kWhite);
+    one.part[0] = M.quad(1, Surface::Opaque, kGreen);
+    M.ranges.back().two_sided = false;
+    turn_over(M.indices);
+    M.models = {plain, one};
+    std::vector<Object> o;
+    o.push_back(object(0, {0, 4, 10}));  // (above the plane, and half of it)
+    o.push_back(object(0, {10, 0, 10}));
+    o.push_back(object(1, {4, 4, 10}));
+    o.push_back(object(0, {-4, 4, 10}));
+    o[3].opacity = 0.5f;
+    for (Object& k : o) k.ambient = {1, 1, 1};
+
+    WorldRenderer world(dev, 1, 2);
+    ObjectRenderer things(dev, 1, kObjectVert, 2);
+    SkyRenderer sky(dev, kSkyFirst, 2);
+    std::string error;
+    const Texture tex[1] = {{t.tex, {}, 0}};
+    check(world.load(L.level(), {L.vertices, L.terrain, L.indices, L.ranges, L.meshes, tex, L.stand_ins, L.colours}, error) &&
+              things.load({M.vertices, M.indices, M.ranges, M.models, tex}, error),
+          "the mirror's level on the GPU");
+    const SkyVertex shell[] = {{{-9, 0.52f, 1}, ~0u, 0, 0}, {{9, 0.52f, 1}, ~0u, 0, 0}, {{-9, 0.9f, 1}, ~0u, 0, 0}, {{9, 0.9f, 1}, ~0u, 0, 0}};  // (only high up)
+    const std::uint32_t idx[] = {0, 1, 2, 2, 1, 3};
+    const SkyRange range[] = {{0, 6, -1}};
+    const SkyMeshes::Shell shells[] = {{0, 1}};
+    check(sky.load({shell, idx, range, shells, tex}, error), "its sky");
+    SkyPart part;
+    part.shell = 0;
+
+    SunLight sun;
+    sun.on = true, sun.key_colour = {0.25f, 0.25f, 0.25f}, sun.to_key = {0, 0, -1}, sun.to_sun = {0, 0, 1}, sun.key_away = 0.5f, sun.weight = 1;
+    std::uint32_t tested = 0;
+    const auto picture = [&](const View& v) {
+        DrawList list;
+        ObjectList seen;
+        cull_world(L.level(), v, list);
+        cull_objects(o, v, seen, MixedOrder::FarToNear);
+        tested = list.visible;
+        dev.wait_slot(t.at);
+        dev.begin_slot(t.at);
+        world.begin_frame(t.at, {});
+        check(things.begin_frame(t.at, o, {}) && sky.begin_frame(t.at, {{&part, 1}, {}}), "the mirror's frame");
+        world.set_light(sun, kLitFirst, nullptr), things.set_light(sun, kLitFirst, nullptr);
+        const float clear[4] = {0, 0, 0, 0}, far = 0;
+        dev.begin_rendering(t.target, t.depth, clear, &far);
+        dev.set_viewport(0, 0, static_cast<float>(W), static_cast<float>(H), 0, 1);
+        dev.set_scissor({0, 0, W, H});
+        const bool ok = world.draw(v, list, [&] { return sky.draw(v); }) && things.draw(v, seen);
+        dev.end_rendering();
+        dev.read_image(t.target, t.back, 0);
+        dev.submit_slot(t.at);
+        dev.wait_slot(t.at);
+        t.at ^= 1;
+        return ok;
+    };
+    View v;
+    v.tan_y = 0.6f, v.tan_x = 0.6f * kAspect;
+    const auto all = [&](std::uint32_t c, int r, int g, int b, int a) { return is(c, r, g, b) && std::abs(static_cast<int>(c >> 24) - a) <= 2; };
+    v.covers = true, v.cut.on = true, v.cut.normal = {0, 1, 0}, v.cut.from = 0;
+    check(!picture(v), "a cut without its shaders is refused");
+    world.set_cut(kCutFirst), things.set_cut(kCutFirst);
+    const auto upper = [&](const View& w, float x, float z) { return t.at_point(w, {x, 0.5f, z}); };
+    const auto under = [&](const View& w, float x, float z) { return all(t.at_point(w, {x, -0.5f, z}), 0, 0, 0, 0); };
+    for (const bool turned : {false, true}) {
+        View w = v;
+        if (turned) w.right = {-v.right.x, -v.right.y, -v.right.z};  // as a mirror has it
+        std::printf("[world]   %s\n", turned ? "turned over" : "as it is");
+        check(picture(w) && tested == 7, "drawn, what is all under the plane not among it");
+        check(all(upper(w, 0, 10), 255, 0, 0, 255) && under(w, 0, 10), "a tie's upper half alone, its own colour");
+        check(all(upper(w, -8, 10), 0, 0, 255, 255) && under(w, -8, 10), "the terrain's");
+        check(all(upper(w, -15, 60), 0, 0, 255, 255) && under(w, -15, 60), "a stand-in's");
+        check(all(upper(w, 3.5f, 10), 255, 255, 255, 255) && under(w, 3.5f, 10), "a cutout's");
+        check(all(upper(w, -4, 10), 128, 0, 0, 128) && under(w, -4, 10), "what mixes, over nothing: half there");
+        check(all(upper(w, 10, 10), 255, 255, 255, 255) && under(w, 10, 10), "an object's");
+        check(all(t.at_point(w, {0, 4, 10}), 255, 255, 255, 255) && all(t.at_point(w, {-4, 4, 10}), 128, 128, 128, 128), "one above it, and one that fades");
+        check(all(upper(w, 7, 10), 0, 255, 0, 255) && all(t.at_point(w, {4, 4, 10}), 0, 255, 0, 255), "what has one side, seen from it");
+        check(all(upper(w, 2, 10), 0, 0, 0, 0), "and not from the other");
+        check(all(t.at_point(w, {0, 0.55f, 1}), 255, 255, 255, 255) && all(t.at_point(w, {0, 0.2f, 1}), 0, 0, 0, 0), "the sky where it is");
+    }
+    View p = v;
+    p.cut = {}, p.plain = true;
+    check(picture(p) && all(t.at_point(p, {0, 0.5f, 10}), 255, 0, 0, 255) && all(t.at_point(p, {0, -0.5f, 10}), 255, 0, 0, 255), "no cut, the light left out");
+    p.plain = false;
+    check(picture(p) && !is(t.at_point(p, {0, 0.5f, 10}), 255, 0, 0), "and with the light");
+    check(world.stats().not_drawn == 0 && things.stats().not_drawn == 0, "nothing left out");
+}
+
 // A green wall on the left, a half red pane in front of it all, and a sky of two shells and stars, with each way of the depth
 void sky(gpu::Device& dev) {
     Bench t(dev, W, H);
@@ -1489,7 +1620,12 @@ int main(int argc, char** argv) {
                             lc = file(dir + "/lit_cutout.frag.spv"), lg = file(dir + "/lit_fringe.frag.spv"), lo = file(dir + "/lit_object.vert.spv"),
                             ct = file(dir + "/cast_terrain.vert.spv"), cf = file(dir + "/cast.frag.spv"), cc = file(dir + "/cast_cutout.frag.spv"),
                             of = file(dir + "/lit_object.frag.spv"), oc = file(dir + "/lit_object_cutout.frag.spv"), og = file(dir + "/lit_object_fringe.frag.spv");
-    const gpu::ShaderBlob blobs[] = {{kCastFirst + kCastTerrainVert, gpu::ShaderStage::Vertex, ct.data(), ct.size()},
+    const std::vector<char> dw = file(dir + "/cut_world.vert.spv"), dt = file(dir + "/cut_terrain.vert.spv"), di = file(dir + "/cut_stand_in.vert.spv"), dobj = file(dir + "/cut_object.vert.spv");
+    const gpu::ShaderBlob blobs[] = {{kCutFirst + kCutWorldVert, gpu::ShaderStage::Vertex, dw.data(), dw.size()},
+                                     {kCutFirst + kCutTerrainVert, gpu::ShaderStage::Vertex, dt.data(), dt.size()},
+                                     {kCutFirst + kCutStandInVert, gpu::ShaderStage::Vertex, di.data(), di.size()},
+                                     {kCutFirst + kCutObjectVert, gpu::ShaderStage::Vertex, dobj.data(), dobj.size()},
+                                     {kCastFirst + kCastTerrainVert, gpu::ShaderStage::Vertex, ct.data(), ct.size()},
                                      {kCastFirst + kCastFrag, gpu::ShaderStage::Fragment, cf.data(), cf.size()},
                                      {kCastFirst + kCastCutoutFrag, gpu::ShaderStage::Fragment, cc.data(), cc.size()},
                                      {kLitFirst + kLitWorldVert, gpu::ShaderStage::Vertex, lv.data(), lv.size()},
@@ -1528,6 +1664,7 @@ int main(int argc, char** argv) {
     if (!dev || !dev->init(table, 2, error)) return std::printf("[world] the device: %s\n", error.c_str()), 1;
     pixels(*dev);
     objects(*dev);
+    mirrored(*dev);
     casting(*dev);
     shadows(*dev);
     sky(*dev);

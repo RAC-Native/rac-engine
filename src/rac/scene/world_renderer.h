@@ -94,6 +94,15 @@ enum WorldShader : std::uint32_t {
     kWorldShaders
 };
 
+// The shaders a view with a cut needs besides (View::cut), from an id of the caller's on. All are compiled with CUT
+enum CutShader : std::uint32_t {
+    kCutWorldVert,    // world.vert
+    kCutTerrainVert,  // world.vert, TERRAIN
+    kCutStandInVert,  // world.vert, STAND_IN
+    kCutObjectVert,   // object.vert
+    kCutShaders
+};
+
 class WorldRenderer {
 public:
     struct Stats {
@@ -115,7 +124,10 @@ public:
     // `points`: `glows`: what shines by itself, by Texture::first_glow; the frame's point lights
     void set_light(const SunLight& sun, gpu::ShaderId lit, const gpu::Image* cascades = nullptr, std::span<const PointLight> points = {},
                    std::span<const Glow> glows = {});
-    // What `list` holds (cull_world of the loaded level and this view). Once per view of the frame. False: out of memory
+    // Where the device's table has CutShader's: once, before the first view with a cut
+    void set_cut(gpu::ShaderId cut);
+    // What `list` holds (cull_world of the loaded level and this view). Once per view of the frame. False: out of memory, or a view
+    // with a cut without its shaders
     // `between`: after what covers and before what mixes with what is behind it (the sky's place: rac/scene/sky_renderer.h)
     bool draw(const View& view, const DrawList& list, const std::function<bool()>& between = {});
     // What `list` holds (cull_casters') into a map of the sun's: depths alone, nearer is less, inside a rendering without colours
