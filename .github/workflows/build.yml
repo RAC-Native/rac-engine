@@ -15,6 +15,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: the PS2 runtime's bounds and the editor's link, with the address sanitizer (no game data)
+        if: runner.os == 'Linux'
+        run: |
+          tests/ps2/run.sh .
+          cmake -S tests/edit -B ../edit "-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined"
+          cmake --build ../edit -j 3 && ../edit/edit_test
       - name: rac1's sources (public; only its third_party headers are read)
         run: git clone --depth 1 https://github.com/RAC-Native/rac1-native-game.git ../rac1
       - name: the third-party sources at rac1's versions
