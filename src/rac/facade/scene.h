@@ -279,6 +279,15 @@ struct SunLight {
     std::uint32_t cascade_count = 0;  // 0: nothing hides it
 };
 
+// A map of what the sun meets first, as it is drawn: a box of the world, seen from the sun
+struct CastView {
+    Vec3 at;                                      // the middle of what the map is for
+    Vec3 right{1, 0, 0}, up{0, 1, 0}, to_sun{0, 0, 1};  // unit, at right angles
+    float side = 1;                               // half the box's
+    float towards = 0, away = 0;                  // from `at`: how far to the sun what casts is looked for (there its depth is 0), and past it (1)
+    bool rows_up = false;                         // the map's first row is the lowest
+};
+
 // A light of the enhanced lighting, pixel by pixel: it falls off in a line to nothing at `radius`, and adds half its colour to what faces
 // it close by. No shadows of its own. The level's colours must not carry it too
 struct PointLight {

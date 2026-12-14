@@ -6,6 +6,7 @@
 // The world's vertices (rac/scene/world_renderer.h): read from storage buffers, placed, morphed, lit by the level's colours.
 // TERRAIN: the ground's, whose vertices go one by one, each by its own depth, to the middle of two of the next detail's.
 // STAND_IN: a far shrub's picture, turned to the eye round the vertical. LIT: the pixels know where they are (light.glsl).
+// CAST (with TERRAIN): for a map of the sun's (rac/scene/cast.h): `clip` is the map's, `fog` gives the depth in the view.
 #ifdef TERRAIN
 struct Vertex { float px, py, pz, u, v; uint colour, layer, detail, parent_a, parent_b; };
 #else
@@ -44,7 +45,12 @@ struct Point { vec3 pos; vec4 colour; };
 float gone(Vertex v, Place p) {  // how far on its way to its parents' middle
     if (v.detail > 1u) return 0.0;
     vec2 band = v.detail == 0u ? bands.xy : bands.zw;
-    return clamp(((clip * vec4(place(p, vec3(v.px, v.py, v.pz)), 1.0)).w - band.x) * band.y, 0.0, 1.0);
+#ifdef CAST
+    float depth = dot(fog, vec4(place(p, vec3(v.px, v.py, v.pz)), 1.0));
+#else
+    float depth = (clip * vec4(place(p, vec3(v.px, v.py, v.pz)), 1.0)).w;
+#endif
+    return clamp((depth - band.x) * band.y, 0.0, 1.0);
 }
 Point plain(Vertex v, uint first) { return Point(vec3(v.px, v.py, v.pz), unpackUnorm4x8(colours[first + v.colour])); }
 Point middle(Point a, Point b) { return Point(0.5 * (a.pos + b.pos), 0.5 * (a.colour + b.colour)); }
@@ -93,7 +99,9 @@ void main() {
 #endif
     vec2 alpha_clear = unpackUnorm2x16(s.alpha_clear);
     colour.a *= alpha_clear.x;
-#ifdef TERRAIN
+#ifdef CAST
+    clear_ = 1.0;
+#elif defined(TERRAIN)
     clear_ = mix(fog.z, fog.w, clamp((gl_Position.w - fog.x) * fog.y, 0.0, 1.0));
 #else
     clear_ = alpha_clear.y;

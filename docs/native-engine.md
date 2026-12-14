@@ -234,6 +234,15 @@ more. An object leaves out those it already has among its three (`on_objects`). 
 Step 3b, the same day, the engine's side: what shines by itself (`Glow`), by a texture's layer (`Texture::first_glow` and the layer, in the
 table `set_light` is given): no darker than the level's own colours make it, times a strength, from a brightness on. A game whose marks are
 by class, as RAC1's objects', gives the marked texture a layer of its own.
+In RAC1, the same day: the point lights and what glows compared on its levels 2, 5 and 6, at most 0.05 % of the world's pixels apart because
+of the lighting. Two things still to explain: a lamp's beam over its glass on level 2, a patch of sand on level 0.
+
+Step 4, the same day, the engine's side: the sun's maps drawn from the engine's own meshes. `CastView` is a map's box; `cull_casters` says what
+reaches it, in view or not (a thing the view draws casts in the shape it is drawn in, another by its distance, a shrub whole: RAC1's rules);
+`cast` of both renderers draws the depths alone, `rac/scene/cast.h` has the shaders' list and the same map as its readers want it. Into
+another renderer's rendering, or a layer of the device's own (`Device::begin_depth`), which the games without cascades will need. Vulkan
+alone: Metal says no to both. `tests/scene/run_gpu.sh` casts and then receives: a thing behind the eye, a cutout, the terrain's moving vertices,
+an object. Who chooses the boxes, and keeps the still maps from frame to frame, is the game for now.
 
 **N7, the sound, first step, 2026-12-14.** The player was never recompiled code: each game has its own copy of OpenGOAL's 989snd, four
 copies that went apart. `src/rac/sound` (module `sound`, opt-in) is one, from rac1's and rac3's. A game plays every sound twice: one

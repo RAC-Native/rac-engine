@@ -189,7 +189,41 @@ void random_levels() {
 }
 }  // namespace
 
+// What casts into a map of the sun's
+void casters() {
+    Level L;
+    L.add_class(WorldKind::Tie, 0.5f);
+    for (Vec3 at : {Vec3{0, 0, 30}, Vec3{0, 0, -30}, Vec3{25, 0, 5}, Vec3{0, 200, 10}, Vec3{60, 0, 10}, Vec3{0, -40, 10}, Vec3{0, 0, 45}}) L.add(at, 0.5f, 40);
+    L.add_class(WorldKind::Shrub, 0.5f).has_far = true;
+    L.add({0, 0, 49}, 0.5f, 50).far_switch = 10;
+    L.add_class(WorldKind::Terrain, 5).first_box = 0;
+    L.add({0, 0, -45}, 5, 100);
+    L.boxes.push_back({});
+    View v;
+    const std::uint8_t zones[1] = {0};
+    CastView c;  // 50 to each side of the eye, the sun above
+    c.right = {1, 0, 0}, c.up = {0, 0, 1}, c.to_sun = {0, 1, 0}, c.side = 50, c.towards = 300, c.away = 20;
+    DrawList d;
+    cull_casters(L.view(), v, c, d);
+    check(d.tested == 9 && d.visible == 7, "casters: all the box holds or has above it");
+    const Item *a = find(d, 0, Part::Detail0), *b = find(d, 1, Part::Detail0);
+    check(a && near(a->morph, 0.5f), "one that is drawn: as it is drawn");
+    check(b && near(b->morph, (30 - 0.5f * std::sqrt(3.0f) - 20) / 20), "one behind the eye: by its distance");
+    check(find(d, 2, Part::Detail0) && find(d, 3, Part::Detail2) && !find(d, 4, Part::Detail0) && !find(d, 5, Part::Detail0), "high above it; not beside it, nor under it");
+    check(find(d, 6, Part::Detail1), "one past its draw distance still casts");
+    check(find(d, 7, Part::Detail0) && find(d, 7, Part::Detail0)->alpha == 1 && !find(d, 7, Part::Far), "a shrub casts whole");
+    const Item* g = find(d, 8, Part::Detail0);  // (36 to 54 away: past where its vertices start to go; its depth is behind the eye)
+    check(g && g->morph == 1, "a chunk by its distance");
+    v.zones = zones;
+    cull_casters(L.view(), v, c, d);
+    check(d.visible == 7, "whatever the zones");
+    L.classes[0].hidden = true;
+    cull_casters(L.view(), v, c, d);
+    check(d.visible == 2, "a hidden class casts nothing");
+}
+
 int main() {
+    casters();
     details();
     shrubs();
     terrain();

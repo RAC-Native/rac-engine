@@ -1,5 +1,6 @@
 // tests/scene/world_render_test.cpp: rac/scene/world_renderer.h and object_renderer.h on a headless Vulkan device, a made-up level's pixels looked at.
 // world_render_test <dir of the .spv> <GPU index> [bench]; run_gpu.sh builds and runs it.
+#include <rac/scene/cast.h>
 #include <rac/scene/light.h>
 #include <rac/scene/object_renderer.h>
 #include <rac/scene/shadow_renderer.h>
@@ -31,7 +32,7 @@ std::vector<char> file(const std::string& p) {
     std::ifstream f(p, std::ios::binary);
     return {std::istreambuf_iterator<char>(f), {}};
 }
-constexpr gpu::ShaderId kLitFirst = 80;
+constexpr gpu::ShaderId kLitFirst = 80, kCastFirst = 96;
 constexpr std::uint32_t W = 160, H = 90;
 constexpr float kAspect = static_cast<float>(W) / static_cast<float>(H);
 constexpr std::uint32_t kWhite = 0x80808080u, kRed = 0x80000080u, kGreen = 0x80008000u, kBlue = 0x80800000u;
@@ -673,6 +674,106 @@ void objects(gpu::Device& dev) {
 double g_ms = 0;
 int g_n = 0;
 // A heavy made-up level at the size of the widest window: the GPU's and the CPU's time
+// The sun behind the eye, a wall at depth 60, and what stands between them: each one's shadow on it, drawn and then received
+void casting(gpu::Device& dev) {
+    Bench t(dev, W, H);
+    Made L;
+    Mesh wall, thing, cut, glass, ground;
+    wall.part[0] = wall.part[1] = wall.part[2] = L.quad(34, 0, Surface::Opaque);
+    thing.part[0] = L.quad(1, 0, Surface::Opaque);
+    cut.part[0] = L.quad(1, 1, Surface::Cutout);
+    glass.part[0] = L.quad(1, 0, Surface::Blend);
+    L.add_class(WorldKind::Tie, wall);
+    L.add({0, 0, 60}, kWhite, kWhite);
+    L.instances.back().bounds.radius = 60;
+    L.add_class(WorldKind::Shrub, thing);
+    L.add({3, 0, 10}, kWhite, kWhite);
+    L.add({0, 5, -10}, kWhite, kWhite);  // behind the eye
+    L.add_class(WorldKind::Shrub, cut);
+    L.add({-3, 0, 10}, kWhite, kWhite);
+    L.add_class(WorldKind::Shrub, glass);
+    L.add({-3, 5, 10}, kWhite, kWhite);
+    {  // a chunk whose vertices are halfway to others 4 higher: drawn round (0, -8), not (0, -10)
+        const auto i0 = static_cast<std::uint32_t>(L.indices.size());
+        for (std::uint32_t d = 0; d < 2; ++d)
+            for (std::uint32_t i = 0; i < 4; ++i) {
+                TerrainVertex q;
+                q.pos = {(i & 1) ? 1.0f : -1.0f, -10 + ((i & 2) ? 1.0f : -1.0f) + 4 * static_cast<float>(d), 30};
+                q.detail = 2 * d, q.parents[0] = q.parents[1] = 4 + i;
+                L.terrain.push_back(q);
+            }
+        for (std::uint32_t k : {0u, 1u, 3u, 0u, 3u, 2u}) L.indices.push_back(k);
+        L.ranges.push_back({i0, 6, 0, 0, Surface::Opaque, true});
+        ground.part[0] = {static_cast<std::uint32_t>(L.ranges.size()) - 1, 1};
+    }
+    L.add_class(WorldKind::Terrain, ground);
+    L.add({0, 0, 0}, kWhite, kWhite);
+    L.instances.back().bounds = {{0, -9, 30}, 2};
+    L.boxes.push_back({});
+    for (int i = 0; i < 8; ++i) L.boxes[0].corner[i] = {(i & 1) ? 1.0f : -1.0f, (i & 2) ? -5.0f : -11.0f, (i & 4) ? 30.1f : 29.9f};
+    const Texture tex[1] = {{t.tex, {}, 3}};
+    WorldRenderer r(dev, 1, 2);
+    Models M;
+    Mesh plain;
+    plain.part[0] = M.quad(1, Surface::Opaque, kWhite);
+    M.models = {plain};
+    ObjectRenderer q(dev, 1, kObjectVert, 2);
+    std::string error;
+    const WorldMeshes m{L.vertices, L.terrain, L.indices, L.ranges, L.meshes, tex, L.stand_ins, L.colours};
+    check(r.load(L.level(), m, error) && q.load({M.vertices, M.indices, M.ranges, M.models, tex}, error), "what casts on the GPU");
+    const std::vector<Object> o{object(0, {3, 5, 10})};
+
+    constexpr std::uint32_t kSide = 1024;
+    gpu::Image* map = dev.make_image(gpu::ImageKind::DepthLayers, kSide, kSide, 2, 1);
+    View v;
+    v.tan_y = 0.6f, v.tan_x = 0.6f * kAspect;
+    CastView c;
+    c.at = {0, 0, 30}, c.to_sun = {0, 0, -1}, c.side = 40, c.towards = 60, c.away = 40;
+    t.sun.on = true, t.sun.weight = 1, t.sun.strength = 0.7f, t.sun.to_sun = t.sun.to_key = {0, 0, -1}, t.sun.key_colour = {0.5f, 0.5f, 0.5f};
+    DrawList seen, cast;
+    ObjectList things;
+    const auto frame = [&](std::uint32_t layer) {
+        t.sun.cascade_count = layer + 1;
+        for (std::uint32_t k = 0; k <= layer; ++k) t.sun.cascades[k] = cascade_of(c, static_cast<float>(kSide));
+        if (layer == 1) t.sun.cascades[0].to_map[12] = 9;  // (nothing is in the first one)
+        dev.wait_slot(t.at);
+        dev.begin_slot(t.at);
+        r.begin_frame(t.at, {});
+        check(q.begin_frame(t.at, o, {}), "the objects' frame");
+        cull_casters(L.level(), v, c, cast);
+        cull_casters(o, v, c, things);
+        const float one = 1, none = 0, black[4] = {0, 0, 0, 1};
+        check(dev.begin_depth(map, layer, &one), "a map's layer drawn into");
+        check(r.cast(c, v, cast, kCastFirst) && q.cast(c, v, things, kCastFirst), "cast");
+        dev.end_rendering();
+        dev.sample(map);
+        r.set_light(t.sun, kLitFirst, map);
+        cull_world(L.level(), v, seen);
+        dev.begin_rendering(t.target, t.depth, black, &none);
+        if (!r.draw(v, seen)) check(false, "draw");
+        dev.end_rendering();
+        dev.read_image(t.target, t.back, 0);
+        dev.submit_slot(t.at);
+        dev.wait_slot(t.at);
+        t.at ^= 1;
+    };
+    const auto dark = [&](float x, float y) { return is(t.at_point(v, {x, y, 60}), 166, 166, 166, 1); };
+    const auto open = [&](float x, float y) { return is(t.at_point(v, {x, y, 60}), 255, 255, 255, 1); };
+    for (std::uint32_t layer : {0u, 1u}) {
+        frame(layer);
+        check(r.stats().not_drawn == 0 && q.stats().not_drawn == 0, "nothing left out");
+        check(dark(3, 0) && open(5, 0) && open(3, 2.5f), "a thing's shadow, where it is");
+        check(dark(0, 5), "that of one behind the eye");
+        check(dark(-3.5f, 0) && open(-2.5f, 0), "a cutout's: what covers alone");
+        check(open(-3, 5), "none of what only mixes");
+        check(dark(3, 5), "an object's");
+        check(dark(0, -8) && open(0, -10.5f), "the terrain's, its vertices as they are drawn");
+        check(is(t.at_point(v, {3, 0, 10}), 255, 255, 255, 1) && is(t.at_point(v, {0, -8, 30}), 255, 255, 255, 1) && open(20, 10), "none on what casts it");
+    }
+    dev.wait_idle();
+    dev.destroy(map);
+}
+
 void bench(gpu::Device& dev) {
     constexpr std::uint32_t w = 5120, h = 1440;
     Bench t(dev, w, h);
@@ -1274,8 +1375,12 @@ int main(int argc, char** argv) {
                             iv = file(dir + "/ui.vert.spv"), ip = file(dir + "/ui.frag.spv"), lv = file(dir + "/lit_world.vert.spv"),
                             lt = file(dir + "/lit_terrain.vert.spv"), ls = file(dir + "/lit_stand_in.vert.spv"), lf = file(dir + "/lit_world.frag.spv"),
                             lc = file(dir + "/lit_cutout.frag.spv"), lg = file(dir + "/lit_fringe.frag.spv"), lo = file(dir + "/lit_object.vert.spv"),
+                            ct = file(dir + "/cast_terrain.vert.spv"), cf = file(dir + "/cast.frag.spv"), cc = file(dir + "/cast_cutout.frag.spv"),
                             of = file(dir + "/lit_object.frag.spv"), oc = file(dir + "/lit_object_cutout.frag.spv"), og = file(dir + "/lit_object_fringe.frag.spv");
-    const gpu::ShaderBlob blobs[] = {{kLitFirst + kLitWorldVert, gpu::ShaderStage::Vertex, lv.data(), lv.size()},
+    const gpu::ShaderBlob blobs[] = {{kCastFirst + kCastTerrainVert, gpu::ShaderStage::Vertex, ct.data(), ct.size()},
+                                     {kCastFirst + kCastFrag, gpu::ShaderStage::Fragment, cf.data(), cf.size()},
+                                     {kCastFirst + kCastCutoutFrag, gpu::ShaderStage::Fragment, cc.data(), cc.size()},
+                                     {kLitFirst + kLitWorldVert, gpu::ShaderStage::Vertex, lv.data(), lv.size()},
                                      {kLitFirst + kLitTerrainVert, gpu::ShaderStage::Vertex, lt.data(), lt.size()},
                                      {kLitFirst + kLitStandInVert, gpu::ShaderStage::Vertex, ls.data(), ls.size()},
                                      {kLitFirst + kLitWorldFrag, gpu::ShaderStage::Fragment, lf.data(), lf.size()},
@@ -1311,6 +1416,7 @@ int main(int argc, char** argv) {
     if (!dev || !dev->init(table, 2, error)) return std::printf("[world] the device: %s\n", error.c_str()), 1;
     pixels(*dev);
     objects(*dev);
+    casting(*dev);
     shadows(*dev);
     sky(*dev);
     effects(*dev);

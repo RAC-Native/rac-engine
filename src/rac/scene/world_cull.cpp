@@ -1,4 +1,5 @@
 // rac/scene/world_cull.cpp: see world_cull.h.
+#include <rac/scene/cast.h>
 #include <rac/scene/world_cull.h>
 
 #include <algorithm>
@@ -45,6 +46,22 @@ struct Frustum {
     }
 };
 
+// Which of its details a thing at depth d is drawn in, and how far it is on its way to the next
+template <class Put>
+void tie_detail(std::uint32_t i, float d, const float lod[3], const Put& put) {
+    if (d <= lod[0]) put(Part::Detail0, {i, 0.0f, 1.0f});
+    else if (d > lod[2]) put(Part::Detail2, {i, 0.0f, 1.0f});
+    else if (d <= lod[1]) put(Part::Detail0, {i, (d - lod[0]) / (lod[1] - lod[0]), 1.0f});
+    else put(Part::Detail1, {i, (d - lod[1]) / (lod[2] - lod[1]), 1.0f});
+}
+// (a chunk of the ground's: `from` .. `to` the depths it takes)
+template <class Put>
+void chunk_detail(std::uint32_t i, bool far, float from, float to, const float lod[3], const Put& put) {
+    if (far || from >= lod[2]) put(Part::Detail2, {i, 0.0f, 1.0f});
+    else if (to >= lod[2] || from >= lod[1]) put(Part::Detail1, {i, 1.0f, 1.0f});  // (its vertices morph all along this stretch)
+    else put(Part::Detail0, {i, to >= lod[0] ? 1.0f : 0.0f, 1.0f});
+}
+
 constexpr std::size_t kLists = 8;  // a class's lists: its parts, opaque then faded
 constexpr float kFade = 8.0f;  // the depth a shrub and its stand-in cross over, and a shrub fades out over (its stand-in alone: twice that)
 
@@ -82,31 +99,13 @@ void cull_world(const WorldLevel& level, const View& view, DrawList& out) {
             if (terrain) {
                 if (w == Frustum::Across && f.box_outside(level.boxes[c.first_box + (i - c.first_instance)], Placement{})) continue;
                 ++out.visible;
-                const float from = e.z - in.bounds.radius, to = e.z + in.bounds.radius;
-                if (in.far_switch != 0.0f || from >= lod[2]) {
-                    put(Part::Detail2, {i, 0.0f, 1.0f});
-                } else if (to >= lod[2] || from >= lod[1]) {
-                    put(Part::Detail1, {i, 1.0f, 1.0f});  // (its vertices morph all along this stretch)
-                } else {
-                    put(Part::Detail0, {i, to >= lod[0] ? 1.0f : 0.0f, 1.0f});
-                }
+                chunk_detail(i, in.far_switch != 0.0f, e.z - in.bounds.radius, e.z + in.bounds.radius, lod, put);
                 continue;
             }
             const float d = std::max(0.0f, e.z);
-            Item it{i, 0.0f, 1.0f};
             if (c.kind == WorldKind::Tie) {
                 ++out.visible;
-                if (d <= lod[0]) {
-                    put(Part::Detail0, it);
-                } else if (d > lod[2]) {
-                    put(Part::Detail2, it);
-                } else if (d <= lod[1]) {
-                    it.morph = (d - lod[0]) / (lod[1] - lod[0]);
-                    put(Part::Detail0, it);
-                } else {
-                    it.morph = (d - lod[1]) / (lod[2] - lod[1]);
-                    put(Part::Detail1, it);
-                }
+                tie_detail(i, d, lod, put);
                 continue;
             }
             // a shrub: whole up to kFade before its distance, then fading; with a stand-in, replaced by it past far_switch
@@ -141,6 +140,45 @@ void cull_world(const WorldLevel& level, const View& view, DrawList& out) {
     for (Group g : faded) {
         g.first += base;
         out.groups.push_back(g);
+    }
+}
+
+void cull_casters(const WorldLevel& level, const View& view, const CastView& map, DrawList& out) {
+    thread_local std::vector<Item> lists[3];
+    out.items.clear();
+    out.groups.clear();
+    out.tested = out.visible = 0;
+    const Frustum f(view);
+    for (std::uint32_t ci = 0; ci < level.classes.size(); ++ci) {
+        const WorldClass& c = level.classes[ci];
+        if (c.hidden) continue;
+        for (auto& l : lists) l.clear();
+        const auto put = [](Part p, const Item& it) { lists[static_cast<std::size_t>(p)].push_back(it); };
+        const float lod[3] = {scaled(c.lod[0], view.lod_distance), scaled(c.lod[1], view.lod_distance), scaled(c.lod[2], view.lod_distance)};
+        for (std::uint32_t i = c.first_instance; i < c.first_instance + c.instance_count; ++i) {
+            const WorldInstance& in = level.instances[i];
+            ++out.tested;
+            if (!casts(map, in.bounds)) continue;
+            ++out.visible;
+            if (c.kind == WorldKind::Shrub) {
+                put(Part::Detail0, {i, 0.0f, 1.0f});
+                continue;
+            }
+            const Vec3 e = f.to_view(in.bounds.centre);
+            const float away = std::sqrt(dot(e, e)), r = in.bounds.radius;
+            if (c.kind == WorldKind::Terrain) {
+                chunk_detail(i, in.far_switch != 0.0f, away - r, away + r, lod, put);
+                continue;
+            }
+            const bool zone = view.zones.empty() || (in.zone < view.zones.size() && (view.zones[in.zone] & in.zone_groups) != 0);
+            const bool drawn = zone && e.z <= scaled(std::min(in.distance, c.max_distance), view.draw_distance) && f.sphere(e, r) != Frustum::Outside;
+            tie_detail(i, drawn ? std::max(0.0f, e.z) : std::max({0.0f, e.z, away - r}), lod, put);
+        }
+        for (std::size_t k = 0; k < 3; ++k) {
+            if (lists[k].empty()) continue;
+            out.groups.push_back({ci, static_cast<Part>(k), false, static_cast<std::uint32_t>(out.items.size()), static_cast<std::uint32_t>(lists[k].size())});
+            out.items.insert(out.items.end(), lists[k].begin(), lists[k].end());
+        }
     }
 }
 

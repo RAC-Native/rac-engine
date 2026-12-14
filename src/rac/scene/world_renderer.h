@@ -117,6 +117,9 @@ public:
     // What `list` holds (cull_world of the loaded level and this view). Once per view of the frame. False: out of memory
     // `between`: after what covers and before what mixes with what is behind it (the sky's place: rac/scene/sky_renderer.h)
     bool draw(const View& view, const DrawList& list, const std::function<bool()>& between = {});
+    // What `list` holds (cull_casters') into a map of the sun's: depths alone, nearer is less, inside a rendering without colours
+    // (Device::begin_depth, or one joined); `cast`: where the device's table has CastShader's (cast.h). False: out of memory
+    bool cast(const CastView& map, const View& view, const DrawList& list, gpu::ShaderId cast);
     const Stats& stats() const;  // since begin_frame
 
 private:
