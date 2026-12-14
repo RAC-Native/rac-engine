@@ -11,7 +11,8 @@ layout(std430, binding = 0) readonly buffer Vertices { Vertex vertices[]; };
 layout(push_constant) uniform Push {
     vec4 place;  // the sheet to clip space: x * x + y, y * z + w
     float cut;
-    uint flags, layer, rest;
+    uint flags, layer;
+    float opacity;
 };
 layout(location = 0) out vec2 uv;
 layout(location = 1) out vec4 colour;

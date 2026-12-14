@@ -690,7 +690,7 @@ bool VkGpuDevice::make_fbset(VImg& im) {
 }
 
 Image* VkGpuDevice::wrap_image(ImageKind kind, std::uint32_t w, std::uint32_t h, const void* native) {
-    if (kind == ImageKind::Texture || kind == ImageKind::DepthStencil || native == nullptr) return nullptr;
+    if (kind == ImageKind::DepthStencil || native == nullptr) return nullptr;
     const auto& si = *static_cast<const GpuSharedImage*>(native);
     auto im = std::make_unique<VImg>();
     im->kind = kind;
