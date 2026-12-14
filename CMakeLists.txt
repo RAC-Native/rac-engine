@@ -12,7 +12,7 @@
 #   set(RAC_GAME_TRACE_ID 3)           # (optional) R1BT's game word; default RAC_GAME_ID (rac1 keeps 0)
 #   set(RAC_GAME_MAX_VIEWS 4)          # (optional) the views the sim keeps (view v player v's: split screen); default 1
 #   set(RAC_GAME_MAX_PLAYERS 4)        # (optional) the players in the game here, at least the views; default the views
-#   set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (optional) checked below
+#   set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (optional) checked below; these three always, with ps2, gs, gs_gpu or engine
 #   include(engine/cmake/RacArch.cmake) and rac_engine_arch()  # (optional, with the options above) -march from a cache variable
 #   set(RAC_GAME_RENDERER_ROW "Options > Graphics > Renderer")   # where its options choose the renderer (vk)
 #   set(RAC_GAME_PROFILER_ZONES <path>/rac_game/profiler_zones.def)  # its profiler's stages (src/rac/profiler/zones.def)
@@ -99,6 +99,7 @@ foreach(_rac_e IN LISTS _rac_ps2_forms)
 endforeach()
 set(RAC_ENGINE_NEEDS_content platform)  # (cook_tools: run_quiet, python_program)
 rac_engine_choose_modules(RAC_ENGINE_CHOSEN)
+rac_engine_check_float_options(${RAC_ENGINE_CHOSEN})
 foreach(_rac_m IN LISTS RAC_ENGINE_CHOSEN)
     if(_rac_m STREQUAL "vk_safety")
         add_subdirectory(src/rac/vk/safety)

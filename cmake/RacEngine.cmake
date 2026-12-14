@@ -62,6 +62,31 @@ function(rac_engine_check_game)
     endforeach()
 endfunction()
 
+# The modules that repeat the PS2's floats bit by bit, or its memory through other types: without these options a compiler may fuse
+# a * b + c into one rounding (GCC does by default, Clang within an expression), and the game goes another way on some CPUs only.
+# Checked here, not added: the game's own ported code needs them too, so they belong to the game's add_compile_options.
+function(rac_engine_check_float_options)
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        return()
+    endif()
+    set(_exact "")
+    foreach(m IN LISTS ARGN)
+        if(m MATCHES "^(ps2|gs|gs_gpu|engine)$")
+            list(APPEND _exact ${m})
+        endif()
+    endforeach()
+    if(NOT _exact)
+        return()
+    endif()
+    get_directory_property(_opts COMPILE_OPTIONS)
+    foreach(o -frounding-math -ffp-contract=off -fno-strict-aliasing)
+        if(NOT o IN_LIST _opts)
+            message(FATAL_ERROR "rac-engine: the modules ${_exact} need '${o}' (the PS2's exact floats): add it with "
+                "add_compile_options before add_subdirectory(engine).")
+        endif()
+    endforeach()
+endfunction()
+
 function(rac_engine_write_config)
     if(NOT DEFINED RAC_GAME_TRACE_ID)
         set(RAC_GAME_TRACE_ID ${RAC_GAME_ID})
