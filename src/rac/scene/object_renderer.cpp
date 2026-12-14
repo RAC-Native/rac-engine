@@ -33,7 +33,7 @@ float depth_of(const View& v, const Vec3& p) {
 
 }  // namespace
 
-void cull_objects(std::span<const Object> objects, const View& view, ObjectList& out) {
+void cull_objects(std::span<const Object> objects, const View& view, ObjectList& out, MixedOrder order) {
     struct Kept {
         std::uint32_t object, model;
         std::uint8_t part;
@@ -58,9 +58,9 @@ void cull_objects(std::span<const Object> objects, const View& view, ObjectList&
         kept.push_back({static_cast<std::uint32_t>(i), o.model, static_cast<std::uint8_t>(far), (o.flags & kObjectTranslucent) != 0 || o.opacity < 1.0f, z});
     }
     // (the order is a whole one, so that the same objects give the same list)
-    std::sort(kept.begin(), kept.end(), [](const Kept& a, const Kept& b) {
+    std::sort(kept.begin(), kept.end(), [order](const Kept& a, const Kept& b) {
         if (a.mixed != b.mixed) return b.mixed;
-        if (a.mixed) return a.depth != b.depth ? a.depth > b.depth : a.object < b.object;
+        if (a.mixed) return order == MixedOrder::FarToNear && a.depth != b.depth ? a.depth > b.depth : a.object < b.object;
         if (a.model != b.model) return a.model < b.model;
         if (a.part != b.part) return a.part < b.part;
         return a.depth != b.depth ? a.depth < b.depth : a.object < b.object;

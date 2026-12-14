@@ -428,6 +428,13 @@ void objects(gpu::Device& dev) {
     check(list.items.size() == 7 && list.groups.size() == 6 && list.groups.back().mixed, "past its distance: not in the list; the fading one last");
     check(r.stats().not_drawn == 0 && r.stats().instances == 9, "each once");
 
+    std::vector<Object> shells{object(0, {0, 0, 10}), object(0, {0, 0, 12}), object(0, {0, 0, 11}), object(0, {0, 0, 9})};
+    for (int i = 0; i < 3; ++i) shells[static_cast<std::size_t>(i)].opacity = 0.5f;
+    cull_objects(shells, v, list);
+    check(list.items == std::vector<std::uint32_t>{3, 1, 2, 0}, "the mixed ones far to near, after the others");
+    cull_objects(shells, v, list, MixedOrder::Given);
+    check(list.items == std::vector<std::uint32_t>{3, 0, 1, 2}, "the mixed ones as they are given, after the others");
+
     // an object of one view alone, in a frame of two
     View w[2] = {v, v};
     w[1].id = static_cast<rac::ViewId>(1);

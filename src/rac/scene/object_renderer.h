@@ -19,7 +19,7 @@ namespace rac::scene {
 struct ObjectGroup {
     std::uint32_t model = 0;
     std::uint8_t part = 0;       // its mesh's: 0 the near one, 1 the far one
-    bool mixed = false;          // mixed with what is behind: one object, after every other group, far to near
+    bool mixed = false;          // mixed with what is behind: one object, after every other group (MixedOrder)
     std::uint32_t first = 0, count = 0;  // in ObjectList::items
     bool operator==(const ObjectGroup&) const = default;
 };
@@ -28,7 +28,10 @@ struct ObjectList {
     std::vector<ObjectGroup> groups;
     std::uint32_t tested = 0;
 };
-void cull_objects(std::span<const Object> objects, const View& view, ObjectList& out);
+// The order of the mixed ones: far to near by their centres, or as they are given. One that covers its own far side also hides what is
+// drawn after it inside it: shells around one centre (an explosion's) look as the game made them only in the game's order
+enum class MixedOrder : std::uint8_t { FarToNear, Given };
+void cull_objects(std::span<const Object> objects, const View& view, ObjectList& out, MixedOrder mixed = MixedOrder::FarToNear);
 
 // ---- the models ----
 struct ObjectVertex {
