@@ -18,6 +18,7 @@ enum : uint8_t {
 };
 constexpr size_t kRequestSize = 256;
 constexpr uint64_t kCookieBucketUs = 10'000'000, kMinuteUs = 60'000'000;
+constexpr uint64_t kReopenAfterUs = 1'000'000;  // a client silent this long may be replaced by a new one at its address
 constexpr size_t kMaxRelayed = 1400;  // a datagram the relay carries (an Endpoint's are 1,200 at most)
 constexpr uint64_t kRetryUs = 250'000, kKeepaliveUs = 5'000'000, kGiveUpUs = 10'000'000, kSilentUs = 30'000'000;
 // punching: probes every 100 ms for 2 s, again after 30 s if no path; a direct path probed every second, and given up
@@ -391,19 +392,23 @@ void RelayServer::update(uint64_t now) {
     std::vector<Address> gone;
     for (auto& [addr, c] : clients_)
         if (now - c.last_seen > config_.expiry_us) gone.push_back(addr);
-    for (const Address& a : gone) {
-        auto it = clients_.find(a);
-        if (it == clients_.end()) continue;
-        const Client c = it->second;
-        forget(c.id);
-        auto s = sessions_.find(c.code);
-        if (s == sessions_.end()) continue;
-        if (c.is_host) {
-            for (uint32_t id : s->second) forget(id);
-            sessions_.erase(s);
-        } else {
-            s->second.erase(std::remove(s->second.begin(), s->second.end(), c.id), s->second.end());
-        }
+    for (const Address& a : gone) remove(a);
+}
+
+// the client at `a` gone, a host's whole session with it
+void RelayServer::remove(const Address& a) {
+    auto it = clients_.find(a);
+    if (it == clients_.end()) return;
+    const Client c = it->second;
+    forget(c.id);
+    auto s = sessions_.find(c.code);
+    if (s == sessions_.end()) return;
+    if (c.is_host) {
+        const std::vector<uint32_t> ids = s->second;
+        sessions_.erase(s);
+        for (uint32_t id : ids) forget(id);
+    } else {
+        s->second.erase(std::remove(s->second.begin(), s->second.end(), c.id), s->second.end());
     }
 }
 
@@ -502,11 +507,13 @@ void RelayServer::on_datagram(const Address& from, const uint8_t* data, size_t s
             reply(kJoined, nonce, {c.id, sessions_.at(c.code).front()});
         return;
     }
-    if (known != clients_.end()) {  // (the same address, a new nonce: a fresh start; the old entry goes at its expiry)
+    // (a client in use is not replaced: the new nonce may be an old game's datagram come late, or an onlooker's)
+    if (known != clients_.end() && now - known->second.last_seen < kReopenAfterUs) {
         ++rejected_;
         return;
     }
-    // a new address proves that it gets our answers before anything is kept for it (as the Endpoint's handshake)
+    // a new address, or a known one with a new nonce (a game closed and opened again on its port), proves that it gets our
+    // answers before anything is kept for it (as the Endpoint's handshake)
     const uint64_t current = now / kCookieBucketUs;
     if ((bucket != current && bucket + 1 != current) || cookie != handshake_cookie(secret_, from, nonce, bucket)) {
         std::vector<uint8_t> out;
@@ -519,6 +526,7 @@ void RelayServer::on_datagram(const Address& from, const uint8_t* data, size_t s
         transport_->send(from, out.data(), out.size());
         return;
     }
+    remove(from);  // (proven: the old game at this address is no more)
     if (config_.max_per_source) {
         const auto source = per_source_.find(source_of(from));
         if (source != per_source_.end() && source->second >= config_.max_per_source) {

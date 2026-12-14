@@ -244,6 +244,27 @@ bool LobbyModel::start(uint64_t seed) {
     return true;
 }
 
+std::vector<LobbyRow> LobbyModel::not_ready() const {
+    std::vector<LobbyRow> r;
+    if (!session_) return r;
+    for (const SessionPlayer& p : session_->roster().players) {  // (the table itself: rows_ is the last update's)
+        if (p.ready || p.member == kHostMember) continue;
+        LobbyRow row;
+        row.name = p.name;
+        row.slot = p.slot;
+        row.member = p.member;
+        row.local = p.member == session_->member();
+        r.push_back(std::move(row));
+    }
+    return r;
+}
+
+bool LobbyModel::start_now(uint64_t seed) {
+    if (!is_host() || (state_ != LobbyState::kHosting && state_ != LobbyState::kOpening) || !not_ready().empty()) return false;
+    session_->set_ready(true);
+    return start(seed);
+}
+
 bool LobbyModel::kick(uint8_t member) { return is_host() && member != kHostMember && session_->kick(member); }
 
 void LobbyModel::leave(uint64_t now) {
