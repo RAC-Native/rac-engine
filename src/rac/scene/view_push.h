@@ -1,5 +1,5 @@
 // rac/scene/view_push.h: what the scene's renderers push for a view (the shaders' Push: world.vert, object.vert, world.frag) and
-// the pipeline state they share. Theirs alone: no one else includes it.
+// the pipeline state they share. Theirs alone, and cast.h's: no one else includes it.
 #pragma once
 
 #include <rac/facade/gpu_device.h>

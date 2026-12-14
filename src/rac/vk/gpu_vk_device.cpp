@@ -70,6 +70,7 @@ struct VImg final : Image {
     VkImageLayout* layout = &own;  // (a wrapped image's: its owner's)
     bool wrapped = false;
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    std::vector<VkImageView> layer_views;    // (a DepthLayers: each layer's, made when it is first drawn into)
     VkDescriptorSet fbset = VK_NULL_HANDLE;  // (a target, with local read: its pixels as set 1's input attachment)
     GpuPicture pic;
 };
@@ -148,6 +149,7 @@ public:
         vkCmdEndRendering(cmd_);
         rendering_ = false;
     }
+    bool begin_depth(Image* map, std::uint32_t layer, const float* clear) override;
     bool join_rendering(std::uint32_t colour, std::uint32_t depth, std::uint32_t stencil) override;
     void clear_stencil(const Rect& area) override;
     void leave_rendering() override {
@@ -603,7 +605,7 @@ Image* VkGpuDevice::make_image(ImageKind kind, std::uint32_t w, std::uint32_t h,
         break;
     case ImageKind::DepthLayers:
         fmt = kDepthFormat;
-        usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+        usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         im->aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
         break;
     case ImageKind::DepthStencil:
@@ -724,6 +726,8 @@ void VkGpuDevice::destroy(Image* mi) {
     if (im->view && !im->wrapped) vkDestroyImageView(dev_, im->view, nullptr);
     if (im->view2d) vkDestroyImageView(dev_, im->view2d, nullptr);
     if (im->att) vkDestroyImageView(dev_, im->att, nullptr);
+    for (VkImageView v : im->layer_views)
+        if (v) vkDestroyImageView(dev_, v, nullptr);
     if (im->image && !im->wrapped) vkDestroyImage(dev_, im->image, nullptr);
     if (im->mem) vkFreeMemory(dev_, im->mem, nullptr);
     if (im->sub_key != 0) sub_free_[im->sub_key].push_back({im->sub_mem, im->sub_off});  // (kept for the next of its class)
@@ -1315,6 +1319,7 @@ VkPipeline VkGpuDevice::graphics(const PipeKey& key) {
     rs.cullMode = k.cull == 1 ? VK_CULL_MODE_BACK_BIT : k.cull == 2 ? VK_CULL_MODE_FRONT_BIT : VK_CULL_MODE_NONE;
     rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     rs.lineWidth = 1.0f;
+    if (k.bias != 0) rs.depthBiasEnable = VK_TRUE, rs.depthBiasConstantFactor = 2.0f, rs.depthBiasSlopeFactor = 1.5f;
     auto pv = vk_struct<VkPipelineRasterizationProvokingVertexStateCreateInfoEXT>(
         VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_PROVOKING_VERTEX_STATE_CREATE_INFO_EXT);
     pv.provokingVertexMode = VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT;
@@ -1444,6 +1449,43 @@ void VkGpuDevice::begin_rendering(Image* mt, Image* md, const float* clear_rgba,
     rendering_ = true;
     set_viewport(0.0f, 0.0f, static_cast<float>(t.w), static_cast<float>(t.h), 0.0f, 1.0f);
     set_scissor({0, 0, t.w, t.h});
+}
+
+bool VkGpuDevice::begin_depth(Image* map, std::uint32_t layer, const float* clear) {
+    if (map == nullptr || map->kind != ImageKind::DepthLayers || layer >= map->layers) return false;
+    VImg& d = *vimg(map);
+    const std::uint8_t key = joined_key({VK_FORMAT_UNDEFINED, kDepthFormat, VK_FORMAT_UNDEFINED});
+    if (d.wrapped || key == 0) return false;
+    d.layer_views.resize(d.layers, VK_NULL_HANDLE);
+    if (d.layer_views[layer] == VK_NULL_HANDLE) {
+        auto vci = vk_struct<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
+        vci.image = d.image;
+        vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vci.format = kDepthFormat;
+        vci.subresourceRange = {d.aspect, 0, 1, layer, 1};
+        if (vkCreateImageView(dev_, &vci, nullptr, &d.layer_views[layer]) != VK_SUCCESS) {
+            d.layer_views[layer] = VK_NULL_HANDLE;
+            return false;
+        }
+    }
+    to_layout(d, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+    auto da = vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
+    da.imageView = d.layer_views[layer];
+    da.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+    da.loadOp = clear != nullptr ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+    da.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    if (clear != nullptr) da.clearValue.depthStencil.depth = *clear;
+    auto ri = vk_struct<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
+    ri.renderArea = {{0, 0}, {d.w, d.h}};
+    ri.layerCount = 1;
+    ri.pDepthAttachment = &da;
+    vkCmdBeginRendering(cmd_, &ri);
+    rt_key_ = key;
+    target_ = nullptr;
+    rendering_ = true;
+    set_viewport(0.0f, 0.0f, static_cast<float>(d.w), static_cast<float>(d.h), 0.0f, 1.0f);
+    set_scissor({0, 0, d.w, d.h});
+    return true;
 }
 
 // A rendering's formats as rt_key_ says them, when they are not begin_rendering's own (0: too many of them)

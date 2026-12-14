@@ -1,4 +1,5 @@
 // rac/scene/world_renderer.cpp: see world_renderer.h.
+#include <rac/scene/cast.h>
 #include <rac/scene/light.h>
 #include <rac/scene/view_push.h>
 #include <rac/scene/world_renderer.h>
@@ -268,6 +269,71 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
         }
     }
     return ok;
+}
+
+bool WorldRenderer::cast(const CastView& map, const View& view, const DrawList& list, gpu::ShaderId cast) {
+    Impl& r = *p_;
+    if (r.vertices == nullptr || list.items.empty()) return true;
+    if (!r.room(list.items.size())) return false;
+    Impl::Slot& s = r.slot[static_cast<std::size_t>(r.now)];
+    const auto base = static_cast<std::uint32_t>(r.used);
+    Seen* const out = reinterpret_cast<Seen*>(s.seen->ptr) + base;
+    ViewPush push = cast_push(map, view);
+    push.fog_colour[3] = r.cutout;
+    for (const Group& g : list.groups) {
+        const WorldClass& c = r.level.classes[g.cls];
+        for (std::uint32_t i = g.first; i < g.first + g.count; ++i) {
+            const Item& it = list.items[i];
+            float sx = 0, sy = 0;
+            if (c.sway != 0) {
+                const Vec3& p = r.level.placements[it.instance].pos;
+                const float x = p.x - view.eye.x, y = p.y - view.eye.y, h = p.z - view.eye.z;
+                sway_of(r.wind, c, r.level.instances[it.instance].phase, x * x + y * y + h * h, sx, sy);
+            }
+            out[i] = {it.instance, r.level.instances[it.instance].colours, it.morph, 0xffffffffu, sx, sy};
+        }
+    }
+    r.used += list.items.size();
+
+    gpu::Bindings b;
+    b.buffers[1] = r.places, b.buffers[2] = s.colours, b.buffers[3] = s.seen;
+    b.push_size = sizeof push;
+    for (const bool cutouts : {false, true})
+        for (const Group& g : list.groups) {
+            const WorldClass& c = r.level.classes[g.cls];
+            const bool terrain = c.kind == WorldKind::Terrain;
+            b.buffers[0] = terrain ? r.terrain : r.vertices;
+            for (int d = 0; terrain && d < 2; ++d) {
+                const float from = c.lod[d] * view.lod_distance, to = c.lod[d + 1] * view.lod_distance;
+                push.bands[2 * d] = from;
+                push.bands[2 * d + 1] = to > from ? 1.0f / (to - from) : 0.0f;
+            }
+            std::memcpy(b.push, &push, sizeof push);
+            const std::uint32_t runs = terrain ? g.count : 1, each = terrain ? 1 : g.count;
+            for (std::uint32_t i = 0; i < runs; ++i) {
+                const std::uint32_t mesh = c.mesh + (terrain ? list.items[g.first + i].instance - c.first_instance : 0);
+                const Mesh::Span& m = r.meshes[mesh].part[static_cast<std::size_t>(g.part)];
+                for (std::uint32_t n = m.first; n < m.first + m.count; ++n) {
+                    const Range& a = r.ranges[n];
+                    if (a.surface == Surface::Blend || (a.surface == Surface::Cutout) != cutouts) continue;  // (what mixes hides nothing)
+                    gpu::PipeKey k;
+                    k.vs = terrain ? cast + kCastTerrainVert : r.first + kWorldVert;
+                    k.fs = cast + (cutouts ? kCastCutoutFrag : kCastFrag);
+                    k.depth_test = 3 + 1, k.depth_write = 1;  // (VkCompareOp + 1: as near or nearer)
+                    k.write_mask = 0, k.bias = 1;
+                    b.texture = r.textures[a.texture].image;
+                    b.sampler = r.textures[a.texture].sampler;
+                    if (!r.dev.draw_instanced(k, b, r.indices, a.first_index, a.index_count, a.vertex_base, base + g.first + i, each)) {
+                        ++r.stats.not_drawn;
+                        continue;
+                    }
+                    ++r.stats.draws;
+                    r.stats.instances += each;
+                    r.stats.triangles += std::uint64_t{a.index_count} / 3 * each;
+                }
+            }
+        }
+    return true;
 }
 
 }  // namespace rac::scene

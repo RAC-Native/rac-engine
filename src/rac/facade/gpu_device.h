@@ -159,7 +159,8 @@ struct PipeKey {
     std::uint8_t pad[1] = {};  // (the device's own: the rendering's formats, which it takes from begin_rendering's images)
     std::uint32_t variant = 0;       // the game's own bits (rac2's kGsPipe* shader choices): part of the key, not read by the device
     std::uint8_t stencil = 0;        // (Caps::stencil) Stencil; the rendering has a DepthStencil or is a joined one with a stencil
-    std::uint8_t rest[3] = {};       // (0)
+    std::uint8_t bias = 0;           // 1: what a map of the sun's holds, a little farther than it is (nearer is less), more at a slant
+    std::uint8_t rest[2] = {};       // (0)
 };
 
 // Sampling a texture
@@ -275,6 +276,9 @@ public:
     // Into `target` (and `depth`, or none); a clear each when its pointer is not null, else kept
     virtual void begin_rendering(Image* target, Image* depth, const float* clear_rgba, const float* clear_depth) = 0;
     virtual void end_rendering() = 0;
+    // (Caps::shadow_maps) Into a layer of a DepthLayers of this device's own, depths alone, until end_rendering; the pipelines have
+    // PipeKey::write_mask 0. False: this device cannot, and nothing was begun
+    virtual bool begin_depth(Image* /*map*/, std::uint32_t /*layer*/, const float* /*clear*/) { return false; }
     // (between begin_external and end_external) The rendering the caller began itself in its command buffer, into its own images
     // of these formats (the API's numbers: VkFormat; 0 none): what is drawn until leave_rendering goes into it, and the caller ends
     // it. The viewport is the caller's or set_viewport's. No PipeKey::reads_target there. False: this device cannot

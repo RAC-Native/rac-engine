@@ -1,4 +1,5 @@
 // rac/scene/object_renderer.cpp: see object_renderer.h.
+#include <rac/scene/cast.h>
 #include <rac/scene/light.h>
 #include <rac/scene/object_renderer.h>
 #include <rac/scene/view_push.h>
@@ -75,6 +76,33 @@ void cull_objects(std::span<const Object> objects, const View& view, ObjectList&
     }
 }
 
+void cull_casters(std::span<const Object> objects, const View& view, const CastView& map, ObjectList& out) {
+    struct Kept {
+        std::uint32_t object, model;
+        std::uint8_t part;
+    };
+    thread_local std::vector<Kept> kept;
+    kept.clear();
+    out.items.clear();
+    out.groups.clear();
+    out.tested = static_cast<std::uint32_t>(objects.size());
+    for (std::size_t i = 0; i < objects.size(); ++i) {
+        const Object& o = objects[i];
+        if (o.opacity <= 0.0f || (o.flags & kObjectHidesNothing) != 0 || !casts(map, o.bounds)) continue;
+        const bool far = depth_of(view, o.bounds.centre) > scaled(o.far_model, view.lod_distance);
+        kept.push_back({static_cast<std::uint32_t>(i), o.model, static_cast<std::uint8_t>(far)});
+    }
+    std::sort(kept.begin(), kept.end(), [](const Kept& a, const Kept& b) {
+        return a.model != b.model ? a.model < b.model : a.part != b.part ? a.part < b.part : a.object < b.object;
+    });
+    for (const Kept& k : kept) {
+        if (out.groups.empty() || out.groups.back().model != k.model || out.groups.back().part != k.part)
+            out.groups.push_back({k.model, k.part, false, static_cast<std::uint32_t>(out.items.size()), 0});
+        ++out.groups.back().count;
+        out.items.push_back(k.object);
+    }
+}
+
 struct ObjectRenderer::Impl {
     gpu::Device& dev;
     gpu::ShaderId world, vert;
@@ -115,6 +143,14 @@ struct ObjectRenderer::Impl {
         if (n == nullptr) return false;
         if (b != nullptr) s.old.push_back(b);
         b = n;
+        return true;
+    }
+    // Room for `n` more of what is seen this frame
+    bool room(Slot& s, std::size_t n) {
+        if (s.seen != nullptr && (used + n) * sizeof(Seen) <= s.seen->size) return true;
+        // (a new buffer, always larger: what this frame's other views wrote stays in the old one)
+        if (!fit(s, s.seen, std::max<std::size_t>(n * sizeof(Seen), s.seen != nullptr ? s.seen->size + 1 : 0))) return false;
+        used = 0;
         return true;
     }
 };
@@ -196,11 +232,7 @@ bool ObjectRenderer::draw(const View& view, const ObjectList& list) {
     Impl& r = *p_;
     if (r.vertices == nullptr || r.objects.empty() || list.items.empty()) return true;
     Impl::Slot& s = r.slot[static_cast<std::size_t>(r.now)];
-    if (s.seen == nullptr || (r.used + list.items.size()) * sizeof(Seen) > s.seen->size) {
-        // (a new buffer, always larger: what this frame's other views wrote stays in the old one)
-        if (!r.fit(s, s.seen, std::max<std::size_t>(list.items.size() * sizeof(Seen), s.seen != nullptr ? s.seen->size + 1 : 0))) return false;
-        r.used = 0;
-    }
+    if (!r.room(s, list.items.size())) return false;
     ViewPush push = view_push(view);
     push.fog_colour[3] = r.cutout;
     const auto base = static_cast<std::uint32_t>(r.used);
@@ -247,6 +279,48 @@ bool ObjectRenderer::draw(const View& view, const ObjectList& list) {
                 b.texture = r.textures[a.texture].image;
                 b.sampler = r.textures[a.texture].sampler;
                 glow_of(r.textures[a.texture]);
+                if (!r.dev.draw_instanced(key, b, r.indices, a.first_index, a.index_count, a.vertex_base, base + g.first, g.count)) {
+                    ++r.stats.not_drawn;
+                    continue;
+                }
+                ++r.stats.draws;
+                r.stats.instances += g.count;
+                r.stats.triangles += std::uint64_t{a.index_count} / 3 * g.count;
+            }
+        }
+    return true;
+}
+
+bool ObjectRenderer::cast(const CastView& map, const View& view, const ObjectList& list, gpu::ShaderId cast) {
+    Impl& r = *p_;
+    if (r.vertices == nullptr || r.objects.empty() || list.items.empty()) return true;
+    Impl::Slot& s = r.slot[static_cast<std::size_t>(r.now)];
+    if (!r.room(s, list.items.size())) return false;
+    ViewPush push = cast_push(map, view);
+    push.fog_colour[3] = r.cutout;
+    const auto base = static_cast<std::uint32_t>(r.used);
+    Seen* const out = reinterpret_cast<Seen*>(s.seen->ptr) + base;
+    for (std::size_t i = 0; i < list.items.size(); ++i) out[i] = {list.items[i], 1.0f};
+    r.used += list.items.size();
+
+    gpu::Bindings b;
+    b.buffers[0] = r.vertices, b.buffers[1] = s.objects, b.buffers[2] = s.joints, b.buffers[3] = s.seen;
+    b.push_size = sizeof push;
+    std::memcpy(b.push, &push, sizeof push);
+    for (const bool cutouts : {false, true})
+        for (const ObjectGroup& g : list.groups) {
+            if (g.model >= r.models.size()) continue;
+            const Mesh& m = r.models[g.model];
+            const Mesh::Span& part = m.part[g.part != 0 && m.part[1].count != 0 ? 1 : 0];
+            for (std::uint32_t k = part.first; k < part.first + part.count; ++k) {
+                const Range& a = r.ranges[k];
+                if (a.surface == Surface::Blend || (a.surface == Surface::Cutout) != cutouts) continue;
+                gpu::PipeKey key;
+                key.vs = r.vert, key.fs = cast + (cutouts ? kCastCutoutFrag : kCastFrag);
+                key.depth_test = 3 + 1, key.depth_write = 1;  // (VkCompareOp + 1: as near or nearer)
+                key.write_mask = 0, key.bias = 1;
+                b.texture = r.textures[a.texture].image;
+                b.sampler = r.textures[a.texture].sampler;
                 if (!r.dev.draw_instanced(key, b, r.indices, a.first_index, a.index_count, a.vertex_base, base + g.first, g.count)) {
                     ++r.stats.not_drawn;
                     continue;

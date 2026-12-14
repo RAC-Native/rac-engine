@@ -32,6 +32,8 @@ struct ObjectList {
 // drawn after it inside it: shells around one centre (an explosion's) look as the game made them only in the game's order
 enum class MixedOrder : std::uint8_t { FarToNear, Given };
 void cull_objects(std::span<const Object> objects, const View& view, ObjectList& out, MixedOrder mixed = MixedOrder::FarToNear);
+// Those that cast into a map of the sun's, the view's and the others: each in the shape of its depth in `view`. Not one that hides nothing
+void cull_casters(std::span<const Object> objects, const View& view, const CastView& map, ObjectList& out);
 
 // ---- the models ----
 struct ObjectVertex {
@@ -75,6 +77,8 @@ public:
                    std::span<const Glow> glows = {});
     // What `list` holds (cull_objects of those objects and this view), after the world. Once per view of the frame
     bool draw(const View& view, const ObjectList& list);
+    // What `list` holds (cull_casters' of those objects) into a map of the sun's, as WorldRenderer::cast
+    bool cast(const CastView& map, const View& view, const ObjectList& list, gpu::ShaderId cast);
     const Stats& stats() const;  // since begin_frame
 
 private:
