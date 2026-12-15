@@ -96,7 +96,8 @@ int main(int argc, char** argv) {
     std::printf("%zu movies\n", all.size());
     const std::size_t most = argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : all.size();
     long long pictures = 0, samples = 0, drawn = 0;
-    double old_ms = 0, gpu_game_ms = 0, seconds = 0;
+    double old_ms = 0, seconds = 0;
+    std::vector<double> gpu_ms;
     std::vector<std::uint8_t> theirs, ours;
     for (std::size_t m = 0; m < std::min(most, all.size()); ++m) {
         const Found& f = all[m];
@@ -138,7 +139,7 @@ int main(int argc, char** argv) {
                 const double t1 = now_ms();
                 renderer->begin_frame(slot);
                 if (!renderer->picture(p->planes, p->width, p->height)) bad("not converted", count);
-                gpu_game_ms += now_ms() - t1;
+                gpu_ms.push_back(now_ms() - t1);
                 // (as large as it is, then over a view)
                 const gpu::Rect as_is{8, 4, static_cast<std::uint32_t>(p->width), static_cast<std::uint32_t>(p->height)};
                 const float black[4] = {0, 0, 0, 1};
@@ -194,7 +195,11 @@ int main(int argc, char** argv) {
         }
     }
     std::printf("%lld pictures (%.0f s), %.0f s of sound, %lld drawn; on the game's thread %.2f ms a picture before", pictures, seconds, static_cast<double>(samples) / 48000, drawn, old_ms / static_cast<double>(std::max(pictures, 1LL)));
-    if (drawn != 0) std::printf(", %.3f now", gpu_game_ms / static_cast<double>(drawn));
+    if (!gpu_ms.empty()) {
+        const double first = gpu_ms[0];  // (its pipeline is made then)
+        std::sort(gpu_ms.begin(), gpu_ms.end());
+        std::printf("; to the GPU now %.3f in the middle, %.3f the ninth of ten, %.3f the first", gpu_ms[gpu_ms.size() / 2], gpu_ms[gpu_ms.size() * 9 / 10], first);
+    }
     std::printf("\n%s\n", g_bad == 0 && pictures != 0 ? "good" : "bad");
     if (dev != nullptr) {
         renderer.reset();

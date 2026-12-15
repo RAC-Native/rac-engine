@@ -56,7 +56,9 @@ struct TiePacket {
     std::int16_t matrix = -1;  // the level's that moves its places in the pictures; -1: none
     TieSecond second;
 };
-inline constexpr std::uint16_t kTieSpecialColour = 511;  // in place of it, a colour the class gives (+0x3c has 0x10: at +0x4c) to the instances that take it (+0x1e has 2)
+// In place of it, the colour a class gives all its instances (+0x3c has 0x10: at +0x4c); one whose +0x1e has 2 has its own red, green and
+// blue there (its record's bytes 0, 4 and 8, times 4)
+inline constexpr std::uint16_t kTieSpecialColour = 511;
 inline constexpr std::uint16_t kTieNoColour = 0xffff;    // (a mix of these: black)
 // The colour (of[0] + of[1] + of[2] + of[3]) / 4, each channel cut down: one colour four times, (a + b) / 2, (3a + b) / 4, ...
 struct TieMix {

@@ -301,7 +301,24 @@ player answers it, on its own time, the other is heard and goes on through a loa
   `RandShare`.
 - **To take it:** `tests/build/rac2/sound.patch` (on rac2 `e275036`) and `tests/build/deadlocked/sound.patch` (on Deadlocked `e8bd894`), with an
   engine from `5fe3ba3` on. Their sound files compile against the module; neither game was built whole or run with it.
-- Next: the commands without the mailbox (SIF's batches of words), the streams read by the host.
+- **The streams, 2026-12-15.** Music and speech were four copies too (`snd989_stream.cpp`), each reading the disc's image a sector at a
+  time on the thread that mixes or answers. `rac/sound/streams.h` (same module) is one: `Streams` plays the VAGs on a `snd::Player`'s voices, a
+  `Reader` has their bytes ready from a thread of its own, one for all of a game's players. Who plays waits for the disc at a start, or
+  when the disc is late: so the answers and the sound do not depend on its speed, as before.
+  - `tests/sound/streams.sh` sends the same random commands to it and to the game's copy (rac1's and rac3's forms, RAC2's own file, rac3's
+    for Deadlocked): 10 minutes of sound a seed, three seeds a game, with the VAGs of the four American discs. Every answer is the
+    same, times included, and every sample, in stereo and on six speakers, also with a disc 2 or 3 ms late at times. No error of the
+    thread or address sanitizer.
+  - Not the same on purpose: RAC2's speech goes to the centre speaker where there is one (its copy knows two speakers).
+    Kept as it was: a queued VAG of another rate is heard at the one before's until something applies the stream's volume.
+  - It costs what the copies did (about 4 us a 1/60 s) when the disc's image is in the system's memory. With a slow one the reads are
+    off the caller's thread, but a play still waits for its first 20 KB; a game that knows what comes calls `Reader::will_need`.
+  - **To take it:** one `Reader` on the game's disc, a `Streams` for each `snd::Player` with `kRac1Streams`, `kRac2Streams` or `kRac3Streams`
+    (Deadlocked's too). `Streams::command` takes the stream commands by their numbers; the game keeps its reads (0x00, 0x36, 0x37, 0x38),
+    calls `group_volume` after 0x09 and the duckers (RAC1: when the volume changed), `update` where it called `snd989_stream_update`, and `gain(127,
+    0, 5)` for a movie's sound. The Reader calls `read` on its thread: RAC2's and the others' `disc_read` must bear that, or it is given
+    a file of its own.
+- Next: the commands without the mailbox (SIF's batches of words).
 
 **N8, the movies, 2026-12-15.** Each game plays them with its own copy of one stand-in, made round the PS2's disc, IPU and SPU2 (`movie_hw`):
 the whole file in memory, the pictures decoded and their colours made on the game's thread, then handed on as RGBA (RAC2 even through the
@@ -317,7 +334,7 @@ model of the GS). `rac/movie/movie.h` (module `movie`, opt-in) is one native pla
   in one picture of 97 (on llvmpipe, no validation error). Each disc's first movie: its tracks, whole. No error of the thread or address
   sanitizer on two of RAC1's, left halfway, cut short or with a read that fails.
 - On the game's thread the stand-in's pictures cost 1.1 to 1.3 ms each there (two cores of a busy machine); handing one to the GPU under
-  0.2 ms. The decoding is on the movie's thread now, so `at` only waits when it is behind.
+  0.2 ms. On the 890M 0.67 and 0.48 ms, the mean of few pictures (61), the first one's pipeline in it: to be measured better. The decoding is on the movie's thread now, so `at` only waits when it is behind.
 
 | To take it | |
 |---|---|
