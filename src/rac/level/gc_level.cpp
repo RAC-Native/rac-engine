@@ -279,6 +279,8 @@ bool GcLevel::load(std::span<const std::uint8_t> memory, const GcTables& t, GcSo
     const auto of = [&](const std::vector<Remap>& all, std::size_t i) -> const Remap& { return i < all.size() ? all[i] : none; };
     MeshBuilder& mesh = made->mesh;
     if (t.tie_mirror != 0) mesh.facing_scale = m.f32(t.tie_mirror), mesh.facing_offset = m.f32(t.tie_mirror + 4);
+    if (const std::uint32_t at = t.tie_matrices != 0 ? m.u32(t.tie_matrices) : 0, size = MeshBuilder::kMatrices * 16; at != 0 && std::size_t{at} + size * 4 <= memory.size())
+        mesh.moves = colours.watch(memory, at, size, false) == 0;  // (the table's first run)
     std::string why;
     for (std::uint32_t i = 0; i < ties_.size(); ++i) {
         const std::uint32_t c = m.u32(t.tie_classes + 4 * i);

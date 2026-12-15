@@ -32,7 +32,7 @@ void MeshBuilder::note(const formats::TieClass& c, const Remap& remap) {
     for (std::size_t k = 0; k < c.textures.size(); ++k) note(kTies, local(remap, k), c.textures[k]);
     for (const auto& d : c.details)
         for (const formats::TiePacket& p : d)
-            if (p.second.mirror != formats::TieMirror::None && p.second.mirror != formats::TieMirror::Moving)
+            if (p.second.mirror != formats::TieMirror::None)
                 for (const formats::TieStrip& s : p.strips) pictures_[local(remap, p.second.textures[s.slot])] = -1;
 }
 void MeshBuilder::note(const formats::ShrubClass& c, const Remap& remap) {
@@ -113,6 +113,8 @@ Mesh MeshBuilder::tie(const formats::TieClass& c, const Remap& remap) {
         std::size_t word = 0;
         for (const formats::TiePacket& p : c.details[d]) {
             std::map<std::pair<std::uint16_t, std::uint32_t>, std::uint32_t> made;  // (the packet's vertex, the layer)
+            const bool moved = p.matrix >= 0 && moves && p.matrix < static_cast<int>(kMatrices);
+            moving += p.matrix >= 0, still += p.matrix >= 0 && !moved;
             for (const formats::TieStrip& s : p.strips) {
                 Place at = place(kTies, local(remap, s.texture));
                 at.opaque = at.opaque || (s.texture < c.textures.size() && c.textures[s.texture].covers);
@@ -125,7 +127,7 @@ Mesh MeshBuilder::tie(const formats::TieClass& c, const Remap& remap) {
                     v.pos = of(k.pos), v.morph = of(k.morph);
                     v.u = k.stq[0] / q, v.v = k.stq[1] / q;
                     v.colours = scene::vertex_colour(c.colour_of[d][word + i]);
-                    v.layer = at.layer;
+                    v.layer = moved ? scene::moved_layer(at.layer, static_cast<std::uint32_t>(p.matrix)) : at.layer;
                     vertices.push_back(v);
                     return it->second;
                 });
@@ -151,10 +153,11 @@ Mesh MeshBuilder::shine(const formats::TieClass& c, const Remap& remap) {
         std::size_t word = 0;
         for (const formats::TiePacket& p : c.details[d]) {
             const formats::TieSecond& q = p.second;
-            moving += q.mirror == formats::TieMirror::Moving;
+            const bool by_matrix = q.mirror == formats::TieMirror::Moving, none = q.mirror == formats::TieMirror::None || (by_matrix && (!moves || q.matrix >= kMatrices));
+            moving += by_matrix, still += by_matrix && none;
             std::map<std::pair<std::uint16_t, std::uint32_t>, std::uint32_t> made;
             for (const formats::TieStrip& s : p.strips) {
-                if (q.mirror == formats::TieMirror::None || q.mirror == formats::TieMirror::Moving) break;
+                if (none) break;
                 const Place at = place(kTies, local(remap, s.texture));
                 const auto picture = pictures_.find(local(remap, q.textures[s.slot]));
                 if (at.array < 0 || picture == pictures_.end() || picture->second < 0) {
@@ -164,7 +167,7 @@ Mesh MeshBuilder::shine(const formats::TieClass& c, const Remap& remap) {
                 scene::ShineRange range;
                 range.texture = use(static_cast<std::uint32_t>(at.array), clamp(s.texture));
                 range.picture = use(static_cast<std::uint32_t>(picture->second), clamp(q.textures[s.slot]));
-                range.mirror = q.mirror == formats::TieMirror::Facing ? scene::Mirror::Facing : q.mirror == formats::TieMirror::Round ? scene::Mirror::Round : scene::Mirror::Normals;
+                range.mirror = q.mirror == formats::TieMirror::Facing ? scene::Mirror::Facing : q.mirror == formats::TieMirror::Round ? scene::Mirror::Round : by_matrix ? scene::Mirror::Moving : scene::Mirror::Normals;
                 range.even = q.even, range.scale = facing_scale, range.offset = facing_offset;
                 Part& part = parts[{range.texture, range.picture, static_cast<std::uint8_t>(range.mirror), range.even}];
                 part.range = range;
@@ -173,7 +176,7 @@ Mesh MeshBuilder::shine(const formats::TieClass& c, const Remap& remap) {
                     if (!fresh) return it->second;
                     const formats::TieVertex& k = p.vertices[i];
                     const float w = k.stq[2] != 0 ? k.stq[2] : 4096.0f;
-                    shine_vertices.push_back({of(k.pos), of(k.morph), k.stq[0] / w, k.stq[1] / w, scene::vertex_colour(c.colour_of[d][word + i]), at.layer, q.normals[i], q.colour});
+                    shine_vertices.push_back({of(k.pos), of(k.morph), k.stq[0] / w, k.stq[1] / w, scene::vertex_colour(c.colour_of[d][word + i]), by_matrix ? scene::moved_layer(at.layer, q.matrix) : at.layer, q.normals[i], q.colour});
                     return it->second;
                 };
                 for (std::size_t i = 2; i < s.vertices.size(); ++i) {

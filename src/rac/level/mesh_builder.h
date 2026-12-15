@@ -71,7 +71,9 @@ public:
     static constexpr std::uint32_t kAllPackets = ~0u;
     scene::Mesh::Span moby(const formats::MobyDetail& d, const Remap& remap, std::uint32_t packet = kAllPackets);
     std::size_t left_out = 0, plain = 0;  // triangles
-    std::size_t moving = 0;                 // packets whose second picture moves: drawn without it
+    bool moves = false;                     // the table of colours starts with the level's matrices (scene::moved_layer), kMatrices of them
+    static constexpr std::uint32_t kMatrices = 16;
+    std::size_t moving = 0, still = 0;      // packets with a picture that moves; those that do not for want of a matrix
 
     // Array `a`'s texels, its layers' mips one after another: R G B A, 255 = 1
     static std::uint32_t mips_of(std::uint32_t w, std::uint32_t h);

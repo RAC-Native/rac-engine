@@ -73,6 +73,7 @@ const char* read_packet(Bytes& in, std::size_t d, std::size_t e, TiePacket& out)
 // four to a quadword (Round: four vertices' bytes to two, each axis's together, the places and the normals)
 const char* read_second(Bytes& in, std::size_t d, std::size_t e, std::size_t cls, std::size_t base, TieLayout layout, TiePacket& out) {
     const std::uint32_t place = in.at<std::uint8_t>(e + 0x0b), how = in.at<std::uint8_t>(e + 0x0e);
+    if (layout == TieLayout::Rac2 ? (how & 2) != 0 : (how & 1) != 0) out.matrix = static_cast<std::int16_t>(layout == TieLayout::Rac2 ? how >> 2 & 63 : how >> 4);
     if (place == 0) return nullptr;
     TieSecond& s = out.second;
     if (layout == TieLayout::Rac2) s.mirror = (how & 1) != 0 ? TieMirror::Normals : TieMirror::Moving, s.matrix = static_cast<std::uint8_t>(how >> 2 & 63);
@@ -89,7 +90,6 @@ const char* read_second(Bytes& in, std::size_t d, std::size_t e, std::size_t cls
     }
     s.colour = 0;
     for (std::uint32_t k = 0; k < 4; ++k) s.colour |= (in.at<std::uint32_t>(q + 16 + 4 * k) & 0xff) << 8 * k;
-    if (s.mirror == TieMirror::Moving) return in.good ? nullptr : "a packet past the data";
     for (std::size_t v = 0; v < out.vertices.size(); ++v) {
         if (s.mirror != TieMirror::Round) {
             s.normals.push_back(in.at<std::uint32_t>(q + 48 + 4 * v));

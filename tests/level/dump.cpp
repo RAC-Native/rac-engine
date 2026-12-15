@@ -54,7 +54,7 @@ bool tables(const char* path, L::GcTables& t, MobyTables& mobys) {
     std::string name, at;
     while (f >> name >> at) v[name] = static_cast<std::uint32_t>(std::strtoul(at.c_str(), nullptr, 0));
 #define T(n) t.n = v[#n]
-    T(tie_count), T(tie_classes), T(tie_places), T(tie_most), T(tie_instances), T(tie_colours);
+    T(tie_count), T(tie_classes), T(tie_places), T(tie_most), T(tie_instances), T(tie_colours), T(tie_mirror), T(tie_matrices);
     T(shrub_count), T(shrub_classes), T(shrub_places), T(shrub_colours), T(shrub_most), T(shrub_corners);
     T(terrain), T(terrain_count), T(terrain_lods), T(terrain_most);
     T(zones), T(camera), T(projection), T(fog_colour), T(fog_step), T(fog_range), T(fog_clear);
@@ -436,7 +436,7 @@ int main(int argc, char** argv) {
         for (std::uint32_t n = 0; n < g.classes[c].instance_count; ++n, ++i) numbers = numbers && g.tie_at(first + 0x20 * n) == static_cast<std::int32_t>(i);
     }
     check(numbers, "a tie's record gives its number");
-    std::printf("what the ties mirror: %zu ranges, %zu triangles, %zu packets whose picture moves\n", m.mesh.shine_ranges.size(), m.mesh.shine_indices.size() / 3, m.mesh.moving);
+    std::printf("what the ties mirror: %zu ranges, %zu triangles, %zu packets whose picture moves (%zu of them not, for want of a matrix)\n", m.mesh.shine_ranges.size(), m.mesh.shine_indices.size() / 3, m.mesh.moving, m.mesh.still);
     reaches(g, m);
     boxes(g, m);
 

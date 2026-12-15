@@ -43,6 +43,13 @@ out gl_PerVertex { vec4 gl_Position; float gl_ClipDistance[1]; };
 #else
 #define KEEP(at) gl_Position = clip * vec4(at, 1.0)
 #endif
+vec2 moved(vec2 at, uint layer) {  // (scene::moved_layer)
+    uint m = layer >> 11;
+    if (m == 0u) return at;
+    m = (m - 1u) * 16u;
+    return at.x * vec2(uintBitsToFloat(colours[m]), uintBitsToFloat(colours[m + 1u])) + at.y * vec2(uintBitsToFloat(colours[m + 4u]), uintBitsToFloat(colours[m + 5u])) +
+           vec2(uintBitsToFloat(colours[m + 12u]), uintBitsToFloat(colours[m + 13u]));
+}
 invariant gl_Position;
 // (the colours and the fog go straight across the screen, as the original's)
 layout(location = 0) out vec3 uvl;
@@ -61,6 +68,7 @@ layout(location = 4) out vec2 picture;
 layout(location = 5) flat out vec3 tint;
 vec2 mirrored(Vertex v, Place p, vec3 at) {
     int w = int(v.normal);
+    if (how.y == 3.0) return moved(vec2(float((w << 16) >> 16), float(w >> 16)) / 4096.0, v.layer);
     vec3 n = vec3(float((w << 21) >> 21) / 1024.0, float((w << 10) >> 21) / 1024.0, float(w >> 22) / 512.0);
     vec3 ax = vec3(p.m[0], p.m[1], p.m[2]), ay = vec3(p.m[3], p.m[4], p.m[5]), az = vec3(p.m[6], p.m[7], p.m[8]), to = vec3(p.m[9], p.m[10], p.m[11]) - bands.xyz;
     if (how.y == 1.0) {  // Round
@@ -151,5 +159,9 @@ void main() {
 #else
     clear_ = alpha_clear.y;
 #endif
-    uvl = vec3(v.u, v.v, float(v.layer));
+#if defined(TERRAIN) || defined(STAND_IN) || defined(SHINE)
+    uvl = vec3(v.u, v.v, float(v.layer & 2047u));
+#else
+    uvl = vec3(moved(vec2(v.u, v.v), v.layer), float(v.layer & 2047u));
+#endif
 }

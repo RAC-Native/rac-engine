@@ -32,6 +32,7 @@ struct GcTables {
                                       // address (RAC2)
     std::uint32_t tie_colours = 0;    // -> what the lighting leaves for the packets of the ties it lit (read_lit)
     std::uint32_t tie_mirror = 0;     // two floats: what RAC2's ties mirror is looked up by (0: RAC3's and Deadlocked's, which need none)
+    std::uint32_t tie_matrices = 0;   // -> 16 of 0x40 bytes: what moves the ties' pictures (0: they stay still, a second one is not drawn)
     // shrubs
     std::uint32_t shrub_count = 0, shrub_classes = 0;  // as the ties'
     std::uint32_t shrub_places = 0;   // -> 0x40 bytes each

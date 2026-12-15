@@ -39,7 +39,7 @@ enum class TieMirror : std::uint8_t {
     Facing,   // RAC3, Deadlocked: what the normal turns the eye's way to the thing's middle into, in the view
     Round,    // RAC3: the way to the vertex itself, in the thing's own axes
     Normals,  // RAC2: the normal in the view
-    Moving,   // its own places, moved by a matrix of the level's (TieSecond::matrix): `normals` is empty
+    Moving,   // its own places in the picture, moved by a matrix of the level's (TieSecond::matrix)
 };
 struct TieSecond {
     TieMirror mirror = TieMirror::None;
@@ -47,11 +47,13 @@ struct TieSecond {
     float even = -1;                         // how much of it is added; under 0: as much as the first time left in the picture's alpha
     std::uint32_t colour = 0xffffffff;       // of all of it: R G B A, 0x80 = 1.0
     std::uint8_t matrix = 0;
-    std::vector<std::uint32_t> normals;      // the vertices': x and y in 1024ths of 11 bits each, z in 512ths of 10, all with a sign
+    std::vector<std::uint32_t> normals;      // the vertices': x and y in 1024ths of 11 bits each, z in 512ths of 10, all with a sign;
+                                             // Moving: the places, u and v in 4096ths of 16 bits each, with a sign
 };
 struct TiePacket {
     std::vector<TieVertex> vertices;
     std::vector<TieStrip> strips;
+    std::int16_t matrix = -1;  // the level's that moves its places in the pictures; -1: none
     TieSecond second;
 };
 inline constexpr std::uint16_t kTieSpecialColour = 511;  // in place of it, a colour the class gives (+0x3c has 0x10: at +0x4c) to the instances that take it (+0x1e has 2)

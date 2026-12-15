@@ -48,19 +48,34 @@ vertices' normals, its light added as much as the alpha the first time left (`Cs
 whatever its alpha is (its ALPHA gives the source as it is): the alpha there only says how much is mirrored, so it is never a cutout.
 
 `MeshBuilder::shine` makes it, `LevelDrawer` loads it, and the world's renderer draws it once it has the shaders:
-`drawer.renderer().set_shine(scene_shader_ids(first).shine)`. Without that call nothing mirrors. One draw more for each thing that does,
+`drawer.renderer().set_shine(scene_shader_ids(first).shine)`. Without that call nothing mirrors. (The shaders' ids grew by two at
+the end: what a game puts after them starts at `scene_shader_ids(first).end`.) One draw more for each thing that does,
 at the same depth, with both textures: the target's alpha is neither needed nor touched.
 
 | How (+0x0e of the entry) | Where in the picture | Packets |
 |---|---|---|
 | 2, RAC3 and Deadlocked | the way from the eye to the thing's place, turned back by the normal, in the view: 0.5 + 0.3 x | 3050; 1979 |
 | 4, RAC3 | the way from the eye to the vertex, in the thing's axes, the whole sphere in a disc of 0.48 | 4 |
-| neither, RAC3 | its own places, moved by a matrix of the level's: **not drawn yet** (`MeshBuilder::moving`) | 93: 7 classes of levels 7, 8 and 27 |
+| neither, RAC3 | its own places, moved by a matrix (below) | 93: 7 classes of levels 7, 8 and 27 |
 | 1, RAC2 | the normal in the view, by two floats at `GcTables::tie_mirror` (level 1: 1ad3f0) | not counted |
 
 Checked: every normal's length on every level, and on level 2 of RAC3 how much light a window gets (the game's shot 114 137 87, the
 engine's 108 136 84, without 80 105 57). Not checked: which way round the picture lies, and the fog over it. Both are from the game's code
 alone; the shot is dimmed by the menu and too coarse to tell. Compare them on a shot without the menu.
+
+### Pictures that move
+
+A packet's places in its textures, the first time or the second, can go by one of 16 matrices the game's code changes: u x its first row
++ v x its second + its last. `GcTables::tie_matrices` is the address of the table's pointer. The table of colours then starts with a copy
+of the matrices, which `colours.update` keeps up as it does the shrubs' colours: nothing else to call, no draw more. With the address at 0
+the first time's pictures stay still and the second's are not drawn (`MeshBuilder::still` counts both).
+
+Used the second time by RAC3 (above), the first time by Deadlocked: 23 classes of levels 11, 14, 31, 34 and 51. RAC3's address is
+1daaf0 on level 1, 1da9b0 on 2 and, by its level map, 1daa30 on 7, 1da970 on 8, 1daa70 on 27. Deadlocked's is not known yet.
+RAC2's, read in the code only: 1ad3d0 on level 1.
+
+Checked with level 1's dump changed to use a matrix: by the identity the picture is the same to the bit, by whole textures too where they
+repeat. No dump of a level that really uses them has been tried.
 
 **RAC2 must set `tie_mirror`**: it is also what says the entries are RAC2's, whose bits mean other things. Read with no RAC2 data so far.
 

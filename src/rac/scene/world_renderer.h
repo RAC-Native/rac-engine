@@ -23,7 +23,7 @@ struct Vertex {
     float u = 0, v = 0;
     // from its instance's first colour: vertex_colours(its own, the two whose mean it morphs to), or vertex_colour(its own, that stays)
     std::uint32_t colours = 0;
-    std::uint32_t layer = 0;    // of its range's texture array
+    std::uint32_t layer = 0;    // of its range's texture array, in kLayerBits; over them how its place in it moves (moved_layer)
 };
 static_assert(sizeof(Vertex) == 40);
 // The ground's. A vertex a coarser detail lacks goes, over the depths of WorldClass::lod, to the middle of two it has (which may
@@ -64,7 +64,12 @@ enum class Mirror : std::uint8_t {
     Facing,   // the way from the eye to the thing's place, turned back by the normal: across and down the view (RAC3, Deadlocked)
     Round,    // the way from the eye to the vertex, in the thing's own axes: the whole sphere in a disc (RAC3)
     Normals,  // the normal itself, across and down the view (RAC2): x ShineRange::scale, + offset
+    Moving,   // a place of its own (ShineVertex::normal: u and v in 4096ths of 16 bits each, with a sign), moved as its layer says
 };
+// A place in a texture that moves: by the `matrix`th of the matrices the table of colours starts with, 16 floats each, as the games keep
+// them: u x the first row + v x the second + the last. They change as colours do (Relit)
+constexpr std::uint32_t kLayerBits = 11;
+constexpr std::uint32_t moved_layer(std::uint32_t layer, std::uint32_t matrix) { return layer | (matrix + 1) << kLayerBits; }
 struct ShineVertex {  // (pos, morph and the colours exactly its range's: it is drawn at the same depth)
     Vec3 pos;
     Vec3 morph;

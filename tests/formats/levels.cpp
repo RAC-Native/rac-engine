@@ -174,8 +174,10 @@ void normals(int level, std::size_t i, const F::TieClass& c) {
     for (const auto& d : c.details)
         for (std::size_t p = 0; p < d.size(); ++p) {
             const F::TieSecond& s = d[p].second;
+            if (d[p].matrix >= 0) ++g_sum["tie packets that move"], d[p].matrix < 16 ? void() : bad("a matrix past the level's", level, i, p);
             if (s.mirror == F::TieMirror::None) continue;
             ++g_sum[s.mirror == F::TieMirror::Moving ? "tie packets with a picture that moves" : "tie packets that mirror"];
+            if (s.mirror == F::TieMirror::Moving) continue;
             for (const std::uint32_t n : s.normals) {
                 const auto axis = [&](int up, int down, float one) { return static_cast<float>(static_cast<std::int32_t>(n << up) >> down) / one; };
                 const float x = axis(21, 21, 1024), y = axis(10, 21, 1024), z = axis(0, 22, 512), l = x * x + y * y + z * z;
