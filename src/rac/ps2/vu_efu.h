@@ -46,6 +46,9 @@ void issue(VUState& s, VuPipe& p, uint64_t at, uint32_t op2, const VUVector& fs,
 uint32_t mfp(VUState& s, VuPipe& p, uint64_t at);
 // WAITP at instruction index `at`: the op in flight lands (P has its result from the next instruction on)
 void waitp(VUState& s, VuPipe& p, uint64_t at);
+// `k` cycles in which nothing issues (vun::bubble): the op in flight lands `k` instructions sooner
+// (defined with RAC_KNOB_VU_OPERAND_STALLS only)
+void bubble(const VuPipe& p, int k);
 // (VuMicroRun) a run starts on the pipe: anything left for that pipe forgotten; a run ends: its op in flight lands in P
 void run_start(const VuPipe& p);
 void run_finish(VUState& s, const VuPipe& p);
