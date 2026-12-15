@@ -1,0 +1,89 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -40,9 +40,6 @@
+ 
+ include(cmake/dependencies.cmake)
+ 
+-# ---- third_party/ (THIRD_PARTY_NOTICES.md) ----
+-add_subdirectory(third_party/989snd)
+-
+ # ---- engine/: the shared engine rac-engine (docs/native.md), after the compile options so its targets get them ----
+ set(RAC_GAME_ID 2)
+ set(RAC_GAME_NAME rac2)
+@@ -52,7 +49,7 @@
+ set(RAC_GAME_ENGINE_API 0)
+ set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (checked by the engine)
+ # (the modules taken so far: docs/native.md, stage A)
+-set(RAC_GAME_MODULES platform io profiler gs gs_gpu)
++set(RAC_GAME_MODULES platform io profiler gs gs_gpu sound)  # (sound: 989snd, its target opengoal_989snd)
+ set(RAC_GAME_PROFILER_ZONES ${CMAKE_CURRENT_SOURCE_DIR}/src/rac_game/profiler_zones.def)
+ set(RAC_KNOB_PROFILER_GL 0)
+ set(RAC_KNOB_PROFILER_TOOLS 1)
+--- a/runtime/iop/snd989_iop.cpp
++++ b/runtime/iop/snd989_iop.cpp
+@@ -260,7 +260,6 @@
+     std::atomic<bool> busy{false};
+     int16_t* out = nullptr;
+     int frames = 0;
+-    snd::RandState* rand = nullptr;  // the game's thread's generator (989snd's Rand: the sequence the commands share)
+     bool started = false;
+ };
+ Beside& beside() {
+@@ -282,12 +281,12 @@
+         b.started = true;
+         std::atexit([] { settle(); });  // (before the players' destruction: game() was made before)
+         std::thread([&b] {
++            snd::RandUseGame();  // (989snd's Rand: the sequence the game's commands share)
+             for (;;) {
+                 std::unique_lock lock(b.m);
+                 b.cv.wait(lock, [&] { return b.busy.load(std::memory_order_relaxed) && b.out != nullptr; });
+                 int16_t* const out = b.out;
+                 const int frames = b.frames;
+-                snd::RandShare(b.rand);
+                 lock.unlock();
+                 render(game(), out, frames);
+                 lock.lock();
+@@ -302,7 +301,6 @@
+         std::scoped_lock lock(b.m);
+         b.out = out;
+         b.frames = frames;
+-        b.rand = snd::RandOwn();
+         b.busy.store(true, std::memory_order_relaxed);
+     }
+     b.cv.notify_all();
+@@ -315,6 +313,7 @@
+ void cmd_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint32_t rsize) {
+     (void)ssize;
+     (void)rsize;
++    snd::RandUseGame();  // (this thread's draws and the rendering thread's: one sequence)
+     settle();
+     Iop& io = game();
+     const bool rec = g_rec.on.load(std::memory_order_relaxed);
+@@ -384,6 +383,7 @@
+ void loader_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint32_t rsize) {
+     (void)ssize;
+     (void)rsize;
++    snd::RandUseGame();  // (this thread's draws and the rendering thread's: one sequence)
+     settle();
+     uint32_t handle = 0;
+     auto word = [](uint32_t a) { return ee_read<uint32_t>(a); };
+@@ -437,7 +437,10 @@
+ 
+ void make(Iop& io) {
+     std::scoped_lock lock(io.render_lock);
+-    if (!io.player) io.player = std::make_unique<snd::Player>();
++    if (!io.player) {
++        io.player = std::make_unique<snd::Player>();
++        io.player->SetVoiceLimit(48);  // (the SPU2's: a tone with none free takes another's or does not play)
++    }
+     if (io.streams == nullptr) io.streams = snd989_streams(io.mirror);
+ }
+ }  // namespace
+@@ -461,6 +464,7 @@
+ }
+ 
+ void snd989_iop_render(int16_t* out, int frames) {
++    snd::RandUseGame();
+     settle();
+     ++g_renders;
+     render(game(), out, frames);
