@@ -134,6 +134,7 @@ player, and in single player in the options. Not in the debug menu (the debug me
 | S0 | this document; Daino's OK | rac-engine | - |
 | S1 | `rac::skin` module: catalog, `skin.json`, recipes (mask, recolour, overlay, diff) applied to the original, image decode and mips (texture_mods' `Image` moved in), assignment with the random free default; `tools/skin/make_recipe.py`; unit tests on made-up textures | rac-engine | tests on made-up skins (no game assets) |
 | S2 | RAC1, MRP path: per-moby skin lookup beside the texture packs; player N's hero gets skin N; `RAC1_SKIN_P<n>=<id>` for testing | rac1 work branch | rac1 smoke + texture-pack tour byte-identical with skins off; Anya's three on players 2-4 in a split-screen run (her files, installed locally, never committed) |
+| S2b | detail layers: bilinear resize, layer list with blend modes and opacity, the setup step and the graphics option; region masks from Anya's UV regions; materials per region | rac-engine, rac1 | exact compositing tests on made-up textures; a run with the option on and off |
 | S3 | lobby carries `{name, skin}`; online peers see each other's skins | rac-engine `net`, rac1 | 2-window online run |
 | S4 | the native object renderer's `Object::skin` | rac-engine `design/native` | `tests/scene` with a made-up skin |
 | S5 | RAC3, Deadlocked, RAC2 adapters (which object is whose hero) | their work branches | a smoke run each |
@@ -182,6 +183,27 @@ A player's own skins (their PNGs, in their `mods/` folder) are their business: l
 ```
 
 The first four (one per player) are recipes made from Anya's three, with her OK, plus the original look for player 1.
+
+## Detail layers: higher-resolution textures without shipping the game's (Daino, 2026-12-15 13:09Z)
+
+Daino's direction, preferred over upscaling by AI: we paint high-resolution detail layers offline, now, and version only
+those; the setup makes the new texture on the player's machine:
+
+1. the player's own original texture (the dump) resized, no editing: bilinear (or nearest) to the layers' size;
+2. our layers composited over it in order, as layers of a paint program (normal, multiply, screen, overlay, add; each with
+   its opacity and an optional region mask);
+3. the result written to the local generated mod folder (never the repository), the original kept: a graphics option
+   turns it on or off.
+
+The rule that makes this safe to version: a layer is our own work. Painted from scratch over the UV layout (folds, seams,
+stitching, fur strands, wear, a material's grain), never traced, recoloured or upscaled from the game's pixels. A layer
+that is mostly transparent and adds what the 256 x 256 texture cannot hold is the expected kind.
+
+The same recipe format carries it: `"scale"` gains `"filter": "bilinear"` and `"overlay"` becomes a list of layers
+`{ "file", "blend", "opacity", "region" }`. With the region masks (Anya's UV regions turned into flat region numbers) each
+part of Ratchet can also take its own material (metal, cloth, fur, rubber) in the advanced graphics' materials. Planned as
+step S2b, after the split-screen test of the skins (S2); upscaling by AI stays a possible later option, run only on the
+player's machine.
 
 ## Built
 
