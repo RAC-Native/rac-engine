@@ -66,7 +66,7 @@ bool tables(const char* path, L::GcTables& t, MobyTables& mobys) {
     T(zones), T(camera), T(projection), T(fog_colour), T(fog_step), T(fog_range), T(fog_clear);
 #undef T
     mobys = {v["mobys"], v["moby_ring"], v["sky"], {v["particles"], v["particle_last"], v["particle_far"], v["particle_sine"]}, {v["shadow_count"], v["shadows"], v["quad_textures"], 0}, {v["sea_waves"], v["clock"], v["sea_shade"], v["draw_count"], v["draws"], v["draw_mobys"], v["sea"]},
-             {v["pool_shapes"], v["pool_sizes"], v["pool_scale"], v["clock"], v["hero_state"], v["pool_fog_state"], v["pool_fog"], v["draw_count"], v["draws"], v["draw_mobys"], v["pool"]}};
+             {v["pool_shapes"], v["pool_sizes"], v["pool_scale"], v["clock"], v["hero_state"], v["pool_fog_state"], v["pool_fog"], v["draw_count"], v["draws"], v["draw_mobys"], v["pool"], v["later_count"], v["later"], v["later_mobys"]}};
     return !v.empty();
 }
 

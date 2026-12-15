@@ -115,7 +115,7 @@ bool read_pool(std::span<const std::uint8_t> memory, const PoolTables& t, const 
     b.fog_colour = view.fog_colour;
     b.mix = whole && tinted >> 24 >= 0x80 ? SurfaceBatch::Mix::Solid : SurfaceBatch::Mix::Covers;
     b.writes_depth = whole && tinted >> 24 >= 0x10;
-    const std::uint32_t sizes = t.sizes + (pictures >= 3 ? 16 : 0);
+    const std::uint32_t sizes = t.sizes + (one && pictures >= 3 ? 16 : 0);
     float unit = 2.5f * f(t.scale);
     if (!(unit > 0)) unit = 1;
     const auto size = [&](std::int32_t k) { return f(sizes + std::size_t{4} * static_cast<std::uint32_t>(k)) / unit; };
@@ -144,9 +144,12 @@ bool read_pool(std::span<const std::uint8_t> memory, const PoolTables& t, const 
 
 void find_pools(std::span<const std::uint8_t> memory, const PoolTables& t, const ParticleTextures& textures, const scene::View& view, std::vector<SurfaceVertex>& vertices,
                 std::vector<SurfaceBatch>& batches) {
-    const std::uint32_t count = t.draw_count != 0 && t.function != 0 ? get<std::uint32_t>(memory, t.draw_count) : 0;
-    for (std::uint32_t i = 0; i < count && count <= 64; ++i)
-        if (get<std::uint32_t>(memory, t.draws + 4 * i) == t.function) read_pool(memory, t, textures, view, get<std::uint32_t>(memory, t.draw_mobys + 4 * i), vertices, batches);
+    const std::uint32_t lists[2][3] = {{t.draw_count, t.draws, t.draw_mobys}, {t.later_count, t.later, t.later_mobys}};
+    for (const auto& [counted, draws, mobys] : lists) {
+        const std::uint32_t count = counted != 0 && t.function != 0 ? get<std::uint32_t>(memory, counted) : 0;
+        for (std::uint32_t i = 0; i < count && count <= 64; ++i)
+            if (get<std::uint32_t>(memory, draws + 4 * i) == t.function) read_pool(memory, t, textures, view, get<std::uint32_t>(memory, mobys + 4 * i), vertices, batches);
+    }
 }
 
 }  // namespace rac::level

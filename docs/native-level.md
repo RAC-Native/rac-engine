@@ -182,6 +182,11 @@ the second one adds its light (or takes it) by that alpha. Here that is one draw
 | `clock` | 1de540 | the sea's |
 | `hero_state`, `fog_state`, `fog` | 1a71a4, 1c, 1d60f8 | |
 | `draw_count`, `draws`, `draw_mobys`, `function` | 1de390, 1e71c0, 1e72c0, 3a10e8 | for `find_pools` |
+| `later_count`, `later`, `later_mobys` | 1de388, 1e6dc0, 1e6ec0 | the game's list for after the shrubs, where the pools one sees through are |
+
+Compared with the game's own picture on level 2, the two pools put before the camera and their data changed four ways: the place and the
+pictures are the game's. Where they take light (+0x34 not 0: (Cd - Cs) Ad + Cd) the two differ on purpose: the game's renderer has no blend
+factor 1 + Ad and leaves it 1 (its `gs_draw.cpp`, `blend_state`), so it only darkens; the engine's shader works the sum out.
 
 ### What is left to the game's path on purpose
 

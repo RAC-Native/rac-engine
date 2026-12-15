@@ -261,6 +261,7 @@ bool SeaDrawer::begin_frame(int slot, const std::shared_ptr<const ParticleTextur
             device_.upload_image(image, 0, 0, bytes, 0);
             device_.sample(image);
             in[number].in.image = image, in[number].in.sampler.linear = in[number].in.sampler.anisotropic = 1;
+            in[number].in.sampler.clamp_u = in[number].in.sampler.clamp_v = 0;
         }
         device_.wait_idle();
         for (gpu::Image* i : why == nullptr ? images_ : images) device_.destroy(i);
