@@ -299,6 +299,6 @@ player answers it, on its own time, the other is heard and goes on through a loa
   that were 6 dB low beside them.
 - For RAC2 the thread that renders beside the game's calls `snd::RandUseGame()`, and so does the game's: one generator, in place of
   `RandShare`.
-- **To take it:** `tests/build/rac1/rac2-engine-sound.patch` (on rac2 `e275036`) and `tests/build/rac1/dl-engine-sound.patch` (on Deadlocked `e8bd894`), with an
+- **To take it:** `tests/build/rac2/sound.patch` (on rac2 `e275036`) and `tests/build/deadlocked/sound.patch` (on Deadlocked `e8bd894`), with an
   engine from `5fe3ba3` on. Their sound files compile against the module; neither game was built whole or run with it.
 - Next: the commands without the mailbox (SIF's batches of words), the streams read by the host.
