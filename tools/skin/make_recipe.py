@@ -10,6 +10,8 @@ load, on the texture the player dumped from their own disc.
                    [--name "Player 3"] [--author <who>] [--character hero] [--game rac1] [--slot 3]
 
 The original is the game's texture as the texture dump writes it (mods/_dump/textures/<hash>.png): the hash is its name.
+A painted texture a whole multiple of the original's size (2x: 512 x 512 over 256 x 256) is taken over the original with
+each texel repeated (the recipe's "scale").
 Writes <out>/<hash>.diff.png and adds the texture to <out>/skin.json (made if missing, other textures kept), then reads
 both back and checks that the recipe gives the painted texture exactly. Never commit the original or the painted PNG.
 """
@@ -26,6 +28,17 @@ def load_rgba(path):
     with open(path, "rb") as f:
         info = png.read(f.read())
     return info["width"], info["height"], b"".join(png.rgba_rows(info))
+
+
+def upscale(w, h, rgba, k):
+    """each texel repeated k x k (rac::skin::upscale)"""
+    if k == 1:
+        return rgba
+    rows = []
+    for y in range(h):
+        row = b"".join(rgba[(y * w + x) * 4:(y * w + x) * 4 + 4] * k for x in range(w))
+        rows.extend([row] * k)
+    return b"".join(rows)
 
 
 def make_diff(orig, painted):
@@ -54,10 +67,12 @@ def main(argv=None):
         ap.error("--texture: 16 hex digits")
     ow, oh, orig = load_rgba(a.original)
     pw, ph, painted = load_rgba(a.painted)
-    if (ow, oh) != (pw, ph):
-        print(f"make_recipe: the painted texture is {pw}x{ph}, the original {ow}x{oh}: paint it at the original's size",
-              file=sys.stderr)
+    k = pw // ow if ow and pw % ow == 0 else 0
+    if k < 1 or k > 8 or (ow * k, oh * k) != (pw, ph):
+        print(f"make_recipe: the painted texture is {pw}x{ph}, the original {ow}x{oh}: paint it at the original's size or "
+              "a whole multiple of it (up to 8)", file=sys.stderr)
         return 1
+    orig, ow, oh = upscale(ow, oh, orig, k), pw, ph
     if orig == painted:
         print("make_recipe: the painted texture is the original: nothing to do", file=sys.stderr)
         return 1
@@ -78,7 +93,10 @@ def main(argv=None):
                      ("slot_default", a.slot)):
         if val is not None:
             skin[key] = val
-    skin.setdefault("textures", {})[h] = {"diff": diff_name}
+    entry = {"diff": diff_name}
+    if k > 1:
+        entry["scale"] = k
+    skin.setdefault("textures", {})[h] = entry
     with open(sj, "w", encoding="utf-8") as f:
         json.dump(skin, f, indent=2)
         f.write("\n")
@@ -88,7 +106,7 @@ def main(argv=None):
     if (dw, dh) != (ow, oh) or apply_diff(orig, back) != painted:
         print("make_recipe: the written diff does not give the painted texture back", file=sys.stderr)
         return 1
-    print(f"make_recipe: {sj}: texture {h} as {diff_name} ({ow}x{oh}), checked")
+    print(f"make_recipe: {sj}: texture {h} as {diff_name} ({ow}x{oh}{f', the original x{k}' if k > 1 else ''}), checked")
     return 0
 
 

@@ -85,6 +85,25 @@ static void test_recipes() {
     files.diff = noise(8, 8, 3);
     CHECK(!apply(r, &orig, files, out, e));
 
+    // a painter's texture at twice the size: the original repeated 2 x 2, then the diff
+    {
+        const Image big = noise(74, 38, 4), up = upscale(orig, 2);
+        CHECK(up.w == 74 && up.h == 38 && up.rgba[0] == orig.rgba[0] && up.rgba[1] == orig.rgba[0] && up.rgba[74] == orig.rgba[0] &&
+              up.rgba[2] == orig.rgba[1]);
+        Image d2;
+        CHECK(make_diff(up, big, d2, e));
+        TextureRecipe rs;
+        rs.diff = "d";
+        rs.scale = 2;
+        RecipeImages fs;
+        fs.diff = d2;
+        CHECK(apply(rs, &orig, fs, out, e) && out == big);
+        Skin k;
+        CHECK(parse_skin(R"({"textures":{"00112233445566aa":{"diff":"d.png","scale":2}}})", k, e) && k.textures[0].scale == 2);
+        CHECK(!parse_skin(R"({"textures":{"00112233445566aa":{"diff":"d.png","scale":3.5}}})", k, e));
+        CHECK(!parse_skin(R"({"textures":{"00112233445566aa":{"diff":"d.png","scale":9}}})", k, e));
+    }
+
     // recolour by mask: region 1 changed, region 0 left alone, alpha kept
     Image grey{2, 1, {0x80404040u, 0x80404040u}};
     TextureRecipe rc;
