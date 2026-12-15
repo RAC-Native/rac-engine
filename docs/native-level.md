@@ -65,10 +65,7 @@ engine's 108 136 84, without 80 105 57).
 **The places in the picture are the game's.** A dump of level 2 in play has what the game's code worked out for its packets: 61 packets of
 28 things (classes 41 and 50), 2702 vertices, the same as the formula's to 0.0007, from 0.2 to 0.8 across the picture.
 
-Open: RAC3's own picture of that frame does not show it. Its round windows are what they are without the second time plus an even light, as
-strong as their alpha: that fits to 5 to 8 of 255, and the sphere's picture has a weight of 0.02 to 0.06 in it, where the engine's has its
-two bright spots and the texture on the disc is such a sphere. So what goes wrong comes after those places: the VU1 program, or how RAC3's
-renderer takes them or the texture. Not settled: the shot meant to go by the GS path came out the same to the bit, its switch had no effect.
+RAC3's own renderer did not show it in that frame: a bug of the game's, found there. Its original program's picture has the two bright spots.
 
 ### Pictures that move
 
@@ -125,6 +122,32 @@ says from where.
 
 Checked on level 1: the 105 records of textures are the disc's, and shadows written into the dump by hand come out round and lie on the
 ground. Neither dump has a live one, `read_quad` has not been run on a real call, and the fog goes by quad where the game's goes by corner.
+
+### The sea (RAC3)
+
+`rac/level/gc_sea.h`. Twelve levels have the code (2, 4, 5, 9, 12, 14, 17, 18, 19, 20, 22, 29): a moby whose draw function makes a fan of
+vertices to the horizon with a VU1 program of its own. Here the fan is made for the view it is given, so any shape of picture is covered.
+
+- Hook the function (level 2's 0x310500, a0 the moby) and do not run it: `read_sea` with *(moby + 0x68). Or `find_sea`, from the game's list
+  of what it draws between the ties and the shrubs.
+- `SeaDrawer::begin_frame` with the particles' textures (what it mirrors is the effects' number 100 + the moby's), `draw` after what
+  covers and before what mixes.
+
+| `SeaTables` | level 2 | |
+|---|---|---|
+| `waves` | 26ec00 | eight of 0x1c bytes |
+| `clock` | 1de540 | level 1's 0x1dfbc0 |
+| `shade` | 1e0154 | |
+| `draw_count`, `draws`, `draw_mobys`, `function` | 1de390, 1e71c0, 1e72c0, 310500 | for `find_sea` |
+
+**A bug in RAC3 to mind when comparing:** the generated code of that function does not know the jump table at 0x310964 (nor the one at
+0x31117c), so what follows runs without its floating point registers: the time is 0 and **the water stands still**, with no shade.
+The same in all twelve levels. Here it moves, as the original's code says.
+
+Checked: the eight waves' heights and phases at the fan's first point are the game's packet's, at time 0 (at most 0.0003
+radians off); the water's colour in two pictures of one place, not the same view to the pixel, 3 to 8 of 255 apart; `tests/level/sea.cpp`
+(every `run.sh`): no water without sea in 216 views. Not checked: the moving water against the original's, the bottom's picture and
+its shade (level 2's is covered by what it mirrors), the other levels, a mirrored level (0x1d5477), its time on a GPU.
 
 ### What is left to the game's path on purpose
 
@@ -226,3 +249,7 @@ those with `plain` set to the game, as RAC3's.
 
 `tests/level/run.sh <game> <sources> <a build's _deps> <iso> <level> <memory dump> <tables> [<GPU> <picture.ppm>]` loads the level from
 the dump, compares it with the disc and draws the frame outside the game.
+
+- A game that keeps the colours it lit leaves in the dump only what that frame lit: big ties seem missing (`leave_unlit`).
+  `LEVEL_UNLIT=1` draws them too, in the colours of no light.
+- On llvmpipe a triangle of the ground cut by the near plane or the picture's corner can come out black (`noperspective`): not the geometry.

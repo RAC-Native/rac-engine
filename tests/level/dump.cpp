@@ -8,6 +8,7 @@
 #include <rac/level/gc_mobys.h>
 #include <rac/level/gc_particles.h>
 #include <rac/level/gc_quads.h>
+#include <rac/level/gc_sea.h>
 #include <rac/level/gc_sky.h>
 #include <rac/level/level_drawer.h>
 #include <rac/level/world_frames.h>
@@ -49,6 +50,7 @@ struct MobyTables {
     std::uint32_t mobys = 0, moby_ring = 0, sky = 0;  // -> the mobys, 0x100 bytes each; -> the skinning records; -> the sky
     L::ParticleTables particles;
     L::QuadTables quads;
+    L::SeaTables sea;
 };
 bool tables(const char* path, L::GcTables& t, MobyTables& mobys) {
     std::ifstream f(path);
@@ -61,7 +63,7 @@ bool tables(const char* path, L::GcTables& t, MobyTables& mobys) {
     T(terrain), T(terrain_count), T(terrain_lods), T(terrain_most);
     T(zones), T(camera), T(projection), T(fog_colour), T(fog_step), T(fog_range), T(fog_clear);
 #undef T
-    mobys = {v["mobys"], v["moby_ring"], v["sky"], {v["particles"], v["particle_last"], v["particle_far"], v["particle_sine"]}, {v["shadow_count"], v["shadows"], v["quad_textures"], 0}};
+    mobys = {v["mobys"], v["moby_ring"], v["sky"], {v["particles"], v["particle_last"], v["particle_far"], v["particle_sine"]}, {v["shadow_count"], v["shadows"], v["quad_textures"], 0}, {v["sea_waves"], v["clock"], v["sea_shade"], v["draw_count"], v["draws"], v["draw_mobys"], v["sea"]}};
     return !v.empty();
 }
 
@@ -274,6 +276,7 @@ SkyOf sky_of(const F::LevelCore& k, std::span<const std::uint8_t> memory, const 
 struct Particles {
     std::shared_ptr<const L::ParticleTextures> textures;
     std::vector<EffectQuad> quads;
+    std::optional<L::Sea> sea;
 };
 Particles particles_of(const F::LevelCore& k, std::span<const std::uint8_t> memory, const MobyTables& t, const View& view) {
     Particles p;
@@ -298,6 +301,12 @@ Particles particles_of(const F::LevelCore& k, std::span<const std::uint8_t> memo
     for (const auto& i : p.textures->all) none += i.px.empty();
     for (const EffectQuad& q : p.quads) no_texture += q.texture >= 0 && (static_cast<std::size_t>(q.texture) >= p.textures->all.size() || p.textures->all[static_cast<std::size_t>(q.texture)].px.empty());
     std::printf("particles: %zu textures (%zu not on the disc), %zu in the view's depths, %zu mixed in another way, %zu of no texture\n", p.textures->all.size(), none, p.quads.size(), unknown, no_texture);
+    if (p.sea = L::find_sea(memory, t.sea, *p.textures); p.sea) {
+        std::vector<SurfaceVertex> vertices;
+        std::vector<SurfaceBatch> batches;
+        L::make_sea(*p.sea, view, vertices, batches);
+        std::printf("sea: at %.2f, mirrors texture %d, %zu layers, %zu triangles\n", static_cast<double>(p.sea->height), p.sea->mirrored.texture, batches.size(), vertices.size() / 3);
+    }
     return p;
 }
 
@@ -322,6 +331,7 @@ int draw(L::GcLevel& g, const Mobys& mobys, const SkyOf& sky, const Particles& p
         L::MobyDrawer moby_drawer(*dev, scene_shader_ids(1).world, scene_shader_ids(1).object, 2);
         L::SkyDrawer sky_drawer(*dev, scene_shader_ids(1).sky, 2);
         L::ParticleDrawer particle_drawer(*dev, scene_shader_ids(1).effect, 2);
+        L::SeaDrawer sea_drawer(*dev, scene_shader_ids(1).surface, 2);
         L::WorldFrames frames;
         for (std::uint32_t f = 1; f <= 3; ++f) {  // (the first loads)
             L::WorldFrame frame;
@@ -337,12 +347,13 @@ int draw(L::GcLevel& g, const Mobys& mobys, const SkyOf& sky, const Particles& p
             const bool has_sky = good && !sky.parts.empty();
             if (has_sky && !sky_drawer.begin_frame(slot, sky.scene, sky.parts, error)) std::printf("the sky is not drawn: %s\n", error.c_str()), rc = 1;
             if (good && !particle_drawer.begin_frame(slot, particles.textures, particles.quads, error)) std::printf("the particles are not drawn: %s\n", error.c_str()), rc = 1;
+            if (good && !sea_drawer.begin_frame(slot, particles.textures, particles.sea ? &*particles.sea : nullptr, view, error)) std::printf("the sea is not drawn: %s\n", error.c_str()), rc = 1;
             if (!good) return std::printf("not drawn: %s\n", error.c_str()), 1;
             const float clear[4] = {view.fog_colour.x, view.fog_colour.y, view.fog_colour.z, 1}, far = 0;
             dev->begin_rendering(colour, depth, clear, &far);
             dev->set_viewport(0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1);
             dev->set_scissor({0, 0, w, h});
-            const bool drew = drawer.draw(taken->frame.view, taken->frame.list, [&] { return !has_sky || sky_drawer.draw(view); }) && moby_drawer.draw(view, mobys.list) && particle_drawer.draw(view);
+            const bool drew = drawer.draw(taken->frame.view, taken->frame.list, [&] { return !has_sky || sky_drawer.draw(view); }) && moby_drawer.draw(view, mobys.list) && sea_drawer.draw(view) && particle_drawer.draw(view);
             dev->end_rendering();
             dev->read_image(colour, back, 0);
             const double cpu = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -478,7 +489,8 @@ int main(int argc, char** argv) {
         if (++missed <= 10) std::printf("tie %u of class %u: lit by the game, not in view here\n", i, g.tie_class_of(i));
     }
     std::printf("%zu ties lit by the game and not in view here\n", missed);
-    const std::size_t all = list.items.size(), left = g.leave_unlit(list);
+    // (a game that keeps what it lit leaves here only what this frame lit: LEVEL_UNLIT=1 draws the rest too, in the colours of no light)
+    const std::size_t all = list.items.size(), left = std::getenv("LEVEL_UNLIT") != nullptr ? 0 : g.leave_unlit(list);
     std::printf("%zu things in view, %zu ties of them never lit\n", all, left);
     check(all != 0, "something is in view");
     const Mobys mobys = mobys_of(k, memory, moby_tables, own, view);
