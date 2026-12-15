@@ -1,7 +1,6 @@
 // rac/ps2/snd989_iop.h, group iop, rac1's form (6893276f; docs/a5.md "Groups")
-// The IOP side of 989snd, on the host: the command server (0x123456) and the bank loader
-// (0x123457) the EE library (src/game/lib/snd989) calls by SIF RPC, run on OpenGOAL's 989snd
-// reimplementation (third_party/989snd).
+// 989snd's driver on the host: the commands and the bank loads the game's library (src/game/lib/snd989) gives it, called
+// as functions (on the PS2 an IOP module's two SIF RPC servers), run on OpenGOAL's 989snd reimplementation.
 //
 // Two copies of it run (ADR 0013):
 // - the game's IOP: the one the EE talks to. Its replies and its state (a sound still playing, a stream's time left)
@@ -22,7 +21,14 @@
 
 namespace RAC_PS2_NS {
 
-void snd989_iop_start();  // the servers registered with the SIF RPC layer
+void snd989_iop_start();  // the driver made
+// One command now: its argument words (the rest 0), its reply. After a batch of them, or one alone: snd989_commands_end (the streams
+// read on, the mirror told).
+int32_t snd989_command(uint32_t id, const uint32_t* words, uint32_t n);
+void snd989_commands_end();
+// A bank from the disc (sector, byte offset), or in the game's memory: its handle, 0 when there is none
+uint32_t snd989_bank_load_disc(uint32_t lsn, uint32_t offset);
+uint32_t snd989_bank_load_ee(uint32_t addr);
 // The calling thread runs the game's IOP (the main thread; the game thread, runtime/ee/game_thread.h): its sound's random
 // numbers are the game's one sequence, whatever thread runs a game frame (the mirror's thread keeps its own).
 void snd989_rand_use_game();

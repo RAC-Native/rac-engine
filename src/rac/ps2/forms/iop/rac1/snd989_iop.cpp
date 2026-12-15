@@ -7,8 +7,7 @@
 //   0x19 still playing (handle) -> the handle or 0;  0x15 stop (handle);  0x18 stop all
 //   0x09 master volume (group, vol);  0x06 unload bank (handle);  0x08 resolve cross references
 // The VAG streams' commands (0x00, 0x2a..0x38, 0x4f; 0x15 / 0x19 / 0x21 on a stream handle) go to
-// snd989_stream.cpp. Commands not matched yet answer 0 and are reported once. Loader 0x57: load the bank at an EE
-// address -> its handle.
+// snd989_stream.cpp. Commands not matched yet answer 0 and are reported once.
 //
 // The host's mirror (ADR 0013): the game's IOP records what it is given (each command's argument words and its reply,
 // each bank loaded, the end of each batch, each vsync) into a queue the audio thread replays on a second 989snd. Played
@@ -25,7 +24,6 @@
 #include <cstdint>  // (the game's movies: their functions declared below)
 #include <rac/ps2/ns.h>  // (the game's disc: its functions declared below)
 #include <rac/ps2/ee_memory.h>
-#include <rac/ps2/sif_rpc.h>
 
 #include "game/sound/989snd/player.h"
 #include "game/sound/989snd/util.h"
@@ -59,7 +57,6 @@ bool g_snd989_trace = std::getenv(RAC_ENV("SND_TRACE")) != nullptr;
 void (*g_snd989_bank_filter)(std::vector<uint8_t>& bank) = nullptr;
 
 namespace {
-constexpr uint32_t CMD_SERVER = 0x123456, LOADER_SERVER = 0x123457;
 constexpr int kArgWords = 16;  // (the longest command, 0x2c, has 7)
 
 // One IOP's 989snd: the game's, or the host's mirror.
@@ -328,54 +325,6 @@ void movie_add_multi(int16_t* multi, int channels, const int16_t* movie, int mov
         }
 }
 
-// The command server: 0x4d a batch (word 0 the count, then u16 id, u16 size, the data padded
-// to words), its replies [-1, results..., -1]; any other function one command, reply [-1, r, -1].
-void cmd_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint32_t rsize) {
-    (void)ssize;
-    (void)rsize;
-    Iop& io = game();
-    const bool rec = g_rec.on.load(std::memory_order_relaxed);
-    struct Refill {  // the streams' reader after the call (each frame's batch)
-        Iop& io;
-        bool rec;
-        ~Refill() {
-            {
-                std::scoped_lock lock(io.render_lock);
-                snd989_stream_update(io.streams);
-            }
-            if (rec) record(Op{Op::Batch});
-        }
-    } refill{io, rec};
-    // one command: its argument words copied from the EE's buffer (the handlers read at most 7), run, recorded with its
-    // reply
-    auto one = [&](uint32_t id, uint32_t at) {
-        Op op;
-        op.id = id;
-        for (uint32_t i = 0; i < kArgWords; ++i) op.w[i] = ee_read<uint32_t>(at + i * 4);
-        op.reply = command(io, id, op.w);
-        const int32_t r = op.reply;
-        const uint32_t bank = op.w[0], sound = op.w[1];
-        if (rec) record(std::move(op));
-        if (id == 0x11) host_play_done(bank, sound, static_cast<uint32_t>(r));  // (after its record: the mirror's handle known)
-        return r;
-    };
-    if (fno == 0x4d) {
-        const uint32_t n = ee_read<uint32_t>(send);
-        uint32_t p = send + 4;
-        for (uint32_t i = 0; i < n; ++i) {
-            const uint32_t id = ee_read<uint16_t>(p), size = ee_read<uint16_t>(p + 2);
-            ee_write<uint32_t>(recv + 4 + i * 4, static_cast<uint32_t>(one(id, p + 4)));
-            p += 4 + ((size + 3) & ~3u);
-        }
-        ee_write<uint32_t>(recv, 0xffffffffu);
-        ee_write<uint32_t>(recv + 4 + n * 4, 0xffffffffu);
-        return;
-    }
-    ee_write<uint32_t>(recv + 4, static_cast<uint32_t>(one(fno, send)));
-    ee_write<uint32_t>(recv, 0xffffffffu);
-    ee_write<uint32_t>(recv + 8, 0xffffffffu);
-}
-
 // A bank handed to the driver (a 989snd file: type, chunk count, {offset, size} per chunk): its
 // handle, 0 when it is not a bank. Recorded for the mirror.
 uint32_t bank_load(std::vector<u8> d, const char* where, uint32_t at) {
@@ -396,55 +345,60 @@ uint32_t bank_load(std::vector<u8> d, const char* where, uint32_t at) {
     return handle;
 }
 
-// The loader: 0x57 the bank at the EE address in the send buffer; 3 the bank on the disc at the
-// sector and byte offset in the send buffer (snd_BankLoadByLoc, the title's bank);
-// its handle to the receive buffer, 0 when it is not a bank.
-void loader_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint32_t rsize) {
-    (void)ssize;
-    (void)rsize;
-    uint32_t handle = 0;
-    auto word = [](uint32_t a) { return ee_read<uint32_t>(a); };
-    if (fno == 3) {
-        const uint32_t lsn = word(send), off = word(send + 4);
-        std::vector<u8> head(2048 * 2);
-        if (disc_read(lsn + off / 2048, 2, head.data())) {
-            const uint32_t o = off % 2048;
-            uint32_t chunks = 0;
-            std::memcpy(&chunks, &head[o + 4], 4);
-            uint32_t end = 8 + chunks * 8;
-            for (uint32_t i = 0; i < chunks && i < 8 && o + 16 + i * 8 <= head.size(); ++i) {
-                uint32_t co = 0, cs = 0;
-                std::memcpy(&co, &head[o + 8 + i * 8], 4);
-                std::memcpy(&cs, &head[o + 12 + i * 8], 4);
-                end = std::max(end, co + cs);
-            }
-            std::vector<u8> all(((o + end + 2047) / 2048) * 2048);
-            if (disc_read(lsn + off / 2048, static_cast<uint32_t>(all.size() / 2048), all.data())) {
-                std::vector<u8> d(all.begin() + o, all.begin() + o + end);
-                handle = bank_load(d, "sector", lsn);
-            }
-        }
-    } else if (fno == 0x57) {
-        const uint32_t addr = word(send);
-        const uint32_t chunks = word(addr + 4);
-        uint32_t end = 8 + chunks * 8;
-        for (uint32_t i = 0; i < chunks && i < 8; ++i) end = std::max(end, word(addr + 8 + i * 8) + word(addr + 12 + i * 8));
-        std::vector<u8> d(end);
-        for (uint32_t i = 0; i < end; ++i) d[i] = ee_read<uint8_t>(addr + i);
-        if (g_snd989_bank_filter != nullptr) g_snd989_bank_filter(d);  // (the host's: another release's bank)
-        handle = bank_load(d, "EE", addr);
-    } else if (game().reported.insert(0x10000 | fno).second) {
-        std::fprintf(stderr, "[989snd] loader function 0x%x not handled\n", fno);
-    }
-    ee_write<uint32_t>(recv, handle);
-}
-
 void make(Iop& io) {
     std::scoped_lock lock(io.render_lock);
     if (!io.player) io.player = std::make_unique<snd::Player>();
     if (io.streams == nullptr) io.streams = snd989_streams(io.mirror);
 }
 }  // namespace
+
+// orig: (host) see snd989_iop.h
+int32_t snd989_command(uint32_t id, const uint32_t* words, uint32_t n) {
+    Op op;
+    op.id = id;
+    std::copy_n(words, std::min(n, static_cast<uint32_t>(kArgWords)), op.w);
+    const int32_t r = op.reply = command(game(), id, op.w);
+    const uint32_t bank = op.w[0], sound = op.w[1];
+    if (g_rec.on.load(std::memory_order_relaxed)) record(std::move(op));
+    if (id == 0x11) host_play_done(bank, sound, static_cast<uint32_t>(r));  // (after its record: the mirror's handle known)
+    return r;
+}
+
+// orig: (host) see snd989_iop.h
+void snd989_commands_end() {
+    Iop& io = game();
+    {
+        std::scoped_lock lock(io.render_lock);
+        snd989_stream_update(io.streams);
+    }
+    if (g_rec.on.load(std::memory_order_relaxed)) record(Op{Op::Batch});
+}
+
+// orig: (host) see snd989_iop.h
+uint32_t snd989_bank_load_disc(uint32_t lsn, uint32_t off) {
+    std::vector<u8> head(2048 * 2);
+    if (!disc_read(lsn + off / 2048, 2, head.data())) return 0;
+    const uint32_t o = off % 2048;
+    const auto word = [&head](uint32_t at) { return head[at] | static_cast<uint32_t>(head[at + 1]) << 8 | static_cast<uint32_t>(head[at + 2]) << 16 | static_cast<uint32_t>(head[at + 3]) << 24; };
+    const uint32_t chunks = word(o + 4);
+    uint32_t end = 8 + chunks * 8;
+    for (uint32_t i = 0; i < chunks && i < 8 && o + 16 + i * 8 <= head.size(); ++i) end = std::max(end, word(o + 8 + i * 8) + word(o + 12 + i * 8));
+    std::vector<u8> all(((o + end + 2047) / 2048) * 2048);
+    if (!disc_read(lsn + off / 2048, static_cast<uint32_t>(all.size() / 2048), all.data())) return 0;
+    return bank_load(std::vector<u8>(all.begin() + o, all.begin() + o + end), "sector", lsn);
+}
+
+// orig: (host) see snd989_iop.h
+uint32_t snd989_bank_load_ee(uint32_t addr) {
+    const auto word = [](uint32_t a) { return ee_read<uint32_t>(a); };
+    const uint32_t chunks = word(addr + 4);
+    uint32_t end = 8 + chunks * 8;
+    for (uint32_t i = 0; i < chunks && i < 8; ++i) end = std::max(end, word(addr + 8 + i * 8) + word(addr + 12 + i * 8));
+    std::vector<u8> d(end);
+    for (uint32_t i = 0; i < end; ++i) d[i] = ee_read<uint8_t>(addr + i);
+    if (g_snd989_bank_filter != nullptr) g_snd989_bank_filter(d);  // (the host's: another release's bank)
+    return bank_load(std::move(d), "EE", addr);
+}
 
 // orig: (host) see snd989_iop.h
 void snd989_rand_use_game() { snd::RandUseGame(); }
@@ -481,8 +435,6 @@ void snd989_host_play_sent(uint32_t bank, uint32_t sound) {
 
 void snd989_iop_start() {
     make(game());
-    sif_rpc_register(CMD_SERVER, cmd_server);
-    sif_rpc_register(LOADER_SERVER, loader_server);
 }
 
 void snd989_iop_stop() {
