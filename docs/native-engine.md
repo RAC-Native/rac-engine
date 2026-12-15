@@ -334,7 +334,8 @@ model of the GS). `rac/movie/movie.h` (module `movie`, opt-in) is one native pla
   in one picture of 97 (on llvmpipe, no validation error). Each disc's first movie: its tracks, whole. No error of the thread or address
   sanitizer on two of RAC1's, left halfway, cut short or with a read that fails.
 - On the game's thread the stand-in's pictures cost 1.1 to 1.3 ms each there (two cores of a busy machine); handing one to the GPU under
-  0.2 ms. On the 890M 0.67 and 0.48 ms, the mean of few pictures (61), the first one's pipeline in it: to be measured better. The decoding is on the movie's thread now, so `at` only waits when it is behind.
+  0.2 ms. On the 890M (RADV, six of RAC1's movies, 61 pictures handed over) 0.67 ms before and 0.04 now,
+  nine in ten under 0.06; the first one takes 5 ms, its pipeline made then. The GPU's own time was not measured. The decoding is on the movie's thread now, so `at` only waits when it is behind.
 
 | To take it | |
 |---|---|
