@@ -46,9 +46,12 @@ Options
 - **Presets**: New Game's Original / Modern (rac1) picks the tab and its rows; nothing else changes.
 - **Split screen**: players 2..4 open only Controls in their pause menu (Daino 2026-12-12: P2-4 only controls and
   non-graphic tweaks); each player has their own Controller, Style, Buttons and Feedback.
-- **Saves**: rac1's `save<N>.pc` ids stay readable (Aiming 2, Movement 3, Vibration 6, Triggers 9). Open: does the style
-  belong to the player (like the pad and the bindings) or to the playthrough (as rac1's rows today)? Proposed: the
-  player's, since it is a preference of the hands; a save still records it for old builds.
+- **Saves and profiles** (Daino, 2026-12-15): the style (and the rest of Controls) belongs to the **player's profile**
+  and is **also stored in the save** for the profiles playing it. Single player: the profile's settings, written with the
+  save. Co-op (local or online): a save records each profile that played (say Daino and his guest Pippo) with its
+  settings; loading it gives each profile present its own settings back, and a profile that is not there this time is
+  simply not loaded (no one else takes its settings). rac1's `save<N>.pc` ids stay readable (Aiming 2, Movement 3,
+  Vibration 6, Triggers 9): an old save's rows become player 1's profile settings.
 
 ## 4. Where it lives
 

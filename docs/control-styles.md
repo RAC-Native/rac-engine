@@ -195,8 +195,10 @@ Later. Its lock-strafe is already "Modern, Centred" in spirit; the adapter maps 
 - The style changes the simulation (the strafe, the shots' direction), so in a synced session every machine must know
   every player's style: it travels with the player in the lobby, as rac1's host settings do today (multiplayer-modes.md
   13.2), but per player. Until that lands rac1 keeps "the host's for all".
-- Saves: rac1 keeps its `save<N>.pc` ids; per-player options in saves follow the save compatibility design Daino
-  approved (2026-12-13).
+- Profiles and saves (Daino, 2026-12-15): the style belongs to the player's profile and is also written in the save
+  for each profile in it; loading a co-op save restores the styles of the profiles present, a missing one is skipped
+  ([options-menu.md](options-menu.md) section 3). rac1 keeps reading its `save<N>.pc` ids, as player 1's. The rest of
+  the per-player save format follows the save compatibility design Daino approved (2026-12-13).
 
 ## 7. Steps
 
