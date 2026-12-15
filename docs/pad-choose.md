@@ -57,7 +57,16 @@ listen with its mute and swap, a stick resting off centre, the saved text.
 
 ## 5. Games
 
-- rac3: host_pad.cpp reads every pad through the chooser; Controls page row "Controller" (section to be filled with its
-  commit).
-- rac1: Controls page row "Controller" (single player); split screen's Controllers page to move onto the chooser.
-- rac2, Deadlocked: next.
+Each game includes `<rac/pad/choose.h>` under `__has_include`: with an engine pin that lacks it the game keeps its old rule,
+so a game branch builds before or after its pin moves. The row is live once the pin has this module.
+
+| game | branch | what |
+|---|---|---|
+| rac1 | claude/project-thread-lmveeo (from native/1.0) | Options > Controls > **Controller** (after Device): left / right Auto or a pad, Cross "Press a button"; `pads.txt` beside controls.txt; texts in the page's four tables |
+| rac2 | claude/project-thread-lmveeo (from native/1.0) | Options > PC Controls > **Controller**, the same; takes the module `pad` |
+| rac3 | claude/project-thread-lmveeo (from main) | Pause > Options > Controls > **Controller**, the same; five languages |
+| Deadlocked | claude/project-thread-lmveeo (from native/engine) | no options page yet: every pad opened, Auto (the one pressed last), `DL_PAD=<name part>`; takes the module `pad` |
+
+Next: rac1's split screen (local/split-screen, docs/multiplayer-menus.md G3b's Controllers page) onto the chooser's
+players 2..4 (`set_players`, `listen`, swaps), so a pad chosen for player 1 in Controls and the split screen's assignment
+are one thing.
