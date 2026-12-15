@@ -50,6 +50,7 @@ It is on `engine-1.0`.
 |----------|----------------|--------|
 | [modding.md](modding.md) | How the engine loads content that is not the disc's: mods, levels, the SDK, the editor's design | `design/modding` |
 | [`sdk/README.md`](../sdk/README.md) | What a mod's code is written against: the per-game profiles | `design/modding` |
+| [skins.md](skins.md) | Skins for all four games' heroes, per player and online: design and plan (not built yet) | `claude/project-thread-qqsctj` |
 
 ## How these documents are kept
 

@@ -1,0 +1,148 @@
+# Skins: one engine system for all four games
+
+Status: **design**, 2026-12-15. Nothing here is built yet. Asked by Daino on 2026-12-15 after Anya posted three prototype
+multiplayer skins in rac1 issue #202 ("call for MP testers"). Branch `claude/project-thread-qqsctj`, from `engine-1.0` 0409424.
+
+## Why
+
+A skin changes how a player's character looks and nothing else. Today:
+
+| Game | What the original has | What our port does with it | Engine side |
+|------|----------------------|----------------------------|-------------|
+| RAC1 | no skins | texture packs by content hash (`mods/<m>/textures/<hash>.png`, `src/game/render/texture_mods.*`): global, every copy of a texture changes, so every Ratchet changes together | none (`docs/modding.md` lists the texture pack as rac1's own) |
+| RAC2 | armour sets that change Ratchet's look as he buys them (a different model for the hero) | the game's own code, recompiled; nothing native knows about it | none |
+| RAC3 | skins in single player (unlocked, chosen in the game's menus) and character skins in multiplayer | the game's own code, recompiled; nothing native knows about it | none |
+| Deadlocked | skins in single player, co-op and multiplayer | the game's own code, recompiled; nothing native knows about it | none |
+
+The "original" column is what the games themselves offer, as players know them; where in each game's code the choice is
+made is not located yet (step S5). A search of the five repositories (2026-12-15: rac-engine `engine-1.0`, `design/native`, `net`; rac1 `main`; rac2 `polish`;
+rac3 `wip/view-once`; Deadlocked `main`) finds no skin or costume code of ours anywhere: every "skin" in the code is
+*skinning* (posing a mesh by its joints). So the skins of RAC2, RAC3 and Deadlocked work only because the original's code
+runs; RAC1 has none; and no game can give one player a look different from another's except through the original's own
+multiplayer code.
+
+What Daino wants: one skin system in the engine, so a skin can be put on any game's hero, RAC1 and RAC2 included, and in
+online play every player sees the others' skins.
+
+## What Anya posted
+
+Three 512 x 512 images on rac1 #202 (2026-12-15 12:43Z): `pseudorivet`, `toastyplayer3`, `fadedplayer4`. In her words they
+are prototype multiplayer skins that "should load fine as long as the player model uses these UVs overwriting Ratchet's
+base": each is a full replacement of Ratchet's body texture, painted on his UV layout, one per extra player (players 2, 3, 4).
+So the first kind of skin the engine must take is exactly this: **a texture painted on the hero's existing UVs, for one
+player**. They are her work and stay hers: not committed here; a skin pack for testing is installed as a mod.
+
+## The model
+
+A **skin** is a named set of changes to one character model, applied to some objects and not others:
+
+1. **Texture skin** (first, covers Anya's): for a model, a list of `texture -> replacement image` pairs. The texture is named
+   by the content hash rac1's texture packs already use (FNV-1a 64 over width, height and the decoded RGBA, as
+   `texture_mods.h`), so the existing dump (`RAC1_TEX_DUMP`) is how a painter finds Ratchet's textures and their UVs.
+2. **Tint skin**: colours only, for the model's tinted parts (`Object::tint`, already in the scene contract) and an overall
+   multiply. Cheap, needs no art: the default way to tell players apart when no skin is installed.
+3. **Model skin** (later): another mesh on the same skeleton (the originals' own armours and skins are this kind). Needs the
+   cooked models of `docs/modding.md` (`tools/cook/models.py`) and the same joint count and order.
+
+The difference from a texture pack: a texture pack changes a texture **everywhere**; a skin changes it **on the objects it is
+put on** (player 2's Ratchet and not player 1's).
+
+### Files
+
+A skin is a folder in a mod (`rac::content` finds it, with the mods' priority rules):
+
+```
+mods/<mod>/skins/<id>/skin.json
+mods/<mod>/skins/<id>/<anything>.png
+```
+
+```json
+{
+  "name": "Pseudo Rivet",
+  "game": "rac1",
+  "character": "hero",
+  "author": "...",
+  "textures": { "3f2a9c...": "body.png" },
+  "tint": "ffffff",
+  "slot_default": 2
+}
+```
+
+- `character` is a name the game gives (`hero`, later `clank`, `qwark`, multiplayer characters): the game maps it to its
+  model(s), so a skin does not name a game's internal class numbers.
+- `game` may be a list, or `"*"` for a tint-only skin.
+- `slot_default`: optional, the player number this skin is put on when the player has chosen none (Anya's three: 2, 3, 4).
+- A skin's identity online is its id and the hash of its files (`stamp`), as the mods' stamps in `modding.md`.
+
+## Engine side
+
+New module `rac::skin` (`src/rac/skin/`), no game code in it:
+
+- `Catalog`: reads the skins of the mods that are on, checks them (sizes, power of two or not, the hash names well formed,
+  `character` known to the game), keeps the decoded images with their mip chains (the `Image` of `texture_mods.h`, moved
+  into the engine). Lists them for the menus.
+- `Assignment`: which skin each player (and each object key) wears: `set(player, skin_id)`, `skin_of(object_key)`. The game
+  says which objects are which player's hero; the engine does not guess.
+- The lookup the renderers call: `const Image* replace(skin, texture_hash)`, and `tint_of(skin)`. Without skins on, one
+  branch and nothing else (vanilla stays byte-identical).
+
+Where it plugs in, by renderer:
+
+1. **Native object renderer** (`rac::scene::ObjectRenderer`, `design/native`, N3): `Object` gets `std::uint16_t skin` (0:
+   none). The renderer builds, once per skin and model, a second texture range for the replaced textures (their layers in
+   the texture array), and an object with a skin reads those layers. One more draw group per (model, skin) in use: at most
+   4 players, so at most 4 more groups. This is the target: RAC1 is the first game on it (`integ/rac1-scene`).
+2. **MRP renderers of today** (rac1 `mrp_moby_renderer`, rac2/rac3/Deadlocked MRP on `rac::gs_gpu`): until each game's
+   objects are on the native renderer, the moby draw that already looks a texture up by hash for texture packs asks the skin
+   of the moby being drawn first. Same hash, same image type: the texture pack code becomes the "no skin" case of the skin
+   lookup.
+3. **The faithful (GS-emulated) path** gets no skins: it draws the original.
+
+### Games
+
+Each game gives the engine three small things (its adapter, in the game's repo):
+
+| | RAC1 | RAC2 | RAC3 | Deadlocked |
+|-|------|------|------|------------|
+| which objects are player N's hero | each hero's moby, from the multi-hero work (to confirm where it is kept) | to find (single player: one hero) | its multiplayer player table (`docs/reversing/multiplayer.md`) | its player table |
+| `character` -> models | `hero` -> Ratchet's class | `hero` -> Ratchet's class and the armour classes | `hero` + its MP characters | the same |
+| the original's skins | none | armours: kept as they are; a skin is put over whatever armour is worn | kept as they are; a texture skin applies to the skin model in use if its hashes match, else is skipped (logged) | as RAC3 |
+
+The original's own skin choice stays the game's (RAC3's and Deadlocked's menus, RAC2's armour). Making the originals' skins
+selectable from the engine's menu (for example RAC3's skins in RAC1) is the model-skin step and the cross-game assets of
+`modding.md`, not the first step.
+
+### Online and split screen
+
+- A skin is cosmetic: it never enters the simulation, so it does not touch lockstep or the RAM checks.
+- Each player's choice travels with their name in the lobby (`rac::net` lobby: `local_names` becomes a list of
+  `{name, skin_id, skin_stamp}`; a protocol version bump).
+- A peer that has the same skin (same stamp) shows it; one that has not shows that player's default (`slot_default` or the
+  tint for that player number) and says so in the lobby row. Sending the skin's files to the peers (a few hundred KB) is a
+  later step, through the host, with a size cap.
+- Split screen: one catalog, one assignment per local player; the same.
+
+### Menus
+
+Real game menus, the game's style (Daino's rule for online UI): a "Skin" choice in the multiplayer lobby screen per local
+player, and in single player in the options. Not in the debug menu (the debug menu may list and reload skins for painters).
+
+## Plan
+
+| Step | What | Where | Check |
+|------|------|-------|-------|
+| S0 | this document; Daino's OK | rac-engine | - |
+| S1 | `rac::skin` module: catalog, `skin.json`, image decode and mips (texture_mods' `Image` moved in), assignment; unit tests on files | rac-engine | tests on made-up skins (no game assets) |
+| S2 | RAC1, MRP path: per-moby skin lookup beside the texture packs; player N's hero gets skin N; `RAC1_SKIN_P<n>=<id>` for testing | rac1 work branch | rac1 smoke + texture-pack tour byte-identical with skins off; Anya's three on players 2-4 in a split-screen run (her files, installed locally, never committed) |
+| S3 | lobby carries `{name, skin}`; online peers see each other's skins | rac-engine `net`, rac1 | 2-window online run |
+| S4 | the native object renderer's `Object::skin` | rac-engine `design/native` | `tests/scene` with a made-up skin |
+| S5 | RAC3, Deadlocked, RAC2 adapters (which object is whose hero) | their work branches | a smoke run each |
+| S6 | menus in the game's style | per game | Daino plays |
+| S7 | model skins and cross-game skins | rac-engine, with M8 of `modding.md` | - |
+
+## Open questions for Daino
+
+1. Single player too, or multiplayer only at first? (Proposed: both, the same file; single player picks one skin for the hero.)
+2. Should a player without a skin get a colour tint by player number, so four Ratchets are told apart? (Proposed: yes, off
+   in single player.)
+3. Anya's skins: shipped as a bundled mod (like Daino's Arena) once she agrees, or kept as a separate download?
