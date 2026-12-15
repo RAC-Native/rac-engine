@@ -29,6 +29,7 @@ struct MobyVertex {
 struct MobyPart {                        // the triangles of one texture, in the order they are drawn
     std::int32_t texture = -1;           // the class's local texture; -1: none (what was drawn before has it)
     TextureUse use;
+    std::uint32_t packet = 0;            // the detail's packet they are of
     std::vector<std::uint32_t> indices;  // three a triangle, in the detail's vertices
 };
 struct MobyDetail {

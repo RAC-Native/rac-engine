@@ -13,4 +13,5 @@ ${CC:-cc} -O1 $I -DVK_NO_PROTOTYPES -c "$deps/volk-src/volk.c" -o "$W/volk.o"
 lib() { find "$W" -name "librac_$1.a"; }
 ${CXX:-g++} -std=c++20 -O2 -w $I -DVK_NO_PROTOTYPES -DRAC_GPU_VK_STANDALONE -DGAME_NS=$ns "$here/dump.cpp" "$dir/src/formats/level_container.cpp" "$engine/src/rac/vk/gpu_vk_device.cpp" \
     "$W/volk.o" $(lib level) $(lib scene_shaders) $(lib scene) $(lib formats) $(lib io) $(lib platform) -o "$W/dump" -ldl -pthread
+[ -z "${LEVEL_BIN:-}" ] || cp "$W/dump" "$LEVEL_BIN"  # (kept, to run it again without building)
 "$W/dump" "$game" "$iso" "$level" "$dump" "$tables" ${gpu:+"$gpu" "$to"}

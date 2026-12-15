@@ -13,6 +13,11 @@
 
 namespace rac::level {
 
+// (LevelDrawer's and MobyDrawer's) `mesh`'s textures as images, filled from `staging`, which the GPU reads until the slot comes again.
+// False: no memory, what was made is in both
+bool upload_textures(gpu::Device& device, const MeshBuilder& mesh, const Textures& all, std::vector<gpu::Image*>& images, std::vector<gpu::Buffer*>& staging,
+                     std::vector<scene::Texture>& textures);
+
 class LevelDrawer {
 public:
     // `first`: where the device's table has WorldShader's (rac/scene/shaders.h: scene_shader_ids().world); `slots`: the device's

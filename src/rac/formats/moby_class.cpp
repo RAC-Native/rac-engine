@@ -102,7 +102,7 @@ const char* read_vertices(Bytes& in, std::size_t d, std::size_t size, Skinning& 
 }
 
 // A packet's VIF list: its vertices' texture coordinates, the strips, the registers of the textures in it
-const char* read_packet(Bytes& in, std::size_t vif, std::size_t vif_size, std::size_t data, std::size_t data_size, Skinning& skin, std::int32_t& bound, TextureUse& bound_use, MobyDetail& out) {
+const char* read_packet(Bytes& in, std::size_t vif, std::size_t vif_size, std::size_t data, std::size_t data_size, Skinning& skin, std::int32_t& bound, TextureUse& bound_use, std::uint32_t packet, MobyDetail& out) {
     const std::size_t first = out.vertices.size();
     if (data_size == 0) return nullptr;
     if (const char* why = read_vertices(in, data, data_size, skin, out.vertices)) return why;
@@ -137,8 +137,8 @@ const char* read_packet(Bytes& in, std::size_t vif, std::size_t vif_size, std::s
     std::uint32_t run[3] = {}, length = 0;
     MobyPart* part = nullptr;
     const auto take_part = [&] {
-        if (out.parts.empty() || out.parts.back().texture != bound || out.parts.back().use.clamp != bound_use.clamp || out.parts.back().use.levels != bound_use.levels) {
-            out.parts.push_back({bound, bound_use, {}});
+        if (out.parts.empty() || out.parts.back().packet != packet || out.parts.back().texture != bound || out.parts.back().use.clamp != bound_use.clamp || out.parts.back().use.levels != bound_use.levels) {
+            out.parts.push_back({bound, bound_use, packet, {}});
         }
         part = &out.parts.back();
     };
@@ -198,7 +198,7 @@ bool read_packets(Bytes& in, std::size_t table, std::size_t base, const std::arr
         }
         for (std::uint32_t k = 0; k < counts[d]; ++k, e += 16) {
             const std::size_t vif = in.at<std::uint32_t>(e), data = in.at<std::uint32_t>(e + 8);
-            const char* why = read_packet(in, base + vif, 16 * std::size_t{in.at<std::uint16_t>(e + 4)}, base + data, 16 * std::size_t{in.at<std::uint8_t>(e + 12)}, skin, bound, use, out.details[d]);
+            const char* why = read_packet(in, base + vif, 16 * std::size_t{in.at<std::uint16_t>(e + 4)}, base + data, 16 * std::size_t{in.at<std::uint8_t>(e + 12)}, skin, bound, use, k, out.details[d]);
             if (why == nullptr && !in.good) why = "a packet past the data";
             if (why != nullptr) {
                 error = why;

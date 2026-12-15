@@ -5,4 +5,5 @@
 #   rac/level/gc_level.{h,cpp}       the level and the view read from the tables RAC2, RAC3 and Deadlocked keep in memory
 #   rac/level/world_frames.h         the frames on their way from the game's thread to the one that draws
 #   rac/level/level_drawer.{h,cpp}   the level and its frames on a rac::gpu::Device
-rac_engine_add_module(level SOURCES mesh_builder.cpp colour_table.cpp gc_level.cpp level_drawer.cpp DEPS rac::scene rac::formats)
+#   rac/level/gc_mobys.{h,cpp}       their mobys: the classes' models, a frame's objects from the game's records, on the device
+rac_engine_add_module(level SOURCES mesh_builder.cpp colour_table.cpp gc_level.cpp level_drawer.cpp gc_mobys.cpp DEPS rac::scene rac::formats)

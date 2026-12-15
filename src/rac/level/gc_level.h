@@ -52,8 +52,8 @@ struct GcTables {
 };
 
 struct OwnTextures {
-    std::array<std::vector<formats::Texture>, kKinds> of;  // (kFar: far_pictures')
-    Textures all() const { return {of[0], of[1], of[2], of[3]}; }
+    std::array<std::vector<formats::Texture>, kKinds> of;  // (kFar: far_pictures'; kMobys: gc_mobys.h)
+    Textures all() const { return {of[0], of[1], of[2], of[3], of[4]}; }
 };
 // What the level's files say and the memory does not: the textures and, as the load writes their places in the GS's memory over them, which
 // ones the classes and the chunks use. What has no name here is not drawn

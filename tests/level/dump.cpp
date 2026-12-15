@@ -5,6 +5,7 @@
 #include <formats/level_container.h>
 #include <rac/formats/level_core.h>
 #include <rac/formats/wad_lz.h>
+#include <rac/level/gc_mobys.h>
 #include <rac/level/level_drawer.h>
 #include <rac/level/world_frames.h>
 #include <rac/scene/shaders.h>
@@ -41,7 +42,10 @@ void check(bool good, const char* what) {
     g_bad += !good;
 }
 
-bool tables(const char* path, L::GcTables& t) {
+struct MobyTables {
+    std::uint32_t mobys = 0, moby_ring = 0;  // -> the mobys, 0x100 bytes each; -> the skinning records
+};
+bool tables(const char* path, L::GcTables& t, MobyTables& mobys) {
     std::ifstream f(path);
     std::map<std::string, std::uint32_t> v;
     std::string name, at;
@@ -52,6 +56,7 @@ bool tables(const char* path, L::GcTables& t) {
     T(terrain), T(terrain_count), T(terrain_lods), T(terrain_most);
     T(zones), T(camera), T(projection), T(fog_colour), T(fog_step), T(fog_range), T(fog_clear);
 #undef T
+    mobys = {v["mobys"], v["moby_ring"]};
     return !v.empty();
 }
 
@@ -134,7 +139,88 @@ void reaches(const L::GcLevel& g, const L::LevelModel& m) {
     for (int k = 0; k < 3; ++k) std::printf("%s: %zu, their vertices up to %.3f .. %.3f of their spheres' radius, %zu past 1.02\n", name[k], of[k].seen, of[k].least, of[k].most, of[k].over);
 }
 
-int draw(L::GcLevel& g, View view, const DrawList& list, int gpu, const std::string& to) {
+// The dump's mobys as the engine's objects: those the game drew, each with its skinning record (the one whose parts are its class's)
+struct Mobys {
+    std::shared_ptr<const L::MobyModels> models;
+    std::vector<Object> objects;
+    std::vector<Placement> joints;
+    ObjectList list;
+};
+Mobys mobys_of(const F::LevelCore& k, std::span<const std::uint8_t> memory, const MobyTables& t, const std::shared_ptr<L::OwnTextures>& textures, const View& view) {
+    Mobys m;
+    const auto word = [&](std::uint32_t at) { std::uint32_t v = 0; return std::size_t{at} + 4 <= memory.size() ? (std::memcpy(&v, &memory[at], 4), v) : 0; };
+    const auto half = [&](std::uint32_t at) { return word(at) & 0xffff; };
+    std::string error;
+    for (const F::TextureRecord& r : k.textures[static_cast<std::size_t>(F::TextureKind::Moby)])
+        if (!F::decode_texture(k, r, textures->of[L::kMobys].emplace_back(), error)) textures->of[L::kMobys].back() = {};
+    const auto start = std::chrono::steady_clock::now();
+    std::vector<L::MobySource> sources;
+    std::vector<std::string> out;
+    L::moby_sources(k, sources, out);
+    m.models = L::make_moby_models(sources, textures);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    std::printf("mobys: %zu classes, %zu models, %zu vertices, %zu triangles (%zu without a texture), %zu left out; made in %.1f ms\n", m.models->classes.size(), m.models->models.size(),
+                m.models->mesh.objects.size(), m.models->mesh.indices.size() / 3, m.models->mesh.plain, out.size() + m.models->mesh.left_out, ms);
+    check(out.empty() && m.models->mesh.left_out == 0, "every moby class is read");
+    if (t.mobys == 0) return m;
+    std::vector<std::uint32_t> drawn;
+    for (std::uint32_t at = word(t.mobys); at + 0x100 <= memory.size() && memory[at + 0x20] != 0xff; at += 0x100)
+        if (memory[at + 0x20] < 0x80 && memory[at + 0x31] != 0) drawn.push_back(at);
+    std::size_t records = 0, matched = 0, known = 0, as_listed = 0;
+    float most = 0, least = 1e9f;
+    for (std::uint32_t r = word(t.moby_ring); records < 512 && half(r) != 0 && half(r) < 256; ++records) {
+        const std::uint32_t parts = half(r), first = word(r + 0xc0) >> 8 << 4, shadow = word(r + 0x14);
+        for (std::uint32_t& at : drawn) {
+            if (at == 0) continue;
+            const std::uint32_t cls = word(at + 0x24), table = word(cls), counts = word(cls + 4);
+            const std::uint32_t high = counts & 255, low = counts >> 8 & 255, metal = counts >> 16 & 255;
+            std::uint32_t packet = ~0u;
+            for (std::uint32_t i = 0; table != 0 && i < 1024 && i < high + low + metal + 512; ++i)
+                if (word(table + 16 * i + 8) == first) packet = i, i = 1024;
+            if (packet == ~0u) continue;
+            ++matched;
+            const L::MobyModels::Class* c = m.models->find(half(at + 0xaa));
+            if (c != nullptr) {
+                ++known;
+                float light[8][4];
+                std::memcpy(light, &memory[r + 0x40], sizeof light);
+                const auto add = [&](std::int32_t model) {
+                    if (model < 0) return;
+                    m.objects.push_back(L::moby_object(memory, at, model, light, {}, m.joints));
+                    const Object& o = m.objects.back();
+                    const Mesh& mesh = m.models->models[static_cast<std::size_t>(model)];
+                    float far = 0;
+                    for (std::uint32_t q = mesh.part[0].first; q < mesh.part[0].first + mesh.part[0].count; ++q) {
+                        const Range& range = m.models->mesh.ranges[q];
+                        for (std::uint32_t i = range.first_index; i < range.first_index + range.index_count; ++i) {
+                            const Vec3 p = m.models->mesh.objects[m.models->mesh.indices[i]].pos;
+                            const auto axis = [&](float Vec3::*a) { return o.place.ax.*a * p.x + o.place.ay.*a * p.y + o.place.az.*a * p.z + o.place.pos.*a - o.bounds.centre.*a; };
+                            const float x = axis(&Vec3::x), y = axis(&Vec3::y), z = axis(&Vec3::z);
+                            far = std::max(far, std::sqrt(x * x + y * y + z * z) / o.bounds.radius);
+                        }
+                    }
+                    most = std::max(most, far), least = std::min(least, far);
+                };
+                if (packet == 0 && parts == high) add(c->high), ++as_listed;
+                else if (packet == high && parts == low) add(c->low), ++as_listed;
+                else
+                    for (std::uint32_t i = 0; i < parts; ++i)
+                        for (std::uint32_t p = 0; p < c->pieces.size(); ++p)
+                            if (word(table + 16 * (high + low + metal + p) + 8) == word(r + 0xc0 + 8 * i) >> 8 << 4) add(c->pieces[p]);
+            }
+            at = 0;
+            break;
+        }
+        r += 0x40 + 16 * ((parts >> 1) + 9) + (shadow != 0 ? (shadow >> 16) << 4 : 0);
+    }
+    cull_objects(m.objects, view, m.list);
+    std::printf("%zu mobys drawn by the game, %zu records, %zu of them a moby's, %zu of a class that is known, %zu a whole detail; %zu objects, %zu in view\n", drawn.size(), records, matched, known, as_listed,
+                m.objects.size(), m.list.items.size());
+    if (!m.objects.empty()) std::printf("their vertices, not posed, up to %.2f .. %.2f of their spheres' radius\n", least, most);
+    return m;
+}
+
+int draw(L::GcLevel& g, const Mobys& mobys, View view, const DrawList& list, int gpu, const std::string& to) {
     gpu_test::Headless vk;
     std::string error;
     if (!vk.init(gpu, error)) return std::printf("no GPU: %s\n", error.c_str()), 1;
@@ -151,6 +237,7 @@ int draw(L::GcLevel& g, View view, const DrawList& list, int gpu, const std::str
     int rc = 0;
     {
         L::LevelDrawer drawer(*dev, scene_shader_ids(1).world, 2);
+        L::MobyDrawer moby_drawer(*dev, scene_shader_ids(1).world, scene_shader_ids(1).object, 2);
         L::WorldFrames frames;
         for (std::uint32_t f = 1; f <= 3; ++f) {  // (the first loads)
             L::WorldFrame frame;
@@ -162,12 +249,13 @@ int draw(L::GcLevel& g, View view, const DrawList& list, int gpu, const std::str
             dev->begin_slot(slot);
             const auto start = std::chrono::steady_clock::now();
             const bool good = taken && drawer.begin_frame(slot, taken->frame.model, taken->relit(), {}, error);
+            if (good && !moby_drawer.begin_frame(slot, mobys.models, mobys.objects, mobys.joints, error)) std::printf("the mobys are not drawn: %s\n", error.c_str()), rc = 1;
             if (!good) return std::printf("not drawn: %s\n", error.c_str()), 1;
             const float clear[4] = {view.fog_colour.x, view.fog_colour.y, view.fog_colour.z, 1}, far = 0;
             dev->begin_rendering(colour, depth, clear, &far);
             dev->set_viewport(0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1);
             dev->set_scissor({0, 0, w, h});
-            const bool drew = drawer.draw(taken->frame.view, taken->frame.list);
+            const bool drew = drawer.draw(taken->frame.view, taken->frame.list) && moby_drawer.draw(view, mobys.list);
             dev->end_rendering();
             dev->read_image(colour, back, 0);
             const double cpu = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -204,10 +292,12 @@ int main(int argc, char** argv) {
         return std::printf("%s\n", error.c_str()), 1;
     const std::vector<std::uint8_t> memory = file(argv[4]);
     L::GcTables t;
-    if (memory.size() < 0x2000000 || !tables(argv[5], t)) return std::printf("no memory, or no tables\n"), 1;
+    MobyTables moby_tables;
+    if (memory.size() < 0x2000000 || !tables(argv[5], t, moby_tables)) return std::printf("no memory, or no tables\n"), 1;
 
     L::GcSource source;
-    source.textures = std::make_shared<L::OwnTextures>();
+    const auto own = std::make_shared<L::OwnTextures>();
+    source.textures = own;
     const F::TextureKind kinds[] = {F::TextureKind::Tfrag, F::TextureKind::Tie, F::TextureKind::Shrub};
     for (std::size_t i = 0; i < 3; ++i)
         for (const F::TextureRecord& r : k.textures[static_cast<std::size_t>(kinds[i])])
@@ -290,7 +380,8 @@ int main(int argc, char** argv) {
     const std::size_t all = list.items.size(), left = g.leave_unlit(list);
     std::printf("%zu things in view, %zu ties of them never lit\n", all, left);
     check(all != 0, "something is in view");
-    if (argc >= 8) g_bad += draw(g, view, list, std::atoi(argv[6]), argv[7]);
+    const Mobys mobys = mobys_of(k, memory, moby_tables, own, view);
+    if (argc >= 8) g_bad += draw(g, mobys, view, list, std::atoi(argv[6]), argv[7]);
     std::printf(g_bad == 0 ? "good\n" : "BAD\n");
     return g_bad != 0;
 }

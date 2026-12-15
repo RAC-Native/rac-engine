@@ -2,8 +2,7 @@
 
 The renderers of `rac::scene` take plain data and know no game ([native-engine.md](native-engine.md)). `rac::level` (opt-in) makes that
 data from the tables Ratchet & Clank 2, 3 and Deadlocked keep in memory: ties, shrubs and ground, with their textures, colours, far
-pictures, zones, fog and camera. A game gives addresses and calls; it writes no mesh code. Mobys (whose classes `rac::formats` reads already), effects and the sky are not in it yet:
-they stay the game's. Ratchet & Clank 1 has its own adapter (its records are others).
+pictures, zones, fog and camera. A game gives addresses and calls; it writes no mesh code. Its mobys too (`gc_mobys.h`). Effects and the sky stay the game's. Ratchet & Clank 1 has its own adapter (its records are others).
 
 ## What a game does
 
@@ -20,6 +19,19 @@ they stay the game's. Ratchet & Clank 1 has its own adapter (its records are oth
    `cull_world(level.world(), view, list)`, `leave_unlit(list)`, then a `WorldFrame` into `WorldFrames::put`.
 5. On the drawing thread: `WorldFrames::take(id)`; outside a rendering `LevelDrawer::begin_frame`; inside one, where the game's world
    passes are, `LevelDrawer::draw`.
+
+## Mobys
+
+1. At the level's start: `moby_sources` from the disc's core, plus the armors and gadgets (`read_moby_mesh`, `read_moby_class`) under
+   names of the game's choice, their textures after the level's in `OwnTextures::of[kMobys]`; then `make_moby_models`.
+2. Every frame, for each moby the game draws: its skinning record gives the light rows (+0x40) and the parts (+0xc0). All the class's
+   high or low packets: `Class::high` or `low`; otherwise one object a part, from `Class::pieces`. `moby_object` makes the object.
+3. The pose is the game's, taken when a record is posed: one 4 x 4 matrix a joint, from the scratchpad. The skinning and the moby
+   program are then not run for that moby.
+4. `cull_objects`, then `MobyDrawer::begin_frame` and `draw`, after the world.
+
+Left to the game for now: a class with `plain` set (what mirrors, pictures the game makes), the metal packets, the classes whose mesh is
+in another file and was not added, and the mobys drawn in another pass than the world's.
 
 `view.depth` and `view.near_z` must give the depths of what else is drawn in the picture. On the GS's facade device
 (`gs_hooks.h SceneTarget`): reversed, `near_z = target.near_z / w_scale`, with `w_scale` the GS's w over the depth in the view.

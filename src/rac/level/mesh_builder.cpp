@@ -1,6 +1,7 @@
 #include <rac/level/mesh_builder.h>
 
 #include <algorithm>
+#include <cmath>
 
 namespace rac::level {
 
@@ -37,6 +38,11 @@ void MeshBuilder::note(const formats::ShrubClass& c, const Remap& remap) {
 void MeshBuilder::note(const formats::TerrainChunk& c) {
     for (std::size_t k = 0; k < c.textures.size(); ++k) note(kTerrain, c.names[k], c.textures[k]);
 }
+void MeshBuilder::note(const formats::MobyClass& c, const Remap& remap) {
+    for (const formats::MobyDetail& d : c.details)
+        for (const formats::MobyPart& p : d.parts)
+            if (p.texture >= 0) note(kMobys, local(remap, static_cast<std::size_t>(p.texture)), p.use);
+}
 
 void MeshBuilder::arrange(const Textures& all) {
     std::map<std::pair<std::uint32_t, std::uint32_t>, std::size_t> by_size;
@@ -52,6 +58,11 @@ void MeshBuilder::arrange(const Textures& all) {
             a.layers.push_back({k, i});
         }
     }
+    if (all[kMobys].empty()) return;
+    const auto [it, fresh] = by_size.insert({{8, 8}, arrays.size()});
+    if (fresh) arrays.push_back({8, 8, {}});
+    none_ = {static_cast<std::int32_t>(it->second), static_cast<std::uint32_t>(arrays[it->second].layers.size()), true};
+    arrays[it->second].layers.push_back({kKinds, 0});
 }
 MeshBuilder::Place MeshBuilder::place(Kind kind, std::uint32_t index) const { return index < place_[kind].size() ? place_[kind][index] : Place{}; }
 
@@ -198,6 +209,39 @@ Mesh::Span MeshBuilder::picture(std::uint32_t index, const std::array<std::array
     return end_part();
 }
 
+Mesh::Span MeshBuilder::moby(const formats::MobyDetail& d, const Remap& remap, std::uint32_t packet) {
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> made;  // (the detail's vertex, the layer)
+    for (const formats::MobyPart& p : d.parts) {
+        if (packet != kAllPackets && p.packet != packet) continue;
+        Place at = p.texture >= 0 ? place(kMobys, local(remap, static_cast<std::size_t>(p.texture))) : Place{};
+        if (at.array < 0) at = none_, plain += p.indices.size() / 3;
+        if (at.array < 0) {
+            left_out += p.indices.size() / 3;
+            continue;
+        }
+        std::vector<std::uint32_t>& to = part_[{at.array, p.use.clamp, at.opaque}];
+        for (const std::uint32_t i : p.indices) {
+            const auto [it, fresh] = made.insert({{i, at.layer}, static_cast<std::uint32_t>(objects.size())});
+            if (fresh) {
+                const formats::MobyVertex& k = d.vertices[i];
+                scene::ObjectVertex v;
+                v.pos = {static_cast<float>(k.pos[0]), static_cast<float>(k.pos[1]), static_cast<float>(k.pos[2])};
+                const std::array<float, 3> n = formats::moby_normal(k.normal);
+                for (std::size_t c = 0; c < 3; ++c) v.normal |= static_cast<std::uint32_t>(static_cast<std::uint8_t>(std::lround(n[c] * 127.0f))) << (8 * c);
+                v.u = static_cast<float>(k.st[0]) / 4096.0f, v.v = static_cast<float>(k.st[1]) / 4096.0f;
+                v.joints = k.joint[0] | std::uint32_t{k.joint[1]} << 8 | std::uint32_t{k.joint[2]} << 16;
+                const auto share = [&](std::size_t w) { return static_cast<std::uint32_t>(std::min(65535L, std::lround(k.weight[w] * 65535.0f / 256.0f))); };
+                if (k.joints > 1) v.weights = share(1) | (k.joints > 2 ? share(2) << 16 : 0);
+                v.layer = at.layer | (k.flat ? scene::kTinted : 0);
+                objects.push_back(v);
+            }
+            to.push_back(it->second);
+        }
+        if (to.empty()) part_.erase({at.array, p.use.clamp, at.opaque});
+    }
+    return end_part();
+}
+
 std::uint32_t MeshBuilder::mips_of(std::uint32_t w, std::uint32_t h) {
     std::uint32_t mips = 1;
     while (mips < kMips && w >> mips != 0 && h >> mips != 0) ++mips;
@@ -209,6 +253,10 @@ void MeshBuilder::texels(std::size_t array, const Textures& all, std::vector<std
     const std::uint32_t mips = mips_of(a.w, a.h);
     out.clear();
     for (const Layer& layer : a.layers) {
+        if (layer.kind == kKinds) {
+            for (std::uint32_t l = 0; l < mips; ++l) out.insert(out.end(), std::size_t{a.w >> l} * (a.h >> l), 0xff808080u);
+            continue;
+        }
         const formats::Texture& t = all[layer.kind][layer.index];
         const auto known = levels_[layer.kind].find(layer.index);
         const std::uint32_t own = known != levels_[layer.kind].end() ? known->second : kMips;  // (what the files have past them is another texture's)
