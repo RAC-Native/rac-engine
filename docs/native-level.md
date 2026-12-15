@@ -16,9 +16,20 @@ pictures, zones, fog and camera. A game gives addresses and calls; it writes no 
    - `far_pictures`, from the GS's 4 MB once the level's textures are uploaded.
    - `false`: the level is the game's to draw. `left_out` names the classes that could not be read: say so in the log.
 4. Every frame, on the game's thread, after the tie lighting: `refresh`, `read_lit` (RAC2: see below), `colours.update`, `read_view`,
-   `cull_world(level.world(), view, list)`, `leave_unlit(list)`, then a `WorldFrame` into `WorldFrames::put`.
+   `cull_world(level.world(), view, list)`, `leave_unlit(list)`, then a `WorldFrame` into `WorldFrames::put(frame, level)`.
 5. On the drawing thread: `WorldFrames::take(id)`; outside a rendering `LevelDrawer::begin_frame`; inside one, where the game's world
    passes are, `LevelDrawer::draw`.
+
+### Ties the game moves
+
+Some buildings turn or go up and down after the load: the game writes over their 0x40 bytes at `tie_places` (RAC2's Maktar has 341 to
+348 of them). `refresh` sees which changed, in their matrix or their sphere, and the drawing has to be told:
+
+- the game's thread: `frames.put(std::move(frame), level)`, **not** `put(frame, level.colours)`, which tells of colours alone;
+- the drawing's: `drawer.begin_frame(slot, model, taken->relit(), wind, error, taken->moved)`.
+
+`LevelModel` keeps the places of the load; `GcLevel::placements` and `GcLevel::world()` have them as they are now. A frame that is never
+drawn loses nothing. Only the ties: shrubs and ground stay where the load put them.
 
 ## Mobys
 
@@ -149,6 +160,28 @@ Checked: the eight waves' heights and phases at the fan's first point are the ga
 radians off); the water's colour in two pictures of one place, not the same view to the pixel, 3 to 8 of 255 apart; `tests/level/sea.cpp`
 (every `run.sh`): no water without sea in 216 views. Not checked: the moving water against the original's, the bottom's picture and
 its shade (level 2's is covered by what it mirrors), the other levels, a mirrored level (0x1d5477), the sea's own time on a GPU.
+
+### Pools of lava and sludge (RAC3)
+
+`rac/level/gc_pools.h`. A moby whose draw function (level 2's 0x3a10e8, a0 the moby) draws a flat strip of up to 64 points once in a
+colour and then once for each of up to four pictures that move over it. Two by two, the first picture only writes the frame's alpha and
+the second one adds its light (or takes it) by that alpha. Here that is one draw, whose shader puts the pictures together
+(`SurfaceBatch::layers`); where each picture is another texture (+0x10 is 0), one draw a picture.
+
+- Hook the function and do not run it: `read_pool` with the moby. Or `find_pools`, from the game's list. Both add to a list of vertices
+  and one of batches: `SeaDrawer::begin_frame`'s last two arguments, with the sea or without.
+- The function does two things besides drawing, which a hook has to do itself where the moby's data (+0x68) asks: if +0x90 is not 0 the
+  pool goes up and down, and +0x94 is an angle that gets +0x9c degrees a frame (kept within half a turn, not while the game is paused:
+  0x1d6694); if +0x98 is not -1, the first point's height goes to the water volume of that number, *(gp + 0x216c) + 0x100 x it + 0x18.
+
+| `PoolTables` | level 2 | |
+|---|---|---|
+| `shapes` | 21c780 | the outlines' addresses |
+| `sizes` | 1dc988 | |
+| `scale` | 1ddce0 | 32 |
+| `clock` | 1de540 | the sea's |
+| `hero_state`, `fog_state`, `fog` | 1a71a4, 1c, 1d60f8 | |
+| `draw_count`, `draws`, `draw_mobys`, `function` | 1de390, 1e71c0, 1e72c0, 3a10e8 | for `find_pools` |
 
 ### What is left to the game's path on purpose
 

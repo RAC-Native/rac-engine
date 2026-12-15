@@ -107,6 +107,12 @@ constexpr std::uint32_t surface_vert[] = {
 constexpr std::uint32_t surface_frag[] = {
 #include "scene_spv/surface_frag.inc"
 };
+constexpr std::uint32_t surface_layers_vert[] = {
+#include "scene_spv/surface_layers_vert.inc"
+};
+constexpr std::uint32_t surface_layers_frag[] = {
+#include "scene_spv/surface_layers_frag.inc"
+};
 constexpr std::uint32_t movie_vert[] = {
 #include "scene_spv/movie_vert.inc"
 };
@@ -172,6 +178,8 @@ std::vector<gpu::ShaderBlob> scene_shaders(gpu::ShaderId first) {
         {s.effect + kEffectFrag, Fragment, effect_frag, sizeof effect_frag},
         {s.surface + kSurfaceVert, Vertex, surface_vert, sizeof surface_vert},
         {s.surface + kSurfaceFrag, Fragment, surface_frag, sizeof surface_frag},
+        {s.surface + kSurfaceLayersVert, Vertex, surface_layers_vert, sizeof surface_layers_vert},
+        {s.surface + kSurfaceLayersFrag, Fragment, surface_layers_frag, sizeof surface_layers_frag},
         {s.movie + kMovieVert, Vertex, movie_vert, sizeof movie_vert},
         {s.movie + kMovieConvert, Fragment, movie_convert_frag, sizeof movie_convert_frag},
         {s.movie + kMovieFrag, Fragment, movie_frag, sizeof movie_frag},

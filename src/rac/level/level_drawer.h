@@ -27,8 +27,9 @@ public:
     LevelDrawer& operator=(const LevelDrawer&) = delete;
 
     // Before a frame's draws, outside a rendering, its slot already waited for: the model, loaded if it is another than the last one, and
-    // what changed of its colours since the last frame. False, once with why: the level is the game's to draw (and so until another)
-    bool begin_frame(int slot, const std::shared_ptr<const LevelModel>& model, std::span<const scene::Relit> relit, const scene::Wind& wind, std::string& error);
+    // what changed of its colours and of its places since the last frame. False, once with why: the level is the game's to draw (and so until another)
+    bool begin_frame(int slot, const std::shared_ptr<const LevelModel>& model, std::span<const scene::Relit> relit, const scene::Wind& wind, std::string& error,
+                     std::span<const scene::Moved> moved = {});
     // Inside a rendering: cull_world's list of this model and view
     bool draw(const scene::View& view, const scene::DrawList& list, const std::function<bool()>& between = {}) { return renderer_.draw(view, list, between); }
     scene::WorldRenderer& renderer() { return renderer_; }  // its light, its cut, its maps

@@ -42,18 +42,21 @@ struct WorldRenderer::Impl {
     gpu::Device& dev;
     gpu::ShaderId first;
     int slots;
-    gpu::Buffer *vertices = nullptr, *terrain = nullptr, *indices = nullptr, *places = nullptr, *stand_ins = nullptr;
+    gpu::Buffer *vertices = nullptr, *terrain = nullptr, *indices = nullptr, *stand_ins = nullptr;
     gpu::Buffer *shine_vertices = nullptr, *shine_indices = nullptr;
     struct Slot {
-        gpu::Buffer *colours = nullptr, *seen = nullptr;
+        gpu::Buffer *colours = nullptr, *places = nullptr, *seen = nullptr;
         std::vector<gpu::Buffer*> old;  // outgrown this frame: the draws already recorded still read them
         std::vector<std::pair<std::uint32_t, std::uint32_t>> stale;  // the colours this slot's copy lacks
+        std::vector<std::uint32_t> stale_places;
     };
     std::vector<Slot> slot;
     int now = 0;
     std::size_t used = 0;
     std::vector<std::uint32_t> colours;
     WorldLevel level;
+    std::vector<Placement> places;  // the level's, and where the game moved some of them since
+    std::vector<Vec3> middles;      // their bounds'
     std::vector<Range> ranges;
     std::vector<Mesh> meshes;
     std::vector<Texture> textures;
@@ -76,12 +79,12 @@ struct WorldRenderer::Impl {
     }
     void clear() {
         dev.wait_idle();
-        drop(vertices), drop(terrain), drop(indices), drop(places), drop(stand_ins), drop(shine_vertices), drop(shine_indices);
+        drop(vertices), drop(terrain), drop(indices), drop(stand_ins), drop(shine_vertices), drop(shine_indices);
         for (Slot& s : slot) {
-            drop(s.colours), drop(s.seen);
+            drop(s.colours), drop(s.places), drop(s.seen);
             for (gpu::Buffer*& b : s.old) drop(b);
             s.old.clear();
-            s.stale.clear();
+            s.stale.clear(), s.stale_places.clear();
         }
     }
     template <class T>
@@ -120,7 +123,10 @@ bool WorldRenderer::load(const WorldLevel& level, const WorldMeshes& m, std::str
     r.terrain = r.make(gpu::BufferKind::Storage, m.terrain);
     r.indices = r.make(gpu::BufferKind::Index, m.indices);
     static_assert(sizeof(Placement) == 48);  // (world.vert's Place)
-    r.places = r.make(gpu::BufferKind::Storage, level.placements);
+    r.places.assign(level.placements.begin(), level.placements.end());
+    r.places.resize(level.instances.size());
+    r.middles.clear();
+    for (const WorldInstance& in : level.instances) r.middles.push_back(in.bounds.centre);
     static_assert(sizeof(StandIn) == 16);  // (world.vert's)
     std::vector<StandIn> pictures(m.stand_ins.begin(), m.stand_ins.end());
     if (!pictures.empty()) pictures.resize(level.instances.size());
@@ -132,10 +138,11 @@ bool WorldRenderer::load(const WorldLevel& level, const WorldMeshes& m, std::str
         r.shine_vertices = r.make(gpu::BufferKind::Storage, m.shine_vertices);
         r.shine_indices = r.make(gpu::BufferKind::Index, m.shine_indices);
     }
-    bool ok = r.stand_ins != nullptr && r.vertices != nullptr && r.terrain != nullptr && r.indices != nullptr && r.places != nullptr && (r.shines.empty() || (r.shine_vertices != nullptr && r.shine_indices != nullptr));
+    bool ok = r.stand_ins != nullptr && r.vertices != nullptr && r.terrain != nullptr && r.indices != nullptr && (r.shines.empty() || (r.shine_vertices != nullptr && r.shine_indices != nullptr));
     for (Impl::Slot& s : r.slot) {
         s.colours = r.make(gpu::BufferKind::Storage, std::span<const std::uint32_t>(r.colours));
-        ok &= s.colours != nullptr;
+        s.places = r.make(gpu::BufferKind::Storage, std::span<const Placement>(r.places));
+        ok &= s.colours != nullptr && s.places != nullptr;
     }
     if (!ok) {
         r.clear();
@@ -144,7 +151,7 @@ bool WorldRenderer::load(const WorldLevel& level, const WorldMeshes& m, std::str
     return ok;
 }
 
-void WorldRenderer::begin_frame(int slot, std::span<const Relit> relit, const Wind& wind) {
+void WorldRenderer::begin_frame(int slot, std::span<const Relit> relit, const Wind& wind, std::span<const Moved> moved) {
     Impl& r = *p_;
     r.wind = wind;
     r.sun = {};
@@ -158,12 +165,20 @@ void WorldRenderer::begin_frame(int slot, std::span<const Relit> relit, const Wi
         std::copy_n(c.rgba.begin(), n, r.colours.begin() + c.first);
         for (Impl::Slot& s : r.slot) s.stale.emplace_back(c.first, static_cast<std::uint32_t>(n));
     }
+    for (const Moved& m : moved) {
+        if (m.instance >= r.places.size()) continue;
+        r.places[m.instance] = m.at, r.middles[m.instance] = m.bounds.centre;
+        for (Impl::Slot& s : r.slot) s.stale_places.push_back(m.instance);
+    }
     Impl::Slot& s = r.slot[static_cast<std::size_t>(slot)];
     for (gpu::Buffer*& b : s.old) r.drop(b);
     s.old.clear();
     if (s.colours != nullptr)
         for (const auto& [at, n] : s.stale) std::memcpy(s.colours->ptr + std::size_t{4} * at, r.colours.data() + at, std::size_t{4} * n);
     s.stale.clear();
+    if (s.places != nullptr)
+        for (const std::uint32_t i : s.stale_places) std::memcpy(s.places->ptr + sizeof(Placement) * i, &r.places[i], sizeof(Placement));
+    s.stale_places.clear();
 }
 
 void WorldRenderer::set_light(const SunLight& sun, gpu::ShaderId lit, const gpu::Image* cascades, std::span<const PointLight> points, std::span<const Glow> glows) {
@@ -194,12 +209,12 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
         for (std::uint32_t i = g.first; i < g.first + g.count; ++i) {
             const Item& it = list.items[i];
             const WorldInstance& in = r.level.instances[it.instance];
-            const Vec3& at = kind == WorldKind::Shrub ? r.level.placements[it.instance].pos : in.bounds.centre;
+            const Vec3& at = kind == WorldKind::Shrub ? r.places[it.instance].pos : r.middles[it.instance];
             const float z = (at.x - view.eye.x) * view.forward.x + (at.y - view.eye.y) * view.forward.y + (at.z - view.eye.z) * view.forward.z;
             const float left = fog_left(push, z);
             float sx = 0, sy = 0;
             if (const WorldClass& c = r.level.classes[g.cls]; c.sway != 0 && g.part != Part::Far) {
-                const Vec3& p = r.level.placements[it.instance].pos;
+                const Vec3& p = r.places[it.instance].pos;
                 const float x = p.x - view.eye.x, y = p.y - view.eye.y, h = p.z - view.eye.z;
                 sway_of(r.wind, c, in.phase, x * x + y * y + h * h, sx, sy);
             }
@@ -209,7 +224,7 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
     r.used += list.items.size();
 
     gpu::Bindings b;
-    b.buffers[1] = r.places, b.buffers[2] = s.colours, b.buffers[3] = s.seen, b.buffers[4] = r.stand_ins;
+    b.buffers[1] = s.places, b.buffers[2] = s.colours, b.buffers[3] = s.seen, b.buffers[4] = r.stand_ins;
     b.push_size = sizeof push;
     const bool lit = r.sun.on && !view.plain && !view.cut.on;
     const std::uint8_t back = back_of(view);
@@ -257,7 +272,7 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
     const auto shine = [&] {
         if (r.shine == 0 || r.shines.empty() || view.cut.on || view.plain) return;
         gpu::Bindings s_b;
-        s_b.buffers[0] = r.shine_vertices, s_b.buffers[1] = r.places, s_b.buffers[2] = s.colours, s_b.buffers[3] = s.seen;
+        s_b.buffers[0] = r.shine_vertices, s_b.buffers[1] = s.places, s_b.buffers[2] = s.colours, s_b.buffers[3] = s.seen;
         s_b.push_size = sizeof push;
         ViewPush p = push;
         p.bands[0] = view.eye.x, p.bands[1] = view.eye.y, p.bands[2] = view.eye.z;
@@ -336,7 +351,7 @@ bool WorldRenderer::cast(const CastView& map, const View& view, const DrawList& 
             const Item& it = list.items[i];
             float sx = 0, sy = 0;
             if (c.sway != 0) {
-                const Vec3& p = r.level.placements[it.instance].pos;
+                const Vec3& p = r.places[it.instance].pos;
                 const float x = p.x - view.eye.x, y = p.y - view.eye.y, h = p.z - view.eye.z;
                 sway_of(r.wind, c, r.level.instances[it.instance].phase, x * x + y * y + h * h, sx, sy);
             }
@@ -346,7 +361,7 @@ bool WorldRenderer::cast(const CastView& map, const View& view, const DrawList& 
     r.used += list.items.size();
 
     gpu::Bindings b;
-    b.buffers[1] = r.places, b.buffers[2] = s.colours, b.buffers[3] = s.seen;
+    b.buffers[1] = s.places, b.buffers[2] = s.colours, b.buffers[3] = s.seen;
     b.push_size = sizeof push;
     for (const bool cutouts : {false, true})
         for (const Group& g : list.groups) {

@@ -103,6 +103,11 @@ void chunk_instance(const Ram& m, std::uint32_t at, WorldInstance& in) {
     in.zone_groups = m.u8(at + 0x3a);
 }
 
+Placement tie_place(const Ram& m, const GcTables& t, std::uint32_t at) {
+    const std::uint32_t place = m.u32(t.tie_places) + 0x40u * m.u16(at + 0x12);
+    return {m.vec3(place), m.vec3(place + 0x10), m.vec3(place + 0x20), m.vec3(place + 0x30)};
+}
+
 // Every class and instance, in the order of GcLevel::classes: `cls`(kind, number, address, class), then `each`(address, its class) for its
 // instances
 template <class C, class I>
@@ -342,8 +347,7 @@ bool GcLevel::load(std::span<const std::uint8_t> memory, const GcTables& t, GcSo
             Placement p;
             StandIn s;
             if (kind == kTies) {
-                const std::uint32_t place = m.u32(t.tie_places) + 0x40u * m.u16(at + 0x12);
-                p = {m.vec3(place), m.vec3(place + 0x10), m.vec3(place + 0x20), m.vec3(place + 0x30)};
+                p = tie_place(m, t, at);
                 in.phase = static_cast<std::uint16_t>(instances.size() * 37 & 511);
                 in.colours = colours.add_tie(ties_[kind_class]);
                 tie_class_of_.push_back(kind_class);
@@ -369,6 +373,8 @@ bool GcLevel::load(std::span<const std::uint8_t> memory, const GcTables& t, GcSo
         });
     std::sort(records_.begin(), records_.end(), [](const Records& a, const Records& b) { return a.at < b.at; });
     made->classes = classes, made->instances = instances;
+    placements = made->placements;
+    has_moved_.assign(instances.size(), 0);
     made->colours = colours.table();
     made->textures = std::move(source.textures);
     key_ = key_of(memory, t);
@@ -388,14 +394,37 @@ void GcLevel::refresh(std::span<const std::uint8_t> memory, const GcTables& t) {
             k.mesh = classes[c].mesh;
             classes[c++] = k;
         },
-        [&](Kind, std::uint32_t, WorldInstance in) {
+        [&](Kind kind, std::uint32_t at, WorldInstance in) {
             if (i >= instances.size()) return;
             in.phase = instances[i].phase, in.colours = instances[i].colours;
+            if (kind == kTies) {
+                const Placement now = tie_place(m, t, at);
+                if (std::memcmp(&now, &placements[i], sizeof now) != 0 || std::memcmp(&in.bounds, &instances[i].bounds, sizeof in.bounds) != 0) {
+                    placements[i] = now;
+                    const auto n = static_cast<std::uint32_t>(i);
+                    if ((has_moved_[i] & 1) == 0) moved_.push_back(n);
+                    if ((has_moved_[i] & 2) == 0) ever_moved_.push_back(n);
+                    has_moved_[i] = 3;
+                }
+            }
             instances[i++] = in;
         });
     zones.assign(256, 0);
     for (std::uint32_t z = 0; z < 128; ++z) zones[z] = m.u8(t.zones + z);
     zones[kAlways] = 0xff;
+}
+
+std::vector<scene::Moved> GcLevel::take_moved() {
+    std::vector<scene::Moved> out;
+    for (const std::uint32_t i : moved_) out.push_back({i, placements[i], instances[i].bounds}), has_moved_[i] &= 2;
+    moved_.clear();
+    return out;
+}
+
+std::vector<scene::Moved> GcLevel::all_moved() const {
+    std::vector<scene::Moved> out;
+    for (const std::uint32_t i : ever_moved_) out.push_back({i, placements[i], instances[i].bounds});
+    return out;
 }
 
 std::uint32_t GcLevel::read_lit(std::span<const std::uint8_t> memory, const GcTables& t) {

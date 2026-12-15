@@ -123,6 +123,11 @@ struct Relit {  // colours the game changed since the last frame (first: in the 
     std::uint32_t first = 0;
     std::span<const std::uint32_t> rgba;
 };
+struct Moved {  // an instance of the level that the game put elsewhere since the last frame, and stays there
+    std::uint32_t instance = 0;
+    Placement at;
+    Sphere bounds;
+};
 struct Light {
     Vec3 to_light, colour;  // in the world, unit; 1: the surface's own colour
     float wrap = 0;         // how much of it reaches the faces turned away from it: 0 none, 1 as those that face it
@@ -207,7 +212,7 @@ struct SurfaceVertex {
     float uv[2] = {};
     std::uint32_t rgba = 0x80808080u;  // 0x80 = 1.0
     float clear = 1;                   // what the fog leaves of its colour, before the batch's clear_least and clear_most
-    std::uint32_t rest = 0;
+    std::uint32_t layers = 0;          // SurfaceBatch::Layers' colour here
 };
 static_assert(sizeof(SurfaceVertex) == 32);
 struct SurfaceBatch {
@@ -229,6 +234,14 @@ struct SurfaceBatch {
     float cut = 0;              // nothing drawn where the alpha is less
     Vec3 fog_colour;
     float clear_least = 0, clear_most = 1;
+    // Pictures that move over the surface's colour, which then has none of its own (lava, sludge): `texture`, two or four times, each in its
+    // own place and size. A pair of them is a light: the second's colour, as much of it as the first's alpha says. Only Solid and Covers
+    struct Layers {
+        std::uint32_t pairs = 0;  // 0: none; at most 2
+        float at[4][2] = {};
+        float scale[4] = {1, 1, 1, 1};  // u, v: the vertex's by this, and from `at` on
+        bool takes = false;             // what is there goes away from the light, instead of getting it: + (what is there - light) * how much
+    } layers;
 };
 // ---- the interface: HUD, menus, text ----
 // Triangles on a sheet of the interface's own units (width x height of them, x to the right, y down), which is as high as the view and
@@ -337,6 +350,7 @@ struct Frame {
     std::span<const Object> objects;
     std::span<const Placement> joints;  // model space to posed model space
     std::span<const Relit> relit;
+    std::span<const Moved> moved;
     Wind wind;
     Shadows shadows;  // (none while `sun` is on: the objects cast their own)
     SunLight sun;

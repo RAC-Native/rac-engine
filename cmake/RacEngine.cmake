@@ -221,6 +221,8 @@ function(rac_engine_scene_shaders glslc)
         "effect.frag"
         "surface.vert"
         "surface.frag"
+        "surface_layers.vert"
+        "surface_layers.frag"
         "ui.vert"
         "ui.frag"
         "object.vert"

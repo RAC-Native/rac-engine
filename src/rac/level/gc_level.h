@@ -93,7 +93,7 @@ public:
     bool load(std::span<const std::uint8_t> memory, const GcTables& t, GcSource source, std::string& error);
     // Another level than the loaded one's (or the same one loaded again)
     bool is_other(std::span<const std::uint8_t> memory, const GcTables& t) const { return model == nullptr || key_of(memory, t) != key_; }
-    // The distances, what is hidden and the zones, as they are now
+    // The distances, what is hidden, the zones and where the ties are (the games turn and move some buildings), as they are now
     void refresh(std::span<const std::uint8_t> memory, const GcTables& t);
 
     // The ties' colours from where the game's lighting leaves them for its packets: an instance's, of its detail +0x1f, at +0x14 x 16 of
@@ -103,7 +103,10 @@ public:
     // What was never lit has no colours yet: left out of a list (the engine's view may take a tie the game's does not). How many
     std::size_t leave_unlit(scene::DrawList& list) const;
 
-    scene::WorldLevel world() const { return {classes, instances, model->placements, model->boxes, 0}; }
+    scene::WorldLevel world() const { return {classes, instances, placements, model->boxes, 0}; }
+    // For the drawing (WorldFrames::put takes them): the ties moved since the last call; all that ever were since the load, where they are
+    std::vector<scene::Moved> take_moved();
+    std::vector<scene::Moved> all_moved() const;
     std::int32_t tie_at(std::uint32_t record) const;  // an instance's record's address -> its number, in `colours` and in `instances`
     std::uint32_t tie_class_of(std::uint32_t tie) const { return tie_class_of_[tie]; }
     const formats::TieClass& tie_class(std::uint32_t c) const { return ties_[c]; }
@@ -111,6 +114,7 @@ public:
     std::shared_ptr<const LevelModel> model;
     std::vector<scene::WorldClass> classes;      // the ties', the shrubs', the ground
     std::vector<scene::WorldInstance> instances;  // the ties first
+    std::vector<scene::Placement> placements;     // by instance
     std::vector<std::uint8_t> zones;
     ColourTable colours;  // (the ties in it: by their numbers)
     std::vector<std::string> left_out;
@@ -122,6 +126,8 @@ private:
         std::uint32_t at, count, first;
     };
     std::vector<Records> records_;  // by address
+    std::vector<std::uint32_t> moved_, ever_moved_;  // instances: since take_moved, since the load
+    std::vector<std::uint8_t> has_moved_;            // by instance: 1 in moved_, 2 in ever_moved_
     std::uint64_t key_ = 0;
     static std::uint64_t key_of(std::span<const std::uint8_t> memory, const GcTables& t);
 };

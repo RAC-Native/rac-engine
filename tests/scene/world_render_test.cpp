@@ -122,12 +122,12 @@ struct Bench {
         dev.destroy(target), dev.destroy(depth), dev.destroy(tex), dev.destroy(staging), dev.destroy(back);
     }
     // The view's picture, on the next slot
-    void frame(WorldRenderer& r, const WorldLevel& level, const View& v, std::span<const Relit> relit = {}, bool read = true, const Wind& wind = {}) {
+    void frame(WorldRenderer& r, const WorldLevel& level, const View& v, std::span<const Relit> relit = {}, bool read = true, const Wind& wind = {}, std::span<const Moved> moved = {}) {
         static DrawList list;
         cull_world(level, v, list);
         dev.wait_slot(at);
         dev.begin_slot(at);
-        r.begin_frame(at, relit, wind);
+        r.begin_frame(at, relit, wind, moved);
         if (sun.on) r.set_light(sun, kLitFirst, cascades, points, glows);
         const float clear[4] = {0, 0, 0, 1}, far = v.depth.reversed ? 0.0f : 1.0f;
         dev.pass_begin(0, "world");
@@ -467,6 +467,15 @@ void pixels(gpu::Device& dev) {
     const bool one = is(px({0, 0, 10}), 0, 0, 255);
     t.frame(r, L.level(), v);
     check(one && is(px({0, 0, 10}), 0, 0, 255), "a changed colour, on every slot");
+    Moved moved[1] = {{0, L.level().placements[0], L.instances[0].bounds}};
+    moved[0].at.pos = moved[0].bounds.centre = {0, 4, 10};
+    t.frame(r, L.level(), v, {}, true, {}, moved);
+    const bool went = is(px({0, 4, 10}), 0, 0, 255) && !is(px({0, 0, 10}), 0, 0, 255);
+    t.frame(r, L.level(), v);
+    check(went && is(px({0, 4, 10}), 0, 0, 255) && !is(px({0, 0, 10}), 0, 0, 255), "a thing the game moved, on every slot");
+    moved[0] = {0, L.level().placements[0], L.instances[0].bounds};
+    t.frame(r, L.level(), v, {}, true, {}, moved);
+    check(is(px({0, 4, 10}), 0, 0, 0) && is(px({0, 0, 10}), 0, 0, 255), "and back");
     View f = v;
     f.fog_colour = {1, 1, 1}, f.fog_near = 5, f.fog_far = 15, f.fog_far_clear = 0;
     t.frame(r, L.level(), f);
@@ -1430,6 +1439,17 @@ void surfaces(gpu::Device& dev) {
     add(8, 4, 10, 0x80000080u, Mix::Adds);
     add(-8, 0, 10, 0x80808080u, Mix::Solid);
     add(-8, 0, 10, 0x40800000u, Mix::Takes);
+    // pictures over a colour, all of one texture: as much as its right half's alpha (a quarter), the blue of its left half
+    const auto layers = [&](SurfaceBatch& s, std::uint32_t pairs, bool takes) {
+        for (std::uint32_t k = s.first; k < s.first + 6; ++k) v[k].layers = 0x80808080u;
+        s.layers.pairs = pairs, s.layers.takes = takes;
+        for (int k = 0; k < 4; ++k) s.layers.scale[k] = 0, s.layers.at[k][0] = (k & 1) != 0 ? 0.25f : 0.75f;
+    };
+    layers(add(-8, -4, 10, 0x80000040u, Mix::Solid, 1), 1, false);
+    layers(add(-4, -4, 10, 0x80000040u, Mix::Solid, 1), 1, true);
+    layers(add(0, -4, 10, 0x80000040u, Mix::Solid, 1), 2, false);
+    add(4, -4, 10, 0x80808080u, Mix::Solid);
+    layers(add(4, -4, 10, 0x40000040u, Mix::Covers, 1), 1, false);
     const std::size_t first_vertices = v.size(), first_batches = b.size();
     SurfaceBatch& fogged = add(-4, 4, 10, 0x80000080u, Mix::Solid);
     fogged.fog_colour = {0, 1, 0}, fogged.clear_most = 0.75f;
@@ -1468,6 +1488,9 @@ void surfaces(gpu::Device& dev) {
             check(is(to(7.7f, 4), 0, 0, 255) && is(to(8.6f, 4), 255, 0, 64, 4), "the depth only where there is enough of it");
             check(is(to(-8, 0), 255, 255, 127, 3), "light taken from what is behind");
             check(is(to(-4, 4), 191, 64, 0, 3), "the fog's most left");
+            check(is(to(-8, -4), 128, 0, 64, 3) && is(to(0, -4), 128, 0, 128, 3), "pictures' light over a colour, once and twice");
+            check(is(to(-4, -4), 159, 0, 0, 3), "taken from it");
+            check(is(to(4, -4), 191, 127, 191, 3), "over one that lets through what is behind");
             check(is(to(8.5f, 0), 0, 0, 255), "the texture's alpha left out");
         }
     dev.wait_idle();
@@ -1615,6 +1638,7 @@ int main(int argc, char** argv) {
                             sf = file(dir + "/shadow.frag.spv"), kv = file(dir + "/sky.vert.spv"), kf = file(dir + "/sky.frag.spv"),
                             pv = file(dir + "/sky_sprite.vert.spv"), pf = file(dir + "/sky_sprite.frag.spv"), ev = file(dir + "/effect.vert.spv"),
                             ef = file(dir + "/effect.frag.spv"), uv = file(dir + "/surface.vert.spv"), uf = file(dir + "/surface.frag.spv"),
+                            mv = file(dir + "/surface_layers.vert.spv"), mf = file(dir + "/surface_layers.frag.spv"),
                             iv = file(dir + "/ui.vert.spv"), ip = file(dir + "/ui.frag.spv"), lv = file(dir + "/lit_world.vert.spv"),
                             lt = file(dir + "/lit_terrain.vert.spv"), ls = file(dir + "/lit_stand_in.vert.spv"), lf = file(dir + "/lit_world.frag.spv"),
                             lc = file(dir + "/lit_cutout.frag.spv"), lg = file(dir + "/lit_fringe.frag.spv"), lo = file(dir + "/lit_object.vert.spv"),
@@ -1656,6 +1680,8 @@ int main(int argc, char** argv) {
                                      {kEffectFirst + kEffectFrag, gpu::ShaderStage::Fragment, ef.data(), ef.size()},
                                      {kSurfaceFirst + kSurfaceVert, gpu::ShaderStage::Vertex, uv.data(), uv.size()},
                                      {kSurfaceFirst + kSurfaceFrag, gpu::ShaderStage::Fragment, uf.data(), uf.size()},
+                                     {kSurfaceFirst + kSurfaceLayersVert, gpu::ShaderStage::Vertex, mv.data(), mv.size()},
+                                     {kSurfaceFirst + kSurfaceLayersFrag, gpu::ShaderStage::Fragment, mf.data(), mf.size()},
                                      {kUiFirst + kUiVert, gpu::ShaderStage::Vertex, iv.data(), iv.size()},
                                      {kUiFirst + kUiFrag, gpu::ShaderStage::Fragment, ip.data(), ip.size()}};
     gpu::ShaderTable table;

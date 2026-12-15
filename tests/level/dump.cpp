@@ -8,6 +8,7 @@
 #include <rac/level/gc_mobys.h>
 #include <rac/level/gc_particles.h>
 #include <rac/level/gc_quads.h>
+#include <rac/level/gc_pools.h>
 #include <rac/level/gc_sea.h>
 #include <rac/level/gc_sky.h>
 #include <rac/level/level_drawer.h>
@@ -51,6 +52,7 @@ struct MobyTables {
     L::ParticleTables particles;
     L::QuadTables quads;
     L::SeaTables sea;
+    L::PoolTables pools;
 };
 bool tables(const char* path, L::GcTables& t, MobyTables& mobys) {
     std::ifstream f(path);
@@ -63,7 +65,8 @@ bool tables(const char* path, L::GcTables& t, MobyTables& mobys) {
     T(terrain), T(terrain_count), T(terrain_lods), T(terrain_most);
     T(zones), T(camera), T(projection), T(fog_colour), T(fog_step), T(fog_range), T(fog_clear);
 #undef T
-    mobys = {v["mobys"], v["moby_ring"], v["sky"], {v["particles"], v["particle_last"], v["particle_far"], v["particle_sine"]}, {v["shadow_count"], v["shadows"], v["quad_textures"], 0}, {v["sea_waves"], v["clock"], v["sea_shade"], v["draw_count"], v["draws"], v["draw_mobys"], v["sea"]}};
+    mobys = {v["mobys"], v["moby_ring"], v["sky"], {v["particles"], v["particle_last"], v["particle_far"], v["particle_sine"]}, {v["shadow_count"], v["shadows"], v["quad_textures"], 0}, {v["sea_waves"], v["clock"], v["sea_shade"], v["draw_count"], v["draws"], v["draw_mobys"], v["sea"]},
+             {v["pool_shapes"], v["pool_sizes"], v["pool_scale"], v["clock"], v["hero_state"], v["pool_fog_state"], v["pool_fog"], v["draw_count"], v["draws"], v["draw_mobys"], v["pool"]}};
     return !v.empty();
 }
 
@@ -277,6 +280,8 @@ struct Particles {
     std::shared_ptr<const L::ParticleTextures> textures;
     std::vector<EffectQuad> quads;
     std::optional<L::Sea> sea;
+    std::vector<SurfaceVertex> pool_vertices;
+    std::vector<SurfaceBatch> pools;
 };
 Particles particles_of(const F::LevelCore& k, std::span<const std::uint8_t> memory, const MobyTables& t, const View& view) {
     Particles p;
@@ -307,6 +312,8 @@ Particles particles_of(const F::LevelCore& k, std::span<const std::uint8_t> memo
         L::make_sea(*p.sea, view, vertices, batches);
         std::printf("sea: at %.2f, mirrors texture %d, %zu layers, %zu triangles\n", static_cast<double>(p.sea->height), p.sea->mirrored.texture, batches.size(), vertices.size() / 3);
     }
+    L::find_pools(memory, t.pools, *p.textures, view, p.pool_vertices, p.pools);
+    if (t.pools.function != 0) std::printf("pools: %zu draws, %zu triangles\n", p.pools.size(), p.pool_vertices.size() / 3);
     return p;
 }
 
@@ -336,18 +343,18 @@ int draw(L::GcLevel& g, const Mobys& mobys, const SkyOf& sky, const Particles& p
         for (std::uint32_t f = 1; f <= 3; ++f) {  // (the first loads)
             L::WorldFrame frame;
             frame.id = f, frame.model = g.model, frame.view = view, frame.list = list;
-            frames.put(std::move(frame), g.colours);
+            frames.put(std::move(frame), g);
             auto taken = frames.take(f);
             const int slot = static_cast<int>(f & 1);
             dev->wait_slot(slot);
             dev->begin_slot(slot);
             const auto start = std::chrono::steady_clock::now();
-            const bool good = taken && drawer.begin_frame(slot, taken->frame.model, taken->relit(), {}, error);
+            const bool good = taken && drawer.begin_frame(slot, taken->frame.model, taken->relit(), {}, error, taken->moved);
             if (good && !moby_drawer.begin_frame(slot, mobys.models, mobys.objects, mobys.joints, error)) std::printf("the mobys are not drawn: %s\n", error.c_str()), rc = 1;
             const bool has_sky = good && !sky.parts.empty();
             if (has_sky && !sky_drawer.begin_frame(slot, sky.scene, sky.parts, error)) std::printf("the sky is not drawn: %s\n", error.c_str()), rc = 1;
             if (good && !particle_drawer.begin_frame(slot, particles.textures, particles.quads, error)) std::printf("the particles are not drawn: %s\n", error.c_str()), rc = 1;
-            if (good && !sea_drawer.begin_frame(slot, particles.textures, particles.sea ? &*particles.sea : nullptr, view, error)) std::printf("the sea is not drawn: %s\n", error.c_str()), rc = 1;
+            if (good && !sea_drawer.begin_frame(slot, particles.textures, particles.sea ? &*particles.sea : nullptr, view, error, particles.pool_vertices, particles.pools)) std::printf("the sea is not drawn: %s\n", error.c_str()), rc = 1;
             if (!good) return std::printf("not drawn: %s\n", error.c_str()), 1;
             const float clear[4] = {view.fog_colour.x, view.fog_colour.y, view.fog_colour.z, 1}, far = 0;
             dev->begin_rendering(colour, depth, clear, &far);
@@ -468,6 +475,29 @@ int main(int argc, char** argv) {
         for (std::uint32_t n = 0; n < g.classes[c].instance_count; ++n, ++i) numbers = numbers && g.tie_at(first + 0x20 * n) == static_cast<std::int32_t>(i);
     }
     check(numbers, "a tie's record gives its number");
+    {  // a tie the game moves: told once, kept for who missed it
+        std::vector<std::uint8_t> other = memory;
+        L::GcLevel copy = g;  // (what it takes is the drawing's)
+        const std::uint32_t tie = 0;
+        const std::uint32_t cls = word(t.tie_classes + 4 * copy.tie_class_of(tie)), record = t.tie_instances != 0 ? word(t.tie_instances) + 0x20 * word(cls + 0x20) : word(cls + 0x20);
+        std::uint16_t place;
+        std::memcpy(&place, &memory[record + 0x12], 2);
+        const float x = 1234;
+        std::memcpy(&other[word(t.tie_places) + 0x40u * place + 0x30], &x, 4);
+        bool good = copy.take_moved().empty();
+        copy.refresh(other, t);
+        L::WorldFrames frames;
+        for (std::uint32_t f = 1; f <= 2; ++f) {
+            L::WorldFrame frame;
+            frame.id = f;
+            frames.put(std::move(frame), copy);
+        }
+        const auto taken = frames.take(2);  // (the first was not drawn)
+        good = good && taken && taken->moved.size() == 1 && taken->moved[0].instance == tie && taken->moved[0].at.pos.x == x && copy.world().placements[tie].pos.x == x;
+        copy.refresh(memory, t);
+        good = good && copy.take_moved().size() == 1 && copy.all_moved().size() == 1 && copy.world().placements[tie].pos.x == copy.model->placements[tie].pos.x;
+        check(good && copy.take_moved().empty(), "a tie the game moves");
+    }
     std::printf("what the ties mirror: %zu ranges, %zu triangles, %zu packets whose picture moves (%zu of them not, for want of a matrix)\n", m.mesh.shine_ranges.size(), m.mesh.shine_indices.size() / 3, m.mesh.moving, m.mesh.still);
     reaches(g, m);
     boxes(g, m);
