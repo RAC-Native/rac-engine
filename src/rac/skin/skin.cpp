@@ -220,6 +220,10 @@ bool parse_skin(std::string_view json, Skin& out, std::string& error) {
         if (const std::string* s = str(&val)) {
             r.png = *s;
         } else if (val.kind == Value::Kind::Object) {
+            if (const double* d = num(val.get("scale"))) {
+                if (*d < 1 || *d > 8 || *d != std::floor(*d)) return error = "skin.json: " + key + ": scale is 1..8", false;
+                r.scale = static_cast<std::uint32_t>(*d);
+            }
             for (const char* k : {"png", "diff", "mask", "overlay"})
                 if (const std::string* s = str(val.get(k))) (k[0] == 'p' ? r.png : k[0] == 'd' ? r.diff : k[0] == 'm' ? r.mask : r.overlay) = *s;
             if (const Value* rc = val.get("recolour")) {
@@ -303,6 +307,14 @@ bool make_diff(const Image& original, const Image& painted, Image& diff, std::st
     return true;
 }
 
+Image upscale(const Image& img, std::uint32_t k) {
+    if (k <= 1) return img;
+    Image out{img.w * k, img.h * k, std::vector<std::uint32_t>(static_cast<std::size_t>(img.w) * k * img.h * k)};
+    for (std::uint32_t y = 0; y < out.h; ++y)
+        for (std::uint32_t x = 0; x < out.w; ++x) out.rgba[static_cast<std::size_t>(y) * out.w + x] = img.rgba[static_cast<std::size_t>(y / k) * img.w + x / k];
+    return out;
+}
+
 bool apply(const TextureRecipe& recipe, const Image* original, const RecipeImages& files, Image& out, std::string& error) {
     auto same_size = [&](const Image& img, const char* what) {
         if (img.w == out.w && img.h == out.h) return true;
@@ -315,7 +327,7 @@ bool apply(const TextureRecipe& recipe, const Image* original, const RecipeImage
         out = files.png;
     } else {
         if (original == nullptr || original->rgba.empty()) return error = "the recipe needs the original texture", false;
-        out = *original;
+        out = upscale(*original, recipe.scale);
         if (!recipe.diff.empty()) {
             if (!same_size(files.diff, "the diff")) return false;
             for (std::size_t i = 0; i < out.rgba.size(); ++i) {

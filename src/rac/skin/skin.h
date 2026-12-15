@@ -40,9 +40,11 @@ struct Recolour {
     std::optional<std::uint32_t> colour;
 };
 // What a skin does to one texture. Applied in this order: `png` (the whole picture, a player's own), else the original
-// with `diff` added; then `recolour` (by `mask`); then `overlay` over it by its alpha
+// made `scale` times larger (each texel repeated: a painter's texture at twice the game's size) with `diff` added; then
+// `recolour` (by `mask`); then `overlay` over it by its alpha. The diff, mask and overlay are at the scaled size
 struct TextureRecipe {
     std::uint64_t texture = 0;     // the game's hash of the original texture
+    std::uint32_t scale = 1;       // 1..8
     std::string png, diff, mask, overlay;  // files in the skin's folder; empty: none
     std::vector<Recolour> recolour;
 };
@@ -71,6 +73,8 @@ bool apply(const TextureRecipe& recipe, const Image* original, const RecipeImage
 // The diff that turns `original` into `painted` (same size): per channel painted - original + 128, mod 256. apply() of a
 // recipe with it gives `painted` back exactly
 bool make_diff(const Image& original, const Image& painted, Image& diff, std::string& error);
+// `img` made `k` times larger, each texel repeated k x k (the recipes' scale)
+Image upscale(const Image& img, std::uint32_t k);
 
 // The skin the player's own, or "original": the game's own look. Empty: not chosen
 inline constexpr std::string_view kOriginal = "original";

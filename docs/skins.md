@@ -199,6 +199,10 @@ The first four (one per player) are recipes made from Anya's three, with her OK,
   - Not yet: decoding PNGs (the game's `LoadImage`), the renderers' lookup (S2), the lobby (S3).
 - `tools/skin/make_recipe.py`: a painted texture and the dumped original into a diff and its `skin.json` entry, read back
   and checked exact.
+- Same day, after: a recipe's `scale` (1..8): the original made that many times larger, each texel repeated, before the
+  diff. Anya's skins are 512 x 512 and RAC1's Ratchet texture (the armour file's first block: 0x14000 bytes, a 256 x 256
+  level and its 128 x 128 mip) is 256 x 256, so hers are recipes with `"scale": 2`; `make_recipe.py` sets it from the
+  sizes.
 - `tests/skin`: about 40 checks on made-up skins and textures (parse, refusals, exact diff round trip, recolour, overlay,
   assignment, the catalog's priority, skips, cache and stamp) and the tool's own tests; passed with GCC 13 (also with
   address and undefined-behaviour sanitizers) and Clang 18.

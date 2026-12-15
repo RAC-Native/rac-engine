@@ -44,6 +44,20 @@ class MakeRecipe(unittest.TestCase):
             with open(os.path.join(out, "skin.json")) as f:
                 self.assertEqual(len(json.load(f)["textures"]), 2)
 
+    def test_scale(self):
+        rnd = random.Random(6)
+        orig = bytes(rnd.randrange(256) for _ in range(4 * 3 * 4))
+        painted = bytes(rnd.randrange(256) for _ in range(8 * 6 * 4))
+        with tempfile.TemporaryDirectory() as d:
+            o, p, out = os.path.join(d, "o.png"), os.path.join(d, "p.png"), os.path.join(d, "s")
+            write_png(o, 4, 3, orig)
+            write_png(p, 8, 6, painted)
+            self.assertEqual(make_recipe.main(["--texture", "1" * 16, "--original", o, "--painted", p, "--out", out]), 0)
+            with open(os.path.join(out, "skin.json")) as f:
+                self.assertEqual(json.load(f)["textures"]["1" * 16]["scale"], 2)
+            _, _, diff = make_recipe.load_rgba(os.path.join(out, "1" * 16 + ".diff.png"))
+            self.assertEqual(make_recipe.apply_diff(make_recipe.upscale(4, 3, orig, 2), diff), painted)
+
     def test_refuses(self):
         with tempfile.TemporaryDirectory() as d:
             o, p, q = (os.path.join(d, n) for n in ("o.png", "p.png", "q.png"))
