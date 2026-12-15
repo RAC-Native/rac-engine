@@ -147,7 +147,7 @@ The same in all twelve levels. Here it moves, as the original's code says.
 Checked: the eight waves' heights and phases at the fan's first point are the game's packet's, at time 0 (at most 0.0003
 radians off); the water's colour in two pictures of one place, not the same view to the pixel, 3 to 8 of 255 apart; `tests/level/sea.cpp`
 (every `run.sh`): no water without sea in 216 views. Not checked: the moving water against the original's, the bottom's picture and
-its shade (level 2's is covered by what it mirrors), the other levels, a mirrored level (0x1d5477), its time on a GPU.
+its shade (level 2's is covered by what it mirrors), the other levels, a mirrored level (0x1d5477), the sea's own time on a GPU.
 
 ### What is left to the game's path on purpose
 
@@ -253,3 +253,5 @@ the dump, compares it with the disc and draws the frame outside the game.
 - A game that keeps the colours it lit leaves in the dump only what that frame lit: big ties seem missing (`leave_unlit`).
   `LEVEL_UNLIT=1` draws them too, in the colours of no light.
 - On llvmpipe a triangle of the ground cut by the near plane or the picture's corner can come out black (`noperspective`): not the geometry.
+  Level 2's frame 4500 has 92464 black pixels there and none on an AMD 890M (RADV). On that one the whole frame, sea included, takes
+  4.4 ms at 3840x1080, 0.9 of them on the CPU: one view, outside the game, the third frame.
