@@ -62,12 +62,13 @@ at the same depth, with both textures: the target's alpha is neither needed nor 
 Checked: every normal's length on every level, and on level 2 of RAC3 how much light a window gets (the game's shot 114 137 87, the
 engine's 108 136 84, without 80 105 57).
 
-**Open: RAC3's own picture does not show the reflection's shape.** On a shot of level 2 without the menu (its native world renderer, the
-original texture detail) the three round windows are what they are without the second time plus an even light, as strong as their alpha:
-that fits to 5 to 8 of 255, and the sphere's picture has a weight of 0.02 to 0.06 in it, where the engine's has its two bright spots. The
-texture on the disc is such a sphere. Read again in the game's code (VU0 at 0x1159c0, the setup in 0x4afa28): the normal's matrix, the way
-from the eye, the factor 2 and the 0.5 + 0.3 x are the engine's. Neither the level of detail nor the fog's colour explains the even light.
-To settle it: the same frame by RAC3's GS path. Until then do not take either for right.
+**The places in the picture are the game's.** A dump of level 2 in play has what the game's code worked out for its packets: 61 packets of
+28 things (classes 41 and 50), 2702 vertices, the same as the formula's to 0.0007, from 0.2 to 0.8 across the picture.
+
+Open: RAC3's own picture of that frame does not show it. Its round windows are what they are without the second time plus an even light, as
+strong as their alpha: that fits to 5 to 8 of 255, and the sphere's picture has a weight of 0.02 to 0.06 in it, where the engine's has its
+two bright spots and the texture on the disc is such a sphere. So what goes wrong comes after those places: the VU1 program, or how RAC3's
+renderer takes them or the texture. Not settled: the shot meant to go by the GS path came out the same to the bit, its switch had no effect.
 
 ### Pictures that move
 
