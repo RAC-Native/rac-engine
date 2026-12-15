@@ -153,6 +153,23 @@ VUN_INLINE uint32_t* qw(VUState& s, int32_t a) { return reinterpret_cast<uint32_
 // this register (the integer branch hazard, vu_interpreter.cpp)
 VUN_INLINE int16_t hzv(const VuPipe& p, const VUState& s, int r) { return p.vi_hz_reg == r ? p.vi_hz_old : s.vi[static_cast<size_t>(r)]; }
 
+// `k` cycles in which nothing issues (an operand not ready yet; a game's ports have them where a read of Q or the flags depends on them): Q lands
+// and the flags become visible `k` instructions sooner
+VUN_INLINE void bubble(VUState& s, VuPipe& p, int k) {
+    if (p.q_pending) p.q_ready -= static_cast<uint64_t>(k);
+    for (int i = 0; i < k; ++i) {
+        const uint64_t n = p.issued;
+        for (uint64_t a = 0; a < 3; ++a) {
+            p.mac_ring[(n + a) & 3] = p.mac_ring[(n + a + 1) & 3];
+            p.status_ring[(n + a) & 3] = p.status_ring[(n + a + 1) & 3];
+            p.clip_ring[(n + a) & 3] = p.clip_ring[(n + a + 1) & 3];
+        }
+        p.mac_ring[(n + 3) & 3] = s.macflag;
+        p.status_ring[(n + 3) & 3] = s.statusflag;
+        p.clip_ring[(n + 3) & 3] = s.clipflag;
+    }
+}
+
 // the pipeline around one instruction
 VUN_INLINE void begin(VUState& s, VuPipe& p, bool efu) {
     s.mac_visible = p.mac_ring[p.issued & 3];

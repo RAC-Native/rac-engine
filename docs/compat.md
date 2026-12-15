@@ -130,6 +130,17 @@ RAC2's `wad_lz.cpp` is the same too; its `MRPT` files and its level core have ot
 Deadlocked with the rac3 form of the group `iop` needs the module `sound`: its own 989snd has no `NetReset`, `RandResetAll` or
 high-precision `Tick`. Its whole description builds so (`tests/build/deadlocked.cmake`).
 
+## The VU's operand stalls (`RAC_KNOB_VU_OPERAND_STALLS`; 2026-12-15)
+
+Deadlocked's `aa30532` in the shared interpreter: the cycles an instruction waits for its operands count for when Q, P and the flags
+land. Unset: rac1's and rac3's objects are the same as before. `tests/ps2/run_vu_stalls.sh`: 200,000 random programs, the same as
+Deadlocked's own interpreter; 55,072 of them differ without the knob. `vun::bubble` is there for the generated ports.
+
+**RAC3 has the same fault in its ports.** Its moby program is Deadlocked's word for word (hash `0x0e6e21c399bc24bb`): at 0x465 the
+clipper places a vertex cut at the near plane with the Q of the vertex before (in Deadlocked, large dark polygons in the widened view).
+The cure is in the generator: Deadlocked's `tools/codegen/vu_timing.py` with its lines in `vu2cpp.py`, `vu2cpp_fast.py` and
+`gen_world_vu.py`. Not tried in RAC3; its goldens would change where that vertex is seen.
+
 ## The games not attached yet (what each needs at its first bump)
 
 - **rac1-native-game** (read at native/1.0 `c49b96ba`, main `4b03be95`; read again on 2026-12-08: native/1.0 the same, main
