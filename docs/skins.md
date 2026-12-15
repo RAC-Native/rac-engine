@@ -183,6 +183,26 @@ A player's own skins (their PNGs, in their `mods/` folder) are their business: l
 
 The first four (one per player) are recipes made from Anya's three, with her OK, plus the original look for player 1.
 
+## Built
+
+### S1, 2026-12-15: the module and the recipe tool
+
+- `src/rac/skin/skin.{h,cpp}` (`rac::skin`, opt-in: a game names `skin` in `RAC_GAME_MODULES`):
+  - `parse_skin`: `skin.json` (a small JSON reader of its own: the engine has no JSON library of the games').
+  - `apply`: a texture's recipe on the original, in the order picture or diff, recolour by mask, overlay; `make_diff`.
+    Images are 8-bit RGBA, alpha 0..255: the game converts from and to its own (rac1's GS alpha 0..0x80 as its dump does).
+  - `assign`: who wears what (the decisions above): single player, an unchosen player wears the original; multiplayer, the
+    skin made for their number if free, else a random free one, else a random one, from the session's seed (every machine
+    the same).
+  - `Catalog`: the skins under each mod's `skins/`, the first mod first, other games' skipped, broken ones logged and
+    skipped, a stamp per skin (its files' hash); `texture()` makes a skin's texture once and keeps it (thread-safe).
+  - Not yet: decoding PNGs (the game's `LoadImage`), the renderers' lookup (S2), the lobby (S3).
+- `tools/skin/make_recipe.py`: a painted texture and the dumped original into a diff and its `skin.json` entry, read back
+  and checked exact.
+- `tests/skin`: about 40 checks on made-up skins and textures (parse, refusals, exact diff round trip, recolour, overlay,
+  assignment, the catalog's priority, skips, cache and stamp) and the tool's own tests; passed with GCC 13 (also with
+  address and undefined-behaviour sanitizers) and Clang 18.
+
 ## Open
 
 - Anya's OK to turn her three into recipes and ship them (asked on rac1 #202).
