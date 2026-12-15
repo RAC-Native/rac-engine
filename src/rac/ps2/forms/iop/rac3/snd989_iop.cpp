@@ -497,7 +497,12 @@ void loader_server(uint32_t fno, uint32_t send, uint32_t, uint32_t recv, uint32_
 
 void make(Iop& io) {
     std::scoped_lock lock(io.render_lock);
-    if (!io.player) io.player = std::make_unique<snd::Player>();
+    if (!io.player) {
+        io.player = std::make_unique<snd::Player>();
+#if defined(RAC_SOUND_PLAYER)  // (the module sound: one player for the games; rac3's own 989snd has this curve alone)
+        io.player->SetGroupCurve(snd::VoiceManager::GroupCurve::SquaredGroup);
+#endif
+    }
     if (io.streams == nullptr) io.streams = snd989_streams(io.mirror);
 }
 }  // namespace

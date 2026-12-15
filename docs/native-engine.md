@@ -294,8 +294,9 @@ player answers it, on its own time, the other is heard and goes on through a loa
   another's or does not play, and its 52 sound slots count on it (`Player::SetVoiceLimit(48)`; the default is no limit, as before).
   85 banks, the same answers as its own copy, voices sounding included, two of them at the limit. (Banks found by their header
   in the discs' plain bytes: those inside a level's compressed data are not among them, in any of the four games.) The sound itself is not the same:
-  that copy is the oldest, with no reverb, no noise tones and a master volume that upstream read at half; the engine's is louder, so
-  the game's own levels for streams and films are to be looked at when it takes it.
+  that copy is the oldest, with no reverb, no noise tones and a master volume that upstream read at half; the engine's is louder.
+  Its streams and films need no change: their volumes are the SPU2's already (register / 0x4000, as RAC3's), so it was the effects
+  that were 6 dB low beside them.
 - For RAC2 the thread that renders beside the game's calls `snd::RandUseGame()`, and so does the game's: one generator, in place of
   `RandShare`.
 - Next: the commands without the mailbox (SIF's batches of words), the streams read by the host.
