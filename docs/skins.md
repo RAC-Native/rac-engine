@@ -1,6 +1,6 @@
 # Skins: one engine system for all four games
 
-Status: **design**, 2026-12-15. Nothing here is built yet. Asked by Daino on 2026-12-15 after Anya posted three prototype
+Status: **design**, 2026-12-15; Daino's answers in "Decided". Nothing here is built yet. Asked by Daino on 2026-12-15 after Anya posted three prototype
 multiplayer skins in rac1 issue #202 ("call for MP testers"). Branch `claude/project-thread-qqsctj`, from `engine-1.0` 0409424.
 
 ## Why
@@ -132,7 +132,7 @@ player, and in single player in the options. Not in the debug menu (the debug me
 | Step | What | Where | Check |
 |------|------|-------|-------|
 | S0 | this document; Daino's OK | rac-engine | - |
-| S1 | `rac::skin` module: catalog, `skin.json`, image decode and mips (texture_mods' `Image` moved in), assignment; unit tests on files | rac-engine | tests on made-up skins (no game assets) |
+| S1 | `rac::skin` module: catalog, `skin.json`, recipes (mask, recolour, overlay, diff) applied to the original, image decode and mips (texture_mods' `Image` moved in), assignment with the random free default; `tools/skin/make_recipe.py`; unit tests on made-up textures | rac-engine | tests on made-up skins (no game assets) |
 | S2 | RAC1, MRP path: per-moby skin lookup beside the texture packs; player N's hero gets skin N; `RAC1_SKIN_P<n>=<id>` for testing | rac1 work branch | rac1 smoke + texture-pack tour byte-identical with skins off; Anya's three on players 2-4 in a split-screen run (her files, installed locally, never committed) |
 | S3 | lobby carries `{name, skin}`; online peers see each other's skins | rac-engine `net`, rac1 | 2-window online run |
 | S4 | the native object renderer's `Object::skin` | rac-engine `design/native` | `tests/scene` with a made-up skin |
@@ -140,9 +140,49 @@ player, and in single player in the options. Not in the debug menu (the debug me
 | S6 | menus in the game's style | per game | Daino plays |
 | S7 | model skins and cross-game skins | rac-engine, with M8 of `modding.md` | - |
 
-## Open questions for Daino
+## Decided (Daino, 2026-12-15 12:52Z)
 
-1. Single player too, or multiplayer only at first? (Proposed: both, the same file; single player picks one skin for the hero.)
-2. Should a player without a skin get a colour tint by player number, so four Ratchets are told apart? (Proposed: yes, off
-   in single player.)
-3. Anya's skins: shipped as a bundled mod (like Daino's Arena) once she agrees, or kept as a separate download?
+1. Skins in single player **and** multiplayer, in all four games.
+2. A player who has chosen none gets one: with four skins and up to four players, a random one among those nobody chose.
+   Two players may choose the same skin. The choice is in the game's options (and the lobby); defaults are fine for now.
+3. Anya's PNGs are recolours of Ratchet's original texture, so they count as derived from the game's assets: **not
+   committed**, not shipped as PNGs. Skins we ship are recipes (below).
+
+## Skins we ship: recipes, not pictures
+
+A texture skin as a PNG carries the original texture's pixels (its painting, its details), so it is the game's asset
+recoloured. The repositories hold only our own data, so a skin we ship is a **recipe** applied at load to the texture the
+player extracted from their own disc (`rac::skin` reads the original through the same path the texture packs dump from):
+
+- `recolour`: per region, a hue shift, a saturation and value scale, or a target colour (`"region": "suit", "hue": 140,
+  "sat": 1.1`). Regions are a mask: a small PNG of flat region numbers (0 none, 1 suit, 2 fur, ...) drawn on the UV layout
+  by us. A mask is shapes, not the game's painting: it is ours and can be versioned.
+- `overlay`: our own hand-painted marks (stripes, a number, a logo of ours) on transparent, placed over the original.
+- `diff` (only for skins we did not make): per texel the difference from the original, which is noise without it. Used to
+  turn a painter's full PNG into something shareable without shipping the picture.
+
+The cooker gets `tools/skin/make_recipe.py <original.png> <painted.png>`: it fits a recolour per region if a mask is given,
+else writes a `diff`, and checks that applying the recipe to the original gives back the painted PNG (a tolerance of 1/255).
+Fully hand-painted textures of our own (no original pixels in them) may still be plain PNGs.
+
+A player's own skins (their PNGs, in their `mods/` folder) are their business: loaded as PNGs, never in our repositories.
+
+`skin.json` with a recipe:
+
+```json
+{
+  "name": "Player 3",
+  "game": "rac1",
+  "character": "hero",
+  "textures": {
+    "3f2a9c...": { "mask": "body_regions.png",
+                   "recolour": [ { "region": 1, "hue": 20, "sat": 1.2 }, { "region": 2, "value": 0.8 } ] }
+  }
+}
+```
+
+The first four (one per player) are recipes made from Anya's three, with her OK, plus the original look for player 1.
+
+## Open
+
+- Anya's OK to turn her three into recipes and ship them (asked on rac1 #202).
