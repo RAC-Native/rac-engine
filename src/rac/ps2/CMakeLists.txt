@@ -20,6 +20,8 @@
 #                             and run_to_mbit: RAC_KNOB_VU0_INTERLOCK 0, the .cpp's own, unset 1)
 #   rac/ps2/iop_ram, sif_rpc, ee_callback the SIF RPCs to the host's IOP servers (rac3's; rac1's form RAC_KNOB_SIF_FULL 0:
 #                             no end function called back, no state save / restore; the .cpp's own knob, unset 1)
+#   rac/ps2/world_kick, world_images, world_check the CPU reference of tfrag A / B and shrub A / B, the world asset's VU1 images,
+#                             the in-game check of the kicks (rac3's, Deadlocked's the same): group world, with the module formats
 # (rac3 56bb808's; rac1's and rac2's are the same code, their comments name rac1's addresses; Deadlocked's ee_thread.cpp
 # also enters the EE's rounding around a run, ps2_fpu.h's EeRounding: an A5 knob when Deadlocked comes.)
 # Their definitions (vu_interpreter.cpp, vu_xgkick.cpp ...) stay in each game until A5. rac2's VU headers differ (its FMAC
@@ -33,13 +35,14 @@ endif()
 # RAC_GAME_PS2_GROUPS, none when unset (a game that only reads the headers, or keeps its own .cpp, links none of them).
 #   <group>          a shared group: one source for every game, its variants the knobs (RAC_KNOB_EE_SESSION ...)
 #   <group>=<form>   a group whose games' code is not one yet: forms/<group>/<form>/ (its .cpp; its headers under rac/ps2/)
-set(_ps2_shared xgkick ee_memory ee_interp vu_interp vu0 sif)
+set(_ps2_shared xgkick ee_memory ee_interp vu_interp vu0 sif world)
 set(_ps2_src_xgkick vu_xgkick.cpp)
 set(_ps2_src_ee_memory ee_memory.cpp)
 set(_ps2_src_ee_interp ee_interpreter.cpp)
 set(_ps2_src_vu_interp vu_interpreter.cpp)
 set(_ps2_src_vu0 vu0.cpp)
 set(_ps2_src_sif iop_ram.cpp ee_callback.cpp sif_rpc.cpp)
+set(_ps2_src_world world_kick.cpp world_images.cpp world_check.cpp)
 set(_ps2_sources ee_thread.cpp ee_timer.cpp)
 set(_ps2_form_dirs "")
 set(_ps2_seen "")
@@ -101,6 +104,16 @@ endforeach()
 rac_engine_add_module(ps2 SOURCES ${_ps2_sources} PRIVATE_DEPS rac::core DEPS rac::platform)
 if(_ps2_form_dirs)
     target_include_directories(rac_ps2 PUBLIC ${_ps2_form_dirs})
+endif()
+# (group world) the CPU reference of the world's VU1 programs and the world asset's images: rac3's and Deadlocked's, with vu1=rac3
+if("world" IN_LIST _ps2_seen)
+    if(NOT "vu1=rac3" IN_LIST _ps2_groups)
+        message(FATAL_ERROR "rac-engine: ps2 group world needs vu1=rac3.")
+    endif()
+    if(NOT TARGET rac::formats)
+        message(FATAL_ERROR "rac-engine: ps2 group world needs the module formats (RAC_GAME_OPT_IN, or RAC_GAME_MODULES).")
+    endif()
+    target_link_libraries(rac_ps2 PUBLIC rac::formats)  # (its headers hand out the asset's types)
 endif()
 # (group iop) the IOP's sound servers run on OpenGOAL's 989snd: the game's target opengoal_989snd (its third_party/989snd), made
 # before the engine, as glad and volk are

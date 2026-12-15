@@ -16,7 +16,7 @@ set(RAC_GAME_PROFILER_ZONES ${CMAKE_CURRENT_LIST_DIR}/../profiler_replay/rac2/ra
 set(RAC_GAME_MAX_VIEWS 4)
 set(RAC_GAME_MAX_PLAYERS 4)
 if(NOT DEFINED RAC_GAME_MODULES)
-    set(RAC_GAME_MODULES io platform pad profiler jobs vk)
+    set(RAC_GAME_MODULES io platform pad profiler jobs vk sound formats)  # (sound: the iop form calls what its own 989snd has not)
 endif()
 set(RAC_KNOB_COROUTINE 1)
 set(RAC_KNOB_COROUTINE_WIN32 0)
@@ -29,7 +29,7 @@ set(RAC_KNOB_VK_RAY_TRACING 0)
 # own, so it takes rac3's forms; its FPU differences are the engine's knobs (the AArch64 FZ as rac1 / rac2, the testing switch
 # read once). Proposals until its gate runs them.
 if(NOT DEFINED RAC_GAME_PS2_GROUPS)
-    set(RAC_GAME_PS2_GROUPS xgkick ee_memory ee_interp vu_interp vu0 sif gs_state=rac3 ee_hw=rac3 ee_kernel=rac3 vu1=rac3 iop=rac3 movie=rac3 gs_emu=rac3)
+    set(RAC_GAME_PS2_GROUPS xgkick ee_memory ee_interp vu_interp vu0 sif gs_state=rac3 ee_hw=rac3 ee_kernel=rac3 vu1=rac3 iop=rac3 movie=rac3 gs_emu=rac3 world)
 endif()
 set(RAC_KNOB_FPU_ARM_FZ 1)
 set(RAC_KNOB_FPU_NEAREST_ONCE 1)

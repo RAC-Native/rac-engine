@@ -110,6 +110,26 @@ Branches of parallel work, not in `engine-1.0` (the user, 2026-12-10: merged lat
 
 Pending removals (an old path kept until every attached game has switched): none.
 
+## The level decoders and the world's reference (module `formats`, ps2 group `world`; 2026-12-15)
+
+The files that were the same in RAC3 (`705f37d`) and Deadlocked (`e8bd894`) but for the namespace. `tests/formats/run.sh` ran the
+engine's and each game's own copies on every level of its disc: the cores, the textures (written and read back), the world files
+with their derived images, the tfrag reference's kicks. The same for RAC3 (51 levels) and Deadlocked (47 cores, 46 worlds). Nothing
+of a game was changed, and no game was run. To take them, a game:
+
+- adds `formats` to its modules (`RAC_GAME_OPT_IN`, or `RAC_GAME_MODULES`) and `world` to `RAC_GAME_PS2_GROUPS`;
+- drops `src/formats/{wad_lz,level_core,mrp_textures,world_mrp}.cpp` and `src/mrp/{world_mrp,world_assets,mrp_world_check}.cpp`,
+  keeping each header as a forwarder: `#include <rac/formats/...>`, then `namespace <game>::formats { using namespace rac::formats; }`
+  (the `rac/ps2/world_*.h` headers are in the game's own `mrpw` already);
+- keeps `level_container` (each disc's own) and defines `read_level_core` there: the three `primary_range` calls into the
+  `LevelCore`, then `rac::formats::parse_level_core(out, <core_data's stored size>, error)`;
+- calls `world_check_install` with its ported programs' hashes (`WorldCheckPrograms`).
+
+RAC2's `wad_lz.cpp` is the same too; its `MRPT` files and its level core have other layouts and stay its own.
+
+Deadlocked with the rac3 form of the group `iop` needs the module `sound`: its own 989snd has no `NetReset`, `RandResetAll` or
+high-precision `Tick`. Its whole description builds so (`tests/build/deadlocked.cmake`).
+
 ## The games not attached yet (what each needs at its first bump)
 
 - **rac1-native-game** (read at native/1.0 `c49b96ba`, main `4b03be95`; read again on 2026-12-08: native/1.0 the same, main
