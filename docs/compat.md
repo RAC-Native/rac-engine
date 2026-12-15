@@ -139,7 +139,8 @@ Deadlocked's own interpreter; 55,072 of them differ without the knob. `vun::bubb
 **RAC3 has the same fault in its ports.** Its moby program is Deadlocked's word for word (hash `0x0e6e21c399bc24bb`): at 0x465 the
 clipper places a vertex cut at the near plane with the Q of the vertex before (in Deadlocked, large dark polygons in the widened view).
 The cure is in the generator: Deadlocked's `tools/codegen/vu_timing.py` with its lines in `vu2cpp.py`, `vu2cpp_fast.py` and
-`gen_world_vu.py`. Not tried in RAC3; its goldens would change where that vertex is seen.
+`gen_world_vu.py`. Run on RAC3's image, `vu_timing.py` finds two places in its programs: `moby` 0x463 (2 cycles) and VU0's `set190`
+0x1e5 (1 cycle), none in the others. Not tried in RAC3; its goldens would change where that vertex is seen.
 
 ## The games not attached yet (what each needs at its first bump)
 
