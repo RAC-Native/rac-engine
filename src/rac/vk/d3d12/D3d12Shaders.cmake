@@ -3,8 +3,8 @@
 # add_subdirectory(engine). <py> is the game's script: it knows the game's GLSL, imports tools/d3d12/gen_shaders.py and calls its
 # generate(); it is run as
 #     <py> <out dir> <engine>/tools/d3d12 <glslc> <spirv-cross> <dxc>
-# and writes <out dir>/d3d12_shader_table.{h,cpp}: the .cpp goes into <target>, the directory on its include path, and the game calls
-# register_d3d12_shaders() before rac::vk::init. DEPENDS: what the script reads (the GLSL). Tools: glslc and spirv-cross from the
+# and writes <out dir>/d3d12_shader_table.cpp, which goes into <target>: the game declares and calls its register_d3d12_shaders()
+# before rac::vk::init. DEPENDS: what the script reads (the GLSL). Tools: glslc and spirv-cross from the
 # path, dxc (Microsoft's DirectXShaderCompiler) from DXC_HINTS alone, as the Vulkan SDK's and the Windows SDK's own may be too old for
 # shader model 6.6. One missing: the table is empty and Direct3D 12 does not start (the game starts Vulkan); an error with REQUIRED.
 function(rac_vk_d3d12_shaders target)
@@ -32,12 +32,11 @@ function(rac_vk_d3d12_shaders target)
     file(MAKE_DIRECTORY ${out})
     file(CONFIGURE OUTPUT ${out}/compiler.txt CONTENT "${tools}\n")  # (another compiler: the shaders made again)
     add_custom_command(
-        OUTPUT ${out}/d3d12_shader_table.cpp ${out}/d3d12_shader_table.h
+        OUTPUT ${out}/d3d12_shader_table.cpp
         COMMAND ${Python3_EXECUTABLE} ${ARG_SCRIPT} ${out} ${gen} ${tools}
         DEPENDS ${ARG_SCRIPT} ${gen}/gen_shaders.py ${ARG_DEPENDS} ${out}/compiler.txt
         COMMENT "Direct3D 12 shaders (${ARG_SCRIPT})"
         VERBATIM)
     target_sources(${target} PRIVATE ${out}/d3d12_shader_table.cpp)
-    target_include_directories(${target} PRIVATE ${out})
     target_link_libraries(${target} PRIVATE rac::vk)
 endfunction()

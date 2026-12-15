@@ -7,8 +7,8 @@ A module, imported by the game's own small script, which knows its shaders (rac1
 
 SHADERS is a list of (name, "vert" | "frag" | "comp", GLSL). Each is compiled to SPIR-V by glslc, translated to HLSL (shader model
 6.6) by SPIRV-Cross and compiled to DXIL by DXC (Microsoft's DirectXShaderCompiler). Written to out_dir, nothing of it kept in a
-repository: d3d12_shader_table.{h,cpp}, with <namespace>::register_d3d12_shaders(), which the game calls before rac::vk::init (it
-gives the table to rac::d3d12::set_shaders), and each shader's HLSL in shaders/<name>.hlsl, to read. `name` is also the SPIR-V
+repository: d3d12_shader_table.cpp, with void <namespace>::register_d3d12_shaders(), which the game declares and calls before
+rac::vk::init (it gives the table to rac::d3d12::set_shaders), and each shader's HLSL in shaders/<name>.hlsl, to read. `name` is also the SPIR-V
 array's in `spirv_namespace`: the layer finds a shader by the pointer the game gives rac::vk::create_shader_module.
 
 `source(name, stage, glsl)` returns the GLSL for Direct3D where it must differ (doubles done in integers, an unsigned texture
@@ -239,17 +239,14 @@ def generate(out_dir, shaders, spirv_header, spirv_namespace, namespace, source=
                     f.write(src)
                 arrays += array_of(name, dxc(path, profile, entry, os.path.join(td, f"{name}.dxil"), []))
                 rows.append(f'        {{"{name}", nullptr, dxil::{name}, sizeof dxil::{name}, "{profile[:2]}", false, false, false, {{}}}},')
-    cpp = [head, '#include "d3d12_shader_table.h"', "", "#include <rac/vk/d3d12/d3d12_host.h>", f"#include <{spirv_header}>", "",
+    cpp = [head, "#include <rac/vk/d3d12/d3d12_host.h>", f"#include <{spirv_header}>", "",
            "namespace {", "namespace dxil {"] + arrays + ["}  // namespace dxil", "}  // namespace", "", f"namespace {namespace} {{", "",
-           "void register_d3d12_shaders() {"]
+           "void register_d3d12_shaders();  // (the game's own declaration, where it calls it)", "void register_d3d12_shaders() {"]
     if on:
         cpp += ["    using namespace rac::d3d12;  // (the kinds and the views)", "    set_shaders({"] + rows + ["    });"]
     else:
         cpp += ["    // (no dxc, spirv-cross or glslc when it was built: no table, Direct3D 12 does not start)"]
     cpp += ["}", "", f"}}  // namespace {namespace}", ""]
-    h = [head, "#pragma once", "", f"namespace {namespace} {{", "// The game's shaders given to the Direct3D 12 layer: before rac::vk::init",
-         "void register_d3d12_shaders();", f"}}  // namespace {namespace}", ""]
-    write_if_changed(os.path.join(out_dir, "d3d12_shader_table.h"), "\n".join(h))
     write_if_changed(os.path.join(out_dir, "d3d12_shader_table.cpp"), "\n".join(cpp))
     if on:
         print(f"[d3d12] {len(shaders)} shaders compiled with {os.path.basename(DXC)}")
