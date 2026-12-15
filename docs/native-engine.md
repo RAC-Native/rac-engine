@@ -302,3 +302,32 @@ player answers it, on its own time, the other is heard and goes on through a loa
 - **To take it:** `tests/build/rac2/sound.patch` (on rac2 `e275036`) and `tests/build/deadlocked/sound.patch` (on Deadlocked `e8bd894`), with an
   engine from `5fe3ba3` on. Their sound files compile against the module; neither game was built whole or run with it.
 - Next: the commands without the mailbox (SIF's batches of words), the streams read by the host.
+
+**N8, the movies, 2026-12-15.** Each game plays them with its own copy of one stand-in, made round the PS2's disc, IPU and SPU2 (`movie_hw`):
+the whole file in memory, the pictures decoded and their colours made on the game's thread, then handed on as RGBA (RAC2 even through the
+model of the GS). `rac/movie/movie.h` (module `movie`, opt-in) is one native player, and `rac/scene/movie_renderer.h` draws its pictures.
+
+- A `Source` is bytes from anywhere: a file, a part of a disc's image (`file_source`), a game's own reader. A thread of the movie's reads
+  as it goes and keeps four pictures ready. The game asks for the picture due at a time (`at`) or the next (`next`), and takes the sound.
+- The GPU makes the colours, once a picture, in the same integers as the IPU. `to_rgba` is the same on the CPU, for a game that draws on
+  them or has no `rac::gpu::Device`.
+- FFmpeg's libavcodec as today: the game's target `ffmpeg_avcodec`. Without it `open` says why, and the game skips the movie.
+- `tests/movie/run.sh` plays every movie of a disc with it and with the stand-in (rac1's form). The four American discs and RAC1's
+  Japanese one, 232 movies, 330,356 pictures: all the same to the byte, the sound to the sample, the last time codes too, and the GPU's colours
+  in one picture of 97 (on llvmpipe, no validation error). Each disc's first movie: its tracks, whole. No error of the thread or address
+  sanitizer on two of RAC1's, left halfway, cut short or with a read that fails.
+- On the game's thread the stand-in's pictures cost 1.1 to 1.3 ms each there (two cores of a busy machine); handing one to the GPU under
+  0.2 ms. The decoding is on the movie's thread now, so `at` only waits when it is behind.
+
+| To take it | |
+|---|---|
+| the module | `movie` in `RAC_GAME_OPT_IN`, `ffmpeg_avcodec` made before the engine (RAC2 and Deadlocked link libavcodec directly today) |
+| open | `file_source(iso, lba * 2048, bytes)`, or a `Source` on the game's disc reader: `read` runs on the movie's thread. Another disc's voices: `Options::sound` |
+| the time | RAC1 counts its frames, RAC3 and Deadlocked their vblanks, RAC2 the sound its device has played: that over the rate is `at`'s |
+| the sound | `sound` gives what `movie_hw_audio_take` gave; the gains (`snd989_movie_gain`) stay the game's |
+| the picture | `begin_frame`, `picture` when `at` gave another one, then `draw(movie_area(w, h))` in the rendering. RAC2 shows its 416 lines among 448: shape 4 / 3 * 448 / 416 |
+| the text | RAC1's subtitles and RAC2's (the game's own, over the GS's picture) go over it in a `UiDrawList`; until then RAC1 can draw on `to_rgba`'s |
+| the setup | `sound_tracks`, `sound_track`, `last_time_code` |
+
+No game uses it yet. Not done: a decoder without FFmpeg (RAC1's Wii U has one); Metal's shaders, as for the other renderers.
+The "files" half of N8: each game still reads its own disc's image through its model of the disc.

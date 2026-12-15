@@ -7,6 +7,7 @@
 #include <rac/scene/cast.h>
 #include <rac/scene/effect_renderer.h>
 #include <rac/scene/light.h>
+#include <rac/scene/movie_renderer.h>
 #include <rac/scene/shadow_renderer.h>
 #include <rac/scene/sky_renderer.h>
 #include <rac/scene/surface_renderer.h>
@@ -22,6 +23,7 @@ struct SceneShaders {
     gpu::ShaderId world, cut, lit, cast, shadow, sky, effect, surface, ui;
     gpu::ShaderId object;  // object.vert
     gpu::ShaderId shine;   // (WorldRenderer::set_shine)
+    gpu::ShaderId movie;
     gpu::ShaderId end;     // the first one after them all
 };
 constexpr SceneShaders scene_shader_ids(gpu::ShaderId first) {
@@ -37,7 +39,8 @@ constexpr SceneShaders scene_shader_ids(gpu::ShaderId first) {
     s.ui = s.surface + kSurfaceShaders;
     s.object = s.ui + kUiShaders;
     s.shine = s.object + 1;
-    s.end = s.shine + kShineShaders;
+    s.movie = s.shine + kShineShaders;
+    s.end = s.movie + kMovieShaders;
     return s;
 }
 // Their blobs, to add to the game's own (what they point to lives as long as the program)

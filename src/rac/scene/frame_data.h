@@ -44,7 +44,7 @@ public:
         const std::uint64_t want = data.size_bytes();
         const auto start = [](const Chunk& c) { return (c.used + sizeof(T) - 1) / sizeof(T) * sizeof(T); };
         if (all.empty() || start(all.back()) + want > all.back().buffer->size) {
-            gpu::Buffer* b = dev_.make_buffer(gpu::BufferKind::Storage, std::max<std::uint64_t>(want + want / 2, 1 << 17));
+            gpu::Buffer* b = dev_.make_buffer(gpu::BufferKind::Storage, std::max<std::uint64_t>((want + want / 2 + 3) / 4 * 4, 1 << 17));
             if (b == nullptr) return {};
             all.push_back({b, 0});
         }

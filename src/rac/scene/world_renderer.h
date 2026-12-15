@@ -110,10 +110,10 @@ struct WorldMeshes {
     std::span<const Texture> textures;
     std::span<const StandIn> stand_ins;      // by instance (may stop short: the others as they are)
     std::span<const std::uint32_t> colours;  // the level's table (R G B A, 0x80 = 1.0)
-    std::span<const ShineVertex> shine_vertices;   // what mirrors (set_shine; these may all be empty)
-    std::span<const std::uint32_t> shine_indices;
-    std::span<const ShineRange> shine_ranges;
-    std::span<const Mesh> shines;                  // by mesh (may stop short), each detail's in shine_ranges
+    std::span<const ShineVertex> shine_vertices = {};  // what mirrors (set_shine; these may all be empty)
+    std::span<const std::uint32_t> shine_indices = {};
+    std::span<const ShineRange> shine_ranges = {};
+    std::span<const Mesh> shines = {};  // by mesh (may stop short), each detail's in shine_ranges
     float cutout = 0.75f;  // the opacity from which a cutout's pixel covers
 };
 
