@@ -119,6 +119,13 @@ says from where.
 Checked on level 1: the 105 records of textures are the disc's, and shadows written into the dump by hand come out round and lie on the
 ground. Neither dump has a live one, `read_quad` has not been run on a real call, and the fog goes by quad where the game's goes by corner.
 
+### What is left to the game's path on purpose
+
+The lens flare (0x3f4068) and the screen effects (0x3f4fe0) are a few quads the game places on the screen itself. RAC3's own timing
+(its `native-plan.md`) has them, the shadows and the particles together at 0.04 to 0.05 ms of an 11.5 ms frame, so a native copy gains
+nothing: draw them with the 2D. One thing to keep: the flare fades by reading the GS's depth back, so the native world has to be in that
+depth (the `kScene` marker, docs/gs.md section 15), or the flare shows through walls.
+
 ## Ratchet & Clank 3
 
 Checked on memory dumps of levels 1 and 2 (`tests/level`): classes and chunks equal to the disc's, names equal to `world.mrpw`'s,
