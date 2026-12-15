@@ -59,7 +59,7 @@ point downwards only; `core` is every module's.
 | `pad` | rumble, the DualSense's output report and Bluetooth input (`net` adds the players' light bars) | | yes | | yes | |
 | `profiler` | the frame profiler, the sampling profiler, the stall dump, with the game's zones | | yes | yes | yes | |
 | `jobs` | the job pool | | yes | | yes | |
-| `vk_safety`, `vk` | the Vulkan safety net (fall back to OpenGL after a failed run); the Vulkan device context (instance, device, swapchain, frames, GPU choice) | | yes | | yes | |
+| `vk_safety`, `vk` | the Vulkan safety net (fall back to OpenGL after a failed run); the Vulkan device context (instance, device, swapchain, frames, GPU choice), optionally with Direct3D 12 beside it on Windows ([d3d12.md](d3d12.md)) | | yes | | yes | |
 | `vk_gpu_device`, `mtl` | `rac::gpu::Device` (the GPU device facade, [gpu-device.md](gpu-device.md)) on Vulkan and on Metal | yes | | optional | | |
 | `verify` | the behaviour trace's file, the bridge guard's core | | yes | | yes | |
 | `gs`, `gs_gpu` | the PS2 GS replica, and the GS drawn on `rac::gpu::Device` ([gs.md](gs.md), [gs-g6.md](gs-g6.md)) | yes | | yes | | (planned) |

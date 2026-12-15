@@ -67,4 +67,19 @@ endif()
 if(RAC_KNOB_VK_GPU_DEVICE)
     list(APPEND _rac_vk_sources gpu_vk_device.cpp)
 endif()
+# RAC_KNOB_VK_D3D12 (optional, unset: 0): 1 adds Direct3D 12 beside Vulkan on Windows (d3d12/, docs/d3d12.md): rac::vk's functions
+# become vk_dispatch.cpp's, which forwards them to the backend select_backend (vk_backend.h) picked before init, Vulkan unless told
+# otherwise. The game gives its shaders to rac::d3d12::set_shaders (made by tools/d3d12/gen_shaders.py), and its imgui target also has
+# Dear ImGui's DX12 backend. On every other system, and unset, this module is Vulkan alone, its object the same as before the knob.
+if(DEFINED RAC_KNOB_VK_D3D12 AND NOT "${RAC_KNOB_VK_D3D12}" MATCHES "^[01]$")
+    message(FATAL_ERROR "rac-engine: RAC_KNOB_VK_D3D12 is '${RAC_KNOB_VK_D3D12}' (0 or 1: src/rac/vk/CMakeLists.txt).")
+endif()
+if(WIN32 AND RAC_KNOB_VK_D3D12)
+    list(APPEND _rac_vk_sources vk_dispatch.cpp d3d12/d3d12_context.cpp d3d12/d3d12_commands.cpp d3d12/d3d12_rt.cpp)
+    set_source_files_properties(vk_context.cpp PROPERTIES COMPILE_DEFINITIONS RAC_VK_BACKEND_NS=native)
+    list(APPEND _rac_vk_private d3d12 dxgi dxguid)
+    include(${CMAKE_CURRENT_LIST_DIR}/d3d12/D3d12Shaders.cmake)  # (rac_vk_d3d12_shaders, for the game)
+else()
+    list(APPEND _rac_vk_sources vk_backend.cpp)
+endif()
 rac_engine_add_module(vk SOURCES ${_rac_vk_sources} PRIVATE_DEPS rac::core rac::profiler ${_rac_vk_private} DEPS rac::vk_safety rac::platform volk)
