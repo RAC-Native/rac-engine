@@ -44,11 +44,19 @@ struct MobySource {
 bool moby_sources(const formats::LevelCore& core, std::vector<MobySource>& out, std::vector<std::string>& left_out);
 std::shared_ptr<const MobyModels> make_moby_models(std::span<const MobySource> sources, std::shared_ptr<const OwnTextures> textures);
 
-// The object of the moby whose record is at `at`. `light`: the skinning record's eight rows (+0x40), which hold its lights in its own
+// Where a game keeps what is not at the same place in all: in a moby its scale and its class's number, in a skinning record the eight rows
+// of light (its parts follow them, two a row, and one row more). RAC2's and RAC3's; Deadlocked's, whose records also start with the moby's
+// place in the list (two bytes at +2)
+struct MobyLayout {
+    std::uint32_t scale = 0x2c, number = 0xaa, light = 0x40;
+};
+inline constexpr MobyLayout kDeadlockedMobys{0x70, 0xbc, 0x10};
+
+// The object of the moby whose record is at `at`. `light`: the skinning record's eight rows (MobyLayout::light), which hold its lights in its own
 // axes, its colour and its fade. The joints are the game's pose, as its skinning has them (a matrix of 4 rows a joint, the bind's inverse
 // in it), added to `joints`; none: as the class was made
 scene::Object moby_object(std::span<const std::uint8_t> memory, std::uint32_t at, std::int32_t model, const float light[8][4], std::span<const float> pose,
-                          std::vector<scene::Placement>& joints);
+                          std::vector<scene::Placement>& joints, const MobyLayout& layout = {});
 
 // The models on a device, and a frame's objects drawn after the world. One thread's, the device's
 class MobyDrawer {

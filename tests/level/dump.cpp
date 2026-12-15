@@ -176,6 +176,8 @@ struct Mobys {
 };
 Mobys mobys_of(const F::LevelCore& k, std::span<const std::uint8_t> memory, const MobyTables& t, const std::shared_ptr<L::OwnTextures>& textures, const View& view) {
     Mobys m;
+    const bool deadlocked = k.texels == F::TexelOrder::Blocks;
+    const L::MobyLayout layout = deadlocked ? L::kDeadlockedMobys : L::MobyLayout{};
     const auto word = [&](std::uint32_t at) { std::uint32_t v = 0; return std::size_t{at} + 4 <= memory.size() ? (std::memcpy(&v, &memory[at], 4), v) : 0; };
     const auto half = [&](std::uint32_t at) { return word(at) & 0xffff; };
     std::string error;
@@ -197,9 +199,9 @@ Mobys mobys_of(const F::LevelCore& k, std::span<const std::uint8_t> memory, cons
     std::size_t records = 0, matched = 0, known = 0, as_listed = 0;
     float most = 0, least = 1e9f;
     for (std::uint32_t r = word(t.moby_ring); records < 512 && half(r) != 0 && half(r) < 256; ++records) {
-        const std::uint32_t parts = half(r), first = word(r + 0xc0) >> 8 << 4, shadow = word(r + 0x14);
+        const std::uint32_t parts = half(r), list = r + layout.light + 0x80, first = word(list) >> 8 << 4, shadow = deadlocked ? 0 : word(r + 0x14);
         for (std::uint32_t& at : drawn) {
-            if (at == 0) continue;
+            if (at == 0 || (deadlocked && at != word(t.mobys) + 0x100 * half(r + 2))) continue;
             const std::uint32_t cls = word(at + 0x24), table = word(cls), counts = word(cls + 4);
             const std::uint32_t high = counts & 255, low = counts >> 8 & 255, metal = counts >> 16 & 255;
             std::uint32_t packet = ~0u;
@@ -207,14 +209,14 @@ Mobys mobys_of(const F::LevelCore& k, std::span<const std::uint8_t> memory, cons
                 if (word(table + 16 * i + 8) == first) packet = i, i = 1024;
             if (packet == ~0u) continue;
             ++matched;
-            const L::MobyModels::Class* c = m.models->find(half(at + 0xaa));
+            const L::MobyModels::Class* c = m.models->find(half(at + layout.number));
             if (c != nullptr) {
                 ++known;
                 float light[8][4];
-                std::memcpy(light, &memory[r + 0x40], sizeof light);
+                std::memcpy(light, &memory[r + layout.light], sizeof light);
                 const auto add = [&](std::int32_t model) {
                     if (model < 0) return;
-                    m.objects.push_back(L::moby_object(memory, at, model, light, {}, m.joints));
+                    m.objects.push_back(L::moby_object(memory, at, model, light, {}, m.joints, layout));
                     const Object& o = m.objects.back();
                     const Mesh& mesh = m.models->models[static_cast<std::size_t>(model)];
                     float far = 0;
@@ -234,13 +236,14 @@ Mobys mobys_of(const F::LevelCore& k, std::span<const std::uint8_t> memory, cons
                 else
                     for (std::uint32_t i = 0; i < parts; ++i)
                         for (std::uint32_t p = 0; p < c->pieces.size(); ++p)
-                            if (word(table + 16 * (high + low + metal + p) + 8) == word(r + 0xc0 + 8 * i) >> 8 << 4) add(c->pieces[p]);
+                            if (word(table + 16 * (high + low + metal + p) + 8) == word(list + 8 * i) >> 8 << 4) add(c->pieces[p]);
             }
             at = 0;
             break;
         }
-        r += 0x40 + 16 * ((parts >> 1) + 9) + (shadow != 0 ? (shadow >> 16) << 4 : 0);
+        r += layout.light + 16 * ((parts >> 1) + 9) + (shadow != 0 ? (shadow >> 16) << 4 : 0);
     }
+    if (deadlocked) check(matched == records && records == drawn.size(), "each moby drawn has its record");  // (RAC3's are told by their first packet, which some share)
     cull_objects(m.objects, view, m.list);
     std::printf("%zu mobys drawn by the game, %zu records, %zu of them a moby's, %zu of a class that is known, %zu a whole detail; %zu objects, %zu in view\n", drawn.size(), records, matched, known, as_listed,
                 m.objects.size(), m.list.items.size());
@@ -258,7 +261,7 @@ SkyOf sky_of(const F::LevelCore& k, std::span<const std::uint8_t> memory, const 
     std::vector<F::Texture> textures;
     std::string error;
     if (k.sky == 0) return s;
-    check(F::read_sky(k.data, k.sky, k.sky, F::SkyLayout::Rac3, sky, error) && F::read_sky_textures(k.data, k.sky, textures, error), "the sky is read");
+    check(F::read_sky(k.data, k.sky, k.sky, F::SkyLayout::Rac3, sky, error) && F::read_sky_textures(k.data, k.sky, textures, error, k.texels), "the sky is read");
     s.scene = L::make_sky(sky, textures);
     std::uint32_t at = 0;
     if (std::size_t{t.sky} + 4 <= memory.size()) std::memcpy(&at, &memory[t.sky], 4);
@@ -370,6 +373,7 @@ int main(int argc, char** argv) {
     F::LevelCore k;
     std::string error;
     k.level = number;
+    if (std::string(argv[1]) == "deadlocked") k.texels = F::TexelOrder::Blocks;
     if (!disc.open(argv[2], error) || !G::read_level_files(disc, number, files, error) || !G::primary_range(files, G::PrimaryRange::CoreIndex, k.index, error) ||
         !G::primary_range(files, G::PrimaryRange::GsRam, k.gs_ram, error) || !G::primary_range(files, G::PrimaryRange::CoreData, k.data, error) ||
         !F::parse_level_core(k, static_cast<std::uint32_t>(files.ranges[static_cast<int>(G::PrimaryRange::CoreData)].size), error))

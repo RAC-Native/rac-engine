@@ -43,7 +43,14 @@ struct GsRamEntry {
 enum class TextureKind : int { Tfrag, Moby, Tie, Shrub, Particle, Effect, Count };
 const char* texture_kind_name(TextureKind k);
 
+// How the texels of a file lie: row by row, or (Deadlocked's, all but the mips gs_ram holds) as a T8 picture lies in the GS's memory when it
+// is sent as a CT32 one of half its sides, which is how that game sends them
+enum class TexelOrder : std::uint8_t { Rows, Blocks };
+// w x h texels, put in rows
+std::vector<std::uint8_t> in_rows(const std::uint8_t* texels, std::size_t w, std::size_t h, TexelOrder order);
+
 struct LevelCore {
+    TexelOrder texels = TexelOrder::Rows;  // (the caller's to set, parse_level_core leaves it: Deadlocked's are Blocks)
     int level = 0;
     std::vector<std::uint8_t> index, gs_ram, data;  // (decompressed)
     std::vector<GsRamEntry> gs_ram_table;

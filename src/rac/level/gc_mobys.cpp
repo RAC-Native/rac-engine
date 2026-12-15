@@ -57,7 +57,7 @@ std::shared_ptr<const MobyModels> make_moby_models(std::span<const MobySource> s
 }
 
 scene::Object moby_object(std::span<const std::uint8_t> memory, std::uint32_t at, std::int32_t model, const float light[8][4], std::span<const float> pose,
-                          std::vector<scene::Placement>& joints) {
+                          std::vector<scene::Placement>& joints, const MobyLayout& layout) {
     scene::Object o;
     const auto number = [&](std::uint32_t a) {
         float v = 0;
@@ -67,9 +67,9 @@ scene::Object moby_object(std::span<const std::uint8_t> memory, std::uint32_t at
     const auto three = [&](std::uint32_t a) { return Vec3{number(a), number(a + 4), number(a + 8)}; };
     const auto times = [](const Vec3& v, float k) { return Vec3{v.x * k, v.y * k, v.z * k}; };
     const auto length = [](const Vec3& v) { return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z); };
-    // +0 its sphere, +0x10 where it is, +0x2c its scale, +0xc0 its axes
+    // +0 its sphere, +0x10 where it is, +0xc0 its axes
     const Vec3 x = three(0xc0), y = three(0xd0), z = three(0xe0);
-    const float unit = number(0x2c) / 1024.0f;
+    const float unit = number(layout.scale) / 1024.0f;
     o.key = at;
     o.model = model >= 0 ? static_cast<std::uint32_t>(model) : 0;
     if (model < 0) o.views = 0;

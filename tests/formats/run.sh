@@ -5,7 +5,7 @@ set -e
 game=$1 dir=$(realpath "$2") deps=$(realpath "$3") iso=$4 world=$5 out=$6
 here=$(cd "$(dirname "$0")" && pwd)
 engine=$(cd "$here/../.." && pwd)
-case $game in rac3) ns=rac3 modules="ps2;io;formats" ;; deadlocked) ns=dl modules="ps2;io;formats;sound" ;; *) echo "rac3 or deadlocked"; exit 2 ;; esac
+case $game in rac3) ns=rac3 modules="ps2;io;formats" order=rows ;; deadlocked) ns=dl modules="ps2;io;formats;sound" order=blocks ;; *) echo "rac3 or deadlocked"; exit 2 ;; esac
 cmake -S "$engine/tests/build" -B "$out" -DGAME="$game" -DGAME_DIR="$dir" -DDEPS_DIR="$deps" "-DMODULES=$modules" -DNO_GL=ON >/dev/null
 cmake --build "$out" -j 2 >/dev/null 2>&1 || { echo "the engine does not build"; exit 1; }
 lib=$out/engine
@@ -31,3 +31,6 @@ c++ $flags $kicks "$here/mobys.cpp" "$dir"/src/formats/level_container.cpp "$dir
 # the skies: only read, RAC3's and Deadlocked's
 c++ $flags "$here/skies.cpp" "$dir"/src/formats/level_container.cpp -I"$dir/src" -I"$dir" $inc $libs $link -o "$out/skies"
 "$out/skies" "$iso" || { echo "$game: a sky is not read"; exit 1; }
+# the texels' order, which the comparison above cannot tell
+c++ $flags "$here/texels.cpp" "$dir"/src/formats/level_container.cpp -I"$dir/src" -I"$dir" $inc $libs $link -o "$out/texels"
+"$out/texels" "$iso" $order || { echo "$game: the texels are read in another order than theirs"; exit 1; }

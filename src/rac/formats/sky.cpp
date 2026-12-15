@@ -62,7 +62,7 @@ bool read_sky(std::span<const std::uint8_t> data, std::size_t at, std::size_t ba
     return true;
 }
 
-bool read_sky_textures(std::span<const std::uint8_t> data, std::size_t at, std::vector<Texture>& out, std::string& error) {
+bool read_sky_textures(std::span<const std::uint8_t> data, std::size_t at, std::vector<Texture>& out, std::string& error, TexelOrder order) {
     out.clear();
     PacketBytes b{data};
     const std::int16_t count = b.at<std::int16_t>(at + 0xc);
@@ -78,7 +78,7 @@ bool read_sky_textures(std::span<const std::uint8_t> data, std::size_t at, std::
         const std::size_t size = std::size_t{t.width} * t.height;
         if (palette + 1024 > data.size() || from + size > data.size()) return fail(error, "a sky texture is past the data");
         std::memcpy(t.palette.data(), &data[palette], 1024);
-        t.mips.emplace_back(data.begin() + static_cast<std::ptrdiff_t>(from), data.begin() + static_cast<std::ptrdiff_t>(from + size));
+        t.mips.push_back(in_rows(&data[from], t.width, t.height, order));
         out.push_back(std::move(t));
     }
     return true;

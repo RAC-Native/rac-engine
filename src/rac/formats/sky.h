@@ -36,6 +36,6 @@ enum class SkyLayout { Rac2, Rac3 };
 // The sky at `at` in `data`; its offsets count from `base`: its own place on the disc, 0 in the game's memory once it is loaded
 bool read_sky(std::span<const std::uint8_t> data, std::size_t at, std::size_t base, SkyLayout layout, SkyModel& out, std::string& error);
 // Its textures, from the disc alone: the game writes over their records as it draws. One mip, the palette as Texture's
-bool read_sky_textures(std::span<const std::uint8_t> data, std::size_t at, std::vector<Texture>& out, std::string& error);
+bool read_sky_textures(std::span<const std::uint8_t> data, std::size_t at, std::vector<Texture>& out, std::string& error, TexelOrder order = TexelOrder::Rows);
 
 }  // namespace rac::formats

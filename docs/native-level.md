@@ -170,8 +170,57 @@ The same tables under the names of `image_table.h`. It has its own adapter for t
 
 ## Deadlocked
 
-Its disc's classes and ground are read (`tests/formats`, 47 levels). Its addresses in memory are not known yet, and no dump has been
-tried: `tests/level/run.sh deadlocked` takes one, with a file of `name address` lines, and says what does not match.
+Its classes, ground, sky and particles are RAC3's, and so are the calls. Three things differ, and the game must say so:
+
+- **The texels' order.** Set `LevelCore::texels = TexelOrder::Blocks` before any texture is decoded, and give `read_sky_textures` the same
+  order. All its textures lie as the GS's memory has them, but for the third mip (from `gs_ram`), which is in rows. Read as RAC3's they come
+  out as a fine grid of stripes. The game's own `src/formats/level_core.cpp` reads them in rows too.
+- **The mobys' records.** Give `moby_object` `kDeadlockedMobys`: the scale is at +0x70 and the class's number at +0xbc.
+- **The skinning records.** They start with 16 bytes, not 64: how many parts (two bytes), the moby's place in the list (two bytes), and for a
+  posed one its joints' count and two addresses. The eight rows of light are at +0x10, the parts at +0x90; the next record is
+  `0x10 + 16 * ((parts >> 1) + 9)` bytes on.
+
+The addresses, of the two levels that were tried, found by the same code around their uses as in RAC3's level 1 (`fog_step` is 4):
+
+| | level 1 | level 2 |
+|---|---|---|
+| `tie_count` | 0x223684 | 0x223104 |
+| `tie_classes` | 0x34e640 | 0x34b1c0 |
+| `tie_places` | 0x223690 | 0x223110 |
+| `tie_most` | 0x2236d8 | 0x223158 |
+| `tie_instances` | 0x223688 | 0x223108 |
+| `tie_colours` | 0x223698 | 0x223118 |
+| `shrub_count` | 0x2235f4 | 0x223074 |
+| `shrub_classes` | 0x34bba0 | 0x348720 |
+| `shrub_places` | 0x223604 | 0x223084 |
+| `shrub_colours` | 0x223608 | 0x223088 |
+| `shrub_most` | 0x22360c | 0x22308c |
+| `shrub_corners` | 0x3b9cf0 | 0x3b28b0 |
+| `terrain` | 0x223640 | 0x2230c0 |
+| `terrain_count` | 0x223644 | 0x2230c4 |
+| `terrain_lods` | 0x223660 | 0x2230e0 |
+| `terrain_most` | 0x223670 | 0x2230f0 |
+| `zones` | 0x243480 | 0x240000 |
+| `camera` | 0x230080 | 0x22cc00 |
+| `projection` | 0x23fe40 | 0x23c9c0 |
+| `fog_colour` | 0x240090 | 0x23cc10 |
+| `fog_range` | 0x240068 | 0x23cbe8 |
+| `fog_clear` | 0x240078 | 0x23cbf8 |
+| `mobys` | 0x222d14 | 0x222794 |
+| `moby_ring` | 0x222bb0 | 0x222630 |
+| `sky` | 0x223630 | 0x2230b0 |
+| `particles` | 0x222e08 | 0x222888 |
+| `particle_last` | 0x222e10 | 0x222890 |
+| `particle_far` | 0x222e18 | 0x222898 |
+| `particle_sine` | 0x3b5c50 | 0x3ae820 |
+| `tie_matrices` | 0x2200f0 | 0x21ffb0 |
+| `quad_textures` | 0x240940 | 0x23d4c0 |
+
+Tried on two dumps in play (frame 9600): every class and chunk is the disc's (86 ties, 12 shrubs, 414 chunks; 62, 40, 612), the skies' shells
+and the textures' records too, and the mobys' records are as many as the mobys drawn (66 and 7), each naming its own. The pictures were looked
+at, not compared with the game's. Not tried: `tie_matrices` (no picture moves in those levels), a pose, the other levels' addresses. Round
+shadows: RAC3's table was not found here. Some mobys (what is held in the hand) have no texture in the level's files and come out plain: leave
+those with `plain` set to the game, as RAC3's.
 
 ## Checking
 

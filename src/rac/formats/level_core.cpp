@@ -86,6 +86,18 @@ bool parse_level_core(LevelCore& out, std::uint32_t stored, std::string& error) 
     return true;
 }
 
+std::vector<std::uint8_t> in_rows(const std::uint8_t* texels, std::size_t w, std::size_t h, TexelOrder order) {
+    // (a block is 16 x 16: a smaller picture has no such order)
+    if (order == TexelOrder::Rows || w % 16 != 0 || h % 16 != 0) return {texels, texels + w * h};
+    std::vector<std::uint8_t> out(w * h);
+    for (std::size_t y = 0; y < h; ++y) {
+        const std::size_t block = (y & ~std::size_t{15}) * w, column = ((((y & ~std::size_t{3}) >> 1) + (y & 1)) & 7) * w * 2, swap = ((y + 2) >> 2 & 1) * 4;
+        for (std::size_t x = 0; x < w; ++x)
+            out[y * w + x] = texels[block + (x & ~std::size_t{15}) * 2 + column + ((x + swap) & 3) * 4 + (y >> 1 & 1) + (x >> 2 & 2)];
+    }
+    return out;
+}
+
 bool decode_texture(const LevelCore& core, const TextureRecord& t, Texture& out, std::string& error) {
     out = Texture{};
     out.width = t.width;
@@ -114,8 +126,8 @@ bool decode_texture(const LevelCore& core, const TextureRecord& t, Texture& out,
         return false;
     }
     const auto* d = core.data.data() + at;
-    out.mips.emplace_back(d, d + n0);
-    if (n1 != 0) out.mips.emplace_back(d + n0, d + n0 + n1);
+    out.mips.push_back(in_rows(d, w, h, core.texels));
+    if (n1 != 0) out.mips.push_back(in_rows(d + n0, w / 2, h / 2, core.texels));
     // mip 2: the gs_ram entry at its page (T8, a quarter of the size)
     if (t.levels >= 3) {
         const std::size_t off = static_cast<std::size_t>(t.mip2) * 256, mw = w / 4, mh = h / 4;
@@ -150,7 +162,7 @@ bool decode_bank_texture(const LevelCore& core, TextureKind kind, std::size_t in
     out.width = static_cast<std::uint32_t>(w);
     out.height = static_cast<std::uint32_t>(h);
     std::memcpy(out.palette.data(), core.data.data() + pal, 1024);
-    out.mips.emplace_back(core.data.data() + tx, core.data.data() + tx + static_cast<std::size_t>(w * h));
+    out.mips.push_back(in_rows(core.data.data() + tx, out.width, out.height, core.texels));
     return true;
 }
 
