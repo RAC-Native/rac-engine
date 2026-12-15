@@ -1,6 +1,8 @@
 # The options menu: one structure for every game
 
-Status: plan (2026-12-15). Companion of [control-styles.md](control-styles.md) and [pad-choose.md](pad-choose.md).
+Status: plan (2026-12-15). Owners: rac1's menu layout and look (Options, Controls, Style pages, HUD, Quick Select) are
+Codex's (Daino, 2026-12-15; rac1 branch `codex/menu-b` from native/1.0); the control-style logic (`rac::control`,
+the rows' meaning and storage) and the RAC3 / RAC2 pages are the control-styles thread's. Companion of [control-styles.md](control-styles.md) and [pad-choose.md](pad-choose.md).
 
 ## 1. Why
 
@@ -66,8 +68,8 @@ Options
 
 | step | what |
 |---|---|
-| M1 | rac1: Controls becomes a section page (Controller, Style, Buttons, Mouse, Feedback); Style takes Aiming and Movement, Feedback takes Vibration and Adaptive Triggers; Advanced renamed Gameplay with the rest. Save ids and preferences keys unchanged |
-| M2 | rac1: the Style tabs |
+| M1 | rac1 (Codex, codex/menu-b): Controls becomes a section page (Controller, Style, Buttons, Mouse, Feedback); Style takes Aiming and Movement, Feedback takes Vibration and Adaptive Triggers; Advanced renamed Gameplay with the rest. Save ids and preferences keys unchanged |
+| M2 | rac1 (Codex): the Style tabs, fed by `rac::control`'s rows |
 | M3 | RAC3: the same Controls section in its GUI pages; its Controls / Camera page's mode row becomes the Style tabs |
 | M4 | RAC2, then Deadlocked |
 | M5 | icons |
