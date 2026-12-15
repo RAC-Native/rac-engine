@@ -60,8 +60,14 @@ at the same depth, with both textures: the target's alpha is neither needed nor 
 | 1, RAC2 | the normal in the view, by two floats at `GcTables::tie_mirror` (level 1: 1ad3f0) | not counted |
 
 Checked: every normal's length on every level, and on level 2 of RAC3 how much light a window gets (the game's shot 114 137 87, the
-engine's 108 136 84, without 80 105 57). Not checked: which way round the picture lies, and the fog over it. Both are from the game's code
-alone; the shot is dimmed by the menu and too coarse to tell. Compare them on a shot without the menu.
+engine's 108 136 84, without 80 105 57).
+
+**Open: RAC3's own picture does not show the reflection's shape.** On a shot of level 2 without the menu (its native world renderer, the
+original texture detail) the three round windows are what they are without the second time plus an even light, as strong as their alpha:
+that fits to 5 to 8 of 255, and the sphere's picture has a weight of 0.02 to 0.06 in it, where the engine's has its two bright spots. The
+texture on the disc is such a sphere. Read again in the game's code (VU0 at 0x1159c0, the setup in 0x4afa28): the normal's matrix, the way
+from the eye, the factor 2 and the 0.5 + 0.3 x are the engine's. Neither the level of detail nor the fog's colour explains the even light.
+To settle it: the same frame by RAC3's GS path. Until then do not take either for right.
 
 ### Pictures that move
 
