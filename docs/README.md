@@ -33,6 +33,7 @@ It is on `engine-1.0`.
 | [options-menu.md](options-menu.md) | One options structure for every game: a Controls section (controller, style tabs, buttons, mouse, feedback) | all |
 | [profiler-lanes.md](profiler-lanes.md) | The profiler with lanes (DESIGN 12.8, 12.9) | `engine-1.0` |
 | [gpu-device.md](gpu-device.md) | The GPU device facade (DESIGN 12.2) and its Vulkan device | `engine-1.0` |
+| [d3d12.md](d3d12.md) | Direct3D 12 beside Vulkan on Windows, behind `rac::vk`: how it works, how a game takes it, what is missing | `claude/project-thread-fnaway` |
 | [metal-facade.md](metal-facade.md) | What the Metal device needs for the facade | `design/gs` |
 | [gs.md](gs.md) | `rac::gs`: the GS replica's GPU core shared by rac2 and Deadlocked | `engine-1.0` |
 | [gs-g6.md](gs-g6.md) | G6: rac2 draws through the GS module (plan) | `engine-1.0` |
