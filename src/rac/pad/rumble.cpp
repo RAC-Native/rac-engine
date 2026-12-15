@@ -173,7 +173,7 @@ uint8_t byte(float v) { return static_cast<uint8_t>(std::lround(std::fmin(std::f
 
 // orig: (host) the DualSense's report for `out` written: the triggers' effects and the light bar while the setting is
 // on, given back to neutral (effects off, the pad's own colour) once when it goes off
-void hid_write(State& s, const Output& out) {
+void hid_write(State& s, const Output& out, bool now = false) {
     dualsense::State d;
     d.left = byte(s.ds4 ? out.low : out.left);
     d.right = byte(s.ds4 ? out.high : out.right);
@@ -202,7 +202,7 @@ void hid_write(State& s, const Output& out) {
         else dualsense::lightbar_neutral(d.red, d.green, d.blue);
         d.player_leds_on = true;  // (a player's number put out)
     }
-    if (!(s.dev != nullptr ? dualsense::device_write(s.dev, d) : dualsense::write(d))) return;
+    if (!(s.dev != nullptr ? dualsense::device_write(s.dev, d, now) : dualsense::write(d, now))) return;
     s.triggers_held = out.dualsense;
     s.light_held = light;
 }
@@ -210,7 +210,7 @@ void hid_write(State& s, const Output& out) {
 // orig: (host) the pad driven let go: motors still, triggers and light bar given back, the device closed
 void release(State& s) {
     if (s.hid) {
-        hid_write(s, Output{});
+        hid_write(s, Output{}, true);
         if (s.dev != nullptr) dualsense::device_close(s.dev);
         else dualsense::close();
     } else {

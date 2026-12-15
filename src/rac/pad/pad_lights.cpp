@@ -39,7 +39,7 @@ void set(const std::string& guid, int nth, int player) {
             s.lightbar = true;
             dualsense::lightbar_neutral(s.red, s.green, s.blue);
             s.player_leds_on = true;  // (the LEDs off)
-            dualsense::device_write(l.dev, s);
+            dualsense::device_write(l.dev, s, true);
             dualsense::device_close(l.dev);
         }
         g_lit.erase(key);
