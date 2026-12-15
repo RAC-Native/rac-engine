@@ -211,7 +211,7 @@ def array_of(name: str, data: bytes):
 
 def generate(out_dir, shaders, spirv_header, spirv_namespace, namespace, source=None, wide=(), tools=("glslc", "spirv-cross", "")):
     global GLSLC, SPIRV_CROSS, DXC
-    GLSLC, SPIRV_CROSS, DXC = [t if t and not t.endswith("NOTFOUND") else "" for t in tools]
+    GLSLC, SPIRV_CROSS, DXC = ["" if t == "none" or t.endswith("NOTFOUND") else t for t in tools]
     on = bool(GLSLC and SPIRV_CROSS and DXC)
     shaders_dir = os.path.join(out_dir, "shaders")
     os.makedirs(shaders_dir, exist_ok=True)
