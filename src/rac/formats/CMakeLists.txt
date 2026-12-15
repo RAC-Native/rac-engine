@@ -3,5 +3,8 @@
 #   rac/formats/level_core.{h,cpp}    a level's core: classes, textures. Each game's level container gives the three blobs
 #   rac/formats/mrp_textures.{h,cpp}  the MRPT texture files (rac1's layout; rac2's has its own, not this)
 #   rac/formats/world_asset.{h,cpp}   the MRPW world files (namespace rac::mrpw)
+#   rac/formats/tie_class.{h,cpp}     a tie class from a level's data (RAC2's, RAC3's, Deadlocked's), from the disc or memory
+#   rac/formats/shrub_class.{h,cpp}   a shrub class, as the ties
+#   rac/formats/terrain.{h,cpp}       the ground's chunks, as the ties
 # Opt-in. tests/formats compares them with a game's own copies on its levels.
-rac_engine_add_module(formats SOURCES wad_lz.cpp level_core.cpp mrp_textures.cpp world_asset.cpp)
+rac_engine_add_module(formats SOURCES wad_lz.cpp level_core.cpp mrp_textures.cpp world_asset.cpp tie_class.cpp shrub_class.cpp terrain.cpp)

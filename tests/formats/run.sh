@@ -18,6 +18,8 @@ c++ $flags -DOWN "$here/compare.cpp" "$dir"/src/formats/wad_lz.cpp "$dir"/src/fo
     "$dir"/src/formats/mrp_textures.cpp "$dir"/src/formats/world_mrp.cpp "$dir"/src/mrp/world_mrp.cpp "$dir"/src/mrp/world_assets.cpp \
     -I"$dir/src" -I"$dir" $inc $libs $link -o "$out/compare_own"
 c++ $flags "$here/compare.cpp" "$dir"/src/formats/level_container.cpp -I"$dir/src" -I"$dir" $inc $libs $link -o "$out/compare_engine"
+c++ $flags "$here/levels.cpp" "$dir"/src/formats/level_container.cpp -I"$dir/src" -I"$dir" $inc $libs $link -o "$out/levels"
+"$out/levels" "$iso" "$world" || { echo "$game: a level is not read as it is drawn"; exit 1; }
 "$out/compare_own" "$iso" "$world" "$out/own.tmp" > "$out/own.txt"
 "$out/compare_engine" "$iso" "$world" "$out/engine.tmp" > "$out/engine.txt"
 cut -d: -f1 "$out/own.txt" | sed 's/ [0-9]*$//' | sort | uniq -c
