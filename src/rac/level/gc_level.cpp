@@ -278,11 +278,12 @@ bool GcLevel::load(std::span<const std::uint8_t> memory, const GcTables& t, GcSo
     none.fill(0xff);
     const auto of = [&](const std::vector<Remap>& all, std::size_t i) -> const Remap& { return i < all.size() ? all[i] : none; };
     MeshBuilder& mesh = made->mesh;
+    if (t.tie_mirror != 0) mesh.facing_scale = m.f32(t.tie_mirror), mesh.facing_offset = m.f32(t.tie_mirror + 4);
     std::string why;
     for (std::uint32_t i = 0; i < ties_.size(); ++i) {
         const std::uint32_t c = m.u32(t.tie_classes + 4 * i);
         if (m.u16(c + 0x3e) == 0) continue;
-        if (formats::read_tie_class(memory, c, 0, ties_[i], why)) mesh.note(ties_[i], of(source.ties, i));
+        if (formats::read_tie_class(memory, c, 0, ties_[i], why, t.tie_mirror != 0 ? formats::TieLayout::Rac2 : formats::TieLayout::Rac3)) mesh.note(ties_[i], of(source.ties, i));
         else left_out.push_back("tie class " + std::to_string(i) + ": " + why), ties_[i] = {};
     }
     for (std::uint32_t i = 0; i < shrub_count; ++i) {
@@ -321,6 +322,8 @@ bool GcLevel::load(std::span<const std::uint8_t> memory, const GcTables& t, GcSo
             number = 0, kind_class = i;
             if (kind == kTies) {
                 made->meshes.push_back(mesh.tie(ties_[i], of(source.ties, i)));
+                made->shines.resize(made->meshes.size());
+                made->shines.back() = mesh.shine(ties_[i], of(source.ties, i));
                 records_.push_back({first_tie(m, t, c), k.instance_count, k.first_instance});
             } else if (kind == kShrubs) {
                 made->meshes.push_back(mesh.shrub(shrubs[i], of(source.shrubs, i)));

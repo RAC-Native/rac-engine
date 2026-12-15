@@ -43,6 +43,7 @@ struct WorldRenderer::Impl {
     gpu::ShaderId first;
     int slots;
     gpu::Buffer *vertices = nullptr, *terrain = nullptr, *indices = nullptr, *places = nullptr, *stand_ins = nullptr;
+    gpu::Buffer *shine_vertices = nullptr, *shine_indices = nullptr;
     struct Slot {
         gpu::Buffer *colours = nullptr, *seen = nullptr;
         std::vector<gpu::Buffer*> old;  // outgrown this frame: the draws already recorded still read them
@@ -56,9 +57,11 @@ struct WorldRenderer::Impl {
     std::vector<Range> ranges;
     std::vector<Mesh> meshes;
     std::vector<Texture> textures;
+    std::vector<ShineRange> shine_ranges;
+    std::vector<Mesh> shines;
     Wind wind;
     SunLight sun;
-    gpu::ShaderId lit = 0, cut = 0;
+    gpu::ShaderId lit = 0, cut = 0, shine = 0;
     const gpu::Image* cascades = nullptr;
     std::vector<PointLight> points;
     std::vector<Glow> glows;
@@ -73,7 +76,7 @@ struct WorldRenderer::Impl {
     }
     void clear() {
         dev.wait_idle();
-        drop(vertices), drop(terrain), drop(indices), drop(places), drop(stand_ins);
+        drop(vertices), drop(terrain), drop(indices), drop(places), drop(stand_ins), drop(shine_vertices), drop(shine_indices);
         for (Slot& s : slot) {
             drop(s.colours), drop(s.seen);
             for (gpu::Buffer*& b : s.old) drop(b);
@@ -123,7 +126,13 @@ bool WorldRenderer::load(const WorldLevel& level, const WorldMeshes& m, std::str
     if (!pictures.empty()) pictures.resize(level.instances.size());
     r.stand_ins = r.make(gpu::BufferKind::Storage, std::span<const StandIn>(pictures));
     r.cutout = m.cutout;
-    bool ok = r.stand_ins != nullptr && r.vertices != nullptr && r.terrain != nullptr && r.indices != nullptr && r.places != nullptr;
+    r.shine_ranges.assign(m.shine_ranges.begin(), m.shine_ranges.end());
+    r.shines.assign(m.shines.begin(), m.shines.end());
+    if (!r.shines.empty()) {
+        r.shine_vertices = r.make(gpu::BufferKind::Storage, m.shine_vertices);
+        r.shine_indices = r.make(gpu::BufferKind::Index, m.shine_indices);
+    }
+    bool ok = r.stand_ins != nullptr && r.vertices != nullptr && r.terrain != nullptr && r.indices != nullptr && r.places != nullptr && (r.shines.empty() || (r.shine_vertices != nullptr && r.shine_indices != nullptr));
     for (Impl::Slot& s : r.slot) {
         s.colours = r.make(gpu::BufferKind::Storage, std::span<const std::uint32_t>(r.colours));
         ok &= s.colours != nullptr;
@@ -166,6 +175,7 @@ void WorldRenderer::set_light(const SunLight& sun, gpu::ShaderId lit, const gpu:
 }
 
 void WorldRenderer::set_cut(gpu::ShaderId cut) { p_->cut = cut; }
+void WorldRenderer::set_shine(gpu::ShaderId shine) { p_->shine = shine; }
 
 bool WorldRenderer::draw(const View& view, const DrawList& list, const std::function<bool()>& between) {
     Impl& r = *p_;
@@ -243,9 +253,44 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
         r.stats.instances += count;
         r.stats.triangles += std::uint64_t{a.index_count} / 3 * count;
     };
+    // what mirrors, over what of it covers (the same depth: only what is seen)
+    const auto shine = [&] {
+        if (r.shine == 0 || r.shines.empty() || view.cut.on || view.plain) return;
+        gpu::Bindings s_b;
+        s_b.buffers[0] = r.shine_vertices, s_b.buffers[1] = r.places, s_b.buffers[2] = s.colours, s_b.buffers[3] = s.seen;
+        s_b.push_size = sizeof push;
+        ViewPush p = push;
+        p.bands[0] = view.eye.x, p.bands[1] = view.eye.y, p.bands[2] = view.eye.z;
+        for (const Group& g : list.groups) {
+            const WorldClass& c = r.level.classes[g.cls];
+            if (c.kind == WorldKind::Terrain || g.part == Part::Far || c.mesh >= r.shines.size()) continue;
+            const Mesh::Span& m = r.shines[c.mesh].part[static_cast<std::size_t>(g.part)];
+            for (std::uint32_t i = m.first; i < m.first + m.count; ++i) {
+                const ShineRange& a = r.shine_ranges[i];
+                p.bands[3] = a.even;
+                p.glow[0] = view.rows_up ? -1.0f : 1.0f, p.glow[1] = static_cast<float>(a.mirror), p.glow[2] = a.scale, p.glow[3] = a.offset;
+                std::memcpy(s_b.push, &p, sizeof p);
+                gpu::PipeKey k;
+                k.vs = r.shine + kShineVert, k.fs = r.shine + kShineFrag;
+                k.depth_test = depth_test_of(view);
+                k.cull = a.two_sided ? 0 : back;
+                k.blend = 1, k.src = 1, k.dst = 1;
+                k.src_a = 0, k.dst_a = 1;
+                s_b.texture = r.textures[a.texture].image, s_b.sampler = r.textures[a.texture].sampler;
+                s_b.frame = r.textures[a.picture].image, s_b.frame_sampler = r.textures[a.picture].sampler;
+                if (!r.dev.draw_instanced(k, s_b, r.shine_indices, a.first_index, a.index_count, 0, static_cast<std::uint32_t>(base) + g.first, g.count)) {
+                    ++r.stats.not_drawn;
+                    continue;
+                }
+                ++r.stats.draws;
+                r.stats.triangles += std::uint64_t{a.index_count} / 3 * g.count;
+            }
+        }
+    };
     // what covers first (the opaque ones, then the cutouts), then what mixes (the cutouts' other pixels too)
     bool ok = true;
     for (int pass = 0; pass < 3; ++pass) {
+        if (pass == 2) shine();
         if (pass == 2 && between) ok = between();
         for (const Group& g : list.groups) {
             const WorldClass& c = r.level.classes[g.cls];

@@ -21,6 +21,7 @@ namespace rac::scene {
 struct SceneShaders {
     gpu::ShaderId world, cut, lit, cast, shadow, sky, effect, surface, ui;
     gpu::ShaderId object;  // object.vert
+    gpu::ShaderId shine;   // (WorldRenderer::set_shine)
     gpu::ShaderId end;     // the first one after them all
 };
 constexpr SceneShaders scene_shader_ids(gpu::ShaderId first) {
@@ -35,7 +36,8 @@ constexpr SceneShaders scene_shader_ids(gpu::ShaderId first) {
     s.surface = s.effect + kEffectShaders;
     s.ui = s.surface + kSurfaceShaders;
     s.object = s.ui + kUiShaders;
-    s.end = s.object + 1;
+    s.shine = s.object + 1;
+    s.end = s.shine + kShineShaders;
     return s;
 }
 // Their blobs, to add to the game's own (what they point to lives as long as the program)

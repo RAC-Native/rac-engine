@@ -6,10 +6,13 @@
 // The world's vertices (rac/scene/world_renderer.h): read from storage buffers, placed, morphed, lit by the level's colours.
 // TERRAIN: the ground's, whose vertices go one by one, each by its own depth, to the middle of two of the next detail's.
 // STAND_IN: a far shrub's picture, turned to the eye round the vertical. LIT: the pixels know where they are (light.glsl).
+// SHINE: what mirrors (scene::ShineVertex), drawn again at the same depth: where its second picture is looked up.
 // CUT: nothing under a plane (View::cut).
 // CAST (with TERRAIN): for a map of the sun's (rac/scene/cast.h): `clip` is the map's, `fog` gives the depth in the view.
 #ifdef TERRAIN
 struct Vertex { float px, py, pz, u, v; uint colour, layer, detail, parent_a, parent_b; };
+#elif defined(SHINE)
+struct Vertex { float px, py, pz, dx, dy, dz, u, v; uint colours, layer, normal, tint; };
 #else
 struct Vertex { float px, py, pz, dx, dy, dz, u, v; uint colours, layer; };
 #endif
@@ -30,6 +33,8 @@ layout(push_constant) uniform Push {
     vec4 bands;       // (STAND_IN) the eye; (TERRAIN) where detail 0's vertices start to go, 1 / how long they take; the same for detail 1's
 #ifdef CUT
     vec4 cut;
+#elif defined(SHINE)
+    vec4 how;         // 1: the clip's y goes down; the Mirror; its scale, its offset. (bands: the eye, how much evenly)
 #endif
 };
 #ifdef CUT
@@ -38,6 +43,7 @@ out gl_PerVertex { vec4 gl_Position; float gl_ClipDistance[1]; };
 #else
 #define KEEP(at) gl_Position = clip * vec4(at, 1.0)
 #endif
+invariant gl_Position;
 // (the colours and the fog go straight across the screen, as the original's)
 layout(location = 0) out vec3 uvl;
 layout(location = 1) noperspective out vec4 colour;
@@ -50,6 +56,28 @@ vec3 place(Place p, vec3 v) {
     return vec3(p.m[0], p.m[1], p.m[2]) * v.x + vec3(p.m[3], p.m[4], p.m[5]) * v.y + vec3(p.m[6], p.m[7], p.m[8]) * v.z +
            vec3(p.m[9], p.m[10], p.m[11]);
 }
+#ifdef SHINE
+layout(location = 4) out vec2 picture;
+layout(location = 5) flat out vec3 tint;
+vec2 mirrored(Vertex v, Place p, vec3 at) {
+    int w = int(v.normal);
+    vec3 n = vec3(float((w << 21) >> 21) / 1024.0, float((w << 10) >> 21) / 1024.0, float(w >> 22) / 512.0);
+    vec3 ax = vec3(p.m[0], p.m[1], p.m[2]), ay = vec3(p.m[3], p.m[4], p.m[5]), az = vec3(p.m[6], p.m[7], p.m[8]), to = vec3(p.m[9], p.m[10], p.m[11]) - bands.xyz;
+    if (how.y == 1.0) {  // Round
+        vec3 d = at - bands.xyz;
+        d = normalize(vec3(dot(d, ax) / dot(ax, ax), dot(d, ay) / dot(ay, ay), dot(d, az) / dot(az, az)));
+        vec3 r = d - 2.0 * dot(n, d) * n;
+        return 0.5 + vec2(0.48, -0.48) * r.xy * inversesqrt(max(2.0 * r.z + 2.0, 1e-6));
+    }
+    vec3 right = normalize(vec3(clip[0][0], clip[1][0], clip[2][0])), down = normalize(vec3(clip[0][1], clip[1][1], clip[2][1])) * how.x;
+    vec3 r = normalize(ax) * n.x + normalize(ay) * n.y + normalize(az) * n.z;
+    if (how.y == 0.0) {  // Facing
+        vec3 l = normalize(to);
+        r = l - 2.0 * dot(r, l) * r;
+    }
+    return vec2(dot(right, r), dot(down, r)) * how.z + how.w;
+}
+#endif
 #ifdef TERRAIN
 struct Point { vec3 pos; vec4 colour; };
 float gone(Vertex v, Place p) {  // how far on its way to its parents' middle
@@ -100,6 +128,10 @@ void main() {
     KEEP(at);
 #ifdef LIT
     from_eye = at - light.eye.xyz;
+#endif
+#ifdef SHINE
+    picture = mirrored(v, p, at);
+    tint = unpackUnorm4x8(v.tint).rgb * (255.0 / 128.0);
 #endif
     bool stays = (v.colours & 0x80000000u) != 0u;
     vec4 own = unpackUnorm4x8(colours[s.colours + (v.colours & (stays ? 0x7fffffffu : 1023u))]);

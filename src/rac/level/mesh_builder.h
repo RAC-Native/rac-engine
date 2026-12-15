@@ -48,6 +48,9 @@ public:
     std::vector<scene::ObjectVertex> objects;
     std::vector<std::uint32_t> indices;
     std::vector<scene::Range> ranges;
+    std::vector<scene::ShineVertex> shine_vertices;  // what the ties mirror
+    std::vector<std::uint32_t> shine_indices;
+    std::vector<scene::ShineRange> shine_ranges;
 
     void note(const formats::TieClass& c, const Remap& remap);
     void note(const formats::ShrubClass& c, const Remap& remap);
@@ -56,6 +59,8 @@ public:
     void arrange(const Textures& all);
     // What cannot be drawn (a texture that is not there) is left out, and counted
     scene::Mesh tie(const formats::TieClass& c, const Remap& remap);        // its vertices' colours: the class's mixes
+    scene::Mesh shine(const formats::TieClass& c, const Remap& remap);      // what it mirrors (in shine_ranges; empty: nothing)
+    float facing_scale = 0.3f, facing_offset = 0.5f;                        // (scene::ShineRange; RAC2's are its own)
     scene::Mesh shrub(const formats::ShrubClass& c, const Remap& remap);    // its 24
     scene::Mesh chunk(const formats::TerrainChunk& c);                      // its own
     // A far shrub's picture (scene::Part::Far): `corner`: four places (x away from the eye, y across, z up), then their texture
@@ -66,6 +71,7 @@ public:
     static constexpr std::uint32_t kAllPackets = ~0u;
     scene::Mesh::Span moby(const formats::MobyDetail& d, const Remap& remap, std::uint32_t packet = kAllPackets);
     std::size_t left_out = 0, plain = 0;  // triangles
+    std::size_t moving = 0;                 // packets whose second picture moves: drawn without it
 
     // Array `a`'s texels, its layers' mips one after another: R G B A, 255 = 1
     static std::uint32_t mips_of(std::uint32_t w, std::uint32_t h);
@@ -83,6 +89,8 @@ private:
     std::map<std::tuple<std::int32_t, std::uint8_t, bool>, std::vector<std::uint32_t>> part_;
     void note(Kind kind, std::uint32_t index, formats::TextureUse use);
     Place none_;
+    std::map<std::uint32_t, std::int32_t> pictures_;  // what is mirrored, of the ties': an array of its own
+    std::uint16_t use(std::uint32_t array, std::uint8_t clamp);
     Place place(Kind kind, std::uint32_t index) const;
     scene::Mesh::Span end_part();
     template <class Strip, class V>

@@ -1,7 +1,7 @@
 // tests/level/dump.cpp: rac/level on a game's memory as it was dumped during play (docs/native-level.md, "The test"). It reads the level, sets it
 // against the disc's and, given a GPU, draws the frame the game was drawing. What it reads is the developer's own; none is in the repository.
 // Usage: dump <game> <iso> <level> <memory dump> <its tables: "name address" lines> [<GPU index> <picture.ppm>]
-// LEVEL_WORLD=<its world.mrpw>: the names of the textures from there too, compared; LEVEL_WIDE=<width over height>: the picture's shape; LEVEL_LOD=<1: the game's>: how far each detail reaches
+// LEVEL_WORLD=<its world.mrpw>: the names of the textures from there too, compared; LEVEL_WIDE=<width over height>: the picture's shape; LEVEL_LOD=<1: the game's>: how far each detail reaches; LEVEL_NO_SHINE: without what the ties mirror
 #include <formats/level_container.h>
 #include <rac/formats/level_core.h>
 #include <rac/formats/wad_lz.h>
@@ -298,6 +298,7 @@ int draw(L::GcLevel& g, const Mobys& mobys, const SkyOf& sky, const Particles& p
     int rc = 0;
     {
         L::LevelDrawer drawer(*dev, scene_shader_ids(1).world, 2);
+        if (std::getenv("LEVEL_NO_SHINE") == nullptr) drawer.renderer().set_shine(scene_shader_ids(1).shine);
         L::MobyDrawer moby_drawer(*dev, scene_shader_ids(1).world, scene_shader_ids(1).object, 2);
         L::SkyDrawer sky_drawer(*dev, scene_shader_ids(1).sky, 2);
         L::ParticleDrawer particle_drawer(*dev, scene_shader_ids(1).effect, 2);
@@ -435,6 +436,7 @@ int main(int argc, char** argv) {
         for (std::uint32_t n = 0; n < g.classes[c].instance_count; ++n, ++i) numbers = numbers && g.tie_at(first + 0x20 * n) == static_cast<std::int32_t>(i);
     }
     check(numbers, "a tie's record gives its number");
+    std::printf("what the ties mirror: %zu ranges, %zu triangles, %zu packets whose picture moves\n", m.mesh.shine_ranges.size(), m.mesh.shine_indices.size() / 3, m.mesh.moving);
     reaches(g, m);
     boxes(g, m);
 

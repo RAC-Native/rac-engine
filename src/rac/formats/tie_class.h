@@ -20,6 +20,7 @@ namespace rac::formats {
 struct TextureUse {
     std::uint8_t clamp = 0;   // bit 0: across, bit 1: down
     std::uint8_t levels = 4;  // how many of its mips are its own
+    bool covers = false;      // drawn as it is, whatever its alpha says (in what mirrors: how much)
 };
 struct TieVertex {
     std::array<std::int16_t, 3> pos{};    // in 1024ths of the placement's unit
@@ -28,11 +29,30 @@ struct TieVertex {
 };
 struct TieStrip {
     std::uint8_t texture = 0;              // the class's local texture
+    std::uint8_t slot = 0;                 // which of the packet's that is
     std::vector<std::uint16_t> vertices;   // in the packet's, one after another
+};
+// What a packet is drawn a second time with over itself: another picture whose place goes by the vertices'
+// normals and the eye, or that moves
+enum class TieMirror : std::uint8_t {
+    None,
+    Facing,   // RAC3, Deadlocked: what the normal turns the eye's way to the thing's middle into, in the view
+    Round,    // RAC3: the way to the vertex itself, in the thing's own axes
+    Normals,  // RAC2: the normal in the view
+    Moving,   // its own places, moved by a matrix of the level's (TieSecond::matrix): `normals` is empty
+};
+struct TieSecond {
+    TieMirror mirror = TieMirror::None;
+    std::array<std::uint8_t, 4> textures{};  // the class's local one in place of each of the packet's (TieStrip::slot)
+    float even = -1;                         // how much of it is added; under 0: as much as the first time left in the picture's alpha
+    std::uint32_t colour = 0xffffffff;       // of all of it: R G B A, 0x80 = 1.0
+    std::uint8_t matrix = 0;
+    std::vector<std::uint32_t> normals;      // the vertices': x and y in 1024ths of 11 bits each, z in 512ths of 10, all with a sign
 };
 struct TiePacket {
     std::vector<TieVertex> vertices;
     std::vector<TieStrip> strips;
+    TieSecond second;
 };
 inline constexpr std::uint16_t kTieSpecialColour = 511;  // in place of it, a colour the class gives (+0x3c has 0x10: at +0x4c) to the instances that take it (+0x1e has 2)
 inline constexpr std::uint16_t kTieNoColour = 0xffff;    // (a mix of these: black)
@@ -53,10 +73,12 @@ struct TieClass {
     // by detail, the packets' vertices in their order, each packet's up to a multiple of four: the index of a mix
     std::array<std::vector<std::uint32_t>, 3> colour_of;
 };
+// (RAC2 marks what it draws twice in another way than RAC3 and Deadlocked)
+enum class TieLayout { Rac2, Rac3 };
 // From `count` register writes of 16 bytes (the value, the register) at `at`
 TextureUse texture_use(std::span<const std::uint8_t> data, std::size_t at, std::size_t count);
 // The class at `at` of `data`. False, with why, when it is not as expected (nothing in it is to be drawn)
-bool read_tie_class(std::span<const std::uint8_t> data, std::size_t at, std::size_t base, TieClass& out, std::string& error);
+bool read_tie_class(std::span<const std::uint8_t> data, std::size_t at, std::size_t base, TieClass& out, std::string& error, TieLayout layout = TieLayout::Rac3);
 // A mix of the instance's colours (R G B A, 0x80 = 1.0); `special`: what takes kTieSpecialColour's place; null: the instance's own
 std::uint32_t mixed(const TieMix& m, std::span<const std::uint32_t> own, const std::uint32_t* special);
 

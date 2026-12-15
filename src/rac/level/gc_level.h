@@ -31,6 +31,7 @@ struct GcTables {
     std::uint32_t tie_instances = 0;  // -> the instances, 0x20 bytes each, when a class's +0x20 is the number of its first (RAC3); 0: it is its
                                       // address (RAC2)
     std::uint32_t tie_colours = 0;    // -> what the lighting leaves for the packets of the ties it lit (read_lit)
+    std::uint32_t tie_mirror = 0;     // two floats: what RAC2's ties mirror is looked up by (0: RAC3's and Deadlocked's, which need none)
     // shrubs
     std::uint32_t shrub_count = 0, shrub_classes = 0;  // as the ties'
     std::uint32_t shrub_places = 0;   // -> 0x40 bytes each
@@ -78,6 +79,7 @@ struct LevelModel {
     std::vector<scene::Box> boxes;
     std::vector<scene::StandIn> stand_ins;
     std::vector<scene::Mesh> meshes;
+    std::vector<scene::Mesh> shines;  // what the ties mirror, by mesh (WorldMeshes::shines)
     MeshBuilder mesh;
     std::vector<std::uint32_t> colours;  // the table as it was when the level was made
     std::shared_ptr<const OwnTextures> textures;

@@ -61,6 +61,7 @@ bool LevelDrawer::load(int slot, const std::shared_ptr<const LevelModel>& model,
     scene::WorldMeshes w;
     w.vertices = m.mesh.vertices, w.terrain = m.mesh.terrain, w.indices = m.mesh.indices, w.ranges = m.mesh.ranges;
     w.meshes = m.meshes, w.textures = textures, w.stand_ins = m.stand_ins, w.colours = m.colours;
+    w.shine_vertices = m.mesh.shine_vertices, w.shine_indices = m.mesh.shine_indices, w.shine_ranges = m.mesh.shine_ranges, w.shines = m.shines;
     if (!renderer_.load(m.world(), w, error)) {  // (it has nothing now)
         model_ = nullptr;
         return fail("no memory for the level's buffers");

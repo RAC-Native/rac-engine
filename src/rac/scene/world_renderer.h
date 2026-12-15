@@ -58,6 +58,31 @@ struct Mesh {  // the ranges of each Part (an empty one is not drawn)
         std::uint32_t first = 0, count = 0;
     } part[4];
 };
+// What a thing mirrors: a second picture, its light added over a range of the thing's that covers, as much as that one's texture and
+// colours leave in the alpha (or evenly). Where in the picture: by the normal and the eye
+enum class Mirror : std::uint8_t {
+    Facing,   // the way from the eye to the thing's place, turned back by the normal: across and down the view (RAC3, Deadlocked)
+    Round,    // the way from the eye to the vertex, in the thing's own axes: the whole sphere in a disc (RAC3)
+    Normals,  // the normal itself, across and down the view (RAC2): x ShineRange::scale, + offset
+};
+struct ShineVertex {  // (pos, morph and the colours exactly its range's: it is drawn at the same depth)
+    Vec3 pos;
+    Vec3 morph;
+    float u = 0, v = 0;
+    std::uint32_t colours = 0;
+    std::uint32_t layer = 0;
+    std::uint32_t normal = 0;  // x and y in 1024ths of 11 bits each, z in 512ths of 10, all with a sign
+    std::uint32_t tint = 0x80808080;  // the picture's (R G B, 0x80 = 1.0)
+};
+static_assert(sizeof(ShineVertex) == 48);
+struct ShineRange {
+    std::uint32_t first_index = 0, index_count = 0;
+    std::uint16_t texture = 0, picture = 0;  // in WorldMeshes::textures; the picture's has one layer
+    Mirror mirror = Mirror::Facing;
+    bool two_sided = true;
+    float even = -1;                  // how much is added; under 0: by the alpha
+    float scale = 0.3f, offset = 0.5f;  // (Facing, Normals)
+};
 // A far shrub's picture (Part::Far of its mesh): its vertices' x goes away from the eye, y across, z up (the world's z), from the
 // instance's place. All its colours are one
 struct StandIn {
@@ -80,6 +105,10 @@ struct WorldMeshes {
     std::span<const Texture> textures;
     std::span<const StandIn> stand_ins;      // by instance (may stop short: the others as they are)
     std::span<const std::uint32_t> colours;  // the level's table (R G B A, 0x80 = 1.0)
+    std::span<const ShineVertex> shine_vertices;   // what mirrors (set_shine; these may all be empty)
+    std::span<const std::uint32_t> shine_indices;
+    std::span<const ShineRange> shine_ranges;
+    std::span<const Mesh> shines;                  // by mesh (may stop short), each detail's in shine_ranges
     float cutout = 0.75f;  // the opacity from which a cutout's pixel covers
 };
 
@@ -101,6 +130,13 @@ enum CutShader : std::uint32_t {
     kCutStandInVert,  // world.vert, STAND_IN
     kCutObjectVert,   // object.vert
     kCutShaders
+};
+
+// What mirrors needs besides, from an id of the caller's on
+enum ShineShader : std::uint32_t {
+    kShineVert,  // world.vert, SHINE
+    kShineFrag,  // shine.frag
+    kShineShaders
 };
 
 class WorldRenderer {
@@ -126,6 +162,8 @@ public:
                    std::span<const Glow> glows = {});
     // Where the device's table has CutShader's: once, before the first view with a cut
     void set_cut(gpu::ShaderId cut);
+    // Where the device's table has ShineShader's: once. Without it nothing mirrors. (Nor in a view with a cut)
+    void set_shine(gpu::ShaderId shine);
     // What `list` holds (cull_world of the loaded level and this view). Once per view of the frame. False: out of memory, or a view
     // with a cut without its shaders
     // `between`: after what covers and before what mixes with what is behind it (the sky's place: rac/scene/sky_renderer.h)

@@ -30,6 +30,10 @@ void MeshBuilder::note(Kind kind, std::uint32_t index, formats::TextureUse use) 
 }
 void MeshBuilder::note(const formats::TieClass& c, const Remap& remap) {
     for (std::size_t k = 0; k < c.textures.size(); ++k) note(kTies, local(remap, k), c.textures[k]);
+    for (const auto& d : c.details)
+        for (const formats::TiePacket& p : d)
+            if (p.second.mirror != formats::TieMirror::None && p.second.mirror != formats::TieMirror::Moving)
+                for (const formats::TieStrip& s : p.strips) pictures_[local(remap, p.second.textures[s.slot])] = -1;
 }
 void MeshBuilder::note(const formats::ShrubClass& c, const Remap& remap) {
     for (const formats::ShrubPacket& p : c.packets)
@@ -58,6 +62,11 @@ void MeshBuilder::arrange(const Textures& all) {
             a.layers.push_back({k, i});
         }
     }
+    for (auto& [i, array] : pictures_) {
+        if (i >= all[kTies].size() || !whole(all[kTies][i])) continue;
+        array = static_cast<std::int32_t>(arrays.size());
+        arrays.push_back({all[kTies][i].width, all[kTies][i].height, {{kTies, i}}});
+    }
     if (all[kMobys].empty()) return;
     const auto [it, fresh] = by_size.insert({{8, 8}, arrays.size()});
     if (fresh) arrays.push_back({8, 8, {}});
@@ -66,13 +75,17 @@ void MeshBuilder::arrange(const Textures& all) {
 }
 MeshBuilder::Place MeshBuilder::place(Kind kind, std::uint32_t index) const { return index < place_[kind].size() ? place_[kind][index] : Place{}; }
 
+std::uint16_t MeshBuilder::use(std::uint32_t array, std::uint8_t clamp) {
+    const auto [it, fresh] = use_of_.insert({{array, clamp}, static_cast<std::uint16_t>(textures.size())});
+    if (fresh) textures.push_back({array, clamp});
+    return it->second;
+}
+
 Mesh::Span MeshBuilder::end_part() {
     Mesh::Span s{static_cast<std::uint32_t>(ranges.size()), 0};
     for (const auto& [key, v] : part_) {
         const auto [array, clamp, covers] = key;
-        const auto [it, fresh] = use_of_.insert({{static_cast<std::uint32_t>(array), clamp}, static_cast<std::uint16_t>(textures.size())});
-        if (fresh) textures.push_back({static_cast<std::uint32_t>(array), clamp});
-        ranges.push_back({static_cast<std::uint32_t>(indices.size()), static_cast<std::uint32_t>(v.size()), 0, it->second, covers ? Surface::Opaque : Surface::Cutout, true});
+        ranges.push_back({static_cast<std::uint32_t>(indices.size()), static_cast<std::uint32_t>(v.size()), 0, use(static_cast<std::uint32_t>(array), clamp), covers ? Surface::Opaque : Surface::Cutout, true});
         indices.insert(indices.end(), v.begin(), v.end());
         ++s.count;
     }
@@ -101,7 +114,8 @@ Mesh MeshBuilder::tie(const formats::TieClass& c, const Remap& remap) {
         for (const formats::TiePacket& p : c.details[d]) {
             std::map<std::pair<std::uint16_t, std::uint32_t>, std::uint32_t> made;  // (the packet's vertex, the layer)
             for (const formats::TieStrip& s : p.strips) {
-                const Place at = place(kTies, local(remap, s.texture));
+                Place at = place(kTies, local(remap, s.texture));
+                at.opaque = at.opaque || (s.texture < c.textures.size() && c.textures[s.texture].covers);
                 strip(s, at, s.texture < c.textures.size() ? c.textures[s.texture].clamp : std::uint8_t{0}, [&](std::uint16_t i) {
                     const auto [it, fresh] = made.insert({{i, at.layer}, static_cast<std::uint32_t>(vertices.size())});
                     if (!fresh) return it->second;
@@ -119,6 +133,65 @@ Mesh MeshBuilder::tie(const formats::TieClass& c, const Remap& remap) {
             word += (p.vertices.size() + 3) & ~std::size_t{3};
         }
         m.part[d] = end_part();
+    }
+    return m;
+}
+
+Mesh MeshBuilder::shine(const formats::TieClass& c, const Remap& remap) {
+    Mesh m;
+    const float unit = c.scale * kUnit;
+    const auto of = [&](const std::array<std::int16_t, 3>& p) { return Vec3{p[0] * unit, p[1] * unit, p[2] * unit}; };
+    const auto clamp = [&](std::size_t k) { return k < c.textures.size() ? c.textures[k].clamp : std::uint8_t{0}; };
+    struct Part {
+        scene::ShineRange range;
+        std::vector<std::uint32_t> indices;
+    };
+    for (std::size_t d = 0; d < 3; ++d) {
+        std::map<std::tuple<std::uint16_t, std::uint16_t, std::uint8_t, float>, Part> parts;
+        std::size_t word = 0;
+        for (const formats::TiePacket& p : c.details[d]) {
+            const formats::TieSecond& q = p.second;
+            moving += q.mirror == formats::TieMirror::Moving;
+            std::map<std::pair<std::uint16_t, std::uint32_t>, std::uint32_t> made;
+            for (const formats::TieStrip& s : p.strips) {
+                if (q.mirror == formats::TieMirror::None || q.mirror == formats::TieMirror::Moving) break;
+                const Place at = place(kTies, local(remap, s.texture));
+                const auto picture = pictures_.find(local(remap, q.textures[s.slot]));
+                if (at.array < 0 || picture == pictures_.end() || picture->second < 0) {
+                    ++left_out;
+                    continue;
+                }
+                scene::ShineRange range;
+                range.texture = use(static_cast<std::uint32_t>(at.array), clamp(s.texture));
+                range.picture = use(static_cast<std::uint32_t>(picture->second), clamp(q.textures[s.slot]));
+                range.mirror = q.mirror == formats::TieMirror::Facing ? scene::Mirror::Facing : q.mirror == formats::TieMirror::Round ? scene::Mirror::Round : scene::Mirror::Normals;
+                range.even = q.even, range.scale = facing_scale, range.offset = facing_offset;
+                Part& part = parts[{range.texture, range.picture, static_cast<std::uint8_t>(range.mirror), range.even}];
+                part.range = range;
+                const auto vertex = [&](std::uint16_t i) {
+                    const auto [it, fresh] = made.insert({{i, at.layer}, static_cast<std::uint32_t>(shine_vertices.size())});
+                    if (!fresh) return it->second;
+                    const formats::TieVertex& k = p.vertices[i];
+                    const float w = k.stq[2] != 0 ? k.stq[2] : 4096.0f;
+                    shine_vertices.push_back({of(k.pos), of(k.morph), k.stq[0] / w, k.stq[1] / w, scene::vertex_colour(c.colour_of[d][word + i]), at.layer, q.normals[i], q.colour});
+                    return it->second;
+                };
+                for (std::size_t i = 2; i < s.vertices.size(); ++i) {
+                    const std::uint16_t a = s.vertices[i - 2], b = s.vertices[i - 1], e = s.vertices[i];
+                    if (a == b || b == e || a == e) continue;
+                    part.indices.insert(part.indices.end(), {vertex(a), vertex(b), vertex(e)});
+                }
+            }
+            word += (p.vertices.size() + 3) & ~std::size_t{3};
+        }
+        m.part[d].first = static_cast<std::uint32_t>(shine_ranges.size());
+        for (auto& [key, part] : parts) {
+            if (part.indices.empty()) continue;
+            part.range.first_index = static_cast<std::uint32_t>(shine_indices.size()), part.range.index_count = static_cast<std::uint32_t>(part.indices.size());
+            shine_indices.insert(shine_indices.end(), part.indices.begin(), part.indices.end());
+            shine_ranges.push_back(part.range);
+            ++m.part[d].count;
+        }
     }
     return m;
 }

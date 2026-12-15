@@ -41,6 +41,29 @@ elsewhere, three floats a shell, for `sky_part`, and its shells' headers are `Sk
 `LevelDrawer::draw`'s `between`. RAC3: the sky's address is in 0x1e0e70 (level 1), 0x1df7f0 (level 2).
 Level 33 of RAC3 has 798 triangles whose texture is 255: the game draws them with the last texture it had set; here they are left out.
 
+## What ties mirror
+
+A packet with a nonzero +0x0b in its entry is drawn a second time over itself: another of the class's textures, looked up by the
+vertices' normals, its light added as much as the alpha the first time left (`Cs x Ad + Cd`; a few by a constant). The first time covers
+whatever its alpha is (its ALPHA gives the source as it is): the alpha there only says how much is mirrored, so it is never a cutout.
+
+`MeshBuilder::shine` makes it, `LevelDrawer` loads it, and the world's renderer draws it once it has the shaders:
+`drawer.renderer().set_shine(scene_shader_ids(first).shine)`. Without that call nothing mirrors. One draw more for each thing that does,
+at the same depth, with both textures: the target's alpha is neither needed nor touched.
+
+| How (+0x0e of the entry) | Where in the picture | Packets |
+|---|---|---|
+| 2, RAC3 and Deadlocked | the way from the eye to the thing's place, turned back by the normal, in the view: 0.5 + 0.3 x | 3050; 1979 |
+| 4, RAC3 | the way from the eye to the vertex, in the thing's axes, the whole sphere in a disc of 0.48 | 4 |
+| neither, RAC3 | its own places, moved by a matrix of the level's: **not drawn yet** (`MeshBuilder::moving`) | 93: 7 classes of levels 7, 8 and 27 |
+| 1, RAC2 | the normal in the view, by two floats at `GcTables::tie_mirror` (level 1: 1ad3f0) | not counted |
+
+Checked: every normal's length on every level, and on level 2 of RAC3 how much light a window gets (the game's shot 114 137 87, the
+engine's 108 136 84, without 80 105 57). Not checked: which way round the picture lies, and the fog over it. Both are from the game's code
+alone; the shot is dimmed by the menu and too coarse to tell. Compare them on a shot without the menu.
+
+**RAC2 must set `tie_mirror`**: it is also what says the entries are RAC2's, whose bits mean other things. Read with no RAC2 data so far.
+
 ## Particles
 
 `particle_textures` from the disc's core at the level's start; every frame `read_particles` from the game's pool, then

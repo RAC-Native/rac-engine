@@ -224,6 +224,8 @@ function(rac_engine_scene_shaders glslc)
         "ui.vert"
         "ui.frag"
         "object.vert"
+        "world.vert SHINE"
+        "shine.frag"
     )
         string(REPLACE " " ";" _s "${_s}")
         list(POP_FRONT _s _file)

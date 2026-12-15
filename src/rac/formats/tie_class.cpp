@@ -58,12 +58,46 @@ const char* read_packet(Bytes& in, std::size_t d, std::size_t e, TiePacket& out)
         if (from[texture] < 0 || from[texture] >= 0x50 * 16) return "a strip's texture is not the class's";
         TieStrip s;
         s.texture = static_cast<std::uint8_t>(from[texture] / 0x50);
+        s.slot = static_cast<std::uint8_t>(texture);
         for (std::uint32_t i = 0; i < count; ++i) {
             const auto at = by_slot.find(tag + 1 + 3 * static_cast<std::int32_t>(i));
             if (at == by_slot.end()) return "a strip goes through a vertex that is not there";
             s.vertices.push_back(at->second);
         }
         out.strips.push_back(std::move(s));
+    }
+    return in.good ? nullptr : "a packet past the data";
+}
+
+// The packet's second time: at +0x0b of its entry, in quadwords, the textures' sources, the colour, the loop's counts, then the normals,
+// four to a quadword (Round: four vertices' bytes to two, each axis's together, the places and the normals)
+const char* read_second(Bytes& in, std::size_t d, std::size_t e, std::size_t cls, std::size_t base, TieLayout layout, TiePacket& out) {
+    const std::uint32_t place = in.at<std::uint8_t>(e + 0x0b), how = in.at<std::uint8_t>(e + 0x0e);
+    if (place == 0) return nullptr;
+    TieSecond& s = out.second;
+    if (layout == TieLayout::Rac2) s.mirror = (how & 1) != 0 ? TieMirror::Normals : TieMirror::Moving, s.matrix = static_cast<std::uint8_t>(how >> 2 & 63);
+    else s.mirror = (how & 2) != 0 ? TieMirror::Facing : (how & 4) != 0 ? TieMirror::Round : TieMirror::Moving, s.matrix = static_cast<std::uint8_t>(how >> 4);
+    const std::size_t q = d + std::size_t{place} * 16, count = in.at<std::uint8_t>(e + 4);
+    const std::size_t regs = base + in.at<std::uint32_t>(cls + 0x1c), textures = in.at<std::uint8_t>(cls + 0x0f);
+    if (count == 0 || count > 4) return "what a packet mirrors is not as expected";
+    for (std::size_t k = 0; k < count; ++k) {
+        const std::uint32_t from = in.at<std::uint32_t>(q + 4 * k);
+        if (from % 0x50 != 0 || from / 0x50 >= textures) return "what a packet mirrors is not the class's";
+        s.textures[k] = static_cast<std::uint8_t>(from / 0x50);
+        const std::uint32_t mix = in.at<std::uint32_t>(regs + from + 0x40);  // (ALPHA; its constant in the next word)
+        if ((mix & 0xff) == 0x68) s.even = static_cast<float>(in.at<std::uint8_t>(regs + from + 0x44)) / 128.0f;
+    }
+    s.colour = 0;
+    for (std::uint32_t k = 0; k < 4; ++k) s.colour |= (in.at<std::uint32_t>(q + 16 + 4 * k) & 0xff) << 8 * k;
+    if (s.mirror == TieMirror::Moving) return in.good ? nullptr : "a packet past the data";
+    for (std::size_t v = 0; v < out.vertices.size(); ++v) {
+        if (s.mirror != TieMirror::Round) {
+            s.normals.push_back(in.at<std::uint32_t>(q + 48 + 4 * v));
+            continue;
+        }
+        const std::size_t four = q + 48 + v / 4 * 32 + 16 + v % 4;
+        const auto axis = [&](std::size_t a) { return static_cast<std::uint32_t>(static_cast<std::int32_t>(in.at<std::int8_t>(four + 4 * a))); };
+        s.normals.push_back((axis(0) * 8 & 0x7ff) | (axis(1) * 8 & 0x7ff) << 11 | axis(2) * 4 << 22);
     }
     return in.good ? nullptr : "a packet past the data";
 }
@@ -139,12 +173,13 @@ TextureUse texture_use(std::span<const std::uint8_t> data, std::size_t at, std::
     for (std::size_t k = 0; k < count; ++k, at += 16) {
         const std::uint32_t value = in.at<std::uint32_t>(at), reg = in.at<std::uint8_t>(at + 8);
         if (reg == 0x08 || reg == 0x09) u.clamp = static_cast<std::uint8_t>(((value & 3) == 1 ? 1 : 0) | ((value >> 2 & 3) == 1 ? 2 : 0));
+        if (reg == 0x42 || reg == 0x43) u.covers = (value & 3) == (value >> 2 & 3) && (value >> 6 & 3) == 0;  // ((A - A) x C + the source)
         if (reg == 0x14 || reg == 0x15) u.levels = static_cast<std::uint8_t>((value >> 2 & 7) + 1);
     }
     return u;
 }
 
-bool read_tie_class(std::span<const std::uint8_t> data, std::size_t at, std::size_t base, TieClass& out, std::string& error) {
+bool read_tie_class(std::span<const std::uint8_t> data, std::size_t at, std::size_t base, TieClass& out, std::string& error, TieLayout layout) {
     Bytes in{data};
     out = {};
     const char* why = nullptr;
@@ -158,7 +193,9 @@ bool read_tie_class(std::span<const std::uint8_t> data, std::size_t at, std::siz
         for (std::size_t k = 0; k < count && why == nullptr; ++k) {
             // (a packet's place counts from its table; RAC3's load makes it an address)
             const std::size_t place = in.at<std::uint32_t>(table + 16 * k);
-            why = read_packet(in, base == 0 && place >= table ? place : table + place, table + 16 * k, out.details[d].emplace_back());
+            const std::size_t packet = base == 0 && place >= table ? place : table + place;
+            why = read_packet(in, packet, table + 16 * k, out.details[d].emplace_back());
+            if (why == nullptr) why = read_second(in, packet, table + 16 * k, at, base, layout, out.details[d].back());
         }
     }
     if (why == nullptr) why = read_colours(in, at, base, out);

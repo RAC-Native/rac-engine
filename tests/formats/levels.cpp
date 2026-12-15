@@ -169,6 +169,23 @@ void ground(int level, const F::TerrainChunk& t, const M::TfragEntry& w) {
     }
 }
 
+// What a packet mirrors goes by its vertices' normals: each of length 1 (another list of the packet's is not)
+void normals(int level, std::size_t i, const F::TieClass& c) {
+    for (const auto& d : c.details)
+        for (std::size_t p = 0; p < d.size(); ++p) {
+            const F::TieSecond& s = d[p].second;
+            if (s.mirror == F::TieMirror::None) continue;
+            ++g_sum[s.mirror == F::TieMirror::Moving ? "tie packets with a picture that moves" : "tie packets that mirror"];
+            for (const std::uint32_t n : s.normals) {
+                const auto axis = [&](int up, int down, float one) { return static_cast<float>(static_cast<std::int32_t>(n << up) >> down) / one; };
+                const float x = axis(21, 21, 1024), y = axis(10, 21, 1024), z = axis(0, 22, 512), l = x * x + y * y + z * z;
+                if (l > 0.9f && l < 1.1f) continue;
+                bad("a normal is not one", level, i, p);
+                break;
+            }
+        }
+}
+
 int main(int argc, char** argv) {
     if (argc < 3) return 2;
     G::Disc disc;
@@ -197,7 +214,7 @@ int main(int argc, char** argv) {
             F::TieClass c;
             if (o == 0) continue;
             if (!F::read_tie_class(k.data, o, o, c, error)) why("a tie class", i);
-            else if (++g_sum["tie classes"]; tie.contains(static_cast<std::uint32_t>(i))) ties(l, i, c, *tie[static_cast<std::uint32_t>(i)]);
+            else if (++g_sum["tie classes"], normals(l, i, c); tie.contains(static_cast<std::uint32_t>(i))) ties(l, i, c, *tie[static_cast<std::uint32_t>(i)]);
         }
         for (std::size_t i = 0; i < k.shrub_classes.size(); ++i) {
             const std::size_t o = k.shrub_classes[i].offset;

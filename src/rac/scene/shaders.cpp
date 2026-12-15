@@ -116,6 +116,12 @@ constexpr std::uint32_t ui_frag[] = {
 constexpr std::uint32_t object_vert[] = {
 #include "scene_spv/object_vert.inc"
 };
+constexpr std::uint32_t world_shine_vert[] = {
+#include "scene_spv/world_shine_vert.inc"
+};
+constexpr std::uint32_t shine_frag[] = {
+#include "scene_spv/shine_frag.inc"
+};
 
 }  // namespace
 
@@ -160,6 +166,8 @@ std::vector<gpu::ShaderBlob> scene_shaders(gpu::ShaderId first) {
         {s.ui + kUiVert, Vertex, ui_vert, sizeof ui_vert},
         {s.ui + kUiFrag, Fragment, ui_frag, sizeof ui_frag},
         {s.object, Vertex, object_vert, sizeof object_vert},
+        {s.shine + kShineVert, Vertex, world_shine_vert, sizeof world_shine_vert},
+        {s.shine + kShineFrag, Fragment, shine_frag, sizeof shine_frag},
     };
 }
 

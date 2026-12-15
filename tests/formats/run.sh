@@ -2,7 +2,7 @@
 # tests/formats/run.sh <rac3|deadlocked> <the game's sources> <its build's _deps> <its iso> <its assets/generated/mrp/world> <build dir>
 # The engine's decoders against the game's own copies (compare.cpp), for as long as the game still has them. The game is only read.
 set -e
-game=$1 dir=$2 deps=$3 iso=$4 world=$5 out=$6
+game=$1 dir=$(realpath "$2") deps=$(realpath "$3") iso=$4 world=$5 out=$6
 here=$(cd "$(dirname "$0")" && pwd)
 engine=$(cd "$here/../.." && pwd)
 case $game in rac3) ns=rac3 modules="ps2;io;formats" ;; deadlocked) ns=dl modules="ps2;io;formats;sound" ;; *) echo "rac3 or deadlocked"; exit 2 ;; esac
