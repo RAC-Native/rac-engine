@@ -7,6 +7,7 @@
 #include <rac/formats/wad_lz.h>
 #include <rac/level/gc_mobys.h>
 #include <rac/level/gc_particles.h>
+#include <rac/level/gc_quads.h>
 #include <rac/level/gc_sky.h>
 #include <rac/level/level_drawer.h>
 #include <rac/level/world_frames.h>
@@ -47,6 +48,7 @@ void check(bool good, const char* what) {
 struct MobyTables {
     std::uint32_t mobys = 0, moby_ring = 0, sky = 0;  // -> the mobys, 0x100 bytes each; -> the skinning records; -> the sky
     L::ParticleTables particles;
+    L::QuadTables quads;
 };
 bool tables(const char* path, L::GcTables& t, MobyTables& mobys) {
     std::ifstream f(path);
@@ -59,7 +61,7 @@ bool tables(const char* path, L::GcTables& t, MobyTables& mobys) {
     T(terrain), T(terrain_count), T(terrain_lods), T(terrain_most);
     T(zones), T(camera), T(projection), T(fog_colour), T(fog_step), T(fog_range), T(fog_clear);
 #undef T
-    mobys = {v["mobys"], v["moby_ring"], v["sky"], {v["particles"], v["particle_last"], v["particle_far"], v["particle_sine"]}};
+    mobys = {v["mobys"], v["moby_ring"], v["sky"], {v["particles"], v["particle_last"], v["particle_far"], v["particle_sine"]}, {v["shadow_count"], v["shadows"], v["quad_textures"], 0}};
     return !v.empty();
 }
 
@@ -275,6 +277,21 @@ Particles particles_of(const F::LevelCore& k, std::span<const std::uint8_t> memo
     p.textures = L::particle_textures(k);
     std::size_t unknown = 0, none = 0, no_texture = 0;
     if (t.particles.pool != 0) L::read_particles(memory, t.particles, view, p.quads, unknown);
+    if (L::QuadTables q = t.quads; q.textures != 0) {  // the game's records of the textures against the disc's; the round shadows, under the rest
+        q.set_textures(*p.textures);
+        std::size_t other = 0, used = 0;
+        for (std::uint32_t i = 0; i < q.texture_count; ++i) {
+            const std::uint8_t* r = memory.data() + q.textures + 16 * i;
+            const auto& image = p.textures->all[q.first_texture + i];
+            other += !image.px.empty() && (image.w != 1u << r[12] || image.h != 1u << r[13]);
+            used += std::any_of(r, r + 8, [](std::uint8_t b) { return b != 0; });
+        }
+        std::vector<EffectQuad> shadows;
+        L::read_shadows(memory, q, view, shadows);
+        std::printf("quads: %zu of the %u textures' records are not the disc's, %zu used; %zu round shadows\n", other, q.texture_count, used, shadows.size());
+        g_bad += other != 0;
+        p.quads.insert(p.quads.begin(), shadows.begin(), shadows.end());
+    }
     for (const auto& i : p.textures->all) none += i.px.empty();
     for (const EffectQuad& q : p.quads) no_texture += q.texture >= 0 && (static_cast<std::size_t>(q.texture) >= p.textures->all.size() || p.textures->all[static_cast<std::size_t>(q.texture)].px.empty());
     std::printf("particles: %zu textures (%zu not on the disc), %zu in the view's depths, %zu mixed in another way, %zu of no texture\n", p.textures->all.size(), none, p.quads.size(), unknown, no_texture);

@@ -8,4 +8,5 @@
 #   rac/level/gc_mobys.{h,cpp}       their mobys: the classes' models, a frame's objects from the game's records, on the device
 #   rac/level/gc_sky.{h,cpp}         their sky: its shells as meshes, how each is turned in a frame, on the device
 #   rac/level/gc_particles.{h,cpp}   their particles: the pool's records as the effect renderer's quads, on the device
-rac_engine_add_module(level SOURCES mesh_builder.cpp colour_table.cpp gc_level.cpp level_drawer.cpp gc_mobys.cpp gc_sky.cpp gc_particles.cpp DEPS rac::scene rac::formats)
+#   rac/level/gc_quads.{h,cpp}       RAC3's round shadows and the quads its code draws one at a time, for the same renderer
+rac_engine_add_module(level SOURCES mesh_builder.cpp colour_table.cpp gc_level.cpp level_drawer.cpp gc_mobys.cpp gc_sky.cpp gc_particles.cpp gc_quads.cpp DEPS rac::scene rac::formats)

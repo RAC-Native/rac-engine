@@ -102,6 +102,23 @@ Deadlocked's sky is probably at the pointer 0x223630 (its `mrp_addresses.md`: th
 The gain is only there when the game's own passes are **not** run: their chains not made, their VU work and their draws left out.
 Keep the old path behind the switch, and compare the two pictures before changing the default.
 
+### Round shadows and single quads (RAC3)
+
+`rac/level/gc_quads.h`. The pass 0x402830 draws a list the game fills every frame, the round shadows under things: `read_shadows`, put
+before the particles in what `ParticleDrawer::begin_frame` is given. It draws each with 0x405a58, which 76 other places of level 1's code
+call too: `read_quad` in a hook on it (a0 the record, a1 the placement or 0) makes the quad, or says it is the game's to draw.
+Their textures are the **effects'** bank, not the particles': `particle_textures` has them after the particles', `QuadTables::set_textures`
+says from where.
+
+| | level 1 | level 2 |
+|---|---|---|
+| `shadow_count` | 1dfa60 | 1de3e0 |
+| `shadows` | 1e8d00 | 1e75c0 |
+| `textures` | 1e7d00 | by the level map |
+
+Checked on level 1: the 105 records of textures are the disc's, and shadows written into the dump by hand come out round and lie on the
+ground. Neither dump has a live one, `read_quad` has not been run on a real call, and the fog goes by quad where the game's goes by corner.
+
 ## Ratchet & Clank 3
 
 Checked on memory dumps of levels 1 and 2 (`tests/level`): classes and chunks equal to the disc's, names equal to `world.mrpw`'s,

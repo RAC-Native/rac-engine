@@ -24,13 +24,15 @@ struct ParticleTables {
 // of mixing is neither of the two that are known (drawn as covering)
 void read_particles(std::span<const std::uint8_t> memory, const ParticleTables& t, const scene::View& view, std::vector<scene::EffectQuad>& out, std::size_t& unknown);
 
-// The level's particle textures, from the disc: what a quad's `texture` counts in. Those that cannot be read are empty
+// The level's particle textures, from the disc, then those of its other effects: what a quad's `texture` counts in. Those that cannot be
+// read are empty
 struct ParticleTextures {
     struct Image {
         std::uint32_t w = 0, h = 0;
         std::vector<std::uint32_t> px;  // R G B A, 255 = 1
     };
     std::vector<Image> all;
+    std::uint32_t effects = 0;  // the first that is not a particle's
 };
 std::shared_ptr<const ParticleTextures> particle_textures(const formats::LevelCore& core);
 

@@ -71,16 +71,18 @@ void read_particles(std::span<const std::uint8_t> memory, const ParticleTables& 
 
 std::shared_ptr<const ParticleTextures> particle_textures(const formats::LevelCore& core) {
     auto made = std::make_shared<ParticleTextures>();
-    const std::size_t count = core.textures[static_cast<std::size_t>(formats::TextureKind::Particle)].size();
-    for (std::size_t i = 0; i < count; ++i) {
-        ParticleTextures::Image& image = made->all.emplace_back();
-        formats::Texture t;
-        std::string error;
-        if (!formats::decode_bank_texture(core, formats::TextureKind::Particle, i, t, error) || t.mips.empty()) continue;
-        image.w = t.width, image.h = t.height;
-        for (const std::uint8_t c : t.mips[0]) {
-            const std::uint32_t p = formats::palette_colour(t, c);
-            image.px.push_back((p & 0xffffff) | std::min(255u, 2 * (p >> 24)) << 24);
+    for (const formats::TextureKind kind : {formats::TextureKind::Particle, formats::TextureKind::Effect}) {
+        if (kind == formats::TextureKind::Effect) made->effects = static_cast<std::uint32_t>(made->all.size());
+        for (std::size_t i = 0; i < core.textures[static_cast<std::size_t>(kind)].size(); ++i) {
+            ParticleTextures::Image& image = made->all.emplace_back();
+            formats::Texture t;
+            std::string error;
+            if (!formats::decode_bank_texture(core, kind, i, t, error) || t.mips.empty()) continue;
+            image.w = t.width, image.h = t.height;
+            for (const std::uint8_t c : t.mips[0]) {
+                const std::uint32_t p = formats::palette_colour(t, c);
+                image.px.push_back((p & 0xffffff) | std::min(255u, 2 * (p >> 24)) << 24);
+            }
         }
     }
     return made;
