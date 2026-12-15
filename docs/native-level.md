@@ -143,6 +143,7 @@ vertices to the horizon with a VU1 program of its own. Here the fan is made for 
 **A bug in RAC3 to mind when comparing:** the generated code of that function does not know the jump table at 0x310964 (nor the one at
 0x31117c), so what follows runs without its floating point registers: the time is 0 and **the water stands still**, with no shade.
 The same in all twelve levels. Here it moves, as the original's code says.
+RAC3's generator has a fix since 15 December 2026, not yet seen running: builds and dumps from before it have the still water.
 
 Checked: the eight waves' heights and phases at the fan's first point are the game's packet's, at time 0 (at most 0.0003
 radians off); the water's colour in two pictures of one place, not the same view to the pixel, 3 to 8 of 255 apart; `tests/level/sea.cpp`
