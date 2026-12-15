@@ -87,7 +87,7 @@ def tokens(unit, f, text):
                 r = None
             else:
                 r = '\x01C%d;' % labels.setdefault(target, len(labels))
-                values.append(('c', int(case, 16) - f.address))
+                values.append(('c', (int(case, 16) - f.address) & 0xffffffff))  # (code before the entry: it wraps, as the switch does)
         elif label is not None:
             r = 'L%d' % labels.setdefault(label, len(labels))
         elif fn is not None:

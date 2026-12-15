@@ -15,7 +15,7 @@ writes nothing. The units stay the input: what else reads them (RAC3's VU0 copie
 
 RAC3, its 34 units: 178,546 functions, 10,457 bodies (7,284 shared, 3,173 in one level), 1,547 MB of source down to 156, a table of 20,249
 numbers and 739 functions a level; 7 minutes, 175,373 copies written again and none different. Of three levels the compiled code is 32 MB
-for 64. **Not checked yet: a game running on it, and its speed** (a number that differs between levels is a load from the table).
+for 64. Deadlocked, its 13: 101,286 functions, 14,285 bodies, 886 MB of source down to 126, again none different. **Not checked yet: a game running on it, and its speed** (a number that differs between levels is a load from the table).
 
 What a game does to use it:
 
