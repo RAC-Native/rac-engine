@@ -1,7 +1,7 @@
 // tests/level/dump.cpp: rac/level on a game's memory as it was dumped during play (docs/native-level.md, "The test"). It reads the level, sets it
 // against the disc's and, given a GPU, draws the frame the game was drawing. What it reads is the developer's own; none is in the repository.
 // Usage: dump <game> <iso> <level> <memory dump> <its tables: "name address" lines> [<GPU index> <picture.ppm>]
-// LEVEL_WORLD=<its world.mrpw>: the names of the textures from there too, compared; LEVEL_WIDE=<width over height>: the picture's shape
+// LEVEL_WORLD=<its world.mrpw>: the names of the textures from there too, compared; LEVEL_WIDE=<width over height>: the picture's shape; LEVEL_LOD=<1: the game's>: how far each detail reaches
 #include <formats/level_container.h>
 #include <rac/formats/level_core.h>
 #include <rac/formats/wad_lz.h>
@@ -140,6 +140,29 @@ void reaches(const L::GcLevel& g, const L::LevelModel& m) {
         }
     const char* name[] = {"ties", "shrubs", "chunks"};
     for (int k = 0; k < 3; ++k) std::printf("%s: %zu, their vertices up to %.3f .. %.3f of their spheres' radius, %zu past 1.02\n", name[k], of[k].seen, of[k].least, of[k].most, of[k].over);
+}
+
+// The ties' boxes, which the view is asked with: each must hold its class's mesh (along many directions, none of it past the corners)
+void boxes(const L::GcLevel& g, const L::LevelModel& m) {
+    std::size_t seen = 0, past = 0;
+    for (std::size_t c = 0; c < g.classes.size(); ++c) {
+        if (g.classes[c].kind != WorldKind::Tie) continue;
+        const Mesh& mesh = m.meshes[g.classes[c].mesh];
+        float worst = 0;
+        for (int d = 0; d < 256; ++d) {
+            const float z = 1 - (2 * static_cast<float>(d) + 1) / 256, r = std::sqrt(1 - z * z), a = 2.39996323f * static_cast<float>(d);
+            const auto along = [&](const Vec3& v) { return v.x * r * std::cos(a) + v.y * r * std::sin(a) + v.z * z; };
+            float box = -3.0e38f, low = 3.0e38f, far = -3.0e38f;
+            for (const Vec3& k : g.classes[c].box.corner) box = std::max(box, along(k)), low = std::min(low, along(k));
+            for (std::uint32_t q = mesh.part[0].first; q < mesh.part[0].first + mesh.part[0].count; ++q)
+                for (std::uint32_t k = m.mesh.ranges[q].first_index; k < m.mesh.ranges[q].first_index + m.mesh.ranges[q].index_count; ++k) far = std::max(far, along(m.mesh.vertices[m.mesh.indices[k]].pos));
+            worst = std::max(worst, (far - box) / std::max(box - low, 0.01f));
+        }
+        ++seen, past += worst > 0.02f;
+        if (worst > 0.02f) std::printf("tie class %zu: its mesh is %.3f of its box's width past it\n", c, worst);
+    }
+    std::printf("ties' boxes: %zu, %zu do not hold their mesh\n", seen, past);
+    check(past == 0, "the ties' boxes hold them");
 }
 
 // The dump's mobys as the engine's objects: those the game drew, each with its skinning record (the one whose parts are its class's)
@@ -413,13 +436,25 @@ int main(int argc, char** argv) {
     }
     check(numbers, "a tie's record gives its number");
     reaches(g, m);
+    boxes(g, m);
 
     View view = L::read_view(memory, t, g);
     std::printf("eye %.1f %.1f %.1f, tangents %.3f %.3f, near %.4f, fog %.1f .. %.1f clear %.2f .. %.2f\n", view.eye.x, view.eye.y, view.eye.z, view.tan_x, view.tan_y, view.near_z, view.fog_near,
                 view.fog_far, view.fog_near_clear, view.fog_far_clear);
     if (const char* wide = std::getenv("LEVEL_WIDE")) view.tan_x = view.tan_y * static_cast<float>(std::atof(wide));  // the picture's shape
+    if (const char* lod = std::getenv("LEVEL_LOD")) view.lod_distance = static_cast<float>(std::atof(lod));  // how far the details reach
     DrawList list;
     cull_world(g.world(), view, list);
+    // what the game lit it was about to draw
+    std::vector<bool> taken(g.instances.size());
+    for (const Item& i : list.items) taken[i.instance] = true;
+    std::size_t missed = 0;
+    for (std::uint32_t i = 0; i < g.instances.size(); ++i) {
+        const bool tie = std::any_of(g.classes.begin(), g.classes.end(), [&](const WorldClass& c) { return c.kind == WorldKind::Tie && i >= c.first_instance && i < c.first_instance + c.instance_count; });
+        if (!tie || taken[i] || !(g.colours.lit(i, 0) || g.colours.lit(i, 1) || g.colours.lit(i, 2))) continue;
+        if (++missed <= 10) std::printf("tie %u of class %u: lit by the game, not in view here\n", i, g.tie_class_of(i));
+    }
+    std::printf("%zu ties lit by the game and not in view here\n", missed);
     const std::size_t all = list.items.size(), left = g.leave_unlit(list);
     std::printf("%zu things in view, %zu ties of them never lit\n", all, left);
     check(all != 0, "something is in view");

@@ -40,7 +40,7 @@ Vec3 times(const Vec3& v, float k) { return {v.x * k, v.y * k, v.z * k}; }
 
 // ---- the records ----
 // A tie class: +0x10 its details' three distances, +0x20 its first instance, +0x3c flags (9: not drawn, 6: how it sways), +0x3e its
-// instances, +0x80 its box's corners. An instance: its bounding sphere, +0x10 its zone's groups, +0x11 the zone, +0x12 its placement's
+// instances, +0x40 its scale, +0x80 its box's corners in its vertices' unit. An instance: its bounding sphere, +0x10 its zone's groups, +0x11 the zone, +0x12 its placement's
 // number, +0x1c its draw distance in sixteens, +0x1e flags (4: not drawn)
 std::uint32_t first_tie(const Ram& m, const GcTables& t, std::uint32_t cls) {
     const std::uint32_t first = m.u32(cls + 0x20);
@@ -55,7 +55,7 @@ WorldClass tie_class(const Ram& m, const GcTables& t, std::uint32_t cls) {
     k.instance_count = m.u16(cls + 0x3e);
     k.max_distance = static_cast<float>(m.u32(t.tie_most) >> 4) * 16.0f;
     for (std::uint32_t j = 0; j < 3; ++j) k.lod[j] = m.f32(cls + 0x10 + 4 * j);
-    for (std::uint32_t j = 0; j < 8; ++j) k.box.corner[j] = m.vec3(cls + 0x80 + 16 * j);
+    for (std::uint32_t j = 0; j < 8; ++j) k.box.corner[j] = times(m.vec3(cls + 0x80 + 16 * j), m.f32(cls + 0x40) * kUnit);
     return k;
 }
 void tie_instance(const Ram& m, std::uint32_t at, WorldInstance& in) {
