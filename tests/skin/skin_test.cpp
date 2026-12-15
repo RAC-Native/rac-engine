@@ -149,6 +149,15 @@ static void test_assign() {
     std::vector<std::string> one = {"b", "", "", ""};
     auto w = assign(one, four, true, 7);
     CHECK(w[0] == "b" && w[2] == "c" && w[3] == "d" && w[1] == "a");
+    // three skins for players 2..4 and the original offered for player 1: player 1 never takes player 2's
+    const std::vector<Offer> anya = {{"original", 1}, {"p2", 2}, {"p3", 3}, {"p4", 4}};
+    for (std::uint64_t seed = 0; seed < 20; ++seed)
+        CHECK(assign(none, anya, true, seed) == (std::vector<std::string>{"original", "p2", "p3", "p4"}));
+    const std::vector<Offer> three = {{"p2", 2}, {"p3", 3}, {"p4", 4}};
+    for (std::uint64_t seed = 0; seed < 20; ++seed) {
+        w = assign(none, three, true, seed);
+        CHECK(w[1] == "p2" && w[2] == "p3" && w[3] == "p4" && !w[0].empty());
+    }
     // two chose the same: allowed
     std::vector<std::string> same = {"c", "c"};
     CHECK(assign(same, four, true, 1) == (std::vector<std::string>{"c", "c"}));
