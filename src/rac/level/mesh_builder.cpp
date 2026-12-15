@@ -1,0 +1,242 @@
+#include <rac/level/mesh_builder.h>
+
+#include <algorithm>
+
+namespace rac::level {
+
+using scene::Mesh;
+using scene::Surface;
+using scene::Vec3;
+
+namespace {
+
+constexpr float kUnit = 1.0f / 1024.0f;
+constexpr std::uint32_t kMips = 4;
+
+// (what the GS keeps has at most the size a level's data gives)
+bool whole(const formats::Texture& t) { return t.width != 0 && t.height != 0 && !t.mips.empty() && t.mips[0].size() >= std::size_t{t.width} * t.height; }
+// (an alpha of 0x78 at full vertex opacity is over the alpha test's 0x60 whatever the sampling mixes)
+bool opaque(const formats::Texture& t) {
+    return std::all_of(t.mips[0].begin(), t.mips[0].end(), [&](std::uint8_t i) { return formats::palette_colour(t, i) >> 24 >= 0x78; });
+}
+std::uint32_t local(const Remap& remap, std::size_t k) { return k < remap.size() && remap[k] != 0xff ? remap[k] : ~0u; }
+
+}  // namespace
+
+void MeshBuilder::note(Kind kind, std::uint32_t index, formats::TextureUse use) {
+    const auto [it, fresh] = levels_[kind].insert({index, use.levels});
+    if (!fresh) it->second = std::min<std::uint32_t>(it->second, use.levels);
+}
+void MeshBuilder::note(const formats::TieClass& c, const Remap& remap) {
+    for (std::size_t k = 0; k < c.textures.size(); ++k) note(kTies, local(remap, k), c.textures[k]);
+}
+void MeshBuilder::note(const formats::ShrubClass& c, const Remap& remap) {
+    for (const formats::ShrubPacket& p : c.packets)
+        for (std::size_t k = 0; k < p.textures.size(); ++k) note(kShrubs, local(remap, p.names[k]), p.textures[k]);
+}
+void MeshBuilder::note(const formats::TerrainChunk& c) {
+    for (std::size_t k = 0; k < c.textures.size(); ++k) note(kTerrain, c.names[k], c.textures[k]);
+}
+
+void MeshBuilder::arrange(const Textures& all) {
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::size_t> by_size;
+    for (std::uint32_t k = 0; k < kKinds; ++k) {
+        place_[k].assign(all[k].size(), {});
+        for (std::uint32_t i = 0; i < all[k].size(); ++i) {
+            const formats::Texture& t = all[k][i];
+            if (!whole(t)) continue;
+            const auto [it, fresh] = by_size.insert({{t.width, t.height}, arrays.size()});
+            if (fresh) arrays.push_back({t.width, t.height, {}});
+            Array& a = arrays[it->second];
+            place_[k][i] = {static_cast<std::int32_t>(it->second), static_cast<std::uint32_t>(a.layers.size()), opaque(t)};
+            a.layers.push_back({k, i});
+        }
+    }
+}
+MeshBuilder::Place MeshBuilder::place(Kind kind, std::uint32_t index) const { return index < place_[kind].size() ? place_[kind][index] : Place{}; }
+
+Mesh::Span MeshBuilder::end_part() {
+    Mesh::Span s{static_cast<std::uint32_t>(ranges.size()), 0};
+    for (const auto& [key, v] : part_) {
+        const auto [array, clamp, covers] = key;
+        const auto [it, fresh] = use_of_.insert({{static_cast<std::uint32_t>(array), clamp}, static_cast<std::uint16_t>(textures.size())});
+        if (fresh) textures.push_back({static_cast<std::uint32_t>(array), clamp});
+        ranges.push_back({static_cast<std::uint32_t>(indices.size()), static_cast<std::uint32_t>(v.size()), 0, it->second, covers ? Surface::Opaque : Surface::Cutout, true});
+        indices.insert(indices.end(), v.begin(), v.end());
+        ++s.count;
+    }
+    part_.clear();
+    return s;
+}
+
+template <class Strip, class V>
+void MeshBuilder::strip(const Strip& s, const Place& at, std::uint8_t clamp, V vertex) {
+    std::vector<std::uint32_t>* to = at.array >= 0 ? &part_[{at.array, clamp, at.opaque}] : nullptr;
+    for (std::size_t i = 2; i < s.vertices.size(); ++i) {
+        const std::uint16_t a = s.vertices[i - 2], b = s.vertices[i - 1], c = s.vertices[i];
+        if (a == b || b == c || a == c) continue;
+        if (to == nullptr) ++left_out;
+        else to->insert(to->end(), {vertex(a), vertex(b), vertex(c)});
+    }
+    if (to != nullptr && to->empty()) part_.erase({at.array, clamp, at.opaque});
+}
+
+Mesh MeshBuilder::tie(const formats::TieClass& c, const Remap& remap) {
+    Mesh m;
+    const float unit = c.scale * kUnit;
+    const auto of = [&](const std::array<std::int16_t, 3>& p) { return Vec3{p[0] * unit, p[1] * unit, p[2] * unit}; };
+    for (std::size_t d = 0; d < 3; ++d) {
+        std::size_t word = 0;
+        for (const formats::TiePacket& p : c.details[d]) {
+            std::map<std::pair<std::uint16_t, std::uint32_t>, std::uint32_t> made;  // (the packet's vertex, the layer)
+            for (const formats::TieStrip& s : p.strips) {
+                const Place at = place(kTies, local(remap, s.texture));
+                strip(s, at, s.texture < c.textures.size() ? c.textures[s.texture].clamp : std::uint8_t{0}, [&](std::uint16_t i) {
+                    const auto [it, fresh] = made.insert({{i, at.layer}, static_cast<std::uint32_t>(vertices.size())});
+                    if (!fresh) return it->second;
+                    const formats::TieVertex& k = p.vertices[i];
+                    const float q = k.stq[2] != 0 ? k.stq[2] : 4096.0f;
+                    scene::Vertex v;
+                    v.pos = of(k.pos), v.morph = of(k.morph);
+                    v.u = k.stq[0] / q, v.v = k.stq[1] / q;
+                    v.colours = scene::vertex_colour(c.colour_of[d][word + i]);
+                    v.layer = at.layer;
+                    vertices.push_back(v);
+                    return it->second;
+                });
+            }
+            word += (p.vertices.size() + 3) & ~std::size_t{3};
+        }
+        m.part[d] = end_part();
+    }
+    return m;
+}
+
+Mesh MeshBuilder::shrub(const formats::ShrubClass& c, const Remap& remap) {
+    Mesh m;
+    Place at;  // (a strip before the packet's first texture has the last packet's)
+    std::uint8_t clamp = 0;
+    for (const formats::ShrubPacket& p : c.packets) {
+        std::map<std::pair<std::uint16_t, std::uint32_t>, std::uint32_t> made;
+        for (const formats::ShrubStrip& s : p.strips) {
+            if (s.texture >= 0) {
+                const auto k = static_cast<std::size_t>(s.texture);
+                at = place(kShrubs, local(remap, p.names[k])), clamp = p.textures[k].clamp;
+            }
+            strip(s, at, clamp, [&](std::uint16_t i) {
+                const auto [it, fresh] = made.insert({{i, at.layer}, static_cast<std::uint32_t>(vertices.size())});
+                if (!fresh) return it->second;
+                const formats::ShrubVertex& k = p.vertices[i];
+                const float q = k.stq[2] != 0 ? k.stq[2] : 4096.0f;
+                scene::Vertex v;
+                v.pos = {k.pos[0] * kUnit, k.pos[1] * kUnit, k.pos[2] * kUnit};
+                v.u = k.stq[0] / q, v.v = k.stq[1] / q;
+                v.colours = scene::vertex_colour(k.colour < 24 ? k.colour : 0);
+                v.layer = at.layer;
+                vertices.push_back(v);
+                return it->second;
+            });
+        }
+    }
+    m.part[0] = end_part();
+    return m;
+}
+
+Mesh MeshBuilder::chunk(const formats::TerrainChunk& c) {
+    Mesh m;
+    for (std::size_t d = 0; d < 3; ++d) {
+        const formats::TerrainDetail& t = c.details[d];
+        std::vector<std::uint32_t> parent(t.records.size(), ~0u);  // a record's vertex that others go between
+        const auto fill = [&](const auto& self, std::uint16_t r) -> scene::TerrainVertex {
+            const formats::TerrainRecord& k = t.records[r];
+            scene::TerrainVertex v;
+            v.pos = {static_cast<float>(k.pos[0]) * kUnit, static_cast<float>(k.pos[1]) * kUnit, static_cast<float>(k.pos[2]) * kUnit};
+            v.colour = k.colour, v.detail = k.detail;
+            if (k.detail < 2)
+                for (std::size_t j = 0; j < 2; ++j) {
+                    std::uint32_t& made = parent[k.parents[j]];
+                    if (made == ~0u) {
+                        const scene::TerrainVertex p = self(self, k.parents[j]);
+                        made = static_cast<std::uint32_t>(terrain.size());
+                        terrain.push_back(p);
+                    }
+                    v.parents[j] = made;
+                }
+            return v;
+        };
+        std::map<std::tuple<std::uint16_t, std::uint32_t, std::int32_t>, std::uint32_t> made;
+        for (const formats::TerrainStrip& s : t.strips) {
+            const auto k = static_cast<std::size_t>(s.texture);
+            const Place at = s.texture >= 0 ? place(kTerrain, c.names[k]) : Place{};
+            strip(s, at, s.texture >= 0 ? c.textures[k].clamp : std::uint8_t{0}, [&](std::uint16_t i) {
+                const auto key = std::make_tuple(i, at.layer, at.array);
+                if (const auto it = made.find(key); it != made.end()) return it->second;
+                scene::TerrainVertex v = fill(fill, t.vertices[i].record);
+                v.u = t.vertices[i].u, v.v = t.vertices[i].v;
+                v.layer = at.layer;
+                terrain.push_back(v);
+                return made[key] = static_cast<std::uint32_t>(terrain.size() - 1);
+            });
+        }
+        m.part[d] = end_part();
+    }
+    return m;
+}
+
+Mesh::Span MeshBuilder::picture(std::uint32_t index, const std::array<std::array<float, 4>, 8>& corner, float up) {
+    const Place at = place(kFar, index);
+    const auto first = static_cast<std::uint32_t>(vertices.size());
+    if (at.array < 0) return end_part();
+    for (std::size_t k = 0; k < 4; ++k) {
+        scene::Vertex v;
+        v.pos = {corner[k][0] * kUnit, corner[k][1] * kUnit, (corner[k][2] + up) * kUnit};
+        v.u = corner[4 + k][0], v.v = corner[4 + k][1];
+        v.layer = at.layer;
+        vertices.push_back(v);
+    }
+    part_[{at.array, std::uint8_t{3}, at.opaque}] = {first, first + 1, first + 2, first + 1, first + 3, first + 2};
+    return end_part();
+}
+
+std::uint32_t MeshBuilder::mips_of(std::uint32_t w, std::uint32_t h) {
+    std::uint32_t mips = 1;
+    while (mips < kMips && w >> mips != 0 && h >> mips != 0) ++mips;
+    return mips;
+}
+
+void MeshBuilder::texels(std::size_t array, const Textures& all, std::vector<std::uint32_t>& out) const {
+    const Array& a = arrays[array];
+    const std::uint32_t mips = mips_of(a.w, a.h);
+    out.clear();
+    for (const Layer& layer : a.layers) {
+        const formats::Texture& t = all[layer.kind][layer.index];
+        const auto known = levels_[layer.kind].find(layer.index);
+        const std::uint32_t own = known != levels_[layer.kind].end() ? known->second : kMips;  // (what the files have past them is another texture's)
+        std::size_t above = 0;
+        for (std::uint32_t l = 0; l < mips; ++l) {
+            const std::uint32_t w = a.w >> l, h = a.h >> l;
+            const std::size_t at = out.size(), count = std::size_t{w} * h;
+            if (l < own && l < t.mips.size() && t.mips[l].size() >= count) {
+                for (std::size_t q = 0; q < count; ++q) {
+                    const std::uint32_t p = formats::palette_colour(t, t.mips[l][q]);
+                    out.push_back((p & 0xffffff) | std::min(255u, (p >> 24) * 2) << 24);
+                }
+            } else {  // (the one above by halves)
+                const std::uint32_t row = a.w >> (l - 1);
+                for (std::uint32_t y = 0; y < h; ++y)
+                    for (std::uint32_t x = 0; x < w; ++x) {
+                        std::uint32_t mean = 0;
+                        for (std::uint32_t c = 0; c < 32; c += 8) {
+                            std::uint32_t sum = 2;
+                            for (std::uint32_t q = 0; q < 4; ++q) sum += out[above + (2 * y + (q >> 1)) * row + 2 * x + (q & 1)] >> c & 255;
+                            mean |= sum / 4 << c;
+                        }
+                        out.push_back(mean);
+                    }
+            }
+            above = at;
+        }
+    }
+}
+
+}  // namespace rac::level

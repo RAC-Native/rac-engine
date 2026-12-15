@@ -26,7 +26,7 @@ struct ShrubClass {
     std::array<float, 4> bounds{};
     std::vector<ShrubPacket> packets;
 };
-// As read_tie_class. The packets' places count from the class's +0x10 on the disc; in memory they are addresses (`base` 0)
+// As read_tie_class. In memory the names are the disc's no more: the load writes where each texture is in the GS's memory over them
 bool read_shrub_class(std::span<const std::uint8_t> data, std::size_t at, std::size_t base, ShrubClass& out, std::string& error);
 
 }  // namespace rac::formats

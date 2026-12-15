@@ -29,7 +29,7 @@ struct TerrainDetail {
 struct TerrainChunk {
     std::array<TerrainDetail, 3> details;  // the nearest first
     std::vector<TextureUse> textures;
-    std::vector<std::uint32_t> names;      // each one's place in the level's textures
+    std::vector<std::uint32_t> names;      // each one's place in the level's textures (on the disc: the load writes over them)
     std::uint32_t colours = 0;             // how many its records use
     std::uint32_t first_colour = 0;        // where they are, in `data`
 };

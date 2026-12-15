@@ -175,3 +175,74 @@ function(rac_engine_add_module name)
     endif()
     add_library(rac::${name} ALIAS rac_${name})
 endfunction()
+
+# rac_engine_scene_shaders(<glslc>): the native renderers' shaders (module scene) as the target rac::scene_shaders, for the game's Vulkan
+# device (rac/scene/shaders.h). Called by the game after the engine's add_subdirectory. glslc alone, not glslangValidator; Vulkan 1.2's SPIR-V:
+# 1.3's turns discard into a demotion, a device feature more
+function(rac_engine_scene_shaders glslc)
+    get_filename_component(_src ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src ABSOLUTE)
+    set(_from ${_src}/rac/scene/shaders)
+    set(_to ${CMAKE_CURRENT_BINARY_DIR}/rac_scene_shaders)
+    file(MAKE_DIRECTORY ${_to}/scene_spv)
+    file(GLOB _parts CONFIGURE_DEPENDS ${_from}/*.glsl)
+    set(_incs "")
+    foreach(_s IN ITEMS
+        "world.vert"
+        "world.frag"
+        "world.frag CUTOUT"
+        "world.frag FRINGE"
+        "world.vert TERRAIN"
+        "world.vert STAND_IN"
+        "world.vert CUT"
+        "world.vert CUT TERRAIN"
+        "world.vert CUT STAND_IN"
+        "object.vert CUT"
+        "world.vert LIT"
+        "world.vert LIT TERRAIN"
+        "world.vert LIT STAND_IN"
+        "world.frag LIT"
+        "world.frag LIT CUTOUT"
+        "world.frag LIT FRINGE"
+        "object.vert LIT"
+        "world.frag LIT OBJECT"
+        "world.frag LIT OBJECT CUTOUT"
+        "world.frag LIT OBJECT FRINGE"
+        "world.vert TERRAIN CAST"
+        "cast.frag"
+        "cast.frag CUTOUT"
+        "shadow.vert"
+        "shadow.vert COVER"
+        "shadow.frag"
+        "sky.vert"
+        "sky.vert SPRITE"
+        "sky.frag"
+        "sky.frag SPRITE"
+        "effect.vert"
+        "effect.frag"
+        "surface.vert"
+        "surface.frag"
+        "ui.vert"
+        "ui.frag"
+        "object.vert"
+    )
+        string(REPLACE " " ";" _s "${_s}")
+        list(POP_FRONT _s _file)
+        get_filename_component(_name ${_file} NAME_WE)
+        get_filename_component(_ext ${_file} EXT)
+        set(_defs "")
+        foreach(_d IN LISTS _s)
+            list(APPEND _defs -D${_d})
+            string(TOLOWER ${_d} _d)
+            string(APPEND _name _${_d})
+        endforeach()
+        string(REPLACE "." "_" _ext ${_ext})
+        set(_out ${_to}/scene_spv/${_name}${_ext}.inc)
+        add_custom_command(OUTPUT ${_out} COMMAND ${glslc} --target-env=vulkan1.2 -O -mfmt=num ${_defs} ${_from}/${_file} -o ${_out}
+                           DEPENDS ${_from}/${_file} ${_parts} COMMENT "The scene's shader ${_name}${_ext}" VERBATIM)
+        list(APPEND _incs ${_out})
+    endforeach()
+    add_library(rac_scene_shaders STATIC ${_src}/rac/scene/shaders.cpp ${_incs})
+    target_include_directories(rac_scene_shaders PRIVATE ${_to})
+    target_link_libraries(rac_scene_shaders PUBLIC rac::scene)
+    add_library(rac::scene_shaders ALIAS rac_scene_shaders)
+endfunction()

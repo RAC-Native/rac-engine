@@ -1,0 +1,8 @@
+# src/rac/level: a game's level as the native renderers' scene (docs/native-level.md): what stands between the game's data and
+# rac/scene. Plain C++, no game header. Opt-in (RAC_ENGINE_OPT_IN_MODULES).
+#   rac/level/mesh_builder.{h,cpp}   the files' classes (rac/formats) as meshes, textures in arrays by size
+#   rac/level/colour_table.{h,cpp}   the level's table of colours, kept up with the game's lighting
+#   rac/level/gc_level.{h,cpp}       the level and the view read from the tables RAC2, RAC3 and Deadlocked keep in memory
+#   rac/level/world_frames.h         the frames on their way from the game's thread to the one that draws
+#   rac/level/level_drawer.{h,cpp}   the level and its frames on a rac::gpu::Device
+rac_engine_add_module(level SOURCES mesh_builder.cpp colour_table.cpp gc_level.cpp level_drawer.cpp DEPS rac::scene rac::formats)

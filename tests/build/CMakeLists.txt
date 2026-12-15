@@ -80,3 +80,8 @@ if(EXISTS ${ENGINE_DIR}/src/rac/core/game.h)
         target_compile_definitions(rac_description_check PRIVATE EXPECT_VIEWS=${EXPECT_VIEWS} EXPECT_PLAYERS=${EXPECT_PLAYERS})
     endif()
 endif()
+# the scene's shaders as a game makes them
+find_program(GLSLC glslc)
+if(TARGET rac::scene AND GLSLC)
+    rac_engine_scene_shaders(${GLSLC})
+endif()

@@ -155,8 +155,11 @@ bool read_tie_class(std::span<const std::uint8_t> data, std::size_t at, std::siz
     for (std::size_t k = 0, n = in.at<std::uint8_t>(at + 0x0f); k < n; ++k) out.textures.push_back(texture_use(data, base + in.at<std::uint32_t>(at + 0x1c) + 0x50 * k, 5));
     for (std::size_t d = 0; d < 3 && why == nullptr; ++d) {
         const std::size_t table = base + in.at<std::uint32_t>(at + 4 * d), count = in.at<std::uint8_t>(at + 0x0c + d);
-        for (std::size_t k = 0; k < count && why == nullptr; ++k)  // (a packet's place counts from its table, on the disc and in memory)
-            why = read_packet(in, table + in.at<std::uint32_t>(table + 16 * k), table + 16 * k, out.details[d].emplace_back());
+        for (std::size_t k = 0; k < count && why == nullptr; ++k) {
+            // (a packet's place counts from its table; RAC3's load makes it an address)
+            const std::size_t place = in.at<std::uint32_t>(table + 16 * k);
+            why = read_packet(in, base == 0 && place >= table ? place : table + place, table + 16 * k, out.details[d].emplace_back());
+        }
     }
     if (why == nullptr) why = read_colours(in, at, base, out);
     if (why == nullptr) return true;

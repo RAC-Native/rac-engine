@@ -56,7 +56,7 @@ bool read_shrub_class(std::span<const std::uint8_t> data, std::size_t at, std::s
     const std::int16_t packets = in.at<std::int16_t>(at + 0x28);
     const char* why = in.good ? nullptr : "past the data";
     for (std::int16_t k = 0; k < packets && why == nullptr; ++k)
-        why = read_packet(in, (base != 0 ? base + 0x10 : 0) + in.at<std::uint32_t>(at + 0x40 + 8 * static_cast<std::size_t>(k)), out.packets.emplace_back());
+        why = read_packet(in, base + 0x10 + in.at<std::uint32_t>(at + 0x40 + 8 * static_cast<std::size_t>(k)), out.packets.emplace_back());
     if (why == nullptr) return true;
     out = {}, error = why;
     return false;

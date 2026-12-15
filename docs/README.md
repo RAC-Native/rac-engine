@@ -23,6 +23,7 @@ It is on `engine-1.0`.
 |----------|----------------|--------|
 | [overview.md](overview.md) | The engine and the games: modules, pins, what is shared, the big systems | `engine-1.0` |
 | [native-engine.md](native-engine.md) | The native engine plan: what is still emulated or recompiled, and how each part becomes native code for today's hardware | `design/native` |
+| [native-level.md](native-level.md) | A game's levels (RAC2, RAC3, Deadlocked) on the native world renderer: what each game does | `design/native` |
 | [DESIGN.md](DESIGN.md) | The engine's layout, how a game plugs in, the build, versioning, the env-var rule, the staged migration (A to D) | all |
 | [native-engine.md](native-engine.md) | The native engine: what is still emulated or recompiled per game, the native systems that replace it, their order, lighter tests | `design/native` |
 | [compat.md](compat.md) | For each game, the engine commit its gate last passed on | all |

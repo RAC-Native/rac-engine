@@ -1,0 +1,73 @@
+# A game's levels on the native world renderer
+
+The renderers of `rac::scene` take plain data and know no game ([native-engine.md](native-engine.md)). `rac::level` (opt-in) makes that
+data from the tables Ratchet & Clank 2, 3 and Deadlocked keep in memory: ties, shrubs and ground, with their textures, colours, far
+pictures, zones, fog and camera. A game gives addresses and calls; it writes no mesh code. Mobys, effects and the sky are not in it yet:
+they stay the game's. Ratchet & Clank 1 has its own adapter (its records are others).
+
+## What a game does
+
+1. `RAC_GAME_MODULES` with `scene formats level`; after the engine's `add_subdirectory`, `rac_engine_scene_shaders(<glslc>)` and
+   `rac::scene_shaders` linked. The device's table gets `scene_shaders(first)` after the game's own shaders (`rac/scene/shaders.h`).
+2. A `GcTables` (`rac/level/gc_level.h`) for the level that is loaded: the addresses of the variables, below.
+3. At a level's start (`is_other()` says so), on the game's thread: a `GcSource`, then `GcLevel::load`.
+   - The textures: the level's own, decoded, by kind (terrain, ties, shrubs, in the file's order).
+   - The names, which classes use which: `names_of`, from the disc's `LevelCore` or from `world.mrpw`. **Not from memory**: the load
+     writes GS addresses over them.
+   - `far_pictures`, from the GS's 4 MB once the level's textures are uploaded.
+   - `false`: the level is the game's to draw. `left_out` names the classes that could not be read: say so in the log.
+4. Every frame, on the game's thread, after the tie lighting: `refresh`, `read_lit` (RAC2: see below), `colours.update`, `read_view`,
+   `cull_world(level.world(), view, list)`, `leave_unlit(list)`, then a `WorldFrame` into `WorldFrames::put`.
+5. On the drawing thread: `WorldFrames::take(id)`; outside a rendering `LevelDrawer::begin_frame`; inside one, where the game's world
+   passes are, `LevelDrawer::draw`.
+
+`view.depth` and `view.near_z` must give the depths of what else is drawn in the picture. On the GS's facade device
+(`gs_hooks.h SceneTarget`): reversed, `near_z = target.near_z / w_scale`, with `w_scale` the GS's w over the depth in the view.
+
+The gain is only there when the game's own passes are **not** run: their chains not made, their VU work and their draws left out.
+Keep the old path behind the switch, and compare the two pictures before changing the default.
+
+## Ratchet & Clank 3
+
+Checked on memory dumps of levels 1 and 2 (`tests/level`): classes and chunks equal to the disc's, names equal to `world.mrpw`'s,
+placements inside the game's spheres. The addresses (level 1's overlay; another level's go through the game's level map):
+
+| `GcTables` | level 1 | level 2 | | level 1 | level 2 |
+| --- | --- | --- | --- | --- | --- |
+| `tie_count` | 1e0f50 | 1df8d0 | `terrain` | 1e0f10 | 1df890 |
+| `tie_classes` | 23c580 | 2395c0 | `terrain_count` | 1e0f14 | 1df894 |
+| `tie_places` | 1e0f5c | 1df8dc | `terrain_lods` | 1e0f30 | 1df8b0 |
+| `tie_most` | 1e0f94 | 1df914 | `terrain_most` | 1e0f40 | 1df8c0 |
+| `tie_instances` | 1e0f54 | 1df8d4 | `zones` | 1ea8c0 | 1e7f00 |
+| `tie_colours` | 1e0f64 | 1df8e4 | `camera` | 1e2900 | 1e11c0 |
+| `shrub_count` | 1e0e40 | 1df7c0 | `projection` | 1e7600 | 1e5ec0 |
+| `shrub_classes` | 2384f0 | 235530 | `fog_colour` (`fog_step` 4) | 1e7850 | 1e6110 |
+| `shrub_places` | 1e0e50 | 1df7d0 | `fog_range` | 1e7828 | 1e60e8 |
+| `shrub_colours` | 1e0e54 | 1df7d4 | `fog_clear` | 1e7838 | 1e60f8 |
+| `shrub_most` | 1e0e58 | 1df7d8 | `shrub_corners` | 2eee60 | 2ec9e0 |
+
+- The lit colours are in memory after the lighting, so `read_lit` is enough: no hook in the lighting itself.
+- The frame is read once the world passes are done (`src/mrp/frame_hooks.h`, the pass observer) and drawn at the first of their marks
+  (`mrp_world_draw_mark`); the other world marks then draw nothing.
+- Still to settle in the game: the depth its marks share with the mobys and the effects, and the chains not being made.
+
+## Ratchet & Clank 2
+
+The same tables under the names of `image_table.h`. It has its own adapter for the ties (`src/native`), which this replaces:
+`tie_mesh` by `MeshBuilder`, `tie_light` by `ColourTable`, `world_frames.h` by the engine's. What differs from RAC3:
+
+- `tie_instances` stays 0: a class's +0x20 is the address of its first instance, not a number.
+- The lit colours are only in the scratchpad while a tie is lit: keep the hook (`tie_lit`) and call `colours.light(tie_at(record), ...)`
+  in place of `read_lit`.
+- `fog_step` 1, `shrub_corners` is `depth_range1` + 0xd0.
+- Shrubs and ground come with it. They have not been checked on a RAC2 dump: run the comparison first.
+
+## Deadlocked
+
+Its disc's classes and ground are read (`tests/formats`, 47 levels). Its addresses in memory are not known yet, and no dump has been
+tried: `tests/level/run.sh deadlocked` takes one, with a file of `name address` lines, and says what does not match.
+
+## Checking
+
+`tests/level/run.sh <game> <sources> <a build's _deps> <iso> <level> <memory dump> <tables> [<GPU> <picture.ppm>]` loads the level from
+the dump, compares it with the disc and draws the frame outside the game.
