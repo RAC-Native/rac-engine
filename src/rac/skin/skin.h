@@ -80,8 +80,10 @@ Image upscale(const Image& img, std::uint32_t k);
 inline constexpr std::string_view kOriginal = "original";
 // Who wears what. `chosen`: one per player (empty: not chosen; kOriginal; a skin id). `available`: the skins of that
 // character for this game, in the catalog's order, with their slot_default. Single player: an unchosen player wears the
-// original. Multiplayer: an unchosen player gets the skin whose slot_default is their number if nobody chose it, else one
-// at random among those nobody wears yet, else one at random; `seed` is the session's, so every machine assigns the same.
+// original. Multiplayer: an unchosen player gets the skin whose slot_default is their number if nobody chose it (every
+// player's own first), else one at random among those nobody wears yet, else one at random; `seed` is the session's, so
+// every machine assigns the same. A game may offer kOriginal itself (with a slot_default): the game's own look is then one
+// of the looks handed out.
 // Returns one id (or kOriginal) per player
 struct Offer {
     std::string id;

@@ -389,24 +389,28 @@ std::vector<std::string> assign(std::span<const std::string> chosen, std::span<c
             taken.insert(chosen[p]);
         }
     std::uint64_t rng = seed;
+    if (!multiplayer || available.empty()) {
+        for (std::string& w : worn)
+            if (w.empty()) w = std::string(kOriginal);
+        return worn;
+    }
+    // first the skins made for a player's number, then a random one for those left: a player earlier in the list never
+    // takes a later player's own skin
     for (std::size_t p = 0; p < chosen.size(); ++p) {
         if (!worn[p].empty()) continue;
-        if (!multiplayer || available.empty()) {
-            worn[p] = std::string(kOriginal);
-            continue;
-        }
-        for (const Offer& o : available)  // the skin made for this player's number
+        for (const Offer& o : available)
             if (o.slot_default == static_cast<int>(p + 1) && !taken.count(o.id)) {
                 worn[p] = o.id;
+                taken.insert(o.id);
                 break;
             }
-        if (worn[p].empty()) {
-            std::vector<const Offer*> free;
-            for (const Offer& o : available)
-                if (!taken.count(o.id)) free.push_back(&o);
-            if (!free.empty()) worn[p] = free[splitmix(rng) % free.size()]->id;
-            else worn[p] = available[splitmix(rng) % available.size()].id;
-        }
+    }
+    for (std::size_t p = 0; p < chosen.size(); ++p) {
+        if (!worn[p].empty()) continue;
+        std::vector<const Offer*> free;
+        for (const Offer& o : available)
+            if (!taken.count(o.id)) free.push_back(&o);
+        worn[p] = !free.empty() ? free[splitmix(rng) % free.size()]->id : available[splitmix(rng) % available.size()].id;
         taken.insert(worn[p]);
     }
     return worn;
