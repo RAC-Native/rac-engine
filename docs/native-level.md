@@ -45,14 +45,18 @@ Level 33 of RAC3 has 798 triangles whose texture is 255: the game draws them wit
 
 `particle_textures` from the disc's core at the level's start; every frame `read_particles` from the game's pool, then
 `ParticleDrawer`, after the mobys. The records, their sizes and their fades are RAC1's, read in RAC3's own pass (0x45e810 in level 1).
-Not checked on RAC2's or Deadlocked's records. RAC3's tables:
+Deadlocked's pass
+(0x5bec98) is RAC3's instruction for instruction; RAC2's (0x325b58) has the same records, but not the longer range of a far field of 15:
+`far_15` is false there. Read in the code only: no memory of RAC2 or Deadlocked with a live particle has been tried.
 
-| | level 1 | level 2 |
-|---|---|---|
-| pool | 0x1e02f8 | 0x1dec78 |
-| last | 0x1e0300 | 0x1dec80 |
-| far | 0x1e0308 | 0x1dec88 |
-| sine | 0x2bfda0 | 0x2bd960 |
+| | RAC3 level 1 | RAC3 level 2 | RAC2 level 1 | Deadlocked level 1 |
+|---|---|---|---|---|
+| pool | 0x1e02f8 | 0x1dec78 | 0x1b2770 | 0x222e08 |
+| last | 0x1e0300 | 0x1dec80 | 0x1b2778 | 0x222e10 |
+| far | 0x1e0308 | 0x1dec88 | 0x1b2780 | 0x222e18 |
+| sine | 0x2bfda0 | 0x2bd960 | 0x25fc10 | 0x3b5c50 |
+
+Deadlocked's sky is probably at the pointer 0x223630 (its `mrp_addresses.md`: the level pointer, RAC3's 0x1e0e70); not tried.
 
 `view.depth` and `view.near_z` must give the depths of what else is drawn in the picture. On the GS's facade device
 (`gs_hooks.h SceneTarget`): reversed, `near_z = target.near_z / w_scale`, with `w_scale` the GS's w over the depth in the view.

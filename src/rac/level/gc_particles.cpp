@@ -32,6 +32,8 @@ void read_particles(std::span<const std::uint8_t> memory, const ParticleTables& 
         q.at = shape < 2 ? from : Vec3{(from.x + to.x) * 0.5f, (from.y + to.y) * 0.5f, (from.z + to.z) * 0.5f};
         q.fade_near = 0.25f * static_cast<float>(range & 15), q.fade_in = 1;
         q.fade_far = std::min(32.0f * static_cast<float>(range >> 4), far_clip), q.fade_out = 16;
+        // (the original lets these through, and its fade past 480 wraps round to whole; its dip just before 480 is left out)
+        if (t.far_15 && shape < 2 && (range >> 4) == 15) q.fade_far = far_clip, q.fade_out = 0;
         const Vec3 d{q.at.x - view.eye.x, q.at.y - view.eye.y, q.at.z - view.eye.z};
         const float z = d.x * view.forward.x + d.y * view.forward.y + d.z * view.forward.z;
         if (z <= q.fade_near || z >= q.fade_far) continue;

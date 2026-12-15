@@ -1,4 +1,4 @@
-// rac/level/gc_particles.h: the particles of RAC3 for the native effect renderer (rac/scene/effect_renderer.h), from the game's pool:
+// rac/level/gc_particles.h: the particles of RAC2, RAC3 and Deadlocked for the native effect renderer (rac/scene/effect_renderer.h), from the game's pool:
 // records of 64 bytes, RAC1's layout. The game's pass, its sorting and its VU1 program are what is not run.
 #pragma once
 
@@ -18,6 +18,7 @@ struct ParticleTables {
     std::uint32_t last = 0;  // the number of the last one (-1: none)
     std::uint32_t far = 0;   // the farthest any is seen, 4096 = 1
     std::uint32_t sine = 0;  // the 256 floats a particle's turn looks up (a place, not a pointer)
+    bool far_15 = true;      // RAC3 and Deadlocked: a far range of 15 is as far as any is seen. RAC2: 480, as RAC1
 };
 // The frame's, in the order the game draws them: far to near by quarters of a unit, the later record first. `unknown`: those whose way
 // of mixing is neither of the two that are known (drawn as covering)
