@@ -28,3 +28,6 @@ cmp "$out/own.txt" "$out/engine.txt" && [ -s "$out/own.txt" ] && echo "$game: th
 [ "$game" = rac3 ] && kicks="-DKICKS $dir/src/formats/moby_mrp.cpp"
 c++ $flags $kicks "$here/mobys.cpp" "$dir"/src/formats/level_container.cpp "$dir"/src/formats/wad_lz.cpp -I"$dir/src" -I"$dir" $inc $libs $link -o "$out/mobys"
 "$out/mobys" "$iso" "$world/../moby" || { echo "$game: a moby class is not read as it is drawn"; exit 1; }
+# the skies: only read, RAC3's and Deadlocked's
+c++ $flags "$here/skies.cpp" "$dir"/src/formats/level_container.cpp -I"$dir/src" -I"$dir" $inc $libs $link -o "$out/skies"
+"$out/skies" "$iso" || { echo "$game: a sky is not read"; exit 1; }

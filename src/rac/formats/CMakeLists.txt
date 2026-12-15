@@ -7,5 +7,6 @@
 #   rac/formats/shrub_class.{h,cpp}   a shrub class, as the ties
 #   rac/formats/terrain.{h,cpp}       the ground's chunks, as the ties
 #   rac/formats/moby_class.{h,cpp}    a moby class (an armor's mesh, a gadget's), as the ties
+#   rac/formats/sky.{h,cpp}          a sky: its shells and textures
 # Opt-in. tests/formats compares them with a game's own copies on its levels.
-rac_engine_add_module(formats SOURCES wad_lz.cpp level_core.cpp mrp_textures.cpp world_asset.cpp tie_class.cpp shrub_class.cpp terrain.cpp moby_class.cpp)
+rac_engine_add_module(formats SOURCES wad_lz.cpp level_core.cpp mrp_textures.cpp world_asset.cpp tie_class.cpp shrub_class.cpp terrain.cpp moby_class.cpp sky.cpp)

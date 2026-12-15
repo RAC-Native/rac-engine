@@ -2,7 +2,7 @@
 
 The renderers of `rac::scene` take plain data and know no game ([native-engine.md](native-engine.md)). `rac::level` (opt-in) makes that
 data from the tables Ratchet & Clank 2, 3 and Deadlocked keep in memory: ties, shrubs and ground, with their textures, colours, far
-pictures, zones, fog and camera. A game gives addresses and calls; it writes no mesh code. Its mobys too (`gc_mobys.h`). Effects and the sky stay the game's. Ratchet & Clank 1 has its own adapter (its records are others).
+pictures, zones, fog and camera. A game gives addresses and calls; it writes no mesh code. Its mobys (`gc_mobys.h`), sky (`gc_sky.h`) and particles (`gc_particles.h`) too. The other effects stay the game's. Ratchet & Clank 1 has its own adapter (its records are others).
 
 ## What a game does
 
@@ -32,6 +32,27 @@ pictures, zones, fog and camera. A game gives addresses and calls; it writes no 
 
 Left to the game for now: a class with `plain` set (what mirrors, pictures the game makes), the metal packets, the classes whose mesh is
 in another file and was not added, and the mobys drawn in another pass than the world's.
+
+## The sky
+
+At the level's start, from the disc (the game writes over its textures' records): `read_sky` and `read_sky_textures` at the core's
+`sky`, then `make_sky`. Every frame, after the game has turned the shells, `sky_parts(memory, the sky's address)`; RAC2 keeps the angles
+elsewhere, three floats a shell, for `sky_part`, and its shells' headers are `SkyLayout::Rac2`. `SkyDrawer::draw` goes in
+`LevelDrawer::draw`'s `between`. RAC3: the sky's address is in 0x1e0e70 (level 1), 0x1df7f0 (level 2).
+Level 33 of RAC3 has 798 triangles whose texture is 255: the game draws them with the last texture it had set; here they are left out.
+
+## Particles
+
+`particle_textures` from the disc's core at the level's start; every frame `read_particles` from the game's pool, then
+`ParticleDrawer`, after the mobys. The records, their sizes and their fades are RAC1's, read in RAC3's own pass (0x45e810 in level 1).
+Not checked on RAC2's or Deadlocked's records. RAC3's tables:
+
+| | level 1 | level 2 |
+|---|---|---|
+| pool | 0x1e02f8 | 0x1dec78 |
+| last | 0x1e0300 | 0x1dec80 |
+| far | 0x1e0308 | 0x1dec88 |
+| sine | 0x2bfda0 | 0x2bd960 |
 
 `view.depth` and `view.near_z` must give the depths of what else is drawn in the picture. On the GS's facade device
 (`gs_hooks.h SceneTarget`): reversed, `near_z = target.near_z / w_scale`, with `w_scale` the GS's w over the depth in the view.

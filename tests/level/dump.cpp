@@ -6,6 +6,8 @@
 #include <rac/formats/level_core.h>
 #include <rac/formats/wad_lz.h>
 #include <rac/level/gc_mobys.h>
+#include <rac/level/gc_particles.h>
+#include <rac/level/gc_sky.h>
 #include <rac/level/level_drawer.h>
 #include <rac/level/world_frames.h>
 #include <rac/scene/shaders.h>
@@ -43,7 +45,8 @@ void check(bool good, const char* what) {
 }
 
 struct MobyTables {
-    std::uint32_t mobys = 0, moby_ring = 0;  // -> the mobys, 0x100 bytes each; -> the skinning records
+    std::uint32_t mobys = 0, moby_ring = 0, sky = 0;  // -> the mobys, 0x100 bytes each; -> the skinning records; -> the sky
+    L::ParticleTables particles;
 };
 bool tables(const char* path, L::GcTables& t, MobyTables& mobys) {
     std::ifstream f(path);
@@ -56,7 +59,7 @@ bool tables(const char* path, L::GcTables& t, MobyTables& mobys) {
     T(terrain), T(terrain_count), T(terrain_lods), T(terrain_most);
     T(zones), T(camera), T(projection), T(fog_colour), T(fog_step), T(fog_range), T(fog_clear);
 #undef T
-    mobys = {v["mobys"], v["moby_ring"]};
+    mobys = {v["mobys"], v["moby_ring"], v["sky"], {v["particles"], v["particle_last"], v["particle_far"], v["particle_sine"]}};
     return !v.empty();
 }
 
@@ -220,7 +223,42 @@ Mobys mobys_of(const F::LevelCore& k, std::span<const std::uint8_t> memory, cons
     return m;
 }
 
-int draw(L::GcLevel& g, const Mobys& mobys, View view, const DrawList& list, int gpu, const std::string& to) {
+struct SkyOf {
+    std::shared_ptr<const L::SkyScene> scene;
+    std::vector<SkyPart> parts;
+};
+SkyOf sky_of(const F::LevelCore& k, std::span<const std::uint8_t> memory, const MobyTables& t) {
+    SkyOf s;
+    F::SkyModel sky;
+    std::vector<F::Texture> textures;
+    std::string error;
+    if (k.sky == 0) return s;
+    check(F::read_sky(k.data, k.sky, k.sky, F::SkyLayout::Rac3, sky, error) && F::read_sky_textures(k.data, k.sky, textures, error), "the sky is read");
+    s.scene = L::make_sky(sky, textures);
+    std::uint32_t at = 0;
+    if (std::size_t{t.sky} + 4 <= memory.size()) std::memcpy(&at, &memory[t.sky], 4);
+    if (t.sky != 0) s.parts = L::sky_parts(memory, at);
+    std::printf("sky: %zu shells, %zu triangles (%zu left out), %zu textures; %zu parts in memory\n", s.scene->shells.size(), s.scene->indices.size() / 3, s.scene->left_out, textures.size(), s.parts.size());
+    check(t.sky == 0 || s.parts.size() == s.scene->shells.size(), "as many shells in memory as on the disc");
+    return s;
+}
+
+struct Particles {
+    std::shared_ptr<const L::ParticleTextures> textures;
+    std::vector<EffectQuad> quads;
+};
+Particles particles_of(const F::LevelCore& k, std::span<const std::uint8_t> memory, const MobyTables& t, const View& view) {
+    Particles p;
+    p.textures = L::particle_textures(k);
+    std::size_t unknown = 0, none = 0, no_texture = 0;
+    if (t.particles.pool != 0) L::read_particles(memory, t.particles, view, p.quads, unknown);
+    for (const auto& i : p.textures->all) none += i.px.empty();
+    for (const EffectQuad& q : p.quads) no_texture += q.texture >= 0 && (static_cast<std::size_t>(q.texture) >= p.textures->all.size() || p.textures->all[static_cast<std::size_t>(q.texture)].px.empty());
+    std::printf("particles: %zu textures (%zu not on the disc), %zu in the view's depths, %zu mixed in another way, %zu of no texture\n", p.textures->all.size(), none, p.quads.size(), unknown, no_texture);
+    return p;
+}
+
+int draw(L::GcLevel& g, const Mobys& mobys, const SkyOf& sky, const Particles& particles, View view, const DrawList& list, int gpu, const std::string& to) {
     gpu_test::Headless vk;
     std::string error;
     if (!vk.init(gpu, error)) return std::printf("no GPU: %s\n", error.c_str()), 1;
@@ -238,6 +276,8 @@ int draw(L::GcLevel& g, const Mobys& mobys, View view, const DrawList& list, int
     {
         L::LevelDrawer drawer(*dev, scene_shader_ids(1).world, 2);
         L::MobyDrawer moby_drawer(*dev, scene_shader_ids(1).world, scene_shader_ids(1).object, 2);
+        L::SkyDrawer sky_drawer(*dev, scene_shader_ids(1).sky, 2);
+        L::ParticleDrawer particle_drawer(*dev, scene_shader_ids(1).effect, 2);
         L::WorldFrames frames;
         for (std::uint32_t f = 1; f <= 3; ++f) {  // (the first loads)
             L::WorldFrame frame;
@@ -250,12 +290,15 @@ int draw(L::GcLevel& g, const Mobys& mobys, View view, const DrawList& list, int
             const auto start = std::chrono::steady_clock::now();
             const bool good = taken && drawer.begin_frame(slot, taken->frame.model, taken->relit(), {}, error);
             if (good && !moby_drawer.begin_frame(slot, mobys.models, mobys.objects, mobys.joints, error)) std::printf("the mobys are not drawn: %s\n", error.c_str()), rc = 1;
+            const bool has_sky = good && !sky.parts.empty();
+            if (has_sky && !sky_drawer.begin_frame(slot, sky.scene, sky.parts, error)) std::printf("the sky is not drawn: %s\n", error.c_str()), rc = 1;
+            if (good && !particle_drawer.begin_frame(slot, particles.textures, particles.quads, error)) std::printf("the particles are not drawn: %s\n", error.c_str()), rc = 1;
             if (!good) return std::printf("not drawn: %s\n", error.c_str()), 1;
             const float clear[4] = {view.fog_colour.x, view.fog_colour.y, view.fog_colour.z, 1}, far = 0;
             dev->begin_rendering(colour, depth, clear, &far);
             dev->set_viewport(0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1);
             dev->set_scissor({0, 0, w, h});
-            const bool drew = drawer.draw(taken->frame.view, taken->frame.list) && moby_drawer.draw(view, mobys.list);
+            const bool drew = drawer.draw(taken->frame.view, taken->frame.list, [&] { return !has_sky || sky_drawer.draw(view); }) && moby_drawer.draw(view, mobys.list) && particle_drawer.draw(view);
             dev->end_rendering();
             dev->read_image(colour, back, 0);
             const double cpu = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -381,7 +424,7 @@ int main(int argc, char** argv) {
     std::printf("%zu things in view, %zu ties of them never lit\n", all, left);
     check(all != 0, "something is in view");
     const Mobys mobys = mobys_of(k, memory, moby_tables, own, view);
-    if (argc >= 8) g_bad += draw(g, mobys, view, list, std::atoi(argv[6]), argv[7]);
+    if (argc >= 8) g_bad += draw(g, mobys, sky_of(k, memory, moby_tables), particles_of(k, memory, moby_tables, view), view, list, std::atoi(argv[6]), argv[7]);
     std::printf(g_bad == 0 ? "good\n" : "BAD\n");
     return g_bad != 0;
 }
