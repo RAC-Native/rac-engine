@@ -53,6 +53,7 @@ set(RAC_ENGINE_MODULES
     vk_safety # stage A1 (the Vulkan safety net; in src/rac/vk)
     vk        # stage A2 (the device context)
     verify    # stage A3 (the behaviour trace's file, the bridge guard's core)
+    skin      # skins for every game's characters, per player (docs/skins.md; from engine-1.0 c81cb56)
     ps2       # stage A4 / A5 (the PS2 runtime)
     facade    # stage B (contracts the games implement)
     engine    # stage D (shared game code on the description)
