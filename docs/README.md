@@ -30,6 +30,7 @@ It is on `engine-1.0`.
 | [a5-gs-movie.md](a5-gs-movie.md) | A5's last groups, `gs` and `movie`: a plan | `a5-plan-gs-movie`, `integ/a5-engine-net` |
 | [camera.md](camera.md) | The shared camera: the first game code meant to live once in the engine | all |
 | [control-styles.md](control-styles.md) | Movement and aiming styles (Original / Modern) in every game: rac1's modern aim, RAC3's and RAC2's own schemes, the `rac::control` plan | all |
+| [options-menu.md](options-menu.md) | One options structure for every game: a Controls section (controller, style tabs, buttons, mouse, feedback) | all |
 | [profiler-lanes.md](profiler-lanes.md) | The profiler with lanes (DESIGN 12.8, 12.9) | `engine-1.0` |
 | [gpu-device.md](gpu-device.md) | The GPU device facade (DESIGN 12.2) and its Vulkan device | `engine-1.0` |
 | [metal-facade.md](metal-facade.md) | What the Metal device needs for the facade | `design/gs` |

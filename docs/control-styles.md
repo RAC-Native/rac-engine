@@ -212,6 +212,8 @@ Later. Its lock-strafe is already "Modern, Centred" in spirit; the adapter maps 
 | S6 | all | the same rows in each game's options | menus in each style |
 | S7 | Deadlocked | the adapter | later |
 
+The menu structure that holds these rows (a Controls section with the style tabs): [options-menu.md](options-menu.md).
+
 ## 8. Open questions
 
 1. RAC3's Modern right **after** Third-Person (proposed: Third-Person, Modern, First-Person, Lock-Strafe) or right before it?
