@@ -2,7 +2,7 @@
 
 The renderers of `rac::scene` take plain data and know no game ([native-engine.md](native-engine.md)). `rac::level` (opt-in) makes that
 data from the tables Ratchet & Clank 2, 3 and Deadlocked keep in memory: ties, shrubs and ground, with their textures, colours, far
-pictures, zones, fog and camera. A game gives addresses and calls; it writes no mesh code. Mobys, effects and the sky are not in it yet:
+pictures, zones, fog and camera. A game gives addresses and calls; it writes no mesh code. Mobys (whose classes `rac::formats` reads already), effects and the sky are not in it yet:
 they stay the game's. Ratchet & Clank 1 has its own adapter (its records are others).
 
 ## What a game does

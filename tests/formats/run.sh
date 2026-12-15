@@ -24,3 +24,7 @@ c++ $flags "$here/levels.cpp" "$dir"/src/formats/level_container.cpp -I"$dir/src
 "$out/compare_engine" "$iso" "$world" "$out/engine.tmp" > "$out/engine.txt"
 cut -d: -f1 "$out/own.txt" | sed 's/ [0-9]*$//' | sort | uniq -c
 cmp "$out/own.txt" "$out/engine.txt" && [ -s "$out/own.txt" ] && echo "$game: the same"
+# the mobys: RAC3's assets have the triangles the original program kicks, Deadlocked's are only read
+[ "$game" = rac3 ] && kicks="-DKICKS $dir/src/formats/moby_mrp.cpp"
+c++ $flags $kicks "$here/mobys.cpp" "$dir"/src/formats/level_container.cpp "$dir"/src/formats/wad_lz.cpp -I"$dir/src" -I"$dir" $inc $libs $link -o "$out/mobys"
+"$out/mobys" "$iso" "$world/../moby" || { echo "$game: a moby class is not read as it is drawn"; exit 1; }
