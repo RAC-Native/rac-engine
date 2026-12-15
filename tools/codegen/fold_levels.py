@@ -206,7 +206,7 @@ def main():
                 for f, n in zip(g, names):
                     if n.startswith('lv'):
                         sharedp.setdefault(f.level, set()).add(n)
-                return 'F[%d]' % F.slot({f.level: '&' + n for f, n in zip(g, names)})
+                return ('*' if sk[m.start() - 1] == '&' else '') + 'F[%d]' % F.slot({f.level: '&' + n for f, n in zip(g, names)})  # (&f: a pointer already)
             if m[4] is not None:
                 uses['F'] = True
                 counts['calls through the table'] += 1
@@ -319,7 +319,7 @@ void fold_select(int level) {
         body = written[g[0].group]
         for f in g:
             i = levels.index(f.level)
-            t = body
+            t = body.replace('&*F[', '&F[')
             b = re.search(r'switch \([^\n{]* - (K\[\d+\]|0x[0-9a-f]+u)\) \{', t)
             sk, values = skeleton(units[f.level], f)
             want = []
