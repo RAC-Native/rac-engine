@@ -79,8 +79,8 @@ const char* read_second(Bytes& in, std::size_t d, std::size_t e, std::size_t cls
     else s.mirror = (how & 2) != 0 ? TieMirror::Facing : (how & 4) != 0 ? TieMirror::Round : TieMirror::Moving, s.matrix = static_cast<std::uint8_t>(how >> 4);
     const std::size_t q = d + std::size_t{place} * 16, count = in.at<std::uint8_t>(e + 4);
     const std::size_t regs = base + in.at<std::uint32_t>(cls + 0x1c), textures = in.at<std::uint8_t>(cls + 0x0f);
-    if (count == 0 || count > 4) return "what a packet mirrors is not as expected";
-    for (std::size_t k = 0; k < count; ++k) {
+    if (count == 0 || count > s.textures.size()) return "what a packet mirrors is not as expected";
+    for (std::size_t k = 0; k < s.textures.size() && k < count; ++k) {
         const std::uint32_t from = in.at<std::uint32_t>(q + 4 * k);
         if (from % 0x50 != 0 || from / 0x50 >= textures) return "what a packet mirrors is not the class's";
         s.textures[k] = static_cast<std::uint8_t>(from / 0x50);
