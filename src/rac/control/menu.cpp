@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 
 namespace rac::control {
 
@@ -93,11 +92,6 @@ constexpr const char* kOnOff[2][kLangs] = {
 };
 
 int li(Lang l) { return std::min(static_cast<int>(l), kLangs - 1); }
-std::string fmt(float v, const char* f) {
-    char b[32];
-    std::snprintf(b, sizeof b, f, v);
-    return b;
-}
 float stepf(float v, float lo, float hi, float st, int dir) {
     const int n = static_cast<int>(std::lround((hi - lo) / st));
     int i = static_cast<int>(std::lround((v - lo) / st)) + dir;
@@ -157,10 +151,10 @@ std::string row_value(Row r, const Settings& s, Lang l) {
     switch (r) {
         case Row::kStyle: return kStyles[static_cast<int>(s.style) & 3][L];
         case Row::kAimView: return kViews[static_cast<int>(s.view) & 1][L];
-        case Row::kAimDistance: return fmt(s.aim_distance, "%.1f");
-        case Row::kAimSide: return fmt(s.aim_side, "%.2f");
-        case Row::kAimSpeedH: return fmt(static_cast<float>(s.speed_h) / 100.0f, "x%.2f");  // (the games' fonts lack '%')
-        case Row::kAimSpeedV: return fmt(static_cast<float>(s.speed_v) / 100.0f, "x%.2f");
+        case Row::kAimDistance: return fixed_text(s.aim_distance, 1);
+        case Row::kAimSide: return fixed_text(s.aim_side, 2);
+        case Row::kAimSpeedH: return "x" + fixed_text(static_cast<float>(s.speed_h) / 100.0f, 2);  // (the games' fonts lack '%')
+        case Row::kAimSpeedV: return "x" + fixed_text(static_cast<float>(s.speed_v) / 100.0f, 2);
         case Row::kTriggerFire: return kOnOff[s.trigger_fire][L];
         case Row::kFixedCameraAim: return kOnOff[s.fixed_camera_aim][L];
         case Row::kMovement: return kMoves[std::min(static_cast<int>(s.movement), 2)][L];

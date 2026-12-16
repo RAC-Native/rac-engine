@@ -1,4 +1,5 @@
 // tests/control/control_test.cpp: rac::control (docs/control-styles.md).
+#include <cfenv>
 #include <cmath>
 
 #include "check.h"
@@ -130,6 +131,16 @@ int main() {
         Vec3 f, sd, up;
         CHECK(frame_on(d, f, sd, up) && near(up.z, std::sqrt(1.0f - f.z * f.z), 1e-3f));
         CHECK(!frame_on(Vec3{0, 0, 1}, f, sd, up));
+    }
+    {  // a game's thread may round toward zero (the PS2's floats): the same texts
+        Settings s;
+        s.aim_side = 0.9f;
+        const std::string near = to_text(s);
+        std::fesetround(FE_TOWARDZERO);
+        const std::string value = row_value(Row::kAimSide, s, Lang::kEn), zero = to_text(s);
+        std::fesetround(FE_TONEAREST);
+        CHECK(value == "0.90" && zero == near && near.find(" side 0.9 ") != std::string::npos);
+        CHECK(fixed_text(-0.05f, 2) == "-0.05" && fixed_text(3.5f, 1) == "3.5" && fixed_text(2.0f, 0) == "2");
     }
     {  // the triggers
         Settings s = preset(Preset::kModern, true);
