@@ -1,6 +1,8 @@
 # Movement and aiming styles in every game (`rac::control`)
 
-Status: design (2026-12-15), with the code study of RAC3 and RAC2 (section 3). Nothing moved yet. Thread "Portare gli stili di movimento e mira su tutti i giochi".
+Status (2026-12-16): S1 built, `src/rac/control/` with tests/control (opt-in module `control`); RAC3's prototype and its
+Controls rows on rac3 branch `claude/project-thread-ehoh50` (host code; not yet on this module). Section 3 is the code
+study of RAC3 and RAC2. Thread "Portare gli stili di movimento e mira su tutti i giochi".
 
 ## 1. Why
 
@@ -205,7 +207,7 @@ Later. Its lock-strafe is already "Modern, Centred" in spirit; the adapter maps 
 | step | where | what | proof |
 |---|---|---|---|
 | S0 | engine | this page | review |
-| S1 | engine | `rac::control` style + aim + remap + shot, from rac1 at a pin | tests/control |
+| S1 | engine | `rac::control`: style.h (settings, presets, text, profiles and a save's block, rac1's bytes), aim.h (the aim's state, rac1's numbers), remap.h, shot.h, feel.h (DualSense triggers), menu.h (rows and words in 5 languages): **done 2026-12-16** | tests/control |
 | S2 | rac1 | advanced.cpp on `rac::control` | rac1 gate, all off and Modern |
 | S3a | rac3 | prototype R1: Modern on the game's lock-strafe while L2 is held, no regeneration | targeted runs on level 1 |
 | S3b | rac3 | R2: the menu value and the hooks, one regeneration | port checks, level 1 + one other level |
