@@ -114,7 +114,7 @@ struct WorldMeshes {
     std::span<const std::uint32_t> shine_indices = {};
     std::span<const ShineRange> shine_ranges = {};
     std::span<const Mesh> shines = {};  // by mesh (may stop short), each detail's in shine_ranges
-    float cutout = 0.75f;  // the opacity from which a cutout's pixel covers
+    float cutout = 0.75f;  // the opacity from which a cutout's pixel covers (WorldClass::cutout: a class's own)
 };
 
 // The shaders this renderer needs in the device's table, from `first` on (its ids are the caller's to place)

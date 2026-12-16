@@ -94,6 +94,10 @@ repeat. No dump of a level that really uses them has been tried.
 
 **RAC2 must set `tie_mirror`**: it is also what says the entries are RAC2's, whose bits mean other things. Read with no RAC2 data so far.
 
+**RAC2 sets `shrub_cutout` to 0.25**: its shrubs' pass tests alpha >= 0x20 of 0x80 (TEST 5320b: under it the colour alone is written), and
+what it draws later, its ground included, covers the pixels that left no depth. With the renderer's own 0.75 the thin lines of level 2's
+floor panel lost their edges: 7,460 pixels of 1280x720 off by more than 32, 5 with 0.25 (2026-12-16, 890M, shrubs alone by the engine).
+
 ## Particles
 
 `particle_textures` from the disc's core at the level's start; every frame `read_particles` from the game's pool, then
