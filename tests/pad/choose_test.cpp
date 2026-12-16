@@ -139,6 +139,41 @@ int main() {
         c.update({xbox, ds});
         CHECK(c.listen_result() == 2 && c.listening() == 0);
     }
+    {  // two pads of one model chosen by two players: the first unplugged and plugged in again goes back to its player
+        // (Windows test of rac1 PR #204, 2026-12-16: the second became "the first", the reconnected one "the second", swapped)
+        Chooser c;
+        c.set_players(2);
+        const Present a = pad(0, kXbox, "Xbox Controller"), b = pad(1, kXbox, "Xbox Controller");
+        c.update({a, b});
+        c.set_choice(1, c.step(1, +1));      // (Auto -> the first)
+        c.set_choice(2, c.step(2, -1));      // (Auto -> the last: the second)
+        CHECK(c.choice(1).nth == 0 && c.choice(2).nth == 1);
+        c.update({b});  // (the first away: player 2 keeps the second, player 1 has nothing)
+        CHECK(c.pads(2).size() == 1 && c.pads(2)[0] == 1);
+        CHECK(c.pads(1).empty() && !c.present(c.choice(1)));
+        Present back = a;
+        back.handle = 2;
+        c.update({b, back});
+        CHECK(c.pads(1).size() == 1 && c.pads(1)[0] == 2);
+        CHECK(c.pads(2).size() == 1 && c.pads(2)[0] == 1);
+    }
+    {  // Auto, two players: player 2's pad unplugged does not take player 1's; plugged in again it is player 2's
+        Chooser c;
+        c.set_players(2);
+        const Present a = pad(0, kXbox, "Xbox Controller"), b = pad(1, kXbox, "Xbox Controller");
+        c.update({a, b});
+        CHECK(c.pads(2).size() == 1 && c.pads(2)[0] == 0);
+        c.update({a, press(b)});
+        CHECK(c.pads(1).size() == 1 && c.pads(1)[0] == 1);
+        c.update({b});  // (player 2's away)
+        CHECK(c.pads(2).empty());
+        CHECK(c.pads(1).size() == 1 && c.pads(1)[0] == 1);
+        c.update({press(b)});
+        CHECK(c.pads(2).empty() && c.pads(1).size() == 1);
+        c.update({b, a});  // (back, in the same slot)
+        CHECK(c.pads(2).size() == 1 && c.pads(2)[0] == 0);
+        CHECK(c.pads(1).size() == 1 && c.pads(1)[0] == 1);
+    }
     {  // a stick resting off centre (a worn pad, a wheel's pedal) is no press
         Chooser c;
         Present worn = xbox;

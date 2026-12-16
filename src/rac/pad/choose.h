@@ -13,9 +13,11 @@
 //     Auto   the default. Player 1: every pad no other player has, merged (a pad counts once it has moved from what it read
 //            when first seen: a wheel's pedal or a drifting stick does not hold an input for ever, rac1 issue #98); the one
 //            pressed last leads (its vibration, its button labels). Players 2..n: the next pad nobody has, in the order
-//            they were connected, kept while it stays connected.
+//            they were connected, kept while it stays connected. Unplugged, the player waits for a pad connected after that
+//            (the pads present then are player 1's): plugged in again, it comes back to the same player.
 //     Pad    one pad, by its GUID and its place among the pads with that GUID (two DualSenses have the same GUID: the
-//            first connected is 0). Only that pad drives the player. While it is not connected player 1 falls back to
+//            first connected is 0; a pad keeps its place while connected, and one connected again takes the first place
+//            free: unplugging the first of two does not make the second the first, so two players' choices do not swap). Only that pad drives the player. While it is not connected player 1 falls back to
 //            Auto (one player is never left without a pad), the others wait for it; it is taken again when it comes back.
 //     None   no gamepad (the keyboard only, or nothing): the game decides what else that player reads.
 // - "Press a button to choose" (listen): the next pad pressed becomes the player's Pad. A player that had that pad gets
@@ -137,6 +139,10 @@ private:
     std::array<std::vector<int>, kMaxPlayers + 1> pads_{};
     std::array<int, kMaxPlayers + 1> lead_{};
     std::array<int, kMaxPlayers + 1> dealt_{};  // Auto players 2..: the pad given (handle; -1 none)
+    // Auto players 2..: their pad was unplugged, when (order_ then). They wait for a pad connected after that: a pad present
+    // then is player 1's (Auto merges them all), taking it would take it from player 1
+    std::array<bool, kMaxPlayers + 1> lost_{};
+    std::array<uint64_t, kMaxPlayers + 1> lost_order_{};
     std::vector<Seen> seen_;
     uint64_t frame_ = 0, order_ = 0;
     int listen_player_ = 0, listen_left_ = 0, listen_result_ = 0;
