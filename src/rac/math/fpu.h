@@ -51,6 +51,7 @@ inline float div(float a, float b) {
     if (y == 0.0) return std::signbit(a) != std::signbit(b) ? -FLT_MAX : FLT_MAX;
     return out(ps2fpu::div_nearest(x, y));
 }
+inline float sqrt(float a) { return out(ps2fpu::sqrt_nearest(std::fabs(in(a)))); }  // of |a|
 inline float neg(float a) { return flt(bits(a) ^ 0x80000000u); }
 inline float abs(float a) { return flt(bits(a) & 0x7fffffffu); }
 // (of two zeros the first, as the generated code and its interpreter have it; the console's takes +0 for the larger)

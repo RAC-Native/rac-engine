@@ -28,7 +28,7 @@ It is on `engine-1.0`.
 | [native-engine.md](native-engine.md) | The native engine: what is still emulated or recompiled per game, the native systems that replace it, their order, lighter tests | `design/native` |
 | [shared-code.md](shared-code.md) | What each game drops for the engine's copy: the files, where they are here, which games still have theirs | `design/native` |
 | [shared-collision.md](shared-collision.md) | The four games' collision queries as one module: how a game takes it, what each game changed, how it is checked | `design/native` |
-| [shared-math.md](shared-math.md) | The four games' vector maths as one module: what differs between them, where each routine is, how a game takes it | `design/native` |
+| [shared-math.md](shared-math.md) | The four games' vector maths, random numbers, springs and seeks as one module: what differs between them, where each routine is, how a game takes it | `design/native` |
 | [compat.md](compat.md) | For each game, the engine commit its gate last passed on | all |
 | [inventory.md](inventory.md) | The host modules rac1 and rac3 both carry, and what each holds | all |
 | [a5.md](a5.md) | Stage A5: the PS2 runtime's interpreters and replicas moved into `rac::ps2` | `engine-1.0` |
