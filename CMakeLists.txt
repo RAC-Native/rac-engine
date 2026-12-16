@@ -54,6 +54,7 @@ set(RAC_ENGINE_MODULES
     vk        # stage A2 (the device context)
     verify    # stage A3 (the behaviour trace's file, the bridge guard's core)
     net       # online / LAN play (docs/online.md section 9); opt-in, below
+    skin      # skins for every game's characters, per player (docs/skins.md; as on engine-1.0)
     ps2       # stage A4 / A5 (the PS2 runtime)
     facade    # stage B (contracts the games implement)
     engine    # stage D (shared game code on the description)
@@ -68,7 +69,7 @@ set(RAC_ENGINE_NEEDS_vk profiler vk_safety)
 set(RAC_ENGINE_NEEDS_verify platform)
 # Opt-in modules: not chosen for a game that leaves RAC_GAME_MODULES unset (it keeps the set it was proven with); a game names
 # them to have them.
-set(RAC_ENGINE_OPT_IN net)
+set(RAC_ENGINE_OPT_IN net skin)
 rac_engine_choose_modules(RAC_ENGINE_CHOSEN)
 foreach(_rac_m IN LISTS RAC_ENGINE_CHOSEN)
     if(_rac_m STREQUAL "vk_safety")

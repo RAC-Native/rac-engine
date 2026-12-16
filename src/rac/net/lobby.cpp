@@ -54,6 +54,7 @@ SessionConfig LobbyModel::session_config(std::vector<std::string> names, const s
     c.endpoint.seed = config_.seed;
     c.endpoint.host_key = key;
     c.local_names = std::move(names);
+    c.local_looks = config_.local_looks;
     c.drop_in = config_.drop_in;
     return c;
 }
@@ -360,6 +361,7 @@ void LobbyModel::rebuild_rows() {
         for (const SessionPlayer& p : session_->roster().players) {
             LobbyRow r;
             r.name = p.name;
+            r.look = p.look;
             r.slot = p.slot;
             r.member = p.member;
             r.local = p.member == me;
@@ -374,7 +376,7 @@ void LobbyModel::rebuild_rows() {
         }
     }
     auto same = [](const LobbyRow& a, const LobbyRow& b) {
-        return a.name == b.name && a.slot == b.slot && a.member == b.member && a.local == b.local && a.ready == b.ready &&
+        return a.name == b.name && a.look == b.look && a.slot == b.slot && a.member == b.member && a.local == b.local && a.ready == b.ready &&
                a.host == b.host && a.ping_ms / 5 == b.ping_ms / 5 && a.direct == b.direct;  // (ping: in 5 ms steps)
     };
     if (rows.size() != rows_.size() || !std::equal(rows.begin(), rows.end(), rows_.begin(), same)) ++revision_;
