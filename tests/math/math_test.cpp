@@ -45,7 +45,7 @@ struct Random {
 };
 
 // The buffers: D, A, B, C, E of 64 bytes each (a slot per matrix, pose or vector), then 1 KB for the copies.
-constexpr uint32_t kSlots = 0x01e00000, kSlot = 0x40, kSlotCount = 5, kBytes = kSlots + 0x400, kEnd = kBytes + 0x400;
+constexpr uint32_t kSlots = 0x01e00000, kSlot = 0x40, kBytes = kSlots + 0x400, kEnd = kBytes + 0x400;
 enum { D, A, B, C, E };
 
 struct Call {
