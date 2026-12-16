@@ -74,6 +74,7 @@ struct Iop {
     Snd989Streams* streams = nullptr;
     std::mutex render_lock;  // the player's lifetime against the renders
     std::map<uint32_t, uint32_t> handles;  // the mirror: the game's sound / stream handles -> its own
+    std::map<uint32_t, uint64_t> bank_hash;  // the game's: each bank's bytes' hash (FNV-1a 64), by its handle (network play)
 };
 Iop& game() {
     static Iop i(false);
@@ -92,7 +93,23 @@ snd::BankHandle bank_of(Iop& io, uint32_t h) {
 }
 
 // orig: (host) the IRX's command dispatch 0x15d4, on the argument words copied from the EE
+// testing, net play (snd989_iop_net_trace): the game's IOP's commands (id, 6 words, reply), its vsyncs and the handlers
+// that ended, as text, taken by snd989_iop_net_trace_take (rac1 docs/multi-hero-n.md 14.23)
+bool g_net_trace = false;
+std::string g_net_trace_text;
+std::vector<u32> g_net_done, g_net_alloc, g_net_freed;
+unsigned long long g_net_draws = 0;
+int32_t command_of(Iop& io, uint32_t id, const uint32_t* a);
 int32_t command(Iop& io, uint32_t id, const uint32_t* a) {
+    const int32_t r = command_of(io, id, a);
+    if (__builtin_expect(g_net_trace, false) && !io.mirror) {
+        char b[112];
+        std::snprintf(b, sizeof b, " c%x(%x,%x,%x,%x,%x,%x)=%x", id, a[0], a[1], a[2], a[3], a[4], a[5], static_cast<uint32_t>(r));
+        g_net_trace_text += b;
+    }
+    return r;
+}
+int32_t command_of(Iop& io, uint32_t id, const uint32_t* a) {
     snd::Player& p = *io.player;
     if (trace() && !io.mirror && id != 0x09 && id != 0x19 && id != 0x21 && id != 0x32)
         std::fprintf(stderr, "[989snd] cmd 0x%x %08x %08x %08x %08x\n", id, a[0], a[1], a[2], a[3]);
@@ -144,6 +161,7 @@ int32_t command(Iop& io, uint32_t id, const uint32_t* a) {
         snd::BankHandle b = bank_of(io, a[0]);
         if (b != nullptr) p.UnloadBank(b);
         io.banks.erase(a[0]);
+        io.bank_hash.erase(a[0]);
         return 0;
     }
     case 0x08: return 0;  // banks reference no others here
@@ -156,7 +174,7 @@ int32_t command(Iop& io, uint32_t id, const uint32_t* a) {
 // ---- the record for the mirror (written by the game's thread, read by the audio thread) ----
 
 struct Op {
-    enum Kind : uint8_t { Cmd, Bank, Batch, Vsync, Place } kind = Cmd;  // (Place: snd989_host_place, w[0..2])
+    enum Kind : uint8_t { Cmd, Bank, Batch, Vsync, Place, NetReset } kind = Cmd;  // (Place: snd989_host_place, w[0..2])
     uint32_t id = 0;
     uint32_t w[kArgWords] = {};
     int32_t reply = 0;
@@ -164,6 +182,8 @@ struct Op {
     std::vector<int16_t> movie;             // Vsync: the movie's raw samples
     float gl = 1.0f, gr = 1.0f;
     std::vector<int16_t> game_pcm;  // Vsync, RAC1_IOP_VERIFY: the game's mix
+    std::vector<std::pair<uint32_t, uint32_t>> rekey;  // NetReset: the game's bank handles, before -> after
+    std::vector<uint8_t> streams;                      // NetReset: the streams that go on (snd989_stream_net_state)
 };
 struct Record {
     std::atomic<bool> on{false};
@@ -235,6 +255,21 @@ void mirror_apply(Op& op) {
         break;
     }
     case Op::Vsync: break;
+    case Op::NetReset: {  // (snd989_iop_net_reset: the mirror's banks under the game's new handles, its sounds stopped)
+        std::scoped_lock lock(m.render_lock);
+        if (!m.player) break;
+        std::map<uint32_t, snd::BankHandle> banks;
+        for (const auto& [before, after] : op.rekey) {
+            const auto it = m.banks.find(before);
+            if (it != m.banks.end()) banks[after] = it->second, m.banks.erase(it);
+        }
+        for (const auto& [h, b] : m.banks) m.player->UnloadBank(b);
+        m.banks = std::move(banks);
+        m.player->StopAllSounds();
+        if (m.streams != nullptr) snd989_stream_net_restore(m.streams, *m.player, op.streams.data(), op.streams.size());
+        m.handles.clear();
+        break;
+    }
     case Op::Place: {
         const auto it = m.handles.find(op.w[0]);
         const uint32_t h = it != m.handles.end() ? it->second : op.w[0];
@@ -329,6 +364,27 @@ void movie_add_multi(int16_t* multi, int channels, const int16_t* movie, int mov
         }
 }
 
+// The menu's commands (snd989_menu_commands) and this machine's own volumes (snd989_own_volume)
+bool g_menu_commands = false;
+constexpr uint32_t kMenuHandles = 0x7e000000u;
+uint32_t g_menu_handle = kMenuHandles;
+float g_own_volume[16] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+int32_t menu_command(Iop& io, uint32_t id, Op& op) {
+    const bool own = op.w[0] > kMenuHandles && op.w[0] <= g_menu_handle;
+    switch (id) {
+    case 0x00: case 0x30: case 0x31: case 0x32: case 0x36: case 0x37: case 0x38: case 0x4f: return command(io, id, op.w);  // (reads)
+    case 0x11:
+        if (!g_rec.on.load(std::memory_order_relaxed)) return 0;
+        op.reply = static_cast<int32_t>(++g_menu_handle);
+        record(Op(op));
+        return op.reply;
+    case 0x13: case 0x14: case 0x15: case 0x21:
+        if (own && g_rec.on.load(std::memory_order_relaxed)) record(Op(op));
+        return 0;
+    default: return 0;
+    }
+}
+
 // The command server: 0x4d a batch (word 0 the count, then u16 id, u16 size, the data padded
 // to words), its replies [-1, results..., -1]; any other function one command, reply [-1, r, -1].
 void cmd_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint32_t rsize) {
@@ -340,11 +396,11 @@ void cmd_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint
         Iop& io;
         bool rec;
         ~Refill() {
-            {
+            if (!g_menu_commands) {
                 std::scoped_lock lock(io.render_lock);
                 snd989_stream_update(io.streams);
             }
-            if (rec) record(Op{Op::Batch});
+            if (rec && !g_menu_commands) record(Op{Op::Batch});
         }
     } refill{io, rec};
     // one command: its argument words copied from the EE's buffer (the handlers read at most 7), run, recorded with its
@@ -353,9 +409,12 @@ void cmd_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint
         Op op;
         op.id = id;
         for (uint32_t i = 0; i < kArgWords; ++i) op.w[i] = ee_read<uint32_t>(at + i * 4);
+        if (g_menu_commands) return menu_command(io, id, op);
         op.reply = command(io, id, op.w);
         const int32_t r = op.reply;
         const uint32_t bank = op.w[0], sound = op.w[1];
+        if (id == 0x09 && op.w[0] < std::size(g_own_volume))  // (the mirror's: this machine's own part of it)
+            op.w[1] = static_cast<uint32_t>(static_cast<float>(static_cast<int32_t>(op.w[1])) * g_own_volume[op.w[0]]);
         if (rec) record(std::move(op));
         if (id == 0x11) host_play_done(bank, sound, static_cast<uint32_t>(r));  // (after its record: the mirror's handle known)
         return r;
@@ -388,6 +447,9 @@ uint32_t bank_load(std::vector<u8> d, const char* where, uint32_t at) {
     }
     const uint32_t handle = io.next_bank++;
     io.banks[handle] = b;
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (u8 c : d) h = (h ^ c) * 0x100000001b3ull;
+    io.bank_hash[handle] = h;
     if (g_rec.on.load(std::memory_order_relaxed)) {
         Op op{Op::Bank};
         op.w[0] = handle;
@@ -450,6 +512,14 @@ void make(Iop& io) {
 void snd989_rand_use_game() { snd::RandUseGame(); }
 
 // orig: (none) — host, see snd989_iop.h
+void snd989_menu_commands(bool on) { g_menu_commands = on; }
+
+// orig: (host) see snd989_iop.h
+void snd989_own_volume(uint32_t group, float part) {
+    if (group < std::size(g_own_volume)) g_own_volume[group] = part;
+}
+
+// orig: (host) see snd989_iop.h
 void snd989_host_place(uint32_t handle, int mode, int pan) { host_place(handle, mode, pan); }
 
 // orig: (none) — host, see snd989_iop.h
@@ -479,6 +549,82 @@ void snd989_host_play_sent(uint32_t bank, uint32_t sound) {
     g_next_mode = g_next_pan = 0;
 }
 
+// orig: (none) — host, network play: see snd989_iop.h
+std::vector<uint8_t> snd989_iop_net_table() {
+    Iop& io = game();
+    std::vector<uint8_t> t;
+    auto put = [&t](const void* p, size_t n) { t.insert(t.end(), static_cast<const uint8_t*>(p), static_cast<const uint8_t*>(p) + n); };
+    const uint32_t n = static_cast<uint32_t>(io.bank_hash.size());
+    put(&io.next_bank, 4);
+    put(&n, 4);
+    for (const auto& [handle, hash] : io.bank_hash) {
+        put(&handle, 4);
+        put(&hash, 8);
+    }
+    if (io.streams != nullptr) snd989_stream_net_state(io.streams, t);
+    return t;
+}
+
+// orig: (none) — host, network play: see snd989_iop.h
+std::string snd989_iop_net_reset(const std::vector<uint8_t>& table) {
+    Iop& io = game();
+    if (table.size() < 8 || !io.player) return "no sound table";
+    uint32_t next = 0, n = 0;
+    std::memcpy(&next, table.data(), 4);
+    std::memcpy(&n, table.data() + 4, 4);
+    if ((table.size() - 8) / 12 < n) return "a sound table of the wrong size";
+    const std::vector<uint8_t> streams(table.begin() + 8 + static_cast<std::ptrdiff_t>(n) * 12, table.end());
+    // each bank of the table found among this machine's by its bytes' hash (the same bank, under this machine's handle)
+    std::map<uint32_t, snd::BankHandle> banks;
+    std::map<uint32_t, uint64_t> hashes;
+    std::vector<std::pair<uint32_t, uint32_t>> rekey;
+    std::set<uint32_t> used;
+    for (uint32_t i = 0; i < n; ++i) {
+        uint32_t handle;
+        uint64_t hash;
+        std::memcpy(&handle, table.data() + 8 + i * 12, 4);
+        std::memcpy(&hash, table.data() + 12 + i * 12, 8);
+        uint32_t mine = 0;
+        for (const auto& [h, x] : io.bank_hash)
+            if (x == hash && !used.count(h)) {
+                mine = h;
+                break;
+            }
+        if (mine == 0) {
+            char why[96];
+            std::snprintf(why, sizeof why, "the host's sound bank %08x is not loaded here", handle);
+            return why;
+        }
+        used.insert(mine);
+        banks[handle] = io.banks[mine];
+        hashes[handle] = hash;
+        rekey.emplace_back(mine, handle);
+    }
+    {
+        std::scoped_lock lock(io.render_lock);
+        for (const auto& [h, b] : io.banks)
+            if (!used.count(h)) io.player->UnloadBank(b);  // (this machine's banks the host has not)
+        io.banks = std::move(banks);
+        io.bank_hash = std::move(hashes);
+        io.next_bank = next;
+        io.player->NetReset();
+        if (io.streams != nullptr) snd989_stream_net_restore(io.streams, *io.player, streams.data(), streams.size());  // (kept up: docs/multi-hero.md 39)
+    }
+    snd::RandResetGame();
+    {
+        std::scoped_lock lock(g_play_places_m);
+        g_play_places.clear();
+        g_next_mode = g_next_pan = 0;
+    }
+    if (g_rec.on.load(std::memory_order_relaxed)) {
+        Op op{Op::NetReset};
+        op.rekey = std::move(rekey);
+        op.streams = streams;
+        record(std::move(op));
+    }
+    return {};
+}
+
 void snd989_iop_start() {
     make(game());
     sif_rpc_register(CMD_SERVER, cmd_server);
@@ -498,6 +644,50 @@ void snd989_iop_stop() {
 
 void snd989_iop_render(int16_t* out, int frames, int16_t* multi, int channels, float* hp, float* hp_multi) {
     render(game(), out, frames, multi, channels, hp, hp_multi);
+    if (__builtin_expect(g_net_trace, false)) {
+        // (the vsync, then since the one before: the voices allocated "a<slot>.<group>.<priority>" (slot ffff: none), the
+        // dead voices removed "f<slot>", the handlers ended "d<handle>", the game generator's draws "r<n>" and its threads)
+        char b[48];
+        g_net_trace_text += " v";
+        for (u32 x : g_net_alloc) {
+            std::snprintf(b, sizeof b, " a%x.%x.%x", x >> 16, (x >> 8) & 0xff, x & 0xff);
+            g_net_trace_text += b;
+        }
+        for (u32 x : g_net_freed) {
+            std::snprintf(b, sizeof b, " f%x", x);
+            g_net_trace_text += b;
+        }
+        for (u32 h : g_net_done) {
+            std::snprintf(b, sizeof b, " d%x", h);
+            g_net_trace_text += b;
+        }
+        const unsigned long long draws = snd::RandGameDraws();
+        std::snprintf(b, sizeof b, " r%llu/t%d", draws - g_net_draws, snd::RandGameThreads());
+        g_net_trace_text += b;
+        g_net_draws = draws;
+        g_net_done.clear();
+        g_net_alloc.clear();
+        g_net_freed.clear();
+    }
+}
+
+void snd989_iop_net_trace(bool on) {
+    Iop& io = game();
+    std::scoped_lock lock(io.render_lock);
+    g_net_trace = on;
+    if (io.player) io.player->SetNetDoneLog(on ? &g_net_done : nullptr);
+    if (io.player) io.player->SetNetVoiceLogs(on ? &g_net_alloc : nullptr, on ? &g_net_freed : nullptr);
+    g_net_trace_text.clear();
+    g_net_done.clear();
+    g_net_alloc.clear();
+    g_net_freed.clear();
+    g_net_draws = snd::RandGameDraws();
+}
+
+std::string snd989_iop_net_trace_take() {
+    std::string s;
+    s.swap(g_net_trace_text);
+    return s;
 }
 
 void snd989_movie_add_multi(int16_t* multi, int channels, const int16_t* movie, int movie_frames, float gl, float gr) {
@@ -508,6 +698,15 @@ int snd989_iop_active_sounds() {
     Iop& io = game();
     std::scoped_lock lock(io.render_lock);
     return io.player ? io.player->ActiveSounds() : 0;
+}
+
+std::string snd989_iop_describe() {
+    Iop& io = game();
+    std::scoped_lock lock(io.render_lock);
+    std::string d = io.player ? io.player->NetDescribe() : std::string("none");
+    d += " streams";  // (the VAG streams: their voices are the synth's too, 14.21)
+    if (io.streams != nullptr) d += snd989_stream_net_describe(io.streams);
+    return d;
 }
 
 // ---- the mirror ----
