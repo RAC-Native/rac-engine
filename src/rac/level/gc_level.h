@@ -39,6 +39,7 @@ struct GcTables {
     std::uint32_t shrub_colours = 0;  // -> 0x60 bytes each
     std::uint32_t shrub_most = 0;     // a float
     std::uint32_t shrub_corners = 0;  // a far one's picture: 4 places, 4 texture coordinates, 16 bytes each
+    float shrub_cutout = 0;           // the opacity from which a shrub's pixel covers: its pass's AREF / 0x80 (RAC2's 0.25; 0: the renderer's)
     // the ground
     std::uint32_t terrain = 0;        // -> the chunks, 0x40 bytes each
     std::uint32_t terrain_count = 0;
