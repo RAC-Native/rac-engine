@@ -2,7 +2,9 @@
 
 Status: plan (2026-12-15). Owners: rac1's menu layout and look (Options, Controls, Style pages, HUD, Quick Select) are
 Codex's (Daino, 2026-12-15; rac1 branch `codex/menu-b` from native/1.0); the control-style logic (`rac::control`,
-the rows' meaning and storage) and the RAC3 / RAC2 pages are the control-styles thread's. Companion of [control-styles.md](control-styles.md) and [pad-choose.md](pad-choose.md).
+the rows' meaning and storage) is the control-styles thread's. 2026-12-16: Daino gave the RAC3 / RAC2 menu layout (M3, M4)
+to Codex too; the control-styles thread keeps `rac::control`, the rows' words (menu.h), RAC3's control_style.cpp and the
+hooks. On 2026-12-16 rac1's menus on `dev` came back to the control-styles thread (Codex idle, its work merged). Companion of [control-styles.md](control-styles.md) and [pad-choose.md](pad-choose.md).
 
 ## 1. Why
 
@@ -70,8 +72,8 @@ Options
 |---|---|
 | M1 | rac1 (Codex, codex/menu-b): Controls becomes a section page (Controller, Style, Buttons, Mouse, Feedback); Style takes Aiming and Movement, Feedback takes Vibration and Adaptive Triggers; Advanced renamed Gameplay with the rest. Save ids and preferences keys unchanged |
 | M2 | rac1 (Codex): the Style tabs, fed by `rac::control`'s rows |
-| M3 | RAC3: the same Controls section in its GUI pages; its Controls / Camera page's mode row becomes the Style tabs |
-| M4 | RAC2, then Deadlocked |
+| M3 | RAC3 (Codex): the same Controls section in its GUI pages; its Controls / Camera page's mode row becomes the Style tabs |
+| M4 | RAC2, then Deadlocked (Codex) |
 | M5 | icons |
 
 The Controller row is the pad thread's (rac1 #203 put it in Controls > Controller): M1 keeps it where it is, as the first
