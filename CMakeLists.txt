@@ -74,12 +74,13 @@ set(RAC_ENGINE_MODULES
     ps2       # stage A4 / A5 (the PS2 runtime)
     scene     # the native renderers' scene: what a view draws (docs/native-engine.md; opt-in, below)
     level     # a game's level as that scene: its files and tables read into meshes, colours and views (docs/native-level.md; opt-in, below)
+    collision # the games' collision queries, one copy (docs/shared-collision.md; opt-in, below)
     facade    # stage B (contracts the games implement)
     engine    # stage D (shared game code on the description)
 )
 # The modules a game gets only by naming them in RAC_GAME_MODULES: with RAC_GAME_MODULES unset ("all of them") these are
 # left out, so a game's build stays what it was when one is added (docs/modding.md, section 11, M0).
-set(RAC_ENGINE_OPT_IN_MODULES gs gs_gpu vk_gpu_device net content skin control script edit scene sound formats level movie input)  # (net: online / LAN play, docs/online.md section 9)
+set(RAC_ENGINE_OPT_IN_MODULES gs gs_gpu vk_gpu_device net content skin control script edit scene sound formats level movie input collision)  # (net: online / LAN play, docs/online.md section 9)
 # What a module needs of the others (core: every one's), for a game that chooses its modules. The same as the DEPS and
 # PRIVATE_DEPS of src/rac/<module>/CMakeLists.txt.
 set(RAC_ENGINE_NEEDS_io platform)
@@ -96,6 +97,7 @@ if(RAC_GAME_PS2_GROUPS MATCHES "(^|[; \t\n])world($|[; \t\n])")  # (the world as
     list(APPEND RAC_ENGINE_NEEDS_ps2 formats)
 endif()
 set(RAC_ENGINE_NEEDS_level scene formats)
+set(RAC_ENGINE_NEEDS_collision ps2)
 set(RAC_ENGINE_NEEDS_gs_gpu gs)
 if(RAC_KNOB_GS_GPU_PROFILER)  # (src/rac/gs_gpu/CMakeLists.txt)
     list(APPEND RAC_ENGINE_NEEDS_gs_gpu profiler)

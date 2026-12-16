@@ -217,6 +217,28 @@ player's machine.
 
 ## Built
 
+### S2b in the engine
+
+Keep the numeric `scale` (1 to 8). Its sibling `filter` defaults to `nearest`. With `bilinear` we
+sample at pixel centres and clamp the edges, weighting RGB by alpha to keep transparent edges clean.
+The original string form of `overlay` still works. An array applies layers in order after the diff and recolour.
+The base alpha survives every blend. For each channel we blend the source into the destination using
+`normal` (default), `multiply`, `screen`, `overlay` or `add` (saturating), then interpolate from the destination
+by the layer alpha times `opacity` (0 to 1, default 1). A layer with `region` affects only pixels with that
+red byte (0 to 255) in the shared mask. Every named file contributes to the catalog stamp.
+
+Place original artwork in the skin folder. This example uses a 128 by 64 mask and two layers of the same size.
+
+```sh
+python3 tools/skin/make_layers.py --out mymod/skins/detail --texture 0123456789abcdef \
+  --size 64x32 --scale 2 --filter bilinear --mask regions.png \
+  --layer weave.png:multiply:0.4:1 --layer shine.png:screen:0.2
+```
+
+The tool checks dimensions and adds a recipe to skin.json without reading game pixels. It refuses to overwrite a
+texture entry. Edit that entry for later adjustments. A game adapter still needs to provide decoding, local
+generation, activation and texture replacement.
+
 ### S1, 2026-12-15: the module and the recipe tool
 
 - `src/rac/skin/skin.{h,cpp}` (`rac::skin`, opt-in: a game names `skin` in `RAC_GAME_MODULES`):

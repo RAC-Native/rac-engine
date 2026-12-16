@@ -219,6 +219,24 @@ static void test_catalog(const fs::path& scratch) {
     const auto tl = cat.take_log();
     CHECK(tl.size() == 1);
 
+    const auto folder = hi / "skins/p3";
+    write_text(folder / "skin.json", R"({"textures":{"00000000000000aa":{"overlay":[{"file":"a.img"},{"file":"b.img"}]}}})");
+    write_image(folder / "a.img", orig);
+    write_image(folder / "b.img", Image{1,1,{0xff0000ff}});
+    Catalog layered("rac1", load_image);
+    layered.scan(roots, log);
+    auto first = layered.find("p3");
+    CHECK(first && !layered.texture(*first, 0xaa, &orig)); // mismatched size
+    Image solid{16,16,std::vector<std::uint32_t>(256, 0xff0000ff)};
+    write_image(folder / "b.img", solid);
+    Catalog changed("rac1", load_image);
+    changed.scan(roots, log);
+    auto second = changed.find("p3");
+    CHECK(first && second && first->stamp != second->stamp);
+    auto made = changed.texture(*second, 0xaa, &orig);
+    for (std::size_t i = 0; i < solid.rgba.size(); ++i) solid.rgba[i] = (orig.rgba[i] & 0xff000000u) | 255;
+    CHECK(made && *made == solid);
+
     // the stamp follows the files
     const std::uint64_t before = cat.find("p2")->stamp;
     diff.rgba[0] ^= 1;
@@ -228,9 +246,48 @@ static void test_catalog(const fs::path& scratch) {
     CHECK(again.find("p2") && again.find("p2")->stamp != before);
 }
 
+static void test_layers() {
+    Skin skin;
+    std::string err;
+    auto parse = [&](std::string body) {
+        return parse_skin(R"({"textures":{"00000000000000aa":{)" + body + "}}}", skin, err);
+    };
+    CHECK(!parse(R"("overlay":[{"file":"../x"}])"));
+    CHECK(!parse(R"("overlay":[{"file":"x","region":1}])"));
+    CHECK(!parse(R"("overlay":[{"file":"x","opacity":1.1}])"));
+    CHECK(!parse(R"("overlay":[{"file":"x","blend":"wat"}])"));
+    CHECK(!parse(R"("filter":"linear","overlay":"x")"));
+    CHECK(parse(R"("scale":2,"filter":"bilinear","mask":"m","overlay":[{"file":"a","opacity":0.5,"region":1},{"file":"b","blend":"add"}])"));
+    if (skin.textures.empty()) return;
+    auto r = skin.textures.front();
+    Image src{2, 1, {0xff000000, 0xffffffff}}, out;
+    RecipeImages f;
+    CHECK(!apply(r, &src, f, out, err));
+    f.layers = {{4, 2, std::vector<std::uint32_t>(8, 0xff0000ff)}, {4, 2, std::vector<std::uint32_t>(8, 0xff000010)}};
+    CHECK(!apply(r, &src, f, out, err));
+    f.mask = {4, 2, {1,0,0,0,1,0,0,0}};
+    CHECK(apply(r, &src, f, out, err));
+    CHECK((out.rgba == std::vector<std::uint32_t>{0xff000090,0xff404050,0xffbfbfcf,0xffffffff,
+                                                 0xff000090,0xff404050,0xffbfbfcf,0xffffffff}));
+    r.layers.clear();
+    src.rgba = {0xff0000ff, 0x0000ff00};
+    CHECK(apply(r, &src, {}, out, err));
+    CHECK(out.rgba[1] == 0xbf0000ff && out.rgba[2] == 0x400000ff);
+    src = {1, 1, {0x7fc04040}};
+    f.layers = {{1,1,{0xff808080}}};
+    for (auto [mode, expected] : {std::pair{Blend::Normal, 0x7f808080u}, {Blend::Multiply, 0x7f602020u},
+                                 {Blend::Screen, 0x7fe0a0a0u}, {Blend::Overlay, 0x7fc04040u}, {Blend::Add, 0x7fffc0c0u}}) {
+        TextureRecipe single;
+        single.layers.push_back({"x", mode});
+        CHECK(apply(single, &src, f, out, err));
+        CHECK(out.rgba[0] == expected);
+    }
+}
+
 int main(int argc, char** argv) {
     const fs::path scratch = argc > 1 ? fs::path(argv[1]) : fs::temp_directory_path() / "rac_skin_test";
     test_parse();
+    test_layers();
     test_recipes();
     test_assign();
     test_catalog(scratch);

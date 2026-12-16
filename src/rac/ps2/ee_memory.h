@@ -68,12 +68,22 @@ extern u32 g_mirror_mask;     // the mirrors' fold: 32 MB - 1, or a session's RA
 // the mirrors' 32 MB fold and ee_game_ram_end are the original's.
 // orig: (host) the RAM's usable size: 64 MB, or the session's
 u32 ee_ram_size();
+// orig: (host) a second memory aside (a room's own pause menu, src/game/net/room_menu.h): ee_ram_aside_take copies the RAM and
+// the scratchpad into it, ee_ram_aside_swap puts it in the RAM's place (and again: back), every access then its own. At a
+// game frame's boundary only, with nothing reading the memory beside (the pipelined frame drawn, the game thread idle). False,
+// and nothing done, while a journal is on or when the RAM's size changed since the copy. ee_ram_aside_base: the one not in place
+bool ee_ram_aside_take();
+bool ee_ram_aside_swap();
+const u8* ee_ram_aside_base();
 // orig: (host) the most a session's RAM may be: 256 MB (<PREFIX>SESSION_RAM_MB, testing: a power of two from 64 to 512)
 u32 ee_session_ram_max();
 // orig: (host) the RAM grown to `bytes` (a power of two, 64 MB to ee_session_ram_max: the part above 64 MB zero), or with
 // 0 back to the original's 64 MB (what was above dropped: zeros when grown again). Not while a journal is on; false when
 // refused
 bool ee_session_memory(u32 bytes);
+// orig: (host) classes of the game in the host's areas above 32 MB (the extra players' items in hand,
+// host_layout::MULTIHERO_ITEMS): ee_game_ram_end and the DMA addresses' mask reach the whole 64 MB while on
+void ee_host_area_classes(bool on);
 // orig: (host) the end of the game's memory for the host's sanity checks of the game's pointers (a class's packets, a
 // moby walk, a DMA source): the PS2's 32 MB, or the session's whole RAM while a session's memory is on
 RAC_PS2_HOT_INLINE u32 ee_game_ram_end() { return ee_detail::g_game_end; }
