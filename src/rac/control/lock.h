@@ -97,6 +97,7 @@ struct LockInput {
     bool can_look = false;   // standing still (RAC3 states 1 / 0x1d): the look goes first person
     bool crouched = false;
     float rx = 0.0f, ry = 0.0f;  // the right stick, -1..1 (+rx right, +ry down as the pad gives them)
+    float mouse_yaw = 0.0f, mouse_pitch = 0.0f;  // a direct mouse's angles this tick (+yaw left, +pitch down), added as they are
     float fov = 1.1100293f;
     float camera_yaw = 0.0f, camera_pitch = 0.0f;  // where the camera looks when the mode starts
     // the assist: a target found by the game (ray first, then the cone: lock_score), its score, the distance to it, and

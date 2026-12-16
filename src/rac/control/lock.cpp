@@ -165,8 +165,8 @@ LockFrame Lock::step(const Settings& s, const LockInput& in, const LockTuning& t
     }
     yaw_speed_ = approach(yaw_speed_, want_yaw, yaw_accel);
     pitch_speed_ = approach(pitch_speed_, want_pitch, pitch_accel);
-    yaw_ += yaw_speed_;
-    pitch_ += pitch_speed_;
+    yaw_ += yaw_speed_ + in.mouse_yaw;
+    pitch_ += pitch_speed_ + in.mouse_pitch;
 
     // the assist keeps the reticle on the target while the hero or the target moves (only with the stick off centre, no
     // turbo): this tick's relative movement, its length capped, over the distance
