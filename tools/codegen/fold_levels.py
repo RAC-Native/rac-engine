@@ -169,7 +169,8 @@ def main():
     K, F = Table(levels, 0), Table(levels, 'nullptr')
     os.makedirs(a.out, exist_ok=True)
     head = units[levels[-1]].head
-    includes = '\n'.join(re.findall(r'^#include .*$', head, re.M))
+    # every unit's (a level can call a library the last one does not: Deadlocked's front end, its lobby)
+    includes = '\n'.join(dict.fromkeys(i for l in reversed(levels) for i in re.findall(r'^#include .*$', units[l].head, re.M)))
     files = [[] for _ in range(a.parts)]
     counts = collections.Counter()
     sharedp = {}  # level -> set of the own functions reached through the table
