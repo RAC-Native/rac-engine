@@ -2849,6 +2849,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                                 end_rendering();
                                 apply_pending(gs, *rt);
                                 std::swap(rt->color, rt->copy);
+                                dev_->sample(rt->copy);  // (drawn into until now: the pass samples it)
                                 rt->copy_valid = true;  // (the copy is the target as it was)
                                 rt->dirty.clear();
                                 pp_rt_ = rt;
