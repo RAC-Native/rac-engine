@@ -49,6 +49,7 @@ rac-engine/
     verify/                  stage A: trace format and reader, bridge guard core
     content/                 the content file system: mods' mounts and overrides (docs/modding.md; opt-in)
     input/                   the host's controls: keyboard, mouse and gamepads to the pad's packet, the bindings (docs/a5.md; opt-in)
+    ui/                      the mouse in the games' own menus: the pointer, the items under it, the cursor (docs/menu-pointer.md; opt-in)
     script/                  mod code as WebAssembly on the game's wasm3 (docs/modding.md, section 5; opt-in)
     ps2/{ee,vu,sif,iop,gs,kernel}/                     stage A, last: the PS2 runtime
     facade/                  stage B: contracts (declarations, concepts, docs) the games implement
