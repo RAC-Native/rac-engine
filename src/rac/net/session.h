@@ -28,10 +28,12 @@ inline constexpr uint8_t kAllMembers = 0xfe;  // send(): every other member
 inline constexpr uint8_t kHostMember = 0;
 inline constexpr size_t kMaxPlayers = 64;
 inline constexpr size_t kMaxNameSize = 32;
+inline constexpr size_t kMaxLookSize = 96;  // a player's look (SessionPlayer::look)
 inline constexpr size_t kMaxSettingsSize = 512;
 inline constexpr const char* kCapabilitySession = "engine.session";
 // 1: the lobby of online.md 9.9; 2: also a member's local players change in the lobby (set_local_players)
-inline constexpr uint16_t kSessionVersion = 2;
+inline constexpr uint16_t kSessionVersion = 4;  // 2: set_local_players; 3: send_block between guests (through the host);
+                                               // 4: set_local_looks
 
 struct SessionPlayer {
     uint8_t slot = 0;         // the game's player index
@@ -39,6 +41,7 @@ struct SessionPlayer {
     uint8_t local_index = 0;  // which of that machine's local players
     bool ready = false;       // (the member's: all its players together)
     std::string name;
+    std::string look;  // how this player looks, the game's own words (a skin: docs/skins.md S3); empty: not said
 };
 
 struct Roster {
@@ -55,6 +58,7 @@ struct Roster {
 struct SessionConfig {
     EndpointConfig endpoint;               // (listen is set by host() / join())
     std::vector<std::string> local_names;  // this machine's players (one at least; none: a dedicated host)
+    std::vector<std::string> local_looks;  // their looks (SessionPlayer::look), by local index; may be shorter: the rest empty
     uint8_t max_players = 4;               // (the host's counts)
     // drop-in (online.md 9.20): this machine can join a running game, and a host with it admits a JOIN while the game runs
     // when the joiner and every member have it too (engine.drop_in in the Hello). Off: a running host says "running"
@@ -94,6 +98,7 @@ public:
     uint8_t member() const { return member_; }  // kNoMember until a guest is welcomed
     const Roster& roster() const { return roster_; }
     bool ended() const { return ended_; }
+    uint64_t seed() const { return seed_; }  // the running game's, the same on every machine; 0 before the start
     // a guest that joined a game already running (drop-in): its Lockstep starts at the tick the host gives it
     bool joined_running() const { return joined_running_; }
 
@@ -105,6 +110,10 @@ public:
     // guest then sees no change. false: not now, or it cannot fit in the table as this machine sees it.
     bool set_local_players(std::vector<std::string> names);
     bool can_change_local_players() const;
+    // this machine's players' looks, by local index, at any time (a running game too): cosmetic, so nobody's readiness
+    // changes. They travel with the table, after what an older peer reads of it. false: ended, not welcomed yet, or a host
+    // without engine.session 4
+    bool set_local_looks(std::vector<std::string> looks);
     // host only, in the lobby
     bool set_settings(const std::vector<uint8_t>& settings);
     bool start(uint64_t seed);  // false unless every member is ready (the host's own readiness included)
@@ -114,9 +123,13 @@ public:
     // the host (kSequenced is then delivered as kUnreliable: a relayed message has the relay's type)
     bool send(uint8_t to, Channel channel, uint32_t type, const void* data, size_t size);
     // a game message larger than kMaxMessageSize (a state transfer), up to kMaxBlockSize, on the reliable channel in order with
-    // the other reliable messages; it arrives as one kMessage. Direct connections only: the host to one member, a guest to
-    // the host (a guest's block to another guest is refused: nothing relays blocks). false: refused, or the peer cannot.
+    // the other reliable messages; it arrives as one kMessage. The host to one member, a guest to the host, and (engine.
+    // session 3, can_relay_block) a guest to another guest, passed on by the host. false: refused, or the peer cannot.
     bool send_block(uint8_t to, uint32_t type, const void* data, size_t size);
+    // a guest: its blocks may go to another guest (passed on by the host, engine.session 3 agreed with the host; the host
+    // passes it only to a guest that agreed 3 too, otherwise it is dropped there). A room's host that is a guest sends its
+    // room's state this way (online.md 9.21, F4)
+    bool can_relay_block() const;
     void leave(uint64_t now_us);
 
     void update(uint64_t now_us);
@@ -131,8 +144,9 @@ private:
         uint8_t id = kNoMember;
         PeerId peer = kNoPeer;
         bool joined = false;
+        uint64_t since = 0;  // connected
         bool ready = false;
-        std::vector<std::string> names;
+        std::vector<std::string> names, looks;
     };
     Session(std::unique_ptr<Transport> transport, SessionConfig config, bool host);
     void on_message(const Event& e);
@@ -152,7 +166,7 @@ private:
     bool ready_ = false;
     bool ended_ = false;
     bool joined_running_ = false;
-    uint64_t seed_ = 0;  // the host's, from start(): a drop-in member's kStart
+    uint64_t seed_ = 0;  // the host's, from start(); a guest's, from its kStart
     PeerId host_peer_ = kNoPeer;
     bool drop_in_ok(PeerId joiner) const;
     std::vector<Member> members_;  // the host's: the guests

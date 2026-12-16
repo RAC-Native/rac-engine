@@ -70,6 +70,8 @@ RAC_FWD(void, poll_presents, (), ())
 RAC_FWD(void, take_present_times, (std::vector<std::chrono::steady_clock::time_point>& out), (out))
 RAC_FWD(void, begin_frame, (int win_w, int win_h, float clear_r, float clear_g, float clear_b, float clear_a), (win_w, win_h,
         clear_r, clear_g, clear_b, clear_a))
+RAC_FWD(void, begin_view_frame, (int w, int h, float clear_r, float clear_g, float clear_b, float clear_a),
+        (w, h, clear_r, clear_g, clear_b, clear_a))
 #if RAC_KNOB_VK_IMGUI
 RAC_FWD(void, render_imgui, (ImDrawData* draw_data), (draw_data))
 #endif

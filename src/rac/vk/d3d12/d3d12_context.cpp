@@ -211,6 +211,8 @@ struct Ctx {
     std::vector<D3D12_RESOURCE_BARRIER> barriers;
 
     GpuImage main_color{}, main_depth{}, scaled_color{}, scaled_depth{};
+    GpuImage other_color{}, other_depth{};  // (begin_view_frame: the set not in use, the window's or a view's)
+    bool view_targets = false;              // main_color and main_depth are a view's now: this frame is not shown
     bool scaled_active = false;
     std::vector<Slot> stack;
     bool rendering = false;
@@ -1441,7 +1443,7 @@ void shutdown() {
         }
 #endif
         for (GpuImage* im : {&g->white, &g->white_array, &g->black_uint, &g->d2d, &g->darray, &g->dcube, &g->main_color, &g->main_depth,
-                             &g->scaled_color, &g->scaled_depth})
+                             &g->other_color, &g->other_depth, &g->scaled_color, &g->scaled_depth})
             destroy_image(*im);
         retire_res(g->ring);
         g->ring = nullptr;
@@ -1545,16 +1547,21 @@ void take_present_times(std::vector<std::chrono::steady_clock::time_point>& out)
     g->present_shown.clear();
 }
 
-void begin_frame(int win_w, int win_h, float r, float gg, float b, float a) {
+static void begin_frame_on(bool view, int win_w, int win_h, float r, float gg, float b, float a) {
     if (!is_active()) return;
     if (g->in_frame) end_frame();
+    if (g->view_targets != view) {
+        std::swap(g->main_color, g->other_color);
+        std::swap(g->main_depth, g->other_depth);
+        g->view_targets = view;
+    }
     win_w = std::max(1, win_w);
     win_h = std::max(1, win_h);
     auto& f = g->frames[g->frame_idx];
     {
         RAC_PROF_ZONE(kPresent);
         const auto t0 = std::chrono::steady_clock::now();
-        if (g->swap_wait != nullptr) WaitForSingleObjectEx(g->swap_wait, 1000, TRUE);
+        if (!view && g->swap_wait != nullptr) WaitForSingleObjectEx(g->swap_wait, 1000, TRUE);
         wait_value(f.value);
         g->last_fence_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     }
@@ -1568,7 +1575,7 @@ void begin_frame(int win_w, int win_h, float r, float gg, float b, float a) {
     f.sets.clear();
     batch_submit(false);  // (the uploads made since the last frame: before this frame's commands, no wait)
 
-    if (g->swap != nullptr) {
+    if (!view && g->swap != nullptr) {
         int fw = 0, fh = 0;
         framebuffer_size(g->window, &fw, &fh);
         if (fw > 0 && fh > 0 && (static_cast<uint32_t>(fw) != g->swap_w || static_cast<uint32_t>(fh) != g->swap_h || g->swap_dirty))
@@ -1618,6 +1625,9 @@ void begin_frame(int win_w, int win_h, float r, float gg, float b, float a) {
     begin_rendering(main_rt, true, rgba, true, 1.0f, true, 0);
 }
 
+void begin_frame(int win_w, int win_h, float r, float gg, float b, float a) { begin_frame_on(false, win_w, win_h, r, gg, b, a); }
+void begin_view_frame(int w, int h, float r, float gg, float b, float a) { begin_frame_on(true, w, h, r, gg, b, a); }
+
 #if RAC_KNOB_VK_IMGUI
 void render_imgui(ImDrawData* draw_data) {
     if (is_active() && g->in_frame) g->imgui_data = draw_data;  // (drawn onto the swapchain's image at the present)
@@ -1627,8 +1637,9 @@ void render_imgui(ImDrawData* draw_data) {
 void end_frame() {
     if (!is_active() || !g->in_frame) return;
     ID3D12GraphicsCommandList4* l = g->flist;
+    const bool shown = g->swap != nullptr && !g->view_targets;
     UINT bb = 0;
-    if (g->swap != nullptr) {
+    if (shown) {
         bb = g->swap->GetCurrentBackBufferIndex();
         D3D12_RESOURCE_BARRIER b{};
         b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -1660,7 +1671,7 @@ void end_frame() {
     }
     flush_barriers(l);
     execute(l);
-    if (g->swap != nullptr) {
+    if (shown) {
         const bool sync = g->vsync || g->force_fifo;
         const HRESULT hr = g->swap->Present(sync ? 1 : 0, !sync && g->tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
         check_removed(hr, "Present");

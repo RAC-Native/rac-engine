@@ -43,6 +43,14 @@ struct LockstepConfig {
     // the host, when a member joins: no tick from the join's tick T is completed until release() (the game hands the new
     // member its state at T meanwhile: the first form of 9.20). false: the stream goes on (the game catches the newcomer up)
     bool hold_on_join = true;
+    // a room (online.md 9.21, free mode's F2): a lockstep over some of the session's members, several in one session (each
+    // machine in one). 0: the session's own stream, every member (as before). Its messages carry the room's number (type
+    // 23), so the rooms of one session never mix; between guests they pass through the session's host. Needs `capacity`
+    // (the session's slots: a player keeps its slot in every room, the others' records are zeros).
+    uint8_t room = 0;
+    uint8_t room_host = kHostMember;     // the member that completes the room's ticks (its first)
+    std::vector<uint8_t> room_members{};  // the members at the room's start, its host among them
+    bool room_join = false;              // this machine enters the room running: it waits for the room host's slot event
 };
 
 // a member's slots joined the stream at `tick` (drop-in): its records are zeros before it, its own from it, on every machine
@@ -56,6 +64,7 @@ struct LockstepStats {
     uint64_t stalls = 0;           // advance() calls that had to wait for inputs
     uint64_t messages_sent = 0;
     uint64_t messages_received = 0;
+    uint64_t checksums_refused = 0;  // a host's: guests' reports for a tick out of reach, or a second one for the same tick
 };
 
 class Lockstep {
@@ -95,6 +104,22 @@ public:
     bool waiting() const { return awaiting_; }
     bool holding() const { return host_ && hold_from_ != kNoHold && tick_ == hold_from_; }
     void release();
+    // out of sync (online.md 9.29): the host stops the stream at T, the first tick not complete, and every machine is told
+    // (poll_resync). Each simulates up to T; there the host holds (holding()), its game gives the others its state as a
+    // drop-in's (state_sync.h), and release() lets the stream go on from the same state everywhere. Reports of ticks before
+    // T are dropped from then on. false: not the host, no player here (a dedicated host has no state), or already holding
+    bool resync();
+    bool poll_resync(uint32_t& tick);
+    // the host: the members to give the state to at the last resync's tick (in the stream before it and still here: a
+    // newcomer joining at that very tick gets its own)
+    std::vector<uint8_t> resync_members() const;
+    // a room's host (room != 0): a member enters the room running (as a drop-in: its slots from the first tick not complete,
+    // held there with hold_on_join until release(), the game handing it the room's state); a member leaves the room (zeros
+    // from its first missing tick, as a member leaving the session). The moving member makes a new Lockstep for the room it
+    // enters (room_join) and drops the old one. false: not the room's host, or nothing to do
+    bool admit(uint8_t member);
+    bool dismiss(uint8_t member);
+    uint8_t room() const { return config_.room; }
 
     // The session's clock, in ticks since the start (fractional): the host's, which it sends ten times a second; a guest's
     // is the host's plus half the round trip, smoothed. Every machine aims to simulate tick N at clock N (Rollback::steps).
@@ -116,12 +141,17 @@ private:
         std::map<uint32_t, std::vector<uint8_t>> inputs;  // by tick: its players' records
         uint32_t next_needed;                 // the first tick of its inputs not yet here
         uint32_t acked;                       // the first complete tick it does not have
+        uint32_t next_checksum = 0;           // the first tick it has not reported a hash for (they come in order, once each)
         bool gone = false;
         uint32_t gone_from = 0;               // ticks from here: zero inputs
     };
     void on_message(const SessionEvent& e);
+    uint8_t host_member() const { return config_.room == 0 ? kHostMember : config_.room_host; }
+    bool send_(uint8_t to, Channel channel, uint32_t type, const void* data, size_t size);  // (a room's: wrapped)
+    bool send_all(Channel channel, uint32_t type, const void* data, size_t size);
     void host_complete();
     void send_inputs();
+    uint64_t send_signature() const;
     void trim();
 
     Session& session_;
@@ -142,6 +172,8 @@ private:
     std::map<uint32_t, Early> early_;                    // a guest's: records the host forwarded early, by tick
     std::vector<int> slot_remote_;                       // the host's: by slot, the index in remotes_ (-1: local)
     uint64_t start_us_ = 0, last_clock_sent_ = 0, now_ = 0;
+    uint64_t last_sent_sig_ = 0, last_sent_us_ = 0;  // (the input messages' last send: send_inputs, kResendEveryUs)
+    bool sent_once_ = false;
     bool started_ = false;
     double clock_offset_ = 0;                            // a guest's: the host's clock minus its own, in ticks
     uint64_t clock_samples_ = 0;
@@ -149,12 +181,15 @@ private:
     uint32_t host_acked_ = 0;                            // a guest: the first tick of its inputs the host lacks
     std::vector<Remote> remotes_;                        // the host's
     std::map<uint32_t, uint64_t> host_hashes_;
-    std::map<uint32_t, std::vector<std::pair<uint8_t, uint64_t>>> guest_hashes_;
+    std::map<uint32_t, std::map<uint8_t, uint64_t>> guest_hashes_;  // tick -> member -> its hash
     std::deque<std::pair<uint32_t, uint8_t>> desyncs_;
     void member_joined(uint8_t member);
+    void resync_from(uint32_t tick);
     std::vector<uint8_t> slot_added_body(uint32_t tick, uint8_t member, const std::vector<uint8_t>& slots) const;
     bool awaiting_ = false;                              // joined running: until the host's slot event for this machine
     uint32_t hold_from_ = kNoHold;                       // the host's: no tick completed from here until release()
+    uint32_t resync_tick_ = 0;                           // the last resync's tick: older hashes are not compared
+    std::deque<uint32_t> resyncs_;
     struct Joiner {                                      // the host's: a newcomer told its tick until its inputs come
         uint8_t member;
         uint32_t tick;

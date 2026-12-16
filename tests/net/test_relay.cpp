@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <deque>
 
 #include "check.h"
 
@@ -280,9 +281,175 @@ void test_passthrough() {
     CHECK(host->roster().players.size() == 3);
 }
 
+// datagrams from any address, as the test writes them
+class Scripted final : public Transport {
+public:
+    std::deque<std::pair<Address, std::vector<uint8_t>>> in;
+    std::vector<std::pair<Address, std::vector<uint8_t>>> out;
+    bool send(const Address& to, const uint8_t* data, size_t size) override {
+        out.emplace_back(to, std::vector<uint8_t>(data, data + size));
+        return true;
+    }
+    int receive(Address& from, uint8_t* buf, size_t capacity) override {
+        if (in.empty()) return -1;
+        const auto [a, data] = in.front();
+        in.pop_front();
+        from = a;
+        std::memcpy(buf, data.data(), std::min(capacity, data.size()));
+        return static_cast<int>(data.size());
+    }
+    Address local_address() const override { return Address::ipv4(127, 0, 0, 1, 1); }
+};
+
+// a REGISTER (1) or JOIN (3, with a code), with the cookie of a CHALLENGE when it is one
+std::vector<uint8_t> request(uint8_t kind, uint64_t nonce, uint32_t code, const std::vector<uint8_t>& challenge = {}) {
+    std::vector<uint8_t> d;
+    Writer w(d);
+    w.u32(kRelayMagic);
+    w.u8(kind);
+    w.u64(nonce);
+    if (kind == 3) w.u32(code);
+    if (challenge.size() == 29 && challenge[4] == 13) w.bytes(challenge.data() + 13, 16);
+    d.resize(256);
+    return d;
+}
+
+// one request and, after its CHALLENGE, the same again: the last answer (empty: none)
+std::vector<uint8_t> ask(Scripted& wire, RelayServer& relay, uint64_t now, uint8_t kind, const Address& from, uint32_t code = 0,
+                         uint64_t nonce = 5) {
+    wire.out.clear();
+    wire.in.emplace_back(from, request(kind, nonce, code));
+    relay.update(now);
+    if (wire.out.size() != 1 || wire.out[0].second[4] != 13) return wire.out.empty() ? std::vector<uint8_t>{} : wire.out[0].second;
+    const auto challenge = wire.out[0].second;
+    wire.out.clear();
+    wire.in.emplace_back(from, request(kind, nonce, code, challenge));
+    relay.update(now);
+    return wire.out.empty() ? std::vector<uint8_t>{} : wire.out[0].second;
+}
+
+// a sender's address may be made up: nothing is kept for it until it sends back what only that address received
+void test_an_address_is_proven_first() {
+    auto owned = std::make_unique<Scripted>();
+    Scripted& wire = *owned;
+    RelayConfig rc;
+    rc.seed = 5;
+    RelayServer relay(std::move(owned), rc);
+    for (uint32_t i = 0; i < 1000; ++i)
+        wire.in.emplace_back(Address::ipv4(10, 0, static_cast<uint8_t>(i >> 8), static_cast<uint8_t>(i), 9), request(1, i, 0));
+    relay.update(1'000'000);
+    CHECK(relay.clients() == 0 && relay.sessions() == 0 && wire.out.size() == 1000);
+    bool smaller = true;
+    for (const auto& [to, d] : wire.out) smaller = smaller && d.size() < 256 && d[4] == 13;
+    CHECK(smaller);
+    // another address's cookie, or one a minute old, is no proof
+    const auto cookie = wire.out[7].second;
+    wire.in.emplace_back(Address::ipv4(10, 0, 0, 8, 9), request(1, 7, 0, cookie));
+    relay.update(1'000'000);
+    CHECK(relay.clients() == 0);
+    wire.in.emplace_back(Address::ipv4(10, 0, 0, 7, 9), request(1, 7, 0, cookie));
+    relay.update(61'000'000);
+    CHECK(relay.clients() == 0);
+    const auto registered = ask(wire, relay, 61'000'000, 1, Address::ipv4(10, 0, 0, 7, 9));
+    CHECK(relay.clients() == 1 && registered.size() > 4 && registered[4] == 2);
+}
+
+// a game closed and opened again at once on the same address: registered again, the old session and its guest gone; the new
+// nonce alone, without its cookie, changes nothing, and neither does one while the client is in use
+void test_opened_again() {
+    auto owned = std::make_unique<Scripted>();
+    Scripted& wire = *owned;
+    RelayConfig rc;
+    rc.seed = 6;
+    rc.max_per_source = 2;
+    RelayServer relay(std::move(owned), rc);
+    const Address host = Address::ipv4(10, 0, 0, 1, 7), other = Address::ipv4(10, 0, 1, 1, 7);
+    const auto first = ask(wire, relay, 1'000'000, 1, host, 0, 1);
+    const auto second = ask(wire, relay, 1'000'000, 1, other, 0, 2);
+    CHECK(relay.sessions() == 2 && relay.clients() == 2);
+    wire.in.emplace_back(host, request(1, 3, 0));
+    relay.update(2'000'000);
+    CHECK(relay.sessions() == 2 && relay.clients() == 2);
+    for (uint64_t n = 10; n < 15; ++n) {  // (more times than one source may have clients)
+        const uint64_t at = 2'000'000 + (n - 10) * 1'000'000;
+        const auto again = ask(wire, relay, at, 1, host, 0, n);
+        CHECK(again.size() > 4 && again[4] == 2 && again != first);
+        CHECK(relay.sessions() == 2 && relay.clients() == 2);
+        CHECK(ask(wire, relay, at + 999'999, 1, host, 0, n - 1).empty());  // (the old game's, come late)
+        CHECK(ask(wire, relay, at + 999'999, 1, host, 0, 99).empty());
+    }
+    CHECK(ask(wire, relay, 6'999'999, 1, host, 0, 14).size() > 4);  // (still there)
+    relay.update(40'000'000);  // (both silent: nothing left behind)
+    CHECK(relay.sessions() == 0 && relay.clients() == 0);
+}
+
+// one source that tries codes: after a minute's share it is not answered, not even with a right one
+void test_codes_cannot_be_searched() {
+    auto owned = std::make_unique<Scripted>();
+    Scripted& wire = *owned;
+    RelayConfig rc;
+    rc.seed = 5;
+    rc.max_wrong_codes = 10;
+    RelayServer relay(std::move(owned), rc);
+    const Address searcher = Address::ipv4(10, 0, 0, 9, 1), friend_ = Address::ipv4(10, 0, 0, 3, 1);
+    const auto registered = ask(wire, relay, 1'000'000, 1, Address::ipv4(10, 0, 0, 1, 1));
+    CHECK(registered.size() >= 17);
+    uint32_t code = 0;
+    for (int i = 0; i < 4; ++i) code |= static_cast<uint32_t>(registered[13 + i]) << (8 * i);
+    for (uint32_t i = 1; i <= 10; ++i) CHECK(!ask(wire, relay, 1'000'000, 3, searcher, code + i).empty());  // (refused)
+    CHECK(ask(wire, relay, 1'000'000, 3, searcher, code + 11).empty());
+    CHECK(ask(wire, relay, 1'000'000, 3, searcher, code).empty() && relay.clients() == 1);
+    CHECK(!ask(wire, relay, 1'000'000, 3, friend_, code).empty() && relay.clients() == 2);
+    // (the host has been silent since: a new one)
+    const auto again = ask(wire, relay, 62'000'000, 1, Address::ipv4(10, 0, 0, 1, 1));
+    code = 0;
+    for (int i = 0; i < 4; ++i) code |= static_cast<uint32_t>(again[13 + i]) << (8 * i);
+    const auto joined = ask(wire, relay, 62'000'000, 3, searcher, code);
+    CHECK(joined.size() > 4 && joined[4] == 4);
+}
+
+void test_one_source_cannot_fill_it() {
+    auto owned = std::make_unique<Scripted>();
+    Scripted& wire = *owned;
+    RelayConfig rc;
+    rc.seed = 5;
+    rc.max_per_source = 3;
+    RelayServer relay(std::move(owned), rc);
+    auto registers = [&](Address from) {
+        wire.in.emplace_back(from, request(1, from.port, 0));
+    };
+    // everything sent so far, and again with the cookies that came back
+    auto update = [&](uint64_t now) {
+        wire.out.clear();
+        relay.update(now);
+        for (const auto& [to, d] : wire.out) wire.in.emplace_back(to, request(1, to.port, 0, d));
+        wire.out.clear();
+        relay.update(now);
+    };
+    for (uint16_t port = 1; port <= 10; ++port) registers(Address::ipv4(10, 0, 0, 1, port));
+    registers(Address::ipv4(10, 0, 0, 2, 1));
+    update(1'000'000);
+    CHECK(relay.clients() == 4 && relay.sessions() == 4 && wire.out.size() == 4);
+    // an IPv6 caller has its whole /64
+    for (uint16_t i = 1; i <= 10; ++i) registers(Address::parse("[2001:db8::" + std::to_string(i) + "]:5"));
+    registers(Address::parse("[2001:db8:0:1::1]:5"));
+    update(2'000'000);
+    CHECK(relay.clients() == 8);
+    // forgotten with the silent clients, so the place is free again
+    relay.update(60'000'000);
+    CHECK(relay.clients() == 0);
+    for (uint16_t port = 1; port <= 10; ++port) registers(Address::ipv4(10, 0, 0, 1, port));
+    update(60'000'001);
+    CHECK(relay.clients() == 3);
+}
+
 }  // namespace
 
 int main() {
+    test_opened_again();
+    test_an_address_is_proven_first();
+    test_codes_cannot_be_searched();
+    test_one_source_cannot_fill_it();
     test_session_through_relay();
     test_refusals_and_expiry();
     test_passthrough();

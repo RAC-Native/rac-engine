@@ -23,7 +23,7 @@ struct Address {
 
     bool valid() const { return family != Family::kNone; }
     std::string to_string() const;
-    uint64_t hash() const;
+    uint64_t hash() const;  // keyed anew in each process, so nobody can choose addresses that collide
 
     friend bool operator==(const Address& a, const Address& b) {
         return a.family == b.family && a.port == b.port && std::memcmp(a.bytes, b.bytes, sizeof a.bytes) == 0;

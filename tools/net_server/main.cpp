@@ -73,7 +73,13 @@ int run_relay(uint16_t port, bool ipv6) {
         say("cannot open port " + std::to_string(port) + ": " + err);
         return 1;
     }
-    RelayServer relay(std::move(t), {});
+    RelayConfig config;
+    config.max_per_source = 64;  // one address cannot take the whole table
+    RelayServer relay(std::move(t), config);
+    if (!relay.valid()) {
+        say("the system's random source failed");
+        return 1;
+    }
     say("relay on port " + std::to_string(port));
     uint64_t last = now_us();
     while (!g_stop) {
@@ -197,7 +203,9 @@ int main(int argc, char** argv) {
         }
         if (relayed && relayed->ready() && relayed != shown) {  // (each lobby registers anew: a new code)
             shown = relayed;
+            const HostKey key = host.session()->endpoint().host_key();
             say("session code " + format_code(relayed->code(), via) + " (players type it in Join with code)");
+            say("or, to copy, with this host's key: " + format_code(relayed->code(), via, &key));
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }

@@ -50,6 +50,11 @@ void take_present_times(std::vector<std::chrono::steady_clock::time_point>& out)
 
 // Frame boundaries
 void begin_frame(int win_w, int win_h, float clear_r, float clear_g, float clear_b, float clear_a = 1.0f);
+// A frame that is not shown: a split screen's view. It is submitted as any frame (a slot of its own: what the drawers keep per
+// frame is not shared with the next view's), with no swapchain image and no present, and drawn on colour and depth images of its
+// own size (main_color_image() and main_depth_image() until the next begin_frame), so views of another size than the window
+// make no image again each time. Its picture is for the game to copy, before the next begin
+void begin_view_frame(int w, int h, float clear_r, float clear_g, float clear_b, float clear_a = 1.0f);
 void render_imgui(ImDrawData* draw_data);  // (not with RAC_KNOB_VK_IMGUI 0)
 void end_frame();
 void flush_cmd();

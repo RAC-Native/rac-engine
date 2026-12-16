@@ -276,7 +276,7 @@ Little-endian numbers, LEB128 varints, strings and blobs as a varint length and 
 | CONNECT (1) | client | **major u16, minor u16, nonce u64** (the frozen prefix), Hello; padded to 1,000 bytes |
 | CHALLENGE (2) | server | nonce, cookie bucket u64, cookie u64 |
 | CONFIRM (3) | client | the frozen prefix, bucket, cookie, the client's X25519 public key (32 bytes), Hello; padded to 1,000 bytes |
-| ACCEPT (4) | server | nonce, connection id u32, the server's X25519 public key, the server's Hello |
+| ACCEPT (4) | server | nonce, connection id u32, the server's X25519 public key, the server's Hello; from 1.1 also the server's own key and its proof (32 bytes each, 9.27) |
 | REFUSE (5) | server | nonce, major, minor, reason u8, detail string |
 | DATA (6) | either | connection id u32, counter u64, then sealed (9.10): sequence u16, flags u8 (bit 0: the acks are valid), ack u16, ack bits u32, the messages; the 16-byte MAC |
 | DISCONNECT (7) | either | connection id, counter, then sealed: the reason u8; the MAC (sent three times) |
@@ -292,7 +292,7 @@ flags u8 (bit 0: required). 700 bytes at most in all, so it fits the handshake's
 
 ### 9.3 Versions and capabilities: how nothing breaks
 
-- **The protocol's version** (`kProtocolMajor.kProtocolMinor`, 1.0) is the packet layer's. The first four fields of CONNECT
+- **The protocol's version** (`kProtocolMajor.kProtocolMinor`, 1.1) is the packet layer's. The first four fields of CONNECT
   never move, so a server of any major can read a client's version and refuse it with REFUSE(version), naming its own: the
   player is told who must update. A higher **minor** only adds what an older peer skips: new packet kinds (dropped and counted
   by an older build), new flag bits (ignored), new channels or engine message types (skipped by length).
@@ -318,7 +318,8 @@ a connection with nothing heard for 5 s is gone (keepalives every 100 ms hold an
 ### 9.5 Reliability
 
 Each DATA packet has a sequence number and acknowledges the last 33 packets received (ack and 32 bits). A packet received
-twice, or more than 32 behind, is dropped whole. Reliable messages stay queued until a packet that carried them is
+twice, or more than 32 behind, is dropped whole; copies are told by the 64-bit counter (9.10), since the sequence comes round
+again after 65,536 packets. Reliable messages stay queued until a packet that carried them is
 acknowledged, and are resent after the smoothed round trip plus a quarter and 15 ms (200 ms before the first measurement);
 at most 256 are in flight per connection, and the receiver holds up to 1,024 ahead of the next it expects. Statistics per
 connection: round trip, packets sent, received, acknowledged, lost, duplicated, messages resent, unknown messages, reliable
@@ -326,10 +327,8 @@ messages pending.
 
 ### 9.6 Not in N1 (planned, each additive under 9.3's rules)
 
-- **The server's identity** (later): the key exchange (9.10) is anonymous, so a machine on the path between client and
-  server could stand in for both. A server key that clients pin, or that the matchmaking server vouches for, closes that;
-  additive (a capability).
-- **NAT traversal and a relay** (N2), the **matchmaking server** (later, an extra), **congestion control** beyond the
+- **The server's identity**: done, 9.27.
+- **NAT traversal and a relay** (N2), the **matchmaking server** (9.26), **congestion control** beyond the
   window (a send budget from the measured loss and round trip).
 
 ### 9.6b Blocks (N2's first step: done)
@@ -425,13 +424,14 @@ Every connection is encrypted and authenticated from protocol 1.0: there is no p
   connection goes.
 - **Each DATA and DISCONNECT packet** is XChaCha20-Poly1305: the header (magic, kind, connection id, a 64-bit counter that
   never repeats for a key) is authenticated, the rest encrypted. A packet that does not open is dropped and counted; so a
-  closing can no longer be forged by a third party. Replays open, and are then dropped as copies by the sequence numbers (9.5).
+  closing can no longer be forged by a third party. A copy opens, so the receiver keeps the highest counter and which of the
+  64 up to it have come: a packet seen before, or older than those, is dropped and does not count as a sign of life.
 - **Random**: the OS's (`getrandom`, `arc4random_buf`, `BCryptGenRandom`) for the keys and the cookie's secret. An endpoint
   given a seed (`EndpointConfig::seed`) takes them from the seed instead: tests only, its keys are predictable.
 - **Library**: Monocypher 4.0.2, vendored unchanged in `third_party/monocypher/` (BSD-2-Clause or CC0, THIRD_PARTY_NOTICES.md),
   compiled with the game's flags; only `src/rac/net/crypto.cpp` includes it.
-- Not covered: the server's identity (9.6) and the handshake packets themselves (they carry nothing secret: versions,
-  nonces, public keys, Hellos).
+- Not covered here: who the server is. Without its key (9.27) the connection is private, but with whoever answered. The
+  handshake packets are readable (versions, nonces, public keys, Hellos: nothing secret); with the key, they cannot be changed.
 
 Proof: `net_crypto` (the OS's random bytes; both sides derive the same keys, another nonce other keys, a low-order point
 refused; a sealed text opens with its key and counter only, never after any bit of it, its header or its counter changed);
@@ -456,7 +456,8 @@ and only inputs travel.
   redundant: each message carries every tick the other side has not acknowledged (as many as fit), and acknowledges by tick,
   so a lost packet costs nothing but the next one.
 - **Desync detection**: the game reports a hash of its state every `checksum_interval` ticks (a port: the RAM hash, section 2);
-  guests send theirs to the host, which compares and tells every machine the tick and the member that differed.
+  guests send theirs to the host, which compares and tells every machine the tick and the member that differed. The host takes
+  one report per guest and tick, only for ticks it has completed, and only near the current one.
 
 Proof: `net_lockstep`, a toy simulation (positions, health and a random state that every input stirs) on three machines and
 four players (one machine with two), over a network of 30 ms + up to 20 ms jitter, 10% loss and 5% doubled, three seeds:
@@ -483,15 +484,21 @@ unchanged:
 - **Forwarding**: a client's datagram to `relay:<id>` goes to the relay, which delivers it to that client, only within the
   same session; anything else is dropped and counted.
 - **End to end**: the Endpoints' handshake and encryption (9.10) run through the relay. The relay sees sealed packets, their
-  sizes and who talks to whom, never a plaintext (the test checks every byte the relay received).
-- **No amplification, no state for free**: requests are padded to 256 bytes and every answer is smaller; one datagram in is
-  at most one out. A client is forgotten after 30 s of silence (a host's session with it); clients send a keepalive every
-  5 s. A client whose relay stops answering for 30 s fails (`failed()`): the game says so.
+  sizes and who talks to whom, never a plaintext (the test checks every byte the relay received). A relay that answers in the
+  host's place is another matter: the host's key (9.27) is what stops it.
+- **No amplification, no state for free**: a new address gets CHALLENGE, with a cookie as in 9.4, and is remembered only
+  when it sends that back (2026-12-14: a client from before it cannot use a relay from after it, nothing was deployed).
+  Requests are padded to 256 bytes and every answer is smaller; one datagram in is at most one out. A client is forgotten
+  after 30 s of silence (a host's session with it); clients send a keepalive every 5 s. A game closed and opened again on its
+  port asks with a new nonce from a known address: once the old client has been silent for 1 s and the new one has sent its own
+  cookie back, the old one (a host's session with it) is forgotten and the new one registered. A client in use is not replaced,
+  so neither a late datagram nor an onlooker's ends its session. `RelayConfig::max_per_source` limits the clients at once from one IPv4 address or IPv6 /64 (64 in `rac-net-server`), so one machine cannot fill the table; and
+  after `max_wrong_codes` in a minute its JOINs are not answered until the next, so codes cannot be searched. A client whose
+  relay stops answering for 30 s fails (`failed()`): the game says so.
 - **Its own wire** (magic `RACR`), outside the protocol's version prefix: a relay knows nothing of games, so any build of any
   game can use any relay. Changes to it follow 9.3's rules (new kinds are added; an unknown kind is dropped).
 
-Left for later, each additive: codes shown as short words (now a number), a relay list in the launcher, rate limits per
-address, a relay that forwards over IPv6 to IPv4 clients.
+Left for later, each additive: codes shown as short words (now a number), a relay list in the launcher, a relay that forwards over IPv6 to IPv4 clients.
 
 Proof: `net_relay`: a host and two guests run a whole Session (lobby, ready, start, a guest-to-guest message) through a
 relay on the simulated network; nothing the relay received contains the message or a player's name; 40 s of play keep
@@ -565,8 +572,8 @@ players behind the same router, and points 5 and 6 are left). The wire is in `re
 introduces two clients of a session to each other, both at once, with a token: SipHash of the relay's secret, the session
 and the pair), PROBE / PROBEACK and DIRECT between the clients. A client asks on its first datagram to or from a peer,
 probes every 100 ms for 2 s (and again every 30 s while relayed), takes the source of the peer's probes as its address (so a
-symmetric NAT facing a cone still works), goes direct once its probe is acknowledged, probes once a second to keep the path
-and its NAT mapping, and falls back to the relay after 3 s without a word from the peer. Old relays drop PEERINFO, and
+symmetric NAT facing a cone still works), tries the direct path once its probe is acknowledged, probes once a second to keep
+the path and its NAT mapping, and falls back to the relay after 3 s in which the peer acknowledged nothing sent on it. Old relays drop PEERINFO, and
 clients that do not punch never answer probes: everyone stays relayed, as before.
 
 Proof: `net_punch`, on the simulated network's NAT models (`LoopbackNetwork::create_behind_nat`): a host and a guest, each
@@ -575,6 +582,18 @@ direct (the relay forwards nothing afterwards), the 3 that no punching can open 
 round, and with symmetric) stay relayed, and in every pair ten reliable messages arrive. A direct path cut in the middle of a
 session falls back to the relay within 3 s with no session event, and is direct again at the next try once restored. Left:
 two real routers.
+
+**A probe proves nothing (2026-12-14).** Its token travels in clear: whoever sees one can send it again from elsewhere and be
+taken for the peer. It could not read or change anything, but the datagrams went to it and the game stopped. Now an answered
+probe moves one datagram in four to the direct path; the others stay on the relay until the peer's Endpoint has acknowledged one
+that went directly (`Transport::last_path`, `arrived`: every data packet is numbered and acknowledged already, so nothing changed
+on the wire). An authentic datagram that came that way would not do: the onlooker can send those on too. A path on which nothing
+is acknowledged for 3 s is left, and no probe is listened to for 30 s; a path in use is not moved by probes.
+
+`net_punch`: an onlooker that sends on every probe, and in a second run every datagram, before its owner's arrives, for 70 s: all
+messages still arrive. What it can still do: keep the two on the relay; or carry the datagrams to the peer itself, sealed as they
+are, and stop, which costs the 3 s until the relay takes over, every half minute at worst. Whoever can do that on a player's own
+line could also cut it.
 
 ### 9.16 Rollback (the engine's part of N6)
 
@@ -759,3 +778,323 @@ newcomer's Lockstep is `waiting()` until its own slot event, then starts at T. A
 advance on ticks the host completes. Test: `net_lockstep`'s `test_drop_in`, a fourth machine joining at about tick 300 of
 600 under loss and jitter, once into a free slot (hashes equal to the single-machine reference) and once into the slot
 of a member that left at 150 (every machine equal); a machine without drop-in is refused with "running".
+
+### 9.21 Two multiplayer modes: synced and free (design, 2026-12-11)
+
+Daino's direction (2026-12-11): every game offers two modes. The game-side design for RAC1 is rac1
+`docs/multiplayer-modes.md`; this section is what the engine provides.
+
+**Synced.** One world, all players on one level, everything shared (progress, and in RAC1 also weapons, ammo and bolts).
+A pause or a shop opened by anyone is seen by everyone. Mainly local split screen; over the network it is today's model:
+`Lockstep` (9.11) with drop-in (9.20). Nothing new is needed from the engine.
+
+**Free.** Progress is shared, but nobody waits for anyone: players can be on different levels at once, and what one
+unlocks is unlocked for all. No menu pauses the world, and a cutscene plays in the world for the others instead of
+stopping them. The engine's part:
+
+1. **The state in three parts**, named by the game (the state registry the games already have, rac1
+   `src/host/sim_state.h`, grows a part tag): *progress* (the campaign: only grows), *player* (the player's own:
+   position, health, in free mode weapons and money), *world* (the level being played). The modes are rules over the
+   parts: synced keeps all three in one lockstep world; free keeps one world per level and merges progress.
+2. **Rooms.** A room is the members on one level. Each room is its own `Lockstep` over a subset of the session's
+   members, with drop-in for arrivals and the normal leave. A member alone on a level is a room of one and runs without
+   waiting. Engine work: a lockstep over a member subset, several per session (the room id in each Lockstep message;
+   the host relays between members as now), and moving a member between rooms (leave one, drop into the other).
+   A room's host is its first member; when it leaves, the room is formed again from its state at one tick.
+3. **Progress events.** `rac::net::Progress`: an event is (kind, id, value) with a merge rule per kind given by the game
+   (flag OR, counter max, set union), so events never conflict and never need ordering for correctness. Members send
+   events to the session host; it numbers them, keeps the log (the game stores it in its save), and sends each to every
+   member. A joining member gets the merged state first. Inside a room an event is applied at a tick every member of
+   the room agrees on: it is carried in the room's stream as a world record, so the room stays deterministic. The game
+   detects events (watching its progress ranges after each frame) and applies them (to the save, and to the live level
+   where it has an applier).
+4. **Presence.** Who is in which room on which level, for the menus (a small reliable message on each move).
+5. **Per-player modes inside a room.** Menus and cutscenes are the game's, but the engine's record carries a per-player
+   state byte (in a menu, in a scene, playing) so every machine of a room knows which player's records to ignore while
+   that player is busy, at the same tick.
+
+**What carries over:** Session, encryption, relay, NAT punching, LAN list (9.9-9.15) unchanged; Lockstep and drop-in
+become the room's machinery; the state transfer at a join (the game's) is the room's join. Rollback (9.16) stays
+possible per room later.
+
+**Steps (engine):** F1 progress events with a toy game test (four machines, random events, equal merged state);
+F2 rooms (two rooms, a member moving between them, hashes per room equal to single-machine references). The game's
+steps (F0 progress map, F3-F7) are in rac1 `docs/multiplayer-modes.md` 9.
+
+**Built (F1, 2026-12-11): `rac::net::Progress`** (`src/rac/net/progress.h`, test `tests/net/test_progress.cpp`).
+- An event is (kind u16, id u32, value u64). The game gives each kind its rule (`Merge::kOr`, `Merge::kMax`); 0 is every
+  rule's nothing and is never stored. Merging is commutative, associative and idempotent, so no order is needed.
+- `record()` merges at once on the machine that did it (true when it changed something) and reports it to the host. The
+  host merges each report; every event that changed its state is appended to its log (`log()`, for the game's save) and
+  sent to every member with the merged value. `poll()` gives a machine the events from others that changed its state.
+- A member asks the host for its state when its Progress starts (at the start, or after a drop-in): the merged state as
+  events, then "synced" with the log's length (`synced()`, `log_seen()`).
+- On the wire: service message types 24 .. 27 (report, events, ask, synced), all reliable, behind the capability
+  `engine.progress` (required in the Hello; the Endpoint carries 24 .. 27 only where it was agreed). Lockstep now takes
+  only 16 .. 23 from the session and passes 24 .. 31 on, so the game feeds both: `while (ls.poll(e)) if
+  (!progress.on_event(e)) ...`. The game says its kinds and rules match with a capability of its own.
+- Guards: an unknown kind, a malformed message and more than `max_entries` (kind, id) pairs (65,536 unless the game says
+  otherwise) are refused and counted. A member's asks for the state are answered once a second at most. The host's log, past
+  `max_log` events (131,072) and twice the pairs held, is replaced with the state, an event per pair, which replays to the same;
+  `log_rewritten()` counts these, for a game that saves only what was added.
+- Tests: four machines record random events of both rules (some the same event on two machines in one frame) over a
+  lossy network: every machine's state, and the game's own merge of its records plus its polls, equal the merge of all
+  events on one machine, and the host's log replays to it; a member that drops in after 300 frames of events is synced
+  with the state at its join and then follows; Progress beside a Lockstep on one session. ctest 16/16.
+
+Not yet (later steps): the log handed to the next host when the host leaves (F2's rooms decide who keeps the campaign),
+events applied at a tick inside a room (the game carries them in its records), and presence (item 4).
+
+**Built (F2, first form, 2026-12-11): rooms in `Lockstep`** (`LockstepConfig::room`, test `tests/net/test_rooms.cpp`).
+- A room is a `Lockstep` over some of the session's members: `room` (1 .. 255; 0 is the session's own stream as before),
+  `room_host` (the member that completes its ticks: any member, not only the session's host), `room_members` (at its
+  start). Each machine runs one room at a time; a session holds as many as its members form.
+- Its messages are wrapped in service type 23 (u8 room, u8 the inner type 16 .. 22, its body), so rooms never mix; a
+  room's messages between two guests pass through the session's host (Session's relay, as every guest-to-guest message).
+- Slots are the session's (`capacity` required): a player keeps its slot in every room, the slots of members not in the
+  room are zeros.
+- Moving: the old room's host calls `dismiss(member)` (zeros from its first missing tick, as a member leaving the
+  session); the member makes a new Lockstep with `room_join` (waiting, as a drop-in); the new room's host calls
+  `admit(member)`: its slot from the first tick not complete, held there (`holding()`) until the game handed the room's
+  state to it and called `release()` (9.20's transfer). A member leaving the session leaves its room the same way.
+- Tests: four machines, two rooms at once (one hosted by a guest), lossy network; each room equal to a one-machine run
+  of its own members' inputs; then a member moves from one room to the other and both rooms go on, every machine of a
+  room the same, no desync. ctest 17/17.
+
+Not yet: a room's host leaving (the room formed again from one member's state), and the clock's round trip for a room
+host that is not the session's host (measured to the session's host today).
+
+**Built (presence, 2026-12-11): `rac::net::Presence`** (`src/rac/net/presence.h`, test `tests/net/test_presence.cpp`).
+- The session's directory of who is where, for the menus and for the game's choice of room at a move: one entry per
+  member (its room, 0 none; its level, -1 none; a state byte of the game's: playing, menu, scene, loading; up to 32 bytes
+  of the game's own), set by that member only (`set()`).
+- The session's host keeps the table: its own entry at once, a guest's by a reliable message (type 28) sent at the next
+  `update()` and only when it changed; at each `update()` where the table changed (an entry, a member leaving, a member
+  coming) the whole table goes to every member (type 29, numbered: `version()`). A guest's Presence asks for the table
+  once (type 30), since it may be made after the host's last table came (a drop-in). A member that leaves is taken out.
+- Capability `engine.presence` (required in the Hello), types 28 .. 30; the Endpoint carries them only where it was
+  agreed; Lockstep passes them on as it passes Progress's.
+- Guards: a guest's entry naming another member, malformed messages: refused and counted.
+- Tests: four machines over a lossy network (with and without a Lockstep beside it): every table the same, each entry
+  as its member last set it; setting the same entry again sends nothing; a member leaving is taken out everywhere; a
+  member dropping in has the others' entries before it sets its own, then everyone has its. ctest 18/18.
+
+Not yet: the game's use (rac1 `docs/multiplayer-modes.md` 12: the Online tab's list, a move choosing its room).
+
+**Built (blocks between guests, 2026-12-11): engine.session 3.** A room's host may be a guest (F2), and a newcomer to
+its room needs the room's state, which is a block (a state transfer, up to 16 MiB). Until now only the session's host
+and a guest could exchange blocks. Now `Session::send_block` from a guest to another guest goes to the session's host as
+a block of its own (session type 10: u8 to, u32 type, payload) and the host sends it on as a block (type 11: u8 from,
+u32 type, payload): it arrives as one kMessage from the sender. Only with engine.session 3 agreed by both ends
+(`can_relay_block()` tells the sender about its link to the host; the host passes it only to a guest that agreed 3).
+Tests: a 70 KB block from one guest to another through the host; refused with a host of version 2. ctest 18/18.
+
+### 9.22 Co-op for N players: the engine's model (design, 2026-12-11)
+
+Daino, 2026-12-11: the synced mode of 9.21 is the games' co-op: Deadlocked's co-op brought to the other chapters,
+played in split screen and online alike, and sized for more than two players from the start. RAC1, RAC2 and RAC3
+get it built new; Deadlocked's own co-op is adapted onto it later, keeping its original experience for two players and
+allowing more.
+
+**What the engine owns** (one model for every game):
+- **The players.** A table of N players (default cap 4; the cap is the game's: memory, screen parts). Each player has a
+  slot in the lockstep stream (9.11), whether its pad is on this machine (split screen) or another (online): local and
+  network players are the same thing to the game. Drop-in and leave (9.20) add and remove players mid-game.
+- **The views.** One view per local player, 1 to 4 parts of the screen; online, each machine shows its own players'
+  views. The view list and its layouts are the engine's; each view's camera and HUD are the game's, per player.
+- **The rules, as a policy the game fills in.** For each kind of state: shared or per player (RAC1 synced: one
+  inventory, health per hero; Deadlocked: as its co-op is). Deaths: the countdown (a lost player back beside a living
+  one when it ends, the level's soft reset when everyone is down; times per game). Menus: a pause or a shop opened by
+  anyone is everyone's. Targeting: each enemy aims at the nearest living player. Pickups: the player who takes it
+  (shared state then fills the one copy). Scenes: played for everyone.
+- **The game's side**, an interface each game implements: where its player count lives (a count word, or the engine's
+  table for a game built new), make player k's state current (rac1 today swaps contexts
+  around its one-hero code; a native game holds players as values), the nearest living player to a point, put player
+  k back beside player j, restart the level from its checkpoint, and per player: its camera, its HUD, its pad.
+
+**Deadlocked.** Its co-op already has two heroes in the game's own code. What it assumes about two (arrays of two
+players, the split screen's two halves, the HUD's layout, spawn points, the death countdown, the Gladiator missions'
+scripts) is being asked of the Deadlocked thread; each assumption becomes either an engine table sized N or a game
+change that keeps two players exactly as the original.
+
+**What the Deadlocked thread found so far** (rac-engine `docs/deadlocked.md` 9, branch `dl/coop` 73689ec; first
+notes, nothing measured yet):
+- Story co-op is the same code as the story's ids 1..15, run as ids 21..35 with a mode set (the trigger `f_4ca8e8`;
+  mode words 0x21edd4 / 0x21edd8 or 0x21ee18). The +20 maps have their own map data.
+- The front end keeps a per-player settings table of 8 (0x1dfab0).
+- The original multiplayer image (ids 41..74) handles more than two players (up to 10 online, 4 local by public
+  sources, not yet checked in the code). Medius/DME is stubbed and replaced by rac::net, so no network code is fixed at 2.
+- To measure, each classed as a count word or table, or a fixed pair: the hero array, the views (split halves), pads,
+  HUD, the death countdown / revive / soft reset, spawn points, mission scripts naming player 0 / 1, the camera per
+  player.
+- Their proposal, taken into the model: a game declares where its player count lives (an EE word; default the
+  original's value, 2). Fixed pairs become ported loops, proved at count 2 against the original. Deadlocked's first
+  milestone: online, two players, one view per machine (no split screen).
+
+**Steps:** C1 the player table and the views over Lockstep (rac1's players.cpp is the first user: its contexts, its
+split screen, its drop-in); C2 the policy table and the deaths' countdown in the engine (rac1 S2 moves there); C3
+Deadlocked's co-op on it for two players (the original's behaviour, byte-checked), then more than two.
+
+### 9.23 The games' shared pieces: the pad record, the page state, the co-op players (step B, 2026-12-12)
+
+RAC1's online play (its `net_play` and `players`, rac1 branch `claude/project-thread-hm1caj`) grew three pieces that are not
+RAC1's: what a player's input is on the wire, how a game's state is hashed and handed to a joining guest, and who plays from
+which slot. RAC3's plan (rac3 `docs/online-mp.md` 7, step B) and Deadlocked's co-op (9.22) need the same, so they move
+here, into `rac::net`, unchanged: RAC1 now calls them and sends the same bytes (each test checks the engine's code against
+RAC1's, copied into the test as the reference).
+
+- **`rac/net/pad_record.h`: the N0 pad record** (online-n0.md). 15 bytes: the PS2 packet's two button bytes inverted
+  (pressed bits), its four sticks XOR 0x7f (distance from the centre), a flags byte (`kPadRecordNext`, `kPadRecordPrev`,
+  `kPadRecordPresent`: a player in the game; a slot whose machine left gets zeros, so its player leaves at that tick on every
+  machine) and four int16 (look x/y, aim x/y: radians x 4096, rounded, clamped). An idle pad is all zeros. `PadRecord` with
+  encode / decode, from / to the PS2 packet, `pad_record_quantise` / `unquantise`, and `PadRecordMerge` (several records
+  as one pad, RAC1's co-pilot: buttons and flags OR'd, each stick axis the one pushed furthest, look and aim summed and
+  clamped). A game whose pad is not the PS2's maps to the packet first.
+- **`rac/net/state_sync.h`: the page state.** The game gives a `StateSource` (a page count, each page's 4096 bytes, its
+  flush and import of state kept outside the pages); the engine gives the page hash (64-bit FNV-1a over 8-byte words with a
+  fold after each), the state's hash (FNV-1a over the page hashes: Lockstep's desync check), the guest's request (u32 n,
+  n x u64), the pages that differ, the host's blocks (u32 k, then k x (u32 page, 4096 bytes), at most 4000 a block: the
+  Session's 16 MiB) and the guest's apply (pages past the count skipped but counted, so a short transfer fails the count
+  check). `state_pages_differing` takes the size of what came beside the count it claims; the form without it is for a game
+  that has checked the size itself. What goes around them stays the game's: RAC1 puts its level word before the request and its memory card, player
+  parts, heroes and clock after the pages (its own messages). RAC1 has two sources: the transfer's (all RAM pages, then the
+  scratchpad's four) and the desync hash's (the first 32 MB, then the scratchpad, as RAC1_RAMHASH).
+- **`rac/net/coop.h`: the co-op players (9.22 step C1, first part).** `CoopSlots`: slot s plays player s + 1, except a lead
+  slot (a free-mode room hosted by a guest: the room's host is player 1) that trades places with slot 0. `CoopCountdown`:
+  synced co-op's death countdown as a timer (who is down since which frame, frames left, due); what down, beside and restart
+  mean is the game's. RAC1 uses `CoopSlots` now; its deaths (`players.cpp`) keep their own timer until C2 moves the rules,
+  because their "not down" is frame 0 and moving them is a change to prove on its own.
+
+Tests: `net_pad_record` (20 000 random records and 5 000 merges against RAC1's code), `net_state_sync` (hashes, request,
+blocks, apply against RAC1's code; a transfer makes two sources equal; skipped and cut entries), `net_coop` (every lead and
+slot against RAC1's formulas; the countdown). RAC1 proof: its single player and net runs' hashes the same before and after.
+
+### 9.24 Relay-only joins: `LobbyConfig::punching` (2026-12-12)
+
+A game that joins or hosts through a relay punches for a direct path (9.15) unless its `LobbyConfig::punching` is false:
+then that machine's `RelayTransport` keeps every datagram on the relay. Either side off keeps the pair relayed (the side
+that does not punch never answers the other's probes). For testing (rac1's `RAC1_NET_PUNCH=0`: two processes on one PC
+that would otherwise find each other directly at once) and for a player who wants the relay only. Test: `net_lobby`'s
+`test_punching_choice` (both on: the host's row for the guest says direct; host off or guest off: relayed).
+
+### 9.25 Lockstep's input messages paced (2026-12-12)
+
+Found on the PC (rac1 r3, through the relay): a guest waiting for the host's state calls `Lockstep::update` in a loop, and
+every call sent its input message: about 35 000 datagrams a second, 433 000 in a minute, all forwarded by the relay. Now
+`send_inputs` sends at once when anything its messages carry changed (the complete and input ticks, the acknowledgements,
+the newest records of each side, the early records: `send_signature`), and otherwise repeats them at most every 4 ms
+(`kResendEveryUs`, a quarter of a tick: a lost datagram is still made good well within the tick). Nothing is delayed:
+a new record goes out on the update that sees it. Test: `net_lockstep`'s `test_wait_loop_quiet` (a guest's 20 000 updates
+in 100 ms send at most 30 messages, the play then goes on in sync; without the pacing: 20 000).
+
+
+### 9.26 The network directory: a public list of games (2026-12-13)
+
+The "small matchmaking server" of section 7, item 4. The server is its own project,
+[rac-native-network](https://github.com/RAC-Native/rac-native-network): a list of open games per game id, over HTTPS, next to
+a relay (9.12). Its `docs/protocol.md` is the API. `rac/net/directory.h` is the client:
+
+- **The player gives one address**, or keeps the project's (`kDefaultDirectory`). The directory names its relay, and `LobbyModel::set_relay` hosts
+  there. A server without a domain name signs its own certificate and gives an address that ends in `#sha256=<its key>`:
+  then only that key is accepted.
+- **Hosting**: `Directory::publish` each frame with what the list shows (name, mode, map, players, the game's own pairs) and
+  `LobbyModel::full_code()`. The client sends what changed, a heartbeat otherwise, and lists the game again when the server
+  restarted. `unpublish`, or the Directory's end, takes it off.
+- **The host's key** is in the listing and in what `join_code(game)` gives, so the game joined is the one listed (9.27).
+- **Joining**: `browse(true)`, `games()`, then `LobbyModel::join_code(directory.join_code(game))`. The session does not know
+  how its players met, so everything above it is unchanged.
+- **Games stay apart** at every step: the server keeps a list per `game_id`, the client asks only for its own and drops
+  anything else, and the handshake refuses another game, protocol major or `sim:` id (9.3). A game of another build is on
+  the list but not `joinable()`, so a menu can say why.
+- **What the server sends is not trusted**: JSON read whole or not at all, sizes and counts bounded, texts cleaned of
+  control and direction characters, a code that names another relay dropped.
+- **HTTPS** (`rac/net/https.h`) is the system's: WinHTTP, or libcurl opened with `dlopen` on Linux and macOS, so no game
+  links or ships a TLS library, and a system without one only loses the list. Requests run on one thread; `update` never
+  waits. Another platform (Android, a console) gives its own `HttpClient` in `DirectoryConfig`. On exit the last requests
+  have a second to go out.
+
+This is the one part of `net` with a thread and a dependency on the system's HTTPS; nothing runs until a game makes a
+`Directory`.
+
+Proof: `net_directory` (the JSON reader on malformed and cut texts; addresses; browsing, another game's rows dropped, a
+server that fails, is no directory or is too new; publishing: the heartbeat, a change, a lost update sent again, a restart, a
+new code, a refusal not repeated, leaving). Against the real server, on Linux and with the Windows build under Wine: listed,
+found, unlisted on exit; a wrong pinned key and an unknown certificate refused before anything is sent; a public certificate
+accepted. Not run: real Windows, macOS.
+
+### 9.27 The host's identity (2026-12-14)
+
+The key exchange of 9.10 is between a guest and whoever answers. A hostile relay, or anyone else on the way, could answer as the
+host and join the real one as the guest, and then read and change everything. A guest that knows the host's public key is safe
+from that:
+
+- **The key**: a listening Endpoint makes an X25519 key pair of its own (`host_key()`), kept for its life and never written down.
+- **The proof**: ACCEPT ends with that public key and a proof: BLAKE2b-256, keyed by the X25519 of the host's key and the guest's
+  handshake key, of a label, the host's key, both handshake keys, the nonce, the connection id and both Hellos. Only the
+  holder of the secret half can make it, for this handshake alone, and nothing in the handshake can be changed without
+  breaking it.
+- **The guest** that was given a key (`EndpointConfig::host_key`) ignores an ACCEPT without a right proof. A true one may still
+  come; if none does, the connection times out, and the detail says that what answered is not the host. A guest with no key
+  connects as before, also to a host of protocol 1.0. An older guest ignores the two fields.
+- **How the key gets to the guest**: on the network directory, over HTTPS (9.26), or in the full code, made to be copied:
+  `K7QM-2XA@relay.example.org#<43 characters>` (`LobbyModel::full_code`, `host_key.h`). The short code, made to be read
+  aloud, does not carry it: it is as safe as the relay is honest. Nor does a game found on the LAN.
+- Guests connect only to the host, so there is nobody else to identify. The host does not know who a guest is: that takes
+  accounts, which this project does not have.
+
+**Whom a player trusts, by the way they join.** Every connection is encrypted; what differs is how sure the guest is that the
+other end is the host it meant.
+
+| The guest joins by | Who could stand in for the host, and read and change the game |
+|---|---|
+| the directory's list, or a code looked up there | whoever runs that directory: it says which key is the host's. Nobody on the way: it is HTTPS |
+| the full code (`...#key`) | nobody, if the code came by a channel others cannot change |
+| the short code (`K7QM-2XA@relay`) | whoever runs the relay, and whoever can change the traffic on the way to it |
+| a game found on the LAN, or a typed address | anyone on that network, or on the way to that address |
+
+So the short code and the LAN are for people who trust the relay, or the network they are on: friends on a relay of their own,
+a home. On a network shared with strangers, or on an unknown relay, the full code is the one to send. A menu that shows the
+short code should offer the full one to copy beside it, and not call a LAN game or a short code verified.
+
+In every case the relay and the directory see the players' IP addresses, and so do the two players once they are direct
+(9.24 turns that off). The host runs the game and is believed about it: a player trusts the host they join. None of this
+protects from somebody who was given the code.
+
+Limits that came with it, after the audit of 2026-12-13: a place is kept for 256 sequenced message types per connection
+(`max_sequenced_types`), only of agreed types; a block's memory grows with what has arrived, not with the size it announces;
+a guest that connects and does not join within 10 s is closed; the LAN list holds 256 servers. A table from the host with a
+slot past 63, a slot given twice or an impossible member is dropped, and a Lockstep of more than 64 slots is refused. The hash
+of an address is keyed at random in each process, so nobody can choose addresses that fall together.
+
+Proof: `net_endpoint`: the right key connects, another does not; an ACCEPT with any one byte changed after its nonce, cut short,
+or made by another host that shows the right public key, does not connect; packets recorded at the start and sent again after
+40,000 others deliver nothing, hold nothing up and keep nothing alive; 1,000 made-up types leave 16 behind at a limit of 16.
+`net_relay`: 1,000 made-up addresses leave nothing, a wrong code too many is not answered. `net_lockstep`: made-up reports are
+refused and accuse nobody. `net_session`: the silent guest is closed, the made-up tables dropped. `net_lobby`: the full code, and one with another key.
+
+### 9.28 Starting together from a lobby: StartGate (2026-12-14)
+
+`Session::start` tells every member at once, but their games then load for different times, and a game that travels (a co-op
+campaign: every machine to the host's level) cannot begin before all are there. `rac::net::StartGate` (`start_gate.h`,
+capability `engine.start_gate`, service message 31) is made on every member at `kStarted`. Each says `here()` when it has loaded;
+the host opens the gate once the members of the start are all there, itself included, and tells everyone who is missing
+meanwhile, for a waiting line. A member that leaves is not waited for. After `limit_us` (60 s from the first one there) it opens
+without the late ones and names them: the game lets them in as late joiners (9.20) or drops them. What "here" means and what
+follows (a state transfer, a Lockstep) stay the game's. `LobbyModel::start_now` is a lobby's Start button: the host's own
+readiness is given by pressing it, and `not_ready()` names who is still waited for before that.
+
+Proof: `net_start_gate` (loss, delay and jitter: not open before all are there, the same missing members on every machine, one
+leaves, one never arrives, the host itself late, the host alone) and `net_lobby`.
+
+### 9.29 Out of sync: the host's state again (2026-12-14)
+
+Until now a mismatch of the state's hashes was only reported, and the machines played on apart. `Lockstep::resync()`, the
+host's, stops the stream at T, the first tick not complete, and tells every machine (a desync message, 19, that names no member, reliable: every number
+from 16 to 31 is taken; a guest of an older build only logs it). Every machine plays up to T. There the host is `holding()`, and the game hands out its state
+as to a drop-in's newcomer (9.20, 9.23): each guest sends its pages' hashes, gets the pages that differ, and checks the whole
+state's hash. `release()` then lets the stream go on. Hashes of ticks before T are dropped on both sides, so one divergence makes
+one resync and not one for each report on its way.
+
+When to ask is the game's: rac1 asks at the first mismatch, waits for a frame its state may go over at (in play, no dialogue
+stream), and waits longer each time when mismatches keep coming. A dedicated host has no state to give and refuses.
+Tests: `net_lockstep`, `test_resync` (one machine's state spoiled in the middle of a run with loss and jitter).

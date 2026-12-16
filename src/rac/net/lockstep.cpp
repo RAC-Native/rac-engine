@@ -12,18 +12,46 @@ enum : uint32_t {
     kGuestInputs = 16,  // guest -> host, unreliable: u32 the first complete tick it lacks, u32 first, u16 count, records
     kHostInputs = 17,   // host -> guest, unreliable: u32 the first of its ticks the host lacks, u32 first, u16 count, ticks
     kChecksum = 18,     // guest -> host, reliable: u32 tick, u64 hash
-    kDesync = 19,       // host -> guests, reliable: u32 tick, u8 member
+    kDesync = 19,       // host -> guests, reliable: u32 tick, u8 member; member kNoMember: not a mismatch but the tick the host
+                        // holds at to give its state again (resync, online.md 9.29)
     kEarlyInputs = 20,  // host -> guests, unreliable: u32 first, u16 count, per tick: u64 slots known, their records
     kClock = 21,        // host -> guests, unreliable, ten a second: f64 the host's clock in ticks when sent
     kSlotAdded = 22,    // host -> guests, reliable (to the newcomer also repeated until its inputs come): u32 tick, u8 member,
                         // u8 count, its slots (drop-in, online.md 9.20)
+    kRoom = 23,         // a room's message (LockstepConfig::room, online.md 9.21 F2): u8 room, u8 the inner type (16 .. 22),
+                        // its body; between the room's members (through the session's host when it is not one of them)
 };
 constexpr uint64_t kClockEveryUs = 100'000;
+// (the input messages: sent at once when anything in them changed, else again at most this often. A machine waiting
+// in a loop calls update() thousands of times a second: 35 000 datagrams a second from a guest receiving the host's state,
+// online.md 9.25)
+constexpr uint64_t kResendEveryUs = 4'000;
+constexpr uint32_t kHashesKept = 64;  // checksums kept each way
 constexpr uint32_t kAhead = 4096;  // ticks accepted ahead of the first one missing (more: a broken or hostile peer)
 
 }  // namespace
 
-Lockstep::Lockstep(Session& session, LockstepConfig config) : session_(session), config_(config), host_(session.is_host()) {
+bool Lockstep::send_(uint8_t to, Channel channel, uint32_t type, const void* data, size_t size) {
+    if (config_.room == 0) return session_.send(to, channel, type, data, size);
+    std::vector<uint8_t> body;
+    Writer w(body);
+    w.u8(config_.room);
+    w.u8(static_cast<uint8_t>(type));
+    w.bytes(data, size);
+    return session_.send(to, channel, kRoom, body.data(), body.size());
+}
+
+bool Lockstep::send_all(Channel channel, uint32_t type, const void* data, size_t size) {
+    if (config_.room == 0) return session_.send(kAllMembers, channel, type, data, size);
+    bool any = false;  // (a room's host: to each member of the room, not the session's others)
+    for (const Remote& rm : remotes_)
+        if (!rm.gone && rm.member != kNoMember) any = send_(rm.member, channel, type, data, size) || any;
+    return any;
+}
+
+Lockstep::Lockstep(Session& session, LockstepConfig config)
+    : session_(session), config_(config),
+      host_(config.room == 0 ? session.is_host() : session.member() == config.room_host) {
     const Roster& r = session_.roster();
     if (r.phase != Roster::Phase::kRunning) error_ = "the session has not started";
     if (config_.input_size == 0 || config_.input_size > 255) error_ = "input_size is 1 .. 255";
@@ -33,13 +61,23 @@ Lockstep::Lockstep(Session& session, LockstepConfig config) : session_(session),
     if (!required) error_ = "the session's Hello must require engine.lockstep";
     for (const SessionPlayer& p : r.players) slots_ = std::max<size_t>(slots_, p.slot + 1u);
     slots_ = std::max(slots_, config_.capacity);
+    if (slots_ > kMaxPlayers) error_ = "more than 64 slots";  // (a tick's slots are the bits of a u64)
     if (session_.joined_running() && config_.capacity == 0) error_ = "drop-in needs LockstepConfig::capacity";
     if (slots_ * config_.input_size + 16 > kMaxMessageSize) error_ = "a tick's inputs do not fit one message";
     for (const SessionPlayer* p : r.of_member(session_.member())) local_slots_.push_back(p->slot);
     if (local_slots_.empty() && !host_) error_ = "this machine has no player in the table";
     if (config_.lead < config_.delay) config_.lead = config_.delay;
     if (!error_.empty()) return;
-    if (!host_ && session_.joined_running()) {  // (drop-in: nothing until the host's slot event names this machine's tick)
+    if (config_.room != 0) {
+        if (config_.capacity == 0) error_ = "a room needs LockstepConfig::capacity";
+        if (session_.member() == kNoMember) error_ = "a room needs this machine's member number";
+        if (!host_ && !config_.room_join &&
+            std::find(config_.room_members.begin(), config_.room_members.end(), session_.member()) == config_.room_members.end())
+            error_ = "this machine is not among the room's members";
+        if (!error_.empty()) return;
+    }
+    const bool joining = config_.room != 0 ? config_.room_join : session_.joined_running();
+    if (!host_ && joining) {  // (drop-in: nothing until the host's slot event names this machine's tick)
         awaiting_ = true;
         return;
     }
@@ -48,9 +86,14 @@ Lockstep::Lockstep(Session& session, LockstepConfig config) : session_(session),
     complete_upto_ = input_tick_ = host_acked_ = config_.delay;
     if (host_) {
         std::vector<uint8_t> members;
-        for (const SessionPlayer& p : r.players)
-            if (p.member != kHostMember && std::find(members.begin(), members.end(), p.member) == members.end())
-                members.push_back(p.member);
+        if (config_.room != 0) {  // (a room: its members only, the room's host not among its remotes)
+            for (uint8_t m : config_.room_members)
+                if (m != session_.member() && std::find(members.begin(), members.end(), m) == members.end()) members.push_back(m);
+        } else {
+            for (const SessionPlayer& p : r.players)
+                if (p.member != kHostMember && std::find(members.begin(), members.end(), p.member) == members.end())
+                    members.push_back(p.member);
+        }
         for (uint8_t m : members) {
             Remote rm;
             rm.member = m;
@@ -156,7 +199,7 @@ void Lockstep::send_early() {
     body[count_at] = static_cast<uint8_t>(count);
     body[count_at + 1] = static_cast<uint8_t>(count >> 8);
     for (const Remote& rm : remotes_)
-        if (!rm.gone && session_.send(rm.member, Channel::kUnreliable, kEarlyInputs, body.data(), body.size()))
+        if (!rm.gone && send_(rm.member, Channel::kUnreliable, kEarlyInputs, body.data(), body.size()))
             ++stats_.messages_sent;
 }
 
@@ -180,9 +223,10 @@ void Lockstep::report_checksum(uint32_t tick, uint64_t hash) {
         Writer w(body);
         w.u32(tick);
         w.u64(hash);
-        session_.send(kHostMember, Channel::kReliable, kChecksum, body.data(), body.size());
+        send_(host_member(), Channel::kReliable, kChecksum, body.data(), body.size());
         return;
     }
+    if (tick < resync_tick_) return;  // (before the state the host is about to give: known to differ)
     host_hashes_[tick] = hash;
     auto it = guest_hashes_.find(tick);
     if (it == guest_hashes_.end()) return;
@@ -193,7 +237,7 @@ void Lockstep::report_checksum(uint32_t tick, uint64_t hash) {
             Writer w(body);
             w.u32(tick);
             w.u8(member);
-            session_.send(kAllMembers, Channel::kReliable, kDesync, body.data(), body.size());
+            send_all(Channel::kReliable, kDesync, body.data(), body.size());
         }
     guest_hashes_.erase(it);
 }
@@ -203,6 +247,41 @@ bool Lockstep::poll_desync(uint32_t& tick, uint8_t& member) {
     tick = desyncs_.front().first;
     member = desyncs_.front().second;
     desyncs_.pop_front();
+    return true;
+}
+
+bool Lockstep::resync() {
+    if (!host_ || !valid() || local_slots_.empty() || hold_from_ != kNoHold) return false;
+    const uint32_t t = complete_upto_;
+    hold_from_ = t;
+    resync_from(t);
+    std::vector<uint8_t> body;
+    Writer w(body);
+    w.u32(t);
+    w.u8(kNoMember);
+    send_all(Channel::kReliable, kDesync, body.data(), body.size());
+    return true;
+}
+
+void Lockstep::resync_from(uint32_t tick) {
+    resync_tick_ = tick;
+    resyncs_.push_back(tick);
+    host_hashes_.clear();  // (every one is of a tick before it)
+    guest_hashes_.clear();
+    desyncs_.clear();
+}
+
+std::vector<uint8_t> Lockstep::resync_members() const {
+    std::vector<uint8_t> out;
+    for (const Remote& rm : remotes_)
+        if (!rm.gone && rm.member != kNoMember && rm.from < resync_tick_) out.push_back(rm.member);
+    return out;
+}
+
+bool Lockstep::poll_resync(uint32_t& tick) {
+    if (resyncs_.empty()) return false;
+    tick = resyncs_.front();
+    resyncs_.pop_front();
     return true;
 }
 
@@ -252,10 +331,32 @@ void Lockstep::member_joined(uint8_t member) {
             for (uint8_t sl : remotes_[i].slots) slot_remote_[sl] = static_cast<int>(i);
     if (config_.hold_on_join) hold_from_ = hold_from_ == kNoHold ? t : std::min(hold_from_, t);
     const std::vector<uint8_t> body = slot_added_body(t, member, slots);
-    session_.send(kAllMembers, Channel::kReliable, kSlotAdded, body.data(), body.size());
+    send_all(Channel::kReliable, kSlotAdded, body.data(), body.size());
     joiners_.push_back({member, t, slots, now_});
     slot_seen_.push_back({t, member});
     slot_events_.push_back({t, member, slots});
+}
+
+bool Lockstep::admit(uint8_t member) {
+    if (!host_ || !valid() || config_.room == 0 || member == session_.member() || session_.roster().of_member(member).empty())
+        return false;
+    for (const Remote& rm : remotes_)
+        if (rm.member == member && !rm.gone) return false;  // (already in)
+    member_joined(member);
+    return valid();
+}
+
+bool Lockstep::dismiss(uint8_t member) {
+    if (!host_ || !valid() || config_.room == 0) return false;
+    bool any = false;
+    for (Remote& rm : remotes_)
+        if (rm.member == member && !rm.gone) {
+            rm.gone = true;
+            rm.gone_from = rm.next_needed;  // (as a member that left the session: zeros from its first missing tick)
+            any = true;
+        }
+    if (any) host_complete();
+    return any;
 }
 
 void Lockstep::release() {
@@ -286,11 +387,19 @@ void Lockstep::update(uint64_t now) {
     SessionEvent e;
     while (session_.poll(e)) {
         if (e.kind == SessionEvent::Kind::kMessage && e.type >= kFirstServiceMessageType &&
-            e.type <= kLastServiceMessageType) {
-            if (valid()) on_message(e);
+            e.type <= kLastLockstepMessageType) {  // (24 .. 27, Progress's, go on to the game: progress.h)
+            if (!valid()) continue;
+            if (config_.room == 0) {
+                if (e.type != kRoom) on_message(e);  // (another machine's room: not this stream)
+            } else if (e.type == kRoom && e.data.size() >= 2 && e.data[0] == config_.room) {
+                SessionEvent inner = e;  // (the room's own: unwrapped; any other room's, or the session's stream, dropped)
+                inner.type = e.data[1];
+                inner.data.assign(e.data.begin() + 2, e.data.end());
+                if (inner.type >= kFirstServiceMessageType && inner.type < kRoom) on_message(inner);
+            }
             continue;
         }
-        if (e.kind == SessionEvent::Kind::kMemberJoined && host_ && valid()) member_joined(e.member);
+        if (e.kind == SessionEvent::Kind::kMemberJoined && host_ && valid() && config_.room == 0) member_joined(e.member);
         if (e.kind == SessionEvent::Kind::kMemberLeft && host_) {
             for (Remote& rm : remotes_)
                 if (rm.member == e.member && !rm.gone) {
@@ -315,7 +424,7 @@ void Lockstep::update(uint64_t now) {
             if (now_ - j.last_sent >= kClockEveryUs) {
                 j.last_sent = now_;
                 const std::vector<uint8_t> body = slot_added_body(j.tick, j.member, j.slots);
-                session_.send(j.member, Channel::kReliable, kSlotAdded, body.data(), body.size());
+                send_(j.member, Channel::kReliable, kSlotAdded, body.data(), body.size());
             }
             ++i;
         }
@@ -343,7 +452,7 @@ void Lockstep::on_message(const SessionEvent& e) {
         }
         while (rm->inputs.count(rm->next_needed)) ++rm->next_needed;
         host_complete();
-    } else if (!host_ && e.type == kHostInputs && e.member == kHostMember) {
+    } else if (!host_ && e.type == kHostInputs && e.member == host_member()) {
         const uint32_t acked = r.u32();
         const uint32_t first = r.u32();
         const uint16_t count = r.u16();
@@ -357,7 +466,7 @@ void Lockstep::on_message(const SessionEvent& e) {
             complete_[t].assign(rec, rec + each);
         }
         while (complete_.count(complete_upto_)) ++complete_upto_;
-    } else if (!host_ && e.type == kEarlyInputs && e.member == kHostMember) {
+    } else if (!host_ && e.type == kEarlyInputs && e.member == host_member()) {
         uint32_t t = r.u32();
         const uint16_t count = r.u16();
         for (uint16_t i = 0; i < count && r.ok(); ++i, ++t) {
@@ -374,7 +483,7 @@ void Lockstep::on_message(const SessionEvent& e) {
                 x.mask |= uint64_t{1} << s;
             }
         }
-    } else if (!host_ && e.type == kClock && e.member == kHostMember) {
+    } else if (!host_ && e.type == kClock && e.member == host_member()) {
         double host_clock = 0;
         const uint64_t bits = r.u64();
         if (!r.ok()) return;
@@ -391,16 +500,25 @@ void Lockstep::on_message(const SessionEvent& e) {
     } else if (host_ && e.type == kChecksum) {
         const uint32_t tick = r.u32();
         const uint64_t hash = r.u64();
-        if (!r.ok() || !checksum_due(tick)) return;
+        if (!r.ok() || !checksum_due(tick) || tick < resync_tick_) return;
+        // (a guest simulates only what this host completed; and one older than the hashes kept has nothing to meet)
+        Remote* from = nullptr;
+        for (Remote& rm : remotes_)
+            if (rm.member == e.member && !rm.gone) from = &rm;
+        if (!from || tick < from->next_checksum || tick >= complete_upto_ ||
+            complete_upto_ - tick > uint64_t{kHashesKept} * config_.checksum_interval) {
+            ++stats_.checksums_refused;
+            return;
+        }
+        from->next_checksum = tick + 1;
         auto own = host_hashes_.find(tick);
         if (local_slots_.empty()) {
             // a dedicated host: once every live guest has reported, the members whose hash is not the majority's (on a
             // tie, every member) are named
             auto& seen = guest_hashes_[tick];
-            seen.push_back({e.member, hash});
-            size_t live = 0;
-            for (const Remote& rm : remotes_) live += !rm.gone;
-            if (seen.size() < live) return;
+            seen[e.member] = hash;
+            for (const Remote& rm : remotes_)
+                if (!rm.gone && !seen.count(rm.member)) return;
             std::map<uint64_t, size_t> votes;
             for (auto& [m, h] : seen) ++votes[h];
             if (votes.size() > 1) {
@@ -422,21 +540,21 @@ void Lockstep::on_message(const SessionEvent& e) {
                     Writer w(body);
                     w.u32(tick);
                     w.u8(m);
-                    session_.send(kAllMembers, Channel::kReliable, kDesync, body.data(), body.size());
+                    send_all(Channel::kReliable, kDesync, body.data(), body.size());
                 }
             }
             guest_hashes_.erase(tick);
         } else if (own == host_hashes_.end()) {
-            guest_hashes_[tick].push_back({e.member, hash});
+            guest_hashes_[tick][e.member] = hash;
         } else if (own->second != hash) {
             desyncs_.push_back({tick, e.member});
             std::vector<uint8_t> body;
             Writer w(body);
             w.u32(tick);
             w.u8(e.member);
-            session_.send(kAllMembers, Channel::kReliable, kDesync, body.data(), body.size());
+            send_all(Channel::kReliable, kDesync, body.data(), body.size());
         }
-    } else if (!host_ && e.type == kSlotAdded && e.member == kHostMember) {
+    } else if (!host_ && e.type == kSlotAdded && e.member == host_member()) {
         SlotEvent se;
         se.tick = r.u32();
         se.member = r.u8();
@@ -456,18 +574,47 @@ void Lockstep::on_message(const SessionEvent& e) {
         }
         slot_seen_.push_back({se.tick, se.member});
         slot_events_.push_back(std::move(se));
-    } else if (!host_ && e.type == kDesync && e.member == kHostMember) {
+    } else if (!host_ && e.type == kDesync && e.member == host_member()) {
         const uint32_t tick = r.u32();
         const uint8_t member = r.u8();
-        if (r.ok()) desyncs_.push_back({tick, member});
+        if (!r.ok()) return;
+        if (member != kNoMember) desyncs_.push_back({tick, member});
+        else if (tick >= tick_) resync_from(tick);
     }
+}
+
+uint64_t Lockstep::send_signature() const {
+    // what the input messages would say: changed, they are sent now
+    uint64_t h = 0x9e3779b97f4a7c15ull;
+    auto mix = [&h](uint64_t v) { h = (h ^ v) * 0x100000001b3ull; };
+    mix(complete_upto_);
+    mix(input_tick_);
+    mix(host_acked_);
+    mix(own_.empty() ? 0 : own_.rbegin()->first + 1);
+    for (const Remote& rm : remotes_) {
+        mix(rm.member);
+        mix(rm.gone ? 1 : 0);
+        mix(rm.next_needed);
+        mix(rm.acked);
+        mix(rm.inputs.empty() ? 0 : rm.inputs.rbegin()->first + 1);
+    }
+    mix(early_.size());
+    return h;
 }
 
 void Lockstep::send_inputs() {
     const size_t n = config_.input_size;
     std::vector<uint8_t> body;
     if (awaiting_) return;
+    const uint64_t sig = send_signature();
+    const bool due = !sent_once_ || sig != last_sent_sig_ || now_ - last_sent_us_ >= kResendEveryUs;
+    if (due) {
+        sent_once_ = true;
+        last_sent_sig_ = sig;
+        last_sent_us_ = now_;
+    }
     if (!host_) {
+        if (!due) return;
         // this machine's records from the first the host lacks, as many as fit
         const size_t each = local_slots_.size() * n;
         const uint32_t room = static_cast<uint32_t>((kMaxMessageSize - 10) / each);
@@ -481,13 +628,13 @@ void Lockstep::send_inputs() {
             const std::vector<uint8_t>& rec = own_.at(t);
             w.bytes(rec.data(), rec.size());
         }
-        if (session_.send(kHostMember, Channel::kUnreliable, kGuestInputs, body.data(), body.size())) ++stats_.messages_sent;
+        if (send_(host_member(), Channel::kUnreliable, kGuestInputs, body.data(), body.size())) ++stats_.messages_sent;
         return;
     }
     const size_t each = slots_ * n;
     const uint32_t room = static_cast<uint32_t>((kMaxMessageSize - 10) / each);
     for (const Remote& rm : remotes_) {
-        if (rm.gone) continue;
+        if (rm.gone || !due) continue;
         body.clear();
         const uint32_t first = rm.acked;
         const uint32_t count = complete_upto_ > first ? std::min(complete_upto_ - first, room) : 0;
@@ -499,9 +646,9 @@ void Lockstep::send_inputs() {
             const std::vector<uint8_t>& rec = complete_.at(t);
             w.bytes(rec.data(), rec.size());
         }
-        if (session_.send(rm.member, Channel::kUnreliable, kHostInputs, body.data(), body.size())) ++stats_.messages_sent;
+        if (send_(rm.member, Channel::kUnreliable, kHostInputs, body.data(), body.size())) ++stats_.messages_sent;
     }
-    if (config_.forward_early) send_early();
+    if (config_.forward_early && due) send_early();
     if (now_ - last_clock_sent_ >= kClockEveryUs || last_clock_sent_ == 0) {
         last_clock_sent_ = now_ ? now_ : 1;
         const double c = clock_ticks(now_);
@@ -511,7 +658,7 @@ void Lockstep::send_inputs() {
         Writer w(body);
         w.u64(bits);
         for (const Remote& rm : remotes_)
-            if (!rm.gone && session_.send(rm.member, Channel::kUnreliable, kClock, body.data(), body.size())) ++stats_.messages_sent;
+            if (!rm.gone && send_(rm.member, Channel::kUnreliable, kClock, body.data(), body.size())) ++stats_.messages_sent;
     }
 }
 
@@ -526,9 +673,9 @@ void Lockstep::trim() {
     own_.erase(own_.begin(), own_.lower_bound(keep_own));
     for (Remote& rm : remotes_) rm.inputs.erase(rm.inputs.begin(), rm.inputs.lower_bound(complete_upto_));
     early_.erase(early_.begin(), early_.lower_bound(complete_upto_));
-    // (the last 64 hashes each way: a guest's report later than that is not compared)
-    while (host_hashes_.size() > 64) host_hashes_.erase(host_hashes_.begin());
-    while (guest_hashes_.size() > 64) guest_hashes_.erase(guest_hashes_.begin());
+    // (a guest's report later than that is not compared)
+    while (host_hashes_.size() > kHashesKept) host_hashes_.erase(host_hashes_.begin());
+    while (guest_hashes_.size() > kHashesKept) guest_hashes_.erase(guest_hashes_.begin());
 }
 
 }  // namespace rac::net

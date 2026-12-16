@@ -37,7 +37,7 @@ The main menu gets **Multiplayer** (single player stays as it is). It offers:
    (2 .. the game's `kMaxPlayers`), and who can join:
    - **LAN only**: no relay;
    - **Friends with the code** (the default): the relay, plus LAN;
-   - **(later)** listed on a matchmaking server.
+   - **Everyone**: the same, and on the public list of the network the player chose (online.md 9.26).
 
    Optional: a password (a required capability, so a wrong one is refused in the handshake with its own message).
 2. **Opening**: "Opening the game…" while the port is opened and the relay registers (usually under a second). If the
@@ -194,3 +194,10 @@ in rac1's debug tools drives the same model in a window.
   15-byte record of online-n0.md, a state transfer from the host (the pages that differ, `Session::send_block`), the
   desync check every 60 frames; rac1's one hero steered by the host's pad or every pad (the lobby's Driver).
 - **Not yet**: the games' menus.
+
+## 8. Typing with a pad (2026-12-14)
+
+`rac::net::TextPad` (`text_pad.h`) is an on-screen keyboard without the drawing: the keys for a code (Crockford's 32 letters, the
+dash put in by itself), an address or a name, the cursor, press, erase, shift, paste, and whether the text is worth confirming.
+A real keyboard types into the same text, so a game shows the keys only to a player who is using a controller. Each game draws it
+with its own letters and frames. Proof: `net_text_pad`.

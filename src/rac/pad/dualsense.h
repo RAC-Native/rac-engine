@@ -28,7 +28,8 @@
 // - Windows: the HID device (SetupAPI and hid.dll, loaded when first needed), WriteFile with the device's output
 //   report length; XInput stays for the Xbox pads;
 // - (testing) <prefix>DUALSENSE_OUT=<file> (RAC_ENV("DUALSENSE_OUT"): RAC3_DUALSENSE_OUT in rac3): the reports appended
-//   to that file instead (USB layout), and a DualSense taken as connected, in headless runs too.
+//   to that file instead (USB layout), and a DualSense taken as connected, in headless runs too (device_open's second
+//   pad of a model on: <file>.1, <file>.2, ...).
 
 //
 // The input, on Windows over Bluetooth (#191). The pad starts in its simple mode (input report 0x01). An output report
@@ -61,7 +62,21 @@ struct State {
     bool lightbar = false;         // the light bar's colour sent (valid_flag1 0x04)
     uint8_t red = 0, green = 0, blue = 0;
     bool vibration_v2 = true;      // the firmware's rumble (valid_flag2 0x04), else the old one (valid_flag0 0x01)
+    bool motors = true;            // the actuators sent (false: the light only, whatever drives the pad's rumble left alone)
+    bool player_leds_on = false;   // the player LEDs sent (valid_flag1 0x10; a DualShock 4 has none)
+    uint8_t player_leds = 0;       // their pattern (bits 0..4, left to right; player_pattern)
 };
+
+// A pad's device of its own (pad_lights.h: more than one pad at a time): the same reports as open / write / close, for the
+// `nth` (0 the first) present pad with GLFW's GUID `guid`, a DualSense or a DualShock 4. Several pads of one model are
+// told apart only by their order (the system's hidraw nodes / HID interfaces, then GLFW's joysticks): usually the same.
+struct Device;
+Device* device_open(const std::string& guid, int nth);
+// the report for `s` (a DualShock 4: its motors and light bar only) written when it differs from the last one
+bool device_write(Device* d, const State& s, bool now = false);  // (`now`: as write's)
+void device_close(Device* d);
+// its light bar's colour before the game took it
+void device_neutral(const Device* d, uint8_t& r, uint8_t& g, uint8_t& b);
 
 constexpr size_t kUsbSize = 63, kBtSize = 78;
 
@@ -82,6 +97,16 @@ void report_bt(const State& s, uint8_t seq, uint8_t* out);
 
 // orig: (host) whether GLFW's GUID `guid` is a DualSense (Sony 054c, product 0ce6, or 0df2 the Edge)
 bool is_dualsense(const std::string& guid);
+// orig: (host) whether it is a DualShock 4 (Sony 054c, product 05c4, 09cc, or 0ba0 the wireless adaptor)
+bool is_dualshock4(const std::string& guid);
+// orig: (host) the player LEDs' pattern for player `n` (1..5, as the PS5's and hid-playstation's), 0 for others
+uint8_t player_pattern(int n);
+// orig: (host) a DualShock 4's reports: USB 0x05 (32 bytes: [1..31] its common part), Bluetooth 0x11 (78 bytes:
+// [1] 0xc0 the HID and CRC flags, [3..33] the common part, [74..77] the CRC-32 of 0xa2 and bytes 0..73). The common part:
+// +0 valid_flag0 (0x01 the motors, 0x02 the light bar), +3 the right (weak) motor, +4 the left (strong), +5..+7 the colour
+constexpr size_t kDs4UsbSize = 32;
+void report_ds4_usb(const State& s, uint8_t* out);
+void report_ds4_bt(const State& s, uint8_t* out);
 
 // orig: (host) the DualSense whose GLFW GUID is `guid` opened: false when there is no such device or no access (the
 // reason logged once a pad)

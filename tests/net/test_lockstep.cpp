@@ -3,6 +3,7 @@
 // each player gave; a machine whose sim goes wrong is found by the checksums; a member who leaves does not stop the others.
 #include <rac/net/lockstep.h>
 
+#include <algorithm>
 #include <cstring>
 #include <memory>
 
@@ -213,6 +214,42 @@ void test_dedicated() {
     CHECK(named);
 }
 
+void test_made_up_checksums(bool dedicated) {
+    // a guest that reports hashes of ticks nobody has played, of the same tick again and of one long gone: none is kept, none
+    // counts, and the others are not accused
+    World w(17);
+    w.lobby(dedicated);
+    if (dedicated) w.m[0].alive = false;
+    auto run = [&](size_t ticks) {
+        for (int f = 0; f < 3000 && w.min_ticks() < ticks; ++f) {
+            if (dedicated) w.m[0].ls->update(w.now + kStep);
+            w.frame();
+        }
+    };
+    run(100);
+    Session& hostile = *w.m[2].session;
+    auto report = [&](uint32_t tick) {
+        std::vector<uint8_t> body;
+        Writer b(body);
+        b.u32(tick);
+        b.u64(0xbadbadbad);
+        CHECK(hostile.send(kHostMember, Channel::kReliable, 18, body.data(), body.size()));  // kChecksum
+    };
+    for (uint32_t i = 1; i <= 100; ++i) report(1'000'020 + 30 * i);
+    for (uint32_t i = 0; i < 100; ++i) report(30 * (i % 3));
+    run(300);
+    LockstepConfig many{1, 4, 30};
+    many.capacity = 65;
+    CHECK(!Lockstep(*w.m[0].session, many).valid());  // (a tick's slots are the bits of a u64)
+    many.capacity = 64;
+    CHECK(Lockstep(*w.m[0].session, many).valid());
+    CHECK(w.m[0].ls->stats().checksums_refused == 200);
+    uint32_t dt;
+    uint8_t dm;
+    CHECK(!w.m[0].ls->poll_desync(dt, dm));
+    for (auto& x : w.m) CHECK(x.desyncs.empty());
+}
+
 void test_desync() {
     World w(11);
     w.lobby();
@@ -246,6 +283,51 @@ void test_leave() {
     for (size_t t = 0; t < 200 && before; ++t) before = w.m[0].hashes[t] == ref[t];
     CHECK(before);
     CHECK(w.m[0].desyncs.empty() && w.m[1].desyncs.empty());
+}
+
+// out of sync (online.md 9.29): machine `bad`'s state goes wrong at tick 200 of 600. The host asks once, every machine stops at
+// the same T, the others take the host's state there (here: a copy of its sim), and no later tick is out of sync.
+void test_resync(uint64_t seed, int bad) {
+    World w(seed);
+    w.lobby();
+    w.net.set_conditions({20'000, 10'000, 0.05, 0.02});
+    w.m[static_cast<size_t>(bad)].corrupt_at = 200;
+    CHECK(!w.m[1].ls->resync());  // (a guest does not decide)
+    std::vector<uint32_t> at(3, 0);
+    int asked = 0;
+    size_t seen = 0;
+    bool released = false;
+    for (int f = 0; f < 6000 && w.min_ticks() < 600; ++f) {
+        w.frame();
+        if (asked == 0 && w.m[0].desyncs.size() > seen) {
+            CHECK(w.m[0].ls->resync());
+            CHECK(!w.m[0].ls->resync());  // (one at a time)
+            CHECK(w.m[0].ls->resync_members().size() == 2);
+            ++asked;
+            for (auto& x : w.m) x.desyncs.clear();
+        }
+        for (size_t i = 0; i < 3; ++i) {
+            uint32_t t = 0;
+            while (w.m[i].ls->poll_resync(t)) {
+                CHECK(at[i] == 0);
+                at[i] = t;
+            }
+        }
+        if (asked == 1 && !released && at[1] != 0 && at[2] != 0 && w.m[0].ls->holding() && w.m[1].ls->tick() == at[0] &&
+            w.m[2].ls->tick() == at[0]) {
+            for (size_t i = 1; i < 3; ++i) *w.m[i].sim = *w.m[0].sim, w.m[i].desyncs.clear();
+            w.m[0].ls->release();
+            released = true;
+        }
+    }
+    CHECK(asked == 1 && released);
+    if (!released) return;
+    CHECK(at[0] > 200 && at[1] == at[0] && at[2] == at[0]);
+    CHECK(w.min_ticks() >= 600);
+    for (auto& x : w.m) CHECK(x.desyncs.empty());
+    bool same = true;
+    for (size_t t = at[0]; t < 600 && same; ++t) same = w.m[1].hashes[t] == w.m[0].hashes[t] && w.m[2].hashes[t] == w.m[0].hashes[t];
+    CHECK(same);
 }
 
 // drop-in (online.md 9.20): a fourth machine joins the running game at about tick 300 of 600. The host holds the stream at
@@ -372,11 +454,32 @@ void test_drop_in(uint64_t seed, bool reuse) {
 
 }  // namespace
 
+// a machine that calls update() in a tight loop while nothing changes (a guest waiting for the host's state, rac1's
+// flood, online.md 9.25): its input messages go out again at most every 4 ms, not on every call; the play then goes on
+void test_wait_loop_quiet() {
+    World w(21);
+    w.lobby();
+    for (int f = 0; f < 60; ++f) w.frame();
+    const uint64_t before = w.m[1].ls->stats().messages_sent;
+    for (int i = 0; i < 20000; ++i) w.m[1].ls->update(w.now + static_cast<uint64_t>(i) * 5);  // (100 ms in 5 us calls)
+    const uint64_t sent = w.m[1].ls->stats().messages_sent - before;
+    CHECK(sent <= 30);
+    if (sent > 30) std::fprintf(stderr, "a waiting guest sent %llu messages in 100 ms\n", static_cast<unsigned long long>(sent));
+    w.now += 100'000;
+    for (int f = 0; f < 600 && w.min_ticks() < 300; ++f) w.frame();
+    CHECK(w.min_ticks() >= 300);
+    for (auto& x : w.m) CHECK(x.desyncs.empty());
+}
+
 int main() {
+    test_wait_loop_quiet();
     for (uint64_t seed : {1ull, 2ull, 3ull}) test_in_sync(seed);
+    test_made_up_checksums(false);
+    test_made_up_checksums(true);
     test_desync();
     test_leave();
     test_dedicated();
+    for (uint64_t seed = 51; seed < 55; ++seed) test_resync(seed, static_cast<int>(seed % 3));
     test_drop_in(41, false);
     test_drop_in(42, true);
     return finish("net_lockstep");

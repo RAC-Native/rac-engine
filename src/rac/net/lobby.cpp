@@ -48,11 +48,13 @@ void LobbyModel::finish(LobbyEnd::Why why, Reason reason, std::string detail) {
     ++revision_;
 }
 
-SessionConfig LobbyModel::session_config(std::vector<std::string> names) const {
+SessionConfig LobbyModel::session_config(std::vector<std::string> names, const std::optional<HostKey>& key) const {
     SessionConfig c;
     c.endpoint.hello = config_.hello;
     c.endpoint.seed = config_.seed;
+    c.endpoint.host_key = key;
     c.local_names = std::move(names);
+    c.local_looks = config_.local_looks;
     c.drop_in = config_.drop_in;
     return c;
 }
@@ -80,9 +82,10 @@ bool LobbyModel::host(const HostOptions& o, uint64_t now) {
             relay_problem_ = err.empty() ? "cannot resolve " + relay : err;
         } else {
             auto r = RelayTransport::host(std::move(t), at, config_.seed);
+            r->set_punching(config_.punching);
             relay_t_ = r.get();
             t = std::move(r);
-            host_relay_ = relay == config_.default_relay ? std::string() : relay;
+            host_relay_ = relay;
         }
     } else if (o.relay) {
         relay_problem_ = "no relay set";
@@ -137,14 +140,16 @@ bool LobbyModel::join_code(std::string_view text, std::vector<std::string> names
         return true;
     }
     pending_ = RelayTransport::join(std::move(t), at, c.session, config_.seed);
+    pending_->set_punching(config_.punching);
     relay_t_ = pending_.get();
     pending_names_ = std::move(names);
+    pending_key_ = c.key;
     state_ = LobbyState::kFinding;
     ++revision_;
     return true;
 }
 
-bool LobbyModel::join_address(const Address& at, std::vector<std::string> names, uint64_t now) {
+bool LobbyModel::join_address(const Address& at, std::vector<std::string> names, uint64_t now, const std::optional<HostKey>& key) {
     if (state_ != LobbyState::kIdle && state_ != LobbyState::kEnded) return false;
     reset();
     std::unique_ptr<Transport> t = config_.open(0);
@@ -152,7 +157,7 @@ bool LobbyModel::join_address(const Address& at, std::vector<std::string> names,
         finish(LobbyEnd::Why::kCannotOpen);
         return true;
     }
-    session_ = Session::join(std::move(t), session_config(std::move(names)), at, now);
+    session_ = Session::join(std::move(t), session_config(std::move(names), key), at, now);
     if (!session_->valid()) {
         finish(LobbyEnd::Why::kSession, Reason::kNone, session_->error());
         return true;
@@ -240,6 +245,27 @@ bool LobbyModel::start(uint64_t seed) {
     return true;
 }
 
+std::vector<LobbyRow> LobbyModel::not_ready() const {
+    std::vector<LobbyRow> r;
+    if (!session_) return r;
+    for (const SessionPlayer& p : session_->roster().players) {  // (the table itself: rows_ is the last update's)
+        if (p.ready || p.member == kHostMember) continue;
+        LobbyRow row;
+        row.name = p.name;
+        row.slot = p.slot;
+        row.member = p.member;
+        row.local = p.member == session_->member();
+        r.push_back(std::move(row));
+    }
+    return r;
+}
+
+bool LobbyModel::start_now(uint64_t seed) {
+    if (!is_host() || (state_ != LobbyState::kHosting && state_ != LobbyState::kOpening) || !not_ready().empty()) return false;
+    session_->set_ready(true);
+    return start(seed);
+}
+
 bool LobbyModel::kick(uint8_t member) { return is_host() && member != kHostMember && session_->kick(member); }
 
 void LobbyModel::leave(uint64_t now) {
@@ -256,7 +282,18 @@ bool LobbyModel::poll(SessionEvent& out) {
 
 std::string LobbyModel::code() const {
     if (!is_host() || !relay_t_ || !relay_t_->ready()) return {};
-    return format_code(relay_t_->code(), host_relay_);
+    return format_code(relay_t_->code(), host_relay_ == config_.default_relay ? std::string() : host_relay_);
+}
+
+std::string LobbyModel::full_code() const {
+    if (!is_host() || !relay_t_ || !relay_t_->ready()) return {};
+    const HostKey key = session_->endpoint().host_key();
+    return format_code(relay_t_->code(), host_relay_, &key);
+}
+
+std::optional<HostKey> LobbyModel::host_key() const {
+    if (!is_host()) return std::nullopt;
+    return session_->endpoint().host_key();
 }
 
 void LobbyModel::update(uint64_t now) {
@@ -271,7 +308,7 @@ void LobbyModel::update(uint64_t now) {
         pending_->poll(now);
         if (pending_->ready()) {
             const Address host = pending_->host_address();
-            session_ = Session::join(std::move(pending_), session_config(pending_names_), host, now);
+            session_ = Session::join(std::move(pending_), session_config(pending_names_, pending_key_), host, now);
             state_ = LobbyState::kConnecting;
             ++revision_;
         } else if (pending_->failed()) {
@@ -324,6 +361,7 @@ void LobbyModel::rebuild_rows() {
         for (const SessionPlayer& p : session_->roster().players) {
             LobbyRow r;
             r.name = p.name;
+            r.look = p.look;
             r.slot = p.slot;
             r.member = p.member;
             r.local = p.member == me;
@@ -338,7 +376,7 @@ void LobbyModel::rebuild_rows() {
         }
     }
     auto same = [](const LobbyRow& a, const LobbyRow& b) {
-        return a.name == b.name && a.slot == b.slot && a.member == b.member && a.local == b.local && a.ready == b.ready &&
+        return a.name == b.name && a.look == b.look && a.slot == b.slot && a.member == b.member && a.local == b.local && a.ready == b.ready &&
                a.host == b.host && a.ping_ms / 5 == b.ping_ms / 5 && a.direct == b.direct;  // (ping: in 5 ms steps)
     };
     if (rows.size() != rows_.size() || !std::equal(rows.begin(), rows.end(), rows_.begin(), same)) ++revision_;

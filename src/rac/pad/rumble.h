@@ -25,6 +25,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace rac::rumble {
 
@@ -39,11 +40,28 @@ struct Output {
     bool dualsense = false;           // the triggers and the light bar driven (Adaptive Triggers on)
     Trigger r2, l2;                   // their effects
     float health = -1.0f;             // the light bar: 0..1 the health's colour, below 0 the pad's own colour
+    int player = 0;                   // 1..4: a DualSense shows that player's colour and number instead (pad_lights.h;
+                                      // local multiplayer), whatever the Adaptive Triggers setting
 };
 
 // orig: (host) the pad with GLFW GUID `guid` ("" none: every motor stopped, the triggers and the light bar given back)
 // driven with `out`. Once a host frame, the main thread (headless too with <prefix>DUALSENSE_OUT: dualsense.h).
 void set(const std::string& guid, const Output& out);
+
+// Several pads at once, each with its own Output (a split screen's players): the `nth` (0 the first) present pad with
+// GLFW's GUID `guid`, told apart from its twins by order alone, as pad_lights does (dualsense.h device_open). A DualSense
+// and a DualShock 4 by their output reports (the light too: pad_lights.h is not used for them meanwhile), the others by the
+// force feedback of their own event device. Windows: XInput has no tie to GLFW's joysticks, so an XInput pad's motors are
+// still every XInput pad's.
+#define RAC_RUMBLE_PADS 1
+struct PadOutput {
+    std::string guid;
+    int nth = 0;
+    Output out;
+};
+// orig: (host) the pads of `pads` driven; one driven before and not in it given back (empty: all of them). Once a host
+// frame, the main thread, in place of set (called with "" first: one pad is never driven by both)
+void set_pads(const std::vector<PadOutput>& pads);
 
 // orig: (host) every motor stopped, the triggers and the light bar given back, the devices closed (the game's end)
 void shutdown();

@@ -24,7 +24,7 @@
 namespace rac::net {
 
 inline constexpr uint16_t kProtocolMajor = 1;
-inline constexpr uint16_t kProtocolMinor = 0;
+inline constexpr uint16_t kProtocolMinor = 1;  // 1: ACCEPT ends with the host's key and proof (online.md 9.27)
 
 inline constexpr uint32_t kMagic = 0x4e434152;  // "RACN", little-endian
 inline constexpr size_t kMaxPacketSize = 1200;  // below the IPv6 minimum MTU (1280) less the headers
@@ -51,6 +51,18 @@ inline bool is_session_message_type(uint32_t t) { return t >= kFirstSessionMessa
 inline constexpr uint32_t kFirstServiceMessageType = 16;
 inline constexpr uint32_t kLastServiceMessageType = 31;
 inline constexpr const char* kCapabilityLockstep = "engine.lockstep";
+// 16 .. 23 are Lockstep's (engine.lockstep); 24 .. 27 Progress's (progress.h: engine.progress, online.md 9.21)
+inline constexpr uint32_t kLastLockstepMessageType = 23;
+inline constexpr uint32_t kFirstProgressMessageType = 24;
+inline constexpr uint32_t kLastProgressMessageType = 27;
+inline constexpr const char* kCapabilityProgress = "engine.progress";
+// 28 .. 30 Presence's (presence.h: engine.presence, the session's directory of who is where, online.md 9.21 item 4)
+inline constexpr uint32_t kFirstPresenceMessageType = 28;
+inline constexpr uint32_t kLastPresenceMessageType = 30;
+inline constexpr const char* kCapabilityPresence = "engine.presence";
+// 31 StartGate's (start_gate.h: engine.start_gate, the members waited for after a lobby's start, online.md 9.28)
+inline constexpr uint32_t kStartGateMessageType = 31;
+inline constexpr const char* kCapabilityStartGate = "engine.start_gate";
 // drop-in (docs/online.md 9.20): a host admits a JOIN while the game runs only when the joiner and every member agreed it
 // (Session: the new member's kStart; Lockstep: message 22, a slot added at a tick)
 inline constexpr const char* kCapabilityDropIn = "engine.drop_in";
@@ -65,7 +77,7 @@ enum class PacketKind : uint8_t {
     kConnect = 1,     // client: its version, nonce and Hello, padded
     kChallenge = 2,   // server: the nonce and a cookie (no state kept on the server until it comes back)
     kConfirm = 3,     // client: the nonce, the cookie and the Hello again, padded
-    kAccept = 4,      // server: the nonce, the connection's id and its own Hello
+    kAccept = 4,      // server: the nonce, the connection's id, its own Hello, its key and the proof
     kRefuse = 5,      // server: why not (Reason), its version, a detail
     kData = 6,        // either side, connected: acks and messages
     kDisconnect = 7,  // either side: the connection's id and why
