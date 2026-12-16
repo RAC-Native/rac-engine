@@ -46,6 +46,8 @@ struct Hooks {
     static uint32_t list_get(uint32_t list, uint32_t i) { return ee_read<uint32_t>(list + i * 4); }
 };
 
+// The addresses are those of the levels docs/shared-collision.md names (NTSC; RAC2's $gp 0x1aeff0, RAC3's 0x1dc8b0, Deadlocked's
+// 0x22597f): a game whose data is elsewhere in its other images maps each constant in at().
 // The hit block (G::kHit): +0 the level's collision tree, +4 the joint cache's positions (8 x 0x800 bytes), +8 its keys, +0xc its
 // next slot, +0x10 the query's number, +0x14 the contact ring's next slot, +0x18 the last hit (Hit).
 struct Rac1 : Hooks {
@@ -58,7 +60,7 @@ struct Rac1 : Hooks {
 struct Rac2 : Hooks {
     static constexpr int kGame = 2;
     static constexpr uint32_t kHit = 0x001bf900, kMobyList = 0x001c3980, kContacts = 0x001c3b80, kGrid = 0x001def60;
-    static constexpr uint32_t kMobysPtr = 0x0016a16c, kHeroMeshPtr = 0x00169d90;
+    static constexpr uint32_t kMobysPtr = 0x001b255c, kHeroMeshPtr = 0x001b2180;
     static constexpr uint32_t kTriList = 0x001c4b80;  // (the list itself: 64 entries)
     static constexpr uint32_t kCollision = 0x98, kPrimsOff = 0x9c, kStamp = 0xa0, kContactSlot = 0xa8, kPoseKey = 0xac;
     static constexpr uint32_t kContactMoby = 0x38;
