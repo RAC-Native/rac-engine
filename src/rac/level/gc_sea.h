@@ -50,7 +50,7 @@ std::optional<Sea> find_sea(std::span<const std::uint8_t> memory, const SeaTable
 // Its surface as `view` sees it, added to what is there. Nothing from under the water: the original's is not drawn there either
 void make_sea(const Sea& sea, const scene::View& view, std::vector<scene::SurfaceVertex>& vertices, std::vector<scene::SurfaceBatch>& batches);
 
-// The sea on a device. One thread's, the device's
+// The sea on a device, and the other surfaces whose textures are the effects' (rac/level/gc_pools.h). One thread's, the device's
 class SeaDrawer {
 public:
     // `first`: rac/scene/shaders.h's `surface`; `slots`: the device's
@@ -58,8 +58,9 @@ public:
     ~SeaDrawer();
     SeaDrawer(const SeaDrawer&) = delete;
     SeaDrawer& operator=(const SeaDrawer&) = delete;
-    // As LevelDrawer::begin_frame; a sea (or null: none now) whose textures count in `textures`
-    bool begin_frame(int slot, const std::shared_ptr<const ParticleTextures>& textures, const Sea* sea, const scene::View& view, std::string& error);
+    // As LevelDrawer::begin_frame; a sea (or null: none now) whose textures count in `textures`, and surfaces that are drawn after it, theirs too
+    bool begin_frame(int slot, const std::shared_ptr<const ParticleTextures>& textures, const Sea* sea, const scene::View& view, std::string& error,
+                     std::span<const scene::SurfaceVertex> more = {}, std::span<const scene::SurfaceBatch> more_batches = {});
     // After what covers and the sky, before what mixes: it hides what is under it, by its depth
     bool draw(const scene::View& view) { return renderer_.draw(view); }
 
@@ -67,7 +68,7 @@ private:
     gpu::Device& device_;
     scene::SurfaceRenderer renderer_;
     std::shared_ptr<const ParticleTextures> textures_, refused_;
-    std::array<std::int32_t, 2> used_{-1, -1};  // what `images_` are made from
+    std::vector<std::int32_t> used_;  // what `images_` are made from
     std::vector<gpu::Image*> images_;
     std::vector<std::vector<gpu::Buffer*>> staging_;
     std::vector<scene::SurfaceVertex> vertices_;

@@ -144,6 +144,28 @@ What rac1's `mods_disc_file` and `mods_files` do, made general:
   on 200 random sets of mods: the same files and the same lines. Name parsing stays the caller's (rac1's textures read an
   upper-case hash too: `texture_mods.cpp` parses the names `list()` gives); there is no `keyed` policy.
 
+### What a setup makes, once (`rac/content/asset_pack.h`)
+
+The games' setups write a folder of files a level (`assets/generated/mrp`), and the levels repeat their models and textures: one of
+RAC3's models is there 51 times, the same but for the byte with the level's number. An asset pack is such a folder in one file that
+holds every piece of it once: files are cut where their content says, and a piece already there is not written again. No format is
+known to it; a file comes back byte for byte, and `pack_folder` reads them all back before the pack takes its place.
+
+| | files | in a folder | in a pack | made and checked |
+|---|---|---|---|---|
+| RAC1 | 3,497 | 669 MB | 400 MB | 1.9 s |
+| RAC2 | 275 | 400 MB | 283 MB | 1.1 s |
+| RAC3 | 7,426 | 1,223 MB | 587 MB | 2.7 s |
+| Deadlocked | 322 | 318 MB | 135 MB | 0.8 s |
+
+To take it: the setup ends with `pack_folder(dir, file)` and may then delete the folder; the loaders ask `AssetPack::read(name)` where they
+opened a file, after the mods' mounts (a loose file wins). `AssetPack::id` says when two levels' files are the same, for what is made from
+them to be kept from one level to the next.
+
+In memory nothing is repeated: one level is loaded at a time, and the native renderers read its models and textures from the level's own
+data, with no file of a setup's: 34 ms a level on average in RAC3 for its textures and its mobys, after the 30 of reading the disc.
+So a cache of models between levels was not made.
+
 ### L1: packages
 
 `mod.json` stays rac1's object; every field is optional, so every rac1 manifest is a valid package. Added fields:

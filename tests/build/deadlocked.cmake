@@ -29,8 +29,9 @@ set(RAC_KNOB_VK_RAY_TRACING 0)
 # own, so it takes rac3's forms; its FPU differences are the engine's knobs (the AArch64 FZ as rac1 / rac2, the testing switch
 # read once). Proposals until its gate runs them.
 if(NOT DEFINED RAC_GAME_PS2_GROUPS)
-    set(RAC_GAME_PS2_GROUPS xgkick ee_memory ee_interp vu_interp vu0 sif gs_state=rac3 ee_hw=rac3 ee_kernel=rac3 vu1=rac3 iop=rac3 movie=rac3 gs_emu=rac3 world)
+    set(RAC_GAME_PS2_GROUPS xgkick ee_memory ee_interp vu_interp vu0 sif memcard padlib gs_state=rac3 ee_hw=rac3 ee_kernel=rac3 vu1=rac3 iop=rac3 movie=rac3 gs_emu=rac3 world)
 endif()
+set(RAC_KNOB_MEMCARD_DOTS 0)
 set(RAC_KNOB_FPU_ARM_FZ 1)
 set(RAC_KNOB_FPU_NEAREST_ONCE 1)
 set(RAC_KNOB_EE_MMI_HALF 1)

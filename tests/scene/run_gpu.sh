@@ -6,7 +6,7 @@
 set -euo pipefail
 E=$(realpath "$1")/src; V=$(realpath "$2"); H=$(realpath "$3"); here=$(dirname "$(realpath "$0")")
 W=$(mktemp -d "${TMPDIR:-/tmp}/scene_gpu.XXXXXX"); trap 'rm -rf "${W:?}"' EXIT
-for s in world.vert world.frag object.vert shadow.vert shadow.frag sky.vert sky.frag effect.vert effect.frag surface.vert surface.frag ui.vert ui.frag; do glslc --target-env=vulkan1.2 -O "$E/rac/scene/shaders/$s" -o "$W/$s.spv"; done
+for s in world.vert world.frag object.vert shadow.vert shadow.frag sky.vert sky.frag effect.vert effect.frag surface.vert surface.frag surface_layers.vert surface_layers.frag ui.vert ui.frag; do glslc --target-env=vulkan1.2 -O "$E/rac/scene/shaders/$s" -o "$W/$s.spv"; done
 glslc --target-env=vulkan1.2 -O -DCUTOUT "$E/rac/scene/shaders/world.frag" -o "$W/world_cutout.frag.spv"
 glslc --target-env=vulkan1.2 -O -DFRINGE "$E/rac/scene/shaders/world.frag" -o "$W/world_fringe.frag.spv"
 glslc --target-env=vulkan1.2 -O -DTERRAIN "$E/rac/scene/shaders/world.vert" -o "$W/terrain.vert.spv"

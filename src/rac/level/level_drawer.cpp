@@ -72,7 +72,8 @@ bool LevelDrawer::load(int slot, const std::shared_ptr<const LevelModel>& model,
     return true;
 }
 
-bool LevelDrawer::begin_frame(int slot, const std::shared_ptr<const LevelModel>& model, std::span<const scene::Relit> relit, const scene::Wind& wind, std::string& error) {
+bool LevelDrawer::begin_frame(int slot, const std::shared_ptr<const LevelModel>& model, std::span<const scene::Relit> relit, const scene::Wind& wind, std::string& error,
+                              std::span<const scene::Moved> moved) {
     for (gpu::Buffer* b : staging_[static_cast<std::size_t>(slot)]) device_.destroy(b);
     staging_[static_cast<std::size_t>(slot)].clear();
     if (model == nullptr || model == refused_) return error.clear(), false;
@@ -80,7 +81,7 @@ bool LevelDrawer::begin_frame(int slot, const std::shared_ptr<const LevelModel>&
         refused_ = model;
         return false;
     }
-    renderer_.begin_frame(slot, relit, wind);
+    renderer_.begin_frame(slot, relit, wind, moved);
     return true;
 }
 

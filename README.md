@@ -39,6 +39,7 @@ tools/checks/game_names.py  no game names in the engine's code (comments left ou
 tools/inventory/            inventory.sh: the shared / diverged table between two repos at pinned commits (read only)
 tools/behav_trace/verify_trace.py  compares, digests and sums up the games' behaviour traces (R1BT, R1BD)
 tools/bridge/guard_report.py       names and sums up a bridge guard's census (R1BGUARD), or names a trap's log
+tools/codegen/              the code generators the games share (docs/codegen.md)
 tools/editor/               rac_editor.py: the level editor (docs/editor.md)
 tools/cook/                 rac_cook.py: turns level sources, models and textures into a game's content
 tools/net_server/           rac-net-server: relay and LAN helper for online play (docs/online.md 9)

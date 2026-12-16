@@ -219,25 +219,34 @@ SeaDrawer::~SeaDrawer() {
         for (gpu::Buffer* b : s) device_.destroy(b);
 }
 
-bool SeaDrawer::begin_frame(int slot, const std::shared_ptr<const ParticleTextures>& textures, const Sea* sea, const View& view, std::string& error) {
+bool SeaDrawer::begin_frame(int slot, const std::shared_ptr<const ParticleTextures>& textures, const Sea* sea, const View& view, std::string& error,
+                            std::span<const SurfaceVertex> more, std::span<const SurfaceBatch> more_batches) {
     std::vector<gpu::Buffer*>& staging = staging_[static_cast<std::size_t>(slot)];
     for (gpu::Buffer* b : staging) device_.destroy(b);
     staging.clear();
     error.clear();
     renderer_.begin_frame(slot);
-    if (sea == nullptr) return true;
+    if (sea == nullptr && more_batches.empty()) return true;
     if (textures == nullptr || textures == refused_) return false;
-    const std::array<std::int32_t, 2> used{sea->bottom.texture, sea->mirrored.texture};
+    std::vector<std::int32_t> used;
+    const auto use = [&](std::int32_t t) {
+        if (t >= 0 && std::find(used.begin(), used.end(), t) == used.end()) used.push_back(t);
+    };
+    if (sea != nullptr) use(sea->bottom.texture), use(sea->mirrored.texture);
+    for (const SurfaceBatch& b : more_batches) use(b.texture), use(b.next);
+    const auto has = [&](std::int32_t t) { return std::find(used_.begin(), used_.end(), t) != used_.end(); };
     const auto refuse = [&](const char* why) { return refused_ = textures, error = why, false; };
-    if (textures != textures_ || used != used_) {  // the one or two it has, which repeat
+    if (textures != textures_ || !std::all_of(used.begin(), used.end(), has)) {  // the few there are, which repeat
+        if (textures == textures_)  // (those of before are kept: what comes and goes is loaded once)
+            for (const std::int32_t t : used_) use(t);
         std::vector<gpu::Image*> images;
-        std::array<scene::EffectTexture, 2> in{};
+        std::vector<scene::EffectTexture> in(textures->all.size());
         const char* why = nullptr;
-        for (std::size_t i = 0; i < 2 && why == nullptr; ++i) {
-            if (used[i] < 0) continue;
-            const ParticleTextures::Image* from = static_cast<std::size_t>(used[i]) < textures->all.size() ? &textures->all[static_cast<std::size_t>(used[i])] : nullptr;
+        for (std::size_t i = 0; i < used.size() && why == nullptr; ++i) {
+            const std::size_t number = static_cast<std::size_t>(used[i]);
+            const ParticleTextures::Image* from = number < textures->all.size() ? &textures->all[number] : nullptr;
             if (from == nullptr || from->px.empty()) {
-                why = "the sea's texture is not on the disc";
+                why = "a surface's texture is not on the disc";
                 break;
             }
             gpu::Image* image = device_.make_image(gpu::ImageKind::Texture, from->w, from->h, 1, 1);
@@ -245,28 +254,26 @@ bool SeaDrawer::begin_frame(int slot, const std::shared_ptr<const ParticleTextur
             gpu::Buffer* bytes = device_.make_buffer(gpu::BufferKind::Staging, from->px.size() * 4);
             if (bytes != nullptr) staging.push_back(bytes);
             if (image == nullptr || bytes == nullptr) {
-                why = "no memory for the sea's textures";
+                why = "no memory for the surfaces' textures";
                 break;
             }
             std::memcpy(bytes->ptr, from->px.data(), from->px.size() * 4);
             device_.upload_image(image, 0, 0, bytes, 0);
             device_.sample(image);
-            in[i].in.image = image, in[i].in.sampler.linear = in[i].in.sampler.anisotropic = 1;
+            in[number].in.image = image, in[number].in.sampler.linear = in[number].in.sampler.anisotropic = 1;
+            in[number].in.sampler.clamp_u = in[number].in.sampler.clamp_v = 0;
         }
         device_.wait_idle();
         for (gpu::Image* i : why == nullptr ? images_ : images) device_.destroy(i);
         if (why != nullptr) return refuse(why);
         images_ = std::move(images);
-        textures_ = textures, used_ = used;
+        textures_ = textures, used_ = std::move(used);
         renderer_.textures(in);
     }
     vertices_.clear(), batches_.clear();
-    Sea here = *sea;  // (the renderer has the two of them)
-    if (here.bottom.texture >= 0) here.bottom.texture = 0;
-    if (here.mirrored.texture >= 0) here.mirrored.texture = 1;
-    make_sea(here, view, vertices_, batches_);
-    if (batches_.empty()) return true;
-    if (renderer_.add(vertices_, batches_) == ~0u) return error = "no memory for the sea", false;
+    if (sea != nullptr) make_sea(*sea, view, vertices_, batches_);
+    if (!batches_.empty() && renderer_.add(vertices_, batches_) == ~0u) return error = "no memory for the sea", false;
+    if (!more_batches.empty() && renderer_.add(more, more_batches) == ~0u) return error = "no memory for the surfaces", false;
     return true;
 }
 

@@ -3,6 +3,7 @@
 //
 // Their vertices are written once into the frame's buffers and the shader reads them from there. Solid, covering and adding are one
 // pipeline: the pixel shader gives each its colour by how much there is of it.
+// A surface of many pictures (SurfaceBatch::layers) is one draw too, its pictures put together in the shader.
 #pragma once
 
 #include <rac/facade/gpu_device.h>
@@ -19,6 +20,8 @@ namespace rac::scene {
 enum SurfaceShader : std::uint32_t {
     kSurfaceVert,  // surface.vert
     kSurfaceFrag,  // surface.frag
+    kSurfaceLayersVert,  // surface_layers.vert
+    kSurfaceLayersFrag,  // surface_layers.frag
     kSurfaceShaders
 };
 

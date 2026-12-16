@@ -1,5 +1,5 @@
 // rac/scene/world_renderer.h: the world drawn natively on rac::gpu::Device (docs/native-engine.md, N2). A level's vertices,
-// indices, placements and colours go to the GPU once, at its load; a frame sends only the colours that changed and, for each thing
+// indices, placements and colours go to the GPU once, at its load; a frame sends only the colours and the places that changed and, for each thing
 // the view draws (world_cull.h), 16 bytes. Same mesh, same draw: its instances go together.
 //
 // The caller owns the rendering: between Device::begin_rendering and end_rendering, its viewport set, its depth cleared to 0 (the
@@ -159,7 +159,7 @@ public:
     // classes by draw: kept by the caller. False: the device gave no memory
     bool load(const WorldLevel& level, const WorldMeshes& meshes, std::string& error);
     // Before a frame's draws, its slot already waited for (Device::wait_slot)
-    void begin_frame(int slot, std::span<const Relit> relit, const Wind& wind = {});
+    void begin_frame(int slot, std::span<const Relit> relit, const Wind& wind = {}, std::span<const Moved> moved = {});
     // This frame's sun, until the next begin_frame; `lit`: where the device's table has LitShader's (light.h); `cascades`: the image of
     // SunLight::cascades (ImageKind::DepthLayers, ready to be sampled). Not given, or not on: the same pipelines and pixels as ever
     // `points`: `glows`: what shines by itself, by Texture::first_glow; the frame's point lights

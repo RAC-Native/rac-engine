@@ -5,13 +5,14 @@
 #include <rac/scene/view_push.h>
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <vector>
 
 namespace rac::scene {
 
 namespace {
-enum : std::uint32_t { kTextured = 1, kTurns = 2, kTextureAlpha = 4, kSolid = 8, kAdds = 16 };
+enum : std::uint32_t { kTextured = 1, kTurns = 2, kTextureAlpha = 4, kSolid = 8, kAdds = 16, kFour = 32, kTake = 64 };
 struct Push {  // surface.vert's and surface.frag's
     float clip[16];
     float fog_colour[3], opacity;
@@ -25,6 +26,7 @@ struct SurfaceRenderer::Impl {
     struct Kept {
         SurfaceBatch batch;
         const gpu::Buffer* vertices;
+        FrameData::Place layers = {};  // four vec4 of them
     };
     gpu::Device& dev;
     gpu::ShaderId first;
@@ -57,8 +59,15 @@ std::uint32_t SurfaceRenderer::add(std::span<const SurfaceVertex> vertices, std:
     const FrameData::Place at = r.data.add(vertices);
     if (at.buffer == nullptr) return ~0u;
     for (const SurfaceBatch& b : batches) {
-        r.batches.push_back({b, at.buffer});
-        r.batches.back().batch.first += at.first;
+        Impl::Kept kept{b, at.buffer};
+        kept.batch.first += at.first;
+        if (b.layers.pairs != 0) {
+            std::array<float, 4> all[4];
+            for (int l = 0; l < 4; ++l) all[l] = {b.layers.at[l][0], b.layers.at[l][1], b.layers.scale[l], 0};
+            kept.layers = r.data.add(std::span<const std::array<float, 4>>(all));
+            if (kept.layers.buffer == nullptr) return r.batches.resize(number), ~0u;
+        }
+        r.batches.push_back(kept);
     }
     return number;
 }
@@ -71,7 +80,6 @@ bool SurfaceRenderer::draw(const View& view, std::uint32_t first, std::uint32_t 
     gpu::Bindings b;
     b.push_size = sizeof push;
     gpu::PipeKey key;
-    key.vs = r.first + kSurfaceVert, key.fs = r.first + kSurfaceFrag;
     key.depth_test = depth_test_of(view);
     key.blend = 1, key.src = 1, key.dst = kOneMinusSrcAlpha, key.src_a = 0, key.dst_a = 1;  // (VkBlendFactor: one; what adds has no alpha)
     const std::size_t all = r.batches.size(), from = std::min<std::size_t>(first, all), to = from + std::min<std::size_t>(count, all - from);
@@ -92,7 +100,15 @@ bool SurfaceRenderer::draw(const View& view, std::uint32_t first, std::uint32_t 
         b.texture = in.image, b.sampler = in.sampler;
         const bool takes = s.mix == SurfaceBatch::Mix::Takes;
         key.blend_op = takes ? 2 : 0, key.alpha_op = takes ? 1 : 0, key.dst = takes ? 1 : kOneMinusSrcAlpha;  // (VkBlendOp: what is behind less this; the alpha as ever)
-        const bool apart = s.writes_depth && s.depth_cut > s.cut;  // (the colour, then the depth of fewer pixels)
+        const bool layered = s.layers.pairs != 0 && t != nullptr && !takes;
+        key.vs = r.first + (layered ? kSurfaceLayersVert : kSurfaceVert), key.fs = r.first + (layered ? kSurfaceLayersFrag : kSurfaceFrag);
+        b.buffers[1] = layered ? r.batches[i].layers.buffer : nullptr;
+        if (layered) {
+            push.flags = (s.mix == SurfaceBatch::Mix::Solid ? kSolid : 0u) | (s.layers.pairs > 1 ? kFour : 0u) | (s.layers.takes ? kTake : 0u);
+            push.next = r.batches[i].layers.first;
+            std::memcpy(b.push, &push, sizeof push);
+        }
+        const bool apart = !layered && s.writes_depth && s.depth_cut > s.cut;  // (the colour, then the depth of fewer pixels)
         key.depth_write = s.writes_depth && !apart ? 1 : 0, key.write_mask = 0xf;
         ok &= r.dev.draw(key, b, s.first, s.count);
         if (!apart) continue;
