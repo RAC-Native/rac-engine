@@ -17,10 +17,11 @@ RAC3, its 34 units: 178,546 functions, 10,457 bodies (7,284 shared, 3,173 in one
 numbers and 739 functions a level; 7 minutes, 175,373 copies written again and none different. Of three levels the compiled code is 32 MB
 for 64. Deadlocked, its 13: 101,286 functions, 14,285 bodies, 886 MB of source down to 126, again none different.
 
-**RAC3 running on it** (all 34 levels in, no unit; 2026-12-16, the 890M): three of its gate's tours, the menu's and the start of levels 2 and 9,
-leave the same behaviour trace, the same memory and the same pictures as the program made of the units, byte for byte. The program's
-code is 168 MB for 825, its file 390 MB for 1,192. The frames take the same time on two of the tours, 6.2 and 7.2 ms; on level 9 6.4 ms
-for 6.2 in one run each (a number that differs between levels is a load from the table). Deadlocked and RAC2: not run yet.
+**RAC3 running on it** (all 34 levels in, no unit; 2026-12-16, the 890M): four of its gate's tours, the menu's and the start of levels 2, 9
+and 12, leave the same behaviour trace, the same memory and the same pictures as the program made of the units, byte for byte. The
+program's code is 168 MB for 825, its file 390 MB for 1,192. The frames take the same time: 6.2 and 7.2 ms on the first two, 6.05 to 6.42
+for 6.15 and 6.17 on level 9 (three runs and two), 6.50 and 6.52 for 6.53 and 6.60 on level 12. Deadlocked's thread has it compiled and
+its start identical. RAC2: not run yet.
 
 `fold_images.py` is the same for RAC2's form of generated code, a folder an image with one statement an instruction. Its 27 levels:
 117,287 functions, 7,927 bodies, 719 MB of source down to 52, none different; of three levels, 29 MB of compiled code for 59. There
