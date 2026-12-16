@@ -12,13 +12,15 @@
 // They read the level's tree, the mobys' grid and records and the collision data from EE memory, and write what the originals leave
 // there for others to read: the hit block, the lists, the contact ring, the joint cache, the mobys' stamps.
 #include <rac/collision/layout.h>
-#include <rac/collision/vu_math.h>
+#include <rac/math/vu.h>
 
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 
 namespace RAC_PS2_NS::collision {
+
+namespace vu = RAC_PS2_NS::math::vu;
 
 namespace detail {
 using namespace vu;
