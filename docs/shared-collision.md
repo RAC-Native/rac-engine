@@ -1,6 +1,6 @@
 # The games' collision queries, one copy
 
-Module `collision` (`src/rac/collision`, opt-in; needs `ps2`): the five routines every game asks the level and its mobys with. The
+Module `collision` (`src/rac/collision`, opt-in; needs `ps2` and `math`): the five routines every game asks the level and its mobys with. The
 four games have the same code, at other addresses and with a few rules changed from game to game; here it is written once, as C++
 on a description of the game (`layout.h`). It began as RAC1's hand-written port (its `src/game/collision/collide_*.cpp`).
 

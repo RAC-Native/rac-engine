@@ -16,6 +16,7 @@ The same code in two games is one file here, and the games drop theirs (2026-12-
 | `src/formats/` wad_lz, mrp_textures, level_core, world_mrp | module `formats` (world_mrp is `world_asset`; the game keeps `read_level_core`, its disc's layout, as Deadlocked's) | its own | to compare | to drop | dropped |
 | `src/host/host_input` | module `input` ([a5.md](a5.md), "The host's controls") | to drop | `controls`, not taken | to drop | - |
 | the collision queries (segment, sphere, capsule, mobys in a sphere, the hero's mesh) | module `collision` ([shared-collision.md](shared-collision.md)) | its hand port to drop | its hand ports to drop | the recompiled ones to drop | the recompiled ones to drop |
+| the vector maths (vectors, matrices, quaternions, angles, copies) | module `math` ([shared-math.md](shared-math.md)) | `math/vecmath`, part of `lib/libvu0`, to drop | `math/vecmath*`, `vu0_helpers`, to drop | the recompiled ones to drop | the recompiled ones to drop |
 | repeated files of the levels | `rac::content` asset pack ([modding.md](modding.md)) | to take | to take | to take | to take |
 
 How a game takes a row: the engine's file in, its own out, in one commit that changes nothing else; then the game's own check (byte for
