@@ -164,7 +164,7 @@ int main() {
         Settings t;
         t = step(Row::kStyle, t, -1, rac1);
         CHECK(t.style == Style::kLockStrafe);  // First Person skipped: rac1 has none
-        CHECK(row_value(Row::kStyle, s, Lang::kIt) == "Moderno" && row_name(Row::kAimView, Lang::kEn) == "Aim View");
+        CHECK(row_value(Row::kStyle, s, Lang::kIt) == "Moderna" && row_name(Row::kAimView, Lang::kEn) == "Aim View");
         s = step(Row::kAimDistance, s, 1, rac3);
         CHECK(row_value(Row::kAimDistance, s, Lang::kEn) == "3.5");
         s.aim_distance = 6.0f;
