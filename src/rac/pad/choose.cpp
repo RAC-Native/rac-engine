@@ -43,6 +43,7 @@ void Chooser::set_players(int n) {
     n = std::clamp(n, 1, kMaxPlayers);
     if (n == players_) return;
     players_ = n;
+    lost_.fill(false);
     deal();
 }
 
@@ -72,6 +73,14 @@ void Chooser::update(const std::vector<Present>& pads) {
             s.guid = p.guid;
             s.name = p.name;
             s.order = ++order_;
+            // its place among the pads of its model: the first place free. A pad keeps its place while connected, and one
+            // connected again takes back the place it left (two pads of one model: unplugging the first does not make the
+            // second "the first", so the players' choices do not swap - Windows test of rac1 PR #204, 2026-12-16)
+            for (s.nth = 0;; ++s.nth) {
+                bool used = false;
+                for (const Seen& o : seen_) used |= o.guid == s.guid && o.nth == s.nth;
+                if (!used) break;
+            }
             std::copy(std::begin(p.axes), std::end(p.axes), s.first);
             seen_.push_back(std::move(s));
             it = seen_.end() - 1;
@@ -88,14 +97,6 @@ void Chooser::update(const std::vector<Present>& pads) {
         if (!held) s.muted = false;
     }
     std::sort(seen_.begin(), seen_.end(), [](const Seen& a, const Seen& b) { return a.order < b.order; });
-    // each one's place among the pads of its model
-    for (Seen& s : seen_) {
-        s.nth = 0;
-        for (const Seen& o : seen_) {
-            if (&o == &s) break;
-            s.nth += o.guid == s.guid;
-        }
-    }
     for (const Seen& s : seen_)
         if (pressed_now < 0 && s.pressed == frame_ && !s.muted) pressed_now = s.handle;
     if (listen_player_ > 0) {
@@ -141,14 +142,19 @@ void Chooser::deal() {
         int h = dealt_[p];
         bool ok = false;
         for (const Seen& s : seen_) ok |= s.handle == h;
+        if (h >= 0 && !ok) {  // (its pad unplugged: it waits for a pad connected after that, not player 1's)
+            lost_[p] = true;
+            lost_order_[p] = order_;
+        }
         if (!ok || is_taken(h)) {
             h = -1;
             for (const Seen& s : seen_)
-                if (!is_taken(s.handle)) {
+                if (!is_taken(s.handle) && !(lost_[p] && s.order <= lost_order_[p])) {
                     h = s.handle;
                     break;
                 }
         }
+        if (h >= 0 && h != dealt_[p]) lost_[p] = false;
         dealt_[p] = h;
         if (h < 0) continue;
         taken.push_back(h);
@@ -196,6 +202,7 @@ void Chooser::set_choice(int player, const Choice& c) {
         for (int q = 1; q <= kMaxPlayers; ++q)
             if (q != player && choice_[q] == c) choice_[q] = choice_[player];  // (a swap)
     choice_[player] = c;
+    lost_[player] = false;
     ++revision_;
     deal();
 }
