@@ -729,6 +729,8 @@ GsCore::~GsCore() {
     destroy_image(dummy_);
     destroy_buffer(readback_);
     destroy_buffer(tie_tpl_);
+    destroy_buffer(tie_iref_);
+    destroy_buffer(tie_iidx_);
 }
 
 // A texture image the GPU is done with: kept for the next texture of its size (up to a limit), or destroyed.
