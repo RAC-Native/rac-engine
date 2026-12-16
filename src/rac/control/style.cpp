@@ -2,6 +2,7 @@
 #include "rac/control/style.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <sstream>
 
@@ -20,11 +21,24 @@ int find(const char* const (&names)[N], const std::string& v, int fallback) {
     return fallback;
 }
 std::string num(float f) {
-    std::ostringstream o;
-    o << f;
-    return o.str();
+    std::string t = fixed_text(f, 3);
+    while (t.back() == '0') t.pop_back();
+    if (t.back() == '.') t.pop_back();
+    return t;
 }
 }  // namespace
+
+std::string fixed_text(float v, int decimals) {
+    long unit = 1;
+    for (int i = 0; i < decimals; ++i) unit *= 10;
+    const long n = std::lround(v * static_cast<float>(unit)), a = std::labs(n);
+    std::string t = std::to_string(a / unit);
+    if (decimals > 0) {
+        const std::string d = std::to_string(a % unit);
+        t += "." + std::string(static_cast<size_t>(decimals) - d.size(), '0') + d;
+    }
+    return n < 0 ? "-" + t : t;
+}
 
 const char* name(Style s) { return kStyle[static_cast<int>(s) & 3]; }
 const char* name(AimView v) { return kView[static_cast<int>(v) & 1]; }

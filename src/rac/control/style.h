@@ -57,6 +57,10 @@ struct Rac1Bytes {
 Settings from_rac1(const Rac1Bytes& b, Settings base = {});
 Rac1Bytes to_rac1(const Settings& s);
 
+// A number with that many decimals, rounded to the nearest whatever the thread rounds to (printf follows the thread, and a game's
+// own thread may round toward zero, as the PS2 does: 0.9 was shown as 0.89).
+std::string fixed_text(float v, int decimals);
+
 // One line of text per setting set, "key value" pairs: "style modern view shoulder distance 3 side 0.75 ...". Unknown
 // keys are ignored (a newer build's), missing ones keep `base`'s.
 std::string to_text(const Settings& s);
