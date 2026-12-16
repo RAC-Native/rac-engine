@@ -25,6 +25,9 @@ enum class AimView : uint8_t { kShoulder = 0, kCentred = 1 };
 // rac1's "RAC 3"). Only rac1 offers it: the later games already move that way.
 enum class Movement : uint8_t { kOriginal = 0, kStrafing = 1, kResponsive = 2 };
 enum class Vibration : uint8_t { kOff = 0, kLow = 1, kHigh = 2 };
+// The Lock-Strafe tab's buttons (lock.h lock_buttons): R&C 3's (R1 fires, L1 jumps, R2 crouches) or Deadlocked's (R2 the
+// weapon select, L2 looks and crouches).
+enum class LockLayout : uint8_t { kRac3 = 0, kDeadlocked = 1 };
 
 struct Settings {
     Style style = Style::kThirdPerson;
@@ -38,6 +41,12 @@ struct Settings {
     Movement movement = Movement::kOriginal;
     Vibration vibration = Vibration::kOff;
     bool adaptive_triggers = false;  // a DualSense's triggers (feel.h)
+    // Lock-Strafe (lock.h): the layout, the stick's speed as the games' Camera Rotation Speed row (0..64, their default
+    // 50), Inverted for each axis (on top of the game's own flags for the mode: lock.h LockTuning), the aim assist
+    LockLayout lock_layout = LockLayout::kRac3;
+    int lock_speed = 50;
+    bool lock_invert_yaw = false, lock_invert_pitch = false;
+    bool aim_assist = true;
     bool operator==(const Settings&) const = default;
 };
 
@@ -101,5 +110,6 @@ const char* name(Style s);
 const char* name(AimView v);
 const char* name(Movement m);
 const char* name(Vibration v);
+const char* name(LockLayout l);
 
 }  // namespace rac::control

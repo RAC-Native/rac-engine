@@ -13,6 +13,7 @@ constexpr const char* kStyle[] = {"third_person", "modern", "lock_strafe", "firs
 constexpr const char* kView[] = {"shoulder", "centred"};
 constexpr const char* kMovement[] = {"original", "strafing", "responsive"};
 constexpr const char* kVibration[] = {"off", "low", "high"};
+constexpr const char* kLayout[] = {"rac3", "deadlocked"};
 
 template <size_t N>
 int find(const char* const (&names)[N], const std::string& v, int fallback) {
@@ -44,6 +45,7 @@ const char* name(Style s) { return kStyle[static_cast<int>(s) & 3]; }
 const char* name(AimView v) { return kView[static_cast<int>(v) & 1]; }
 const char* name(Movement m) { return kMovement[std::min(static_cast<int>(m), 2)]; }
 const char* name(Vibration v) { return kVibration[std::min(static_cast<int>(v), 2)]; }
+const char* name(LockLayout l) { return kLayout[std::min(static_cast<int>(l), 1)]; }
 
 Settings preset(Preset p, bool dualsense) {
     Settings s;
@@ -65,6 +67,8 @@ Settings clamped(Settings s) {
     s.aim_side = std::clamp(s.aim_side, 0.0f, 1.5f);
     s.speed_h = std::clamp(s.speed_h, 25, 200);
     s.speed_v = std::clamp(s.speed_v, 25, 200);
+    if (static_cast<int>(s.lock_layout) > 1) s.lock_layout = LockLayout::kRac3;
+    s.lock_speed = std::clamp(s.lock_speed, 0, 64);
     return s;
 }
 
@@ -94,7 +98,9 @@ std::string to_text(const Settings& s) {
     o << "style " << name(s.style) << " view " << name(s.view) << " distance " << num(s.aim_distance) << " side "
       << num(s.aim_side) << " speed_h " << s.speed_h << " speed_v " << s.speed_v << " trigger_fire " << (s.trigger_fire ? 1 : 0)
       << " fixed_camera_aim " << (s.fixed_camera_aim ? 1 : 0) << " movement " << name(s.movement) << " vibration "
-      << name(s.vibration) << " adaptive_triggers " << (s.adaptive_triggers ? 1 : 0);
+      << name(s.vibration) << " adaptive_triggers " << (s.adaptive_triggers ? 1 : 0) << " lock_layout " << name(s.lock_layout)
+      << " lock_speed " << s.lock_speed << " lock_invert_yaw " << (s.lock_invert_yaw ? 1 : 0) << " lock_invert_pitch "
+      << (s.lock_invert_pitch ? 1 : 0) << " aim_assist " << (s.aim_assist ? 1 : 0);
     return o.str();
 }
 
@@ -114,6 +120,11 @@ Settings from_text(const std::string& line, Settings base) {
         else if (k == "movement") s.movement = static_cast<Movement>(find(kMovement, v, static_cast<int>(s.movement)));
         else if (k == "vibration") s.vibration = static_cast<Vibration>(find(kVibration, v, static_cast<int>(s.vibration)));
         else if (k == "adaptive_triggers") s.adaptive_triggers = v != "0";
+        else if (k == "lock_layout") s.lock_layout = static_cast<LockLayout>(find(kLayout, v, static_cast<int>(s.lock_layout)));
+        else if (k == "lock_speed") s.lock_speed = std::atoi(v.c_str());
+        else if (k == "lock_invert_yaw") s.lock_invert_yaw = v != "0";
+        else if (k == "lock_invert_pitch") s.lock_invert_pitch = v != "0";
+        else if (k == "aim_assist") s.aim_assist = v != "0";
     }
     return clamped(s);
 }
