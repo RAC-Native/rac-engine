@@ -24,6 +24,9 @@
 #                             the in-game check of the kicks (rac3's, Deadlocked's the same): group world, with the module formats
 #   rac/ps2/ee_common.h, ee_regs.h  what a ported function and the generated code are written with (rac3's and Deadlocked's, one)
 #   rac/ps2/memcard, padlib   the host's stand-ins for libmc and libpad (the virtual memory card, the pad): groups memcard, padlib
+#   rac/ps2/dispatch, port_stubs.h, orig_regs.h  a game's functions by their original address, the hook points, the registers a hand
+#                             port carries: group dispatch (the game defines kDispatchGame)
+#   rac/ps2/boot_loader       the boot ELF's unpacker, the same in rac3 and Deadlocked: group boot_loader
 # (rac3 56bb808's; rac1's and rac2's are the same code, their comments name rac1's addresses; Deadlocked's ee_thread.cpp
 # also enters the EE's rounding around a run, ps2_fpu.h's EeRounding: an A5 knob when Deadlocked comes.)
 # Their definitions (vu_interpreter.cpp, vu_xgkick.cpp ...) stay in each game until A5. rac2's VU headers differ (its FMAC
@@ -37,7 +40,7 @@ endif()
 # RAC_GAME_PS2_GROUPS, none when unset (a game that only reads the headers, or keeps its own .cpp, links none of them).
 #   <group>          a shared group: one source for every game, its variants the knobs (RAC_KNOB_EE_SESSION ...)
 #   <group>=<form>   a group whose games' code is not one yet: forms/<group>/<form>/ (its .cpp; its headers under rac/ps2/)
-set(_ps2_shared xgkick ee_memory ee_interp vu_interp vu0 sif world memcard padlib movie)
+set(_ps2_shared xgkick ee_memory ee_interp vu_interp vu0 sif world memcard padlib movie dispatch boot_loader)
 set(_ps2_src_xgkick vu_xgkick.cpp)
 set(_ps2_src_ee_memory ee_memory.cpp)
 set(_ps2_src_ee_interp ee_interpreter.cpp)
@@ -48,6 +51,8 @@ set(_ps2_src_world world_kick.cpp world_images.cpp world_check.cpp)
 set(_ps2_src_memcard memcard.cpp)
 set(_ps2_src_padlib padlib.cpp)
 set(_ps2_src_movie movie_hw.cpp)
+set(_ps2_src_dispatch dispatch.cpp)
+set(_ps2_src_boot_loader boot_loader.cpp)
 set(_ps2_was_form movie)  # (groups that had forms: <group>=<form> still taken, the form ignored)
 set(_ps2_sources ee_thread.cpp ee_timer.cpp)
 set(_ps2_form_dirs "")
