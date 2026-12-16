@@ -23,9 +23,12 @@ Each local player (1..4) has a **choice**, kept between runs:
 
 - **Auto** (the default). Player 1: every pad nobody else has, merged; with more than one, a pad counts only once it has
   moved from its first reading (#98: a pedal or a drifting stick does not hold an input for ever); the last pressed leads
-  (vibration, button labels). Players 2..n: the next free pad in connection order, kept while connected.
+  (vibration, button labels). Players 2..n: the next free pad in connection order, kept while connected; unplugged, the
+  player waits for a pad connected after that (the pads present then are player 1's), so the same pad plugged in again
+  comes back to it.
 - **A pad**, by GUID and its place among the pads with that GUID (two DualSenses share a GUID: the first connected is
-  0). Only that pad drives the player. Away: player 1 falls back to Auto (never left without a pad), others wait; it is
+  0). A pad keeps its place while connected and one plugged in again takes the first place free: unplugging the first
+  of two does not make the second "the first", so two players' choices do not swap. Only that pad drives the player. Away: player 1 falls back to Auto (never left without a pad), others wait; it is
   taken again when it comes back, whatever slot or id the system gives it.
 - **None**: no gamepad for that player (keyboard only, or a player the game drives otherwise).
 
@@ -53,7 +56,9 @@ No OS call and no global: one `Chooser` per game, one thread.
 
 `cmake -S tests/pad -B build/pad && cmake --build build/pad && ctest --test-dir build/pad`: Daino's case (idle Xbox pad
 plus DualSense), the choice by GUID across reconnection in another slot, two pads of one model, split screen dealing,
-listen with its mute and swap, a stick resting off centre, the saved text.
+listen with its mute and swap, a stick resting off centre, the saved text; two pads of one model unplugged and plugged
+in again in a split screen, chosen and Auto (found in the Windows test of rac1 PR #204, 2026-12-16: the pads swapped
+players).
 
 ## 5. Games
 
