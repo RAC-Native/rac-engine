@@ -53,3 +53,29 @@ no longer keep a result nothing reads.
 To take them: put `engine/tools/codegen` on the generators' `sys.path` before importing them, run `mips2cpp.py` from there in `mkall.py`,
 delete the game's copies, and add the folder to what `generate_all.py` takes its fingerprint of (`CODE_INPUTS`), or a change here would
 not ask for the code to be generated again. RAC1 and RAC2 have an older `mips2cpp.py` of their own, the same file in both, not merged.
+
+## The units' driver and the VU programs' (RAC3 and Deadlocked)
+
+- `mkall_units.py`: the driver of `mkall.py`'s units (`gen_mkall.py` in the games): the skeletons, the dispatcher's registrations, the
+  headers. A game's `gen_mkall.py` becomes `mkall_units.main(HERE, <derived units or None>)`; RAC3's derived units are its levels made
+  from level 1's (`level_unit.py`), an object with `names`, `load`, `files_of` and `skeleton`.
+- `vu_sets.py`, `vu_micro.py`: a game's `gen_world_vu.py` keeps its tables (the sets' addresses, hashes and entries) and calls
+  `vu_sets.Sets(...)`; the files' heads and the writing are here. `includes` and `tail` are RAC3's `vu_bubble.h` line and Deadlocked's
+  resident tail.
+
+`mkall.py` (the closure of a unit) stays in each game: RAC3's has the levels derived from level 1, Deadlocked's finds more functions
+reached by pointer, which would change what RAC3 generates. So do `generate_all.py`, `image.py` and `level_image.py`, the disc's layout.
+
+Checked in folders apart against each game's own copies: every VU program, the core's start and, of RAC3, level 2 and the front end read
+back, of Deadlocked, the boot module and level 1: byte for byte the same (76 MB and 108 MB of code). The other units were not generated.
+
+## Which function is which, between two games: `xmatch.py`
+
+RAC1's functions paired with another game's, with a score and what changed: how a port written for RAC1 is carried over, and how the
+functions the games share are found. It is RAC3's tool and RAC2's, which were the same but for how the game's code is read and the pairs
+used as checks. A game's `tools/xmatch/xmatch.py` becomes a `GameSide` (its name, `load`, `spot`, `spot_data`) and
+`xmatch.run(Side())`. Checked: every file it writes for RAC3 and for RAC2 is the same as their own tools'.
+
+Deadlocked needs no inventory: its side takes the function starts from its `image.py` (`is_function_start`) and the calls. Tried on the
+three games (level 1 against Veldin): RAC1's functions with a counterpart are 2,124 in RAC2, 1,571 in RAC3 and 1,082 in Deadlocked;
+924 of them in all three, 677 with high confidence in all three. Those are the first candidates for game code written once.
