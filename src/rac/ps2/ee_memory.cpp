@@ -485,8 +485,8 @@ std::vector<u8> g_aside_spr;
 // orig: (host) see ee_memory.h
 bool ee_ram_aside_take() {
     if (RAM_SIZE == 0 || g_journal_on || g_frame_on) return false;
-    if (g_aside == nullptr) g_aside = static_cast<u8*>(platform::memory_reserve(g_ram_reserved));
-    if (g_aside == nullptr || !platform::memory_commit(g_aside, RAM_SIZE)) return false;
+    if (g_aside == nullptr) g_aside = static_cast<u8*>(::rac::platform::memory_reserve(g_ram_reserved + EE_SLACK));
+    if (g_aside == nullptr || !::rac::platform::memory_commit(g_aside, RAM_SIZE + EE_SLACK)) return false;
     std::memcpy(g_aside, g_ram_block, RAM_SIZE);
     g_aside_size = RAM_SIZE;
     g_aside_spr = g_scratchpad_buffer;
