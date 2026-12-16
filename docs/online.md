@@ -1098,3 +1098,28 @@ one resync and not one for each report on its way.
 When to ask is the game's: rac1 asks at the first mismatch, waits for a frame its state may go over at (in play, no dialogue
 stream), and waits longer each time when mismatches keep coming. A dedicated host has no state to give and refuses.
 Tests: `net_lockstep`, `test_resync` (one machine's state spoiled in the middle of a run with loss and jitter).
+
+### 9.31 The guests' inputs follow the network (2026-12-16)
+
+A lockstep's inputs are for a tick a few ahead (`delay`, 3 in rac1: 50 ms). A guest's must reach the host in that time, the
+round trip and its variation included; on a wifi that delays and loses packets they often do not, and then every machine waits.
+With `LockstepConfig::max_lead` the host follows each guest: it counts the times the stream waited for that guest's inputs
+(4 ms or more), and when that keeps happening (twice in a second, or in two of the last five) it raises the guest's lead by a
+tick, up to `max_lead`. After 15 s without a wait it tries one tick less; a lowering that brings the waits back within 15 s
+doubles that time. A single late moment changes nothing. The try may cost the host one wait of a tick: a guest that fell behind
+while the network was bad comes back in step with it.
+
+The lead is only when a machine's inputs are given. The stream, the ticks and the simulation are the same with any lead, so
+nothing of it can part two machines. The host tells it in the clock message (21), a byte after the clock: a guest of an older
+build reads the clock alone and keeps its lead. The game submits again in the same frame while `needs_input()` (a lead that grew
+asks for one more record) and skips the frame whose input is not asked for (a lead that shrank). It is for a game that simulates
+at most one tick a frame: one that takes every tick there is "waits" each frame by design. `max_lead` is off (0) unless the game sets it.
+Cost: the guest's own inputs are felt later by the ticks added, 17 ms each.
+
+With it, the messages leave sooner. `Endpoint::update` sends what was queued before it, and a Lockstep queued the inputs of a
+frame in the next frame's update: they left two frames after they were given, and the host's complete ticks one frame after
+they were known, about 50 ms of the round trip spent in queues. With `LockstepConfig::send_at_once`
+`advance()` sends them (`Endpoint::send_now`) in the frame they are given in; a Session sends at once what it passes on between
+two guests. A frame's packets are two where they were one.
+
+Tests: `net_lockstep`, `test_lead`: 15 to 40 ms each way with 3 % lost.

@@ -382,6 +382,12 @@ void Endpoint::update(uint64_t now) {
     }
 }
 
+void Endpoint::send_now(uint64_t now) {
+    if (!valid()) return;
+    for (auto& [id, p] : peers_)
+        if (p->state == Peer::State::kConnected && !p->unreliable.empty()) flush(*p, now);
+}
+
 bool Endpoint::poll(Event& out) {
     if (events_.empty()) return false;
     out = std::move(events_.front());
