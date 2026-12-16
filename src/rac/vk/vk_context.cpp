@@ -56,6 +56,9 @@
 #endif
 
 namespace rac::vk {
+#if defined(RAC_VK_BACKEND_NS)  // (Windows with Direct3D 12 beside it, RAC_KNOB_VK_D3D12 1: this backend's API in rac::vk::native, vk_dispatch.cpp)
+namespace RAC_VK_BACKEND_NS {
+#endif
 
 namespace {
 
@@ -3677,4 +3680,7 @@ void register_shutdown_callback(void (*fn)()) {
     g_ctx.shutdown_callbacks.push_back(fn);
 }
 
+#if defined(RAC_VK_BACKEND_NS)
+}  // namespace RAC_VK_BACKEND_NS
+#endif
 }  // namespace rac::vk

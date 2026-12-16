@@ -32,8 +32,11 @@ It is on `engine-1.0`.
 | [a5.md](a5.md) | Stage A5: the PS2 runtime's interpreters and replicas moved into `rac::ps2` | `engine-1.0` |
 | [a5-gs-movie.md](a5-gs-movie.md) | A5's last groups, `gs` and `movie`: a plan | `a5-plan-gs-movie`, `integ/a5-engine-net` |
 | [camera.md](camera.md) | The shared camera: the first game code meant to live once in the engine | all |
+| [control-styles.md](control-styles.md) | Movement and aiming styles (Original / Modern) in every game: rac1's modern aim, RAC3's and RAC2's own schemes, the `rac::control` plan | all |
+| [options-menu.md](options-menu.md) | One options structure for every game: a Controls section (controller, style tabs, buttons, mouse, feedback) | all |
 | [profiler-lanes.md](profiler-lanes.md) | The profiler with lanes (DESIGN 12.8, 12.9) | `engine-1.0` |
 | [gpu-device.md](gpu-device.md) | The GPU device facade (DESIGN 12.2) and its Vulkan device | `engine-1.0` |
+| [d3d12.md](d3d12.md) | Direct3D 12 beside Vulkan on Windows, behind `rac::vk`: how it works, how a game takes it, what is missing | `claude/project-thread-fnaway` |
 | [metal-facade.md](metal-facade.md) | What the Metal device needs for the facade | `design/gs` |
 | [gs.md](gs.md) | `rac::gs`: the GS replica's GPU core shared by rac2 and Deadlocked | `engine-1.0` |
 | [gs-g6.md](gs-g6.md) | G6: rac2 draws through the GS module (plan) | `engine-1.0` |
@@ -53,6 +56,7 @@ It is on `engine-1.0`.
 |----------|----------------|--------|
 | [modding.md](modding.md) | How the engine loads content that is not the disc's: mods, levels, the SDK, the editor's design | `design/modding` |
 | [`sdk/README.md`](../sdk/README.md) | What a mod's code is written against: the per-game profiles | `design/modding` |
+| [skins.md](skins.md) | Skins for all four games' heroes, per player and online: design, plan, `rac::skin` (S1) | `claude/project-thread-qqsctj` |
 
 ## How these documents are kept
 
