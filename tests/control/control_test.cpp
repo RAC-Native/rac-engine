@@ -171,6 +171,18 @@ int main() {
         CHECK(step(Row::kAimDistance, s, 1, rac3).aim_distance == 2.5f);  // wraps
         CHECK(!row_help(Row::kTriggerFire, Lang::kDe).empty());
     }
+    {  // the Lock-Strafe Mode with a direct mouse: its angles added as they are, the stick still
+        Settings s;
+        s.style = Style::kLockStrafe;
+        Lock lock;
+        LockInput in;
+        in.allowed = true;
+        lock.step(s, in, lock_tuning(LockLayout::kRac3));
+        in.mouse_yaw = 0.25f;
+        in.mouse_pitch = -0.1f;
+        const LockFrame f = lock.step(s, in, lock_tuning(LockLayout::kRac3));
+        CHECK(near(f.yaw, 0.25f) && near(f.pitch, -0.1f));
+    }
     {  // the Lock-Strafe Mode (lock.h): buttons, settings text, the stick, the limits, the camera
         using namespace ps2;
         CHECK(lock_actions(kR1 | kL1, LockLayout::kRac3) == (kActFire | kActJump));
