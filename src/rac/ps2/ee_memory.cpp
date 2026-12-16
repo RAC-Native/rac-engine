@@ -368,7 +368,7 @@ void ee_frame_journal_start() {
     frame_seen_reset();
     for (u32 p = g_unsaved_lo; p < g_unsaved_hi; ++p) g_frame_seen[p] = 1;
     g_frame = {};
-    g_frame.spr_before = g_scratchpad_buffer;
+    g_frame.spr_before.assign(g_scratchpad_buffer.begin(), g_scratchpad_buffer.begin() + SCRATCHPAD_SIZE);  // (without the slack)
     g_frame_thread = std::this_thread::get_id();
     g_frame_foreign.store(0, std::memory_order_relaxed);
     g_frame_on = true;
@@ -386,7 +386,7 @@ bool ee_frame_journal_cut(EeFrameRecord& out) {
     for (u32 p = g_unsaved_lo; p < g_unsaved_hi; ++p) g_frame_seen[p] = 1;
     jseen_update();      // (assign may have moved the table)
     g_frame = {};
-    g_frame.spr_before = g_scratchpad_buffer;
+    g_frame.spr_before.assign(g_scratchpad_buffer.begin(), g_scratchpad_buffer.begin() + SCRATCHPAD_SIZE);  // (without the slack)
     return true;
 }
 
@@ -527,7 +527,7 @@ bool ee_session_memory(u32 bytes) {
         for (u32 p = g_unsaved_lo; p < g_unsaved_hi; ++p) g_frame_seen[p] = 1;
         g_frame.pages.clear();
         g_frame.before.clear();
-        g_frame.spr_before = g_scratchpad_buffer;
+        g_frame.spr_before.assign(g_scratchpad_buffer.begin(), g_scratchpad_buffer.begin() + SCRATCHPAD_SIZE);  // (without the slack)
         ++g_frame_barriers;
     }
     jseen_update();
