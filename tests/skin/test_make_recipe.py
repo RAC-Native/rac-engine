@@ -11,6 +11,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools", "skin"))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools", "cook"))
+import make_layers  # noqa: E402
 import make_recipe  # noqa: E402
 import png  # noqa: E402
 
@@ -21,6 +22,21 @@ def write_png(path, w, h, rgba):
 
 
 class MakeRecipe(unittest.TestCase):
+    def test_layers(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("layer.png", "mask.png"):
+                write_png(os.path.join(d, name), 4, 2, bytes(32))
+            args = ["--out", d, "--size", "2x1", "--scale", "2", "--texture", "0123456789ABCDEF",
+                    "--mask", "mask.png", "--layer", "layer.png:screen:0.25:2", "--layer", "layer.png"]
+            make_layers.main(args)
+            with open(os.path.join(d, "skin.json")) as f:
+                entry = json.load(f)["textures"]["0123456789abcdef"]
+            self.assertEqual(entry["filter"], "bilinear")
+            self.assertEqual(entry["overlay"], [{"file": "layer.png", "blend": "screen", "opacity": 0.25, "region": 2},
+                                                {"file": "layer.png", "blend": "normal", "opacity": 1}])
+            with self.assertRaises(SystemExit):
+                make_layers.main(args)
+
     def test_round_trip_and_json(self):
         rnd = random.Random(5)
         w, h = 13, 7

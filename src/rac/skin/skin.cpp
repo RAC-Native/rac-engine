@@ -220,12 +220,49 @@ bool parse_skin(std::string_view json, Skin& out, std::string& error) {
         if (const std::string* s = str(&val)) {
             r.png = *s;
         } else if (val.kind == Value::Kind::Object) {
+            if (val.get("scale") && !num(val.get("scale"))) return error = "scale must be numeric", false;
             if (const double* d = num(val.get("scale"))) {
                 if (*d < 1 || *d > 8 || *d != std::floor(*d)) return error = "skin.json: " + key + ": scale is 1..8", false;
                 r.scale = static_cast<std::uint32_t>(*d);
             }
             for (const char* k : {"png", "diff", "mask", "overlay"})
                 if (const std::string* s = str(val.get(k))) (k[0] == 'p' ? r.png : k[0] == 'd' ? r.diff : k[0] == 'm' ? r.mask : r.overlay) = *s;
+            if (auto f = val.get("filter")) {
+                auto name = str(f);
+                if (!name || (*name != "nearest" && *name != "bilinear")) return error = "unknown filter", false;
+                r.bilinear = *name == "bilinear";
+            }
+            if (auto list = val.get("overlay"); list && !str(list)) {
+                if (list->kind != Value::Kind::Array) return error = "overlay must be a file or list", false;
+                for (const auto& entry : list->items) {
+                    Layer layer;
+                    auto file = str(entry.get("file"));
+                    if (!file || !plain_name(*file) || file->find(char(0)) != std::string::npos)
+                        return error = "invalid layer file", false;
+                    layer.file = *file;
+                    if (auto b = entry.get("blend")) {
+                        auto mode = str(b);
+                        if (!mode) return error = "blend must be a string", false;
+                        if (*mode == "multiply") layer.blend = Blend::Multiply;
+                        else if (*mode == "screen") layer.blend = Blend::Screen;
+                        else if (*mode == "overlay") layer.blend = Blend::Overlay;
+                        else if (*mode == "add") layer.blend = Blend::Add;
+                        else if (*mode != "normal") return error = "unknown blend: " + *mode, false;
+                    }
+                    if (auto o = entry.get("opacity")) {
+                        auto v = num(o);
+                        if (!v || !(*v >= 0 && *v <= 1)) return error = "opacity outside 0..1", false;
+                        layer.opacity = *v;
+                    }
+                    if (auto m = entry.get("region")) {
+                        auto v = num(m);
+                        if (r.mask.empty() || !v || !(*v >= 0 && *v <= 255) || *v != std::floor(*v))
+                            return error = "region requires a mask and an integer 0..255", false;
+                        layer.region = static_cast<int>(*v);
+                    }
+                    r.layers.push_back(std::move(layer));
+                }
+            }
             if (const Value* rc = val.get("recolour")) {
                 if (rc->kind != Value::Kind::Array) return error = "skin.json: " + key + ": \"recolour\" is not a list", false;
                 for (const Value& e : rc->items) {
@@ -247,7 +284,7 @@ bool parse_skin(std::string_view json, Skin& out, std::string& error) {
         }
         for (const std::string* f : {&r.png, &r.diff, &r.mask, &r.overlay})
             if (!f->empty() && !plain_name(*f)) return error = "skin.json: " + key + ": \"" + *f + "\" is not a file of the skin's folder", false;
-        if (r.png.empty() && r.diff.empty() && r.recolour.empty() && r.overlay.empty())
+        if (r.png.empty() && r.diff.empty() && r.recolour.empty() && r.overlay.empty() && r.layers.empty())
             return error = "skin.json: " + key + ": changes nothing", false;
         if (!r.png.empty() && !r.diff.empty()) return error = "skin.json: " + key + ": both png and diff", false;
         out.textures.push_back(std::move(r));
@@ -315,9 +352,49 @@ Image upscale(const Image& img, std::uint32_t k) {
     return out;
 }
 
+// Pixel centres, clamped edges. Weight RGB by alpha so transparent atlas padding
+// cannot bleed into a visible edge. The denominator per axis is 2*k.
+static Image smooth(const Image& img, int k) {
+    Image out{img.w * k, img.h * k, std::vector<std::uint32_t>(img.rgba.size() * k * k)};
+    const int d = 2 * k;
+    auto axis = [=](int p, int size) { return std::clamp(2 * p + 1 - k, 0, (size - 1) * d); };
+    for (unsigned y = 0; y < out.h; ++y) {
+        const int v = axis(y, img.h);
+        for (unsigned x = 0; x < out.w; ++x) {
+            const int u = axis(x, img.w);
+            unsigned alpha = 0, rgb[3]{};
+            for (int j = 0; j < 2; ++j) {
+                for (int i = 0; i < 2; ++i) {
+                    const int w = (i ? u % d : d - u % d) * (j ? v % d : d - v % d);
+                    if (!w) continue;
+                    const auto px = img.rgba[(v / d + j) * img.w + u / d + i];
+                    const unsigned a = (px >> 24) * w;
+                    alpha += a;
+                    for (int c = 0; c < 3; ++c) rgb[c] += a * ((px >> (8 * c)) & 255);
+                }
+            }
+            auto& dst = out.rgba[y * out.w + x];
+            dst = ((alpha + d*d/2) / (d*d)) << 24;
+            if (alpha)
+                for (int c = 0; c < 3; ++c) dst |= ((rgb[c] + alpha/2) / alpha) << (8 * c);
+        }
+    }
+    return out;
+}
+
+static unsigned blend(Blend mode, unsigned d, unsigned s) {
+    switch (mode) {
+        case Blend::Multiply: return (d*s + 127) / 255;
+        case Blend::Screen: return 255 - ((255-d)*(255-s) + 127) / 255;
+        case Blend::Overlay: return d < 128 ? (2*d*s + 127) / 255 : 255 - (2*(255-d)*(255-s) + 127) / 255;
+        case Blend::Add: return std::min(255u, d+s);
+        default: return s;
+    }
+}
+
 bool apply(const TextureRecipe& recipe, const Image* original, const RecipeImages& files, Image& out, std::string& error) {
     auto same_size = [&](const Image& img, const char* what) {
-        if (img.w == out.w && img.h == out.h) return true;
+        if (img.w == out.w && img.h == out.h && img.rgba.size() == out.rgba.size()) return true;
         error = std::string(what) + " is " + std::to_string(img.w) + "x" + std::to_string(img.h) + ", the texture " + std::to_string(out.w) +
                 "x" + std::to_string(out.h);
         return false;
@@ -327,7 +404,9 @@ bool apply(const TextureRecipe& recipe, const Image* original, const RecipeImage
         out = files.png;
     } else {
         if (original == nullptr || original->rgba.empty()) return error = "the recipe needs the original texture", false;
-        out = upscale(*original, recipe.scale);
+        if (recipe.scale < 1 || recipe.scale > 8 || original->rgba.size() != std::size_t(original->w) * original->h)
+            return error = "invalid scale or source dimensions", false;
+        out = recipe.bilinear && recipe.scale > 1 ? smooth(*original, recipe.scale) : upscale(*original, recipe.scale);
         if (!recipe.diff.empty()) {
             if (!same_size(files.diff, "the diff")) return false;
             for (std::size_t i = 0; i < out.rgba.size(); ++i) {
@@ -350,19 +429,29 @@ bool apply(const TextureRecipe& recipe, const Image* original, const RecipeImage
                 }
         }
     }
-    if (!recipe.overlay.empty()) {
-        if (!same_size(files.overlay, "the overlay")) return false;
+    auto paint = [&](const Layer& layer, const Image& image) {
+        if (!same_size(image, "the overlay")) return false;
+        if (layer.region >= 0 && !same_size(files.mask, "the mask")) return false;
+        if (!(layer.opacity >= 0 && layer.opacity <= 1)) return error = "invalid opacity", false;
         for (std::size_t i = 0; i < out.rgba.size(); ++i) {
-            const std::uint32_t o = files.overlay.rgba[i], a = o >> 24;
-            if (a == 0) continue;
-            std::uint32_t px = out.rgba[i] & 0xff000000u;
+            if (layer.region >= 0 && int(files.mask.rgba[i] & 255) != layer.region) continue;
+            const auto o = image.rgba[i];
+            const unsigned a = static_cast<unsigned>((o >> 24) * layer.opacity + 0.5);
+            if (!a) continue;
+            auto px = out.rgba[i] & 0xff000000u;
             for (int c = 0; c < 24; c += 8) {
-                const std::uint32_t d = (out.rgba[i] >> c) & 0xff, s = (o >> c) & 0xff;
+                const unsigned d = (out.rgba[i] >> c) & 255;
+                const unsigned s = blend(layer.blend, d, (o >> c) & 255);
                 px |= ((s * a + d * (255 - a) + 127) / 255) << c;
             }
             out.rgba[i] = px;
         }
-    }
+        return true;
+    };
+    if (!recipe.overlay.empty() && !paint({}, files.overlay)) return false;
+    if (files.layers.size() != recipe.layers.size()) return error = "wrong layer count", false;
+    for (std::size_t i = 0; i < recipe.layers.size(); ++i)
+        if (!paint(recipe.layers[i], files.layers[i])) return false;
     return true;
 }
 
@@ -463,8 +552,10 @@ void Catalog::scan(std::span<const std::filesystem::path> roots, std::vector<std
             s.dir = f;
             std::uint64_t stamp = fnv1a64(json.data(), json.size());
             bool ok = true;
-            for (const TextureRecipe& r : s.textures)
-                for (const std::string* name : {&r.png, &r.diff, &r.mask, &r.overlay}) {
+            for (const TextureRecipe& r : s.textures) {
+                std::vector<const std::string*> names{&r.png, &r.diff, &r.mask, &r.overlay};
+                for (const auto& layer : r.layers) names.push_back(&layer.file);
+                for (const auto* name : names) {
                     if (name->empty()) continue;
                     std::string bytes;
                     if (!read_file(f / *name, bytes)) {
@@ -474,6 +565,7 @@ void Catalog::scan(std::span<const std::filesystem::path> roots, std::vector<std
                     }
                     stamp = fnv1a64(bytes.data(), bytes.size(), stamp);
                 }
+            }
             if (!ok) continue;
             s.stamp = stamp;
             log.push_back("[skins] " + id + " (" + (s.name.empty() ? id : s.name) + "): " + std::to_string(s.textures.size()) + " textures");
@@ -516,6 +608,10 @@ std::shared_ptr<const Image> Catalog::texture(const Skin& skin, std::uint64_t te
     bool ok = true;
     for (auto [name, img] : {std::pair{&r->png, &files.png}, {&r->diff, &files.diff}, {&r->mask, &files.mask}, {&r->overlay, &files.overlay}})
         if (ok && !name->empty() && !load_(skin.dir / *name, *img, error)) ok = false;
+    for (const auto& layer : r->layers) {
+        if (!ok) break;
+        ok = load_(skin.dir / layer.file, files.layers.emplace_back(), error);
+    }
     auto out = std::make_shared<Image>();
     if (ok) ok = apply(*r, original, files, *out, error);
     char hex[17];
