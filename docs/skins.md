@@ -115,8 +115,9 @@ selectable from the engine's menu (for example RAC3's skins in RAC1) is the mode
 ### Online and split screen
 
 - A skin is cosmetic: it never enters the simulation, so it does not touch lockstep or the RAM checks.
-- Each player's choice travels with their name in the lobby (`rac::net` lobby: `local_names` becomes a list of
-  `{name, skin_id, skin_stamp}`; a protocol version bump).
+- Each player's choice travels with their name in the lobby's table as `SessionPlayer::look`, a string of the game's own
+  (RAC1: the skin's stamp and id). It comes after the part an older peer reads, so no protocol version changes;
+  `Session::set_local_looks` changes it at any time (engine.session 4).
 - A peer that has the same skin (same stamp) shows it; one that has not shows that player's default (`slot_default` or the
   tint for that player number) and says so in the lobby row. Sending the skin's files to the peers (a few hundred KB) is a
   later step, through the host, with a size cap.
@@ -228,6 +229,13 @@ player's machine.
 - `tests/skin`: about 40 checks on made-up skins and textures (parse, refusals, exact diff round trip, recolour, overlay,
   assignment, the catalog's priority, skips, cache and stamp) and the tool's own tests; passed with GCC 13 (also with
   address and undefined-behaviour sanitizers) and Clang 18.
+
+### S3, 2026-12-16: the looks in the session's table
+
+- `rac::net`: `SessionConfig::local_looks` / `LobbyConfig::local_looks`, `SessionPlayer::look`, `LobbyRow::look`,
+  `Session::set_local_looks` (cosmetic: nobody's readiness changes, and it works in a running game).
+- Tests: `tests/net/test_session.cpp` `test_looks`.
+- RAC1's side: `src/game/render/skins.cpp` (`skins::session_frame`).
 
 ## Open
 

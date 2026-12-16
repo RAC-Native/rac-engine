@@ -70,7 +70,7 @@ bool same_roster(const Roster& a, const Roster& b) {
     for (size_t i = 0; i < a.players.size(); ++i) {
         const auto &x = a.players[i], &y = b.players[i];
         if (x.slot != y.slot || x.member != y.member || x.local_index != y.local_index || x.ready != y.ready ||
-            x.name != y.name)
+            x.name != y.name || x.look != y.look)
             return false;
     }
     return true;
@@ -265,6 +265,54 @@ void test_relay_block_old_host() {
     CHECK(!a->send_block(b->member(), kType + 3, x.data(), x.size()));
 }
 
+// the players' looks: they come with the JOIN, reach every guest with the table, and change later (a running game too)
+// without touching anyone's readiness; a host before engine.session 4 refuses the change
+void test_looks() {
+    World w;
+    SessionConfig hc = config({"H"}, 1);
+    hc.local_looks = {"red"};
+    SessionConfig ac = config({"A", "A2"}, 2);
+    ac.local_looks = {"blue"};  // (A2: not said)
+    auto host = Session::host(w.net.create(), hc);
+    const Address at = host->endpoint().transport().local_address();
+    auto a = Session::join(w.net.create(), ac, at, w.now);
+    auto b = Session::join(w.net.create(), config({"B"}, 3), at, w.now);
+    w.add(host.get());
+    w.add(a.get());
+    w.add(b.get());
+    w.step(30);
+    auto look = [&](const Session& s, const std::string& name) {
+        for (const SessionPlayer& p : s.roster().players)
+            if (p.name == name) return p.look;
+        return std::string("(no such player)");
+    };
+    for (const Session* s : {host.get(), a.get(), b.get()})
+        CHECK(look(*s, "H") == "red" && look(*s, "A") == "blue" && look(*s, "A2").empty() && look(*s, "B").empty());
+    for (Session* s : {host.get(), a.get(), b.get()}) s->set_ready(true);
+    w.step(30);
+    CHECK(b->set_local_looks({std::string(200, 'x')}));
+    w.step(30);
+    CHECK(look(*a, "B") == std::string(kMaxLookSize, 'x') && look(*b, "B") == look(*a, "B"));
+    CHECK(host->start(5));
+    w.step(30);
+    CHECK(a->seed() == 5 && b->seed() == 5 && host->seed() == 5);
+    CHECK(a->set_local_looks({"green", "gold"}) && host->set_local_looks({}));
+    w.step(30);
+    for (const Session* s : {host.get(), a.get(), b.get()})
+        CHECK(look(*s, "H").empty() && look(*s, "A") == "green" && look(*s, "A2") == "gold");
+    CHECK(same_roster(host->roster(), a->roster()) && same_roster(host->roster(), b->roster()));
+
+    World o;
+    SessionConfig old = config({"H"}, 1);
+    old.endpoint.hello.capabilities.push_back({kCapabilitySession, 3, true});
+    auto oh = Session::host(o.net.create(), old);
+    auto og = Session::join(o.net.create(), config({"A"}, 2), oh->endpoint().transport().local_address(), o.now);
+    o.add(oh.get());
+    o.add(og.get());
+    o.step(30);
+    CHECK(og->member() != kNoMember && !og->set_local_looks({"blue"}));
+}
+
 // a peer that connects and never joins gives its place back; the players who joined stay
 void test_never_joins() {
     World w;
@@ -343,6 +391,7 @@ int main() {
     test_blocks();
     test_relay_block_old_host();
     test_big_table();
+    test_looks();
     test_never_joins();
     test_made_up_table();
     return finish("net_session");

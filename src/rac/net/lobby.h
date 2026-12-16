@@ -35,6 +35,7 @@ struct LobbyConfig {
     std::function<Address(const std::string& text, uint16_t default_port, std::string* error)> resolve;
     Address lan_broadcast;
     uint64_t seed = 0;  // tests only (predictable keys and codes)
+    std::vector<std::string> local_looks;  // this machine's players' looks (SessionConfig::local_looks)
     bool drop_in = false;  // the sessions offer engine.drop_in (SessionConfig::drop_in: join, or host, a running game)
     bool punching = true;  // through a relay, hole punching for a direct path (relay.h; online.md 9.15). false: relayed only
 };
@@ -70,6 +71,7 @@ struct LobbyEnd {
 
 struct LobbyRow {
     std::string name;
+    std::string look;  // (SessionPlayer::look)
     uint8_t slot = 0, member = kNoMember;
     bool local = false, ready = false, host = false;
     uint32_t ping_ms = 0;  // 0: unknown (a guest sees only the host's)
