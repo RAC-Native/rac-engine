@@ -186,7 +186,7 @@ void init_memory() {
 #endif
                 std::cout << "[EE Memory] Loaded base ELF segment (size: " << segment_size << " bytes) to 0x" << std::hex << segment_vaddr << std::dec << std::endl;
             }
-        } else {
+        } else if (!elf_path.empty()) {  // (empty: the game loads its ELF itself)
             std::cerr << "[EE Memory] WARNING: Could not open base ELF dump: " << elf_path << std::endl;
         }
     }
@@ -721,7 +721,7 @@ void init_memory() {
 #endif
                 std::cout << "[EE Memory] Loaded base ELF segment (size: " << segment_size << " bytes) to 0x" << std::hex << segment_vaddr << std::dec << std::endl;
             }
-        } else {
+        } else if (!elf_path.empty()) {  // (empty: the game loads its ELF itself)
             std::cerr << "[EE Memory] WARNING: Could not open base ELF dump: " << elf_path << std::endl;
         }
     }
