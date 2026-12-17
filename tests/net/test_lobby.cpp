@@ -27,6 +27,21 @@ void test_codes() {
     CHECK(parse_code("0000-00O", p) && p.session == 0);                    // (O as 0)
     CHECK(!parse_code("0000-00U", p));                                     // (not in the alphabet)
     CHECK(!parse_code("0000-00", p) && !parse_code("0000-0000", p));       // (length)
+    HostKey key{};
+    for (size_t i = 0; i < key.size(); ++i) key[i] = static_cast<uint8_t>(i * 37 + 200);
+    const std::string t = format_host_key(key), k = format_code(0x12345678u, "relay.example.org", &key);
+    CHECK(t.size() == kHostKeyTextSize && k == c + "@relay.example.org#" + t);
+    CHECK(parse_code(" " + k + " ", p) && p.session == 0x12345678u && p.relay == "relay.example.org" && p.key == key);
+    CHECK(parse_code(c + "#" + t, p) && p.relay.empty() && p.key == key);
+    CHECK(parse_code(c, p) && !p.key);
+    CHECK(!parse_code(c + "#", p) && !parse_code(c + "#" + t.substr(1), p) && !parse_code(c + "#" + t + "A", p));
+    HostKey other;
+    std::string bad = t;
+    bad[5] = '+';
+    CHECK(!parse_host_key(bad, other));
+    bad = t;
+    ++bad[42];  // (bits past the key's: a second text for the same key)
+    CHECK(!parse_host_key(bad, other));
     const std::string r = format_code(0xffffffffu, "relay.example.org:47111");
     CHECK(parse_code(r, p) && p.session == 0xffffffffu && p.relay == "relay.example.org:47111");
     CHECK(!parse_code(c + "@", p) && !parse_code(c + "@a b", p));          // (an empty or malformed relay)
@@ -82,6 +97,38 @@ struct Net {
         }
     }
 };
+
+// a lobby with a Start of its own (start_now): not while a guest is not ready, and then nothing changes; the host needs no
+// readiness of its own; alone, at once
+void test_start_now() {
+    Net w;
+    w.add_relay("relay.test", 5);
+    LobbyModel a(w.config(1)), b(w.config(2)), c(w.config(3));
+    w.lobbies = {&a, &b, &c};
+    HostOptions o;
+    o.local_names = {"Ratchet"};
+    CHECK(a.host(o, w.now));
+    w.frames(20);
+    CHECK(b.join_code(a.code(), {"Clank"}, w.now));
+    w.frames(60);
+    CHECK(!b.start_now(1));  // (a guest)
+    CHECK(a.not_ready().size() == 1 && a.not_ready()[0].name == "Clank" && b.not_ready().size() == 1 && b.not_ready()[0].local);
+    CHECK(!a.start_now(1) && a.state() == LobbyState::kHosting && !a.rows()[0].ready);
+    CHECK(b.set_ready(true));
+    w.frames(30);
+    CHECK(a.not_ready().empty() && b.not_ready().empty());
+    CHECK(b.set_ready(false));
+    w.frames(30);
+    CHECK(!a.start_now(1));
+    CHECK(b.set_ready(true));
+    w.frames(30);
+    CHECK(a.start_now(1) && a.state() == LobbyState::kRunning);
+    w.frames(30);
+    CHECK(b.state() == LobbyState::kRunning);
+    CHECK(c.host(o, w.now));
+    w.frames(20);
+    CHECK(c.start_now(1) && c.state() == LobbyState::kRunning);
+}
 
 void test_flow() {
     Net w;
@@ -223,6 +270,22 @@ void test_other_relay_and_errors() {
     w.frames(60);
     CHECK(b.state() == LobbyState::kLobby);
 
+    // the full code holds the guest to this host: with another's key it does not connect, though the relay led it there
+    const std::string full = a.full_code();
+    CHECK(a.host_key() && full == code + "#" + format_host_key(*a.host_key()) && !b.host_key());
+    HostKey wrong = *a.host_key();
+    wrong[0] ^= 1;
+    d.join_code(code + "#" + format_host_key(wrong), {"Nefarious"}, w.now);
+    w.frames(500);
+    CHECK(d.state() == LobbyState::kEnded && d.end().detail.find("is not the host") != std::string::npos);
+    d.reset();
+    d.join_code(full, {"Nefarious"}, w.now);
+    w.frames(60);
+    CHECK(d.state() == LobbyState::kLobby);
+    d.leave(w.now);
+    w.frames(30);
+    d.reset();
+
     d.join_code("nonsense", {"Nefarious"}, w.now);
     CHECK(d.state() == LobbyState::kEnded && d.end().why == LobbyEnd::Why::kBadCode);
     d.reset();
@@ -262,11 +325,43 @@ void test_old_host() {
     CHECK(a.can_change_local_players());  // (the host's own couch is its own business)
 }
 
+// LobbyConfig::punching: a guest joined by code reaches the host directly once punched (on, the default), or stays relayed
+// (off, on either side: rac1's RAC1_NET_PUNCH=0, a relay-only run)
+void test_punching_choice() {
+    for (int mode = 0; mode < 3; ++mode) {  // (0 both on, 1 the host off, 2 the guest off)
+        Net w;
+        w.add_relay("relay.test", 5);
+        LobbyConfig ca = w.config(11), cb = w.config(12);
+        ca.punching = mode != 1;
+        cb.punching = mode != 2;
+        LobbyModel a(ca), b(cb);
+        w.lobbies = {&a, &b};
+        HostOptions o;
+        o.local_names = {"Ratchet"};
+        o.lan = false;
+        CHECK(a.host(o, w.now));
+        w.frames(20);
+        CHECK(b.join_code(a.code(), {"Clank"}, w.now));
+        w.frames(240);
+        CHECK(b.state() == LobbyState::kLobby);
+        bool seen = false, direct = false;
+        for (const auto& r : a.rows())
+            if (r.name == "Clank") {
+                seen = true;
+                direct = r.direct;
+            }
+        CHECK(seen);
+        CHECK(direct == (mode == 0));
+    }
+}
+
 int main() {
     test_codes();
+    test_start_now();
     test_flow();
     test_kick_and_close();
     test_other_relay_and_errors();
     test_old_host();
+    test_punching_choice();
     return finish("net_lobby");
 }

@@ -9,19 +9,39 @@
 #   rac/net/session.h     Session: host and guests, the player table, the lobby, the start, messages between members
 #   rac/net/lockstep.h    Lockstep: every player's inputs on every machine before each tick; desync detection
 #   rac/net/rollback.h    Rollback: own input at once, the others predicted, a rollback when a confirmation differs
+#   rac/net/progress.h    Progress: progress shared by events (free mode), merged by rule, the host's log, a newcomer's state
+#   rac/net/presence.h    Presence: the session's directory of who is where (room, level, state), kept by the host
+#   rac/net/start_gate.h  StartGate: after a lobby's start, the game held until every member has loaded
+#   rac/net/text_pad.h    TextPad: an on-screen keyboard's keys, cursor and text, for codes, addresses and names
+#   rac/net/pad_record.h  the N0 pad record: one player's input for one tick, 15 bytes (online-n0.md)
+#   rac/net/state_sync.h  a game's state in pages: the desync hash, a joining guest's page transfer
+#   rac/net/coop.h        co-op's players: slot <-> player with a lead slot, the death countdown (header-only)
 #   rac/net/relay.h       RelayTransport, RelayServer: a session code and forwarding for players who cannot reach each other
 #   rac/net/lan.h         LanBrowser: the LAN server list a join menu shows (round trip, players, info, compatible)
 #   rac/net/dedicated.h   DedicatedHost: a host with no player that starts games when everyone is ready (rac-net-server)
 #   rac/net/code.h        session codes: "K7QM-2XA", "K7QM-2XA@relay.example.org", versioned
+#   rac/net/host_key.h    a host's public key, and its text in a code or on the directory
 #   rac/net/lobby.h       LobbyModel: what a game's Multiplayer menus show and do (host, join, LAN list, rows, start)
+#   rac/net/directory.h   Directory: the public list of open games on a RAC Native Network server: browse it, be on it
+#   rac/net/https.h       HttpClient over the system's own HTTPS (WinHTTP, libcurl opened at run time), on its own thread
+#   rac/net/json.h        the little JSON the directory speaks
 #   rac/net/crypto.h      the OS's random bytes, X25519, BLAKE2b, XChaCha20-Poly1305 (over Monocypher)
-# No knob, no environment variable; the OS (ws2_32 and bcrypt on Windows) and the vendored Monocypher.
+# No knob, no environment variable; the OS (ws2_32, bcrypt, winhttp and crypt32 on Windows; threads and dlopen elsewhere)
+# and the vendored Monocypher.
 # Monocypher 4.0.2 (third_party/monocypher: BSD-2-Clause or CC0, THIRD_PARTY_NOTICES.md), compiled as C with the game's
 # flags like every engine source; only crypto.cpp includes it.
 enable_language(C)
 rac_engine_add_module(net SOURCES protocol.cpp loopback.cpp udp.cpp crypto.cpp endpoint.cpp session.cpp lockstep.cpp
-    relay.cpp lan.cpp dedicated.cpp rollback.cpp code.cpp lobby.cpp
+    relay.cpp lan.cpp dedicated.cpp rollback.cpp code.cpp lobby.cpp progress.cpp presence.cpp
+    pad_record.cpp start_gate.cpp text_pad.cpp state_sync.cpp directory.cpp https.cpp json.cpp host_key.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/monocypher/monocypher.c)
 if(WIN32)
-    target_link_libraries(rac_net PRIVATE ws2_32 bcrypt)
+    target_link_libraries(rac_net PRIVATE ws2_32 bcrypt winhttp crypt32)
+    if(MINGW)  # (std::this_thread::sleep_for of MinGW-w64's libstdc++: nanosleep64)
+        target_link_libraries(rac_net PUBLIC winpthread)
+    endif()
+else()
+    set(THREADS_PREFER_PTHREAD_FLAG ON)
+    find_package(Threads REQUIRED)
+    target_link_libraries(rac_net PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 endif()

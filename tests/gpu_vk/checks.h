@@ -5,6 +5,7 @@
 #pragma once
 
 #include <rac/facade/gpu_device.h>
+#include <rac/facade/index_range.h>
 
 #include <cmath>
 #include <cstdio>
@@ -110,6 +111,7 @@ inline int run_checks(Device& d) {
     Buffer* rb15 = dev->make_buffer(BufferKind::Readback, W * W * 4);
     // (16.) two vertex streams, the second one a instance; the depth's state changed between draws of one pipeline; an inline id
     Buffer* inst = dev->make_buffer(BufferKind::Vertex, 8);
+    Buffer* ib = dev->make_buffer(BufferKind::Index, 12);
     Image* t16[3] = {dev->make_image(ImageKind::Target, W, W, 1, 1), dev->make_image(ImageKind::Target, W, W, 1, 1),
                      dev->make_image(ImageKind::Target, W, W, 1, 1)};
     Image* depth16 = dev->make_image(ImageKind::Depth, W, W, 1, 1);
@@ -250,6 +252,16 @@ inline int run_checks(Device& d) {
         check(dev->draw(kb, b, 3, 3), "15. a triangle blended, the alpha's operation its own");
         dev->end_rendering();
     }
+    {  // 16. a game's own indirect commands: the ones past the index buffer emptied, the others as they were
+        const std::uint32_t was[5][5] = {{3, 1, 0, 0, 7}, {3, 1, 4, -2u, 8}, {3, 1, 0xfffffffeu, 0, 9}, {0, 1, 99, 0, 10}, {6, 2, 0, 5, 11}};
+        std::uint32_t now[5][5];
+        std::memcpy(now, was, sizeof was);
+        std::size_t bad = 99;
+        check(refuse_indexed_commands(now, 5, sizeof now[0], 6, &bad) == 2 && bad == 1, "16. two commands past the index buffer refused");
+        bool same = true;
+        for (int i : {0, 3, 4}) same = same && std::memcmp(now[i], was[i], sizeof was[i]) == 0;
+        check(same && now[1][0] == 0 && now[1][1] == 0 && now[1][2] == 0 && now[1][4] == 8 && now[2][0] == 0, "16. only those emptied");
+    }
     {  // 16. two streams, the second one a instance: instance 1's colour (green) for all three vertices
         dev->begin_rendering(t16[0], nullptr, clear, nullptr);
         PipeKey ki = k;
@@ -270,7 +282,12 @@ inline int run_checks(Device& d) {
         Bindings b;
         b.buffers[0] = verts;
         set_push(b, FragPush{0, 0, 0});
-        check(dev->draw(kd, b, 3, 3), "16. green drawn (less, written)");
+        // (by its indices; first the same draw one index too far and one wholly past the end, which must leave nothing: red would show)
+        const std::uint32_t green[3] = {3, 4, 5};
+        std::memcpy(ib->ptr, green, sizeof green);
+        check(!dev->draw_indexed(kd, b, ib, 1, 3, -3), "16. an indexed draw one index past its buffer refused");
+        check(!dev->draw_indexed(kd, b, ib, 3, 3, 0) && !dev->draw_instanced(kd, b, ib, 0xfffffffeu, 3, 0, 0, 1), "16. an indexed draw past its buffer refused");
+        check(dev->draw_indexed(kd, b, ib, 0, 3, 0), "16. green drawn (less, written)");
         kd.depth_test = 4 /* VK_COMPARE_OP_GREATER */ + 1;
         kd.depth_write = 0;
         check(dev->draw(kd, b, 0, 3), "16. red drawn (greater)");
@@ -360,7 +377,7 @@ inline int run_checks(Device& d) {
     std::printf("[gpu-selftest]   pixels %08x %08x | %08x | %08x %08x | %08x %08x\n", pixel(rb[0], W, 10, 10), pixel(rb[0], W, 54, 54), pixel(rb[2], W, 32, 32),
                 pixel(rb[3], W, 10, 32), pixel(rb[3], W, 50, 32), pixel(rb[4], W, 10, 32), pixel(rb[4], W, 50, 32));
     for (Buffer* x : {in, out, verts, staging, rb[0], rb[1], rb[2], rb[3], rb[4], rb[5]}) dev->destroy(x);
-    for (Buffer* x : {stream, rb6, rb7, rb14[0], rb14[1], rb15, inst, rb16[0], rb16[1], rb16[2]}) dev->destroy(x);
+    for (Buffer* x : {ib, stream, rb6, rb7, rb14[0], rb14[1], rb15, inst, rb16[0], rb16[1], rb16[2]}) dev->destroy(x);
     for (Image* x : {t16[0], t16[1], t16[2], depth16}) dev->destroy(x);
     for (Image* x : {target, target2, target3, target4, target5, target6, target7, target8, target9, small, depth, tex, tex1}) dev->destroy(x);
     return g_failed;

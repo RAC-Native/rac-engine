@@ -1,6 +1,15 @@
 # Skins: one engine system for all four games
 
-Status: **design**, 2026-12-15; Daino's answers in "Decided". Nothing here is built yet. Asked by Daino on 2026-12-15 after Anya posted three prototype
+Status, 2026-12-16: S1 is built and merged here; S2 is built on rac1's `claude/project-thread-qqsctj` (463b2df7, from
+`local/split-screen`), not merged; S2b and the later steps are not started. Daino's answers are in "Decided".
+
+**Who works on it** (Daino, 2026-12-15): **S2b, the detail layers, is Codex's**, with their extension to 2D textures
+(icons, HUD, menus, fonts): branches from `engine-1.0` here and from `native/1.0` in rac1. No other session starts work on
+them. S2 and its merge into rac1's split screen stay with the sessions that wrote them. S3 touches the network code and S4
+the native renderer: neither starts without Daino's word. rac1's HUD, Quick Select and menu look are Codex's too
+(`options-menu.md`).
+
+Asked by Daino on 2026-12-15 after Anya posted three prototype
 multiplayer skins in rac1 issue #202 ("call for MP testers"). Branch `claude/project-thread-qqsctj`, from `engine-1.0` 0409424.
 
 ## Why
@@ -115,8 +124,9 @@ selectable from the engine's menu (for example RAC3's skins in RAC1) is the mode
 ### Online and split screen
 
 - A skin is cosmetic: it never enters the simulation, so it does not touch lockstep or the RAM checks.
-- Each player's choice travels with their name in the lobby (`rac::net` lobby: `local_names` becomes a list of
-  `{name, skin_id, skin_stamp}`; a protocol version bump).
+- Each player's choice travels with their name in the lobby's table as `SessionPlayer::look`, a string of the game's own
+  (RAC1: the skin's stamp and id). It comes after the part an older peer reads, so no protocol version changes;
+  `Session::set_local_looks` changes it at any time (engine.session 4).
 - A peer that has the same skin (same stamp) shows it; one that has not shows that player's default (`slot_default` or the
   tint for that player number) and says so in the lobby row. Sending the skin's files to the peers (a few hundred KB) is a
   later step, through the host, with a size cap.
@@ -134,7 +144,7 @@ player, and in single player in the options. Not in the debug menu (the debug me
 | S0 | this document; Daino's OK | rac-engine | - |
 | S1 | `rac::skin` module: catalog, `skin.json`, recipes (mask, recolour, overlay, diff) applied to the original, image decode and mips (texture_mods' `Image` moved in), assignment with the random free default; `tools/skin/make_recipe.py`; unit tests on made-up textures | rac-engine | tests on made-up skins (no game assets) |
 | S2 | RAC1, MRP path: per-moby skin lookup beside the texture packs; player N's hero gets skin N; `RAC1_SKIN_P<n>=<id>` for testing | rac1 work branch | rac1 smoke + texture-pack tour byte-identical with skins off; Anya's three on players 2-4 in a split-screen run (her files, installed locally, never committed) |
-| S2b | detail layers: bilinear resize, layer list with blend modes and opacity, the setup step and the graphics option; region masks from Anya's UV regions; materials per region | rac-engine, rac1 | exact compositing tests on made-up textures; a run with the option on and off |
+| S2b (Codex) | detail layers, 3D and 2D textures: bilinear resize, layer list with blend modes and opacity, the setup step and the graphics option; region masks from Anya's UV regions; materials per region | rac-engine, rac1 | exact compositing tests on made-up textures; a run with the option on and off |
 | S3 | lobby carries `{name, skin}`; online peers see each other's skins | rac-engine `net`, rac1 | 2-window online run |
 | S4 | the native object renderer's `Object::skin` | rac-engine `design/native` | `tests/scene` with a made-up skin |
 | S5 | RAC3, Deadlocked, RAC2 adapters (which object is whose hero) | their work branches | a smoke run each |
@@ -207,6 +217,28 @@ player's machine.
 
 ## Built
 
+### S2b in the engine
+
+Keep the numeric `scale` (1 to 8). Its sibling `filter` defaults to `nearest`. With `bilinear` we
+sample at pixel centres and clamp the edges, weighting RGB by alpha to keep transparent edges clean.
+The original string form of `overlay` still works. An array applies layers in order after the diff and recolour.
+The base alpha survives every blend. For each channel we blend the source into the destination using
+`normal` (default), `multiply`, `screen`, `overlay` or `add` (saturating), then interpolate from the destination
+by the layer alpha times `opacity` (0 to 1, default 1). A layer with `region` affects only pixels with that
+red byte (0 to 255) in the shared mask. Every named file contributes to the catalog stamp.
+
+Place original artwork in the skin folder. This example uses a 128 by 64 mask and two layers of the same size.
+
+```sh
+python3 tools/skin/make_layers.py --out mymod/skins/detail --texture 0123456789abcdef \
+  --size 64x32 --scale 2 --filter bilinear --mask regions.png \
+  --layer weave.png:multiply:0.4:1 --layer shine.png:screen:0.2
+```
+
+The tool checks dimensions and adds a recipe to skin.json without reading game pixels. It refuses to overwrite a
+texture entry. Edit that entry for later adjustments. A game adapter still needs to provide decoding, local
+generation, activation and texture replacement.
+
 ### S1, 2026-12-15: the module and the recipe tool
 
 - `src/rac/skin/skin.{h,cpp}` (`rac::skin`, opt-in: a game names `skin` in `RAC_GAME_MODULES`):
@@ -228,6 +260,21 @@ player's machine.
 - `tests/skin`: about 40 checks on made-up skins and textures (parse, refusals, exact diff round trip, recolour, overlay,
   assignment, the catalog's priority, skips, cache and stamp) and the tool's own tests; passed with GCC 13 (also with
   address and undefined-behaviour sanitizers) and Clang 18.
+
+### S2, 2026-12-15: a skin per player in rac1 (not merged)
+
+rac1 branch `claude/project-thread-qqsctj`, 463b2df7: `src/game/render/skins.{h,cpp}` and the lookup in
+`mrp_moby_renderer.cpp`; `RAC1_SKIN_P<n>=<id>`, `RAC1_SKINS=0`. It pins `skin/rac1-split-views` (c7389dd), a helper branch
+that is not to be merged here. Run with four players in OpenGL split screen on Veldin, single player identical; other
+levels and armours, Vulkan and online not tried. A recolour without a mask also tints the buckles and the helmet light:
+that waits for S2b's region masks.
+
+### S3, 2026-12-16: the looks in the session's table
+
+- `rac::net`: `SessionConfig::local_looks` / `LobbyConfig::local_looks`, `SessionPlayer::look`, `LobbyRow::look`,
+  `Session::set_local_looks` (cosmetic: nobody's readiness changes, and it works in a running game).
+- Tests: `tests/net/test_session.cpp` `test_looks`.
+- RAC1's side: `src/game/render/skins.cpp` (`skins::session_frame`).
 
 ## Open
 

@@ -13,12 +13,14 @@
 // draws binding the same) and a ring for the inline data. Rendering is dynamic. An image's layout is tracked for all of its
 // subresources at once.
 #include <rac/vk/gpu_vk_device.h>
+#include <rac/facade/index_range.h>
 #ifndef RAC_GPU_VK_STANDALONE  // (tests/gpu_vk builds this file alone, on its own headless device)
 #include <rac/vk/vk_context.h>
 #endif
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -1565,6 +1567,15 @@ bool VkGpuDevice::before_draw(const PipeKey& k, const Bindings& b) {
     return true;
 }
 
+// A draw past the end of its index buffer is refused: a Radeon RX 5000 can hang on one (index_range.h)
+bool in_indices(const Buffer* ib, std::uint32_t first, std::uint32_t count) {
+    if (index_range_ok(first, count, ib->size / 4)) return true;
+    static std::atomic<std::uint32_t> shown{0};
+    if (shown.fetch_add(1, std::memory_order_relaxed) < 8)
+        std::fprintf(stderr, "[gpu] indexed draw refused: first %u count %u of %llu indices\n", first, count, static_cast<unsigned long long>(ib->size / 4));
+    return false;
+}
+
 bool VkGpuDevice::draw(const PipeKey& k, const Bindings& b, std::uint32_t first, std::uint32_t count) {
     if (!before_draw(k, b)) return false;
     vkCmdDraw(cmd_, count, 1, first, 0);
@@ -1572,7 +1583,7 @@ bool VkGpuDevice::draw(const PipeKey& k, const Bindings& b, std::uint32_t first,
 }
 
 bool VkGpuDevice::draw_indexed(const PipeKey& k, const Bindings& b, const Buffer* ib, std::uint32_t first, std::uint32_t count, std::int32_t vbase) {
-    if (ib == nullptr || !before_draw(k, b)) return false;
+    if (ib == nullptr || !in_indices(ib, first, count) || !before_draw(k, b)) return false;
     bind_index(vbuf(ib)->buf);
     vkCmdDrawIndexed(cmd_, count, 1, first, vbase, 0);
     return true;
@@ -1580,7 +1591,7 @@ bool VkGpuDevice::draw_indexed(const PipeKey& k, const Bindings& b, const Buffer
 
 bool VkGpuDevice::draw_instanced(const PipeKey& k, const Bindings& b, const Buffer* ib, std::uint32_t first, std::uint32_t count, std::int32_t vbase,
                                  std::uint32_t first_inst, std::uint32_t ninst) {
-    if (!before_draw(k, b)) return false;
+    if ((ib != nullptr && !in_indices(ib, first, count)) || !before_draw(k, b)) return false;
     if (ib != nullptr) {
         bind_index(vbuf(ib)->buf);
         vkCmdDrawIndexed(cmd_, count, ninst, first, vbase, first_inst);

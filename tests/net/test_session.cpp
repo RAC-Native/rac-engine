@@ -1,6 +1,7 @@
 // rac/net/session.h on the simulated network: joining, slots, local players, the table the same everywhere, ready and
 // start, settings, messages between members (direct and relayed), leaving, a full session, a running one, the host gone.
 #include <rac/net/session.h>
+#include <rac/net/wire.h>
 
 #include <cstring>
 
@@ -69,7 +70,7 @@ bool same_roster(const Roster& a, const Roster& b) {
     for (size_t i = 0; i < a.players.size(); ++i) {
         const auto &x = a.players[i], &y = b.players[i];
         if (x.slot != y.slot || x.member != y.member || x.local_index != y.local_index || x.ready != y.ready ||
-            x.name != y.name)
+            x.name != y.name || x.look != y.look)
             return false;
     }
     return true;
@@ -209,7 +210,8 @@ void test_big_table() {
 }  // namespace
 
 void test_blocks() {
-    // a game's large message (a state transfer) both ways between the host and a guest; not to another guest, not to all
+    // a game's large message (a state transfer) both ways between the host and a guest; a guest's to another guest through
+    // the host (engine.session 3); not to all
     World w;
     auto host = Session::host(w.net.create(), config({"H"}, 1));
     const Address at = host->endpoint().transport().local_address();
@@ -224,13 +226,19 @@ void test_blocks() {
     for (size_t i = 0; i < back.size(); ++i) back[i] = static_cast<uint8_t>(i * 13);
     CHECK(host->send_block(a->member(), kType + 1, big.data(), big.size()));
     CHECK(a->send_block(kHostMember, kType + 2, back.data(), back.size()));
-    CHECK(!a->send_block(b->member(), kType + 2, back.data(), back.size()));
+    CHECK(a->can_relay_block());
+    CHECK(a->send_block(b->member(), kType + 3, back.data(), back.size()));
+    CHECK(!a->send_block(kAllMembers, kType + 3, back.data(), back.size()));
     CHECK(!host->send_block(kAllMembers, kType + 1, big.data(), big.size()));
     CHECK(!host->send_block(a->member(), 20, big.data(), big.size()));  // (a service's type: not a game's)
     w.take(0);
     w.take(1);
+    w.take(2);
     w.step(240);
-    bool got_big = false, got_back = false;
+    bool got_big = false, got_back = false, got_relayed = false;
+    for (const auto& e : w.take(2))
+        if (e.kind == SessionEvent::Kind::kMessage && e.type == kType + 3) got_relayed = e.data == back && e.member == a->member();
+    CHECK(got_relayed);
     for (const auto& e : w.take(1))
         if (e.kind == SessionEvent::Kind::kMessage && e.type == kType + 1) got_big = e.data == big && e.member == kHostMember;
     for (const auto& e : w.take(0))
@@ -238,9 +246,153 @@ void test_blocks() {
     CHECK(got_big && got_back);
 }
 
+void test_relay_block_old_host() {
+    // a host of engine.session 2 does not pass blocks on: the guest knows it (can_relay_block) and its send is refused
+    World w;
+    SessionConfig hc = config({"H"}, 1);
+    hc.endpoint.hello.capabilities.push_back({kCapabilitySession, 2, true});
+    auto host = Session::host(w.net.create(), hc);
+    const Address at = host->endpoint().transport().local_address();
+    auto a = Session::join(w.net.create(), config({"A"}, 2), at, w.now);
+    auto b = Session::join(w.net.create(), config({"B"}, 3), at, w.now);
+    w.add(host.get());
+    w.add(a.get());
+    w.add(b.get());
+    w.step(30);
+    std::vector<uint8_t> x(5000, 7);
+    CHECK(a->member() != kNoMember);
+    CHECK(!a->can_relay_block());
+    CHECK(!a->send_block(b->member(), kType + 3, x.data(), x.size()));
+}
+
+// the players' looks: they come with the JOIN, reach every guest with the table, and change later (a running game too)
+// without touching anyone's readiness; a host before engine.session 4 refuses the change
+void test_looks() {
+    World w;
+    SessionConfig hc = config({"H"}, 1);
+    hc.local_looks = {"red"};
+    SessionConfig ac = config({"A", "A2"}, 2);
+    ac.local_looks = {"blue"};  // (A2: not said)
+    auto host = Session::host(w.net.create(), hc);
+    const Address at = host->endpoint().transport().local_address();
+    auto a = Session::join(w.net.create(), ac, at, w.now);
+    auto b = Session::join(w.net.create(), config({"B"}, 3), at, w.now);
+    w.add(host.get());
+    w.add(a.get());
+    w.add(b.get());
+    w.step(30);
+    auto look = [&](const Session& s, const std::string& name) {
+        for (const SessionPlayer& p : s.roster().players)
+            if (p.name == name) return p.look;
+        return std::string("(no such player)");
+    };
+    for (const Session* s : {host.get(), a.get(), b.get()})
+        CHECK(look(*s, "H") == "red" && look(*s, "A") == "blue" && look(*s, "A2").empty() && look(*s, "B").empty());
+    for (Session* s : {host.get(), a.get(), b.get()}) s->set_ready(true);
+    w.step(30);
+    CHECK(b->set_local_looks({std::string(200, 'x')}));
+    w.step(30);
+    CHECK(look(*a, "B") == std::string(kMaxLookSize, 'x') && look(*b, "B") == look(*a, "B"));
+    CHECK(host->start(5));
+    w.step(30);
+    CHECK(a->seed() == 5 && b->seed() == 5 && host->seed() == 5);
+    CHECK(a->set_local_looks({"green", "gold"}) && host->set_local_looks({}));
+    w.step(30);
+    for (const Session* s : {host.get(), a.get(), b.get()})
+        CHECK(look(*s, "H").empty() && look(*s, "A") == "green" && look(*s, "A2") == "gold");
+    CHECK(same_roster(host->roster(), a->roster()) && same_roster(host->roster(), b->roster()));
+
+    World o;
+    SessionConfig old = config({"H"}, 1);
+    old.endpoint.hello.capabilities.push_back({kCapabilitySession, 3, true});
+    auto oh = Session::host(o.net.create(), old);
+    auto og = Session::join(o.net.create(), config({"A"}, 2), oh->endpoint().transport().local_address(), o.now);
+    o.add(oh.get());
+    o.add(og.get());
+    o.step(30);
+    CHECK(og->member() != kNoMember && !og->set_local_looks({"blue"}));
+}
+
+// a peer that connects and never joins gives its place back; the players who joined stay
+void test_never_joins() {
+    World w;
+    auto host = Session::host(w.net.create(), config({"Ratchet"}, 1));
+    const Address at = host->endpoint().transport().local_address();
+    auto a = Session::join(w.net.create(), config({"Clank"}, 2), at, w.now);
+    w.add(host.get());
+    w.add(a.get());
+    EndpointConfig c = config({}, 5).endpoint;
+    c.hello.capabilities = {{kCapabilitySession, 3, true}};
+    Endpoint silent(w.net.create(), c);
+    silent.connect(at, w.now);
+    auto run = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            w.step();
+            silent.update(w.now);
+        }
+    };
+    run(300);
+    CHECK(host->endpoint().peers().size() == 2);
+    run(400);
+    CHECK(host->endpoint().peers().size() == 1 && a->member() != kNoMember && !a->ended());
+    CHECK(host->roster().players.size() == 2);
+}
+
+// a host that makes its table up: a slot or a member out of range, or one slot twice, is no table
+void test_made_up_table() {
+    struct Row {
+        uint8_t slot, member;
+    };
+    auto takes = [](std::vector<Row> rows) {
+        World w;
+        EndpointConfig hc = config({}, 1).endpoint;
+        hc.hello.capabilities = {{kCapabilitySession, 3, true}};
+        hc.listen = true;
+        Endpoint host(w.net.create(), hc);
+        auto guest = Session::join(w.net.create(), config({"Clank"}, 2), host.transport().local_address(), w.now);
+        w.add(guest.get());
+        Event e;
+        for (int i = 0; i < 60; ++i) {
+            w.step();
+            host.update(w.now);
+            while (host.poll(e)) {
+                if (e.kind != Event::Kind::kConnected) continue;
+                const uint8_t member = 1;
+                host.send(e.peer, Channel::kReliable, 3, &member, 1);  // the welcome
+                std::vector<uint8_t> b;
+                Writer t(b);
+                t.u32(9);
+                t.u8(1);
+                t.u8(64);
+                t.varint(0);
+                t.varint(rows.size());
+                for (const Row& r : rows) {
+                    t.u8(r.slot);
+                    t.u8(r.member);
+                    t.u8(0);
+                    t.u8(1);
+                    t.str("x");
+                }
+                host.send_block(e.peer, 4, b.data(), b.size());  // the table
+            }
+        }
+        return guest->roster().revision == 9;
+    };
+    CHECK(takes({{0, 0}, {63, 1}}));
+    CHECK(!takes({{0, 0}, {64, 1}}));
+    CHECK(!takes({{0, 0}, {200, 1}}));
+    CHECK(!takes({{1, 0}, {1, 1}}));
+    CHECK(!takes({{0, 0}, {1, kAllMembers}}));
+    CHECK(!takes({{0, 0}, {1, kNoMember}}));
+}
+
 int main() {
     test_lobby();
     test_blocks();
+    test_relay_block_old_host();
     test_big_table();
+    test_looks();
+    test_never_joins();
+    test_made_up_table();
     return finish("net_session");
 }

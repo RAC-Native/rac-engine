@@ -2,8 +2,11 @@
 #include "protocol.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <map>
+
+#include "crypto.h"
 
 namespace rac::net {
 
@@ -318,13 +321,17 @@ std::string Address::to_string() const {
 }
 
 uint64_t Address::hash() const {
-    static const uint8_t key[16] = {};
+    static const std::array<uint8_t, 16> key = [] {
+        std::array<uint8_t, 16> k{};
+        crypto::random_bytes(k.data(), k.size());  // (failing, zeros: an Endpoint and a relay refuse to run then)
+        return k;
+    }();
     uint8_t buf[19];
     buf[0] = static_cast<uint8_t>(family);
     std::memcpy(buf + 1, bytes, 16);
     buf[17] = static_cast<uint8_t>(port);
     buf[18] = static_cast<uint8_t>(port >> 8);
-    return siphash24(key, buf, sizeof buf);
+    return siphash24(key.data(), buf, sizeof buf);
 }
 
 }  // namespace rac::net

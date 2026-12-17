@@ -298,6 +298,7 @@ public:
     // draw with no texture (rac2's kGsPipeFetch) and one with a texture (kGsPipeDst) alike; two primitives of one draw that
     // cover the same pixel still race (the game splits them, as rac2's core does)
     virtual bool draw(const PipeKey& k, const Bindings& b, std::uint32_t first, std::uint32_t count) = 0;
+    // (an indexed draw past the end of `ib` is refused too, with or without instances: index_range.h says why)
     virtual bool draw_indexed(const PipeKey& k, const Bindings& b, const Buffer* ib, std::uint32_t first, std::uint32_t count,
                               std::int32_t vbase) = 0;
     virtual bool draw_instanced(const PipeKey&, const Bindings&, const Buffer* /*ib*/, std::uint32_t /*first*/, std::uint32_t /*count*/,

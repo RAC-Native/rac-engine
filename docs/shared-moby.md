@@ -1,0 +1,70 @@
+# The mobys in their lists, one copy
+
+Module `moby` (`src/rac/moby`, opt-in; needs `ps2` and `math`): how the games keep their mobys in the level's grid, in groups and in
+small sets, and the routine that gives every moving moby its matrix, its place and its cells. The four games have the same code at other
+addresses; here it is one template on a description of the game (`layout.h`). It began as RAC1's hand-written port.
+
+| | RAC1 level 0 | RAC2 level 1 | RAC3 level 1 | Deadlocked level 1 |
+|---|---|---|---|---|
+| `grid_move` | 250b20 | 308658 | 439330 | 58dc78 |
+| `blocks_free`, `blocks_take` (its blocks) | 250a40, 250aa0 | 308578, 3085d8 | 439258, 4392b8 | 58dba0, 58dc00 |
+| `group_first`, `group_next` | 2591d0, 2592b8 | 311658, 311740 | 442b10, 442bf8 | 592288, 592370 |
+| `set_add`, `set_remove` | 25f780, 25f800 | 316250, 3162d0 | 448bd8, 448c50 | 597f80, 597ff8 |
+| `node_unlink` | 24f608 | 3070c0 | 4373d8 | 587880 |
+| `retire_children` | 262840 | 318df8 | 44b4b8 | 59afb8 |
+| `place` | 250df8 | 308938 | 439610 | 58df58 |
+| `place_kept` | 250f98 | 308ad8 | 4397b0 | - |
+| `place_by_matrix` | - | - | - | 58aed0 (58e0d8 jumps to it) |
+
+They are in every level's overlay at its own address: `tools/codegen/xmatch.py` or the folded levels' table gives the others.
+
+## How a game takes it
+
+`moby` in `RAC_GAME_MODULES`. The layouts are for the NTSC games; a game whose data moves between levels (RAC1) derives its own with
+`at()`:
+
+```cpp
+#include <rac/moby/mobys.h>
+using Mobys = RAC_PS2_NS::moby::Mobys<RAC_PS2_NS::moby::Rac3>;
+
+Mobys::grid_move(a0, gpr[5].lo);            // $a1 whole: 64 bits, a negative one takes the moby out
+int32_t v0 = Mobys::group_first(out, a1, a2, a3);  // and `out` to the word at $a0, also when the answer is -1
+Mobys::place(a0);
+```
+
+- `retire_children(moby, retire)` is given the game's own routine that retires a moby (RAC1 24eb68, RAC2 306250, RAC3 436220,
+  Deadlocked 586e80): each game does more there than the one before.
+- Deadlocked: a layout with `placed(moby)`, its 58a648, for the mobys with nodes attached. `place` calls it last, where the original does.
+- The thread must be in the EE's float mode (`ps2fpu::enter_ee_rounding`), the file compiled with `-frounding-math -ffp-contract=off`.
+- Gone with the originals: VU0's registers after `place` (the matrix in vf20 .. vf22), and the registers `grid_move` left as they were. A
+  caller still recompiled that reads one of those needs looking at; none was looked for.
+- `collision` reads the same grid: the two modules' addresses for it are the same.
+
+## What each game changed
+
+| | RAC1 | RAC2 | RAC3 | Deadlocked |
+|---|---|---|---|---|
+| a moby's number | kept in the record, +0xac | its address | the same | the same |
+| its cells, its nodes | +0xa0, +0x64 | +0xa4, +0x54 | the same | +0xa4, +0x5c, and bit 7 of +0x55 goes with the last node |
+| `place`: a matrix kept (flag 0x100) and mirrored (0x8000) | mirrored again every time | left alone | the same | the same |
+| `place`: the pose's root | two poses blended | the same | the same | the pose's own and a list of blends |
+| the count at +0xa8 / +0xac / +0x94 | goes round | the same | the same | stops at 0x7fff in `place`, goes round in `place_by_matrix` |
+
+A mistake kept: Deadlocked's `place_by_matrix` compares the new cells with the first byte of the old ones, so it nearly always moves the
+moby, to the cells it was in already.
+
+A moby with a radius past the grid's edge makes the originals write over the memory after the grid; so does this.
+
+## How it is checked
+
+`tests/moby` makes up 128 mobys with groups, sets, nodes and poses, and calls the routines in any order, each on what the last one left;
+all the memory they may change goes in a hash, compared with the one recorded when the same calls matched the originals:
+
+```sh
+cmake -S tests/moby -B <build> && cmake --build <build> && ctest --test-dir <build>
+<build>/moby_test 3 <image> <its EE address, hex> 60000 7   # against the game's own code
+```
+
+2026-12-17: 120,000 calls a game (about 13,000 of each routine, fewer of `blocks_take` and `retire_children`), all the memory the same after every one. Not
+compared with the original: Deadlocked's `retire_children` (its retiring does much more), what happens to a moby missing from its cell (the
+originals trap), huge or broken floats in a place. No game has run on it yet.

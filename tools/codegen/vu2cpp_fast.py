@@ -97,8 +97,21 @@ def conv(line, B):
     for k in 'msc':
         nm = KIND[k][3]
         if 's.' + nm in line:
-            line = line.replace('s.' + nm, '(' + B.win[k][B.j + (1 if MUTATE == 'latency' else 0)] + ')')
+            line = line.replace('s.' + nm, '(' + visible(B, k) + ')')
     return line
+
+
+def visible(B, k):
+    """the flag of kind k instruction B.j sees: the one 4 instructions back; by X.CYCLES, the value after the latest instruction issued 4
+    cycles or more before it (the FMAC stalls make that the one 1, 2, 3 or 4 instructions back)"""
+    j = B.j + (1 if MUTATE == 'latency' else 0)
+    if not X.CYCLES: return B.win[k][j]
+    W, CY, c = B.win[k], B.cyc, f'c{B.j}'
+    e = W[j]
+    for m in (3, 2, 1):  # (the one m instructions back is at W[j + 4 - m])
+        if W[j + 4 - m] != e:
+            e = f'{CY[j + 4 - m]} + 4 <= {c} ? {W[j + 4 - m]} : {e}'
+    return e
 
 
 LQ_RE = re.compile(r'^\{ const uint32_t\* m = qw\(s, (.*)\); ((?:s\.vf\[\d+\]\.u\[\d\] = m\[\d\]; ?)+)\}$')
@@ -134,7 +147,7 @@ class Gen:
         self.entries, self.exact, self.stop_back, self.size = entries, exact, stop_back, size
         self.I = {pc: decode(mem, pc) for pc in range(first, last + 1)}
         self.reads = reads_of(mem, first, last)
-        self.stall = vu_timing.bubbles(mem, first, last, X.TGT_MASK, entries)
+        self.stall = {} if X.CYCLES else vu_timing.bubbles(mem, first, last, X.TGT_MASK, entries)
         self.has_q = any(i.efu is not None for i in self.I.values())
         self.has_p = any(not i.loi and (i.lo & 0x8000003c) == 0x8000003c and 0x70 <= ((i.lo & 3) | ((i.lo >> 4) & 0x7c)) <= 0x7e
                          for i in self.I.values())  # (the EFU's P ops)
@@ -143,6 +156,10 @@ class Gen:
         self.stats = dict(blocks=0, handoff_edges=0)
         self.mutate = None  # (testing the proof: a deliberately wrong generator: 'latency', 'qready', 'kick')
         self.debug_stop = False  # (debugging: every block boundary is an exit, so a test can compare there)
+        # superblocks (X.CYCLES, VU0: its programs branch every few instructions and run beside the EE, which waits on them): a block goes on
+        # along its forward edges (a branch not taken, a forward B, the next block's start) instead of jumping to the next block, so the
+        # stalls and latencies across them are known where the code is generated rather than kept in the VuPipe between blocks
+        self.superblocks = X.CYCLES and stop_back
 
     # ---- window helpers
     def win_load(self):
@@ -161,8 +178,14 @@ class Gen:
         o = []
         o.append(f'{B.ind}s.macflag = f.macflag; s.statusflag = f.statusflag; s.clipflag = f.clipflag;')
         if self.has_q:
-            o.append(f'{B.ind}if (qp && iss + {n} > qr) {{ f.q = qn; qp = false; }}')  # (the landing at the begin of the last instruction, iss + n - 1 >= qr)
+            now = 'cyc' if X.CYCLES else f'iss + {n}'
+            o.append(f'{B.ind}if (qp && {now} > qr) {{ f.q = qn; qp = false; }}')  # (the landing at the begin of the last instruction, iss + n - 1 (its cycle) >= qr)
             o.append(f'{B.ind}p.q_pending = qp; p.q_next = qn; p.q_ready = qr;')
+        if X.CYCLES:
+            o.append(f'{B.ind}p.cycle = cyc;')
+            for a in range(4):
+                o.append(f'{B.ind}p.ring_cycle[(iss + {n - 4 + a + 8}) & 3] = {B.cyc[n + a]};')
+            o += self.ready_stores(B, n)
         o.append(f'{B.ind}s.q = f.q;')
         o.append(f'{B.ind}p.issued = iss + {n}; p.pc = {pc_expr};')
         if X.HAZARD: o.append(f'{B.ind}p.vi_hz_reg = hzr; p.vi_hz_old = hzo;')
@@ -180,6 +203,15 @@ class Gen:
             o.append(f'{B.ind}p.halt_pending = true; p.halt_delay = 0; p.halted = true;')
         if back:
             o.append(f'{B.ind}p.back_jump = true;')
+        return o
+
+    def ready_stores(self, B, n):
+        """the VF lanes written by the last three instructions: still landing when the next block starts (X.CYCLES)"""
+        o = []
+        for j in range(max(0, n - 3), n):
+            for r, ln in B.writes.get(j, []):
+                for l in ln:
+                    o.append(f'{B.ind}p.vf_ready[{r}][{l}] = c{j} + 4;')
         return o
 
     def exit_code(self, B, n, pc_expr, halted=False, back=False):
@@ -211,6 +243,11 @@ class Gen:
                     o.append(f'{ind}    const uint32_t t{k}{a} = {win[a]};')
                     wm.append(f'{w}{a} = t{k}{a};')
         o += [f'{ind}    ' + ' '.join(wm)] if wm else []
+        if X.CYCLES:
+            o += ['    ' + x for x in self.ready_stores(B, n)]
+            for a in range(4):
+                o.append(f'{ind}    const uint64_t ty{a} = {B.cyc[n + a]};')
+            o.append(f'{ind}    rc0 = ty0; rc1 = ty1; rc2 = ty2; rc3 = ty3;')
         o.append(f'{ind}    iss += {n}; goto B{target:03x};')
         o.append(f'{ind}}}')
         return o
@@ -263,10 +300,33 @@ class Gen:
                 lc, efu_op, _ = X.lower(pc, lo, pre)
                 lc = [vec_mem(x).replace('ISS', f'iss + {j}') for x in lc]
         text_all = ' '.join(uc + lc)
+        # the FMAC stall: the lanes this bundle reads, written by one of the last three instructions of the block (their cycle) or,
+        # in the block's first three, before it (the VuPipe's landing cycles)
+        if X.CYCLES:
+            st_rd, st_wr = X.stall_use(up, 0 if loi else lo)
+            waits = []
+            for r, ln in st_rd:
+                for l in ln:
+                    i = B.lastw.get((r, l))
+                    if i is not None:
+                        if j - i < 4 and f'c{i} + 4' not in waits: waits.append(f'c{i} + 4')
+                    elif j < 3 and f'p.vf_ready[{r}][{l}]' not in waits:
+                        waits.append(f'p.vf_ready[{r}][{l}]')
+            for w in waits:
+                L.append(f'{ind}if ({w} > cyc) cyc = {w};')
+            if is_efu and self.has_q:
+                L.append(f'{ind}if (qp && qr > cyc) cyc = qr;')
+            L.append(f'{ind}const uint64_t c{j} = cyc++;')
+            B.cyc.append(f'c{j}')
+            for r, ln in st_wr:
+                for l in ln:
+                    B.lastw[(r, l)] = j
+            B.writes[j] = st_wr
         # Q: landing before the first reader / the forced landing of an EFU op
+        now = f'c{j}' if X.CYCLES else f'iss + {j}'
         if self.has_q:
             if is_efu: body.append('if (qp) { f.q = qn; qp = false; }')
-            elif 'f.q' in text_all or 'copf(s.q)' in text_all: body.append(f'if (qp && iss + {j} >= qr) {{ f.q = qn; qp = false; }}')
+            elif 'f.q' in text_all or 'copf(s.q)' in text_all: body.append(f'if (qp && {now} >= qr) {{ f.q = qn; qp = false; }}')
         if is_efu: body.append('const float q_before = f.q;')
         body += lines_pre
         # the lower op
@@ -283,7 +343,7 @@ class Gen:
                 body.append(x)
         if X.HAZARD: body.append(f'hzr = {wreg if wreg else -1};')
         if efu_op is not None:
-            body.append(f'qn = f.q; f.q = q_before; qp = {"false" if efu_op == 0x3b else "true"}; qr = iss + {j} + {13 if efu_op == 0x3a else (6 if MUTATE == "qready" else 7)};')
+            body.append(f'qn = f.q; f.q = q_before; qp = {"false" if efu_op == 0x3b else "true"}; qr = {now} + {13 if efu_op == 0x3a else (6 if MUTATE == "qready" else 7)};')
         body += uc
         if loi: body.append(f's.i = f_of(0x{lo:08x}u);')
         L.append(ind + '{ // bundle')
@@ -437,6 +497,8 @@ class Gen:
         B.lines = []
         B.ind = '        '
         B.win = {k: [f'{KIND[k][2]}{a}' for a in range(4)] for k in 'msc'}
+        B.cyc = [f'rc{a}' for a in range(4)]
+        B.lastw, B.writes = {}, {}
         B.clean = {0: 15}
         B.acc_clean = 0
         B.kick = None
@@ -446,6 +508,13 @@ class Gen:
         out.append(f'    B{L0:03x}: {{')
         out.append('        @LIMIT@')
         pc = L0
+        scopes = 0  # (a superblock: the scopes opened where it went on past a branch)
+
+        def go_on(to):
+            """(superblocks) the block goes on at `to` instead of jumping to its block: a forward edge, within the length limit, no
+            kick / E bit in flight"""
+            return (self.superblocks and to > pc and to in self.I and B.j < SUPER_MAX and B.kick is None and B.halt_in is None)
+
         while True:
             if pc not in self.I:
                 out += self.exit_code(B, B.j, f'0x{pc:x}')
@@ -473,11 +542,21 @@ class Gen:
                     else: pce = 'jt'
                     out += self.exit_code(B, n, pce, halted=True)
                     break
+                if k == 'b' and go_on(br['target']):
+                    out.append(f'        {{')
+                    scopes += 1
+                    pc = br['target']
+                    continue
                 if k in ('b', 'bal'):
                     out += self.edge(B, br['target'], n, ds_pc, True)
                 elif k == 'bc':
                     out.append(f'        if (tk)')
                     out += self.edge(B, br['target'], n, ds_pc, True)
+                    if go_on(fall):
+                        out.append(f'        {{')
+                        scopes += 1
+                        pc = fall
+                        continue
                     out += self.edge(B, fall, n)
                 else:
                     ind = B.ind
@@ -497,9 +576,10 @@ class Gen:
             if halted:
                 out += self.exit_code(B, B.j, f'0x{pc:x}', halted=True)
                 break
-            if B.halt_in is None and B.kick is None and pc in self.leaders:
+            if B.halt_in is None and B.kick is None and pc in self.leaders and not (self.superblocks and pc in self.I and B.j < SUPER_MAX):
                 out += self.edge(B, pc, B.j)
                 break
+        out += ['        }'] * scopes
         out.append('    }')
         # the instruction budget (VuPipe::issue_limit): a block that would run past it is left to the exact step
         # function, which stops exactly where the caller does
@@ -508,8 +588,11 @@ class Gen:
         B0 = Block()
         B0.ind, B0.kick, B0.halt_in = '            ', None, None
         B0.win = {k: [f'{KIND[k][2]}{a}' for a in range(4)] for k in 'msc'}
+        B0.cyc = [f'rc{a}' for a in range(4)]
+        B0.writes = {}
         ex = self.state_stores(B0, 0, f'0x{L0:03x}', False, False)  # (the state as the block found it, then one exact step)
         chk += ex + ['            if (iss >= p.issue_limit) return p.pc < p.size;', f'            return {self.exact}(s, p);', '        }']
+        if X.CYCLES: out = defer_flags(out)
         i = out.index('        @LIMIT@')
         out[i:i + 1] = ['        ' + chk[0]] + chk[1:]
         return out
@@ -543,8 +626,12 @@ class Gen:
         o.append(f'    default: return {self.exact}(s, p);')
         o.append('    }')
         o.append('    FlagRegs f;')
+        if X.CYCLES: o.append('    [[maybe_unused]] FinAcc fa;')
         o.append('    f.macflag = s.macflag; f.statusflag = s.statusflag; f.clipflag = s.clipflag; f.q = s.q;')
         o.append('    uint64_t iss = p.issued;')
+        if X.CYCLES:
+            o.append('    uint64_t cyc = p.cycle;')
+            o.append('    [[maybe_unused]] uint64_t rc0 = p.ring_cycle[iss & 3], rc1 = p.ring_cycle[(iss + 1) & 3], rc2 = p.ring_cycle[(iss + 2) & 3], rc3 = p.ring_cycle[(iss + 3) & 3];')
         if X.HAZARD: o.append('    int hzr = p.vi_hz_reg; int16_t hzo = p.vi_hz_old; (void)hzr; (void)hzo;')
         if self.has_q:
             o.append('    bool qp = p.q_pending; float qn = p.q_next; uint64_t qr = p.q_ready;')
@@ -561,11 +648,43 @@ class Gen:
         return '\n'.join(o)
 
 
+SUPER_MAX = 48  # (the instructions of a superblock)
+FIN_RE = re.compile(r'\bfin<(\d+)>\(f, ')
+FLAG_SEEN_RE = re.compile(r'f\.macflag|f\.statusflag|\(f[,)]|\bgoto\b|\breturn\b|\bif \(tk\)|\bswitch\b|@LIMIT@')
+
+
+def defer_flags(lines):
+    """a run of FMAC ops (fin) with nothing between them that sees or changes the flags (an exit, a jump, a flag read or another flag
+    writer): the ops before the run's last keep their flag lanes as masks (fin_acc0 / fin_acc), the last sets the flags from all of them
+    (fin_end, vu_native_fast.h), so the flag registers come out as with one fin per op"""
+    out = list(lines)
+    run = []
+
+    def close():
+        if len(run) > 1:
+            for n, i in enumerate(run[:-1]):
+                out[i] = FIN_RE.sub(lambda m: f'fin_acc{"0" if n == 0 else ""}<{m.group(1)}>(fa, ', out[i], count=1)
+            out[run[-1]] = FIN_RE.sub(lambda m: f'fin_end<{m.group(1)}>(f, fa, ', out[run[-1]], count=1)
+        run.clear()
+
+    for i, ln in enumerate(out):
+        if FIN_RE.search(ln):
+            if FLAG_SEEN_RE.search(FIN_RE.sub('', ln)):
+                close()
+                continue
+            run.append(i)
+        elif FLAG_SEEN_RE.search(ln):
+            close()
+    close()
+    return out
+
+
 def gen_fast(mem, first, last, name, entries, exact, stop_back, size=512, debug_stop=False, mutate=None):
     global MUTATE
     MUTATE = mutate
     g = Gen(mem, first, last, name, entries, exact, stop_back, size)
     g.debug_stop = debug_stop
+    g.superblocks = g.superblocks and not debug_stop
     code = g.run()
     sys.stderr.write(f'[vu2cpp --fast] {name}: {g.stats["blocks"]} blocks, {g.stats["handoff_edges"]} hand-off edges, reads {g.reads}\n')
     return code

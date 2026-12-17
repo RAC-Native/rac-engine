@@ -39,14 +39,24 @@ struct Recolour {
     float sat = 1, value = 1;      // scales, clamped to 0..1 after
     std::optional<std::uint32_t> colour;
 };
-// What a skin does to one texture. Applied in this order: `png` (the whole picture, a player's own), else the original
-// made `scale` times larger (each texel repeated: a painter's texture at twice the game's size) with `diff` added; then
-// `recolour` (by `mask`); then `overlay` over it by its alpha. The diff, mask and overlay are at the scaled size
+enum class Blend { Normal, Multiply, Screen, Overlay, Add };
+struct Layer {
+    std::string file;
+    Blend blend = Blend::Normal;
+    double opacity = 1;
+    int region = -1; // all regions
+};
+
+// Use png or resize the original (nearest by default) and add diff. Recolour the
+// result by mask before applying the legacy overlay and ordered layers.
+// Diff, mask and layer images all use the final dimensions.
 struct TextureRecipe {
     std::uint64_t texture = 0;     // the game's hash of the original texture
     std::uint32_t scale = 1;       // 1..8
     std::string png, diff, mask, overlay;  // files in the skin's folder; empty: none
     std::vector<Recolour> recolour;
+    bool bilinear = false;
+    std::vector<Layer> layers;
 };
 struct Skin {
     std::string id;                // its folder's name
@@ -66,6 +76,7 @@ bool parse_skin(std::string_view json, Skin& out, std::string& error);
 // The images a recipe names, loaded (empty Image: not named)
 struct RecipeImages {
     Image png, diff, mask, overlay;
+    std::vector<Image> layers;
 };
 // The texture a recipe gives from the original. False: `error` (a diff or mask not the original's size, no original for a
 // recipe that needs one)

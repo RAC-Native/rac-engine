@@ -27,6 +27,10 @@ It is on `engine-1.0`.
 | [DESIGN.md](DESIGN.md) | The engine's layout, how a game plugs in, the build, versioning, the env-var rule, the staged migration (A to D) | all |
 | [native-engine.md](native-engine.md) | The native engine: what is still emulated or recompiled per game, the native systems that replace it, their order, lighter tests | `design/native` |
 | [shared-code.md](shared-code.md) | What each game drops for the engine's copy: the files, where they are here, which games still have theirs | `design/native` |
+| [shared-collision.md](shared-collision.md) | The four games' collision queries as one module: how a game takes it, what each game changed, how it is checked | `design/native` |
+| [shared-anim.md](shared-anim.md) | The poses of the mobys' joints as one module: how a game takes it, how it is checked | `design/native` |
+| [shared-moby.md](shared-moby.md) | The mobys in the level's grid, groups and sets, and their matrix and place, as one module: how a game takes it, what each game changed, how it is checked | `design/native` |
+| [shared-math.md](shared-math.md) | The four games' vector maths, random numbers, springs and seeks as one module: what differs between them, where each routine is, how a game takes it | `design/native` |
 | [compat.md](compat.md) | For each game, the engine commit its gate last passed on | all |
 | [inventory.md](inventory.md) | The host modules rac1 and rac3 both carry, and what each holds | all |
 | [a5.md](a5.md) | Stage A5: the PS2 runtime's interpreters and replicas moved into `rac::ps2` | `engine-1.0` |
@@ -36,6 +40,7 @@ It is on `engine-1.0`.
 | [options-menu.md](options-menu.md) | One options structure for every game: a Controls section (controller, style tabs, buttons, mouse, feedback) | all |
 | [profiler-lanes.md](profiler-lanes.md) | The profiler with lanes (DESIGN 12.8, 12.9) | `engine-1.0` |
 | [gpu-device.md](gpu-device.md) | The GPU device facade (DESIGN 12.2) and its Vulkan device | `engine-1.0` |
+| [d3d12.md](d3d12.md) | Direct3D 12 beside Vulkan on Windows, behind `rac::vk`: how it works, how a game takes it, what is missing | `claude/project-thread-fnaway` |
 | [metal-facade.md](metal-facade.md) | What the Metal device needs for the facade | `design/gs` |
 | [gs.md](gs.md) | `rac::gs`: the GS replica's GPU core shared by rac2 and Deadlocked | `engine-1.0` |
 | [gs-g6.md](gs-g6.md) | G6: rac2 draws through the GS module (plan) | `engine-1.0` |

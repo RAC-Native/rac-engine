@@ -54,6 +54,24 @@ an accessor inside a hot loop.
 | `ambient_occlusion` | **the GS module's** (`gs_facade_device.cpp`, G4.4d) | rac2's passes on the device's generic calls: `ColorF16` / `ColorR8` / `ColorRG16F` images, `make_mips`, `Bindings::frame1`; a second game's own pass the same way |
 | `init(tie, tie_verify)` / `init_mrp` | `init(shaders, slots)` | each game's shader table replaces the flags |
 
+### Draws past the end of the index buffer
+
+`draw_indexed` and `draw_instanced` refuse a draw that reads past the end of its index buffer (logged, the first eight): Radeon
+RX 5000 (GFX10) can hang on an indexed draw with nothing left in its buffer (rac1's issue 210). The size compared is the
+buffer's: where a frame fills only part of it, the game checks against what it wrote. A driver cannot see the first index of an
+*indirect* draw, so a game that records its own `vkCmdDrawIndexedIndirect` passes the commands through
+`rac::gpu::refuse_indexed_commands` (`rac/facade/index_range.h`) before copying them where the GPU reads them. The Direct3D 12
+layer, which rewrites those commands anyway, leaves them out itself.
+
+| who draws | direct | indirect |
+|---|---|---|
+| the engine (`rac::scene`, `rac::gs_gpu` on the facade) | the device refuses | none indexed |
+| rac1: world | `batch_refused` | `batch_refused` |
+| rac1: mobys | none | the view's pass and, since `e9ebda48`, the shadows' |
+| rac2's own `vk_gs_device.cpp` | not checked | none |
+| rac3's world (tfrags) | none | not checked |
+| Deadlocked's own `vk_mrp_device.cpp` | not checked | none indexed |
+
 ### Deadlocked `MrpDevice` → `rac::gpu::Device`
 
 Nearly one to one: `MrpShader` becomes `ShaderId` (the game's table), and `MrpPipeKey` and `MrpBindings` grow the fields

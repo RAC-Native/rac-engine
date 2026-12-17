@@ -7,17 +7,39 @@
 namespace rac::net {
 
 namespace {
+constexpr uint64_t kJoinWithinUs = 10'000'000;  // a peer connected this long that has not sent its JOIN gives its place back
 
 enum : uint32_t {
-    kJoin = 2,     // guest -> host: u8 count, names
+    kJoin = 2,     // guest -> host: u8 count, names; then as many looks (a peer before engine.session 4 sends none, and reads none)
     kWelcome = 3,  // host -> guest: u8 member
-    kState = 4,    // host -> guests (a block): the roster
+    kState = 4,    // host -> guests (a block): the roster; then its players' looks, in its order (as kJoin's)
     kReady = 5,    // guest -> host: u8 ready
     kStart = 6,    // host -> guests: u64 seed, u32 the roster's revision
     kRelay = 7,    // guest -> host: u8 to, u8 channel, u32 type, payload
     kRelayed = 8,  // host -> guest: u8 from, u32 type, payload
-    kPlayers = 9,  // guest -> host: u8 count, names (engine.session 2: the member's local players, in the lobby)
+    kPlayers = 9,  // guest -> host: u8 count, names (engine.session 2: the member's local players, in the lobby); looks as kJoin's
+    kRelayBlock = 10,    // guest -> host, a block (engine.session 3): u8 to, u32 type, payload: for another guest
+    kRelayedBlock = 11,  // host -> guest, a block (engine.session 3): u8 from, u32 type, payload
+    kLooks = 12,         // guest -> host (engine.session 4): u8 count, looks, by local index
 };
+
+std::string look_at(const std::vector<std::string>& looks, size_t i) {
+    return i < looks.size() ? looks[i].substr(0, kMaxLookSize) : std::string();
+}
+
+// the local players' table, as kJoin and kPlayers carry it
+void write_players(Writer& w, const std::vector<std::string>& names, const std::vector<std::string>& looks) {
+    w.u8(static_cast<uint8_t>(names.size()));
+    for (const std::string& n : names) w.str(n);
+    for (size_t i = 0; i < names.size(); ++i) w.str(look_at(looks, i));
+}
+bool read_players(Reader& r, std::vector<std::string>& names, std::vector<std::string>& looks) {
+    const uint8_t count = r.u8();
+    for (uint8_t i = 0; i < count && r.ok(); ++i) names.push_back(r.str(kMaxNameSize));
+    if (r.left() > 0)
+        for (uint8_t i = 0; i < count && r.ok(); ++i) looks.push_back(r.str(kMaxLookSize));
+    return r.ok() && count != 0;
+}
 
 void write_roster(Writer& w, const Roster& r) {
     w.u32(r.revision);
@@ -32,6 +54,7 @@ void write_roster(Writer& w, const Roster& r) {
         w.u8(p.ready ? 1 : 0);
         w.str(std::string_view(p.name).substr(0, kMaxNameSize));
     }
+    for (const SessionPlayer& p : r.players) w.str(std::string_view(p.look).substr(0, kMaxLookSize));
 }
 
 bool read_roster(Reader& r, Roster& out) {
@@ -45,6 +68,7 @@ bool read_roster(Reader& r, Roster& out) {
     if (s) x.settings.assign(s, s + n);
     const uint64_t count = r.varint();
     if (!r.ok() || count > kMaxPlayers || phase > 1) return false;
+    uint64_t taken = 0;
     for (uint64_t i = 0; i < count && r.ok(); ++i) {
         SessionPlayer p;
         p.slot = r.u8();
@@ -52,8 +76,12 @@ bool read_roster(Reader& r, Roster& out) {
         p.local_index = r.u8();
         p.ready = r.u8() != 0;
         p.name = r.str(kMaxNameSize);
+        if (p.slot >= kMaxPlayers || (taken >> p.slot & 1) || p.member >= kAllMembers) return false;
+        taken |= uint64_t{1} << p.slot;
         x.players.push_back(std::move(p));
     }
+    if (r.left() > 0)  // (a host before engine.session 4 writes none)
+        for (SessionPlayer& p : x.players) p.look = r.str(kMaxLookSize);
     if (!r.ok()) return false;
     out = std::move(x);
     return true;
@@ -153,34 +181,34 @@ void Session::rebuild_roster() {
     r.max_players = config_.max_players;
     r.settings = roster_.settings;
     std::vector<bool> used(config_.max_players, false);
-    auto keep = [&](uint8_t member, uint8_t local, const std::string& name, bool ready) {
+    auto keep = [&](uint8_t member, uint8_t local, const std::string& name, const std::string& look, bool ready) {
         for (const SessionPlayer& old : roster_.players)
             if (old.member == member && old.local_index == local) {
                 used[old.slot] = true;
-                r.players.push_back({old.slot, member, local, ready, name});
+                r.players.push_back({old.slot, member, local, ready, name, look});
                 return true;
             }
         return false;
     };
     struct Want {
         uint8_t member, local;
-        std::string name;
+        std::string name, look;
         bool ready;
     };
     std::vector<Want> fresh;
-    auto add = [&](uint8_t member, const std::vector<std::string>& names, bool ready) {
+    auto add = [&](uint8_t member, const std::vector<std::string>& names, const std::vector<std::string>& looks, bool ready) {
         for (size_t i = 0; i < names.size(); ++i)
-            if (!keep(member, static_cast<uint8_t>(i), names[i], ready))
-                fresh.push_back({member, static_cast<uint8_t>(i), names[i], ready});
+            if (!keep(member, static_cast<uint8_t>(i), names[i], look_at(looks, i), ready))
+                fresh.push_back({member, static_cast<uint8_t>(i), names[i], look_at(looks, i), ready});
     };
-    add(kHostMember, config_.local_names, ready_);
+    add(kHostMember, config_.local_names, config_.local_looks, ready_);
     for (const Member& m : members_)
-        if (m.joined) add(m.id, m.names, m.ready);
+        if (m.joined) add(m.id, m.names, m.looks, m.ready);
     for (const Want& w : fresh) {
         auto it = std::find(used.begin(), used.end(), false);
         if (it == used.end()) break;  // (join refuses before this: full)
         *it = true;
-        r.players.push_back({static_cast<uint8_t>(it - used.begin()), w.member, w.local, w.ready, w.name});
+        r.players.push_back({static_cast<uint8_t>(it - used.begin()), w.member, w.local, w.ready, w.name, w.look});
     }
     std::sort(r.players.begin(), r.players.end(), [](auto& a, auto& b) { return a.slot < b.slot; });
     roster_ = std::move(r);
@@ -234,9 +262,30 @@ bool Session::set_local_players(std::vector<std::string> names) {
     } else {
         std::vector<uint8_t> body;
         Writer w(body);
-        w.u8(static_cast<uint8_t>(config_.local_names.size()));
-        for (const std::string& n : config_.local_names) w.str(n);
+        write_players(w, config_.local_names, config_.local_looks);
         send_engine(host_peer_, kPlayers, body);
+    }
+    return true;
+}
+
+bool Session::set_local_looks(std::vector<std::string> looks) {
+    if (ended_ || member_ == kNoMember || looks.size() > 255) return false;
+    if (!host_) {
+        const Negotiation* n = endpoint_->negotiation(host_peer_);
+        if (n == nullptr || n->version_of(kCapabilitySession) < 4) return false;
+    }
+    for (std::string& l : looks)
+        if (l.size() > kMaxLookSize) l.resize(kMaxLookSize);
+    config_.local_looks = std::move(looks);
+    if (host_) {
+        rebuild_roster();
+        broadcast_roster();
+    } else {
+        std::vector<uint8_t> body;
+        Writer w(body);
+        w.u8(static_cast<uint8_t>(config_.local_looks.size()));
+        for (const std::string& l : config_.local_looks) w.str(l);
+        send_engine(host_peer_, kLooks, body);
     }
     return true;
 }
@@ -332,8 +381,23 @@ bool Session::send_block(uint8_t to, uint32_t type, const void* data, size_t siz
             if (m.joined && m.id == to) return endpoint_->send_block(m.peer, type, data, size);
         return false;
     }
-    if (member_ == kNoMember || to != kHostMember) return false;
-    return endpoint_->send_block(host_peer_, type, data, size);
+    if (member_ == kNoMember) return false;
+    if (to == kHostMember) return endpoint_->send_block(host_peer_, type, data, size);
+    // to another guest: through the host, as a block of its own (engine.session 3, both ends: can_relay_block)
+    if (!can_relay_block() || size + 5 > kMaxBlockSize) return false;
+    std::vector<uint8_t> body;
+    body.reserve(size + 5);
+    Writer w(body);
+    w.u8(to);
+    w.u32(type);
+    w.bytes(data, size);
+    return endpoint_->send_block(host_peer_, kRelayBlock, body.data(), body.size());
+}
+
+bool Session::can_relay_block() const {
+    if (ended_ || host_ || member_ == kNoMember) return false;
+    const Negotiation* n = endpoint_->negotiation(host_peer_);
+    return n && n->version_of(kCapabilitySession) >= 3;
 }
 
 void Session::leave(uint64_t now) {
@@ -369,6 +433,7 @@ void Session::update(uint64_t now) {
                     }
                     Member m;
                     m.peer = e.peer;
+                    m.since = now;
                     // the lowest free member number
                     for (uint8_t id = 1; id < kNoMember - 1; ++id) {
                         bool taken = false;
@@ -382,8 +447,7 @@ void Session::update(uint64_t now) {
                 } else if (e.peer == host_peer_) {
                     std::vector<uint8_t> body;
                     Writer w(body);
-                    w.u8(static_cast<uint8_t>(config_.local_names.size()));
-                    for (const std::string& n : config_.local_names) w.str(n);
+                    write_players(w, config_.local_names, config_.local_looks);
                     send_engine(host_peer_, kJoin, body);
                 }
                 break;
@@ -413,6 +477,11 @@ void Session::update(uint64_t now) {
         }
         if (ended_) return;
     }
+    std::vector<PeerId> idle;  // (closed outside the loop: disconnect() comes back as an event, which forgets the member)
+    for (const Member& m : members_)
+        if (!m.joined && now - m.since > kJoinWithinUs) idle.push_back(m.peer);
+    for (const PeerId p : idle) endpoint_->disconnect(p, 0);
+    endpoint_->send_now(now);  // (what the host passed on between two guests: not a frame later)
 }
 
 void Session::on_message(const Event& e) {
@@ -439,10 +508,10 @@ void Session::host_message(Member& m, const Event& e) {
     switch (e.type) {
         case kJoin: {
             if (m.joined) return;
-            const uint8_t count = r.u8();
-            std::vector<std::string> names;
-            for (uint8_t i = 0; i < count && r.ok(); ++i) names.push_back(r.str(kMaxNameSize));
-            if (!r.ok() || count == 0) {
+            std::vector<std::string> names, looks;
+            const bool good = read_players(r, names, looks);
+            const size_t count = names.size();
+            if (!good) {
                 endpoint_->disconnect(m.peer, 0);
                 return;
             }
@@ -458,6 +527,7 @@ void Session::host_message(Member& m, const Event& e) {
             m.joined = true;
             m.ready = running;
             m.names = std::move(names);
+            m.looks = std::move(looks);
             std::vector<uint8_t> body{m.id};
             send_engine(m.peer, kWelcome, body);
             rebuild_roster();
@@ -477,15 +547,26 @@ void Session::host_message(Member& m, const Event& e) {
             break;
         }
         case kPlayers: {
-            const uint8_t count = r.u8();
-            std::vector<std::string> names;
-            for (uint8_t i = 0; i < count && r.ok(); ++i) names.push_back(r.str(kMaxNameSize));
-            if (!r.ok() || count == 0 || !m.joined || roster_.phase != Roster::Phase::kLobby) return;
+            std::vector<std::string> names, looks;
+            const bool good = read_players(r, names, looks);
+            const size_t count = names.size();
+            if (!good || !m.joined || roster_.phase != Roster::Phase::kLobby) return;
             size_t others = 0;
             for (const SessionPlayer& p : roster_.players) others += p.member != m.id ? 1 : 0;
             if (others + count > config_.max_players) return;  // (does not fit: the guest sees no change)
             m.names = std::move(names);
+            m.looks = std::move(looks);
             m.ready = false;
+            rebuild_roster();
+            broadcast_roster();
+            break;
+        }
+        case kLooks: {
+            const uint8_t count = r.u8();
+            std::vector<std::string> looks;
+            for (uint8_t i = 0; i < count && r.ok(); ++i) looks.push_back(r.str(kMaxLookSize));
+            if (!r.ok() || !m.joined) return;
+            m.looks = std::move(looks);
             rebuild_roster();
             broadcast_roster();
             break;
@@ -522,6 +603,25 @@ void Session::host_message(Member& m, const Event& e) {
             for (const Member& o : members_)
                 if (o.joined && o.id != m.id && (to == kAllMembers || to == o.id))
                     endpoint_->send(o.peer, e.channel, kRelayed, body.data(), body.size());
+            break;
+        }
+        case kRelayBlock: {
+            // (a guest's block for another guest: passed on as a block, to a guest that speaks engine.session 3; one that
+            // does not would not know kRelayedBlock, and its sender was told so by can_relay_block only for the host)
+            const uint8_t to = r.u8();
+            const uint32_t type = r.u32();
+            if (!r.ok() || !m.joined || type < kFirstGameMessageType || to == m.id || to == kHostMember || to >= kAllMembers) return;
+            std::vector<uint8_t> body;
+            body.reserve(r.left() + 5);
+            Writer w(body);
+            w.u8(m.id);
+            w.u32(type);
+            w.bytes(r.cursor(), r.left());
+            for (const Member& o : members_) {
+                if (!o.joined || o.id != to) continue;
+                const Negotiation* n = endpoint_->negotiation(o.peer);
+                if (n && n->version_of(kCapabilitySession) >= 3) endpoint_->send_block(o.peer, kRelayedBlock, body.data(), body.size());
+            }
             break;
         }
         default: break;  // (a guest has no business sending the host's types)
@@ -565,8 +665,21 @@ void Session::guest_message(const Event& e) {
             const uint32_t revision = r.u32();
             if (!r.ok() || revision != roster_.revision) return;  // (the table comes before the start: same order)
             if (r.left() >= 1 && r.u8() == 1) joined_running_ = true;  // (drop-in: the game was running already)
+            seed_ = seed;
             g.kind = SessionEvent::Kind::kStarted;
             g.seed = seed;
+            events_.push_back(std::move(g));
+            break;
+        }
+        case kRelayedBlock: {
+            const uint8_t from = r.u8();
+            const uint32_t type = r.u32();
+            if (!r.ok() || member_ == kNoMember || type < kFirstGameMessageType) return;
+            g.kind = SessionEvent::Kind::kMessage;
+            g.member = from;
+            g.channel = Channel::kReliable;
+            g.type = type;
+            g.data.assign(r.cursor(), r.cursor() + r.left());
             events_.push_back(std::move(g));
             break;
         }

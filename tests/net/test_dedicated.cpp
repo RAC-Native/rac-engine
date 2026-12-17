@@ -3,6 +3,7 @@
 // inputs every tick, and when both leave the host opens a fresh lobby that a new guest can join.
 #include <rac/net/dedicated.h>
 
+#include <algorithm>
 #include <cstring>
 #include <memory>
 

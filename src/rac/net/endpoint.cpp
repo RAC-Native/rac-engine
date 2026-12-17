@@ -42,6 +42,9 @@ void pad_to(std::vector<uint8_t>& buf, size_t size) {
 bool type_agreed(const Negotiation& n, uint32_t type) {
     if (type >= kFirstGameMessageType) return true;
     if (is_session_message_type(type)) return n.version_of("engine.session") != 0;
+    if (type >= kFirstProgressMessageType && type <= kLastProgressMessageType) return n.version_of(kCapabilityProgress) != 0;
+    if (type >= kFirstPresenceMessageType && type <= kLastPresenceMessageType) return n.version_of(kCapabilityPresence) != 0;
+    if (type == kStartGateMessageType) return n.version_of(kCapabilityStartGate) != 0;
     if (type >= kFirstServiceMessageType && type <= kLastServiceMessageType) return n.version_of(kCapabilityLockstep) != 0;
     return false;
 }
@@ -66,6 +69,9 @@ struct Endpoint::Peer {
     uint8_t peer_pub[crypto::kKeySize] = {};
     uint8_t tx_key[crypto::kKeySize] = {}, rx_key[crypto::kKeySize] = {};
     uint64_t tx_counter = 0;
+    uint64_t rx_counter = 0, rx_seen = 0;  // the highest counter received, plus one; bit i: rx_counter - 1 - i received
+    uint8_t proof[crypto::kProofSize] = {};  // a host's, for a repeated ACCEPT
+    bool unproven = false;                   // a guest: something answered without the host's key
     ~Peer() {
         crypto::wipe(&keys, sizeof keys);
         crypto::wipe(tx_key, sizeof tx_key);
@@ -79,6 +85,7 @@ struct Endpoint::Peer {
         bool acked = false;
         uint16_t seq = 0;
         uint64_t time = 0;
+        uint32_t path = 0;  // (the transport's: Transport::last_path)
         std::vector<uint16_t> reliable;
     };
     std::vector<Sent> sent = std::vector<Sent>(kSentRing);
@@ -123,6 +130,8 @@ Endpoint::Endpoint(std::unique_ptr<Transport> transport, EndpointConfig config)
     std::vector<uint8_t> probe;
     Writer w(probe);
     write_hello(w, config_.hello);
+    hello_bytes_ = probe;
+    if (config_.listen && config_.host_key) error_ = "host_key is for an endpoint that only connects";
     if (probe.size() > kMaxHelloSize) error_ = "the Hello is " + std::to_string(probe.size()) + " bytes, more than kMaxHelloSize";
     if (config_.info.size() > kMaxInfoSize) error_ = "the discovery info is larger than kMaxInfoSize";
     if (config_.reliable_window == 0 || config_.reliable_window > kReceiveWindow / 2) config_.reliable_window = 256;
@@ -132,6 +141,30 @@ Endpoint::Endpoint(std::unique_ptr<Transport> transport, EndpointConfig config)
         rng_ = (static_cast<uint64_t>(rd()) << 32) ^ rd();
     }
     random_secret(secret_, sizeof secret_);
+    if (config_.listen) new_keypair(identity_);
+}
+
+HostKey Endpoint::host_key() const {
+    HostKey k;
+    std::copy(std::begin(identity_.pub), std::end(identity_.pub), k.begin());
+    return k;
+}
+
+// what a host's proof is made of: everything of the handshake that the connection stands on, so none of it can be changed on
+// the way
+std::vector<uint8_t> Endpoint::proof_text(const Peer& p, const uint8_t* host_key, const uint8_t* guest_pub, const uint8_t* host_pub,
+                                          const std::vector<uint8_t>& guest_hello, const std::vector<uint8_t>& host_hello) const {
+    std::vector<uint8_t> text;
+    Writer w(text);
+    w.str("rac::net 1 host");
+    w.bytes(host_key, crypto::kKeySize);
+    w.bytes(guest_pub, crypto::kKeySize);
+    w.bytes(host_pub, crypto::kKeySize);
+    w.u64(p.nonce);
+    w.u32(p.connection);
+    w.blob(guest_hello.data(), guest_hello.size());
+    w.blob(host_hello.data(), host_hello.size());
+    return text;
 }
 
 // Secrets (the cookie key, the key pairs): the OS's random source, or with a seed the seed's sequence (tests only: a seeded
@@ -165,7 +198,7 @@ void Endpoint::send_sealed(Peer& p, PacketKind kind, const uint8_t* plain, size_
 }
 
 // the peer, and the packet's plain text, of a sealed packet whose connection id and counter r has just read; null when it
-// is not this connection's or not authentic
+// is not this connection's, not authentic, or not new: a copy, or more than 64 packets behind the newest
 Endpoint::Peer* Endpoint::open_sealed(const Address& from, const uint8_t* packet, Reader& r, std::vector<uint8_t>& plain) {
     const uint32_t connection = r.u32();
     const uint64_t counter = r.u64();
@@ -176,10 +209,23 @@ Endpoint::Peer* Endpoint::open_sealed(const Address& from, const uint8_t* packet
     const size_t size = r.left() - crypto::kMacSize;
     plain.resize(size);
     if (!crypto::open(p->rx_key, counter, packet, kSealedHeader, r.cursor(), size, plain.data())) return nullptr;
+    // the counter never wraps, the packets' 16-bit sequence does: without this a packet recorded long ago would look new
+    if (counter >= p->rx_counter) {
+        const uint64_t ahead = counter - p->rx_counter + 1;
+        p->rx_seen = ahead >= 64 ? 1 : (p->rx_seen << ahead) | 1;
+        p->rx_counter = counter + 1;
+        return p;
+    }
+    const uint64_t behind = p->rx_counter - 1 - counter;
+    if (behind >= 64 || (p->rx_seen >> behind & 1)) {
+        ++p->stats.packets_duplicate;
+        return nullptr;
+    }
+    p->rx_seen |= uint64_t{1} << behind;
     return p;
 }
 
-Endpoint::~Endpoint() = default;
+Endpoint::~Endpoint() { crypto::wipe(&identity_, sizeof identity_); }
 
 uint64_t Endpoint::next_random() {
     uint64_t z = (rng_ += 0x9e3779b97f4a7c15ULL);
@@ -238,7 +284,10 @@ bool Endpoint::send(PeerId id, Channel channel, uint32_t type, const void* data,
         p.reliable.push_back(std::move(m));
         p.stats.reliable_pending = p.reliable.size();
     } else {
-        if (channel == Channel::kSequenced) m.id = p.sequenced_next[type]++;
+        if (channel == Channel::kSequenced) {
+            if (p.sequenced_next.size() >= config_.max_sequenced_types && !p.sequenced_next.count(type)) return false;
+            m.id = p.sequenced_next[type]++;
+        }
         p.unreliable.push_back(std::move(m));
     }
     return true;
@@ -316,6 +365,11 @@ void Endpoint::update(uint64_t now) {
         if (now - p.last_heard > config_.timeout_us) {
             // (the detail says how long the peer was silent, by this update's clock: a clock that went back shows here)
             const int64_t silent_ms = (static_cast<int64_t>(now) - static_cast<int64_t>(p.last_heard)) / 1000;
+            if (p.unproven) {
+                drop(id, Reason::kTimeout,
+                     "what answers is not the host this game was listed by, or its handshake was changed on the way");
+                continue;
+            }
             drop(id, Reason::kTimeout, "heard " + std::to_string(silent_ms) + " ms ago; packets received " +
                                            std::to_string(p.stats.packets_received));
             continue;
@@ -326,6 +380,12 @@ void Endpoint::update(uint64_t now) {
             send_handshake(p, now);
         }
     }
+}
+
+void Endpoint::send_now(uint64_t now) {
+    if (!valid()) return;
+    for (auto& [id, p] : peers_)
+        if (p->state == Peer::State::kConnected && !p->unreliable.empty()) flush(*p, now);
 }
 
 bool Endpoint::poll(Event& out) {
@@ -469,11 +529,13 @@ void Endpoint::on_connect(const Address& from, Reader& r, bool confirm, uint64_t
     const uint64_t bucket = r.u64();
     const uint64_t cookie = r.u64();
     const uint8_t* client_pub = r.take(crypto::kKeySize);
+    const uint8_t* hello_at = r.cursor();
     Hello hello;
     if (!read_hello(r, hello) || !client_pub) {
         ++rejected_;
         return;
     }
+    const std::vector<uint8_t> guest_hello(hello_at, r.cursor());
     const uint64_t current = now / kCookieBucketUs;
     if ((bucket != current && bucket + 1 != current) || cookie != handshake_cookie(secret_, from, nonce, bucket)) {
         ++rejected_;
@@ -486,7 +548,9 @@ void Endpoint::on_connect(const Address& from, Reader& r, bool confirm, uint64_t
         w.u64(p.nonce);
         w.u32(p.connection);
         w.bytes(p.keys.pub, crypto::kKeySize);
-        write_hello(w, config_.hello);
+        w.bytes(hello_bytes_.data(), hello_bytes_.size());
+        w.bytes(identity_.pub, crypto::kKeySize);
+        w.bytes(p.proof, crypto::kProofSize);
         transport_->send(from, buf.data(), buf.size());
     };
     if (Peer* old = find(from)) {
@@ -530,6 +594,11 @@ void Endpoint::on_connect(const Address& from, Reader& r, bool confirm, uint64_t
         ++rejected_;  // (a low-order public key: no connection)
         return;
     }
+    const std::vector<uint8_t> text = proof_text(*p, identity_.pub, client_pub, p->keys.pub, guest_hello, hello_bytes_);
+    if (!crypto::host_proof(identity_.secret, client_pub, text.data(), text.size(), p->proof)) {
+        ++rejected_;
+        return;
+    }
     crypto::wipe(p->keys.secret, crypto::kKeySize);  // (kept: the public key, for a repeated ACCEPT)
     send_accept(*p);
     Event e;
@@ -561,6 +630,7 @@ void Endpoint::on_accept(const Address& from, Reader& r, uint64_t now) {
     const uint64_t nonce = r.u64();
     const uint32_t connection = r.u32();
     const uint8_t* server_pub = r.take(crypto::kKeySize);
+    const uint8_t* hello_at = r.cursor();
     Hello hello;
     const bool hello_ok = read_hello(r, hello);
     Peer* p = find(from);
@@ -569,6 +639,22 @@ void Endpoint::on_accept(const Address& from, Reader& r, uint64_t now) {
         return;
     }
     if (p->state == Peer::State::kConnected) return;  // (a copy)
+    if (config_.host_key) {
+        // (a wrong answer is not the end: the host's own may still come)
+        const std::vector<uint8_t> host_hello(hello_at, r.cursor());
+        const uint8_t* key = r.take(crypto::kKeySize);
+        const uint8_t* proof = r.take(crypto::kProofSize);
+        p->connection = connection;
+        const std::vector<uint8_t> text =
+            proof_text(*p, config_.host_key->data(), p->keys.pub, server_pub, hello_bytes_, host_hello);
+        uint8_t expected[crypto::kProofSize];
+        if (!key || !proof || !crypto::same(key, config_.host_key->data()) ||
+            !crypto::host_proof(p->keys.secret, key, text.data(), text.size(), expected) || !crypto::same(proof, expected)) {
+            p->unproven = true;
+            ++rejected_;
+            return;
+        }
+    }
     Negotiation n = negotiate(config_.hello, hello);
     if (!n.ok()) {  // (the server agreed and we do not: the same function on both sides, so a bug or a lie)
         drop(p->id, n.reason, n.detail);
@@ -581,6 +667,7 @@ void Endpoint::on_accept(const Address& from, Reader& r, uint64_t now) {
     crypto::wipe(p->keys.secret, crypto::kKeySize);
     std::memcpy(p->peer_pub, server_pub, crypto::kKeySize);
     p->state = Peer::State::kConnected;
+    p->unproven = false;
     p->connection = connection;
     p->hello = std::move(hello);
     p->negotiation = std::move(n);
@@ -754,6 +841,7 @@ void Endpoint::on_data(const Address& from, const uint8_t* packet, Reader& outer
         Peer::Sent& rec = p->sent[s % kSentRing];
         if (!rec.used || rec.seq != s || rec.acked) return;
         rec.acked = true;
+        transport_->arrived(p->address, rec.path);
         ++p->stats.packets_acked;
         const uint64_t sample = now - rec.time;
         p->stats.rtt_us = p->stats.rtt_us ? (p->stats.rtt_us * 7 + sample) / 8 : std::max<uint64_t>(sample, 1);
@@ -809,7 +897,6 @@ void Endpoint::on_data(const Address& from, const uint8_t* packet, Reader& outer
                 p->block_type = btype;
                 p->block_size = total;
                 p->block.clear();
-                p->block.reserve(total);
             }
             p->block.insert(p->block.end(), b.cursor(), b.cursor() + n);
             if (p->block.size() < p->block_size) return;
@@ -847,8 +934,15 @@ void Endpoint::on_data(const Address& from, const uint8_t* packet, Reader& outer
             case Channel::kUnreliable: deliver(m.channel, m.type, m.data, m.size); break;
             case Channel::kSequenced: {
                 auto it = p->sequenced_last.find(m.type);
-                if (it != p->sequenced_last.end() && !seq_newer(m.id, it->second)) break;
-                p->sequenced_last[m.type] = m.id;
+                if (it != p->sequenced_last.end()) {
+                    if (!seq_newer(m.id, it->second)) break;
+                    it->second = m.id;
+                } else if (type_agreed(p->negotiation, m.type) && p->sequenced_last.size() < config_.max_sequenced_types) {
+                    p->sequenced_last.emplace(m.type, m.id);
+                } else {
+                    ++p->stats.messages_unknown;
+                    break;
+                }
                 deliver(m.channel, m.type, m.data, m.size);
                 break;
             }
@@ -932,6 +1026,7 @@ void Endpoint::flush(Peer& p, uint64_t now) {
             ++next;
         }
         send_sealed(p, PacketKind::kData, buf.data(), buf.size());
+        rec.path = transport_->last_path(p.address);
         ++p.stats.packets_sent;
     } while (next < out.size());
     p.unreliable.clear();
