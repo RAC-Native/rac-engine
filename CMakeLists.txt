@@ -65,6 +65,7 @@ set(RAC_ENGINE_MODULES
     movie     # the games' movies, from a file to pictures and sound (docs/native-engine.md, N8; opt-in, below)
     net       # online / LAN play (docs/online.md section 9); opt-in, below
     input     # the host's controls: keyboard, mouse and gamepads to the PS2 pad's packet, the bindings (opt-in, below)
+    ui        # the mouse in the games' own menus: the pointer, the items under it, the cursor (docs/menu-pointer.md; opt-in, below)
     content   # the content file system: mods' mounts and overrides (docs/modding.md; opt-in, below)
     formats   # the files' decoders two games or more share (WAD LZ, the level core, the MRP's assets; opt-in, below)
     skin      # skins for every game's characters, per player (docs/skins.md; opt-in, below)
@@ -82,7 +83,7 @@ set(RAC_ENGINE_MODULES
 )
 # The modules a game gets only by naming them in RAC_GAME_MODULES: with RAC_GAME_MODULES unset ("all of them") these are
 # left out, so a game's build stays what it was when one is added (docs/modding.md, section 11, M0).
-set(RAC_ENGINE_OPT_IN_MODULES gs gs_gpu vk_gpu_device net content skin control script edit scene sound formats level movie input math anim collision)  # (net: online / LAN play, docs/online.md section 9)
+set(RAC_ENGINE_OPT_IN_MODULES gs gs_gpu vk_gpu_device net content skin control script edit scene sound formats level movie input math anim collision ui)  # (net: online / LAN play, docs/online.md section 9)
 # What a module needs of the others (core: every one's), for a game that chooses its modules. The same as the DEPS and
 # PRIVATE_DEPS of src/rac/<module>/CMakeLists.txt.
 set(RAC_ENGINE_NEEDS_io platform)
