@@ -21,6 +21,7 @@ enum class Row : uint8_t {
     kMovement,          // Original / Strafing / Responsive (rac1 only)
     kVibration,         // Off / Low / High
     kAdaptiveTriggers,  // Off / On (a DualSense in use)
+    kAimHeight,         // -0.5 .. 1.5 in steps of 0.1 over the game's own height (added last: the other rows keep their values)
     kCount
 };
 
