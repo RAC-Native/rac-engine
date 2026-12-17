@@ -1,13 +1,19 @@
 # The folding step's bodies for the maths routines (docs/shared-math.md): what rac/math has once is called, not folded.
-# A game lists where each is, <address in its first level> <name of BODIES>, and which VU0 programs it has (RAC3: tools/codegen/gen/math.txt):
-#   programs Second
+# The same for the mobys' lists (docs/shared-moby.md). A game lists where each is, <address in its first level> <name of BODIES>, after
+# what the calls need of it (RAC3: tools/codegen/gen/math.txt):
+#   programs Second        its VU0 programs (math::Programs)
+#   game 3                 math::Motion's, for the routines that move things
+#   seed 1d4d80            the word of its random numbers, at the same address in every level
+#   mobys perf/mobys.h     a header of the game's with `FoldMobys` in its namespace: rac::moby::Mobys on a layout whose at() knows the
+#                          level in memory
 #   40bef8 vec3_dot_fpu
 # fold_levels.py --math <that file> proves the level's function the same in all the levels as it does the others', and then writes
 # the call in place of the body. Gone with the body are the registers it left: the EE's caller-saved ones and VU0's. Compiled callers
 # read none of them; a hand-written one has to be looked at before its callee is listed.
-INCLUDES = '#include <rac/math/mem.h>\n#include <rac/math/trig.h>\n'
+INCLUDES = '#include <rac/math/mem.h>\n#include <rac/math/motion.h>\n#include <rac/math/trig.h>\n'
 HELPERS = '''namespace math = RAC_PS2_NS::math;
 using FoldTrig = math::Trig<math::Programs::%s>;
+using FoldMotion = math::Motion<%d>;
 namespace {
 template <class T = math::Vec4>
 [[maybe_unused]] inline T& at16(uint64_t a) { return *static_cast<T*>(ee_ram_ptr(static_cast<uint32_t>(a) & ~15u)); }
@@ -112,29 +118,79 @@ BODIES = {
     'quat_rotate3': ('', call('math::quat_rotate3', *v(a0, a1, a2, a3, t0, t1, t2))),
     'rotate_about': ('', call(T + 'rotate_about', *v(a0, a1, a2), f12)),
     'pose_lerp': ('', call('math::pose_lerp', *(P % r for r in (a0, a1, a2)), f12)),
+    # how things move, each game's own (SEED: the table's `seed`)
+    'rand_mod': ('i', 'FoldMotion::rand_mod(SEED, i(a0_in))'),
+    'rand_range': ('i', 'FoldMotion::rand_range(SEED, i(a0_in), i(a1_in))'),
+    'rand_range_f': ('f', 'FoldMotion::rand_range_f(SEED, f12_in, f13_in)'),
+    'rand_range_signed_f': ('f', 'FoldMotion::rand_range_signed_f(SEED, f12_in, f13_in)'),
+    'rand_angle': ('f', 'FoldMotion::rand_angle(SEED)'),
+    'rand_dir_scaled': ('', 'FoldMotion::rand_dir_scaled(SEED, at16(a0_in), f12_in, f13_in)'),
+    'rand_sphere_point': ('', 'FoldMotion::rand_sphere_point(SEED, at16(a0_in), f12_in, f13_in)'),
+    'vec_from_spherical': ('', 'FoldMotion::vec_from_spherical(at16(a0_in), f12_in, f13_in, f14_in)'),
+    'quat_from_euler': ('', 'FoldMotion::quat_from_euler(at16(a0_in), at16(a1_in))'),
+    'cubic_interp': ('f', 'math::cubic_interp(f12_in, f13_in, f14_in, f15_in, f16_in)'),
+    'vec3_cubic_interp': ('', 'math::vec3_cubic_interp(at16(a0_in), at16(a1_in), at16(a2_in), at16(a3_in), at16(t0_in), f12_in)'),
+    'cos_ease': ('f', 'FoldMotion::cos_ease(f12_in, f13_in, f14_in)'),
+    'angle_cos_ease': ('f', 'FoldMotion::angle_cos_ease(f12_in, f13_in, f14_in)'),
+    'vec3_cos_ease': ('', 'FoldMotion::vec3_cos_ease(at16(a0_in), at16(a1_in), at16(a2_in), f12_in)'),
+    'angles_cos_ease': ('', 'FoldMotion::angles_cos_ease(at16(a0_in), at16(a1_in), at16(a2_in), f12_in)'),
+    'solve_quadratic': ('i', 'FoldMotion::solve_quadratic(ee_ref<float>(w(a0_in)), ee_ref<float>(w(a1_in)), f12_in, f13_in, f14_in)'),
+    'point_in_polygon': ('i', 'math::point_in_polygon(at16(a0_in), &at16(a1_in), i(a2_in))'),
+    'closest_on_segment': ('f', 'math::closest_on_segment(at16(a0_in), at16(a1_in), at16(a2_in), at16(a3_in))'),
+    'lerp_f': ('f', 'math::lerp_f(f12_in, f13_in, f14_in)'),
+    'vec4_lerp': ('', 'math::vec4_lerp(at16(a0_in), at16(a1_in), at16(a2_in), f12_in)'),
+    'spring_step': ('', 'FoldMotion::spring_step(ee_ref<float>(w(a0_in)), f12_in, f13_in, f14_in, f15_in)'),
+    'approach_f': ('f', 'math::approach_f(ee_ref<float>(w(a0_in)), f12_in, f13_in)'),
+    'approach_i': ('f', 'math::approach_i(ee_ref<int32_t>(w(a0_in)), i(a1_in), i(a2_in))'),
+    'spring_to': ('f', 'FoldMotion::spring_to(ee_ref<float>(w(a0_in)), ee_ref<float>(w(a1_in)), f12_in, f13_in, f14_in, f15_in)'),
+    'spring_vec': ('f', 'FoldMotion::spring_vec(at16(a0_in), at16(a1_in), ee_ref<float>(w(a2_in)), f12_in, f13_in, f14_in)'),
+    'seek_1d': ('f', 'FoldMotion::seek_1d(ee_ref<float>(w(a0_in)), ee_ref<float>(w(a1_in)), f12_in, f13_in, f14_in, f15_in)'),
+    'turn_diff': ('f', 'FoldMotion::turn_diff(i(a0_in), f12_in, f13_in)'),
+    'turn_towards': ('f', 'FoldMotion::turn_towards(ee_ref<float>(w(a0_in)), i(a1_in), f12_in, f13_in)'),
+    'spring_angle': ('f', 'FoldMotion::spring_angle(ee_ref<float>(w(a0_in)), ee_ref<float>(w(a1_in)), i(a2_in), f12_in, f13_in, f14_in, f15_in)'),
+    'yaw_seek': ('f', 'FoldMotion::yaw_seek(ee_ref<float>(w(a0_in)), ee_ref<float>(w(a1_in)), i(a2_in), f12_in, f13_in, f14_in, f15_in)'),
+    'swap3_by_mask': ('', 'math::swap3_by_mask(ee_ref<uint32_t>(w(a0_in)), ee_ref<uint32_t>(w(a1_in)), ee_ref<uint32_t>(w(a2_in)), w(a3_in))'),
+    'color_swap_channels': ('i', 'math::color_swap_channels(w(a0_in), w(a1_in))'),
+    'mat3_normalize_columns': ('', 'math::mat3_normalize_columns(at16<math::Mat4>(a0_in))'),
+    'local_offset_coord': ('f', 'math::local_offset_coord(at16(a0_in), at16<math::Mat4>(a1_in), at16(a2_in), i(a3_in))'),
+    'vec_damp_along': ('', 'math::vec_damp_along(at16(a0_in), at16(a1_in), at16(a2_in), f12_in)'),
+    # the mobys in their lists (docs/shared-moby.md), by the game's `Mobys` (the table's `mobys`)
+    'grid_move': ('', 'FoldMobys::grid_move(w(a0_in), static_cast<int64_t>(a1_in))'),
+    'blocks_free': ('', 'FoldMobys::blocks_free(w(a0_in), i(a1_in))'),
+    'blocks_take': ('i', 'FoldMobys::blocks_take(i(a0_in))'),
+    'group_first': ('i', 'FoldMobys::group_first(ee_ref<uint32_t>(w(a0_in)), i(a1_in), i(a2_in), i(a3_in))'),
+    'group_next': ('i', 'FoldMobys::group_next(ee_ref<uint32_t>(w(a0_in)), w(a1_in), i(a2_in), i(a3_in))'),
+    'set_add': ('', 'FoldMobys::set_add(w(a0_in), w(a1_in), i(a2_in))'),
+    'set_remove': ('', 'FoldMobys::set_remove(w(a0_in), w(a1_in))'),
+    'node_unlink': ('', 'FoldMobys::node_unlink(w(a0_in), w(a1_in))'),
+    'place': ('', 'FoldMobys::place(w(a0_in))'),
+    'place_kept': ('', 'FoldMobys::place_kept(w(a0_in))'),
 }
 RETURNS = {
     '': '    %s;\n    return TrRet{g_xr[2].lo, f0_in};',
     'f': '    return TrRet{g_xr[2].lo, %s};',
-    'i': '    return TrRet{static_cast<uint64_t>(static_cast<int64_t>(%s)), f0_in};',
+    'i': '    return TrRet{static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(%s))), f0_in};',
     'u': '    return TrRet{static_cast<uint64_t>(%s), f0_in};',
     'd': '    return TrRet{%s, f0_in};',
 }
 
 
 def read(path):
-    """(the helpers' text, {address: body})"""
-    programs, at = None, {}
+    """(the includes, the helpers' text, {address: body})"""
+    has, at = {}, {}
     for n, line in enumerate(open(path), 1):
         f = line.split('#')[0].split()
         if not f:
             continue
         assert len(f) == 2, '%s:%d' % (path, n)
-        if f[0] == 'programs':
-            programs = f[1]
+        if f[0] in ('programs', 'game', 'seed', 'mobys'):
+            has[f[0]] = f[1]
             continue
         back, text = BODIES[f[1]]
+        assert 'SEED' not in text or 'seed' in has, '%s:%d: no seed' % (path, n)
+        assert 'FoldMobys' not in text or 'mobys' in has, '%s:%d: no mobys' % (path, n)
+        text = text.replace('SEED', 'ee_ref<uint32_t>(0x%su)' % has.get('seed'))
         assert int(f[0], 16) not in at, '%s:%d: twice' % (path, n)
         at[int(f[0], 16)] = '\n' + RETURNS[back] % text + '\n}'
-    assert programs in ('First', 'Second'), path
-    return HELPERS % programs, at
+    assert has.get('programs') in ('First', 'Second') and has.get('game') in ('1', '2', '3', '4'), path
+    return INCLUDES + ('#include <%s>\n' % has['mobys'] if 'mobys' in has else ''), HELPERS % (has['programs'], int(has['game'])), at
