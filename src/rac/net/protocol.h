@@ -63,6 +63,10 @@ inline constexpr const char* kCapabilityPresence = "engine.presence";
 // 31 StartGate's (start_gate.h: engine.start_gate, the members waited for after a lobby's start, online.md 9.28)
 inline constexpr uint32_t kStartGateMessageType = 31;
 inline constexpr const char* kCapabilityStartGate = "engine.start_gate";
+// 32 .. 35 Chat's (chat.h: engine.chat, the members' text chat)
+inline constexpr uint32_t kFirstChatMessageType = 32;
+inline constexpr uint32_t kLastChatMessageType = 35;
+inline constexpr const char* kCapabilityChat = "engine.chat";
 // drop-in (docs/online.md 9.20): a host admits a JOIN while the game runs only when the joiner and every member agreed it
 // (Session: the new member's kStart; Lockstep: message 22, a slot added at a tick)
 inline constexpr const char* kCapabilityDropIn = "engine.drop_in";

@@ -57,6 +57,7 @@ ControlInfo CONTROLS[kControlCount] = {
     {"right_stick_down", "Right stick down", "", 0},
     {"next_item", "Next weapon", "", 0},
     {"prev_item", "Previous weapon", "", 0},
+    {"chat", "Chat", "", 0},
 };
 
 struct Name { const char* name; int code; };
@@ -232,6 +233,7 @@ Bindings default_bindings() {
     set(P::kRightStickDown, {pad_axis(AXIS_RIGHT_Y, 1), mouse_axis(1, 1), key(KEY_K)});
     set(P::kNextItem, {wheel(-1), key(KEY_X)});
     set(P::kPrevItem, {wheel(1)});
+    if (g_game.chat) set(P::kChat, {key(KEY_T)});
     if (g_game.defaults != nullptr) g_game.defaults(b);
     return b;
 }
@@ -260,6 +262,7 @@ std::string bindings_to_text(const Bindings& b) {
     }
     o << "invert_look_y = " << (b.invert_look_y ? 1 : 0) << "\n";
     for (int i = 0; i < kControlCount; ++i) {
+        if (static_cast<PadControl>(i) == PadControl::kChat && !g_game.chat) continue;
         const ControlInfo& ci = control_info(i);
         o << ci.name << " =";
         for (size_t k = 0; k < b.map[i].size(); ++k) o << (k == 0 ? " " : ", ") << input_to_string(b.map[i][k]);
@@ -274,6 +277,7 @@ Bindings bindings_from_text(std::string_view text, std::vector<std::string>* war
     auto warn = [warnings](const std::string& m) { if (warnings != nullptr) warnings->push_back(m); };
     size_t pos = 0;
     int line_no = 0;
+    bool chat_given = false;
     while (pos <= text.size()) {
         size_t end = text.find('\n', pos);
         if (end == std::string_view::npos) end = text.size();
@@ -328,8 +332,14 @@ Bindings bindings_from_text(std::string_view text, std::vector<std::string>* war
             if (input_from_string(tok, in)) { if (std::find(ins.begin(), ins.end(), in) == ins.end()) ins.push_back(in); }
             else warn("line " + std::to_string(line_no) + ": unknown input '" + tok + "'");
         }
+        if (static_cast<PadControl>(ctl) == PadControl::kChat) chat_given = true;
         b.map[ctl] = std::move(ins);
     }
+    // (a file from before the chat that gives its key to something else: the key stays that control's)
+    auto& chat = b.map[static_cast<int>(PadControl::kChat)];
+    if (!chat_given)
+        for (int i = 0; i < static_cast<int>(PadControl::kChat); ++i)
+            std::erase_if(chat, [&](const HostInput& in) { return std::find(b.map[i].begin(), b.map[i].end(), in) != b.map[i].end(); });
     return b;
 }
 
@@ -481,6 +491,11 @@ namespace {
 bool keyboard_input(const HostInput& in) { return in.kind == InputKind::kKey || in.kind == InputKind::kMouseButton; }
 }  // namespace
 
+bool control_held(const Bindings& b, PadControl c, const HostState& s) {
+    for (const HostInput& in : b.map[static_cast<int>(c)])
+        if (input_pressed(in, s, b)) return true;
+    return false;
+}
 PadOutput compute(const Bindings& b, const HostState& s, bool direct) {
     PadOutput o;
     for (int i = 0; i < kButtonCount; ++i)
@@ -592,7 +607,7 @@ void to_packet(const PadOutput& o, uint8_t packet[6]) {
 namespace {
 using P = PadControl;
 // the page's rows: the PS2 pad's buttons, then the D-pad and the sticks
-constexpr RemapRow ROWS[kRemapRowCount] = {
+constexpr RemapRow ROWS[kRemapRowCount + 1] = {
     {"Cross", {P::kCross}, 1},   {"Circle", {P::kCircle}, 1}, {"Square", {P::kSquare}, 1}, {"Triangle", {P::kTriangle}, 1},
     {"L1", {P::kL1}, 1},         {"R1", {P::kR1}, 1},         {"L2", {P::kL2}, 1},         {"R2", {P::kR2}, 1},
     {"L3", {P::kL3}, 1},         {"R3", {P::kR3}, 1},         {"Start", {P::kStart}, 1},   {"Select", {P::kSelect}, 1},
@@ -600,6 +615,7 @@ constexpr RemapRow ROWS[kRemapRowCount] = {
     {"Left Stick", {P::kLeftStickUp, P::kLeftStickDown, P::kLeftStickLeft, P::kLeftStickRight}, 4},
     {"Right Stick", {P::kRightStickUp, P::kRightStickDown, P::kRightStickLeft, P::kRightStickRight}, 4},
     {"Next Weapon", {P::kNextItem}, 1},  {"Previous Weapon", {P::kPrevItem}, 1},
+    {"Chat", {P::kChat}, 1},
 };
 
 bool contains(const std::vector<HostInput>& v, const HostInput& in) { return std::find(v.begin(), v.end(), in) != v.end(); }
@@ -684,7 +700,7 @@ constexpr float CAPTURE_STICK = 0.6f;          // a stick past this picks it
 constexpr float CAPTURE_MOUSE_PIXELS = 60.0f;  // a mouse movement this long picks the mouse
 }  // namespace
 
-const RemapRow& remap_row(int i) { return ROWS[std::clamp(i, 0, kRemapRowCount - 1)]; }
+const RemapRow& remap_row(int i) { return ROWS[std::clamp(i, 0, kChatRow)]; }
 
 bool on_device(const HostInput& in, Device d) {
     const bool pad_in = in.kind == InputKind::kPadButton || in.kind == InputKind::kPadAxis;
@@ -852,7 +868,7 @@ bool held_on(const HostState& s, Device d) {
 }
 
 void Remapper::begin(int row, Device d) {
-    row_ = std::clamp(row, 0, kRemapRowCount - 1);
+    row_ = std::clamp(row, 0, kChatRow);
     device_ = d;
     step_ = frames_ = wait_ = 0;
     armed_ = false;
