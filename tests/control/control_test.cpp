@@ -5,6 +5,7 @@
 #include "check.h"
 #include "rac/control/aim.h"
 #include "rac/control/feel.h"
+#include "rac/control/lock.h"
 #include "rac/control/menu.h"
 #include "rac/control/remap.h"
 #include "rac/control/shot.h"
@@ -163,12 +164,95 @@ int main() {
         Settings t;
         t = step(Row::kStyle, t, -1, rac1);
         CHECK(t.style == Style::kLockStrafe);  // First Person skipped: rac1 has none
-        CHECK(row_value(Row::kStyle, s, Lang::kIt) == "Moderno" && row_name(Row::kAimView, Lang::kEn) == "Aim View");
+        CHECK(row_value(Row::kStyle, s, Lang::kIt) == "Moderna" && row_name(Row::kAimView, Lang::kEn) == "Aim View");
         s = step(Row::kAimDistance, s, 1, rac3);
         CHECK(row_value(Row::kAimDistance, s, Lang::kEn) == "3.5");
         s.aim_distance = 6.0f;
         CHECK(step(Row::kAimDistance, s, 1, rac3).aim_distance == 2.5f);  // wraps
         CHECK(!row_help(Row::kTriggerFire, Lang::kDe).empty());
+    }
+    {  // the Lock-Strafe Mode with a direct mouse: its angles added as they are, the stick still
+        Settings s;
+        s.style = Style::kLockStrafe;
+        Lock lock;
+        LockInput in;
+        in.allowed = true;
+        lock.step(s, in, lock_tuning(LockLayout::kRac3));
+        in.mouse_yaw = 0.25f;
+        in.mouse_pitch = -0.1f;
+        const LockFrame f = lock.step(s, in, lock_tuning(LockLayout::kRac3));
+        CHECK(near(f.yaw, 0.25f) && near(f.pitch, -0.1f));
+    }
+    {  // the Lock-Strafe Mode (lock.h): buttons, settings text, the stick, the limits, the camera
+        using namespace ps2;
+        CHECK(lock_actions(kR1 | kL1, LockLayout::kRac3) == (kActFire | kActJump));
+        CHECK(lock_actions(kR2, LockLayout::kRac3) == kActCrouch && lock_actions(kR2, LockLayout::kDeadlocked) == kActSelect);
+        Settings s;
+        s.style = Style::kLockStrafe;
+        // rac1's bits: R1 (fire) -> Circle, L2 (look) -> L1, start (0x800) kept; off the style: unchanged
+        CHECK(lock_remap(kR1 | kL2 | 0x800u, true, s) == (kCircle | kL1 | 0x800u));
+        CHECK(lock_remap(kR1, false, s) == kR1 && lock_remap(kR1, true, Settings{}) == kR1);
+        Settings d = s;
+        d.lock_layout = LockLayout::kDeadlocked;
+        d.lock_speed = 99;
+        d.aim_assist = false;
+        const Settings back = from_text(to_text(d));
+        CHECK(back.lock_layout == LockLayout::kDeadlocked && back.lock_speed == 64 && !back.aim_assist);
+        CHECK(from_text("style lock-strafe").lock_speed == 50);  // an older line: the defaults
+
+        const LockTuning t = lock_tuning(LockLayout::kRac3);
+        CHECK(near(lock_scale(50, t.base_fov, t), 1.03125f));
+        CHECK(lock_score(0.5f, 0.9f) == 0.0f && near(lock_score(1.0f, 0.9f), 1.0f) && near(lock_score(0.95f, 0.9f), 0.5f));
+        Lock lock;
+        LockInput in;
+        in.allowed = true;
+        in.weapon = true;
+        in.camera_yaw = 0.5f;
+        LockFrame f = lock.step(Settings{}, in, t);
+        CHECK(!f.active);  // another style
+        f = lock.step(s, in, t);
+        CHECK(f.active && f.started && f.strafe && near(f.yaw, 0.5f) && near(f.distance, 6.0f));
+        // the stick, full left past the turbo: RAC3 turns at once, the speed grows by the turbo's accel
+        in.rx = -1.0f;
+        f = lock.step(s, in, t);
+        CHECK(near(f.yaw, 0.5f + 0.00581776f * 1.03125f));
+        // half stick (squared: 0.25): the wanted speed under the current one is taken at once
+        in.rx = -0.5f;
+        const float y0 = f.yaw;
+        f = lock.step(s, in, t);
+        CHECK(near(f.yaw - y0, std::min(0.00581776f * 1.03125f + 0.00193926f * 0.25f * 1.03125f, 0.0261799f * 0.25f * 1.03125f)));
+        in.rx = 0.0f;
+        // the stick held one way then the other: the pitch stops at 60 degrees up (p = -up) and 70 down (p = down);
+        // RAC3's flag for the mode inverts the pad's y
+        in.ry = 1.0f;
+        for (int i = 0; i < 300; ++i) f = lock.step(s, in, t);
+        CHECK(near(f.pitch, -t.up));
+        in.ry = -1.0f;
+        for (int i = 0; i < 300; ++i) f = lock.step(s, in, t);
+        CHECK(near(f.pitch, t.down));
+        Settings inv = s;  // the player's Inverted on top of it
+        inv.lock_invert_pitch = true;
+        for (int i = 0; i < 200; ++i) f = lock.step(inv, in, t);
+        CHECK(near(f.pitch, -t.up));
+        in.ry = 0.0f;
+        // a wall: in at once, out by the spring
+        in.wall = 2.0f;
+        f = lock.step(s, in, t);
+        CHECK(near(f.distance, 2.0f));
+        in.wall = -1.0f;
+        f = lock.step(s, in, t);
+        CHECK(near(f.distance, 2.0f + 0.0055556f));
+        // the look standing still: first person, the eye, the distance going to 0; released: back at max(current, 2)
+        in.look = in.can_look = true;
+        for (int i = 0; i < 120; ++i) f = lock.step(s, in, t);
+        CHECK(f.first_person && near(f.distance, 0.0f) && near(f.height, 1.75f));
+        in.look = false;
+        f = lock.step(s, in, t);
+        CHECK(!f.first_person && f.distance >= 2.0f);
+        // suspended (a vehicle...): the game's own camera, the stick's speed dropped
+        in.allowed = false;
+        f = lock.step(s, in, t);
+        CHECK(!f.active && f.ended);
     }
     return finish("control");
 }

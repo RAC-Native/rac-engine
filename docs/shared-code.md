@@ -17,6 +17,7 @@ The same code in two games is one file here, and the games drop theirs (2026-12-
 | `src/host/host_input` | module `input` ([a5.md](a5.md), "The host's controls") | to drop | `controls`, not taken | to drop | - |
 | the collision queries (segment, sphere, capsule, mobys in a sphere, the hero's mesh) | module `collision` ([shared-collision.md](shared-collision.md)) | its hand port to drop | its hand ports to drop | the recompiled ones to drop | the recompiled ones to drop |
 | the poses of the mobys' joints | module `anim` ([shared-anim.md](shared-anim.md)) | `ovl/moby_joints` pose, to drop | `ovl/moby_joints` pose, to drop | the recompiled one to drop | the recompiled one to drop |
+| the mobys in the grid, groups and sets; a moby's matrix and place | module `moby` ([shared-moby.md](shared-moby.md)) | in `ovl/ovl_24_25`, `moby_classes`, `weapon_fx`, to drop | to drop | the recompiled ones to drop | the recompiled ones to drop |
 | the vector maths (vectors, matrices, quaternions, angles, copies), random numbers, curves, springs, seeks | module `math` ([shared-math.md](shared-math.md)) | `math/vecmath`, part of `lib/libvu0`, to drop | `math/vecmath*`, `vu0_helpers`, to drop | the recompiled ones to drop | the recompiled ones to drop |
 | repeated files of the levels | `rac::content` asset pack ([modding.md](modding.md)) | to take | to take | to take | to take |
 

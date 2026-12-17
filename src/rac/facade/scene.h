@@ -87,6 +87,7 @@ struct WorldClass {
     Box box;                             // (Tie) its bounds' corners, in its own space
     std::uint32_t first_box = 0;         // (Terrain) its chunks' boxes, in the world: WorldLevel::boxes from here on
     std::uint32_t mesh = 0;              // the renderer's, from the level's load (Terrain: its first chunk's)
+    float cutout = 0;                    // the opacity from which its cutouts' pixels cover; 0: the level's (WorldMeshes::cutout)
 };
 // What the decision reads of an instance: 32 bytes, apart from its placement
 struct WorldInstance {

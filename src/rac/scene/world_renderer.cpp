@@ -201,7 +201,6 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
     const std::size_t base = r.used;
     Seen* const out = reinterpret_cast<Seen*>(s.seen->ptr) + base;
     ViewPush push = view_push(view);
-    push.fog_colour[3] = r.cutout;
 
     // a thing's fog is one, by the depth of its middle (a shrub's: of its place), as the original's; the terrain's is by vertex
     for (const Group& g : list.groups) {
@@ -312,6 +311,7 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
             const bool terrain = c.kind == WorldKind::Terrain;
             const auto part = static_cast<std::size_t>(g.part);
             b.buffers[0] = terrain ? r.terrain : r.vertices;
+            push.fog_colour[3] = c.cutout > 0 ? c.cutout : r.cutout;
             for (int d = 0; terrain && d < 2; ++d) {
                 const float from = c.lod[d] * view.lod_distance, to = c.lod[d + 1] * view.lod_distance;
                 push.bands[2 * d] = from;
@@ -344,7 +344,6 @@ bool WorldRenderer::cast(const CastView& map, const View& view, const DrawList& 
     const auto base = static_cast<std::uint32_t>(r.used);
     Seen* const out = reinterpret_cast<Seen*>(s.seen->ptr) + base;
     ViewPush push = cast_push(map, view);
-    push.fog_colour[3] = r.cutout;
     for (const Group& g : list.groups) {
         const WorldClass& c = r.level.classes[g.cls];
         for (std::uint32_t i = g.first; i < g.first + g.count; ++i) {
@@ -368,6 +367,7 @@ bool WorldRenderer::cast(const CastView& map, const View& view, const DrawList& 
             const WorldClass& c = r.level.classes[g.cls];
             const bool terrain = c.kind == WorldKind::Terrain;
             b.buffers[0] = terrain ? r.terrain : r.vertices;
+            push.fog_colour[3] = c.cutout > 0 ? c.cutout : r.cutout;
             for (int d = 0; terrain && d < 2; ++d) {
                 const float from = c.lod[d] * view.lod_distance, to = c.lod[d + 1] * view.lod_distance;
                 push.bands[2 * d] = from;

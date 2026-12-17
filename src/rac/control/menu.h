@@ -2,6 +2,7 @@
 // rac/control/menu.h — the Controls section's style rows (docs/options-menu.md 3), the same in every game: their order,
 // their values and their words in English, French, German, Spanish and Italian. Each game draws them with its own menu
 // code and shows only the ones it has (`shown`); stepping a row changes the Settings here (`step`).
+// The words are UTF-8 with their accents: a game whose font has its own codes for them converts as it draws.
 
 #include <string>
 

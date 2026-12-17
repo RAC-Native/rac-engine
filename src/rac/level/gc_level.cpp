@@ -76,6 +76,7 @@ WorldClass shrub_class(const Ram& m, const GcTables& t, std::uint32_t cls) {
     k.instance_count = m.u16(cls + 0x16);
     k.max_distance = m.f32(t.shrub_most);
     k.has_far = m.u32(cls + 0x1c) != 0;
+    k.cutout = t.shrub_cutout;
     return k;
 }
 void shrub_instance(const Ram& m, std::uint32_t at, WorldInstance& in) {

@@ -481,6 +481,7 @@ void Session::update(uint64_t now) {
     for (const Member& m : members_)
         if (!m.joined && now - m.since > kJoinWithinUs) idle.push_back(m.peer);
     for (const PeerId p : idle) endpoint_->disconnect(p, 0);
+    endpoint_->send_now(now);  // (what the host passed on between two guests: not a frame later)
 }
 
 void Session::on_message(const Event& e) {

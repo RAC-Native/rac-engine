@@ -102,6 +102,35 @@ From a read-only study of the generated / recompiled code of level 1 (2026-12-15
 - Hero and weapons are recompiled (`tools/recomp`, replacements in `overrides.txt`); vibration through SDL, engine
   `rac::pad` not linked yet.
 
+### 3.4 The Lock-Strafe Mode itself, for the games without it (`lock.h`)
+
+Daino (2026-12-16), after trying rac1 dev: rac1's "Lock-Strafe" tab was our Modern aim without the shoulder view (L2
+held), not the mode of RAC3 and Deadlocked ("Blocco spostamento" in Italian). He wants the real one in the engine,
+selectable in rac1 (and RAC2). Read from the games' code (level 1 of each, not run; full numbers in
+`rac1-scratch/control-styles/lock-numbers.md` on Daino's PC), and kept in `LockTuning`, one preset per game:
+
+| | RAC3 | Deadlocked |
+|---|---|---|
+| strafe | always, with any item but the wrench; heading = aim yaw | the same, not with items 1, 0xe, 0xf |
+| camera | 6 behind the pivot along the aim, pivot 2.0 over the hero (starts 1.75), height spring 0.0044444 / max 0.5333334 a tick | 6, 2.0; spring 32 u/s2, max 64 u/s |
+| jump | the pivot stays put under 3.0 above the ground | under 3.5 |
+| walls | sphere 0.4 hero to pivot, ray along the offset (dist + 0.5), allowed = hit - 0.5; in at once, out by 0.0055556 / max 0.3333333 | the same springs |
+| pitch (p > 0 down) | -60° .. +70°; first person ±89°, the up limit easing back to 60° by 0.0349066 a tick | ±70°, first person up 70° down 89° |
+| stick | x = -rx, y = ry, squared (v·\|v\|); speed × (fov / 1.1100293) × lerp(0.25, 1.25, setting / 64), setting 0..64, default 50; yaw 0.0261799·x a tick (accel 0.00193926·\|x\|), pitch 0.0349066·y (accel 0.00145444·\|y\|); turbo past 0.99: 0.1047198 (accel 0.00581776, ×0.333 with a target, after 9 ticks with one); a smaller wanted speed is taken at once | linear; yaw 0.0523599·x; turbo accel 0.00349066, from the 2nd tick |
+| assist | ray along the aim, else the cone 15° (× fov / base), score (c - C) / (1 - C), cost d + d·score, best with a free line of sight; range 30 by default, by weapon; slows yaw ×(1 - 0.5·s), pitch ×(1 - 0.6·s); keeps the reticle on the target while strafing (relative movement capped to 0.1333333: yaw ±0.0261799 × 0.666·s, pitch 0.85·s, faded under 12); a flick past 0.85 toward it stops on it | cone 20°, range 45 by default; multiplayer: cap 0.0666667, factor 0.5, ±0.01309 |
+| L2 | held standing still: first person (eye 1.75, crouched 1.0), distance eased to 0; released: back at max(current, 2.0) | the same (eye 1.15 / 0.6) |
+| buttons | look L2, crouch R2, jump Cross or L1, fire Circle or R1, select Triangle, wrench Square | look and crouch L2, select Triangle or R2, the rest the same |
+| suspended | level camera zones, vehicles, camera type 5, form 5, dead, some states (the game's own state numbers: each game lists its own) | the same idea, its own states |
+| defaults | Third Person; inversion flags for the mode: pitch 1, yaw 0 | Lock-Strafe; 0, 0 |
+
+`rac::control::Lock` steps it per player: the game gives whether the mode may run, the item, the look, the stick, the
+assist's target measures (its own cos and ray tests), the wall test's distance and the height above the ground; it
+gets the aim's yaw / pitch, the camera distance and pivot height, strafe and first person. `lock_remap` puts the
+layout's buttons on the game's own bits (rac1: look L1, crouch R1, jump Cross, fire Circle, select Triangle). The
+settings: `lock_layout` (RAC3 or Deadlocked buttons), `lock_speed` (0..64), `lock_invert_yaw` / `lock_invert_pitch`
+(on top of the game's flags), `aim_assist`. Not in yet: the flick, Deadlocked's multiplayer assist numbers, which flag
+value the original menus call "Normal" (check on screen).
+
 ## 4. The model: one style, three layers
 
 ### 4.1 The style (what the player picks)
@@ -208,7 +237,8 @@ Later. Its lock-strafe is already "Modern, Centred" in spirit; the adapter maps 
 |---|---|---|---|
 | S0 | engine | this page | review |
 | S1 | engine | `rac::control`: style.h (settings, presets, text, profiles and a save's block, rac1's bytes), aim.h (the aim's state, rac1's numbers), remap.h, shot.h, feel.h (DualSense triggers), menu.h (rows and words in 5 languages): **done 2026-12-16** | tests/control |
-| S2 | rac1 | advanced.cpp on `rac::control` | rac1 gate, all off and Modern |
+| S1b | engine | `lock.h`: the Lock-Strafe Mode of RAC3 / Deadlocked (3.4), its settings | tests/control |
+| S2 | rac1 | advanced.cpp on `rac::control`; the Style tabs Modern / Third Person / Lock-Strafe (the real one, S1b) | rac1 gate, all off and Modern; targeted runs of the lock |
 | S3a | rac3 | prototype R1: Modern on the game's lock-strafe while L2 is held, no regeneration | targeted runs on level 1 |
 | S3b | rac3 | R2: the menu value and the hooks, one regeneration | port checks, level 1 + one other level |
 | S4 | rac3 | vibration events and adaptive triggers | runs |

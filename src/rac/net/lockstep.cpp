@@ -15,7 +15,8 @@ enum : uint32_t {
     kDesync = 19,       // host -> guests, reliable: u32 tick, u8 member; member kNoMember: not a mismatch but the tick the host
                         // holds at to give its state again (resync, online.md 9.29)
     kEarlyInputs = 20,  // host -> guests, unreliable: u32 first, u16 count, per tick: u64 slots known, their records
-    kClock = 21,        // host -> guests, unreliable, ten a second: f64 the host's clock in ticks when sent
+    kClock = 21,        // host -> guests, unreliable, ten a second: f64 the host's clock in ticks when sent; u8 the guest's
+                        // lead (only with LockstepConfig::max_lead, online.md 9.31: a guest that does not know it reads the clock alone)
     kSlotAdded = 22,    // host -> guests, reliable (to the newcomer also repeated until its inputs come): u32 tick, u8 member,
                         // u8 count, its slots (drop-in, online.md 9.20)
     kRoom = 23,         // a room's message (LockstepConfig::room, online.md 9.21 F2): u8 room, u8 the inner type (16 .. 22),
@@ -26,6 +27,8 @@ constexpr uint64_t kClockEveryUs = 100'000;
 // in a loop calls update() thousands of times a second: 35 000 datagrams a second from a guest receiving the host's state,
 // online.md 9.25)
 constexpr uint64_t kResendEveryUs = 4'000;
+// (a guest's lead, pace_remotes: a wait shorter than a quarter of a tick is not seen by anyone)
+constexpr uint64_t kPaceWindowUs = 1'000'000, kLateUs = 4'000, kLateApartUs = 250'000, kQuietUs = 15'000'000, kQuietMostUs = 240'000'000;
 constexpr uint32_t kHashesKept = 64;  // checksums kept each way
 constexpr uint32_t kAhead = 4096;  // ticks accepted ahead of the first one missing (more: a broken or hostile peer)
 
@@ -67,6 +70,7 @@ Lockstep::Lockstep(Session& session, LockstepConfig config)
     for (const SessionPlayer* p : r.of_member(session_.member())) local_slots_.push_back(p->slot);
     if (local_slots_.empty() && !host_) error_ = "this machine has no player in the table";
     if (config_.lead < config_.delay) config_.lead = config_.delay;
+    lead_ = config_.lead;
     if (!error_.empty()) return;
     if (config_.room != 0) {
         if (config_.capacity == 0) error_ = "a room needs LockstepConfig::capacity";
@@ -205,15 +209,77 @@ void Lockstep::send_early() {
 
 bool Lockstep::advance(std::vector<uint8_t>& inputs) {
     if (!valid() || awaiting_) return false;
+    // (this frame's inputs leave now: left to the next update they left a frame later, and two with the message's own queue)
+    if (config_.send_at_once && started_ && !session_.ended()) {
+        send_inputs();
+        session_.endpoint().send_now(now_);
+    }
     auto it = complete_.find(tick_);
     if (it == complete_.end()) {
         ++stats_.stalls;
+        pace_remotes(true);
         return false;
     }
     inputs = it->second;
     ++tick_;
+    pace_remotes(false);
     trim();
     return true;
+}
+
+// the host, at each advance(): how early each guest's inputs come, and the lead that follows it (sent with the clock)
+void Lockstep::pace_remotes(bool waiting) {
+    if (!host_ || config_.max_lead <= config_.lead) return;
+    for (Remote& rm : remotes_) {
+        if (rm.gone) continue;
+        if (rm.lead == 0) {
+            rm.lead = config_.lead;
+            rm.window_from = rm.quiet_from = now_;
+            rm.quiet_for = kQuietUs;
+        }
+        // (held for a join or a resync, or its first inputs not here yet: not the network's doing)
+        if (hold_from_ != kNoHold || rm.next_needed <= rm.from + config_.max_lead) {
+            rm.late_since = 0;
+            rm.window_from = rm.quiet_from = now_;
+            rm.late = 0;
+            continue;
+        }
+        if (waiting) {
+            if (rm.next_needed <= tick_ && rm.late_since == 0) rm.late_since = now_ ? now_ : 1;
+            continue;
+        }
+        if (rm.late_since != 0) {
+            if (now_ - rm.late_since >= kLateUs && now_ - rm.late_at >= kLateApartUs) {  // (waits close together: one late moment)
+                ++rm.late;
+                rm.late_at = now_;
+            }
+            rm.late_since = 0;
+        }
+        if (now_ - rm.window_from < kPaceWindowUs) continue;
+        rm.window_from = now_;
+        rm.late_windows = (rm.late_windows << 1 | (rm.late != 0 ? 1u : 0u)) & 0x1fu;
+        const bool again = rm.late >= 2 || (rm.late_windows & (rm.late_windows - 1)) != 0;  // (one wait alone is let pass)
+        if (rm.late != 0) {
+            if (again && rm.lead < config_.max_lead) {
+                ++rm.lead;
+                if (rm.lowered_at != 0 && now_ - rm.lowered_at < kQuietUs) rm.quiet_for = std::min(rm.quiet_for * 2, kQuietMostUs);
+                rm.lowered_at = 0;
+                rm.late_windows = 0;
+            }
+            rm.quiet_from = now_;
+        } else if (now_ - rm.quiet_from >= rm.quiet_for) {
+            // (tried, not computed: a guest that fell behind while it waited stays behind with its inputs just in time; the
+            // host then waits once, the guest is in step again, and nothing is late after it)
+            if (rm.lowered_at != 0) rm.quiet_for = kQuietUs;  // (the last lowering held)
+            rm.lowered_at = 0;
+            if (rm.lead > config_.lead) {
+                --rm.lead;
+                rm.lowered_at = now_;
+            }
+            rm.quiet_from = now_;
+        }
+        rm.late = 0;
+    }
 }
 
 void Lockstep::report_checksum(uint32_t tick, uint64_t hash) {
@@ -410,7 +476,10 @@ void Lockstep::update(uint64_t now) {
         }
         events_.push_back(std::move(e));
     }
-    if (valid() && !session_.ended()) send_inputs();
+    if (valid() && !session_.ended()) {
+        send_inputs();
+        if (config_.send_at_once && local_slots_.empty()) session_.endpoint().send_now(now_);  // (a dedicated host: no advance() follows)
+    }
     // (the host: a newcomer's slot event again every 100 ms until its first inputs come; its game may have read the session's
     // events past the start before its Lockstep was made)
     if (host_ && valid())
@@ -488,6 +557,10 @@ void Lockstep::on_message(const SessionEvent& e) {
         const uint64_t bits = r.u64();
         if (!r.ok()) return;
         std::memcpy(&host_clock, &bits, 8);
+        if (r.left() != 0 && config_.max_lead > config_.lead) {
+            const uint32_t lead = r.u8();
+            if (lead >= config_.lead && lead <= config_.max_lead) lead_ = lead;
+        }
         uint64_t rtt = 0;
         const std::vector<PeerId> peers = session_.endpoint().peers();
         if (peers.size() == 1)
@@ -654,11 +727,13 @@ void Lockstep::send_inputs() {
         const double c = clock_ticks(now_);
         uint64_t bits;
         std::memcpy(&bits, &c, 8);
-        body.clear();
-        Writer w(body);
-        w.u64(bits);
-        for (const Remote& rm : remotes_)
+        for (const Remote& rm : remotes_) {
+            body.clear();
+            Writer w(body);
+            w.u64(bits);
+            if (rm.lead != 0) w.u8(static_cast<uint8_t>(rm.lead));
             if (!rm.gone && send_(rm.member, Channel::kUnreliable, kClock, body.data(), body.size())) ++stats_.messages_sent;
+        }
     }
 }
 
