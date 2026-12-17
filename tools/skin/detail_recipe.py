@@ -27,7 +27,10 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+from detail_features import rasterise_features  # noqa: E402
 from detail_mask import (  # noqa: E402
+    build_aux_rgba,
+    expand_shape_polygon,
     mask_to_rgba,
     rasterise_texture,
     resolve_region_ref,
@@ -35,6 +38,7 @@ from detail_mask import (  # noqa: E402
 )
 from detail_materials import (  # noqa: E402
     LayerOutput,
+    generate_fur_root_height,
     render_seam_lines_for_region,
     resolve_material,
     resolve_shader_params,
@@ -152,7 +156,8 @@ def build_texture_recipe(
     shapes = tex_entry["shapes"]
     shape_unpadded: list[np.ndarray] = []
     for shape in shapes:
-        poly_px = [(float(u) * width, float(v) * height) for u, v in shape["polygon"]]
+        poly_uv = expand_shape_polygon(shape)
+        poly_px = [(u * width, v * height) for u, v in poly_uv]
         tmp = Image.new("L", (width, height), 0)
         ImageDraw.Draw(tmp).polygon(poly_px, fill=255)
         shape_unpadded.append(np.asarray(tmp) > 0)
@@ -267,6 +272,19 @@ def build_texture_recipe(
         if rid in seams_by_region:
             for lo in render_seam_lines_for_region(seams_by_region[rid], region_map, rid, reg_name):
                 save_layer_output(lo, reg_name)
+
+    # Emit thin colour shading from vector drawn features (plain areas stay 100% transparent).
+    _, feat_dark, feat_hi = rasterise_features(tex_entry, width, height, region_map, by_id, name_to_id)
+    if feat_dark is not None:
+        fname = f"{label}_features_dark.png"
+        used_filenames.add(fname)
+        feat_dark.save(out_dir / fname, compress_level=6)
+        proc_layers.append({"file": fname, "blend": "multiply", "opacity": 1.0})
+    if feat_hi is not None:
+        fname = f"{label}_features_hi.png"
+        used_filenames.add(fname)
+        feat_hi.save(out_dir / fname, compress_level=6)
+        proc_layers.append({"file": fname, "blend": "screen", "opacity": 1.0})
 
     all_layers = hand_before + proc_layers + hand_after
     if not all_layers:
@@ -388,6 +406,8 @@ def build_materials_bundle(
     filter_set = {t.lower() for t in textures_filter} if textures_filter else None
     masks_dir = out_dir / "masks"
     masks_dir.mkdir(parents=True, exist_ok=True)
+    aux_dir = out_dir / "aux"
+    aux_dir.mkdir(parents=True, exist_ok=True)
 
     seen_hashes: set[str] = set()
     textures_out: dict[str, Any] = {}
@@ -412,10 +432,49 @@ def build_materials_bundle(
             seen_hashes.add(key)
 
             label = str(tex_entry.get("label", key))
-            region_map, _, _, by_id, _ = rasterise_texture(tex_entry, scale=mask_scale_override)
+            region_map, _, shape_map, by_id, name_to_id = rasterise_texture(tex_entry, scale=mask_scale_override)
             validate_mask(region_map, set(by_id.keys()))
             height, width = region_map.shape
             bw, bh = tex_entry["base_size"]
+
+            # Resolve per-shape flow direction (degrees) and collect fur shapes for subtle root height.
+            shape_flows: list[float] = []
+            fur_shapes_by_rid: dict[int, list[dict]] = {}
+            for idx, shape in enumerate(tex_entry["shapes"]):
+                rid = resolve_region_ref(shape["region"], by_id, name_to_id)
+                if rid == 0:
+                    shape_flows.append(0.0)
+                    continue
+                reg_decl = by_id[rid]
+                mat_name = shape.get("material", reg_decl["material"])
+                gen, mat_defaults = resolve_material(mat_name, spec_materials)
+                merged_p = dict(mat_defaults)
+                if reg_decl["params"] and mat_name == reg_decl["material"]:
+                    merged_p = validate_params(
+                        {**merged_p, **reg_decl["params"]},
+                        gen.params,
+                        f"texture '{label}' region '{reg_decl['name']}'",
+                    )
+                shape_raw = shape.get("params", {})
+                if shape_raw:
+                    merged_p = validate_params(
+                        {**merged_p, **shape_raw},
+                        gen.params,
+                        f"texture '{label}' shape '{shape.get('name', idx)}'",
+                    )
+                shape_flows.append(float(merged_p.get("flow_deg", 0.0)))
+                if gen.name == "fur":
+                    fur_shapes_by_rid.setdefault(rid, []).append({
+                        "name": str(shape.get("name", f"shape_{idx}")),
+                        "mask": shape_map == idx,
+                        "params": merged_p,
+                    })
+
+            height_delta, _, _ = rasterise_features(tex_entry, width, height, region_map, by_id, name_to_id)
+            for fur_rid, fur_shapes in sorted(fur_shapes_by_rid.items()):
+                root_h = generate_fur_root_height(fur_shapes, region_map, fur_rid, key)
+                plain = np.abs(height_delta) < 1e-3
+                height_delta = np.where(plain & (region_map == fur_rid), root_h, height_delta)
 
             regions_out: list[dict[str, Any]] = []
             max_rid = 0
@@ -451,9 +510,13 @@ def build_materials_bundle(
 
             mask_rel = f"masks/{key}.png"
             Image.fromarray(region_map, mode="L").save(out_dir / mask_rel, compress_level=6)
+            aux_rel = f"aux/{key}.png"
+            aux_img = build_aux_rgba(region_map, shape_map, shape_flows, height_delta=height_delta, border_radius_px=2)
+            aux_img.save(out_dir / aux_rel, compress_level=6)
             textures_out[key] = {
                 "label": label,
                 "mask": mask_rel,
+                "aux": aux_rel,
                 "base_size": [int(bw), int(bh)],
                 "mask_size": [int(width), int(height)],
                 "regions": regions_out,

@@ -496,6 +496,178 @@ class DetailLayersTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unknown material generator"):
                 detail_recipe.build_materials_bundle([spec_p], root / "mat_bad", shader_preset_path=bad_pre)
 
+    def test_polished_metal_vector_features_smooth_curves_and_aux_map(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            spec = {
+                "name": "Synthetic Chrome Bot",
+                "game": "skintest",
+                "character": "bot",
+                "textures": {
+                    "cafebabe11223344": {
+                        "label": "bot",
+                        "base_size": [64, 64],
+                        "scale": 4,
+                        "filter": "bilinear",
+                        "pad_uv": 0.008,
+                        "regions": [
+                            {"id": 1, "name": "chrome", "material": "polished_metal"},
+                            {"id": 2, "name": "trim", "material": "painted_metal"},
+                            {"id": 3, "name": "plush", "material": "fur"},
+                        ],
+                        "shapes": [
+                            {
+                                "name": "dome",
+                                "region": "chrome",
+                                "smooth": True,
+                                "curve_steps": 8,
+                                "params": {"flow_deg": 0.0},
+                                "polygon": [[0.10, 0.08], [0.50, 0.05], [0.52, 0.48], [0.08, 0.45]],
+                            },
+                            {
+                                "name": "side_trim",
+                                "region": "trim",
+                                "polygon": [[0.52, 0.06], [0.92, 0.06], [0.92, 0.48], [0.52, 0.48]],
+                            },
+                            {
+                                "name": "plush_collar",
+                                "region": "plush",
+                                "params": {"flow_deg": 90.0},
+                                "polygon": [[0.10, 0.56], [0.90, 0.56], [0.90, 0.92], [0.10, 0.92]],
+                            },
+                        ],
+                        "features": [
+                            {
+                                "name": "dome_seam",
+                                "kind": "seam",
+                                "points": [[0.14, 0.25], [0.46, 0.25]],
+                                "width": 0.012,
+                                "depth": -0.75,
+                                "color_opacity": 0.25,
+                            },
+                            {
+                                "name": "eye_bezel",
+                                "kind": "bezel",
+                                "center": [0.30, 0.16],
+                                "radius": 0.06,
+                                "width": 0.012,
+                                "depth": 0.70,
+                            },
+                            {
+                                "name": "panel_rivets",
+                                "kind": "rivet",
+                                "positions": [[0.18, 0.36], [0.42, 0.36]],
+                                "radius": 0.016,
+                                "depth": 0.78,
+                            },
+                            {
+                                "name": "hex_bolt",
+                                "kind": "bolt",
+                                "pos": [0.62, 0.16],
+                                "radius": 0.024,
+                                "sides": 6,
+                                "depth": 0.80,
+                            },
+                            {
+                                "name": "slotted_screw",
+                                "kind": "screw",
+                                "pos": [0.80, 0.16],
+                                "radius": 0.026,
+                                "slot_deg": 30.0,
+                                "depth": 0.70,
+                            },
+                            {
+                                "name": "chest_vent",
+                                "kind": "louver",
+                                "rect": [0.58, 0.26, 0.86, 0.44],
+                                "slats": 4,
+                                "orientation": "horizontal",
+                                "depth": -0.85,
+                            },
+                            {
+                                "name": "collar_stitch",
+                                "kind": "stitch",
+                                "points": [[0.16, 0.64], [0.84, 0.64]],
+                                "pitch": 0.03,
+                                "dash": 0.015,
+                                "width": 0.006,
+                            },
+                            {
+                                "name": "soft_fold",
+                                "kind": "fold",
+                                "points": [[0.18, 0.80], [0.82, 0.82]],
+                                "width": 0.022,
+                                "depth": -0.45,
+                            },
+                        ],
+                    }
+                },
+            }
+            spec_p = root / "bot.json"
+            spec_p.write_text(json.dumps(spec), encoding="utf-8")
+
+            rec1 = root / "rec1"
+            rec2 = root / "rec2"
+            detail_recipe.build_recipes([spec_p], rec1)
+            detail_recipe.build_recipes([spec_p], rec2)
+
+            # Deterministic recipes + polished_metal emits ZERO per-region grain layers!
+            skin = json.loads((rec1 / "skin.json").read_text(encoding="utf-8"))
+            overlays = skin["textures"]["cafebabe11223344"]["overlay"]
+            self.assertFalse(any(l.get("region") == 1 for l in overlays), "polished_metal must emit zero grain overlays")
+            feat_layers = [l for l in overlays if "features_" in l["file"]]
+            self.assertTrue(feat_layers, "expected thin drawn-feature shading overlays")
+            for name in sorted(p.name for p in rec1.iterdir()):
+                self.assertEqual((rec1 / name).read_bytes(), (rec2 / name).read_bytes())
+
+            # Plain spot inside polished_metal dome (u=0.22, v=0.14 -> pixel 56, 36) must stay 100% transparent in feature shading.
+            dark_l = next(l for l in feat_layers if l["blend"] == "multiply")
+            dark_rgba = np.asarray(Image.open(rec1 / dark_l["file"]).convert("RGBA"))
+            self.assertEqual(int(dark_rgba[36, 56, 3]), 0)
+            # Seam pixel at (u=0.30, v=0.25 -> pixel 77, 64) must have non-zero thin shading.
+            self.assertGreater(int(dark_rgba[64, 77, 3]), 15)
+
+            # Materials bundle emits aux/<hash>.png with height (R), flow (G,B), and soft-border flag (A).
+            mat_dir = root / "mats"
+            manifest = json.loads(detail_recipe.build_materials_bundle([spec_p], mat_dir).read_text(encoding="utf-8"))
+            tex_m = manifest["textures"]["cafebabe11223344"]
+            self.assertEqual(tex_m["aux"], "aux/cafebabe11223344.png")
+            aux = np.asarray(Image.open(mat_dir / tex_m["aux"]).convert("RGBA"))
+            self.assertEqual(aux.shape, (256, 256, 4))
+
+            # Height channel: plain chrome pixel is flat (128); seam is recessed (<100); rivet center is raised (>165).
+            self.assertEqual(int(aux[36, 56, 0]), 128)
+            self.assertLess(int(aux[64, 77, 0]), 100)
+            self.assertGreater(int(aux[int(0.36 * 256), int(0.18 * 256), 0]), 165)
+
+            # Flow channel: chrome (0 deg -> G=255, B=128) vs plush fur (90 deg -> G=128, B=255).
+            self.assertGreater(int(aux[36, 56, 1]), 245)
+            self.assertAlmostEqual(int(aux[36, 56, 2]), 128, delta=2)
+            self.assertAlmostEqual(int(aux[int(0.72 * 256), int(0.50 * 256), 1]), 128, delta=2)
+            self.assertGreater(int(aux[int(0.72 * 256), int(0.50 * 256), 2]), 245)
+
+            # Soft-border channel: deep interior is 255, boundary between chrome (u~0.51) and trim (u=0.52) has 0.
+            self.assertEqual(int(aux[36, 56, 3]), 255)
+            self.assertEqual(int(aux[64, int(0.52 * 256), 3]), 0)
+
+            # New shader params present and well-separated.
+            by_name = {r["name"]: r["shader"] for r in tex_m["regions"]}
+            self.assertGreater(by_name["chrome"]["metallic"], 0.9)
+            self.assertLess(by_name["chrome"]["roughness"], 0.2)
+            self.assertEqual(by_name["chrome"]["normal_strength"], 0.0)
+            self.assertGreater(by_name["chrome"]["height_strength"], 0.8)
+            self.assertAlmostEqual(by_name["plush"]["fur_weight"], 1.0, places=3)
+            self.assertGreater(by_name["plush"]["wrap_light"], 0.3)
+            self.assertGreater(by_name["plush"]["aniso_strength"], 0.4)
+
+            # Reject unknown feature kind cleanly.
+            bad_spec = json.loads(spec_p.read_text(encoding="utf-8"))
+            bad_spec["textures"]["cafebabe11223344"]["features"].append({"kind": "laser_beam"})
+            bad_p = root / "bad_feat.json"
+            bad_p.write_text(json.dumps(bad_spec), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "unknown kind"):
+                detail_recipe.build_recipes([bad_p], root / "rec_bad")
+
 
 if __name__ == "__main__":
     if not HAS_DEPS:
