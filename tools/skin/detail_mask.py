@@ -10,10 +10,90 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw
+
+
+def expand_polyline_uv(
+    points: list,
+    smooth: bool = False,
+    closed: bool = False,
+    steps: int = 8,
+) -> list[tuple[float, float]]:
+    """Expand a UV control polyline/polygon, optionally subdividing with a centripetal Catmull-Rom spline."""
+    pts = [(float(p[0]), float(p[1])) for p in points]
+    if not smooth or steps <= 1 or len(pts) < 3:
+        return pts
+    steps = max(2, min(int(steps), 32))
+
+    def _catmull_seg(
+        p0: tuple[float, float],
+        p1: tuple[float, float],
+        p2: tuple[float, float],
+        p3: tuple[float, float],
+    ) -> list[tuple[float, float]]:
+        # Centripetal Catmull-Rom (alpha = 0.5): passes through p1..p2 with zero cusps or overshoot.
+        def _dt(a: tuple[float, float], b: tuple[float, float]) -> float:
+            d = math.hypot(b[0] - a[0], b[1] - a[1])
+            return max(d ** 0.5, 1e-4)
+
+        t0 = 0.0
+        t1 = t0 + _dt(p0, p1)
+        t2 = t1 + _dt(p1, p2)
+        t3 = t2 + _dt(p2, p3)
+        out_seg: list[tuple[float, float]] = []
+        for k in range(steps):
+            t = t1 + (t2 - t1) * (k / float(steps))
+            a1x = (t1 - t) / (t1 - t0) * p0[0] + (t - t0) / (t1 - t0) * p1[0]
+            a1y = (t1 - t) / (t1 - t0) * p0[1] + (t - t0) / (t1 - t0) * p1[1]
+            a2x = (t2 - t) / (t2 - t1) * p1[0] + (t - t1) / (t2 - t1) * p2[0]
+            a2y = (t2 - t) / (t2 - t1) * p1[1] + (t - t1) / (t2 - t1) * p2[1]
+            a3x = (t3 - t) / (t3 - t2) * p2[0] + (t - t2) / (t3 - t2) * p3[0]
+            a3y = (t3 - t) / (t3 - t2) * p2[1] + (t - t2) / (t3 - t2) * p3[1]
+
+            b1x = (t2 - t) / (t2 - t0) * a1x + (t - t0) / (t2 - t0) * a2x
+            b1y = (t2 - t) / (t2 - t0) * a1y + (t - t0) / (t2 - t0) * a2y
+            b2x = (t3 - t) / (t3 - t1) * a2x + (t - t1) / (t3 - t1) * a3x
+            b2y = (t3 - t) / (t3 - t1) * a2y + (t - t1) / (t3 - t1) * a3y
+
+            cx = (t2 - t) / (t2 - t1) * b1x + (t - t1) / (t2 - t1) * b2x
+            cy = (t2 - t) / (t2 - t1) * b1y + (t - t1) / (t2 - t1) * b2y
+            out_seg.append((cx, cy))
+        return out_seg
+
+    n = len(pts)
+    out: list[tuple[float, float]] = []
+    if closed:
+        for i in range(n):
+            out.extend(_catmull_seg(pts[(i - 1) % n], pts[i], pts[(i + 1) % n], pts[(i + 2) % n]))
+    else:
+        for i in range(n - 1):
+            p0 = pts[i - 1] if i > 0 else (2.0 * pts[0][0] - pts[1][0], 2.0 * pts[0][1] - pts[1][1])
+            p3 = pts[i + 2] if i + 2 < n else (2.0 * pts[-1][0] - pts[-2][0], 2.0 * pts[-1][1] - pts[-2][1])
+            out.extend(_catmull_seg(p0, pts[i], pts[i + 1], p3))
+        out.append(pts[-1])
+    return out
+
+
+def expand_shape_polygon(shape: dict) -> list[tuple[float, float]]:
+    """Validate and expand a shape's 'polygon' (with optional smooth=true / curve_steps)."""
+    sname = shape.get("name", "shape")
+    polygon = shape.get("polygon")
+    if not isinstance(polygon, list) or len(polygon) < 3:
+        raise ValueError(f"shape '{sname}' polygon needs at least 3 [u, v] vertices")
+    for pt in polygon:
+        if not isinstance(pt, (list, tuple)) or len(pt) != 2:
+            raise ValueError(f"shape '{sname}' has invalid polygon vertex {pt!r}")
+    smooth = shape.get("smooth", False)
+    if not isinstance(smooth, bool):
+        raise ValueError(f"shape '{sname}': 'smooth' must be a boolean")
+    steps = shape.get("curve_steps", 8)
+    if not isinstance(steps, int) or isinstance(steps, bool) or not 1 <= steps <= 32:
+        raise ValueError(f"shape '{sname}': 'curve_steps' must be an integer 1..32")
+    return expand_polyline_uv(polygon, smooth=smooth, closed=True, steps=steps)
 
 
 def _dilate_into_background(mask: np.ndarray, radius_px: int) -> np.ndarray:
@@ -179,14 +259,8 @@ def rasterise_texture(
         if "region" not in shape:
             raise ValueError(f"shape '{sname}' missing 'region'")
         rid = resolve_region_ref(shape["region"], by_id, name_to_id)
-        polygon = shape.get("polygon")
-        if not isinstance(polygon, list) or len(polygon) < 3:
-            raise ValueError(f"shape '{sname}' polygon needs at least 3 [u, v] vertices")
-        poly_px = []
-        for pt in polygon:
-            if not isinstance(pt, (list, tuple)) or len(pt) != 2:
-                raise ValueError(f"shape '{sname}' has invalid polygon vertex {pt!r}")
-            poly_px.append((float(pt[0]) * width, float(pt[1]) * height))
+        poly_uv = expand_shape_polygon(shape)
+        poly_px = [(u * width, v * height) for u, v in poly_uv]
         reg_draw.polygon(poly_px, fill=rid)
         tmp = Image.new("L", (width, height), 0)
         ImageDraw.Draw(tmp).polygon(poly_px, fill=255)
@@ -215,6 +289,102 @@ def mask_to_rgba(region_map: np.ndarray) -> Image.Image:
     rgba[..., 1] = region_map
     rgba[..., 2] = region_map
     rgba[..., 3] = 255
+    return Image.fromarray(rgba, mode="RGBA")
+
+
+def build_aux_rg(
+    region_map: np.ndarray,
+    height_delta: np.ndarray | None = None,
+    border_radius_px: int = 2,
+) -> Image.Image:
+    """Build the compact 2-channel LA auxiliary map packed alongside a region mask
+    (uploaded as RG8 on the GPU, halving VRAM with full height and border sharpness):
+      L (R on GPU) = signed height (128 = flat, < 128 recessed, > 128 raised)
+      A (G on GPU) = region-interior flag (255 deep inside a region, 0 within
+                     border_radius_px of a boundary between different region IDs)
+    """
+    h, w = region_map.shape
+    la = np.empty((h, w, 2), dtype=np.uint8)
+
+    if height_delta is None:
+        la[..., 0] = 128
+    else:
+        la[..., 0] = np.clip(np.rint(128.0 + height_delta * 120.0), 0, 255).astype(np.uint8)
+
+    if border_radius_px <= 0:
+        la[..., 1] = 255
+    else:
+        near_border = np.zeros((h, w), dtype=bool)
+        padded = np.pad(region_map, border_radius_px, mode="edge")
+        for dy in range(-border_radius_px, border_radius_px + 1):
+            for dx in range(-border_radius_px, border_radius_px + 1):
+                if dx == 0 and dy == 0:
+                    continue
+                if dx * dx + dy * dy > border_radius_px * border_radius_px + 1:
+                    continue
+                ys = border_radius_px + dy
+                xs = border_radius_px + dx
+                nbr = padded[ys:ys + h, xs:xs + w]
+                near_border |= (nbr != region_map)
+        la[..., 1] = np.where(near_border, 0, 255).astype(np.uint8)
+
+    return Image.fromarray(la, mode="LA")
+
+
+def build_aux_rgba(
+    region_map: np.ndarray,
+    shape_map: np.ndarray,
+    shape_flows_deg: list[float],
+    height_delta: np.ndarray | None = None,
+    border_radius_px: int = 2,
+) -> Image.Image:
+    """Build the RGBA8 auxiliary map packed alongside a region mask:
+      R = signed height (128 = flat, < 128 recessed, > 128 raised)
+      G = anisotropic flow cos(angle) mapped [-1, 1] -> [0, 255]
+      B = anisotropic flow sin(angle) mapped [-1, 1] -> [0, 255]
+      A = region-interior flag (255 deep inside a region, < 255 within
+          border_radius_px of a boundary between different region IDs)
+    """
+    h, w = region_map.shape
+    rgba = np.empty((h, w, 4), dtype=np.uint8)
+
+    if height_delta is None:
+        rgba[..., 0] = 128
+    else:
+        rgba[..., 0] = np.clip(np.rint(128.0 + height_delta * 120.0), 0, 255).astype(np.uint8)
+
+    # Encode per-shape flow direction (default 0 deg -> cos=1, sin=0 -> 255, 128).
+    gx = np.full((h, w), 255, dtype=np.uint8)
+    gy = np.full((h, w), 128, dtype=np.uint8)
+    for idx, deg in enumerate(shape_flows_deg):
+        rad = math.radians(float(deg))
+        cv = int(np.clip(round((0.5 + 0.5 * math.cos(rad)) * 255.0), 0, 255))
+        sv = int(np.clip(round((0.5 + 0.5 * math.sin(rad)) * 255.0), 0, 255))
+        m = shape_map == idx
+        if np.any(m):
+            gx[m] = cv
+            gy[m] = sv
+    rgba[..., 1] = gx
+    rgba[..., 2] = gy
+
+    # Mark pixels within border_radius_px of any boundary between two different region IDs.
+    if border_radius_px <= 0:
+        rgba[..., 3] = 255
+    else:
+        near_border = np.zeros((h, w), dtype=bool)
+        padded = np.pad(region_map, border_radius_px, mode="edge")
+        for dy in range(-border_radius_px, border_radius_px + 1):
+            for dx in range(-border_radius_px, border_radius_px + 1):
+                if dx == 0 and dy == 0:
+                    continue
+                if dx * dx + dy * dy > border_radius_px * border_radius_px + 1:
+                    continue
+                ys = border_radius_px + dy
+                xs = border_radius_px + dx
+                nbr = padded[ys:ys + h, xs:xs + w]
+                near_border |= (nbr != region_map)
+        rgba[..., 3] = np.where(near_border, 0, 255).astype(np.uint8)
+
     return Image.fromarray(rgba, mode="RGBA")
 
 

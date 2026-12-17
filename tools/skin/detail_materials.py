@@ -1131,6 +1131,14 @@ GENERATORS: dict[str, MaterialGenerator] = {
         params={},
         generate=_gen_none,
     ),
+    "polished_metal": MaterialGenerator(
+        name="polished_metal",
+        description="No procedural colour grain; leaves plain metal colour untouched for smooth, mirror-like polished metal.",
+        params={
+            "flow_deg": ParamSpec("float", 0.0, -360.0, 360.0),
+        },
+        generate=_gen_none,
+    ),
     "fur": MaterialGenerator(
         name="fur",
         description="Short, fine directional fur strands with gentle organic curve and smooth edge feathering.",
@@ -1198,16 +1206,16 @@ GENERATORS: dict[str, MaterialGenerator] = {
     ),
     "metal": MaterialGenerator(
         name="metal",
-        description="Fine directional brushed metal finish with optional faint interior hairline scratches.",
+        description="Subtle directional brushed metal finish with optional faint interior hairline scratches.",
         params={
             "flow_deg": ParamSpec("float", 0.0, -360.0, 360.0),
             "strength": ParamSpec("float", 1.0, 0.0, 2.0),
-            "brush_length": ParamSpec("float", 26.0, 4.0, 128.0),
+            "brush_length": ParamSpec("float", 28.0, 4.0, 128.0),
             "brush_width": ParamSpec("float", 2.4, 1.0, 32.0),
-            "contrast": ParamSpec("float", 26.0, 0.0, 96.0),
-            "opacity": ParamSpec("float", 0.26, 0.0, 1.0),
-            "scratches": ParamSpec("int", 4, 0, 64),
-            "scratch_opacity": ParamSpec("float", 0.10, 0.0, 1.0),
+            "contrast": ParamSpec("float", 18.0, 0.0, 96.0),
+            "opacity": ParamSpec("float", 0.14, 0.0, 1.0),
+            "scratches": ParamSpec("int", 2, 0, 64),
+            "scratch_opacity": ParamSpec("float", 0.05, 0.0, 1.0),
             "edge_fade_px": ParamSpec("float", 5.0, 0.0, 64.0),
             "fade_shape_edges": ParamSpec("bool", False),
         },
@@ -1296,8 +1304,12 @@ SHADER_PARAMS: dict[str, ParamSpec] = {
     "metallic": ParamSpec("float", 0.0, 0.0, 1.0),
     "rim_sheen": ParamSpec("float", 0.0, 0.0, 1.5),
     "rim_power": ParamSpec("float", 3.0, 0.5, 8.0),
-    "env_strength": ParamSpec("float", 0.0, 0.0, 2.0),
+    "env_strength": ParamSpec("float", 0.0, 0.0, 2.5),
     "normal_strength": ParamSpec("float", 0.0, 0.0, 1.0),
+    "fur_weight": ParamSpec("float", 0.0, 0.0, 1.0),
+    "wrap_light": ParamSpec("float", 0.0, 0.0, 1.0),
+    "aniso_strength": ParamSpec("float", 0.0, 0.0, 1.5),
+    "height_strength": ParamSpec("float", 0.0, 0.0, 2.0),
 }
 
 DEFAULT_SHADER_PROFILES: dict[str, dict[str, float]] = {
@@ -1310,36 +1322,66 @@ DEFAULT_SHADER_PROFILES: dict[str, dict[str, float]] = {
         "rim_power": 3.0,
         "env_strength": 0.0,
         "normal_strength": 0.0,
+        "fur_weight": 0.0,
+        "wrap_light": 0.0,
+        "aniso_strength": 0.0,
+        "height_strength": 0.60,
     },
     "gloss": {
-        "roughness": 0.15,
-        "specular": 1.50,
-        "f0": 0.07,
+        "roughness": 0.10,
+        "specular": 1.65,
+        "f0": 0.075,
         "metallic": 0.0,
         "rim_sheen": 0.0,
         "rim_power": 3.0,
         "env_strength": 0.85,
         "normal_strength": 0.0,
+        "fur_weight": 0.0,
+        "wrap_light": 0.0,
+        "aniso_strength": 0.0,
+        "height_strength": 0.85,
+    },
+    "polished_metal": {
+        "roughness": 0.16,
+        "specular": 1.60,
+        "f0": 0.04,
+        "metallic": 0.96,
+        "rim_sheen": 0.0,
+        "rim_power": 3.0,
+        "env_strength": 1.45,
+        "normal_strength": 0.0,
+        "fur_weight": 0.0,
+        "wrap_light": 0.0,
+        "aniso_strength": 0.0,
+        "height_strength": 1.00,
     },
     "fur": {
-        "roughness": 0.88,
-        "specular": 0.03,
-        "f0": 0.02,
+        "roughness": 0.84,
+        "specular": 0.14,
+        "f0": 0.025,
         "metallic": 0.0,
-        "rim_sheen": 0.48,
-        "rim_power": 2.6,
+        "rim_sheen": 0.72,
+        "rim_power": 2.1,
         "env_strength": 0.0,
         "normal_strength": 0.0,
+        "fur_weight": 1.0,
+        "wrap_light": 0.48,
+        "aniso_strength": 0.72,
+        "height_strength": 0.25,
     },
     "leather": {
-        "roughness": 0.44,
-        "specular": 1.15,
-        "f0": 0.055,
+        "roughness": 0.42,
+        "specular": 1.25,
+        "f0": 0.058,
         "metallic": 0.0,
         "rim_sheen": 0.0,
         "rim_power": 3.2,
-        "env_strength": 0.45,
-        "normal_strength": 0.14,
+        "env_strength": 0.52,
+        "normal_strength": 0.10,
+        "fur_weight": 0.0,
+        "wrap_light": 0.0,
+        "aniso_strength": 0.0,
+        "height_strength": 1.05,
     },
     "cloth": {
         "roughness": 0.94,
@@ -1350,16 +1392,24 @@ DEFAULT_SHADER_PROFILES: dict[str, dict[str, float]] = {
         "rim_power": 3.6,
         "env_strength": 0.0,
         "normal_strength": 0.0,
+        "fur_weight": 0.0,
+        "wrap_light": 0.10,
+        "aniso_strength": 0.0,
+        "height_strength": 0.85,
     },
     "metal": {
-        "roughness": 0.36,
-        "specular": 1.25,
+        "roughness": 0.32,
+        "specular": 1.35,
         "f0": 0.04,
-        "metallic": 0.90,
+        "metallic": 0.92,
         "rim_sheen": 0.0,
         "rim_power": 3.0,
-        "env_strength": 1.15,
-        "normal_strength": 0.05,
+        "env_strength": 1.25,
+        "normal_strength": 0.02,
+        "fur_weight": 0.0,
+        "wrap_light": 0.0,
+        "aniso_strength": 0.35,
+        "height_strength": 0.95,
     },
     "rubber": {
         "roughness": 0.78,
@@ -1370,6 +1420,10 @@ DEFAULT_SHADER_PROFILES: dict[str, dict[str, float]] = {
         "rim_power": 3.0,
         "env_strength": 0.04,
         "normal_strength": 0.06,
+        "fur_weight": 0.0,
+        "wrap_light": 0.0,
+        "aniso_strength": 0.0,
+        "height_strength": 0.85,
     },
     "pad": {
         "roughness": 0.86,
@@ -1380,6 +1434,10 @@ DEFAULT_SHADER_PROFILES: dict[str, dict[str, float]] = {
         "rim_power": 3.0,
         "env_strength": 0.0,
         "normal_strength": 0.0,
+        "fur_weight": 0.0,
+        "wrap_light": 0.0,
+        "aniso_strength": 0.0,
+        "height_strength": 0.65,
     },
     "wood": {
         "roughness": 0.80,
@@ -1389,17 +1447,25 @@ DEFAULT_SHADER_PROFILES: dict[str, dict[str, float]] = {
         "rim_sheen": 0.0,
         "rim_power": 3.0,
         "env_strength": 0.03,
-        "normal_strength": 0.12,
+        "normal_strength": 0.10,
+        "fur_weight": 0.0,
+        "wrap_light": 0.0,
+        "aniso_strength": 0.0,
+        "height_strength": 0.85,
     },
     "painted_metal": {
-        "roughness": 0.52,
+        "roughness": 0.50,
         "specular": 0.85,
         "f0": 0.05,
         "metallic": 0.25,
         "rim_sheen": 0.0,
         "rim_power": 3.0,
         "env_strength": 0.30,
-        "normal_strength": 0.03,
+        "normal_strength": 0.02,
+        "fur_weight": 0.0,
+        "wrap_light": 0.0,
+        "aniso_strength": 0.0,
+        "height_strength": 0.95,
     },
     "hide": {
         "roughness": 0.62,
@@ -1409,9 +1475,48 @@ DEFAULT_SHADER_PROFILES: dict[str, dict[str, float]] = {
         "rim_sheen": 0.08,
         "rim_power": 3.2,
         "env_strength": 0.10,
-        "normal_strength": 0.14,
+        "normal_strength": 0.12,
+        "fur_weight": 0.0,
+        "wrap_light": 0.08,
+        "aniso_strength": 0.0,
+        "height_strength": 0.85,
     },
 }
+
+
+def generate_fur_root_height(
+    shapes: list[dict],
+    region_map: np.ndarray,
+    region_id: int,
+    seed_key: str,
+) -> np.ndarray:
+    """Synthesise subtle fine strand-root micro-height in [-0.14, 0.14] for fur root darkening."""
+    h, w = region_map.shape
+    out = np.zeros((h, w), dtype=np.float32)
+    unit = min(w, h) / 1024.0
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    for idx, s in enumerate(shapes):
+        smask = s["mask"]
+        if not np.any(smask):
+            continue
+        p = s["params"]
+        angle = float(p.get("flow_deg", 90.0))
+        s_len = max(3.5, float(p.get("strand_length", 16.0)) * unit)
+        s_wid = max(1.5, float(p.get("strand_width", 2.8)) * unit)
+        warp = float(p.get("warp_amp", 1.8)) * unit
+        s_base = seed_from(seed_key, "fur", s["name"], str(idx))
+        ys, xs = np.where(smask)
+        y0, y1 = int(ys.min()), int(ys.max()) + 1
+        x0, x1 = int(xs.min()), int(xs.max()) + 1
+        sub_m = smask[y0:y1, x0:x1]
+        fine = _fbm_aniso(
+            xx[y0:y1, x0:x1], yy[y0:y1, x0:x1], angle,
+            scale_along=s_len, scale_across=s_wid, seed=s_base,
+            warp_amp=warp, warp_scale=max(10.0, s_len * 1.4),
+        )
+        fine = _normalize_in_mask(fine, sub_m)
+        out[y0:y1, x0:x1][sub_m] = np.clip(fine[sub_m] * 0.08, -0.14, 0.14)
+    return out
 
 
 def resolve_material(
