@@ -411,9 +411,11 @@ plain JSON list of UV triangles per texture (exported by each game's thin geomet
 - `masks/<hash>.png`: single-channel 8-bit greyscale (`L`) PNGs storing flat region IDs (`0..255`), rasterised at the
   detail layers' scale by default (configurable via `--mask-scale`, e.g. `1` or `4`) with background-only `pad_uv`
   dilation and no mipmaps.
-- `aux/<hash>.png` (optional): RGBA8 mipmapped auxiliary map carrying drawn-feature height (`R`, `128` = flat),
-  anisotropic hair/brush flow direction (`G/B` = `0.5 + 0.5 * (cos, sin)`), and a soft region-border interior flag (`A`,
-  `255` deep inside a region, `0` within 2 texels of a boundary between different regions).
+- `aux/<hash>.png` (optional): compact 2-channel `LA` PNG (uploaded as `RG8_UNORM` on the GPU, halving VRAM while keeping
+  full height/border sharpness) carrying drawn-feature / fur-root height (`L` / GPU `R`, `128` = flat) and a soft
+  region-border interior flag (`A` / GPU `G`, `255` deep inside a region, `0` within 2 texels of a boundary between
+  different regions). Polygon `bezel` / `panel_edge` / `strap_edge` features accept `"closed": false` for open borders
+  along mirrored UV seams.
 
 On the GPU, every region entry packs into three `vec4` values (48 bytes, `std430`, `vec4 uRegMat[768]`, 12 KB):
 
