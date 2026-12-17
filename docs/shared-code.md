@@ -6,7 +6,7 @@ The same code in two games is one file here, and the games drop theirs. A row is
 | the game's files | here | RAC1 | RAC2 | RAC3 | Deadlocked |
 |---|---|---|---|---|---|
 | the levels' generated code | `tools/codegen/fold_levels.py`, `fold_images.py` ([codegen.md](codegen.md)) | - | taken | taken | taken |
-| `tools/codegen/` vu2cpp, vu2cpp_fast, vu_timing, r5900dis, gen_common | `tools/codegen` | to drop ([below](#rac1-the-vu-generators)) | to drop ([below](#rac2-what-was-left-of-the-ps2s-hardware)) | dropped | dropped |
+| `tools/codegen/` vu2cpp, vu2cpp_fast, vu_timing, r5900dis, gen_common | `tools/codegen` | dropped ([below](#rac1-the-vu-generators)) | to drop ([below](#rac2-what-was-left-of-the-ps2s-hardware)) | dropped | dropped |
 | `tools/codegen/` mips2cpp, regflow | `tools/codegen` | - | an older one, for its hand ports only | dropped | dropped |
 | `runtime/` the EE's and the VUs' interpreters, the ports' building blocks, XGKICK, UNPACK, the SIF, the GS's registers | ps2 groups `ee_interp vu_interp xgkick vif_unpack sif gs_state=rac3` | dropped | to drop ([below](#rac2-what-was-left-of-the-ps2s-hardware)) | dropped | dropped |
 | `tools/codegen/` vu_micro, gen_world_vu, gen_mkall | `vu_micro.py`, `vu_sets.py`, `mkall_units.py` | its own | - | dropped | dropped |
@@ -17,7 +17,7 @@ The same code in two games is one file here, and the games drop theirs. A row is
 | `src/game/lib/libmc.cpp`, `libpad.cpp` | ps2 groups `memcard`, `padlib` | its own | - | dropped | dropped |
 | `src/mrp/` world_mrp, mrp_world_check, world_assets | ps2 group `world` | - | - | dropped | dropped |
 | `src/formats/` wad_lz, mrp_textures, level_core, world_mrp | module `formats` (world_mrp is `world_asset`; the game keeps `read_level_core`, its disc's layout, as Deadlocked's) | its own | to drop ([below](#rac2-what-was-left-of-the-ps2s-hardware)) | dropped | dropped |
-| `src/host/host_input` | module `input` ([a5.md](a5.md), "The host's controls") | to drop | `controls`, not taken | to drop | - |
+| `src/host/host_input` | module `input` ([a5.md](a5.md), "The host's controls") | dropped | `controls`, not taken | to drop | - |
 | the collision queries (segment, sphere, capsule, mobys in a sphere, the hero's mesh) | module `collision` ([shared-collision.md](shared-collision.md)) | its hand port to drop | dropped | taken | the recompiled ones to drop |
 | the poses of the mobys' joints | module `anim` ([shared-anim.md](shared-anim.md)) | `ovl/moby_joints` pose, to drop | `ovl/moby_joints` pose, to drop | the recompiled one to drop | the recompiled one to drop |
 | the mobys in the grid, groups and sets; a moby's matrix and place | module `moby` ([shared-moby.md](shared-moby.md)) | in `ovl/ovl_24_25`, `moby_classes`, `weapon_fx`, to drop | being dropped | the recompiled ones to drop | the recompiled ones to drop |
@@ -72,10 +72,12 @@ files `gen_vu.py` makes from its captured programs: byte for byte. The levels of
 
 ## RAC1: the VU generators
 
-`vu2cpp.py`, `vu2cpp_fast.py`, `r5900dis.py`, `gen_common.py` can go; `vu_micro.py` (its ELF) stays. Tried on its three `gen_*vu*.py`: 16
-files of 18 the same. `moby_vu1.cpp` and its fast form gain one line each, at the near plane's clipper: an instruction there waits two
-cycles for its operand, and without the wait a vertex cut at the near plane takes the perspective division of the vertex before it
-(`vu_timing.py`; RAC3's and Deadlocked's have it). So this one changes what that program gives, when it is the one that runs.
+Done on its `dev` (rac1 pull request 218, `64496456`, 2026-12-17): `vu2cpp.py`, `vu2cpp_fast.py`, `r5900dis.py` and `gen_common.py` went,
+with `host_input.cpp`; `vu_micro.py` (its ELF) stays. Its `tools/codegen/engine_tools.py` imports the engine's. Of its 22 generated files
+20 are the same from both discs. `moby_vu1.cpp` and its fast form gain one line each, at the near plane's clipper: an instruction there
+waits two cycles for its operand, and without the wait a vertex cut at the near plane takes the perspective division of the vertex
+before it (`vu_timing.py`; RAC3's and Deadlocked's have it). It runs only in RAC1's faithful renderer and its setup's model export: 208
+pictures on six levels and the 3,413 exported files came out the same with and without it.
 
 ## The files that stay, as they become
 
