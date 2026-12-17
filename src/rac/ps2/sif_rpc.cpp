@@ -1,5 +1,7 @@
 // rac/ps2/sif_rpc.cpp (stage A5, docs/a5.md): rac3's (56bb808); RAC_KNOB_SIF_FULL 0 rac1's (9ac87129): no end function
-// called back, no state save / restore, no <PREFIX>SIF_LOG. The `orig:` addresses are rac3's.
+// called back, no state save / restore, no <PREFIX>SIF_LOG; 2 rac2's: an IOP server the host has none of is bound all the same and answers
+// zeros (the game's libraries retry a bind until it is served, forever), and the end function is the caller's to run (it is EE code the game
+// has as generated). The `orig:` addresses are rac3's.
 #include <rac/ps2/sif_rpc.h>
 
 #include <rac/ps2/iop_ram.h>
@@ -7,7 +9,7 @@
 #if !defined(RAC_KNOB_SIF_FULL)
 #define RAC_KNOB_SIF_FULL 1
 #endif
-#if RAC_KNOB_SIF_FULL
+#if RAC_KNOB_SIF_FULL == 1
 #include <rac/ps2/ee_callback.h>
 #endif
 #include <rac/ps2/ee_memory.h>
@@ -17,6 +19,10 @@
 #include <cstdlib>
 #endif
 #include <map>
+#if RAC_KNOB_SIF_FULL == 2
+#include <set>
+#include <utility>
+#endif
 
 namespace RAC_PS2_NS {
 
@@ -51,8 +57,12 @@ int32_t sif_bind_rpc(uint32_t client, uint32_t sid, uint32_t mode) {
     ee_write<uint32_t>(client + 0x24, 0);
     ee_write<uint32_t>(client + 0x00, 0);
     if (servers().count(sid) == 0) {
+#if RAC_KNOB_SIF_FULL == 2
+        std::fprintf(stderr, "[sif] no host IOP server 0x%x: its calls answer zeros\n", sid);
+#else
         std::fprintf(stderr, "[sif] no host IOP server 0x%x\n", sid);
         return 0;  // bound to nothing: the caller retries until serve is set
+#endif
     }
     clients()[client] = sid;
 #if RAC_KNOB_SIF_FULL
@@ -72,11 +82,21 @@ int32_t sif_call_rpc(uint32_t client, uint32_t fno, uint32_t mode, uint32_t send
     const auto c = clients().find(client);
     if (c == clients().end()) return -1;
     const auto s = servers().find(c->second);
-    if (s == servers().end()) return -1;
-    s->second(fno, send, ssize, recv, rsize);
-#if RAC_KNOB_SIF_FULL
-    if (end != 0) ee_call_back(end, end_param);  // the answer is there at once: the EE runs the end function now
+#if RAC_KNOB_SIF_FULL == 2
+    if (s == servers().end()) {
+        static std::set<std::pair<uint32_t, uint32_t>> said;
+        if (said.insert({c->second, fno}).second)
+            std::fprintf(stderr, "[sif] call 0x%x of server 0x%x (none on the host): zeros\n", fno, c->second);
+        for (uint32_t i = 0; i < rsize; ++i) ee_write<uint8_t>(recv + i, 0);
+        return 0;
+    }
 #else
+    if (s == servers().end()) return -1;
+#endif
+    s->second(fno, send, ssize, recv, rsize);
+#if RAC_KNOB_SIF_FULL == 1
+    if (end != 0) ee_call_back(end, end_param);  // the answer is there at once: the EE runs the end function now
+#elif RAC_KNOB_SIF_FULL == 0
     if (end != 0) std::fprintf(stderr, "[sif] end function 0x%08x not run (host)\n", end);
 #endif
     return 0;

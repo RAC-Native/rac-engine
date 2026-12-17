@@ -87,6 +87,9 @@ public:
 #if defined(RAC_PS2_EE_INTERP) && RAC_PS2_EE_INTERP
     bool call(uint32_t addr, std::initializer_list<uint32_t> args = {}, uint32_t gp = 0x00166c00,
               uint64_t max_instructions = 50'000'000);
+    // Run the function at `addr` from the registers as cpu() holds them (all of them: the caller's, e.g. the generated
+    // code's context), $ra set to return here. False as for call().
+    bool run(uint32_t addr, uint64_t max_instructions = 50'000'000);
 #else
     bool call(uint32_t addr, std::initializer_list<uint32_t> args = {}, uint32_t gp = 0,
               uint64_t max_instructions = 50'000'000);
@@ -114,6 +117,15 @@ public:
 
     // Optional: record every memory write (address, size) for oracle diffs.
     void set_write_log(std::vector<std::pair<uint32_t, uint32_t>>* log) { write_log_ = log; }
+#if defined(RAC_PS2_EE_INTERP) && RAC_PS2_EE_INTERP
+    // Optional: every memory write with the bytes it replaced, in order (undone in reverse: the memory as before).
+    struct Undo {
+        uint32_t addr, size;
+        uint8_t old[16];
+    };
+    void set_undo_log(std::vector<Undo>* log) { undo_log_ = log; }
+    static void undo(const std::vector<Undo>& log);
+#endif
     // Debugging: print the pc and call stack of every store to this word (0: off).
     void set_watch(uint32_t addr) { watch_ = addr & ~3u; }
     // Debugging: print the FPU registers whenever the pc reaches one of these addresses.
@@ -163,6 +175,10 @@ private:
     std::unordered_set<uint32_t>* cover_ = nullptr;
     std::vector<uint8_t> stack_;
     std::vector<std::pair<uint32_t, uint32_t>>* write_log_ = nullptr;
+#if defined(RAC_PS2_EE_INTERP) && RAC_PS2_EE_INTERP
+    std::vector<Undo>* undo_log_ = nullptr;
+    void note_write(uint32_t addr, uint32_t size, const void* p);
+#endif
     std::vector<std::pair<uint32_t, uint32_t>>* read_log_ = nullptr;
     uint32_t read_lo_ = 0, read_hi_ = 0;
     std::string error_;
@@ -181,5 +197,11 @@ void* ee_interp_ptr(uint32_t addr);
 // (rac3's) The EE addresses of the VIF MPG packets the game uploads to VU0 micro memory at boot (the interpreter's VU0
 // micro memory is built from them at its first use; rac1's are its boot ELF's three, fixed).
 void ee_interp_set_vu0_mpg_packets(std::vector<uint32_t> vif_code_addrs);
+
+#if defined(RAC_PS2_EE_INTERP) && RAC_PS2_EE_INTERP
+// The interpreter's VU0 micro memory (512 words; filled from the MPG packets at its first use): an oracle sets it to the game's
+// before it runs an original, whose micro programs (sin / cos ...) else run on what the packets held then.
+std::vector<uint64_t>& ee_interp_vu0_micromem();
+#endif
 
 }  // namespace RAC_PS2_NS

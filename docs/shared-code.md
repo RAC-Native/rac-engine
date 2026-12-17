@@ -1,28 +1,69 @@
 # What a game drops for the engine's copy
 
-The same code in two games is one file here, and the games drop theirs (2026-12-16). A row is done in a game when its own file is gone.
+The same code in two games is one file here, and the games drop theirs. A row is done in a game when its own file is gone (looked at on
+2026-12-17: RAC1 `dev`, RAC2 `wip/native-world`, RAC3 `wip/shared-code`, Deadlocked `native/engine`).
 
 | the game's files | here | RAC1 | RAC2 | RAC3 | Deadlocked |
 |---|---|---|---|---|---|
-| the levels' generated code | `tools/codegen/fold_levels.py`, `fold_images.py` ([codegen.md](codegen.md)) | - | to take | to take | taken |
-| `tools/codegen/` mips2cpp, regflow, vu2cpp, vu2cpp_fast, vu_timing, r5900dis, gen_common | `tools/codegen` | older, its own | older, its own | to drop | dropped |
-| `tools/codegen/` vu_micro, gen_world_vu, gen_mkall | `vu_micro.py`, `vu_sets.py`, `mkall_units.py` | its own | - | to drop | to drop |
-| `tools/xmatch/xmatch.py` | `tools/codegen/xmatch.py` | - | to drop | to drop | to take |
-| `src/game/dispatch`, `dispatch_observe.h`, `port_stubs.h`, `lib/orig_regs.h` | ps2 group `dispatch` ([a5.md](a5.md)) | its own | - | to drop | to drop |
-| `src/game/loader/loader.cpp` | ps2 group `boot_loader` | - | - | to drop | to drop |
-| `src/game/lib/ee_regs.h`, `common.h` but for `GP` | `rac/ps2/ee_regs.h`, `ee_common.h` | its own | - | to drop | to drop |
-| `src/game/lib/libmc.cpp`, `libpad.cpp` | ps2 groups `memcard`, `padlib` | its own | - | to drop | to drop |
-| `src/mrp/` world_mrp, mrp_world_check, world_assets | ps2 group `world` | - | - | to drop | to drop |
-| `src/formats/` wad_lz, mrp_textures, level_core, world_mrp | module `formats` (world_mrp is `world_asset`; the game keeps `read_level_core`, its disc's layout, as Deadlocked's) | its own | to compare | to drop | dropped |
+| the levels' generated code | `tools/codegen/fold_levels.py`, `fold_images.py` ([codegen.md](codegen.md)) | - | taken | taken | taken |
+| `tools/codegen/` vu2cpp, vu2cpp_fast, vu_timing, r5900dis, gen_common | `tools/codegen` | to drop ([below](#rac1-the-vu-generators)) | to drop ([below](#rac2-what-was-left-of-the-ps2s-hardware)) | dropped | dropped |
+| `tools/codegen/` mips2cpp, regflow | `tools/codegen` | - | an older one, for its hand ports only | dropped | dropped |
+| `runtime/` the EE's and the VUs' interpreters, the ports' building blocks, XGKICK, UNPACK, the SIF, the GS's registers | ps2 groups `ee_interp vu_interp xgkick vif_unpack sif gs_state=rac3` | dropped | to drop ([below](#rac2-what-was-left-of-the-ps2s-hardware)) | dropped | dropped |
+| `tools/codegen/` vu_micro, gen_world_vu, gen_mkall | `vu_micro.py`, `vu_sets.py`, `mkall_units.py` | its own | - | dropped | dropped |
+| `tools/xmatch/xmatch.py` | `tools/codegen/xmatch.py` | - | dropped | dropped | to take |
+| `src/game/dispatch`, `dispatch_observe.h`, `port_stubs.h`, `lib/orig_regs.h` | ps2 group `dispatch` ([a5.md](a5.md)) | its own | - | dropped | dropped |
+| `src/game/loader/loader.cpp` | ps2 group `boot_loader` | - | - | dropped | dropped |
+| `src/game/lib/ee_regs.h`, `common.h` but for `GP` | `rac/ps2/ee_regs.h`, `ee_common.h` | its own | - | dropped | dropped |
+| `src/game/lib/libmc.cpp`, `libpad.cpp` | ps2 groups `memcard`, `padlib` | its own | - | dropped | dropped |
+| `src/mrp/` world_mrp, mrp_world_check, world_assets | ps2 group `world` | - | - | dropped | dropped |
+| `src/formats/` wad_lz, mrp_textures, level_core, world_mrp | module `formats` (world_mrp is `world_asset`; the game keeps `read_level_core`, its disc's layout, as Deadlocked's) | its own | to drop ([below](#rac2-what-was-left-of-the-ps2s-hardware)) | dropped | dropped |
 | `src/host/host_input` | module `input` ([a5.md](a5.md), "The host's controls") | to drop | `controls`, not taken | to drop | - |
-| the collision queries (segment, sphere, capsule, mobys in a sphere, the hero's mesh) | module `collision` ([shared-collision.md](shared-collision.md)) | its hand port to drop | its hand ports to drop | the recompiled ones to drop | the recompiled ones to drop |
+| the collision queries (segment, sphere, capsule, mobys in a sphere, the hero's mesh) | module `collision` ([shared-collision.md](shared-collision.md)) | its hand port to drop | dropped | taken | the recompiled ones to drop |
 | the poses of the mobys' joints | module `anim` ([shared-anim.md](shared-anim.md)) | `ovl/moby_joints` pose, to drop | `ovl/moby_joints` pose, to drop | the recompiled one to drop | the recompiled one to drop |
-| the mobys in the grid, groups and sets; a moby's matrix and place | module `moby` ([shared-moby.md](shared-moby.md)) | in `ovl/ovl_24_25`, `moby_classes`, `weapon_fx`, to drop | to drop | the recompiled ones to drop | the recompiled ones to drop |
+| the mobys in the grid, groups and sets; a moby's matrix and place | module `moby` ([shared-moby.md](shared-moby.md)) | in `ovl/ovl_24_25`, `moby_classes`, `weapon_fx`, to drop | being dropped | the recompiled ones to drop | the recompiled ones to drop |
 | the vector maths (vectors, matrices, quaternions, angles, copies), random numbers, curves, springs, seeks | module `math` ([shared-math.md](shared-math.md)) | `math/vecmath`, part of `lib/libvu0`, to drop | `math/vecmath*`, `vu0_helpers`, to drop | the recompiled ones to drop | the recompiled ones to drop |
 | repeated files of the levels | `rac::content` asset pack ([modding.md](modding.md)) | to take | to take | to take | to take |
 
 How a game takes a row: the engine's file in, its own out, in one commit that changes nothing else; then the game's own check (byte for
 byte on its tours where it has them). The generators' folder must be in what `generate_all.py` takes its fingerprint of.
+
+## RAC2: what was left of the PS2's hardware
+
+RAC2 kept its own copies because its VUs count cycles: an instruction waits for the lanes it reads, and Q and the flags land by that
+count. That is now a variant here (2026-12-17). In its `CMakeLists.txt`:
+
+```cmake
+set(RAC_GAME_PS2_GROUPS ee_memory ee_interp vu_interp xgkick vif_unpack sif gs_state=rac3)
+set(RAC_KNOB_EE_INTERP 1)
+set(RAC_KNOB_VU_INTERP 1)
+set(RAC_KNOB_VU_FMAC_STALLS 1)  # (the cycle count: rac/ps2/vu_stall.h)
+set(RAC_KNOB_VU_SSE2NEON 1)     # (ARM: its ports use more of SSE2 than the engine's twins have)
+set(RAC_KNOB_SIF_FULL 2)        # (an IOP server the host has none of answers zeros)
+```
+
+Ten headers become one include each, `ee/ee_interpreter vu/vu_interpreter vu/vu_stall vu/vu_native vu/vu_native_fast vu/vu_xgkick
+vu/vif_unpack sif/sif_rpc iop/iop_ram gs/gs_state` (`#include <rac/ps2/<name>.h>`), and the seven `.cpp` beside them go, 3,300 lines.
+`vu/vu_prof.h` stays: its cycle counter is not here.
+
+The generators: `vu2cpp.py`, `vu2cpp_fast.py`, `r5900dis.py` go; `gen_vu.py` puts `engine/tools/codegen` on its path and sets
+`vu2cpp.CYCLES = True` before it makes anything; `recomp.py` imports the same two.
+
+`src/formats/wad_lz` goes, and of `level_core` all but `read_level_core` (it fills `index`, `gs_ram`, `data` and calls
+`parse_level_core`): the engine keeps a palette as stored, so its users read it with `palette_colour`. `mrp_textures` is another layout of
+the same file: the setup would have to make the files again.
+
+How it was checked: `tests/ps2_rac2`, 40,000 random VU programs and as many EE ones, the same at every step as RAC2's own sources
+(`-DRAC2_SOURCES=<its tree>`), with gcc; the recorded results with gcc and clang. In a copy of RAC2, the units of `runtime/` that use these
+(the VUs' runs, the replica, the sound's server, the tie port) compile to the same machine code before and after; `rc_oracle.cpp` differs, the
+interpreter's class having one member more. The 21 files `gen_vu.py` makes
+from its captured programs: byte for byte. The levels of two of its discs (54) and their 27,623 textures: the same. The game was not run.
+
+## RAC1: the VU generators
+
+`vu2cpp.py`, `vu2cpp_fast.py`, `r5900dis.py`, `gen_common.py` can go; `vu_micro.py` (its ELF) stays. Tried on its three `gen_*vu*.py`: 16
+files of 18 the same. `moby_vu1.cpp` and its fast form gain one line each, at the near plane's clipper: an instruction there waits two
+cycles for its operand, and without the wait a vertex cut at the near plane takes the perspective division of the vertex before it
+(`vu_timing.py`; RAC3's and Deadlocked's have it). So this one changes what that program gives, when it is the one that runs.
 
 ## The files that stay, as they become
 

@@ -1,0 +1,41 @@
+# tests/ps2_rac2: the forms of ps2 that rac2 takes (RAC_KNOB_VU_FMAC_STALLS, RAC_KNOB_SIF_FULL 2, the EE interpreter's run and undo) on
+# programs the test makes up (no game data):
+#   cmake -S tests/ps2_rac2 -B <build dir> && cmake --build <build dir> && ctest --test-dir <build dir>
+# The same programs on rac2's own sources, as they were before it took the engine's: -DRAC2_SOURCES=<rac2's tree>.
+cmake_minimum_required(VERSION 3.24)
+project(rac-engine-ps2-rac2-test LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_compile_options(-Wall -Wextra -frounding-math -ffp-contract=off -fno-strict-aliasing)
+set(RAC2_SOURCES "" CACHE PATH "rac2's tree: its own runtime/ in place of the engine's")
+
+set(RAC_GAME_ID 2)
+set(RAC_GAME_NAME ps2rac2test)
+set(RAC_GAME_APP_NAME ps2rac2test)
+set(RAC_GAME_ENV_PREFIX RAC2_)
+set(RAC_GAME_NAMESPACE rac2)
+set(RAC_GAME_ENGINE_API 0)
+set(RAC_GAME_MODULES ps2)
+set(RAC_KNOB_COROUTINE 0)
+set(RAC_KNOB_WIN32_THREAD_LIST 0)
+set(RAC_KNOB_EE_SESSION 1)
+set(RAC_KNOB_EE_INTERP 1)
+set(RAC_KNOB_VU_INTERP 1)
+set(RAC_KNOB_VU_FMAC_STALLS 1)
+set(RAC_KNOB_SIF_FULL 2)
+set(RAC_GAME_PS2_GROUPS ee_memory)
+if(NOT RAC2_SOURCES)
+    list(APPEND RAC_GAME_PS2_GROUPS ee_interp vu_interp xgkick sif)
+endif()
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../.. engine)
+
+enable_testing()
+add_executable(ps2_rac2_test ps2_rac2_test.cpp)
+target_link_libraries(ps2_rac2_test PRIVATE rac::ps2)
+if(RAC2_SOURCES)
+    target_sources(ps2_rac2_test PRIVATE ${RAC2_SOURCES}/runtime/ee/ee_interpreter.cpp ${RAC2_SOURCES}/runtime/vu/vu_interpreter.cpp
+        ${RAC2_SOURCES}/runtime/vu/vu_xgkick.cpp ${RAC2_SOURCES}/runtime/sif/sif_rpc.cpp ${RAC2_SOURCES}/runtime/iop/iop_ram.cpp)
+    target_include_directories(ps2_rac2_test PRIVATE ${RAC2_SOURCES})
+    target_compile_definitions(ps2_rac2_test PRIVATE RAC2_SOURCES=1)
+endif()
+add_test(NAME ps2_rac2 COMMAND ps2_rac2_test)
