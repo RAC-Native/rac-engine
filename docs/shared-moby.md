@@ -37,7 +37,10 @@ Mobys::place(a0);
 - Deadlocked: a layout with `placed(moby)`, its 58a648, for the mobys with nodes attached. `place` calls it last, where the original does.
 - The thread must be in the EE's float mode (`ps2fpu::enter_ee_rounding`), the file compiled with `-frounding-math -ffp-contract=off`.
 - Gone with the originals: VU0's registers after `place` (the matrix in vf20 .. vf22), and the registers `grid_move` left as they were. A
-  caller still recompiled that reads one of those needs looking at; none was looked for.
+  caller still recompiled that reads one of those needs looking at. RAC3's callers pass the fourth lane of one on to its draw packets:
+  other bytes there, and the pictures of those frames the same.
+- In RAC3's folded levels: ten of them, through `tools/codegen/gen/math.txt` (shared-math.md) and a layout whose `at()` knows the level in
+  memory (its `src/perf/mobys.h`). Not `retire_children`, which calls the game's own.
 - `collision` reads the same grid: the two modules' addresses for it are the same.
 
 ## What each game changed
@@ -67,4 +70,8 @@ cmake -S tests/moby -B <build> && cmake --build <build> && ctest --test-dir <bui
 
 2026-12-17: 120,000 calls a game (about 13,000 of each routine, fewer of `blocks_take` and `retire_children`), all the memory the same after every one. Not
 compared with the original: Deadlocked's `retire_children` (its retiring does much more), what happens to a moby missing from its cell (the
-originals trap), huge or broken floats in a place. No game has run on it yet.
+originals trap), huge or broken floats in a place.
+
+RAC3 runs on it since 2026-12-17: on 11 levels the same behaviour traces and pictures as before, and with the original and this run one after
+the other at each call, 1.45 million `place` and `place_kept`, 750 `grid_move` from outside `place`, 30,000 walks of a group and 592
+`node_unlink` with the same memory after. `set_add`, `set_remove` and `blocks_take` / `blocks_free` on their own were not called there.

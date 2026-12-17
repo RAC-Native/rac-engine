@@ -53,9 +53,11 @@ using Trig = math::Trig<math::Programs::Second>;  // RAC3, Deadlocked; First in 
   `quat_to_mat3`, `quat_to_mat4`, `quat_scale_to_mat4` and `pose_unpack`, where it is last), the floats `$f12` .., the answer in `$v0` or
   `$f0`. A second address in the table is the same routine again; the in-place ones (`vec3_add`, `vec3_sub`, `vec3_scale`) work on `$a1`.
 - In the folded levels: `fold_levels.py --math <table>`, the table naming each routine by its address in the first level
-  (`tools/codegen/fold_math.py`; RAC3's `tools/codegen/gen/math.txt`, 74 of them). The bodies are still compared in all the levels, then
+  (`tools/codegen/fold_math.py`; RAC3's `tools/codegen/gen/math.txt`, 105 of them and ten of `rac/moby`). The bodies are still compared in all the levels, then
   written as calls. Left to their recompiled form there: the routines whose constant is read from the level's data (`timer_tick_f`) and
-  `pose_unpack`.
+  `pose_unpack`. In RAC3 these too: `closest_on_segment`, whose hand-written caller (4060d8) goes on with the VU0 registers it leaves, and
+  `solve_quadratic`, `seek_1d` and `yaw_seek`: their square root is to nearest here and in the EE's interpreter, toward zero in the
+  generated code's `fpu_sqrt` (`ee_regs.h`), a unit in the last place apart.
 - The thread must be in the EE's float mode (`ps2fpu::enter_ee_rounding`) and the file compiled with `-frounding-math
   -ffp-contract=off`, as all the game's code.
 - The originals' side effects are gone: VU0's registers, `ACC`, `Q`, and the caller-saved registers are not written. Recompiled code that
