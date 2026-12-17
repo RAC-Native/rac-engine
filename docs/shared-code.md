@@ -45,6 +45,13 @@ Ten headers become one include each, `ee/ee_interpreter vu/vu_interpreter vu/vu_
 vu/vif_unpack sif/sif_rpc iop/iop_ram gs/gs_state` (`#include <rac/ps2/<name>.h>`), and the seven `.cpp` beside them go, 3,300 lines.
 `vu/vu_prof.h` stays: its cycle counter is not here.
 
+And one line after the `add_subdirectory(engine)` block, or `rac::gs_gpu`, `rac2_render` and `rac2_native_world` stop at `RAC_PS2_NS is not
+set` (the renderer's hook, `rac_gs_gpu_mrp.h`, includes `tie_mrp.h`, which is made of `vun::`):
+
+```cmake
+target_link_libraries(rac_gs_gpu PUBLIC rac::ps2)
+```
+
 The generators: `vu2cpp.py`, `vu2cpp_fast.py`, `r5900dis.py` go; `gen_vu.py` puts `engine/tools/codegen` on its path and sets
 `vu2cpp.CYCLES = True` before it makes anything; `recomp.py` imports the same two.
 
@@ -55,9 +62,10 @@ the same file: the setup would have to make the files again.
 How it was checked: `tests/ps2_rac2`, 40,000 random VU programs and as many EE ones, the same at every step as RAC2's own sources
 (`-DRAC2_SOURCES=<its tree>`), with gcc; the recorded results with gcc and clang. In a copy of RAC2, the units of `runtime/` that use these
 (the VUs' runs, the replica, the sound's server, the tie port) compile to the same machine code before and after; `rc_oracle.cpp` differs, the
-interpreter's class having one member more. The generated VU programs: some the same, some not, because `fin` takes its mask as
-a value here (`fin_m`) and as a template's argument there; with RAC2's form put back the one tried is the same again. The 21 files `gen_vu.py` makes
-from its captured programs: byte for byte. The levels of two of its discs (54) and their 27,623 textures: the same. The game was not run.
+interpreter's class having one member more. So do 11 generated VU programs and six hand
+ports, because `fin` takes its mask as a value here (`fin_m`) and as a template's argument there: with RAC2's form put back, the six ports
+and the one program tried are the same again. Every unit of the copy compiles, but for five that need shaders the copy had not built. The 21
+files `gen_vu.py` makes from its captured programs: byte for byte. The levels of two of its discs (54) and their 27,623 textures: the same. The game was not run.
 
 ## RAC1: the VU generators
 
