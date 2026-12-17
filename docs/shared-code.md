@@ -55,7 +55,8 @@ the same file: the setup would have to make the files again.
 How it was checked: `tests/ps2_rac2`, 40,000 random VU programs and as many EE ones, the same at every step as RAC2's own sources
 (`-DRAC2_SOURCES=<its tree>`), with gcc; the recorded results with gcc and clang. In a copy of RAC2, the units of `runtime/` that use these
 (the VUs' runs, the replica, the sound's server, the tie port) compile to the same machine code before and after; `rc_oracle.cpp` differs, the
-interpreter's class having one member more. The 21 files `gen_vu.py` makes
+interpreter's class having one member more. The generated VU programs: some the same, some not, because `fin` takes its mask as
+a value here (`fin_m`) and as a template's argument there; with RAC2's form put back the one tried is the same again. The 21 files `gen_vu.py` makes
 from its captured programs: byte for byte. The levels of two of its discs (54) and their 27,623 textures: the same. The game was not run.
 
 ## RAC1: the VU generators
