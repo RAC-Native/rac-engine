@@ -37,12 +37,14 @@ from detail_materials import (  # noqa: E402
     LayerOutput,
     render_seam_lines_for_region,
     resolve_material,
+    resolve_shader_params,
     validate_params,
 )
 
 DEFAULT_MAKE_LAYERS = HERE / "make_layers.py"
 VALID_BLENDS = ("normal", "multiply", "screen", "overlay", "add")
 HEX16_RE = re.compile(r"^[0-9a-fA-F]{16}$")
+MAX_REGION_SLOTS = 256
 
 
 def _load_hand_layers(
@@ -194,7 +196,7 @@ def build_texture_recipe(
             "params": merged_shape,
         })
 
-    # Validate region declarations that have no shapes (still catch typos in material/params).
+    # Validate region declarations that have no shapes (still catch typos in material/params/shader).
     for rid, reg_decl in sorted(by_id.items()):
         if rid == 0:
             continue
@@ -205,6 +207,12 @@ def build_texture_recipe(
                 gen.params,
                 f"texture '{label}' region '{reg_decl['name']}'",
             )
+        resolve_shader_params(
+            reg_decl["material"],
+            spec_materials,
+            reg_decl.get("shader"),
+            context=f"texture '{label}' region '{reg_decl['name']}'",
+        )
 
     # Group explicit seam_lines by region_id.
     seams_by_region: dict[int, list[dict]] = {}
@@ -352,19 +360,143 @@ def build_recipes(
     return skin_path
 
 
+def build_materials_bundle(
+    spec_paths: list[Path],
+    out_dir: Path,
+    mask_scale_override: int | None = None,
+    textures_filter: list[str] | None = None,
+    max_region_slots: int = MAX_REGION_SLOTS,
+) -> Path:
+    """Write standalone region masks and materials.json (zero game pixels, usable without detail textures).
+
+    Output layout:
+      <out_dir>/materials.json
+      <out_dir>/masks/<hash>.png  (single-channel 8-bit grayscale, byte = region ID 0..255)
+    """
+    if not spec_paths:
+        raise ValueError("at least one --spec data file is required")
+    if max_region_slots < 2 or max_region_slots > MAX_REGION_SLOTS:
+        raise ValueError(f"max_region_slots must be in 2..{MAX_REGION_SLOTS}, got {max_region_slots}")
+
+    filter_set = {t.lower() for t in textures_filter} if textures_filter else None
+    masks_dir = out_dir / "masks"
+    masks_dir.mkdir(parents=True, exist_ok=True)
+
+    seen_hashes: set[str] = set()
+    textures_out: dict[str, Any] = {}
+    used_slots = 1  # slot 0 is reserved for neutral/unmapped
+
+    for spec_path in spec_paths:
+        spec = json.loads(spec_path.read_text(encoding="utf-8"))
+        if not isinstance(spec, dict) or not isinstance(spec.get("textures"), dict):
+            raise ValueError(f"{spec_path}: must be a JSON object with a 'textures' object")
+        spec_materials = spec.get("materials", {})
+        if not isinstance(spec_materials, dict):
+            raise ValueError(f"{spec_path}: 'materials' must be an object")
+
+        for tex_hash, tex_entry in spec["textures"].items():
+            key = tex_hash.lower()
+            if not HEX16_RE.fullmatch(key):
+                raise ValueError(f"texture key '{tex_hash}' must be 16 hexadecimal digits")
+            if filter_set is not None and key not in filter_set:
+                continue
+            if key in seen_hashes:
+                raise ValueError(f"duplicate texture hash '{key}' across spec files")
+            seen_hashes.add(key)
+
+            label = str(tex_entry.get("label", key))
+            region_map, _, _, by_id, _ = rasterise_texture(tex_entry, scale=mask_scale_override)
+            validate_mask(region_map, set(by_id.keys()))
+            height, width = region_map.shape
+            bw, bh = tex_entry["base_size"]
+
+            regions_out: list[dict[str, Any]] = []
+            max_rid = 0
+            for rid in sorted(by_id.keys()):
+                if rid == 0:
+                    continue
+                reg_decl = by_id[rid]
+                shader = resolve_shader_params(
+                    reg_decl["material"],
+                    spec_materials,
+                    reg_decl.get("shader"),
+                    context=f"texture '{label}' region '{reg_decl['name']}'",
+                )
+                max_rid = max(max_rid, rid)
+                regions_out.append({
+                    "id": rid,
+                    "name": reg_decl["name"],
+                    "material": reg_decl["material"],
+                    "shader": {k: round(v, 4) for k, v in shader.items()},
+                })
+
+            if not regions_out:
+                continue
+
+            # Each texture consumes max_rid slots (indexed by table_base + rid, 1..max_rid).
+            if used_slots + max_rid > max_region_slots:
+                raise ValueError(
+                    f"region material table overflow at texture '{label}' ({key}): "
+                    f"needs {max_rid} slots (max id {max_rid}), {used_slots}/{max_region_slots} already used"
+                )
+            used_slots += max_rid
+
+            mask_rel = f"masks/{key}.png"
+            Image.fromarray(region_map, mode="L").save(out_dir / mask_rel, compress_level=6)
+            textures_out[key] = {
+                "label": label,
+                "mask": mask_rel,
+                "base_size": [int(bw), int(bh)],
+                "mask_size": [int(width), int(height)],
+                "regions": regions_out,
+            }
+
+    if not textures_out:
+        raise ValueError("no textures with material regions matched the selection")
+
+    manifest = {
+        "version": 1,
+        "textures": textures_out,
+    }
+    manifest_path = out_dir / "materials.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return manifest_path
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--spec", type=Path, action="append", required=True,
                         help="path to a model detail-layers JSON data file (repeatable)")
-    parser.add_argument("--out", type=Path, required=True,
+    parser.add_argument("--out", type=Path, default=None,
                         help="output recipe directory for masks, layers, and skin.json")
+    parser.add_argument("--materials-out", type=Path, default=None,
+                        help="optional output directory for standalone region masks and materials.json")
+    parser.add_argument("--materials-only", action="store_true",
+                        help="write only standalone region masks and materials.json (requires --materials-out or --out)")
     parser.add_argument("--scale", type=int, choices=range(1, 9), default=None,
                         help="override upscale factor (1..8) for all textures")
+    parser.add_argument("--mask-scale", type=int, choices=range(1, 9), default=None,
+                        help="override rasterisation scale (1..8) for standalone material region masks (default: texture scale)")
     parser.add_argument("--textures", nargs="+", default=None,
                         help="optional subset of 16-hex texture hashes to generate")
     parser.add_argument("--make-layers", type=Path, default=DEFAULT_MAKE_LAYERS,
                         help="path to make_layers.py")
     args = parser.parse_args(argv)
+
+    if args.materials_only:
+        target = args.materials_out or args.out
+        if target is None:
+            parser.error("--materials-only requires --materials-out or --out")
+        build_materials_bundle(
+            args.spec,
+            target,
+            mask_scale_override=args.mask_scale if args.mask_scale is not None else args.scale,
+            textures_filter=args.textures,
+        )
+        return 0
+
+    if args.out is None:
+        parser.error("--out is required unless --materials-only is set")
 
     build_recipes(
         args.spec,
@@ -373,6 +505,13 @@ def main(argv: list[str] | None = None) -> int:
         textures_filter=args.textures,
         make_layers_script=args.make_layers,
     )
+    if args.materials_out is not None:
+        build_materials_bundle(
+            args.spec,
+            args.materials_out,
+            mask_scale_override=args.mask_scale if args.mask_scale is not None else args.scale,
+            textures_filter=args.textures,
+        )
     return 0
 
 
