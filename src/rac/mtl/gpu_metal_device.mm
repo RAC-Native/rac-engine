@@ -1,10 +1,12 @@
 // rac::gpu::Device on Metal (rac/mtl/gpu_metal_device.h). A first form: CI compiles it and runs tests/gpu_metal on macOS.
 #include <rac/mtl/gpu_metal_device.h>
+#include <rac/facade/index_range.h>
 
 #import <Metal/Metal.h>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -259,6 +261,12 @@ public:
     }
     bool draw_instanced(const PipeKey& k, const Bindings& b, const Buffer* ib, std::uint32_t first, std::uint32_t count, std::int32_t vbase,
                         std::uint32_t first_inst, std::uint32_t ninst) override {
+        if (ib != nullptr && !index_range_ok(first, count, ib->size / 4)) {  // (as the Vulkan device: index_range.h)
+            static std::atomic<std::uint32_t> shown{0};
+            if (shown.fetch_add(1, std::memory_order_relaxed) < 8)
+                std::fprintf(stderr, "[gpu] indexed draw refused: first %u count %u of %llu indices\n", first, count, static_cast<unsigned long long>(ib->size / 4));
+            return false;
+        }
         if (!before_draw(k, b)) return false;
         if (ib != nullptr)
             [render_ drawIndexedPrimitives:prim(k) indexCount:count indexType:MTLIndexTypeUInt32 indexBuffer:mbuf(ib) indexBufferOffset:first * 4u
