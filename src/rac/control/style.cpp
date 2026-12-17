@@ -65,6 +65,7 @@ Settings clamped(Settings s) {
     if (static_cast<int>(s.vibration) > 2) s.vibration = Vibration::kOff;
     s.aim_distance = std::clamp(s.aim_distance, 1.5f, 8.0f);
     s.aim_side = std::clamp(s.aim_side, 0.0f, 1.5f);
+    s.aim_height = std::clamp(s.aim_height, -0.5f, 1.5f);
     s.speed_h = std::clamp(s.speed_h, 25, 200);
     s.speed_v = std::clamp(s.speed_v, 25, 200);
     if (static_cast<int>(s.lock_layout) > 1) s.lock_layout = LockLayout::kRac3;
@@ -96,7 +97,7 @@ Rac1Bytes to_rac1(const Settings& s) {
 std::string to_text(const Settings& s) {
     std::ostringstream o;
     o << "style " << name(s.style) << " view " << name(s.view) << " distance " << num(s.aim_distance) << " side "
-      << num(s.aim_side) << " speed_h " << s.speed_h << " speed_v " << s.speed_v << " trigger_fire " << (s.trigger_fire ? 1 : 0)
+      << num(s.aim_side) << " height " << num(s.aim_height) << " speed_h " << s.speed_h << " speed_v " << s.speed_v << " trigger_fire " << (s.trigger_fire ? 1 : 0)
       << " fixed_camera_aim " << (s.fixed_camera_aim ? 1 : 0) << " movement " << name(s.movement) << " vibration "
       << name(s.vibration) << " adaptive_triggers " << (s.adaptive_triggers ? 1 : 0) << " lock_layout " << name(s.lock_layout)
       << " lock_speed " << s.lock_speed << " lock_invert_yaw " << (s.lock_invert_yaw ? 1 : 0) << " lock_invert_pitch "
@@ -113,6 +114,7 @@ Settings from_text(const std::string& line, Settings base) {
         else if (k == "view") s.view = static_cast<AimView>(find(kView, v, static_cast<int>(s.view)));
         else if (k == "distance") s.aim_distance = std::strtof(v.c_str(), nullptr);
         else if (k == "side") s.aim_side = std::strtof(v.c_str(), nullptr);
+        else if (k == "height") s.aim_height = std::strtof(v.c_str(), nullptr);
         else if (k == "speed_h") s.speed_h = std::atoi(v.c_str());
         else if (k == "speed_v") s.speed_v = std::atoi(v.c_str());
         else if (k == "trigger_fire") s.trigger_fire = v != "0";
