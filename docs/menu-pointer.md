@@ -85,8 +85,8 @@ rac1's is `src/game/enhance/menu_pointer.cpp` (its docs/menu-mouse.md).
   read the widgets' boxes from the game's memory, or wait for their ports. To be looked at first. Host on SDL3:
   `SDL_GetMouseState`, `SDL_SetWindowRelativeMouseMode`, `SDL_CreateColorCursor`. Its own pages (controls, graphics) are host
   code and can register at once.
-- **RAC3, Deadlocked**: to be mapped the same way, list by list. RAC3's options are being restyled: its hooks go in after that
-  work.
+- **RAC3, Deadlocked**: recompiled menu code too. RAC3's lists are read from its GUI's list widget (its first row shown, its
+  cursor, its cells); its options are being restyled, so the hooks go in after that work. Deadlocked after it: the same family.
 - Split screen and net play keep their own pages, already for the mouse in RAC1.
 
 Tests: `tests/ui` (no window, no device).
