@@ -4,6 +4,7 @@
 #include <rac/vk/d3d12/d3d12_internal.h>
 #include <rac/vk/d3d12/d3d12_host.h>
 #include <rac/core/env.h>
+#include <rac/facade/index_range.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -831,10 +832,15 @@ VKAPI_ATTR void VKAPI_CALL cmd_draw_indexed_indirect(VkCommandBuffer cb, VkBuffe
     if (args.ptr == nullptr) return;
     auto* out = static_cast<IndirectArgs*>(args.ptr);
     uint32_t count = 0;
+    const uint64_t have = (st.ib->size - st.ib_off) / (st.ib_type == VK_INDEX_TYPE_UINT32 ? 4 : 2);
     for (uint32_t i = 0; i < n; ++i) {
         VkDrawIndexedIndirectCommand c{};
         std::memcpy(&c, static_cast<const uint8_t*>(r->mapped) + off + static_cast<uint64_t>(i) * stride, sizeof c);
         if (c.indexCount == 0 || c.instanceCount == 0) continue;
+        if (!rac::gpu::index_range_ok(c.firstIndex, c.indexCount, have)) {
+            log_once("indirect-range", "an indirect draw past the end of its index buffer: skipped");
+            continue;
+        }
         out[count++] = IndirectArgs{static_cast<uint32_t>(c.vertexOffset), c.firstInstance,
                                     {c.indexCount, c.instanceCount, c.firstIndex, c.vertexOffset, c.firstInstance}};
     }

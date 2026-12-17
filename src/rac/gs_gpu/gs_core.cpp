@@ -1469,7 +1469,7 @@ GsImage* GsCore::mrp_full_texture(const gs::TexImage& t, std::uint32_t& w0, std:
     int cls_mip = -1;
     if (cls != nullptr)
         for (int m = 0; m < static_cast<int>(cls->mips.size()); ++m)
-            if (std::max(cls->width >> m, 1) == t.w && std::max(cls->height >> m, 1) == t.h) {
+            if (std::max(static_cast<int>(cls->width >> m), 1) == t.w && std::max(static_cast<int>(cls->height >> m), 1) == t.h) {
                 cls_mip = m;
                 break;
             }
@@ -1563,8 +1563,8 @@ GsImage* GsCore::mrp_full_texture(const gs::TexImage& t, std::uint32_t& w0, std:
     const formats::Texture& a = *h.tex;
     const int b = h.first;  // (the first level drawn)
     mip = h.mip - b;
-    w0 = std::max(a.width >> b, 1);
-    h0 = std::max(a.height >> b, 1);
+    w0 = std::max(static_cast<int>(a.width >> b), 1);
+    h0 = std::max(static_cast<int>(a.height >> b), 1);
     more = std::min<std::uint32_t>(3, static_cast<std::uint32_t>(std::max(0, static_cast<int>(std::bit_width(std::min(w0, h0))) - 1)));
     const std::uint64_t key = h.id | static_cast<std::uint64_t>(b) << 56 | 3ull << 62;
     if (auto it = texs_.find(key); it != texs_.end()) {

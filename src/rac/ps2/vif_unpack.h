@@ -1,4 +1,4 @@
-// rac/ps2/vif_unpack.h, group ee_hw, rac3's form (acdd3f4; docs/a5.md "Groups")
+// rac/ps2/vif_unpack.h, group vif_unpack: rac3's (acdd3f4), rac2's and Deadlocked's the same (docs/a5.md "Groups")
 #ifndef RAC3_RUNTIME_VU_VIF_UNPACK_H
 #define RAC3_RUNTIME_VU_VIF_UNPACK_H
 

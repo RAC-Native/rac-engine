@@ -221,6 +221,34 @@ bool is(std::uint32_t c, int r, int g, int b, int tol = 2) {
 }
 void show(const char* what, std::uint32_t c) { std::printf("[world]   %s: %u %u %u\n", what, c & 255, c >> 8 & 255, c >> 16 & 255); }
 
+// A class's own threshold: what is as opaque as that covers, and hides a cutout drawn after it
+void own_cutout(gpu::Device& dev) {
+    Bench t(dev, W, H);
+    for (const float own : {0.0f, 0.4f}) {
+        Made L;
+        Mesh cut;
+        cut.part[0] = L.quad(1, 1, Surface::Cutout);
+        L.add_class(WorldKind::Shrub, cut).cutout = own;
+        L.add({5, 0, 10}, kWhite, kWhite);
+        Mesh behind;
+        behind.part[0] = L.quad(1, 1, Surface::Cutout);
+        L.add_class(WorldKind::Shrub, behind);
+        L.add({8.2f, 0, 14}, kGreen, kGreen);
+        const Texture tex[1] = {{t.tex, {}, 3}};
+        WorldRenderer r(dev, 1, 2);
+        std::string error;
+        const WorldMeshes m{L.vertices, L.terrain, L.indices, L.ranges, L.meshes, tex, L.stand_ins, L.colours};
+        check(r.load(L.level(), m, error), "two cutouts on the GPU");
+        View v;
+        v.tan_y = 0.6f, v.tan_x = 0.6f * kAspect;
+        t.frame(r, L.level(), v);
+        const std::uint32_t half = t.at_point(v, {5.5f, 0, 10});
+        show(own == 0 ? "half opaque, the level's threshold" : "half opaque, over its class's threshold", half);
+        check(own == 0 ? is(half, 128, 127, 0) : is(half, 128, 0, 0), "a cutout's threshold, the level's or its class's");
+        check(is(t.at_point(v, {4.5f, 0, 10}), 255, 255, 255), "what covers either way");
+    }
+}
+
 void pixels(gpu::Device& dev) {
     Bench t(dev, W, H);
     Made L;
@@ -1688,6 +1716,7 @@ int main(int argc, char** argv) {
     table.blobs = blobs, table.count = std::size(blobs);
     auto dev = rac::vk::create_gpu_device(vk.c);
     if (!dev || !dev->init(table, 2, error)) return std::printf("[world] the device: %s\n", error.c_str()), 1;
+    own_cutout(*dev);
     pixels(*dev);
     objects(*dev);
     mirrored(*dev);

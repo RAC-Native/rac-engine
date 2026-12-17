@@ -120,6 +120,9 @@ public:
     void discover(const Address& where, uint64_t now_us);
 
     void update(uint64_t now_us);
+    // the unreliable and sequenced messages given since the update, on their way now instead of at the next update (a frame
+    // later in a game: online.md 9.31); nothing for a peer that has none
+    void send_now(uint64_t now_us);
     bool poll(Event& out);
 
     std::vector<PeerId> peers() const;  // the connected ones

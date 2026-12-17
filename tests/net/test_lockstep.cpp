@@ -81,6 +81,10 @@ struct World {
     LoopbackNetwork net;
     uint64_t now = 1'000'000;
     std::vector<Machine> m;
+    uint32_t max_lead = 0;     // LockstepConfig::max_lead
+    bool send_at_once = false;  // LockstepConfig::send_at_once
+    bool one_a_frame = false;  // at most one tick a frame, as a game at its own rate (else every tick that is here)
+    std::vector<uint64_t> waits = std::vector<uint64_t>(8, 0);  // by machine: the frames without a tick (one_a_frame)
     explicit World(uint64_t seed) : net(seed) {}
 
     void lobby(bool dedicated = false) {
@@ -96,11 +100,16 @@ struct World {
         for (int i = 0; i < 40; ++i) step_sessions();
         for (auto& x : m) {
             CHECK(x.session->roster().phase == Roster::Phase::kRunning);
-            x.ls = std::make_unique<Lockstep>(*x.session, LockstepConfig{kInput, 4, 30});
+            x.ls = std::make_unique<Lockstep>(*x.session, with_lead(LockstepConfig{kInput, 4, 30}));
             CHECK(x.ls->valid());
             if (!x.ls->valid()) std::fprintf(stderr, "lockstep: %s\n", x.ls->error().c_str());
             x.sim = std::make_unique<Sim>(x.ls->slot_count());
         }
+    }
+    LockstepConfig with_lead(LockstepConfig c) const {
+        c.max_lead = max_lead;
+        c.send_at_once = send_at_once;
+        return c;
     }
     void step_sessions() {
         now += kStep;
@@ -122,20 +131,23 @@ struct World {
             SessionEvent e;
             while (x.ls->poll(e)) {
             }
-            if (x.ls->needs_input()) {
+            for (int k = 0; k < (max_lead ? 2 : 1) && x.ls->needs_input(); ++k) {
                 std::vector<uint8_t> in(x.ls->local_count() * kInput);
                 for (size_t l = 0; l < x.ls->local_count(); ++l)
                     press(x.session->member(), static_cast<uint8_t>(l), x.ls->input_tick(), in.data() + l * kInput);
                 CHECK(x.ls->submit(in.data()));
             }
             std::vector<uint8_t> all;
-            while (x.ls->advance(all)) {
+            bool stepped = false;
+            while (!(one_a_frame && stepped) && x.ls->advance(all)) {
+                stepped = true;
                 const uint32_t t = x.ls->tick() - 1;
                 x.sim->step(all);
                 if (static_cast<int>(t) == x.corrupt_at) x.sim->x[0] += 1;
                 x.hashes.push_back(x.sim->hash());
                 if (x.ls->checksum_due(t)) x.ls->report_checksum(t, x.sim->hash());
             }
+            if (!stepped) ++waits[static_cast<size_t>(&x - m.data())];
             uint32_t dt;
             uint8_t dm;
             while (x.ls->poll_desync(dt, dm)) x.desyncs.push_back({dt, dm});
@@ -471,7 +483,63 @@ void test_wait_loop_quiet() {
     for (auto& x : w.m) CHECK(x.desyncs.empty());
 }
 
+// the guests' lead follows the network (online.md 9.31): on a poor wifi the host raises it and the waits nearly end, the
+// records the same as ever; a single late moment changes nothing; on a good network again it comes back down
+void test_lead(uint64_t seed) {
+    // as before; the inputs sent at once; and the lead too
+    uint64_t waits[3] = {};
+    for (int k = 0; k < 3; ++k) {
+        const bool on = k == 2;
+        World w(seed);
+        w.max_lead = on ? 9 : 0;
+        w.send_at_once = k != 0;
+        w.one_a_frame = true;
+        w.lobby();
+        w.net.set_conditions({15'000, 25'000, 0.03, 0});
+        for (int f = 0; f < 1200; ++f) w.frame();
+        const uint64_t before = w.waits[0];
+        for (int f = 0; f < 3000; ++f) w.frame();
+        waits[k] = w.waits[0] - before;
+        const uint32_t high = w.m[1].ls->lead();
+        CHECK(on ? high > 4 && high <= 9 : high == 4);
+        CHECK(w.m[0].ls->lead() == 4);
+        w.net.set_conditions({1'000, 1'000, 0, 0});
+        for (int f = 0; f < 60 * 60 * 5; ++f) w.frame();
+        CHECK(w.m[1].ls->lead() == 4);
+        if (on) std::fprintf(stderr, "lead: %u on the poor network, %u on the good one after\n", high, w.m[1].ls->lead());
+        const size_t n = w.min_ticks();
+        CHECK(n > 15000);
+        const auto ref = reference(w.m[0].session->roster(), w.m[0].ls->slot_count(), 4, n);
+        for (auto& x : w.m) {
+            CHECK(std::equal(ref.begin(), ref.end(), x.hashes.begin()));
+            CHECK(x.desyncs.empty());
+        }
+    }
+    std::fprintf(stderr, "lead: the host waited %llu of 3000 frames, %llu with the inputs sent at once, %llu with the lead too\n",
+                 static_cast<unsigned long long>(waits[0]), static_cast<unsigned long long>(waits[1]), static_cast<unsigned long long>(waits[2]));
+    CHECK(waits[1] * 3 < waits[0] * 2);
+    CHECK(waits[2] * 20 < waits[1]);
+}
+
+void test_lead_one_late() {
+    World w(71);
+    w.max_lead = 9;
+    w.send_at_once = true;
+    w.one_a_frame = true;
+    w.lobby();
+    w.net.set_conditions({2'000, 1'000, 0, 0});
+    for (int f = 0; f < 900; ++f) w.frame();
+    w.net.set_conditions({120'000, 0, 0, 0});
+    for (int f = 0; f < 6; ++f) w.frame();
+    w.net.set_conditions({2'000, 1'000, 0, 0});
+    for (int f = 0; f < 600; ++f) w.frame();
+    CHECK(w.waits[0] > 0);
+    CHECK(w.m[1].ls->lead() == 4 && w.m[2].ls->lead() == 4);
+}
+
 int main() {
+    for (uint64_t seed : {61ull, 62ull, 63ull}) test_lead(seed);
+    test_lead_one_late();
     test_wait_loop_quiet();
     for (uint64_t seed : {1ull, 2ull, 3ull}) test_in_sync(seed);
     test_made_up_checksums(false);

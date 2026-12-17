@@ -1,14 +1,16 @@
 # The games' vector maths, one copy
 
 Module `math` (`src/rac/math`, opt-in; needs `ps2`): the small library of hand-written routines all the game code stands on, vectors,
-matrices, quaternions, angles, sines, colours, timers and memory copies. In every level of every game it is the same code at another
-address; here each routine is written once, as a C++ function on the host's references, and gives the original's bits.
+matrices, quaternions, angles, sines, colours, timers and memory copies, and the
+helpers that move things with them. In every level of every game it is the same code at another address; here each routine is written
+once, as a C++ function on the host's references, and gives the original's bits.
 
 | header | what |
 |---|---|
 | `rac/math/vu.h`, `fpu.h` | VU0's arithmetic and the EE FPU's, lane by lane (`vu.h` was the collision module's `vu_math.h`) |
 | `rac/math/vec.h` | vectors, matrices, quaternions, packed values, a joint's key: the same in all the games |
 | `rac/math/trig.h` | angles, timers, sines and rotations |
+| `rac/math/motion.h` | random numbers, curves, springs, values and angles brought to a target |
 | `rac/math/mem.h` | fills and copies of EE memory, by EE address |
 
 ## What differs between the games
@@ -20,6 +22,21 @@ from a quaternion and about an axis. `vec3_lerp` and the transposes are there to
 
 Besides: RAC1 wraps an angle a turn at a time (`angle_wrap_turns`), the others by the number of turns (`angle_wrap`); Deadlocked has its
 own product of quaternions (`quat_mul_2`) and few of the rest as functions, most of it written out in its callers.
+
+`Motion<kGame>` (1 to 4) is what the games changed in how things move. The same call gives another motion in another game, and a game must
+name its own:
+
+| | RAC1 | RAC2 | RAC3 | Deadlocked |
+|---|---|---|---|---|
+| the random seed | the C library's, 0x12f4d8 | the same, 0x133be0 | a word, 0x1d4d80, times 0x343fd | a word, 0x21dc80, times 0x3343fd |
+| a random angle, a signed range | 4096 steps | the same | 32768 steps | the same |
+| a spring's speed | held to the distance after the pull | before it too | the same | the same |
+| at rest on the target, `seek_1d` and `yaw_seek` | brake | leave all alone | the same | the same |
+| going the wrong way | braked to 0 at most | braked past 0 | the same | the same |
+| `yaw_seek` takes a way round (`dir`) | no | yes | yes | yes, and answers what is left to go |
+| `seek_1d` on arrival | the speed kept | the same | the same | the speed is the last step |
+| the whole turn of `turn_diff` | 0x40c90fdb | 0x40c90fdc | 0x40c90fdb | 0x40c90fdb |
+| square roots in them | VU0's | VU0's | the FPU's, to nearest | the same |
 
 ## How a game takes it
 
@@ -40,6 +57,9 @@ using Trig = math::Trig<math::Programs::Second>;  // RAC3, Deadlocked; First in 
 - The originals' side effects are gone: VU0's registers, `ACC`, `Q`, and the caller-saved registers are not written. Recompiled code that
   reads one of them after the call needs looking at first. `vec3_cross_ba` writes 0 in the fourth lane, the original what its register
   held.
+- The random functions take the game's seed by reference: the word above in the game's memory, so that recompiled code goes on from it.
+- `spring_step` answers nothing; RAC1's left a number in `$f0` that its port reads as an answer: look at the callers.
+- Some of Deadlocked's take vectors by value in 128-bit registers (`vec3_cos_ease`, `vec4_lerp`, the random directions): not in the table.
 - `frame_scale_i` and `timer_tick_f` take the game's frame scale and step as an argument (the originals read them by `$gp`).
 
 ## Where each routine is
@@ -153,6 +173,44 @@ Level 0 of RAC1, level 1 of the others; `tools/codegen/xmatch.py` or the folded 
 | `rotate_about` | - | - | 40cca0 | - |
 | `pose_unpack` | - | 2e43b8 | 40ce20 | - |
 | `pose_lerp` | - | 2e4410 | 40ce78 | - |
+| `Motion::rand_mod` | 257b50 | 3104e8 | 440848 | 58ff08 |
+| `Motion::rand_range` | 257b90 | 310528 | 440878 | 58ff38 |
+| `Motion::rand_range_f` | 257be8 | 310580 | 4408c0 | 58ff80 |
+| `Motion::rand_range_signed_f` | 257c48 | 3105e0 | 440918 | 58ffd8 |
+| `Motion::rand_angle` | 257cb0 | 310648 | 440978 | 590038 |
+| `Motion::rand_dir_scaled` | 257d00 | 310690 | 440b30 | - |
+| `Motion::rand_sphere_point` | 257d78 | 310708 | 440a88 | - |
+| `Motion::vec_from_spherical` | 262c50 | 319278 | 440cf8 | - |
+| `Motion::quat_from_euler` | 259f50 | 312700 | 443fd8 | - |
+| `cubic_interp` | 257e20 | 3107b0 | 442098 | 591cb8 |
+| `vec3_cubic_interp` | - | 3107e8 | 4420d0 | - |
+| `Motion::cos_ease` | 257e58 | 310908 | 4421e8 | 591db0 |
+| `Motion::angle_cos_ease` | 257ef0 | 3109a0 | 442280 | 591e60 |
+| `Motion::vec3_cos_ease` | 257f70 | 310a20 | 442300 | - |
+| `Motion::angles_cos_ease` | 258050 | 310b00 | 4423d8 | 591f88 |
+| `Motion::solve_quadratic` | 2595a0 | 3118f8 | 443080 | 592820 |
+| `point_in_polygon` | 259740 | 311b48 | 4432c0 | 5929c0 |
+| `closest_on_segment` | 1fd1c8 | 2e0278 | 4059f8 | 54e268 |
+| `lerp_f` | 25b6a8 | 313758 | 444f60 | 5949d8 |
+| `vec4_lerp` | 25b6b8 | 313768 | 444f70 | - |
+| `angle_lerp` | 25b750 | 313800 | - | 594a10 |
+| `Motion::spring_step` | 25b798 | 313848 | 445010 | 594a88 |
+| `approach_f` | 25b868 | 313998 | 4450c0 | 594ae8 |
+| `approach_i` | - | 3139f0 | 445110 | 594b18 |
+| `Motion::spring_to` | 25b8c0 | 313a58 | 445168 | 594d28 |
+| `Motion::spring_vec` | - | 313b08 | 445208 | 594dc8 |
+| `Motion::seek_1d` | 25b970 | 313bf8 | 445300 | 594ff0 |
+| `Motion::turn_diff` | 25bb38 | 313de8 | 4454a8 | 595188 |
+| `Motion::turn_towards` | 25bc00 | 313eb0 | 445558 | 595238 |
+| `Motion::spring_angle` | 25bc98 | 313f48 | 4455f0 | 5952b8 |
+| `Motion::yaw_seek` | 25be00 | 3140b0 | 445758 | 595420 |
+| `Motion::angle_seek_rate` | 258110 | 310bc0 | - | - |
+| `rgba_pack` | 25bfe0 | 314548 | - | - |
+| `swap3_by_mask` | 25c088 | 3145f0 | 445bf0 | 595a60 |
+| `color_swap_channels` | 25c0e8 | 314650 | 445c50 | 595ac0 |
+| `mat3_normalize_columns` | 25c170 | 3146d8 | 445cd8 | - |
+| `local_offset_coord` | 25c230 | 314798 | 445d88 | - |
+| `vec_damp_along` | 25c2b0 | 314818 | 445df8 | - |
 
 Not taken: the DMA to the scratchpad and the delay loop among them, and the integer `abs` and three-way `min`, a line each.
 
@@ -167,5 +225,5 @@ cmake -S tests/math -B <build> && cmake --build <build> && ctest --test-dir <bui
 ```
 
 The second form runs each original in the EE interpreter on the same memory and compares every buffer and the answer, bit by bit.
-2026-12-16: 60,000 calls a routine in each game (two seeds), none differs. Not compared: operands with exponent 255, where the interpreter does
+2026-12-16: at least 30,000 calls a routine in each game, none differs. Not compared: operands with exponent 255, where the interpreter does
 not follow the console, counts the originals run away on, and the fourth lane of `vec3_cross_ba`. No game has run on it yet.

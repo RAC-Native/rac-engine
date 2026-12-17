@@ -3,6 +3,7 @@
 //   math_test <game> <image> <address> [cases] [seed] [only]  each call also by the original routine in the image (the game's code and
 //                                                           data), on the same memory: every buffer and the result compared
 #include <rac/math/mem.h>
+#include <rac/math/motion.h>
 #include <rac/math/trig.h>
 #include <rac/ps2/ee_interpreter.h>
 #include <rac/ps2/ps2_fpu.h>
@@ -44,12 +45,12 @@ struct Random {
 };
 
 // The buffers: D, A, B, C, E of 64 bytes each (a slot per matrix, pose or vector), then 1 KB for the copies.
-constexpr uint32_t kSlots = 0x01e00000, kSlot = 0x40, kSlotCount = 5, kBytes = kSlots + 0x400, kEnd = kBytes + 0x400;
+constexpr uint32_t kSlots = 0x01e00000, kSlot = 0x40, kBytes = kSlots + 0x400, kEnd = kBytes + 0x400;
 enum { D, A, B, C, E };
 
 struct Call {
     int slot[5] = {D, A, B, C, E};  // where each name points (aliases)
-    float f[3] = {};
+    float f[5] = {};
     uint32_t i[4] = {};
     uint64_t q[2] = {};
     uint64_t result = 0;
@@ -66,7 +67,7 @@ struct Call {
 
 // args: the registers a0 .. in order: - not read, D A B C E a buffer, i a number (the next of i[]), l a 64-bit one, m n o an address of the copies' KB
 //       (i[0], i[1], i[2] as offsets); f12 .. take f[0 .. nf)
-// in:   what A, B, C, E hold: v any vectors, u unit-size ones, a angles, q unit quaternions, r rotations, s colours, k a key
+// in:   what A, B, C, E hold: v any vectors, u unit-size ones, a angles, q unit quaternions, r rotations, s colours, k a key, m distances and speeds, I whole numbers
 // res:  0 none, i a word, f a float, l a doubleword
 struct Case {
     const char* name;
@@ -81,6 +82,14 @@ struct Case {
 
 #define M(expr) [](Call& c, [[maybe_unused]] int g) { expr; }
 #define V(s) c.ref(s)
+#define F(s) c.ref<float>(s)
+#define SEED c.ref<uint32_t[16]>(E)[15]  // (the original's is the game's own: see seed_at)
+// [](Call&) with Mo the game's Motion: RET a call with an answer, RUN one without
+#define PER_GAME(stmt) [](Call& c, int g) { \
+    const auto run = [&c]<int kGame>() { using Mo = m::Motion<kGame>; stmt; }; \
+    if (g == 1) run.template operator()<1>(); else if (g == 2) run.template operator()<2>(); else if (g == 3) run.template operator()<3>(); else run.template operator()<4>(); }
+#define RET(call) PER_GAME(c.ret(Mo::call))
+#define RUN(call) PER_GAME(Mo::call)
 #define TRIG(call) if (g < 3) First::call; else Second::call
 
 uint32_t gp_of(int g) {
@@ -89,6 +98,12 @@ uint32_t gp_of(int g) {
 }
 uint32_t scale_at(int g) { return g == 1 ? gp_of(1) - 0x7e98 : g == 2 ? gp_of(2) - 0x76dc : gp_of(3) - 0x75a0; }
 uint32_t step_at(int g) { return g == 2 ? gp_of(2) - 0x76c8 : g == 3 ? gp_of(3) - 0x758c : gp_of(4) - 0x7b7b; }
+
+// the game's random seed: the original's in and out of the last word of E
+uint32_t seed_at(int g) {
+    constexpr uint32_t k[5] = {0, 0x12f4d8, 0x133be0, 0x1d4d80, 0x21dc80};
+    return k[g];
+}
 
 const Case kCases[] = {
     {"timer_tick i32", {0x1fef68, 0x2e30e0, 0x40ba90, 0x55d148}, "D", 0, "t", 'i', M(c.ret(m::timer_tick(c.ref<int32_t>(D))))},
@@ -206,6 +221,46 @@ const Case kCases[] = {
     {"rotate_about", {0, 0, 0x40cca0, 0}, "DAB", 1, "vu", 0, M(Second::rotate_about(V(D), V(A), V(B), c.f[0])), "a"},
     {"pose_unpack", {0, 0x2e43b8, 0x40ce20, 0}, "AD", 0, "k", 0, M(m::pose_unpack(c.ref<m::Pose>(D), c.ref<uint64_t[3]>(A)))},
     {"pose_lerp", {0, 0x2e4410, 0x40ce78, 0}, "DAB", 1, "vv", 0, M(m::pose_lerp(c.ref<m::Pose>(D), c.ref<m::Pose>(A), c.ref<m::Pose>(B), c.f[0])), "t"},
+
+    {"rand_mod", {0x257b50, 0x3104e8, 0x440848, 0x58ff08}, "i", 0, "", 'i', RET(rand_mod(SEED, static_cast<int32_t>(c.i[0]))), "N"},
+    {"rand_range", {0x257b90, 0x310528, 0x440878, 0x58ff38}, "ii", 0, "", 'i', RET(rand_range(SEED, static_cast<int32_t>(c.i[0]), static_cast<int32_t>(c.i[1]))), "NM"},
+    {"rand_range_f", {0x257be8, 0x310580, 0x4408c0, 0x58ff80}, "", 2, "", 'f', RET(rand_range_f(SEED, c.f[0], c.f[1])), "mp"},
+    {"rand_range_signed_f", {0x257c48, 0x3105e0, 0x440918, 0x58ffd8}, "", 2, "", 'f', RET(rand_range_signed_f(SEED, c.f[0], c.f[1])), "mp"},
+    {"rand_angle", {0x257cb0, 0x310648, 0x440978, 0x590038}, "", 0, "", 'f', RET(rand_angle(SEED))},
+    {"rand_dir_scaled", {0x257d00, 0x310690, 0x440b30, 0}, "D", 2, "", 0, RUN(rand_dir_scaled(SEED, V(D), c.f[0], c.f[1])), "mp"},
+    {"rand_sphere_point", {0x257d78, 0x310708, 0x440a88, 0}, "D", 2, "", 0, RUN(rand_sphere_point(SEED, V(D), c.f[0], c.f[1])), "mp"},
+    {"vec_from_spherical", {0x262c50, 0x319278, 0x440cf8, 0}, "D", 3, "", 0, RUN(vec_from_spherical(V(D), c.f[0], c.f[1], c.f[2])), "paa"},
+    {"quat_from_euler", {0x259f50, 0x312700, 0x443fd8, 0}, "DA", 0, "a", 0, RUN(quat_from_euler(V(D), V(A)))},
+    {"cubic_interp", {0x257e20, 0x3107b0, 0x442098, 0x591cb8}, "", 5, "", 'f', M(c.ret(m::cubic_interp(c.f[0], c.f[1], c.f[2], c.f[3], c.f[4]))), "mmmvt"},
+    {"vec3_cubic_interp", {0, 0x3107e8, 0x4420d0, 0}, "DABCE", 1, "mmmm", 0, M(m::vec3_cubic_interp(V(D), V(A), V(B), V(C), V(E), c.f[0])), "t"},
+    {"cos_ease", {0x257e58, 0x310908, 0x4421e8, 0x591db0}, "", 3, "", 'f', RET(cos_ease(c.f[0], c.f[1], c.f[2])), "mmt"},
+    {"angle_cos_ease", {0x257ef0, 0x3109a0, 0x442280, 0x591e60}, "", 3, "", 'f', RET(angle_cos_ease(c.f[0], c.f[1], c.f[2])), "aat"},
+    {"vec3_cos_ease", {0x257f70, 0x310a20, 0x442300, 0}, "DAB", 1, "mm", 0, RUN(vec3_cos_ease(V(D), V(A), V(B), c.f[0])), "t"},
+    {"angles_cos_ease", {0x258050, 0x310b00, 0x4423d8, 0x591f88}, "DAB", 1, "aa", 0, RUN(angles_cos_ease(V(D), V(A), V(B), c.f[0])), "t"},
+    {"solve_quadratic", {0x2595a0, 0x3118f8, 0x443080, 0x592820}, "AB", 3, "mm", 'i', RET(solve_quadratic(F(A), F(B), c.f[0], c.f[1], c.f[2])), "mmm"},
+    {"point_in_polygon", {0x259740, 0x311b48, 0x4432c0, 0x5929c0}, "ABi", 0, "mmmm", 'i', M(c.ret(m::point_in_polygon(V(A), &V(B), static_cast<int32_t>(c.i[0])))), "P"},
+    {"closest_on_segment", {0x1fd1c8, 0x2e0278, 0x4059f8, 0x54e268}, "DABC", 0, "mmm", 'f', M(c.ret(m::closest_on_segment(V(D), V(A), V(B), V(C))))},
+    {"lerp_f", {0x25b6a8, 0x313758, 0x444f60, 0x5949d8}, "", 3, "", 'f', M(c.ret(m::lerp_f(c.f[0], c.f[1], c.f[2]))), "vvt"},
+    {"vec4_lerp", {0x25b6b8, 0x313768, 0x444f70, 0}, "DAB", 1, "vv", 0, M(m::vec4_lerp(V(D), V(A), V(B), c.f[0])), "t"},
+    {"angle_lerp", {0x25b750, 0x313800, 0, 0x594a10}, "", 3, "", 'f', M(c.ret(m::angle_lerp(c.f[0], c.f[1], c.f[2]))), "aat"},
+    {"spring_step", {0x25b798, 0x313848, 0x445010, 0x594a88}, "A", 4, "m", 0, RUN(spring_step(F(A), c.f[0], c.f[1], c.f[2], c.f[3])), "mggz"},
+    {"approach_f", {0x25b868, 0x313998, 0x4450c0, 0x594ae8}, "A", 2, "m", 'f', M(c.ret(m::approach_f(F(A), c.f[0], c.f[1]))), "mz"},
+    {"approach_i", {0, 0x3139f0, 0x445110, 0x594b18}, "Aii", 0, "I", 'f', M(c.ret(m::approach_i(c.ref<int32_t>(A), static_cast<int32_t>(c.i[0]), static_cast<int32_t>(c.i[1])))), "wP"},
+    {"spring_to", {0x25b8c0, 0x313a58, 0x445168, 0x594d28}, "AB", 4, "mm", 'f', RET(spring_to(F(A), F(B), c.f[0], c.f[1], c.f[2], c.f[3])), "mggz"},
+    {"spring_vec", {0, 0x313b08, 0x445208, 0x594dc8}, "ABC", 3, "mmm", 'f', RET(spring_vec(V(A), V(B), F(C), c.f[0], c.f[1], c.f[2])), "ggz"},
+    {"seek_1d", {0x25b970, 0x313bf8, 0x445300, 0x594ff0}, "AB", 4, "mm", 'f', RET(seek_1d(F(A), F(B), c.f[0], c.f[1], c.f[2], c.f[3])), "mggz"},
+    {"turn_diff", {0x25bb38, 0x313de8, 0x4454a8, 0x595188}, "i", 2, "", 'f', RET(turn_diff(static_cast<int32_t>(c.i[0]), c.f[0], c.f[1])), "daa"},
+    {"turn_towards", {0x25bc00, 0x313eb0, 0x445558, 0x595238}, "Ai", 2, "a", 'f', RET(turn_towards(F(A), static_cast<int32_t>(c.i[0]), c.f[0], c.f[1])), "dag"},
+    {"spring_angle", {0x25bc98, 0x313f48, 0x4455f0, 0x5952b8}, "ABi", 4, "am", 'f', RET(spring_angle(F(A), F(B), static_cast<int32_t>(c.i[0]), c.f[0], c.f[1], c.f[2], c.f[3])), "Daggz"},
+    {"yaw_seek", {0x25be00, 0, 0, 0}, "AB", 4, "am", 'f', RET(yaw_seek(F(A), F(B), 0, c.f[0], c.f[1], c.f[2], c.f[3])), "aggz"},
+    {"yaw_seek, 2", {0, 0x3140b0, 0x445758, 0x595420}, "ABi", 4, "am", 'f', RET(yaw_seek(F(A), F(B), static_cast<int32_t>(c.i[0]), c.f[0], c.f[1], c.f[2], c.f[3])), "Daggz"},
+    {"angle_seek_rate", {0x258110, 0x310bc0, 0, 0}, "A", 5, "m", 'f', RET(angle_seek_rate(F(A), c.f[0], c.f[1], c.f[2], c.f[3], c.f[4])), "aaggz"},
+    {"rgba_pack", {0x25bfe0, 0x314548, 0, 0}, "", 4, "", 'i', M(c.ret(m::rgba_pack(c.f[0], c.f[1], c.f[2], c.f[3]))), "tttt"},
+    {"swap3_by_mask", {0x25c088, 0x3145f0, 0x445bf0, 0x595a60}, "ABCi", 0, "vvv", 0, M(m::swap3_by_mask(c.ref<uint32_t>(A), c.ref<uint32_t>(B), c.ref<uint32_t>(C), c.i[0])), "w"},
+    {"color_swap_channels", {0x25c0e8, 0x314650, 0x445c50, 0x595ac0}, "ii", 0, "", 'i', M(c.ret(m::color_swap_channels(c.i[0], c.i[1]))), "ww"},
+    {"mat3_normalize_columns", {0x25c170, 0x3146d8, 0x445cd8, 0}, "A", 0, "v", 0, M(m::mat3_normalize_columns(c.mat(A)))},
+    {"local_offset_coord", {0x25c230, 0x314798, 0x445d88, 0}, "ABCi", 0, "vrv", 'f', M(c.ret(m::local_offset_coord(V(A), c.mat(B), V(C), static_cast<int32_t>(c.i[0])))), "x"},
+    {"vec_damp_along", {0x25c2b0, 0x314818, 0x445df8, 0}, "DAB", 1, "vv", 0, M(m::vec_damp_along(V(D), V(A), V(B), c.f[0])), "t"},
 };
 
 float any_float(Random& r) {
@@ -219,6 +274,8 @@ float any_float(Random& r) {
         default: return r.real(-600.0f, 600.0f);
     }
 }
+// a distance, a speed: small, often 0
+float motion(Random& r) { return r.chance(15) ? (r.chance(30) ? -0.0f : 0.0f) : r.chance(10) ? static_cast<float>(static_cast<int32_t>(r.below(5)) - 2) : r.chance(30) ? r.real(-0.05f, 0.05f) : r.real(-4.0f, 4.0f); }
 float angle(Random& r) {
     switch (r.below(10)) {
         case 0: return 0.0f;
@@ -249,6 +306,8 @@ void fill(Random& r, char kind, int slot) {
             switch (kind) {
                 case 'u': case 'r': f[k] = r.chance(10) ? 0.0f : r.real(-1.0f, 1.0f); break;
                 case 'a': f[k] = angle(r); break;
+                case 'm': f[k] = motion(r); break;
+                case 'I': f[k] = m::vu::flt(r.chance(80) ? r.below(400) - 200 : r.next()); break;
                 case 's': f[k] = r.chance(10) ? r.real(-300.0f, 600.0f) : r.real(0.0f, 255.0f); break;
                 case 'k': f[k] = m::vu::flt(r.next()); break;
                 default: f[k] = same ? 3.0f : any_float(r); break;
@@ -274,6 +333,14 @@ void make(Random& r, const Case& k, Call& c, int g) {
     for (const char* p = k.numbers; *p != 0; ++p) switch (*p) {
             case 'v': c.f[nf++] = any_float(r); break;
             case 'a': c.f[nf++] = angle(r); break;
+            case 'm': c.f[nf++] = motion(r); break;
+            case 'g': c.f[nf++] = r.chance(5) ? 0.0f : r.chance(50) ? r.real(0.0f, 0.1f) : r.real(0.0f, 1.0f); break;
+            case 'z': c.f[nf++] = r.chance(15) ? 0.0f : r.chance(50) ? r.real(0.0f, 0.2f) : r.real(0.0f, 6.0f); break;
+            case 'N': c.i[ni++] = r.chance(80) ? 1 + r.below(200) : (r.next() | 1u); break;
+            case 'M': c.i[ni++] = c.i[0] + r.below(300); break;
+            case 'P': c.i[ni++] = 3 + r.below(6); break;
+            case 'd': c.i[ni++] = r.below(3) - 1; break;
+            case 'D': c.i[ni++] = r.below(4) - 1; break;
             case 't': c.f[nf++] = r.chance(20) ? static_cast<float>(r.below(2)) : r.real(0.0f, 1.0f); break;
             case 'u': c.f[nf++] = r.chance(10) ? (r.chance(50) ? 1.0f : -1.0f) : r.real(-1.0f, 1.0f); break;
             case 'p': c.f[nf++] = r.chance(50) ? r.real(0.001f, 3.0f) : r.real(0.1f, 3000.0f); break;
@@ -298,7 +365,7 @@ void make(Random& r, const Case& k, Call& c, int g) {
 }
 
 // recorded when the functions and the originals agreed on 20,000 cases each
-constexpr uint64_t kExpected[5] = {0, 0xa143a117f2679d0f, 0xec82c20efcccd48e, 0x142e565ba30717df, 0xf6c9f23ea186a069};
+constexpr uint64_t kExpected[5] = {0, 0x4e752f3c7ceea0c2, 0xcf45143de3519c94, 0xe9eb59831195249c, 0xe697ec42a0af4f93};
 
 uint64_t mix(uint64_t h, const void* p, size_t n) {
     const auto* b = static_cast<const uint8_t*>(p);
@@ -366,7 +433,11 @@ int main(int argc, char** argv) {
                 for (int i = 0; i < 7; ++i) cpu.set32(4 + i, static_cast<int32_t>(regs[i]));
             }
             for (int i = 0; i < k.nf; ++i) cpu.fpr[12 + i] = c.f[i];
-            if (!ee.call(k.at[g - 1], {}, gp_of(g))) {
+            constexpr uint32_t kSeed = kSlots + 4 * kSlot + 60;
+            ee_write<uint32_t>(seed_at(g), ee_read<uint32_t>(kSeed));
+            const bool ran = ee.call(k.at[g - 1], {}, gp_of(g));
+            ee_write<uint32_t>(kSeed, ee_read<uint32_t>(seed_at(g)));
+            if (!ran) {
                 std::printf("%s: the original stopped: %s\n", k.name, ee.error().c_str());
                 ++bad;
                 break;
