@@ -373,7 +373,26 @@ fields inherit strictly validated defaults from the named material's generator (
 | `rubber` | Dull low-sheen rubber | `0.78, 0.14, 0.0, 0.0, 0.04, 0.06` |
 | `pad` | Soft matte pad | `0.86, 0.08, 0.0, 0.0, 0.0, 0.0` |
 | `wood` | Dry matte-satin timber with subtle grain normal relief | `0.80, 0.14, 0.0, 0.0, 0.03, 0.12` |
+| `painted_metal` | Non-directional satin enamel / powder-coated metal (contrasts cleanly with bare brushed `metal`) | `0.44, 0.95 (f0 0.055), 0.38, 0.0, 0.40, 0.04` |
+| `hide` | Organic dual-scale mottled hide / scaled skin with subtle biological sheen | `0.62, 0.38, 0.0, 0.08 (power 3.0), 0.10, 0.14` |
 | `none` | Untouched neutral diffuse | `0.90, 0.0, 0.0, 0.0, 0.0, 0.0` |
+
+An optional shader preset JSON (`--shader-preset <file.json>` in `detail_recipe.py`) can override any subset of the
+per-generator shader defaults cleanly in data (`generator default -> preset -> material.shader -> region.shader`); when
+omitted, the default profile values above remain untouched.
+
+#### Authoring helper (`tools/skin/detail_uv_helper.py`, Step C)
+
+To author region polygons for new models without touching game texture pixels, `tools/skin/detail_uv_helper.py` takes a
+plain JSON list of UV triangles per texture (exported by each game's thin geometry extractor) and provides:
+
+- **UV-island grouping & starter polygons** (`find_uv_islands`, `--print-starters`): groups connected UV triangles into
+  islands and prints simplified convex-hull starter polygons as an authoring aid (committed specs hold simplified
+  hand-written shapes, not copies of the mesh).
+- **Wireframe plots** (`--out-plots <dir>`): renders dark-grid UV wireframe plots with labelled island bounds and
+  optional overlay of an existing spec's shapes.
+- **Coverage & overlap check** (`--check-spec <spec.json>`, `--strict`): lists any pairwise interior-overlapping shapes
+  and any UV triangles left uncovered (grouped by island).
 
 `tools/skin/detail_recipe.py` emits a standalone materials bundle via `build_materials_bundle()` (or `--materials-out` /
 `--materials-only`, which requires no texture dump and contains zero game pixels):
@@ -425,6 +444,17 @@ On the GPU, every region entry packs into two `vec4` values (32 bytes, `std430`)
   - With `material_regions 0`, frames are byte-identical to both no-mod and pre-change builds in OpenGL and Vulkan (1 player);
     with `material_regions 1`, OpenGL and Vulkan match (`mean 0.05-0.06 / 255`, `p99 = 1 / 255`) with zero new Vulkan
     validation errors.
+
+#### Built in Step C (2026-12-17): UV-island helper, new general materials, and optional shader presets
+
+- `tools/skin/detail_uv_helper.py`: geometry-only UV-island grouper, starter-polygon printer, wireframe plotter, and
+  spec coverage/overlap validator (zero game names or pixel access).
+- `tools/skin/detail_materials.py`: added general `painted_metal` (satin enamel / powder-coat micro-finish clearly
+  distinguishable from bare brushed `metal` under light) and `hide` (dual-scale Voronoi + mottle organic hide/scales)
+  generators with validated shader defaults, plus `validate_shader_preset()` for optional preset files.
+- `tools/skin/detail_recipe.py`: added `--shader-preset <file.json>` (defaults untouched when omitted).
+- `tests/skin/test_detail_layers.py`: added synthetic tests covering UV-island grouping, starter polygons, wireframe
+  plots, overlap/uncovered checks, `painted_metal`, `hide`, and `--shader-preset`.
 
 #### Native renderer contract (`rac::scene::ObjectRenderer`, ready for a later step)
 
