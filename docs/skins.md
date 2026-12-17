@@ -368,12 +368,12 @@ fields inherit strictly validated defaults from the named material's generator (
 | `fur` | Matte interior with soft sunlit velvet rim sheen | `0.88, 0.03, 0.0, 0.48 (power 2.6), 0.0, 0.0` |
 | `leather` | Broad satin dielectric specular + subtle micro-pebble normal relief | `0.44, 1.15 (f0 0.055), 0.0, 0.0, 0.45, 0.14` |
 | `cloth` | Soft matte woven fabric | `0.94, 0.02, 0.0, 0.12 (power 3.6), 0.0, 0.0` |
-| `metal` | Metallic specular + warm sunlit sky reflection | `0.30, 1.05, 0.92, 0.0, 0.95, 0.05` |
+| `metal` | Brushed metallic specular + warm sunlit sky reflection | `0.36, 1.25, 0.90, 0.0, 1.15, 0.05` |
 | `gloss` | Sharp glossy dielectric catchlight + upper-sky sheen (eyes, lenses) | `0.15, 1.50 (f0 0.07), 0.0, 0.0, 0.85, 0.0` |
 | `rubber` | Dull low-sheen rubber | `0.78, 0.14, 0.0, 0.0, 0.04, 0.06` |
 | `pad` | Soft matte pad | `0.86, 0.08, 0.0, 0.0, 0.0, 0.0` |
 | `wood` | Dry matte-satin timber with subtle grain normal relief | `0.80, 0.14, 0.0, 0.0, 0.03, 0.12` |
-| `painted_metal` | Non-directional satin enamel / powder-coated metal (contrasts cleanly with bare brushed `metal`) | `0.44, 0.95 (f0 0.055), 0.38, 0.0, 0.40, 0.04` |
+| `painted_metal` | Non-directional satin enamel / powder-coated metal (contrasts cleanly with bare brushed `metal`) | `0.52, 0.85 (f0 0.05), 0.25, 0.0, 0.30, 0.03` |
 | `hide` | Organic dual-scale mottled hide / scaled skin with subtle biological sheen | `0.62, 0.38, 0.0, 0.08 (power 3.0), 0.10, 0.14` |
 | `none` | Untouched neutral diffuse | `0.90, 0.0, 0.0, 0.0, 0.0, 0.0` |
 
@@ -429,6 +429,12 @@ On the GPU, every region entry packs into two `vec4` values (32 bytes, `std430`)
   table.
 - Smooth skinned world-space normals (`vShNorm`, Vulkan `location = 5`) are passed from the moby vertex shader so fur
   rims, leather highlights, and eye catchlights curve cleanly across low-polygon meshes without faceted triangle edges.
+  Regions with `normal_strength > 0` perturb the normal using four symmetric texture-space luminance taps sampled from
+  the model's own texture array (`uTex`, respecting wrap mode, array layer, and replaced-texture dimensions) at the
+  isotropic mip level derived from explicit UV gradients taken outside any branch, spaced by at least one mip-texel and
+  one pixel and faded with distance. Specular anti-aliasing widens roughness (`rough_aa = sqrt(rough^2 + aa_var)`) from
+  both geometric normal curvature (`dFdx/dFdy` of the smooth normal) and micro-bump / sub-pixel grain variance, feeding
+  the same widened roughness to both direct specular and environment reflection.
 - **Precedence with level light files**: editor preview (`uEmis[s].w > 0`) always wins; for pixels with `rid > 0`,
   per-region shading replaces a coarse whole-texture `material moby` line while `sh_glow` preserves any `emissive`/`glow`
   on `uEmis[s]`; unmasked pixels (`rid == 0`) fall back to the level light file (`sh_emissive` + `sh_material`).
