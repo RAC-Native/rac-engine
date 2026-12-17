@@ -1,0 +1,82 @@
+# Multiplayer in a game: what the engine has, what a game gives
+
+For whoever brings online play to another game of the series. RAC1 has it all (its `docs/multiplayer-modes.md` and
+`docs/multiplayer-menus.md` say how it plays); this page says what of it is the engine's, what the game must give, and what
+is still in RAC1's files although it is nobody's in particular. State of 17 December 2026.
+
+## 1. What the engine has (`rac::net`)
+
+| what | where |
+|---|---|
+| sessions, channels, encryption, relay, hole punching, LAN list, codes | `session.h`, `endpoint.h`, `relay.h`, `lan.h`, `code.h` ([online.md](online.md)) |
+| the same inputs on every machine, checksums, joining a running game, rooms | `lockstep.h` |
+| progress shared by events, who is where | `progress.h`, `presence.h` |
+| one player's input for a tick; the state in pages, its hash, its transfer | `pad_record.h`, `state_sync.h` |
+| which player has which slot, the death countdown | `coop.h` |
+| the lobby as a state machine (host, join, rows, start) | `lobby.h` |
+| **a game's lobby: open to friends, the lobby before the game, the online list, the start together, joining again** | `game_lobby.h` (new; RAC1 plays on it) |
+| the on-screen keyboard's keys and text | `text_pad.h` |
+
+## 2. The lobby: `GameLobbyHooks`
+
+Make one `GameLobby` with these, call `reset()` once its `name`, `relay` and `drop_in` are set, and `frame()` once per host
+frame. The menus read its fields and call its actions. RAC1's are in `src/game/net/net_lobby.cpp`, about 40 lines.
+
+| hook | what it answers or does |
+|---|---|
+| `config(relay, drop_in)` | the `LobbyConfig`: the game's id, its build, its capabilities. Two of them keep different builds apart: `sim:<id>` (a hash of the simulation's sources, made at each build) and `progress:<game>-<version>` |
+| `settings(s)` | the game's own switches in the settings (`enhancements_off`) |
+| `on_title`, `level`, `level_name(l)` | where this machine is |
+| `server_override` | a server instead of the player's choice (tests); an empty string: no list |
+| `log(line)` | a line for the log |
+| `play_start(session, settings)`, `play_stop`, `play_active`, `play_pump` | the game's play over the session (section 3) |
+| `hold(on)`, `quiet`, `quiet_frames` | the game's frames held with the picture kept; in play, with no load, scene or dialog |
+| `go(level)`, `there` | this machine taken to the host's level, from the title too |
+| `travelling`, `travel_done`, `host_level` | after a running game refused it for its level; where the host plays (free mode) |
+| `hold_host(us)` | how long the host waits for the guests' first requests after a start together |
+
+The settings' bytes are `GameSettings` (driver, drop-in, enhancements off, independent, synced; then the lobby's level,
+Start, level now). They are the same for every game, so the modes are too: **Co-op** (heroes, synced), **Shared** (free),
+**Separate** (free, independent).
+
+## 3. The play: what a game must be able to do
+
+Not behind one interface yet: in RAC1 these are calls out of `net_play.cpp`. A new game needs each of them whatever form
+the interface takes, and can write them before it exists.
+
+| need | RAC1's | for |
+|---|---|---|
+| the simulation's memory as pages, with the native modules' copies flushed and taken back | `sim_state::flush / import / epoch` | every mode |
+| a hash of it without what differs by machine (the settings, the window, the sound driver's) | `state_hash` | every mode |
+| the pad and the host's extra inputs read once per game frame, and replaced by the agreed ones | `g_host_pad_packet`, `advanced_host_input` | every mode |
+| the clock, the random numbers, the frame rate and the disc reads the same on every machine | `g_host_clock_fixed`, `ee_thread`, `snd989_iop_net_reset` | every mode |
+| enhancements that change the simulation: the host's on every machine, put back afterwards | `advanced_net_begin / _end` | every mode |
+| several heroes in a level, each with his pad, camera, inventory and menu | `players.cpp` (`players_net`, `_net_packet`, `_net_present`, `_run_as`) | Co-op, rooms |
+| what a player brings with him, as bytes | `players_own_part`, `players_set_part` | joining, saving as a guest |
+| one hero left alone in the level | `players_go_alone` | leaving a room |
+| a level change, from play and from the title | `level_change_request`, `boot_skip_to` | all |
+| the campaign's progress as (kind, id, value), seen and applied | `progress_map.cpp` | Shared |
+| the Vendor and the pause menu without stopping the world, their changes sent as actions | `free_vendor.cpp`, `room_menu.cpp` | Shared |
+| the end of the game for everyone | `credits_start_tr`, the end menu's answer | Shared |
+
+## 4. What is still in RAC1 and is not RAC1's
+
+Read on RAC1 dev a769b538. "Plain" means that the code touches no game memory, or only through a call that would become a hook.
+
+| RAC1's file | lines | state |
+|---|---|---|
+| `net_lobby.cpp` | 558 | **moved**: `game_lobby.h`; RAC1 keeps its hooks |
+| `mp_page.cpp`: the Join list (LAN, online and recent games as one, why it is empty), the Lobby page's rows and words, the keyboard's use, the banners, the saved names and recent games | about 700 of 1,639 | plain; next. The texts (`mp_texts`) are five languages for the same menus: they can move with it |
+| `net_play.cpp`: the rooms (who forms one, who joins it, when it ends), the numbered events applied at a tick, the pacing, the link watch, the keepalive thread | about 700 of 2,624 | plain, but written around one big state structure: to take apart first |
+| `net_play.cpp`: the start, serving a joining machine, the state given again after a desync, the travel to the host's level | about 900 | the same for every game; needs section 3 as an interface (`NetGame`) |
+| `mp_page.cpp`: the old ImGui page | about 250 | tests only; not worth moving |
+| `mp_menu.cpp` | 1,081 | RAC1's: it builds pages of RAC1's menu format. The order of the pages is common and is described in RAC1's `multiplayer-menus.md` 11 and 12 |
+| `players.cpp`, `progress_map.cpp`, `free_vendor.cpp`, `room_menu.cpp` | 5,942 | RAC1's: another game writes its own against section 3 |
+
+Order: the Join list and the Lobby page's model, then the rooms and events, then `NetGame`. Each step: the engine's tests for
+the moved part, then RAC1's same runs with 0 desyncs.
+
+## 5. Proof
+
+`tests/net/test_game_lobby.cpp`: two lobbies with a toy game on the simulated network (start together, nobody waited for in
+free mode, a missing guest let go after a minute and joining again, a game opened alone).
