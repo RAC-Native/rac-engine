@@ -51,6 +51,13 @@ struct LockstepConfig {
     uint8_t room_host = kHostMember;     // the member that completes the room's ticks (its first)
     std::vector<uint8_t> room_members{};  // the members at the room's start, its host among them
     bool room_join = false;              // this machine enters the room running: it waits for the room host's slot event
+    // the guests' lead follows the network (online.md 9.31): the host raises a guest's, a tick at a time up to this many, while
+    // the stream keeps waiting for that guest's inputs, and lowers it again when they come early for long. The lead is only
+    // when a machine's inputs are given: the stream and the simulation do not know of it. 0: always `lead`
+    uint32_t max_lead = 0;
+    // advance() sends what was submitted before it at once (online.md 9.31), for a game that submits and then advances in its
+    // frame; false: at the next updates, as before (rollback's, which advances inside its update)
+    bool send_at_once = false;
 };
 
 // a member's slots joined the stream at `tick` (drop-in): its records are zeros before it, its own from it, on every machine
@@ -76,11 +83,13 @@ public:
     const std::string& error() const { return error_; }
 
     uint32_t tick() const { return tick_; }              // the next tick advance() gives
+    uint32_t lead() const { return lead_; }              // ticks of input given ahead of tick() now (max_lead: it changes)
     uint32_t input_tick() const { return input_tick_; }  // the tick the next submit() is for
-    bool needs_input() const { return !awaiting_ && !local_slots_.empty() && input_tick_ <= tick_ + config_.lead; }
+    bool needs_input() const { return !awaiting_ && !local_slots_.empty() && input_tick_ <= tick_ + lead_; }
     size_t slot_count() const { return slots_; }         // inputs are slot_count() * input_size bytes, by slot
 
     // this machine's players' inputs for input_tick(): local_count() records of input_size, by local index
+    // (once a tick; with max_lead, while needs_input(): a lead that grew asks for one more)
     bool submit(const void* inputs);
     size_t local_count() const { return local_slots_.size(); }
     const std::vector<uint8_t>& local_slots() const { return local_slots_; }  // this machine's slots, by local index
@@ -142,6 +151,15 @@ private:
         uint32_t next_needed;                 // the first tick of its inputs not yet here
         uint32_t acked;                       // the first complete tick it does not have
         uint32_t next_checksum = 0;           // the first tick it has not reported a hash for (they come in order, once each)
+        // its lead (max_lead; pace_remotes)
+        uint32_t lead = 0;
+        uint64_t late_since = 0;              // the stream waits for its inputs from this time (0: it does not)
+        uint64_t late_at = 0;                 // the last time counted
+        uint32_t late = 0;                    // the times it did in this window, and the windows with one (bit 0: the last)
+        uint32_t late_windows = 0;
+        uint64_t window_from = 0, quiet_from = 0;
+        uint64_t quiet_for = 0;               // how long a quiet spell lowers the lead: longer each time that was too soon
+        uint64_t lowered_at = 0;
         bool gone = false;
         uint32_t gone_from = 0;               // ticks from here: zero inputs
     };
@@ -153,6 +171,7 @@ private:
     void send_inputs();
     uint64_t send_signature() const;
     void trim();
+    void pace_remotes(bool waiting);
 
     Session& session_;
     LockstepConfig config_;
@@ -162,6 +181,7 @@ private:
     std::vector<uint8_t> local_slots_;
     uint32_t tick_ = 0;
     uint32_t input_tick_ = 0;
+    uint32_t lead_ = 0;
     std::map<uint32_t, std::vector<uint8_t>> complete_;  // ticks whose every input is known
     uint32_t complete_upto_ = 0;                         // the first tick not complete here
     std::map<uint32_t, std::vector<uint8_t>> own_;       // this machine's submitted records (a guest's: until acked)
