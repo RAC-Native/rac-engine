@@ -369,11 +369,13 @@ def _rasterise_one_feature(
             sd = _dist_to_rounded_rect(gx, gy, 0.5 * (x0 + x1), 0.5 * (y0 + y1), 0.5 * abs(x1 - x0), 0.5 * abs(y1 - y0), cr)
         elif "points" in feat:
             pts_uv = feat["points"]
-            if not isinstance(pts_uv, list) or len(pts_uv) < 3:
-                raise ValueError(f"{ctx}: polygon bezel requires >= 3 'points'")
+            closed = bool(feat.get("closed", True))
+            min_pts = 3 if closed else 2
+            if not isinstance(pts_uv, list) or len(pts_uv) < min_pts:
+                raise ValueError(f"{ctx}: {'polygon' if closed else 'open'} bezel requires >= {min_pts} 'points'")
             smooth = bool(feat.get("smooth", False))
             curve_steps = int(feat.get("curve_steps", 8))
-            pts_exp = expand_polyline_uv(pts_uv, smooth=smooth, closed=True, steps=curve_steps)
+            pts_exp = expand_polyline_uv(pts_uv, smooth=smooth, closed=closed, steps=curve_steps)
             pts_px = [(u * w, v * h) for u, v in pts_exp]
             xs_all = [p[0] for p in pts_px]
             ys_all = [p[1] for p in pts_px]
@@ -381,9 +383,12 @@ def _rasterise_one_feature(
             if box is None:
                 return
             sy, sx, gx, gy = box
-            ud, _ = _dist_to_polyline(gx, gy, pts_px, closed=True)
-            inside = _point_in_polygon(gx, gy, pts_px)
-            sd = np.where(inside, -ud, ud)
+            ud, _ = _dist_to_polyline(gx, gy, pts_px, closed=closed)
+            if closed:
+                inside = _point_in_polygon(gx, gy, pts_px)
+                sd = np.where(inside, -ud, ud)
+            else:
+                sd = ud
         else:
             raise ValueError(f"{ctx}: requires 'center'+'radius'/'radii', 'rect', or 'points'")
 

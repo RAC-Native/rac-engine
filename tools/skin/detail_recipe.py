@@ -29,7 +29,7 @@ if str(HERE) not in sys.path:
 
 from detail_features import rasterise_features  # noqa: E402
 from detail_mask import (  # noqa: E402
-    build_aux_rgba,
+    build_aux_rg,
     expand_shape_polygon,
     mask_to_rgba,
     rasterise_texture,
@@ -511,7 +511,7 @@ def build_materials_bundle(
             mask_rel = f"masks/{key}.png"
             Image.fromarray(region_map, mode="L").save(out_dir / mask_rel, compress_level=6)
             aux_rel = f"aux/{key}.png"
-            aux_img = build_aux_rgba(region_map, shape_map, shape_flows, height_delta=height_delta, border_radius_px=2)
+            aux_img = build_aux_rg(region_map, height_delta=height_delta, border_radius_px=2)
             aux_img.save(out_dir / aux_rel, compress_level=6)
             textures_out[key] = {
                 "label": label,

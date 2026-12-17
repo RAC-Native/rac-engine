@@ -599,6 +599,14 @@ class DetailLayersTest(unittest.TestCase):
                                 "width": 0.022,
                                 "depth": -0.45,
                             },
+                            {
+                                "name": "open_mirror_bezel",
+                                "kind": "bezel",
+                                "closed": False,
+                                "points": [[0.12, 0.10], [0.20, 0.10], [0.20, 0.18], [0.12, 0.18]],
+                                "width": 0.010,
+                                "depth": 0.72,
+                            },
                         ],
                     }
                 },
@@ -627,28 +635,28 @@ class DetailLayersTest(unittest.TestCase):
             # Seam pixel at (u=0.30, v=0.25 -> pixel 77, 64) must have non-zero thin shading.
             self.assertGreater(int(dark_rgba[64, 77, 3]), 15)
 
-            # Materials bundle emits aux/<hash>.png with height (R), flow (G,B), and soft-border flag (A).
+            # Materials bundle emits compact 2-channel LA aux/<hash>.png: L=height, A=soft-border flag.
             mat_dir = root / "mats"
             manifest = json.loads(detail_recipe.build_materials_bundle([spec_p], mat_dir).read_text(encoding="utf-8"))
             tex_m = manifest["textures"]["cafebabe11223344"]
             self.assertEqual(tex_m["aux"], "aux/cafebabe11223344.png")
-            aux = np.asarray(Image.open(mat_dir / tex_m["aux"]).convert("RGBA"))
-            self.assertEqual(aux.shape, (256, 256, 4))
+            aux_im = Image.open(mat_dir / tex_m["aux"])
+            self.assertEqual(aux_im.mode, "LA")
+            aux = np.asarray(aux_im)
+            self.assertEqual(aux.shape, (256, 256, 2))
 
             # Height channel: plain chrome pixel is flat (128); seam is recessed (<100); rivet center is raised (>165).
             self.assertEqual(int(aux[36, 56, 0]), 128)
             self.assertLess(int(aux[64, 77, 0]), 100)
             self.assertGreater(int(aux[int(0.36 * 256), int(0.18 * 256), 0]), 165)
 
-            # Flow channel: chrome (0 deg -> G=255, B=128) vs plush fur (90 deg -> G=128, B=255).
-            self.assertGreater(int(aux[36, 56, 1]), 245)
-            self.assertAlmostEqual(int(aux[36, 56, 2]), 128, delta=2)
-            self.assertAlmostEqual(int(aux[int(0.72 * 256), int(0.50 * 256), 1]), 128, delta=2)
-            self.assertGreater(int(aux[int(0.72 * 256), int(0.50 * 256), 2]), 245)
+            # Open bezel (closed=False) draws its right edge (u=0.20, v=0.14) and leaves the open left edge (u=0.12, v=0.14) flat (128).
+            self.assertGreater(int(aux[int(0.14 * 256), int(0.20 * 256), 0]), 165)
+            self.assertEqual(int(aux[int(0.14 * 256), int(0.12 * 256), 0]), 128)
 
             # Soft-border channel: deep interior is 255, boundary between chrome (u~0.51) and trim (u=0.52) has 0.
-            self.assertEqual(int(aux[36, 56, 3]), 255)
-            self.assertEqual(int(aux[64, int(0.52 * 256), 3]), 0)
+            self.assertEqual(int(aux[36, 56, 1]), 255)
+            self.assertEqual(int(aux[64, int(0.52 * 256), 1]), 0)
 
             # New shader params present and well-separated.
             by_name = {r["name"]: r["shader"] for r in tex_m["regions"]}

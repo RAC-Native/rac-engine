@@ -292,6 +292,45 @@ def mask_to_rgba(region_map: np.ndarray) -> Image.Image:
     return Image.fromarray(rgba, mode="RGBA")
 
 
+def build_aux_rg(
+    region_map: np.ndarray,
+    height_delta: np.ndarray | None = None,
+    border_radius_px: int = 2,
+) -> Image.Image:
+    """Build the compact 2-channel LA auxiliary map packed alongside a region mask
+    (uploaded as RG8 on the GPU, halving VRAM with full height and border sharpness):
+      L (R on GPU) = signed height (128 = flat, < 128 recessed, > 128 raised)
+      A (G on GPU) = region-interior flag (255 deep inside a region, 0 within
+                     border_radius_px of a boundary between different region IDs)
+    """
+    h, w = region_map.shape
+    la = np.empty((h, w, 2), dtype=np.uint8)
+
+    if height_delta is None:
+        la[..., 0] = 128
+    else:
+        la[..., 0] = np.clip(np.rint(128.0 + height_delta * 120.0), 0, 255).astype(np.uint8)
+
+    if border_radius_px <= 0:
+        la[..., 1] = 255
+    else:
+        near_border = np.zeros((h, w), dtype=bool)
+        padded = np.pad(region_map, border_radius_px, mode="edge")
+        for dy in range(-border_radius_px, border_radius_px + 1):
+            for dx in range(-border_radius_px, border_radius_px + 1):
+                if dx == 0 and dy == 0:
+                    continue
+                if dx * dx + dy * dy > border_radius_px * border_radius_px + 1:
+                    continue
+                ys = border_radius_px + dy
+                xs = border_radius_px + dx
+                nbr = padded[ys:ys + h, xs:xs + w]
+                near_border |= (nbr != region_map)
+        la[..., 1] = np.where(near_border, 0, 255).astype(np.uint8)
+
+    return Image.fromarray(la, mode="LA")
+
+
 def build_aux_rgba(
     region_map: np.ndarray,
     shape_map: np.ndarray,
