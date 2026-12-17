@@ -131,6 +131,31 @@ int main(int argc, char** argv) {
         check(hi::device_inputs(back, hi::PadControl::kCross, kbm).front().code == hi::KEY_Z, "the key taken from Cross: Cross gets L2's");
         std::filesystem::remove_all(argv[1], ec);
     }
+    {  // the chat's key: only where a game has a chat, T, changed as the others, and not taken from a control that has T already
+        const auto key = [](int code) { return hi::HostInput{hi::InputKind::kKey, code, 1}; };
+        const auto chat = [](const hi::Bindings& b) { return b.map[static_cast<std::size_t>(hi::PadControl::kChat)]; };
+        hi::set_game({});
+        check(chat(hi::default_bindings()).empty() && hi::bindings_to_text(hi::default_bindings()).find("chat") == std::string::npos,
+              "no chat's key unless the game has a chat");
+        hi::Game g;
+        g.chat = true;
+        hi::set_game(g);
+        hi::Bindings b = hi::default_bindings();
+        hi::HostState s;
+        s.keys[hi::KEY_T] = true;
+        check(hi::control_held(b, hi::PadControl::kChat, s) && hi::compute(b, s).held == 0, "T is the chat's, nothing of the pad's");
+        check(chat(hi::bindings_from_text("cross = key:space\n")) == std::vector{key(hi::KEY_T)}, "a file from before the chat: T");
+        check(chat(hi::bindings_from_text("cross = key:t\n")).empty(), "a file from before the chat that uses T: left to its control");
+        check(chat(hi::bindings_from_text("chat = key:y\n")) == std::vector{key(hi::KEY_Y)} && chat(hi::bindings_from_text("chat =\n")).empty(),
+              "the file's key, or none");
+        hi::Remapper r;
+        r.begin(hi::kChatRow, kbm);
+        hi::HostState press;
+        press.keys[hi::KEY_Y] = true;
+        for (int i = 0; i < 5; ++i) r.frame(b, idle);
+        for (int i = 0; i < 5; ++i) r.frame(b, press);
+        check(chat(b) == std::vector{key(hi::KEY_Y)}, "the Controls page changes it");
+    }
     std::printf("%s\n", g_failed == 0 ? "all passed" : "FAILED");
     return g_failed == 0 ? 0 : 1;
 }

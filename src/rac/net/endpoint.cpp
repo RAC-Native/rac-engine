@@ -45,6 +45,7 @@ bool type_agreed(const Negotiation& n, uint32_t type) {
     if (type >= kFirstProgressMessageType && type <= kLastProgressMessageType) return n.version_of(kCapabilityProgress) != 0;
     if (type >= kFirstPresenceMessageType && type <= kLastPresenceMessageType) return n.version_of(kCapabilityPresence) != 0;
     if (type == kStartGateMessageType) return n.version_of(kCapabilityStartGate) != 0;
+    if (type >= kFirstChatMessageType && type <= kLastChatMessageType) return n.version_of(kCapabilityChat) != 0;
     if (type >= kFirstServiceMessageType && type <= kLastServiceMessageType) return n.version_of(kCapabilityLockstep) != 0;
     return false;
 }

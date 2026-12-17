@@ -41,6 +41,7 @@ enum class PadControl : uint8_t {
     kLeftStickLeft, kLeftStickRight, kLeftStickUp, kLeftStickDown,
     kRightStickLeft, kRightStickRight, kRightStickUp, kRightStickDown,
     kNextItem, kPrevItem,
+    kChat,  // (Game::chat: opens the multiplayer chat's field; nothing of the pad's)
     kCount
 };
 constexpr int kControlCount = static_cast<int>(PadControl::kCount);
@@ -87,6 +88,7 @@ struct Bindings {
 struct Game {
     std::array<const char*, kControlCount> actions{};  // what each control does in it, where known (nullptr: nothing said)
     void (*defaults)(Bindings& b) = nullptr;           // its changes to the defaults here (nullptr: none)
+    bool chat = false;                                 // it has the chat's key (kChat): its line in the file, T unless changed
     bool vibration = false;                            // it scales the rumble by Bindings::vibration: the file has its line
 };
 void set_game(const Game& game);
@@ -148,6 +150,8 @@ extern HostState g_player_state[kPlayers + 1];
 extern int g_keyboard_player;
 extern int g_player_idle;
 
+// Whether one of a control's inputs is pressed (kChat's: compute says nothing of it)
+bool control_held(const Bindings& b, PadControl c, const HostState& s);
 // How much an input is pressed, 0..1.
 float input_value(const HostInput& in, const HostState& s, const Bindings& b);
 // `direct`: the mouse's movement bound to the right stick given as look_* / aim_* instead of a stick deflection (the
@@ -196,6 +200,7 @@ struct RemapRow {
     int count;
 };
 constexpr int kRemapRowCount = 17;  // (15 and 16: the next / previous weapon)
+constexpr int kChatRow = 17;        // (after them, for a game with Game::chat: the chat's key)
 const RemapRow& remap_row(int i);
 
 // The pad's face labels: the database's names are positions (a = bottom); shown as the pad's own names
