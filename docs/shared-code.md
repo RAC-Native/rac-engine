@@ -53,10 +53,13 @@ target_link_libraries(rac_gs_gpu PUBLIC rac::ps2)
 ```
 
 The generators: `vu2cpp.py`, `vu2cpp_fast.py`, `r5900dis.py` go; `gen_vu.py` puts `engine/tools/codegen` on its path and sets
-`vu2cpp.CYCLES = True` before it makes anything; `recomp.py` imports the same two.
+`vu2cpp.CYCLES = True` before it makes anything; `recomp.py` imports the same two (for an
+OPMSUB into vf0 its output has `macw(...)` where it had `const uint32_t r1 = macw(...)`, `r1` read by nobody).
 
 `src/formats/wad_lz` goes, and of `level_core` all but `read_level_core` (it fills `index`, `gs_ram`, `data` and calls
-`parse_level_core`): the engine keeps a palette as stored, so its users read it with `palette_colour`. `mrp_textures` is another layout of
+`parse_level_core`): the engine keeps a palette as stored, so its users read it with `palette_colour`. `runtime/mrp/world_assets.h` declares
+`rac2::formats::Texture` ahead, now `rac::formats::Texture`, and its sizes have 32 bits: `texture_assets.cpp` casts what it gives `std::max`
+to int, as `gs_core.cpp` does. `mrp_textures` is another layout of
 the same file: the setup would have to make the files again.
 
 How it was checked: `tests/ps2_rac2`, 40,000 random VU programs and as many EE ones, the same at every step as RAC2's own sources
