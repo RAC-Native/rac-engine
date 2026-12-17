@@ -256,15 +256,22 @@ data file (and optionally hand-painted PNG layers), never new generator code:
 Three model-agnostic Python scripts (`numpy` and `Pillow`) generate region masks, procedural layers, and `skin.json`
 from JSON data files without reading any game pixels:
 
-- `tools/skin/detail_mask.py`: rasterises normalised `[0, 1]` UV polygons into flat RGBA masks (`R = G = B = region_id`,
-  `A = 255`), applies background-only mipmap padding (`pad_uv`) that never overwrites neighbouring islands, and computes
-  interior distance fields for smooth edge feathering.
-- `tools/skin/detail_materials.py`: registered library of named material generators with strict parameter validation and
+- `tools/skin/detail_mask.py`: rasterises normalised `[0, 1]` UV polygons (including optional smooth centripetal
+  Catmull-Rom curves via `"smooth": true`) into flat RGBA masks (`R = G = B = region_id`, `A = 255`), applies
+  background-only mipmap padding (`pad_uv`) that never overwrites neighbouring islands, computes interior distance fields
+  for smooth edge feathering, and packs the RGBA8 auxiliary map (`aux/<hash>.png`: height, anisotropic flow direction,
+  and soft region-border flag).
+- `tools/skin/detail_features.py`: analytic signed-distance rasteriser for hand-placed UV vector features (`seam`,
+  `groove`, `crease`, `panel_edge`, `bezel`, `strap_edge`, `rivet`, `bolt`, `screw`, `louver`, `vent`, `stitch`, `fold`).
+  Outputs a signed height field into `aux/<hash>.png` so edges catch light in the shader, plus optional thin recess/rim
+  shading overlays that leave plain surfaces completely transparent.
+- `tools/skin/detail_materials.py`: registered library of named material generators (including `polished_metal`, which
+  adds zero colour grain so smooth metal stays 100 % original upscaled colour) with strict parameter validation and
   deterministic seeds. Unknown material names, unknown parameters, or out-of-range values fail immediately with a clear
   error.
 - `tools/skin/detail_recipe.py`: reads one or more `--spec <file.json>` data files, validates and builds all masks,
-  procedural layers, explicit UV `seam_lines`, and optional hand-painted PNG `hand_layers`, then calls `make_layers.py`
-  to emit `skin.json`.
+  auxiliary maps, vector drawn features, procedural layers, explicit UV `seam_lines`, and optional hand-painted PNG
+  `hand_layers`, then calls `make_layers.py` to emit `skin.json`.
 
 #### Data file format
 
@@ -325,6 +332,7 @@ from JSON data files without reading any game pixels:
 |---|---|---|
 | `none` | Untouched smooth matte region (e.g. mouth); reserves region ID in mask for renderer materials | none |
 | `gloss` | Untouched smooth glossy dielectric surface (e.g. eyes, lenses); no texture overlay, sharp glossy shader defaults | none |
+| `polished_metal` | Untouched smooth polished/chromed metal; zero colour grain, relies on polished-metal shader and drawn features | `flow_deg` |
 | `fur` | Short, fine directional hair strands with low large-scale contrast and smooth edge fade | `flow_deg`, `strength`, `strand_length`, `strand_width`, `warp_amp`, `macro_weight`, `contrast`, `opacity`, `edge_fade_px`, `fade_shape_edges` |
 | `leather` | Isotropic jittered Voronoi organic micro-pebble grain, low contrast, opt-in contour seams | `flow_deg`, `strength`, `grain_size`, `macro_variation`, `contrast`, `opacity`, `edge_fade_px`, `contour_seams`, `seam_*` |
 | `cloth` | Diagonal twill/canvas weave with organic slub, soft drape folds, opt-in contour seams | `flow_deg`, `strength`, `weave_period`, `fold_weight`, `contrast`, `opacity`, `edge_fade_px`, `contour_seams`, `seam_*` |
@@ -363,19 +371,20 @@ fields inherit strictly validated defaults from the named material's generator (
 }
 ```
 
-| Material | Default look | Key defaults (`roughness`, `specular`, `metallic`, `rim_sheen`, `env_strength`, `normal_strength`) |
+| Material | Default look | Key defaults (`roughness`, `specular`, `metallic`, `rim_sheen`, `env_strength`, `normal_strength`, `fur_weight`, `wrap_light`, `aniso_strength`, `height_strength`) |
 |---|---|---|
-| `fur` | Matte interior with soft sunlit velvet rim sheen | `0.88, 0.03, 0.0, 0.48 (power 2.6), 0.0, 0.0` |
-| `leather` | Broad satin dielectric specular + subtle micro-pebble normal relief | `0.44, 1.15 (f0 0.055), 0.0, 0.0, 0.45, 0.14` |
-| `cloth` | Soft matte woven fabric | `0.94, 0.02, 0.0, 0.12 (power 3.6), 0.0, 0.0` |
-| `metal` | Brushed metallic specular + warm sunlit sky reflection | `0.36, 1.25, 0.90, 0.0, 1.15, 0.05` |
-| `gloss` | Sharp glossy dielectric catchlight + upper-sky sheen (eyes, lenses) | `0.15, 1.50 (f0 0.07), 0.0, 0.0, 0.85, 0.0` |
-| `rubber` | Dull low-sheen rubber | `0.78, 0.14, 0.0, 0.0, 0.04, 0.06` |
-| `pad` | Soft matte pad | `0.86, 0.08, 0.0, 0.0, 0.0, 0.0` |
-| `wood` | Dry matte-satin timber with subtle grain normal relief | `0.80, 0.14, 0.0, 0.0, 0.03, 0.12` |
-| `painted_metal` | Non-directional satin enamel / powder-coated metal (contrasts cleanly with bare brushed `metal`) | `0.52, 0.85 (f0 0.05), 0.25, 0.0, 0.30, 0.03` |
-| `hide` | Organic dual-scale mottled hide / scaled skin with subtle biological sheen | `0.62, 0.38, 0.0, 0.08 (power 3.0), 0.10, 0.14` |
-| `none` | Untouched neutral diffuse | `0.90, 0.0, 0.0, 0.0, 0.0, 0.0` |
+| `fur` | Dedicated fur shading: soft wrapped light, Kajiya-Kay hair-flow sheen, subtle root darkening, scattered outline rim | `0.84, 0.14, 0.0, 0.72 (power 2.1), 0.0, 0.0, 1.0, 0.48, 0.72, 0.25` |
+| `leather` | Broad satin dielectric specular + subtle micro-pebble normal relief + crisp stitched feature relief | `0.42, 1.25 (f0 0.058), 0.0, 0.0, 0.52, 0.10, 0.0, 0.0, 0.0, 1.05` |
+| `cloth` | Soft matte woven fabric with gentle wrap | `0.94, 0.02, 0.0, 0.12 (power 3.6), 0.0, 0.0, 0.0, 0.10, 0.0, 0.85` |
+| `metal` | Brushed metallic specular with anisotropic sheen along brush flow | `0.32, 1.35, 0.92, 0.0, 1.25, 0.02, 0.0, 0.0, 0.35, 0.95` |
+| `polished_metal` | Smooth mirror-like chromed metal with sliding runtime sky/ground reflection bands (zero colour grain) | `0.16, 1.60, 0.96, 0.0, 1.45, 0.0, 0.0, 0.0, 0.0, 1.00` |
+| `gloss` | Sharp glossy dielectric catchlight + upper-sky sheen (eyes, lenses) | `0.10, 1.65 (f0 0.075), 0.0, 0.0, 0.85, 0.0, 0.0, 0.0, 0.0, 0.85` |
+| `rubber` | Dull low-sheen rubber | `0.78, 0.14, 0.0, 0.0, 0.04, 0.06, 0.0, 0.0, 0.0, 0.85` |
+| `pad` | Soft matte pad | `0.86, 0.08, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.65` |
+| `wood` | Dry matte-satin timber with subtle grain normal relief | `0.80, 0.14, 0.0, 0.0, 0.03, 0.10, 0.0, 0.0, 0.0, 0.85` |
+| `painted_metal` | Non-directional satin enamel / powder-coated metal (contrasts cleanly with bare `polished_metal` / `metal`) | `0.50, 0.85 (f0 0.05), 0.25, 0.0, 0.30, 0.02, 0.0, 0.0, 0.0, 0.95` |
+| `hide` | Organic dual-scale mottled hide / scaled skin with subtle biological sheen | `0.62, 0.38, 0.0, 0.08 (power 3.2), 0.10, 0.12, 0.0, 0.08, 0.0, 0.85` |
+| `none` | Untouched neutral diffuse | `0.90, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.60` |
 
 An optional shader preset JSON (`--shader-preset <file.json>` in `detail_recipe.py`) can override any subset of the
 per-generator shader defaults cleanly in data (`generator default -> preset -> material.shader -> region.shader`); when
@@ -402,11 +411,15 @@ plain JSON list of UV triangles per texture (exported by each game's thin geomet
 - `masks/<hash>.png`: single-channel 8-bit greyscale (`L`) PNGs storing flat region IDs (`0..255`), rasterised at the
   detail layers' scale by default (configurable via `--mask-scale`, e.g. `1` or `4`) with background-only `pad_uv`
   dilation and no mipmaps.
+- `aux/<hash>.png` (optional): RGBA8 mipmapped auxiliary map carrying drawn-feature height (`R`, `128` = flat),
+  anisotropic hair/brush flow direction (`G/B` = `0.5 + 0.5 * (cos, sin)`), and a soft region-border interior flag (`A`,
+  `255` deep inside a region, `0` within 2 texels of a boundary between different regions).
 
-On the GPU, every region entry packs into two `vec4` values (32 bytes, `std430`):
+On the GPU, every region entry packs into three `vec4` values (48 bytes, `std430`, `vec4 uRegMat[768]`, 12 KB):
 
 - `p0`: `(roughness, specular, metallic, rim_sheen)`
 - `p1`: `(rim_power, env_strength, normal_strength, f0)`
+- `p2`: `(fur_weight, wrap_light, aniso_strength, height_strength)` (all continuous so parameters blend smoothly across soft region borders)
 
 #### Built in RAC1's current MRP moby renderer (`mrp_moby_renderer.cpp` + `mrp_materials_glsl.inc`)
 
