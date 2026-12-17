@@ -52,6 +52,10 @@ using Trig = math::Trig<math::Programs::Second>;  // RAC3, Deadlocked; First in 
 - In place of a recompiled routine: the pointers are `$a0` .. in the order of the arguments (the result first, but for
   `quat_to_mat3`, `quat_to_mat4`, `quat_scale_to_mat4` and `pose_unpack`, where it is last), the floats `$f12` .., the answer in `$v0` or
   `$f0`. A second address in the table is the same routine again; the in-place ones (`vec3_add`, `vec3_sub`, `vec3_scale`) work on `$a1`.
+- In the folded levels: `fold_levels.py --math <table>`, the table naming each routine by its address in the first level
+  (`tools/codegen/fold_math.py`; RAC3's `tools/codegen/gen/math.txt`, 74 of them). The bodies are still compared in all the levels, then
+  written as calls. Left to their recompiled form there: the routines whose constant is read from the level's data (`timer_tick_f`) and
+  `pose_unpack`.
 - The thread must be in the EE's float mode (`ps2fpu::enter_ee_rounding`) and the file compiled with `-frounding-math
   -ffp-contract=off`, as all the game's code.
 - The originals' side effects are gone: VU0's registers, `ACC`, `Q`, and the caller-saved registers are not written. Recompiled code that
