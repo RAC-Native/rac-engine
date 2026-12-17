@@ -32,7 +32,7 @@ set(RAC_GAME_MODULES net)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../.. engine)
 
 enable_testing()
-foreach(t wire protocol crypto endpoint udp session lockstep relay lan dedicated rollback punch lobby progress rooms presence pad_record state_sync coop directory start_gate text_pad)
+foreach(t wire protocol crypto endpoint udp session lockstep relay lan dedicated rollback punch lobby progress rooms presence pad_record state_sync coop directory start_gate text_pad game_lobby)
     add_executable(net_${t} test_${t}.cpp)
     target_link_libraries(net_${t} PRIVATE rac::net)
     target_include_directories(net_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
