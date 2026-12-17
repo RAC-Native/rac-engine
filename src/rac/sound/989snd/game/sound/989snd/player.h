@@ -85,6 +85,11 @@ class Player {
     std::scoped_lock lock(mTickLock);
     mVmanager.SetVoiceLimit(n);
   }
+  // Deadlocked: a voice gone silent ends as in the driver (VoiceManager::SetFreeSilent)
+  void SetFreeSilent(bool on) {
+    std::scoped_lock lock(mTickLock);
+    mVmanager.SetFreeSilent(on);
+  }
   int LiveVoices() {  // rac2: a debug count
     std::scoped_lock lock(mTickLock);
     return mSynth.Live();

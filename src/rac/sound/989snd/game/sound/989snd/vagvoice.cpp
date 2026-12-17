@@ -240,6 +240,21 @@ void VoiceManager::SetDucker(int index, const s32* p) {
   d.current = 0x10000;
 }
 
+// orig: (host) 989snd_Library 0x10a4c (Deadlocked): its loop over the voices in use, for those keyed on
+void VoiceManager::FreeSilent() {
+  if (!mFreeSilent)
+    return;
+  for (auto& p : mVoices) {
+    auto v = p.lock();
+    if (v == nullptr || v->Dead())
+      continue;
+    if (v->GetEnvx() != 0)
+      v->silent = 4;
+    else if (--v->silent <= 0)
+      v->Stop();
+  }
+}
+
 // rac3: the IRX's 0x1bad8: the groups sounding (a voice keyed on whose owner, a sound or a stream, is not paused), each ducker moved
 // towards its level (its source sounding) or back to 0x10000, each group's duck the lowest of the duckers targeting it;
 // the voices of the groups whose duck changed given their volume again (0x1b8e0). Returns the groups changed.

@@ -43,6 +43,7 @@ class VagVoice : public Voice {
   s32 start_note{0};
   s32 start_fine{0};
   bool paused{false};
+  s8 silent{4};  // (VoiceManager::FreeSilent) the ticks its envelope may still read 0
 };
 
 class VoiceManager {
@@ -55,6 +56,11 @@ class VoiceManager {
   // not play. A sound whose tones all fail ends, so the sounds alive stay bounded as on the console: RAC2's 52 sound slots
   // count on it
   void SetVoiceLimit(int n) { mVoiceLimit = n; }
+  // Deadlocked: the driver's own end of a voice that went silent (989snd_Library 0x10a4c..0x10b64, 240 times a second): a voice
+  // keyed on whose envelope reads 0 at 4 ticks running is freed. Without it a looping tone whose sustain falls to 0 never ends:
+  // its sound keeps it and the voices pile up (828 after a Battledome challenge, the console has 48). Off by default
+  void SetFreeSilent(bool on) { mFreeSilent = on; }
+  void FreeSilent();
   void Pause(std::shared_ptr<VagVoice> voice);
   void Unpause(std::shared_ptr<VagVoice> voice);
   void SetPanTable(VolPair* table) { mPanTable = table; };
@@ -110,6 +116,7 @@ class VoiceManager {
   u32 mExternalSounding{0};          // rac3
   GroupCurve mGroupCurve{GroupCurve::SquaredVolume};
   int mVoiceLimit{0};                // rac2
+  bool mFreeSilent{false};           // Deadlocked
 
   const VolPair* mPanTable{nullptr};
 };
