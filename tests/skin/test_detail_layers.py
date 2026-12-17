@@ -26,6 +26,7 @@ if HAS_DEPS:
     import detail_mask  # noqa: E402
     import detail_materials  # noqa: E402
     import detail_recipe  # noqa: E402
+    import detail_uv_helper  # noqa: E402
 
 
 def _model_a_spec() -> dict:
@@ -365,6 +366,135 @@ class DetailLayersTest(unittest.TestCase):
             # Enforce 256-slot limit clearly (1 reserved + 5 + 1 + 3 = 10 slots needed).
             with self.assertRaisesRegex(ValueError, "overflow"):
                 detail_recipe.build_materials_bundle([p_a, p_b], root / "mats_small", max_region_slots=8)
+
+    def test_uv_island_helper_and_coverage_checks(self):
+        # Two disjoint quad islands in UV space: left [0.1..0.4, 0.1..0.4], right [0.6..0.9, 0.5..0.8]
+        tris = [
+            [[0.10, 0.10], [0.40, 0.10], [0.40, 0.40]],
+            [[0.10, 0.10], [0.40, 0.40], [0.10, 0.40]],
+            [[0.60, 0.50], [0.90, 0.50], [0.90, 0.80]],
+            [[0.60, 0.50], [0.90, 0.80], [0.60, 0.80]],
+        ]
+        islands = detail_uv_helper.find_uv_islands(tris)
+        self.assertEqual(len(islands), 2)
+        self.assertEqual(sorted(len(i.triangle_indices) for i in islands), [2, 2])
+        for isl in islands:
+            self.assertGreaterEqual(len(isl.starter_polygon), 4)
+            self.assertLessEqual(len(isl.starter_polygon), 12)
+
+        # Clean spec covering both islands without overlap -> 0 overlaps, 0 uncovered.
+        clean_spec = {
+            "regions": [
+                {"id": 1, "name": "a", "material": "fur"},
+                {"id": 2, "name": "b", "material": "metal"},
+            ],
+            "shapes": [
+                {"name": "left_panel", "region": "a", "polygon": [[0.08, 0.08], [0.42, 0.08], [0.42, 0.42], [0.08, 0.42]]},
+                {"name": "right_panel", "region": "b", "polygon": [[0.58, 0.48], [0.92, 0.48], [0.92, 0.82], [0.58, 0.82]]},
+            ],
+        }
+        rep_clean = detail_uv_helper.check_spec_coverage("tex0", clean_spec, tris, check_res=256)
+        self.assertEqual(rep_clean.total_triangles, 4)
+        self.assertEqual(rep_clean.covered_triangles, 4)
+        self.assertEqual(rep_clean.uncovered_triangle_indices, [])
+        self.assertEqual(rep_clean.overlaps, [])
+
+        # Spec with overlapping shapes and one uncovered island -> both reported cleanly.
+        bad_spec = {
+            "regions": [
+                {"id": 1, "name": "a", "material": "fur"},
+                {"id": 2, "name": "b", "material": "metal"},
+            ],
+            "shapes": [
+                {"name": "left_panel", "region": "a", "polygon": [[0.08, 0.08], [0.42, 0.08], [0.42, 0.42], [0.08, 0.42]]},
+                {"name": "overlap_patch", "region": "b", "polygon": [[0.30, 0.20], [0.50, 0.20], [0.50, 0.40], [0.30, 0.40]]},
+            ],
+        }
+        rep_bad = detail_uv_helper.check_spec_coverage("tex0", bad_spec, tris, check_res=256)
+        self.assertEqual(len(rep_bad.overlaps), 1)
+        self.assertEqual(rep_bad.overlaps[0].shape_a, "left_panel")
+        self.assertEqual(rep_bad.overlaps[0].shape_b, "overlap_patch")
+        self.assertEqual(len(rep_bad.uncovered_triangle_indices), 2)
+        self.assertEqual(len(rep_bad.uncovered_by_island), 1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            plot_path = Path(tmp) / "wire.png"
+            detail_uv_helper.render_wireframe_plot(
+                tris, islands, plot_path, size=256, spec_shapes=clean_spec["shapes"]
+            )
+            with Image.open(plot_path) as im:
+                self.assertEqual(im.mode, "RGB")
+                self.assertGreater(im.size[0], 256)
+
+    def test_painted_metal_hide_and_shader_preset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            spec = {
+                "name": "Synthetic Construct",
+                "game": "skintest",
+                "character": "construct",
+                "materials": {
+                    "shell": {"generator": "painted_metal", "params": {"opacity": 0.22}},
+                    "organic": {"generator": "hide", "params": {"opacity": 0.28}},
+                },
+                "textures": {
+                    "deadbeef01020304": {
+                        "label": "construct",
+                        "base_size": [64, 64],
+                        "scale": 2,
+                        "filter": "bilinear",
+                        "pad_uv": 0.01,
+                        "regions": [
+                            {"id": 1, "name": "painted", "material": "shell"},
+                            {"id": 2, "name": "bare", "material": "metal"},
+                            {"id": 3, "name": "hide", "material": "organic"},
+                        ],
+                        "shapes": [
+                            {"name": "panel", "region": "painted", "polygon": [[0.05, 0.05], [0.45, 0.05], [0.45, 0.45], [0.05, 0.45]]},
+                            {"name": "trim", "region": "bare", "polygon": [[0.55, 0.05], [0.95, 0.05], [0.95, 0.45], [0.55, 0.45]]},
+                            {"name": "scale_patch", "region": "hide", "polygon": [[0.10, 0.55], [0.90, 0.55], [0.90, 0.95], [0.10, 0.95]]},
+                        ],
+                    }
+                },
+            }
+            spec_p = root / "construct.json"
+            spec_p.write_text(json.dumps(spec), encoding="utf-8")
+
+            # Build recipes and verify painted_metal & hide layers are generated cleanly.
+            rec_dir = root / "rec"
+            detail_recipe.build_recipes([spec_p], rec_dir)
+            skin = json.loads((rec_dir / "skin.json").read_text(encoding="utf-8"))
+            overlays = skin["textures"]["deadbeef01020304"]["overlay"]
+            self.assertEqual({l["region"] for l in overlays}, {1, 2, 3})
+
+            # Build default materials bundle and verify brushed metal vs painted_metal separation.
+            mat_def = root / "mat_def"
+            m_def = json.loads(detail_recipe.build_materials_bundle([spec_p], mat_def).read_text(encoding="utf-8"))
+            by_name = {r["name"]: r["shader"] for r in m_def["textures"]["deadbeef01020304"]["regions"]}
+            self.assertGreater(by_name["bare"]["metallic"], by_name["painted"]["metallic"])
+            self.assertLess(by_name["bare"]["roughness"], by_name["painted"]["roughness"])
+            self.assertGreater(by_name["hide"]["normal_strength"], 0.05)
+
+            # Build with an external shader preset JSON and verify it overrides defaults cleanly.
+            preset_p = root / "strong.json"
+            preset_p.write_text(
+                json.dumps({"materials": {"painted_metal": {"specular": 1.35, "env_strength": 0.65}, "hide": {"specular": 0.60}}}),
+                encoding="utf-8",
+            )
+            mat_pre = root / "mat_pre"
+            m_pre = json.loads(
+                detail_recipe.build_materials_bundle([spec_p], mat_pre, shader_preset_path=preset_p).read_text(encoding="utf-8")
+            )
+            by_pre = {r["name"]: r["shader"] for r in m_pre["textures"]["deadbeef01020304"]["regions"]}
+            self.assertAlmostEqual(by_pre["painted"]["specular"], 1.35, places=3)
+            self.assertAlmostEqual(by_pre["painted"]["env_strength"], 0.65, places=3)
+            self.assertAlmostEqual(by_pre["hide"]["specular"], 0.60, places=3)
+
+            # Invalid shader preset rejected clearly.
+            bad_pre = root / "bad_pre.json"
+            bad_pre.write_text(json.dumps({"materials": {"not_a_mat": {"specular": 1.0}}}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "unknown material generator"):
+                detail_recipe.build_materials_bundle([spec_p], root / "mat_bad", shader_preset_path=bad_pre)
 
 
 if __name__ == "__main__":

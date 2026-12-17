@@ -1022,6 +1022,98 @@ def _gen_wood(shapes, region_map, unpadded_region_map, region_id, seed_key, rpar
     return [LayerOutput("wood_grain.png", "overlay", float(rparams["opacity"]), region_id, img)]
 
 
+def _gen_painted_metal(shapes, region_map, unpadded_region_map, region_id, seed_key, rparams) -> list[LayerOutput]:
+    """Fine non-directional satin enamel / powder-coat micro-finish for painted metal panels."""
+    h, w = region_map.shape
+    active = region_map == region_id
+    if not np.any(active) or float(rparams["opacity"]) <= 0.0:
+        return []
+
+    unit = min(w, h) / 1024.0
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    field = np.zeros((h, w), dtype=np.float32)
+
+    for idx, s in enumerate(shapes):
+        smask = s["mask"]
+        if not np.any(smask):
+            continue
+        p = s["params"]
+        strength = float(p["strength"])
+        fine_scale = max(2.0, float(p["speckle_size"]) * max(unit, 0.35))
+        macro_w = float(p["macro_variation"])
+        s_base = seed_from(seed_key, "painted_metal", s["name"], str(idx))
+
+        ys, xs = np.where(smask)
+        y0, y1 = int(ys.min()), int(ys.max()) + 1
+        x0, x1 = int(xs.min()), int(xs.max()) + 1
+        sub_m = smask[y0:y1, x0:x1]
+        sx = xx[y0:y1, x0:x1]
+        sy = yy[y0:y1, x0:x1]
+
+        pu = max(8, int(round(w / fine_scale)))
+        pv = max(8, int(round(h / fine_scale)))
+        fine = _value_noise(sx / fine_scale, sy / fine_scale, pu, pv, s_base)
+        if macro_w > 0.0:
+            ms = max(14.0, fine_scale * 7.0)
+            mpu = max(4, int(round(w / ms)))
+            mpv = max(4, int(round(h / ms)))
+            macro = _value_noise(sx / ms, sy / ms, mpu, mpv, s_base ^ 0x33F1)
+            combined = (1.0 - macro_w) * fine + macro_w * macro
+        else:
+            combined = fine
+        combined = _normalize_in_mask(combined, sub_m) * strength
+        field[y0:y1, x0:x1][sub_m] = combined[sub_m]
+
+    fade = _compute_edge_fade(active, unpadded_region_map == region_id, shapes, float(rparams["edge_fade_px"]), unit)
+    img = _make_overlay_rgba(field, active, amplitude=float(rparams["contrast"]), alpha_weight=fade)
+    return [LayerOutput("painted_metal.png", "overlay", float(rparams["opacity"]), region_id, img)]
+
+
+def _gen_hide(shapes, region_map, unpadded_region_map, region_id, seed_key, rparams) -> list[LayerOutput]:
+    """Organic dual-scale mottled hide / scaled skin grain for biological surfaces."""
+    h, w = region_map.shape
+    active = region_map == region_id
+    if not np.any(active) or float(rparams["opacity"]) <= 0.0:
+        return []
+
+    unit = min(w, h) / 1024.0
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    field = np.zeros((h, w), dtype=np.float32)
+
+    for idx, s in enumerate(shapes):
+        smask = s["mask"]
+        if not np.any(smask):
+            continue
+        p = s["params"]
+        strength = float(p["strength"])
+        cell_px = max(2.8, float(p["scale_size"]) * max(unit, 0.40))
+        macro_w = float(p["mottle_weight"])
+        s_base = seed_from(seed_key, "hide", s["name"], str(idx))
+
+        ys, xs = np.where(smask)
+        y0, y1 = int(ys.min()), int(ys.max()) + 1
+        x0, x1 = int(xs.min()), int(xs.max()) + 1
+        sub_m = smask[y0:y1, x0:x1]
+        sx = xx[y0:y1, x0:x1]
+        sy = yy[y0:y1, x0:x1]
+
+        coarse = _voronoi_pebble(sx, sy, cell_px=cell_px, seed=s_base, jitter=0.82)
+        fine = _voronoi_pebble(sx, sy, cell_px=max(2.2, cell_px * 0.48), seed=s_base ^ 0x61A7, jitter=0.90)
+        grain = 0.68 * coarse + 0.32 * fine
+        if macro_w > 0.0:
+            ms = max(12.0, cell_px * 3.5)
+            mpu = max(4, int(round(w / ms)))
+            mpv = max(4, int(round(h / ms)))
+            mottle = _value_noise(sx / ms, sy / ms, mpu, mpv, s_base ^ 0x91D3)
+            grain = (1.0 - macro_w) * grain + macro_w * (0.5 + 0.5 * mottle)
+        grain = _normalize_in_mask(grain, sub_m) * strength
+        field[y0:y1, x0:x1][sub_m] = grain[sub_m]
+
+    fade = _compute_edge_fade(active, unpadded_region_map == region_id, shapes, float(rparams["edge_fade_px"]), unit)
+    img = _make_overlay_rgba(field, active, amplitude=float(rparams["contrast"]), alpha_weight=fade)
+    return [LayerOutput("hide_grain.png", "overlay", float(rparams["opacity"]), region_id, img)]
+
+
 # ---------------------------------------------------------------------------
 # Public generator registry
 # ---------------------------------------------------------------------------
@@ -1166,6 +1258,34 @@ GENERATORS: dict[str, MaterialGenerator] = {
         },
         generate=_gen_wood,
     ),
+    "painted_metal": MaterialGenerator(
+        name="painted_metal",
+        description="Fine non-directional satin enamel / powder-coat micro-finish for painted metal panels.",
+        params={
+            "strength": ParamSpec("float", 1.0, 0.0, 2.0),
+            "speckle_size": ParamSpec("float", 3.6, 1.5, 24.0),
+            "macro_variation": ParamSpec("float", 0.14, 0.0, 0.6),
+            "contrast": ParamSpec("float", 16.0, 0.0, 96.0),
+            "opacity": ParamSpec("float", 0.20, 0.0, 1.0),
+            "edge_fade_px": ParamSpec("float", 4.0, 0.0, 64.0),
+            "fade_shape_edges": ParamSpec("bool", False),
+        },
+        generate=_gen_painted_metal,
+    ),
+    "hide": MaterialGenerator(
+        name="hide",
+        description="Organic dual-scale mottled hide / scaled skin grain for biological surfaces.",
+        params={
+            "strength": ParamSpec("float", 1.0, 0.0, 2.0),
+            "scale_size": ParamSpec("float", 9.0, 2.5, 36.0),
+            "mottle_weight": ParamSpec("float", 0.18, 0.0, 0.6),
+            "contrast": ParamSpec("float", 26.0, 0.0, 96.0),
+            "opacity": ParamSpec("float", 0.30, 0.0, 1.0),
+            "edge_fade_px": ParamSpec("float", 6.0, 0.0, 64.0),
+            "fade_shape_edges": ParamSpec("bool", False),
+        },
+        generate=_gen_hide,
+    ),
 }
 
 
@@ -1232,13 +1352,13 @@ DEFAULT_SHADER_PROFILES: dict[str, dict[str, float]] = {
         "normal_strength": 0.0,
     },
     "metal": {
-        "roughness": 0.30,
-        "specular": 1.05,
+        "roughness": 0.36,
+        "specular": 1.25,
         "f0": 0.04,
-        "metallic": 0.92,
+        "metallic": 0.90,
         "rim_sheen": 0.0,
         "rim_power": 3.0,
-        "env_strength": 0.95,
+        "env_strength": 1.15,
         "normal_strength": 0.05,
     },
     "rubber": {
@@ -1271,6 +1391,26 @@ DEFAULT_SHADER_PROFILES: dict[str, dict[str, float]] = {
         "env_strength": 0.03,
         "normal_strength": 0.12,
     },
+    "painted_metal": {
+        "roughness": 0.52,
+        "specular": 0.85,
+        "f0": 0.05,
+        "metallic": 0.25,
+        "rim_sheen": 0.0,
+        "rim_power": 3.0,
+        "env_strength": 0.30,
+        "normal_strength": 0.03,
+    },
+    "hide": {
+        "roughness": 0.62,
+        "specular": 0.38,
+        "f0": 0.04,
+        "metallic": 0.0,
+        "rim_sheen": 0.08,
+        "rim_power": 3.2,
+        "env_strength": 0.10,
+        "normal_strength": 0.14,
+    },
 }
 
 
@@ -1301,15 +1441,39 @@ def resolve_material(
     raise ValueError(f"unknown material '{mat_name}' (valid: {valid})")
 
 
+def validate_shader_preset(raw: Any, context: str = "shader preset") -> dict[str, dict[str, float]]:
+    """Validate an optional shader preset mapping generator names -> shader parameter overrides."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"{context}: must be a JSON object")
+    table = raw.get("materials", raw) if "materials" in raw and isinstance(raw.get("materials"), dict) else raw
+    out: dict[str, dict[str, float]] = {}
+    for gname, entry in table.items():
+        if gname not in GENERATORS:
+            valid = ", ".join(sorted(GENERATORS))
+            raise ValueError(f"{context}: unknown material generator '{gname}' (valid: {valid})")
+        if not isinstance(entry, dict):
+            raise ValueError(f"{context}['{gname}']: must be an object")
+        sh_raw = entry.get("shader", entry)
+        validated = validate_params(sh_raw, SHADER_PARAMS, f"{context}['{gname}']")
+        out[gname] = {k: float(validated[k]) for k in sh_raw}
+    return out
+
+
 def resolve_shader_params(
     mat_name: str,
     spec_materials: dict[str, dict],
     region_shader: dict[str, Any] | None = None,
     context: str = "",
+    shader_preset: dict[str, dict[str, float]] | None = None,
 ) -> dict[str, float]:
-    """Resolve and validate shader parameters: generator default -> material shader -> region shader."""
+    """Resolve and validate shader parameters: generator default -> preset -> material shader -> region shader."""
     gen, _ = resolve_material(mat_name, spec_materials)
     merged: dict[str, Any] = dict(DEFAULT_SHADER_PROFILES[gen.name])
+    if shader_preset and gen.name in shader_preset:
+        for k, v in shader_preset[gen.name].items():
+            merged[k] = v
     if mat_name in spec_materials:
         decl = spec_materials[mat_name]
         if "shader" in decl:
