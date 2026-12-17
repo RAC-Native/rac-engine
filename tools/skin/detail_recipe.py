@@ -39,6 +39,7 @@ from detail_materials import (  # noqa: E402
     resolve_material,
     resolve_shader_params,
     validate_params,
+    validate_shader_preset,
 )
 
 DEFAULT_MAKE_LAYERS = HERE / "make_layers.py"
@@ -366,6 +367,7 @@ def build_materials_bundle(
     mask_scale_override: int | None = None,
     textures_filter: list[str] | None = None,
     max_region_slots: int = MAX_REGION_SLOTS,
+    shader_preset_path: Path | None = None,
 ) -> Path:
     """Write standalone region masks and materials.json (zero game pixels, usable without detail textures).
 
@@ -377,6 +379,11 @@ def build_materials_bundle(
         raise ValueError("at least one --spec data file is required")
     if max_region_slots < 2 or max_region_slots > MAX_REGION_SLOTS:
         raise ValueError(f"max_region_slots must be in 2..{MAX_REGION_SLOTS}, got {max_region_slots}")
+
+    shader_preset: dict[str, dict[str, float]] = {}
+    if shader_preset_path is not None:
+        raw_preset = json.loads(shader_preset_path.read_text(encoding="utf-8"))
+        shader_preset = validate_shader_preset(raw_preset, context=f"shader preset '{shader_preset_path}'")
 
     filter_set = {t.lower() for t in textures_filter} if textures_filter else None
     masks_dir = out_dir / "masks"
@@ -421,6 +428,7 @@ def build_materials_bundle(
                     spec_materials,
                     reg_decl.get("shader"),
                     context=f"texture '{label}' region '{reg_decl['name']}'",
+                    shader_preset=shader_preset,
                 )
                 max_rid = max(max_rid, rid)
                 regions_out.append({
@@ -477,6 +485,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="override upscale factor (1..8) for all textures")
     parser.add_argument("--mask-scale", type=int, choices=range(1, 9), default=None,
                         help="override rasterisation scale (1..8) for standalone material region masks (default: texture scale)")
+    parser.add_argument("--shader-preset", type=Path, default=None,
+                        help="optional JSON preset file overriding default shader parameters per material generator")
     parser.add_argument("--textures", nargs="+", default=None,
                         help="optional subset of 16-hex texture hashes to generate")
     parser.add_argument("--make-layers", type=Path, default=DEFAULT_MAKE_LAYERS,
@@ -492,6 +502,7 @@ def main(argv: list[str] | None = None) -> int:
             target,
             mask_scale_override=args.mask_scale if args.mask_scale is not None else args.scale,
             textures_filter=args.textures,
+            shader_preset_path=args.shader_preset,
         )
         return 0
 
@@ -511,6 +522,7 @@ def main(argv: list[str] | None = None) -> int:
             args.materials_out,
             mask_scale_override=args.mask_scale if args.mask_scale is not None else args.scale,
             textures_filter=args.textures,
+            shader_preset_path=args.shader_preset,
         )
     return 0
 
