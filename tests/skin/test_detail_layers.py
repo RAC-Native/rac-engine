@@ -298,6 +298,74 @@ class DetailLayersTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "expected 192x192"):
                 run_spec(bad_b2)
 
+            # Unknown shader parameter
+            bad_sh = _model_a_spec()
+            bad_sh["materials"]["coat_fur"]["shader"] = {"sparkle_mode": 1.0}
+            with self.assertRaisesRegex(ValueError, "unknown parameter"):
+                run_spec(bad_sh)
+
+            # Out-of-range shader parameter on a region
+            bad_sh2 = _model_a_spec()
+            bad_sh2["textures"]["0102030405060708"]["regions"][0]["shader"] = {"roughness": 0.001}
+            with self.assertRaisesRegex(ValueError, "outside"):
+                run_spec(bad_sh2)
+
+    def test_shader_materials_bundle_and_limits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            spec_a = _model_a_spec()
+            # Use built-in 'gloss' for optics/eye and override material-level + region-level shader params.
+            spec_a["materials"]["smooth_eye"] = {"generator": "gloss"}
+            spec_a["materials"]["glove_leather"]["shader"] = {"roughness": 0.42, "specular": 0.60}
+            spec_a["textures"]["0102030405060708"]["regions"][2]["shader"] = {"roughness": 0.25}  # metal clasp
+
+            p_a = root / "actor.json"
+            p_b = root / "prop.json"
+            hand_png = root / "stencil.png"
+            Image.new("RGBA", (192, 192), (0, 0, 0, 0)).save(hand_png)
+            p_a.write_text(json.dumps(spec_a, indent=2), encoding="utf-8")
+            p_b.write_text(json.dumps(_model_b_spec(hand_png.name), indent=2), encoding="utf-8")
+
+            mat_dir_4x = root / "mats_4x"
+            mat_dir_1x = root / "mats_1x"
+            m4_path = detail_recipe.build_materials_bundle([p_a, p_b], mat_dir_4x)
+            m1_path = detail_recipe.build_materials_bundle([p_a, p_b], mat_dir_1x, mask_scale_override=1)
+
+            m4 = json.loads(m4_path.read_text(encoding="utf-8"))
+            m1 = json.loads(m1_path.read_text(encoding="utf-8"))
+            self.assertEqual(m4["version"], 1)
+            self.assertEqual(
+                set(m4["textures"].keys()),
+                {"0102030405060708", "1112131415161718", "a1a2a3a4a5a6a7a8"},
+            )
+
+            body = m4["textures"]["0102030405060708"]
+            self.assertEqual(body["mask_size"], [128, 128])
+            self.assertEqual(m1["textures"]["0102030405060708"]["mask_size"], [64, 64])
+            with Image.open(mat_dir_4x / body["mask"]) as im:
+                self.assertEqual(im.mode, "L")
+                self.assertEqual(im.size, (128, 128))
+                self.assertEqual(set(int(v) for v in np.unique(np.asarray(im))), {0, 1, 2, 3, 4, 5})
+
+            by_name = {r["name"]: r["shader"] for r in body["regions"]}
+            # Fur defaults: soft rim sheen, matte
+            self.assertGreater(by_name["fur"]["rim_sheen"], 0.2)
+            self.assertEqual(by_name["fur"]["metallic"], 0.0)
+            # Leather material-level override took effect
+            self.assertAlmostEqual(by_name["leather"]["roughness"], 0.42, places=3)
+            self.assertAlmostEqual(by_name["leather"]["specular"], 0.60, places=3)
+            # Metal region-level override took effect, keeping metallic default
+            self.assertAlmostEqual(by_name["metal"]["roughness"], 0.25, places=3)
+            self.assertGreater(by_name["metal"]["metallic"], 0.8)
+            # Gloss default for smooth_eye: sharp glossy dielectric
+            self.assertLess(by_name["eye"]["roughness"], 0.2)
+            self.assertGreater(by_name["eye"]["specular"], 0.8)
+            self.assertEqual(by_name["eye"]["metallic"], 0.0)
+
+            # Enforce 256-slot limit clearly (1 reserved + 5 + 1 + 3 = 10 slots needed).
+            with self.assertRaisesRegex(ValueError, "overflow"):
+                detail_recipe.build_materials_bundle([p_a, p_b], root / "mats_small", max_region_slots=8)
+
 
 if __name__ == "__main__":
     if not HAS_DEPS:
