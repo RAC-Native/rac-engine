@@ -1,13 +1,12 @@
 # Skins: one engine system for all four games
 
 Status, 2026-12-16: S1 is built and merged here; S2 is built on rac1's `claude/project-thread-qqsctj` (463b2df7, from
-`local/split-screen`), not merged; S2b and the later steps are not started. Daino's answers are in "Decided".
+`local/split-screen`), not merged; S2b's engine compositing and general detail-layer tools (step A) are built, with the
+first game data files on rac1's `agy/detail-layers-ratchet`; S3 is built in `rac::net`. Daino's answers are in "Decided".
 
-**Who works on it** (Daino, 2026-12-15): **S2b, the detail layers, is Codex's**, with their extension to 2D textures
-(icons, HUD, menus, fonts): branches from `engine-1.0` here and from `native/1.0` in rac1. No other session starts work on
-them. S2 and its merge into rac1's split screen stay with the sessions that wrote them. S3 touches the network code and S4
-the native renderer: neither starts without Daino's word. rac1's HUD, Quick Select and menu look are Codex's too
-(`options-menu.md`).
+**Ownership**: S2 and its merge into rac1's split screen stay with the branches that wrote them. S3 touches the network
+code and S4 the native renderer: neither merges without review. Step B (per-region materials in the renderers) is
+designed below and starts only after step A is reviewed.
 
 Asked by Daino on 2026-12-15 after Anya posted three prototype
 multiplayer skins in rac1 issue #202 ("call for MP testers"). Branch `claude/project-thread-qqsctj`, from `engine-1.0` 0409424.
@@ -144,7 +143,7 @@ player, and in single player in the options. Not in the debug menu (the debug me
 | S0 | this document; Daino's OK | rac-engine | - |
 | S1 | `rac::skin` module: catalog, `skin.json`, recipes (mask, recolour, overlay, diff) applied to the original, image decode and mips (texture_mods' `Image` moved in), assignment with the random free default; `tools/skin/make_recipe.py`; unit tests on made-up textures | rac-engine | tests on made-up skins (no game assets) |
 | S2 | RAC1, MRP path: per-moby skin lookup beside the texture packs; player N's hero gets skin N; `RAC1_SKIN_P<n>=<id>` for testing | rac1 work branch | rac1 smoke + texture-pack tour byte-identical with skins off; Anya's three on players 2-4 in a split-screen run (her files, installed locally, never committed) |
-| S2b (Codex) | detail layers, 3D and 2D textures: bilinear resize, layer list with blend modes and opacity, the setup step and the graphics option; region masks from Anya's UV regions; materials per region | rac-engine, rac1 | exact compositing tests on made-up textures; a run with the option on and off |
+| S2b | detail layers, 3D and 2D textures: bilinear resize, layer list with blend modes and opacity, general mask/material/recipe tools, game data files, and per-region materials (steps A to D below) | rac-engine, games | exact compositing tests on made-up textures; a run with the option on and off |
 | S3 | lobby carries `{name, skin}`; online peers see each other's skins | rac-engine `net`, rac1 | 2-window online run |
 | S4 | the native object renderer's `Object::skin` | rac-engine `design/native` | `tests/scene` with a made-up skin |
 | S5 | RAC3, Deadlocked, RAC2 adapters (which object is whose hero) | their work branches | a smoke run each |
@@ -238,6 +237,196 @@ python3 tools/skin/make_layers.py --out mymod/skins/detail --texture 0123456789a
 The tool checks dimensions and adds a recipe to skin.json without reading game pixels. It refuses to overwrite a
 texture entry. Edit that entry for later adjustments. A game adapter still needs to provide decoding, local
 generation, activation and texture replacement.
+
+### S2b roadmap (general detail layers and per-region materials)
+
+The detail-layer system is general across all four games and every model or 2D texture. Adding a model means adding a
+data file (and optionally hand-painted PNG layers), never new generator code:
+
+| Step | What |
+|---|---|
+| A (built) | General UV-polygon mask rasteriser, named procedural material library, and recipe builder in `tools/skin/` (`detail_mask.py`, `detail_materials.py`, `detail_recipe.py`), with synthetic tests in `tests/skin/test_detail_layers.py`; game repositories keep only JSON data files and their thin compositor wrapper. |
+| B (designed below) | Per-region materials in the renderers: the same region mask read by the shaders, with a per-model material table (roughness, specular, metallic, fur rim sheen, micro-normal detail) under Enhanced graphics; off by default, originals identical. |
+| C | Additional characters, weapons, enemies, and props authored as data files only, proving steps A and B need no per-model code. |
+| D | Generation triggered from each game's setup, 2D textures, and adapters for the remaining games. |
+
+### General detail-layer tools (`tools/skin/detail_*.py`)
+
+Three model-agnostic Python scripts (`numpy` and `Pillow`) generate region masks, procedural layers, and `skin.json`
+from JSON data files without reading any game pixels:
+
+- `tools/skin/detail_mask.py`: rasterises normalised `[0, 1]` UV polygons into flat RGBA masks (`R = G = B = region_id`,
+  `A = 255`), applies background-only mipmap padding (`pad_uv`) that never overwrites neighbouring islands, and computes
+  interior distance fields for smooth edge feathering.
+- `tools/skin/detail_materials.py`: registered library of named material generators with strict parameter validation and
+  deterministic seeds. Unknown material names, unknown parameters, or out-of-range values fail immediately with a clear
+  error.
+- `tools/skin/detail_recipe.py`: reads one or more `--spec <file.json>` data files, validates and builds all masks,
+  procedural layers, explicit UV `seam_lines`, and optional hand-painted PNG `hand_layers`, then calls `make_layers.py`
+  to emit `skin.json`.
+
+#### Data file format
+
+```json
+{
+  "name": "Example Model Detail Layers",
+  "game": "mygame",
+  "character": "hero",
+  "materials": {
+    "soft_fur": { "generator": "fur", "params": { "strand_length": 14.0, "opacity": 0.25 } },
+    "worn_leather": { "generator": "leather", "params": { "grain_size": 4.8, "opacity": 0.24 } },
+    "smooth_eye": { "generator": "none" }
+  },
+  "textures": {
+    "0123456789abcdef": {
+      "label": "body",
+      "base_size": [256, 256],
+      "scale": 4,
+      "filter": "bilinear",
+      "pad_uv": 0.005,
+      "regions": [
+        { "id": 1, "name": "fur", "material": "soft_fur" },
+        { "id": 2, "name": "leather", "material": "worn_leather" },
+        { "id": 3, "name": "eye", "material": "smooth_eye" }
+      ],
+      "shapes": [
+        {
+          "name": "head",
+          "region": "fur",
+          "params": { "flow_deg": 95.0, "strength": 0.5, "edge_fade_px": 14.0 },
+          "polygon": [[0.10, 0.10], [0.45, 0.10], [0.45, 0.45], [0.10, 0.45]]
+        }
+      ],
+      "seam_lines": [
+        { "region": "leather", "points": [[0.50, 0.20], [0.80, 0.20]], "params": { "dark_opacity": 0.26 } }
+      ],
+      "hand_layers": [
+        { "file": "custom_emblem.png", "blend": "normal", "opacity": 0.85, "region": "leather", "order": "after" }
+      ]
+    }
+  }
+}
+```
+
+- Region `0` (`"none"`) is reserved for unmapped background. Every declared region gets a unique integer ID `1..255`,
+  a human-readable `name`, a `material` (from `materials` or directly from the built-in generator registry), and
+  optional region-level `params`.
+- Each shape names a `region` (by name or ID), a UV `polygon` (`>= 3` `[u, v]` points), and optional per-shape
+  `material` or `params` overrides.
+- `seam_lines` places stitched or grooved (`"groove_only": true`) polylines only where real seams belong (cuffs,
+  straps, plank joints) rather than outlining every polygon contour.
+- `hand_layers` accepts original hand-painted PNG overlays (resolved relative to the JSON file's folder, checked against
+  the target scaled dimensions, placed `"before"` or `"after"` procedural layers, with optional region masking).
+
+#### Material library (`detail_materials.py`)
+
+| Generator | Surface | Key parameters (all optional, validated) |
+|---|---|---|
+| `none` | Untouched smooth region (e.g. eyes, mouth); reserves region ID in mask for renderer materials | none |
+| `fur` | Short, fine directional hair strands with low large-scale contrast and smooth edge fade | `flow_deg`, `strength`, `strand_length`, `strand_width`, `warp_amp`, `macro_weight`, `contrast`, `opacity`, `edge_fade_px`, `fade_shape_edges` |
+| `leather` | Isotropic jittered Voronoi organic micro-pebble grain, low contrast, opt-in contour seams | `flow_deg`, `strength`, `grain_size`, `macro_variation`, `contrast`, `opacity`, `edge_fade_px`, `contour_seams`, `seam_*` |
+| `cloth` | Diagonal twill/canvas weave with organic slub, soft drape folds, opt-in contour seams | `flow_deg`, `strength`, `weave_period`, `fold_weight`, `contrast`, `opacity`, `edge_fade_px`, `contour_seams`, `seam_*` |
+| `metal` | Directional brushed sheen with optional faint interior micro-scratches (no boundary outlines) | `flow_deg`, `strength`, `brush_length`, `brush_width`, `contrast`, `opacity`, `scratches`, `scratch_opacity`, `edge_fade_px` |
+| `rubber` | Matte isotropic Voronoi rubber grain with optional moulded tread ribs | `flow_deg`, `strength`, `grain_size`, `contrast`, `opacity`, `tread_period`, `tread_opacity`, `edge_fade_px` |
+| `pad` | Ultra-subtle organic micro-grain for soft matte pads | `strength`, `grain_size`, `contrast`, `opacity`, `edge_fade_px` |
+| `wood` | Directional fibrous wood grain with gentle organic ring distortion | `flow_deg`, `strength`, `grain_length`, `grain_width`, `ring_warp`, `contrast`, `opacity`, `edge_fade_px` |
+
+#### Adding a new model (data only)
+
+1. Plot the model's UV wireframe from its mesh asset and verify the layout in game with a numbered UV grid texture mod
+   (never trace or segment the original texture's pixels).
+2. Write a JSON data file in the game repository (e.g. `data/detail_layers/<model>.json`) naming the texture hash(es),
+   `base_size`, `regions`, UV `shapes`, optional `seam_lines`, and optional `hand_layers`.
+3. Run `tools/skin/detail_recipe.py --spec <file.json> --out <recipe_dir>` (or the game's thin build wrapper) to produce
+   the local mod from the player's own texture dump. No engine or game code changes are required.
+
+### Design of Step B: Per-region materials in the renderers (design only)
+
+Today a texture can take at most one material across its whole UV sheet (`Glow::material` in the native renderer's
+`src/rac/scene/shaders/material.glsl`, and `material moby <class> tex <n> <type>` in the MRP renderers'
+`mrp_materials_glsl.inc`). Characters and props pack fur, leather, cloth, metal buckles, and glossy eyes onto a single
+texture, so per-texture tagging cannot shade them differently. Step B reuses the flat region mask already rasterised
+from each model's JSON data file.
+
+#### Data contract (shared by both renderers)
+
+Each region entry in a model's JSON data file may carry an optional `"shader"` block (omitted fields fall back to
+defaults derived from the named material: matte diffuse for cloth/wood, broad dielectric specular for leather, soft
+velvet rim sheen for fur, metallic specular + sky mirror for metal, sharp glossy dielectric specular for eyes):
+
+```json
+{
+  "id": 1, "name": "fur", "material": "fur",
+  "shader": { "roughness": 0.85, "specular": 0.15, "metallic": 0.0, "rim_sheen": 0.35, "normal_strength": 0.0 }
+}
+```
+
+On the GPU, every region entry packs into two `vec4` values (32 bytes, `std430`):
+
+- `p0`: `(roughness, specular_f0, metallic, rim_sheen)`
+- `p1`: `(rim_power, env_strength, normal_strength, flags)`
+
+The region mask itself is rasterised from the JSON polygons (zero game pixels, so it can be generated from repo data
+alone without a dump) as a single-channel `R8_UNORM` image at the original texture's dimensions (256 x 256 for a body
+texture: 64 KB) with **nearest filtering** and **no mipmaps** (mip averaging would fabricate invalid intermediate region
+IDs at boundaries). Background-only polygon padding (`pad_uv`) prevents UV clamping or triangle-edge leakage.
+
+#### Native renderer (`rac::scene::ObjectRenderer`, `world.frag` + `material.glsl`)
+
+- `world.frag` (`#ifdef LIT`) already fetches one `Glow` record per texture layer from `layout(std430, binding = 6)
+  readonly buffer Glows` via `glow.x + floor(uvl.z + 0.5)` and calls `made_of()` when `g.material != 0u`.
+- Add a new sentinel `const uint kRegionMask = 5u;` in `material.glsl`. When a texture has a region mask:
+  - `g.material = kRegionMask`
+  - `g.a = float(mask_layer)` (layer index in a new `layout(binding = 9) uniform sampler2DArray region_masks;`, `R8`,
+    nearest sampler; bound to a 1 x 1 zero dummy array when no masks are active)
+  - `g.b = float(table_base)` (base index in `layout(std430, binding = 10) readonly buffer RegionMats { vec4 rmat[]; };`,
+    two `vec4`s per region)
+- In `world.frag`, when `g.material == kRegionMask` and `face != vec3(0.0)`:
+  1. `uint rid = uint(textureLod(region_masks, vec3(uvl.xy, g.a), 0.0).r * 255.0 + 0.5);`
+  2. If `rid != 0u`, load `p0`, `p1` from `rmat[2u * (uint(g.b) + rid)]` and run `made_of_region(...)` in `material.glsl`:
+     - Dielectric/metallic specular via existing `highlights()` (sun + tiled point lights) and `sky_seen()` scaled by
+       `lit` and sun shadow visibility `seen`;
+     - Soft grazing rim / fur sheen (`pow(1.0 - facing, rim_power) * rim_sheen * lit`) tinted by the albedo and key/sky
+       light so fur catches light softly at silhouettes without glowing in shadow;
+     - Optional subtle normal perturbation from screen-space texture luminance derivatives (`dFdx`/`dFdy` of the detail
+       layer's micro-relief, scaled by `normal_strength` and faded with pixel footprint `fwidth` so it never shimmers at
+       a distance).
+- OpenGL and Vulkan: `rac::gpu::Device` compiles the same GLSL source for Vulkan (and Metal/D3D12 backends) with fixed
+  descriptor bindings; `R8` nearest `textureLod(..., 0.0)` behaves identically across drivers.
+
+#### Today's MRP renderer (`mrp_moby_renderer.cpp` + `mrp_materials_glsl.inc`)
+
+- Today a moby draw command carries an 8-bit slot `vCmd.w & 255u` indexing `RacMatTable` (`uEmis[256]`, `uMat[256]`,
+  `uMat2[256]`; OpenGL SSBO binding 12, Vulkan set 1 binding 7).
+- Add material type `ty == 9` (`region_masked`) in `sm_type()` inside `mrp_materials_glsl.inc` (which is shared verbatim
+  between OpenGL and `tools/gen_vk_shaders.py` for Vulkan).
+- When a moby texture has an active region mask, `moby_emissive_refresh` assigns it a normal slot `s` with
+  `uEmis[s].z = 9.0` and `uMat[s].xy = vec2(mask_layer, table_base)`.
+- Bind two lightweight shared resources in the lighting set (both OpenGL and Vulkan):
+  - `uMatMask`: `sampler2DArray` (`R8_UNORM`, nearest, 1 mip; OpenGL unit 29, Vulkan set 1 binding 10; 1 x 1 zero dummy
+    when inactive).
+  - `RacRegionMatTable`: `std430` SSBO of `vec4 uRegMat[512]` (up to 256 region entries, 8 KB; OpenGL binding 13, Vulkan
+    set 1 binding 11).
+- Inside `sh_material` (compiled only into `SH_SPLIT` / `SH_MOBY`), `if (ty == 9)` decodes `rid` via
+  `textureLod(uMatMask, vec3(st, uMat[s].x), 0.0).r * 255.0 + 0.5`, skips `rid == 0u`, and shades with existing
+  `sm_spec` and `sm_env` plus grazing fur rim sheen. Consistent with `docs/materials.md`, last-frame SSR is never run on
+  mobys.
+
+#### Cost and fallback
+
+- **Memory**: Each 256 x 256 `R8` mask takes 64 KB (512 x 512 takes 256 KB). Even 16 masked character/weapon textures
+  fit in ~1–4 MB of VRAM, plus 8 KB for the material table SSBO.
+- **GPU cost**: Zero overhead on all untagged world and moby pixels (guarded by the existing scalar `g.material` /
+  `sm_type` check). On masked character pixels (typically < 5 % of the frame), the extra work is one single-byte nearest
+  texture fetch, one L1-cached SSBO lookup, and Blinn-Phong + Fresnel + rim math — estimated under 0.1 ms at 2560 x 1440
+  on a modern integrated GPU.
+- **Fallback and vanilla equivalence**:
+  - Gated behind Enhanced graphics, Surface Detail on, and an explicit per-region materials toggle (off by default).
+  - When off (or in the faithful renderer, or for any texture without a mask), the texture's slot remains `0` (or its
+    existing single-material `material` line), `uMatMask` / `region_masks` is never sampled, and frames remain
+    bit-identical to before.
+  - If an ordinary user texture pack overrides `<hash>.png` (`mods/<pack>/textures/<hash>.png`), per-region shading
+    defaults to off for that hash so a full custom repaint whose UV layout differs is not mis-shaded.
 
 ### S1, 2026-12-15: the module and the recipe tool
 
