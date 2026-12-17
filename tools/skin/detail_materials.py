@@ -1033,6 +1033,12 @@ GENERATORS: dict[str, MaterialGenerator] = {
         params={},
         generate=_gen_none,
     ),
+    "gloss": MaterialGenerator(
+        name="gloss",
+        description="No procedural layers; smooth glossy dielectric surface (optics, lacquer, glass).",
+        params={},
+        generate=_gen_none,
+    ),
     "fur": MaterialGenerator(
         name="fur",
         description="Short, fine directional fur strands with gentle organic curve and smooth edge feathering.",
@@ -1163,6 +1169,111 @@ GENERATORS: dict[str, MaterialGenerator] = {
 }
 
 
+SHADER_PARAMS: dict[str, ParamSpec] = {
+    "roughness": ParamSpec("float", 0.85, 0.03, 1.0),
+    "specular": ParamSpec("float", 0.0, 0.0, 2.0),
+    "f0": ParamSpec("float", 0.04, 0.0, 1.0),
+    "metallic": ParamSpec("float", 0.0, 0.0, 1.0),
+    "rim_sheen": ParamSpec("float", 0.0, 0.0, 1.5),
+    "rim_power": ParamSpec("float", 3.0, 0.5, 8.0),
+    "env_strength": ParamSpec("float", 0.0, 0.0, 2.0),
+    "normal_strength": ParamSpec("float", 0.0, 0.0, 1.0),
+}
+
+DEFAULT_SHADER_PROFILES: dict[str, dict[str, float]] = {
+    "none": {
+        "roughness": 0.90,
+        "specular": 0.0,
+        "f0": 0.03,
+        "metallic": 0.0,
+        "rim_sheen": 0.0,
+        "rim_power": 3.0,
+        "env_strength": 0.0,
+        "normal_strength": 0.0,
+    },
+    "gloss": {
+        "roughness": 0.15,
+        "specular": 1.50,
+        "f0": 0.07,
+        "metallic": 0.0,
+        "rim_sheen": 0.0,
+        "rim_power": 3.0,
+        "env_strength": 0.85,
+        "normal_strength": 0.0,
+    },
+    "fur": {
+        "roughness": 0.88,
+        "specular": 0.03,
+        "f0": 0.02,
+        "metallic": 0.0,
+        "rim_sheen": 0.48,
+        "rim_power": 2.6,
+        "env_strength": 0.0,
+        "normal_strength": 0.0,
+    },
+    "leather": {
+        "roughness": 0.44,
+        "specular": 1.15,
+        "f0": 0.055,
+        "metallic": 0.0,
+        "rim_sheen": 0.0,
+        "rim_power": 3.2,
+        "env_strength": 0.45,
+        "normal_strength": 0.14,
+    },
+    "cloth": {
+        "roughness": 0.94,
+        "specular": 0.02,
+        "f0": 0.02,
+        "metallic": 0.0,
+        "rim_sheen": 0.12,
+        "rim_power": 3.6,
+        "env_strength": 0.0,
+        "normal_strength": 0.0,
+    },
+    "metal": {
+        "roughness": 0.30,
+        "specular": 1.05,
+        "f0": 0.04,
+        "metallic": 0.92,
+        "rim_sheen": 0.0,
+        "rim_power": 3.0,
+        "env_strength": 0.95,
+        "normal_strength": 0.05,
+    },
+    "rubber": {
+        "roughness": 0.78,
+        "specular": 0.14,
+        "f0": 0.035,
+        "metallic": 0.0,
+        "rim_sheen": 0.0,
+        "rim_power": 3.0,
+        "env_strength": 0.04,
+        "normal_strength": 0.06,
+    },
+    "pad": {
+        "roughness": 0.86,
+        "specular": 0.08,
+        "f0": 0.03,
+        "metallic": 0.0,
+        "rim_sheen": 0.0,
+        "rim_power": 3.0,
+        "env_strength": 0.0,
+        "normal_strength": 0.0,
+    },
+    "wood": {
+        "roughness": 0.80,
+        "specular": 0.14,
+        "f0": 0.035,
+        "metallic": 0.0,
+        "rim_sheen": 0.0,
+        "rim_power": 3.0,
+        "env_strength": 0.03,
+        "normal_strength": 0.12,
+    },
+}
+
+
 def resolve_material(
     mat_name: str,
     spec_materials: dict[str, dict],
@@ -1178,6 +1289,8 @@ def resolve_material(
             raise ValueError(f"material '{mat_name}': unknown generator '{gen_name}' (valid: {valid})")
         gen = GENERATORS[gen_name]
         params = validate_params(decl.get("params", {}), gen.params, f"material '{mat_name}'")
+        if "shader" in decl:
+            validate_params(decl["shader"], SHADER_PARAMS, f"material '{mat_name}' shader")
         return gen, params
 
     if mat_name in GENERATORS:
@@ -1186,3 +1299,26 @@ def resolve_material(
 
     valid = ", ".join(sorted(set(GENERATORS) | set(spec_materials)))
     raise ValueError(f"unknown material '{mat_name}' (valid: {valid})")
+
+
+def resolve_shader_params(
+    mat_name: str,
+    spec_materials: dict[str, dict],
+    region_shader: dict[str, Any] | None = None,
+    context: str = "",
+) -> dict[str, float]:
+    """Resolve and validate shader parameters: generator default -> material shader -> region shader."""
+    gen, _ = resolve_material(mat_name, spec_materials)
+    merged: dict[str, Any] = dict(DEFAULT_SHADER_PROFILES[gen.name])
+    if mat_name in spec_materials:
+        decl = spec_materials[mat_name]
+        if "shader" in decl:
+            mat_sh = validate_params(decl["shader"], SHADER_PARAMS, f"material '{mat_name}' shader")
+            for k in decl["shader"]:
+                merged[k] = mat_sh[k]
+    if region_shader:
+        ctx = f"{context} shader" if context else f"material '{mat_name}' region shader"
+        reg_sh = validate_params(region_shader, SHADER_PARAMS, ctx)
+        for k in region_shader:
+            merged[k] = reg_sh[k]
+    return {k: float(merged[k]) for k in SHADER_PARAMS}

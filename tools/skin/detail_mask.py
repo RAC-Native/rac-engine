@@ -91,7 +91,7 @@ def resolve_region_table(tex_entry: dict) -> tuple[dict[int, dict], dict[str, in
     if not isinstance(regions, list) or not regions:
         raise ValueError("texture entry must declare a non-empty 'regions' list")
 
-    by_id: dict[int, dict] = {0: {"id": 0, "name": "none", "material": "none", "params": {}}}
+    by_id: dict[int, dict] = {0: {"id": 0, "name": "none", "material": "none", "params": {}, "shader": {}}}
     name_to_id: dict[str, int] = {"none": 0}
 
     for entry in regions:
@@ -113,7 +113,10 @@ def resolve_region_table(tex_entry: dict) -> tuple[dict[int, dict], dict[str, in
         params = entry.get("params", {})
         if not isinstance(params, dict):
             raise ValueError(f"region '{name}' params must be an object")
-        by_id[rid] = {"id": rid, "name": name, "material": mat, "params": params}
+        shader = entry.get("shader", {})
+        if not isinstance(shader, dict):
+            raise ValueError(f"region '{name}' shader must be an object")
+        by_id[rid] = {"id": rid, "name": name, "material": mat, "params": params, "shader": shader}
         name_to_id[name] = rid
 
     return by_id, name_to_id
