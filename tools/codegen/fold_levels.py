@@ -39,7 +39,7 @@ class Unit:
     def __init__(self, level, path):
         self.level = level
         with open(path, 'rb') as f:
-            self.data = f.read()
+            self.data = f.read().replace(b'\r\n', b'\n')  # (a unit written on Windows has CRLF lines)
         self.functions, self.others, self.lines = [], [], []
         at = 0
         self.head = None
