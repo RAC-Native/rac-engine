@@ -28,6 +28,7 @@ Options
     Style             tabs: Modern | Third Person | Lock-Strafe | First Person   (the game's own ones it has)
                       the chosen tab's rows below it: Aim View (Shoulder / Centred), Aim Speed H / V, Invert,
                       Trigger Fire, Movement (rac1: Original / Responsive)
+                      Modern Gadgets (RAC2: the Tractor Beam on the Modern aim)
     Buttons           the bindings (Gamepad / Keyboard and Mouse), Reset
     Mouse             Mouse Look, Mode (Direct / Stick), Sensitivity, Aim Sensitivity
     Feedback          Vibration (Off / Low / High), Adaptive Triggers (DualSense only), light bar

@@ -180,6 +180,12 @@ int main() {
         CHECK(row_value(Row::kAimHeight, s, Lang::kIt) == "-0.1" && row_name(Row::kAimHeight, Lang::kIt) == "Altezza di mira");
         CHECK(near(from_text(to_text(s)).aim_height, -0.1f) && from_text("height 9").aim_height == 1.5f);
         CHECK(shown(Row::kAimHeight, s, GameRows{}) && !shown(Row::kAimHeight, Settings{}, GameRows{}));
+        // (Modern Gadgets: a game with gadgets of its own, Modern only; kept in the text)
+        GameRows gg;
+        gg.gadgets = true;
+        CHECK(!shown(Row::kGadgetModern, s, GameRows{}) && shown(Row::kGadgetModern, s, gg) && !shown(Row::kGadgetModern, Settings{}, gg));
+        s = step(Row::kGadgetModern, s, 1, gg);
+        CHECK(s.gadget_modern && from_text(to_text(s)).gadget_modern && row_value(Row::kGadgetModern, s, Lang::kIt) == "Sì");
     }
     {  // the Lock-Strafe Mode with a direct mouse: its angles added as they are, the stick still
         Settings s;

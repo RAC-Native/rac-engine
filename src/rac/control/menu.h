@@ -23,6 +23,7 @@ enum class Row : uint8_t {
     kVibration,         // Off / Low / High
     kAdaptiveTriggers,  // Off / On (a DualSense in use)
     kAimHeight,         // -0.5 .. 1.5 in steps of 0.1 over the game's own height (added last: the other rows keep their values)
+    kGadgetModern,      // Off / On (a game with Modern gadgets: GameRows::gadgets)
     kCount
 };
 
@@ -35,6 +36,7 @@ struct GameRows {
     bool movement = false;
     bool own_speeds = false;
     bool dualsense = false;
+    bool gadgets = false;  // gadgets of its own the Modern aim can drive (RAC2's Tractor Beam): the Modern Gadgets row
 };
 
 bool shown(Row r, const Settings& s, const GameRows& g);

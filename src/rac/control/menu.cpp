@@ -23,6 +23,7 @@ constexpr const char* kNames[static_cast<int>(Row::kCount)][kLangs] = {
     {"Vibration", "Vibration", "Vibration", "Vibración", "Vibrazione"},
     {"Adaptive Triggers", "Gâchettes adaptatives", "Adaptive Trigger", "Gatillos adaptativos", "Grilletti adattivi"},
     {"Aim Height", "Hauteur de visée", "Zielhöhe", "Altura de apuntado", "Altezza di mira"},
+    {"Modern Gadgets", "Gadgets modernes", "Moderne Gadgets", "Artilugios modernos", "Gadget moderni"},
 };
 constexpr const char* kHelp[static_cast<int>(Row::kCount)][kLangs] = {
     {"How you move and aim. Modern: L2 aims, R2 fires, the right stick turns the aim.",
@@ -71,6 +72,11 @@ constexpr const char* kHelp[static_cast<int>(Row::kCount)][kLangs] = {
      "Wie hoch die Ansicht beim Zielen ist, gegenüber der des Spiels (0).",
      "A qué altura está la vista al apuntar, respecto a la del juego (0).",
      "Quanto è alta la visuale mentre miri, rispetto a quella del gioco (0)."},
+    {"Gadgets use the Modern aim: the Tractor Beam keeps the view level, the right stick pushes and pulls what it holds.",
+     "Les gadgets utilisent la visée moderne : le rayon tracteur garde la vue à plat, le stick droit pousse et tire ce qu'il tient.",
+     "Gadgets nutzen das moderne Zielen: der Traktorstrahl hält die Ansicht waagerecht, der rechte Stick schiebt und zieht, was er hält.",
+     "Los artilugios usan la mira moderna: el rayo tractor mantiene la vista nivelada, el stick derecho empuja y atrae lo que sujeta.",
+     "I gadget usano la mira moderna: il raggio traente tiene la visuale in piano, la levetta destra spinge e tira ciò che tiene."},
 };
 constexpr const char* kStyles[4][kLangs] = {
     {"Third Person", "Troisième personne", "Dritte Person", "Tercera persona", "Terza persona"},
@@ -118,6 +124,7 @@ bool shown(Row r, const Settings& s, const GameRows& g) {
         case Row::kVibration: return true;
         case Row::kAdaptiveTriggers: return g.dualsense && modern;
         case Row::kAimHeight: return modern;
+        case Row::kGadgetModern: return modern && g.gadgets;
         case Row::kCount: break;
     }
     return false;
@@ -146,6 +153,7 @@ Settings step(Row r, Settings s, int dir, const GameRows& g) {
         case Row::kVibration: s.vibration = static_cast<Vibration>((static_cast<int>(s.vibration) + dir + 3) % 3); break;
         case Row::kAdaptiveTriggers: s.adaptive_triggers = !s.adaptive_triggers; break;
         case Row::kAimHeight: s.aim_height = stepf(s.aim_height, -0.5f, 1.5f, 0.1f, dir); break;
+        case Row::kGadgetModern: s.gadget_modern = !s.gadget_modern; break;
         case Row::kCount: break;
     }
     return clamped(s);
@@ -168,6 +176,7 @@ std::string row_value(Row r, const Settings& s, Lang l) {
         case Row::kMovement: return kMoves[std::min(static_cast<int>(s.movement), 2)][L];
         case Row::kVibration: return kVibes[std::min(static_cast<int>(s.vibration), 2)][L];
         case Row::kAdaptiveTriggers: return kOnOff[s.adaptive_triggers][L];
+        case Row::kGadgetModern: return kOnOff[s.gadget_modern][L];
         case Row::kAimHeight: return (s.aim_height > 0.04f ? "+" : "") + fixed_text(std::fabs(s.aim_height) < 0.05f ? 0.0f : s.aim_height, 1);
         case Row::kCount: break;
     }

@@ -143,6 +143,7 @@ Per local player (1..4, as the pad Chooser):
 | Aim View | Shoulder, Centred | Modern only. Centred = rac1's "Modern, No Zoom" |
 | Aim Distance / Side Offset | 2.5 .. 6 / 0 .. 1.2 | Modern, Shoulder: the view behind and to the right of the pivot |
 | Aim Height | -0.5 .. +1.5 (0 = the game's own) | Modern, both views: added to the game's height while aiming (rac1 / RAC3 shoulder 1.3, RAC3 centred 1.6). Anya's ask on rac3 PR #7 (2026-12-17): lower or higher for flanking |
+| Modern Gadgets | Off, On | Modern, a game with gadgets of its own (`GameRows::gadgets`): the gadgets aimed with the Modern aim. RAC2's Tractor Beam keeps the view level and the right stick up / down pushes and pulls what it holds. Anya's ask on rac2 #45 (2026-12-18, Daino: a new option); stored as `gadget_modern` |
 | Aim Speed (horizontal) | 25 % .. 200 % | of rac1's 0.045 rad a frame at full tilt |
 | Aim Speed (vertical) | 25 % .. 200 % | of rac1's 0.03 |
 | Aim Sensitivity (mouse) | as rac1's Controls row | the mouse's Direct aim |

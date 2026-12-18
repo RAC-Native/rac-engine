@@ -101,7 +101,8 @@ std::string to_text(const Settings& s) {
       << " fixed_camera_aim " << (s.fixed_camera_aim ? 1 : 0) << " movement " << name(s.movement) << " vibration "
       << name(s.vibration) << " adaptive_triggers " << (s.adaptive_triggers ? 1 : 0) << " lock_layout " << name(s.lock_layout)
       << " lock_speed " << s.lock_speed << " lock_invert_yaw " << (s.lock_invert_yaw ? 1 : 0) << " lock_invert_pitch "
-      << (s.lock_invert_pitch ? 1 : 0) << " aim_assist " << (s.aim_assist ? 1 : 0);
+      << (s.lock_invert_pitch ? 1 : 0) << " aim_assist " << (s.aim_assist ? 1 : 0)
+      << " gadget_modern " << (s.gadget_modern ? 1 : 0);
     return o.str();
 }
 
@@ -127,6 +128,7 @@ Settings from_text(const std::string& line, Settings base) {
         else if (k == "lock_invert_yaw") s.lock_invert_yaw = v != "0";
         else if (k == "lock_invert_pitch") s.lock_invert_pitch = v != "0";
         else if (k == "aim_assist") s.aim_assist = v != "0";
+        else if (k == "gadget_modern") s.gadget_modern = v != "0";
     }
     return clamped(s);
 }

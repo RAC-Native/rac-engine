@@ -50,6 +50,9 @@ struct Settings {
     int lock_speed = 50;
     bool lock_invert_yaw = false, lock_invert_pitch = false;
     bool aim_assist = true;
+    // Modern: the gadgets aimed with the Modern aim, a game's own (RAC2's Tractor Beam: the view level, the right stick up / down
+    // pushes and pulls what it holds; Anya's rac2 #45). Off: the original's. A game without such gadgets ignores it.
+    bool gadget_modern = false;
     bool operator==(const Settings&) const = default;
 };
 
