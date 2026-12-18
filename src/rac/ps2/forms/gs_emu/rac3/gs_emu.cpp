@@ -932,6 +932,25 @@ std::shared_ptr<const TexImage> Gs::ct32_remake(uint64_t tex0, TexSnap& s) {
     return img;
 }
 
+namespace {
+// RAC3_PERF_PRIM_PREFETCH: how many primitives ahead the list's memory is asked for, to be written (0: not). The list is some 10 MB a
+// frame on the levels of the core's VU1 set 0x116078, out of the cache when the next frame writes it again: each new primitive waited
+// for its seven lines (level 2 played: the DMA sink's thread 10.0 -> 8.7 ms a frame, docs/performance.md)
+size_t prim_prefetch() {
+    static const size_t n = [] {
+        const char* e = std::getenv(RAC_ENV("PERF_PRIM_PREFETCH"));
+        return e == nullptr ? size_t{4} : static_cast<size_t>(std::max(0, std::atoi(e)));
+    }();
+    return n;
+}
+inline void prefetch_prims(const std::vector<Primitive>& l) {
+    const size_t k = l.size() + prim_prefetch();
+    if (prim_prefetch() == 0 || k >= l.capacity()) return;
+    const char* at = reinterpret_cast<const char*>(l.data()) + k * sizeof(Primitive);
+    for (size_t o = 0; o < sizeof(Primitive); o += 64) __asm__ volatile("prefetchw %0" : : "m"(at[o]));
+}
+}  // namespace
+
 void Gs::vertex_kick(const Vertex& vin, bool draw) {
     const uint64_t prim = bits(regs_[0x1a], 0, 1) ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
     const int ctx = bits(prim, 9, 1);
@@ -957,6 +976,7 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
     }
     if (draw && type != 0 && !no_prims_) {
         if (scr_prim_ >= 0) screen_picture();  // (the frame's picture put back before this primitive)
+        prefetch_prims(prims_);
         Primitive& p = prims_.emplace_back();  // (M37: made in its place in the list, not moved there)
         p.type = assembled;
         DrawState& s = p.st;

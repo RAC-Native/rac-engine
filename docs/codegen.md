@@ -52,7 +52,9 @@ no longer keep a result nothing reads.
 
 To take them: put `engine/tools/codegen` on the generators' `sys.path` before importing them, run `mips2cpp.py` from there in `mkall.py`,
 delete the game's copies, and add the folder to what `generate_all.py` takes its fingerprint of (`CODE_INPUTS`), or a change here would
-not ask for the code to be generated again. RAC1 and RAC2 have an older `mips2cpp.py` of their own, the same file in both, not merged.
+not ask for the code to be generated again. RAC2 has an older `mips2cpp.py` of its own, not merged: only its tools for hand ports use it.
+
+The VUs' translators are RAC2's too, with `vu2cpp.CYCLES = True`, and RAC1's ([shared-code.md](shared-code.md)).
 
 ## The units' driver and the VU programs' (RAC3 and Deadlocked)
 
