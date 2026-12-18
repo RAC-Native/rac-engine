@@ -15,6 +15,7 @@ is still in RAC1's files although it is nobody's in particular. State of 17 Dece
 | which player has which slot, the death countdown | `coop.h` |
 | the lobby as a state machine (host, join, rows, start) | `lobby.h` |
 | **a game's lobby: open to friends, the lobby before the game, the online list, the start together, joining again** | `game_lobby.h` (new; RAC1 plays on it) |
+| the players' text chat | `chat.h` (section 2b) |
 | the on-screen keyboard's keys and text | `text_pad.h` |
 
 ## 2. The lobby: `GameLobbyHooks`
@@ -38,6 +39,33 @@ frame. The menus read its fields and call its actions. RAC1's are in `src/game/n
 The settings' bytes are `GameSettings` (driver, drop-in, enhancements off, independent, synced; then the lobby's level,
 Start, level now). They are the same for every game, so the modes are too: **Co-op** (heroes, synced), **Shared** (free),
 **Separate** (free, independent).
+
+## 2b. The chat: `chat.h`
+
+The members' text chat, the same for every game. It goes through the session's host on the reliable channel, as the game's own
+messages and encrypted with them. No server has a part in it and nothing is written to a file: the host keeps the last 20
+lines in memory for whoever joins later, and they go with the session.
+
+Chosen over two other ways. Kept on the RAC Native Network server: it would not work on a LAN or by address, and the server
+would read what the players write. Every guest to every other: each already speaks to the host only, and the lines could come in
+a different order on each machine.
+
+| the engine's | what it does |
+|---|---|
+| `Chat(session)` | `say(text)`, `lines()`, `on_event(e)`, `update(now)`. The host numbers the lines and names the senders, so nobody writes as another; a text is made safe at both ends; a member who sends too many is cut |
+| `ChatBox` | the line being written, the keys kept from the game meanwhile (`keys`), how visible the chat is (`visible`: 8 s, then 1 s fading) |
+| `rac::host_input` `kChat`, `kChatRow` | the key, with `Game::chat`: T, in the Controls page and the controls' file |
+
+| what a game gives | RAC1's |
+|---|---|
+| the capability `engine.chat` (not required) in its `LobbyConfig` | `lobby_config` |
+| the session's events and one `update` a frame while it plays | `net_play.cpp` |
+| the window's characters, and Enter, Escape, Backspace, Ctrl+V | `page_char`, `page_key` |
+| the frame's keys through `ChatBox::keys` before its controls read them | `chat_keys` |
+| the drawing, in its own letters, inside the HUD's width | `chat_draw` |
+
+Not there yet: writing with a pad, a side to choose, sounds, the chat in the lobby before the game. The messages may grow without
+a new version: a reader leaves what it does not know.
 
 ## 3. The play: what a game must be able to do
 
