@@ -68,9 +68,13 @@ bool g_snd989_trace = std::getenv(RAC_ENV("SND_TRACE")) != nullptr;
 // (M26) the behaviour trace's view of the game's commands (snd989_set_command_hook)
 Snd989CommandHook g_command_hook = nullptr;
 void snd989_set_command_hook(Snd989CommandHook hook) { g_command_hook = hook; }
+// (Deadlocked) the game's own module's commands, 0x4c / 0x68 (snd989_set_external); free_silent: Player::SetFreeSilent
+Snd989External g_external = nullptr;
+bool g_free_silent = false;
+bool g_unheard = false;  // (snd989_set_unheard)
 
 namespace {
-constexpr int kArgWords = 16;  // (the longest command, 0x2c, has 7)
+constexpr int kArgWords = 36;  // (rac3's longest command, 0x2c, has 7; Deadlocked's 0x68 3 and its block's 32)
 constexpr int kFrames = 800;   // 1/60 s at 48 kHz
 
 // One IOP's 989snd: the game's, or the host's mirror.
@@ -174,6 +178,10 @@ int32_t command(Iop& io, uint32_t id, const uint32_t* a) {
         return 0;
     }
     case 0x08: return 0;  // banks reference no others here
+    case 0x4c:  // (a game's own module registered with the driver: its function, 5 words; 0x68 the same, a block in the buffer)
+    case 0x68:
+        if (g_external != nullptr) return io.mirror ? 0 : g_external(id, a);
+        [[fallthrough]];
     default:
         if (!io.mirror && io.reported.insert(id).second)
             std::fprintf(stderr, "[989snd] command 0x%x not handled (args %08x %08x %08x %08x)\n", id, a[0], a[1], a[2], a[3]);
@@ -234,6 +242,9 @@ void mirror_command(Op& op) {
     const uint32_t queued_to = w[5];
     switch (op.id) {
     case 0x00: case 0x19: case 0x30: case 0x31: case 0x32: case 0x36: case 0x37: case 0x38: case 0x4f: return;
+    case 0x4c: case 0x68:  // (the game's own module: the banks it loads are recorded by bank_load)
+        if (g_external != nullptr) return;
+        break;
     case 0x13: case 0x14: case 0x15: case 0x21: case 0x2d: case 0x2e: case 0x2f:
         if (!tr(w[0])) return;
         break;
@@ -288,20 +299,22 @@ void mirror_apply(Op& op) {
 }
 
 // orig: (none) 1/60 s of an IOP's output: the voices' mix, then its streams' reader (the halves played refilled) and
-// the voices of the groups whose duck moved given their volume again. (M20, rac1's) `multi`: also the 5.1 / 7.1 speakers'
+// the voices of the groups whose duck moved given their volume again. `out` null (Deadlocked's): nobody listens, the same 1/60 s
+// without the mix (Player::Advance: every answer the game gets is the same, tests/sound). (M20, rac1's) `multi`: also the 5.1 / 7.1 speakers'
 // output (`channels` 6 / 8 per frame; Synth::Tick), else nullptr; `hp` / `hp_multi`: also the high-precision mix's (float,
 // stereo / `channels` per frame), else nullptr. The extras change nothing of the driver's state or of `out`.
 void render(Iop& io, int16_t* out, int frames, int16_t* multi = nullptr, int channels = 2, float* hp = nullptr, float* hp_multi = nullptr) {
     std::scoped_lock lock(io.render_lock);
     if (multi == nullptr && hp_multi == nullptr) channels = 2;
     if (!io.player) {
-        std::memset(out, 0, static_cast<size_t>(frames) * 4);
+        if (out != nullptr) std::memset(out, 0, static_cast<size_t>(frames) * 4);
         if (multi != nullptr) std::memset(multi, 0, static_cast<size_t>(frames * channels) * 2);
         if (hp != nullptr) std::fill(hp, hp + frames * 2, 0.0f);
         if (hp_multi != nullptr) std::fill(hp_multi, hp_multi + frames * channels, 0.0f);
         return;
     }
-    io.player->Tick(reinterpret_cast<snd::s16Output*>(out), frames, multi, channels, hp, hp_multi);
+    if (out != nullptr) io.player->Tick(reinterpret_cast<snd::s16Output*>(out), frames, multi, channels, hp, hp_multi);
+    else io.player->Advance(frames);
     if (const uint32_t ducked = io.player->TakeDuckChanges(); ducked != 0) {
         snd989_stream_group_volume(io.streams, ducked);
         static uint64_t logged = ~0ull;  // (the trace: a ducker moving, once a vsync)
@@ -317,7 +330,7 @@ void render(Iop& io, int16_t* out, int frames, int16_t* multi = nullptr, int cha
                 b[i] = static_cast<int16_t>(std::clamp(v, -32768.0f, 32767.0f));
             }
         };
-        scale(out, frames * 2);
+        if (out != nullptr) scale(out, frames * 2);
         if (multi != nullptr) scale(multi, frames * channels);
         auto scale_f = [gain](float* b, int n) {
             for (int i = 0; i < n; ++i) b[i] *= gain;
@@ -501,6 +514,7 @@ void make(Iop& io) {
         io.player = std::make_unique<snd::Player>();
 #if defined(RAC_SOUND_PLAYER)  // (the module sound: one player for the games; rac3's own 989snd has this curve alone)
         io.player->SetGroupCurve(snd::VoiceManager::GroupCurve::SquaredGroup);
+        io.player->SetFreeSilent(g_free_silent);
 #endif
     }
     if (io.streams == nullptr) io.streams = snd989_streams(io.mirror);
@@ -597,6 +611,21 @@ void snd989_iop_stop() {
 }
 
 void snd989_set_sink(Snd989Sink sink) { g_sink = sink; }
+void snd989_set_external(Snd989External fn) { g_external = fn; }
+void snd989_set_free_silent(bool on) { g_free_silent = on; }
+void snd989_set_unheard(bool on) { g_unheard = on; }
+uint32_t snd989_bank_load(const std::vector<uint8_t>& bytes, const char* where, uint32_t at) { return bank_load(bytes, where, at); }
+uint32_t snd989_bank_load_ee(uint32_t addr) {
+    addr &= 0x1fffffffu;
+    const uint32_t end = ::rac::ps2::snd989_bank_end([&](uint32_t k) { return ee_read<uint32_t>(addr + k); });
+    if (end == 0) {
+        std::fprintf(stderr, "[989snd] no bank at EE 0x%08x\n", addr);
+        return 0;
+    }
+    std::vector<u8> d(end);
+    for (uint32_t i = 0; i < end; ++i) d[i] = ee_read<uint8_t>(addr + i);
+    return bank_load(std::move(d), "EE", addr);
+}
 
 void snd989_set_extras(int channels, bool hp) {
     g_extra_channels.store(channels == 6 || channels == 8 ? channels : 2, std::memory_order_relaxed);
@@ -616,7 +645,13 @@ void snd989_iop_vsync() {
     float* const fp = hp ? fpcm : nullptr;
     float* const fmp = hp && ch > 2 ? fmulti : nullptr;
     ++g_vsyncs;
-    render(io, pcm, kFrames, mp, ch, fp, fmp);
+    // (else the mirror's output is the one played: no second mix here, when the game says so: snd989_set_unheard)
+    const bool heard = !g_unheard || g_sink != nullptr || g_rec.verify || mp != nullptr || fp != nullptr;
+    render(io, heard ? pcm : nullptr, kFrames, mp, ch, fp, fmp);
+    if (g_vsyncs % 600 == 0) {
+        static const bool count = std::getenv(RAC_ENV("SND_VOICES")) != nullptr;  // (testing) the voices alive, every 10 s
+        if (count && io.player) std::fprintf(stderr, "[989snd] v%llu: %d voices, %d sounds\n", static_cast<unsigned long long>(g_vsyncs), io.player->LiveVoices(), io.player->ActiveSounds());
+    }
     {
         std::scoped_lock lock(io.render_lock);
         snd989_stream_vsync(io.streams);
@@ -625,7 +660,7 @@ void snd989_iop_vsync() {
     movie_gain(gl, gr);
     static int16_t movie[kFrames * 2];
     const int movie_frames = movie_hw_audio_take(movie, kFrames);
-    movie_hw_audio_add(pcm, movie, movie_frames, gl, gr);
+    if (heard) movie_hw_audio_add(pcm, movie, movie_frames, gl, gr);
     movie_add_extras(mp, ch, fp, fmp, movie, movie_frames, gl, gr);
     if (g_sink != nullptr) g_sink(Snd989Out{pcm, mp, ch > 2 ? ch : 2, fp, fmp}, kFrames);
     if (g_rec.on.load(std::memory_order_relaxed)) {

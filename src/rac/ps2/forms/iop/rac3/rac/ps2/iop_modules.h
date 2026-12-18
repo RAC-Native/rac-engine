@@ -15,6 +15,9 @@ namespace RAC_PS2_NS {
 
 // Registers every module's server (a fresh IOP: once at start, and by the oracle).
 void iop_modules_start();
+// (Deadlocked) Before iop_modules_start: the IOP kernel's heap (0x80000003) and loadfile (0x80000006) servers answer, for a game
+// that loads its own IOP modules (each a host server: the load does nothing). Off (rac3): both unmodelled.
+void iop_modules_set_loader(bool on);
 
 // The IOP's own time (docs/decisions.md, decision 15): what the EE asks of the IOP that takes time on the PS2 (a read of
 // the disc through the sound driver) is queued, and done when the IOP's time moves on: when the EE lets time pass (its

@@ -86,8 +86,21 @@ void snd989_mirror_report();
 std::string snd989_streams_describe(bool of_mirror);
 
 // (M26) each command the game's IOP is given (the cmd server's, on the game's thread; never the host's mirror's): its id, its
-// argument words (16) and its reply, after it ran; for the behaviour trace (src/host/behav_trace.h). nullptr: none.
+// argument words (36) and its reply, after it ran; for the behaviour trace (src/host/behav_trace.h). nullptr: none.
 using Snd989CommandHook = void (*)(uint32_t id, const uint32_t* args, int32_t reply);
 void snd989_set_command_hook(Snd989CommandHook hook);
+
+// (Deadlocked) A game's own IOP module that the driver calls by its id: commands 0x4c (the module, its function, 5 words) and
+// 0x68 (the same, a block of 32 words in the buffer), the 36 argument words. Its reply is the command's; the mirror skips them
+// (the banks the module loads, snd989_bank_load*, are recorded). Null (rac3): reported as not handled, as every other.
+using Snd989External = int32_t (*)(uint32_t id, const uint32_t* args);
+void snd989_set_external(Snd989External fn);
+// A bank for the game's IOP (and the mirror): its bytes, or the bank at an EE address; its handle, 0 when it is not one.
+uint32_t snd989_bank_load(const std::vector<uint8_t>& bytes, const char* where, uint32_t at);
+uint32_t snd989_bank_load_ee(uint32_t addr);
+// (Deadlocked) Before snd989_iop_start: a voice gone silent ends as in its driver (Player::SetFreeSilent; with the module sound).
+void snd989_set_free_silent(bool on);
+// (Deadlocked) With no sink, no verify and no extras the game's IOP advances without mixing (its answers the same). Off: rac3's.
+void snd989_set_unheard(bool on);
 
 }  // namespace RAC_PS2_NS

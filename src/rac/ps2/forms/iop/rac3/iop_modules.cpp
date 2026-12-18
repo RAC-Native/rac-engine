@@ -145,7 +145,65 @@ void stash_server(uint32_t fno, uint32_t send, uint32_t, uint32_t recv, uint32_t
     }
     std::fprintf(stderr, "[iop] the stash's function %u not modelled\n", fno);
 }
+
+// (Deadlocked's, iop_modules_set_loader) The IOP kernel's heap server (0x80000003: the EE's sceSifAllocIopHeap 0x12c240, sceSifFreeIopHeap 0x12c3a8,
+// sceSifQueryMaxFreeMemSize 0x12c3c8): the game's module loader 0x460700 asks for the free size, takes a buffer for each
+// module's image (filled by SIF DMA), loads it and frees it. A bump allocator below the stash's buffer (kHeapStart..
+// kStashBuffer); a free of the last block takes it back. *Hypothesis*: the addresses are the host's choice (the modules
+// run on the host, not from IOP RAM).
+constexpr uint32_t kHeapStart = 0x00020000u;
+uint32_t g_heap_top = kHeapStart, g_heap_last = 0;
+void heap_server(uint32_t fno, uint32_t send, uint32_t, uint32_t recv, uint32_t rsize) {
+    const uint32_t arg = send != 0 ? ee_read<uint32_t>(send & 0x1fffffffu) : 0;
+    switch (fno) {
+    case 1: {  // alloc(size): the block, or 0
+        const uint32_t size = (arg + 0xffu) & ~0xffu;
+        uint32_t a = 0;
+        if (size <= kStashBuffer - g_heap_top) {
+            a = g_heap_top;
+            g_heap_last = a;
+            g_heap_top += size;
+        }
+        reply32(recv, rsize, a);
+        break;
+    }
+    case 2:  // free(block)
+        if (arg == g_heap_last && arg != 0) g_heap_top = g_heap_last, g_heap_last = 0;
+        reply32(recv, rsize, 0);
+        break;
+    case 6:  // the largest free block
+    case 7:  // the free total (the loader measures each module's own use by it, before and after the load)
+        reply32(recv, rsize, kStashBuffer - g_heap_top);
+        break;
+    default:
+        std::fprintf(stderr, "[iop] the heap's function %u not modelled\n", fno);
+        reply32(recv, rsize, 0);
+        break;
+    }
+}
+// (Deadlocked's, iop_modules_set_loader) The IOP's loadfile server (0x80000006): function 0xff its version; function 6, LoadModuleBuffer (the EE's 0x12c680: {IOP address, args size,
+// args}), answers {module id, the module's start result} in the same buffer. The game's modules are host servers
+// (started by iop_modules_start), so the load does nothing: each gets a new id and a start result of 0 (RESIDENT_END).
+uint32_t g_next_module = 0x20;
+void loadfile_server(uint32_t fno, uint32_t send, uint32_t, uint32_t recv, uint32_t rsize) {
+    if (fno == 0xff) {  // the module's version, 4 characters (the EE's bind 0x12c4b8; 0x12c5b8 checks it against "3000")
+        reply32(recv, rsize, 0x30303033u);
+        return;
+    }
+    if (fno != 6) {
+        std::fprintf(stderr, "[iop] loadfile's function %u not modelled (send 0x%08x)\n", fno, send);
+        reply32(recv, rsize, 0xfffffffeu);
+        return;
+    }
+    if (recv != 0 && rsize >= 8) {
+        ee_write<uint32_t>(recv & 0x1fffffffu, g_next_module++);
+        ee_write<uint32_t>((recv & 0x1fffffffu) + 4, 0);
+    }
+}
+bool g_loader = false;  // (iop_modules_set_loader)
 }  // namespace
+
+void iop_modules_set_loader(bool on) { g_loader = on; }
 
 void iop_advance() {
     // the driver's reads in flight, done: the data and the status block (snd989_stream.cpp)
@@ -180,6 +238,11 @@ void iop_modules_start() {
     sif_rpc_register(0x80000595u, logged(0x80000595u, cdvd_ncmd));
     sif_rpc_register(0x8000059cu, logged(0x8000059cu, cdvd_ready));
     sif_rpc_register(0x00000011u, logged(0x00000011u, stash_server));
+    if (g_loader) {
+        g_heap_top = kHeapStart, g_heap_last = 0;
+        sif_rpc_register(0x80000003u, logged(0x80000003u, heap_server));
+        sif_rpc_register(0x80000006u, logged(0x80000006u, loadfile_server));
+    }
     snd989_iop_start();  // (a fresh driver: no banks, no voices, no streams)
     sif_rpc_register(0x00123456u, logged(0x00123456u, snd989_cmd_server));
     sif_rpc_register(0x00123457u, logged(0x00123457u, snd989_loader_server));
