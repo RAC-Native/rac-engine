@@ -132,4 +132,11 @@ bool load_world(const std::string& dir, int level, World& w) {
     return true;
 }
 
+// orig: (none)
+bool load_world(const std::vector<uint8_t>& bytes, World& w) {
+    if (!read_world(bytes.data(), bytes.size(), w)) return false;
+    derive_images(w);
+    return true;
+}
+
 }  // namespace RAC_PS2_NS::mrpw
