@@ -36,3 +36,7 @@ target_link_libraries(content_tool PRIVATE rac::content rac::platform)
 add_executable(asset_pack_test asset_pack_test.cpp)
 target_link_libraries(asset_pack_test PRIVATE rac::content)
 add_test(NAME asset_pack COMMAND asset_pack_test ${CMAKE_CURRENT_BINARY_DIR}/scratch_asset_pack)
+add_test(NAME rac_pack_build COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target rac_pack)
+add_test(NAME rac_pack COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:rac_pack> -DDIR=${CMAKE_CURRENT_BINARY_DIR}/scratch_rac_pack
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/rac_pack_test.cmake)
+set_tests_properties(rac_pack PROPERTIES DEPENDS rac_pack_build)
