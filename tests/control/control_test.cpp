@@ -171,6 +171,16 @@ int main() {
         CHECK(step(Row::kAimDistance, s, 1, rac3).aim_distance == 2.5f);  // wraps
         CHECK(!row_help(Row::kTriggerFire, Lang::kDe).empty());
     }
+    {  // the aim height (Anya, rac3 PR #7): an offset over the game's own, in the text and a menu row
+        Settings s = preset(Preset::kModern, false);
+        CHECK(s.aim_height == 0.0f && row_value(Row::kAimHeight, s, Lang::kEn) == "0.0");
+        s = step(Row::kAimHeight, s, 1, GameRows{});
+        CHECK(near(s.aim_height, 0.1f) && row_value(Row::kAimHeight, s, Lang::kEn) == "+0.1");
+        s = step(Row::kAimHeight, step(Row::kAimHeight, s, -1, GameRows{}), -1, GameRows{});
+        CHECK(row_value(Row::kAimHeight, s, Lang::kIt) == "-0.1" && row_name(Row::kAimHeight, Lang::kIt) == "Altezza di mira");
+        CHECK(near(from_text(to_text(s)).aim_height, -0.1f) && from_text("height 9").aim_height == 1.5f);
+        CHECK(shown(Row::kAimHeight, s, GameRows{}) && !shown(Row::kAimHeight, Settings{}, GameRows{}));
+    }
     {  // the Lock-Strafe Mode with a direct mouse: its angles added as they are, the stick still
         Settings s;
         s.style = Style::kLockStrafe;

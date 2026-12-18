@@ -50,4 +50,7 @@ cmake -S tests/anim -B <build> && cmake --build <build> && ctest --test-dir <bui
 ```
 
 2026-12-16: at least 20,000 jobs in each game, every matrix the same as the original's. A pose of 40 joints with two keyframes takes 1.5 to
-3 microseconds on a Ryzen AI 9 HX 470 with other work running. Not compared: jobs of a running game, and no game has run on it yet.
+3 microseconds on a Ryzen AI 9 HX 470 with other work running. 
+
+RAC3 runs on it since 2026-12-17 (its `src/perf/pose.h`): on 11 levels 543,382 poses of the running game with the same matrices, the behaviour
+traces and the pictures as before; 0.4 to 0.7 microseconds a pose (13 to 22 joints) against 3 to 5.3 of its hand port.

@@ -18,12 +18,12 @@ The same code in two games is one file here, and the games drop theirs. A row is
 | `src/mrp/` world_mrp, mrp_world_check, world_assets | ps2 group `world` | - | - | dropped | dropped |
 | `src/formats/` wad_lz, mrp_textures, level_core, world_mrp | module `formats` (world_mrp is `world_asset`; the game keeps `read_level_core`, its disc's layout, as Deadlocked's) | its own | to drop ([below](#rac2-what-was-left-of-the-ps2s-hardware)) | dropped | dropped |
 | the disc's ISO 9660 tree, SYSTEM.CNF | `rac/io/iso9660.h` ([native-engine.md](native-engine.md), N8) | `src/setup/iso_extract.cpp`'s, to drop | `src/formats/iso9660.cpp`, to drop | its setup's Python only | `runtime/kernel/disc.cpp`'s boot file, to drop |
-| `src/host/host_input` | module `input` ([a5.md](a5.md), "The host's controls") | dropped | `controls`, not taken | to drop | - |
+| `src/host/host_input` | module `input` ([a5.md](a5.md), "The host's controls") | dropped | `controls`, not taken | dropped | - |
 | the collision queries (segment, sphere, capsule, mobys in a sphere, the hero's mesh) | module `collision` ([shared-collision.md](shared-collision.md)) | its hand port to drop | dropped | taken | the recompiled ones to drop |
-| the poses of the mobys' joints | module `anim` ([shared-anim.md](shared-anim.md)) | `ovl/moby_joints` pose, to drop | `ovl/moby_joints` pose, to drop | the recompiled one to drop | the recompiled one to drop |
-| the mobys in the grid, groups and sets; a moby's matrix and place | module `moby` ([shared-moby.md](shared-moby.md)) | in `ovl/ovl_24_25`, `moby_classes`, `weapon_fx`, to drop | being dropped | the recompiled ones to drop | the recompiled ones to drop |
-| the vector maths (vectors, matrices, quaternions, angles, copies), random numbers, curves, springs, seeks | module `math` ([shared-math.md](shared-math.md)) | `math/vecmath`, part of `lib/libvu0`, to drop | `math/vecmath*`, `vu0_helpers`, to drop | the recompiled ones to drop | the recompiled ones to drop |
-| repeated files of the levels | `rac::content` asset pack ([modding.md](modding.md)) | to take | to take | to take | to take |
+| the poses of the mobys' joints | module `anim` ([shared-anim.md](shared-anim.md)) | `ovl/moby_joints` pose, to drop | `ovl/moby_joints` pose, to drop | taken | the recompiled one to drop |
+| the mobys in the grid, groups and sets; a moby's matrix and place | module `moby` ([shared-moby.md](shared-moby.md)) | in `ovl/ovl_24_25`, `moby_classes`, `weapon_fx`, to drop | being dropped | taken in the levels, but for `retire_children` | the recompiled ones to drop |
+| the vector maths (vectors, matrices, quaternions, angles, copies), random numbers, curves, springs, seeks | module `math` ([shared-math.md](shared-math.md)) | `math/vecmath`, part of `lib/libvu0`, to drop | `math/vecmath*`, `vu0_helpers`, to drop | taken in the levels (`fold_math.py`) and the front end (its `boot_math.py`) | the recompiled ones to drop |
+| repeated files of the levels | `rac::content` asset pack ([modding.md](modding.md)), the setups' tool `rac-pack` | to take | to take | being taken | to take |
 
 How a game takes a row: the engine's file in, its own out, in one commit that changes nothing else; then the game's own check (byte for
 byte on its tours where it has them). The generators' folder must be in what `generate_all.py` takes its fingerprint of.

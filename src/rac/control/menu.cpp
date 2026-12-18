@@ -22,6 +22,7 @@ constexpr const char* kNames[static_cast<int>(Row::kCount)][kLangs] = {
     {"Movement", "Déplacement", "Bewegung", "Movimiento", "Movimento"},
     {"Vibration", "Vibration", "Vibration", "Vibración", "Vibrazione"},
     {"Adaptive Triggers", "Gâchettes adaptatives", "Adaptive Trigger", "Gatillos adaptativos", "Grilletti adattivi"},
+    {"Aim Height", "Hauteur de visée", "Zielhöhe", "Altura de apuntado", "Altezza di mira"},
 };
 constexpr const char* kHelp[static_cast<int>(Row::kCount)][kLangs] = {
     {"How you move and aim. Modern: L2 aims, R2 fires, the right stick turns the aim.",
@@ -65,6 +66,11 @@ constexpr const char* kHelp[static_cast<int>(Row::kCount)][kLangs] = {
      "Die Trigger eines DualSense geben beim Zielen und Feuern Widerstand.",
      "Los gatillos de un DualSense ofrecen resistencia al apuntar y disparar.",
      "I grilletti di un DualSense fanno resistenza mentre miri e spari."},
+    {"How high the view is while aiming, over the game's own height (0).",
+     "La hauteur de la vue en visant, par rapport à celle du jeu (0).",
+     "Wie hoch die Ansicht beim Zielen ist, gegenüber der des Spiels (0).",
+     "A qué altura está la vista al apuntar, respecto a la del juego (0).",
+     "Quanto è alta la visuale mentre miri, rispetto a quella del gioco (0)."},
 };
 constexpr const char* kStyles[4][kLangs] = {
     {"Third Person", "Troisième personne", "Dritte Person", "Tercera persona", "Terza persona"},
@@ -111,6 +117,7 @@ bool shown(Row r, const Settings& s, const GameRows& g) {
         case Row::kMovement: return g.movement;
         case Row::kVibration: return true;
         case Row::kAdaptiveTriggers: return g.dualsense && modern;
+        case Row::kAimHeight: return modern;
         case Row::kCount: break;
     }
     return false;
@@ -138,6 +145,7 @@ Settings step(Row r, Settings s, int dir, const GameRows& g) {
         case Row::kMovement: s.movement = static_cast<Movement>((static_cast<int>(s.movement) + dir + 3) % 3); break;
         case Row::kVibration: s.vibration = static_cast<Vibration>((static_cast<int>(s.vibration) + dir + 3) % 3); break;
         case Row::kAdaptiveTriggers: s.adaptive_triggers = !s.adaptive_triggers; break;
+        case Row::kAimHeight: s.aim_height = stepf(s.aim_height, -0.5f, 1.5f, 0.1f, dir); break;
         case Row::kCount: break;
     }
     return clamped(s);
@@ -160,6 +168,7 @@ std::string row_value(Row r, const Settings& s, Lang l) {
         case Row::kMovement: return kMoves[std::min(static_cast<int>(s.movement), 2)][L];
         case Row::kVibration: return kVibes[std::min(static_cast<int>(s.vibration), 2)][L];
         case Row::kAdaptiveTriggers: return kOnOff[s.adaptive_triggers][L];
+        case Row::kAimHeight: return (s.aim_height > 0.04f ? "+" : "") + fixed_text(std::fabs(s.aim_height) < 0.05f ? 0.0f : s.aim_height, 1);
         case Row::kCount: break;
     }
     return "";

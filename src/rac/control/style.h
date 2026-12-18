@@ -34,6 +34,9 @@ struct Settings {
     AimView view = AimView::kShoulder;
     float aim_distance = 3.0f;  // Modern, Shoulder: the view this far behind the pivot above the hero (units)
     float aim_side = 0.75f;     // and this far to the right (Centred: 0)
+    // the view's height while aiming, added to the game's own (rac1 shoulder 1.3 over the feet with its pivot, RAC3
+    // shoulder 1.3 / centred 1.6): -0.5 .. 1.5, 0 = the game's (Anya's ask on rac3 PR #7, 2026-12-17)
+    float aim_height = 0.0f;
     int speed_h = 100;          // the aim's turn speed, % of the base rate (aim.h AimTuning), 25..200
     int speed_v = 100;          // its pitch speed
     bool trigger_fire = true;   // Modern: R2 fires (the game's own fire button still does)

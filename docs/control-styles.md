@@ -141,6 +141,8 @@ Per local player (1..4, as the pad Chooser):
 |---|---|---|
 | **Style** | Original, Modern | the visible choice. Original = the game's own scheme (in RAC3: its own Third Person / Lock-Strafe / First Person stay as they are) |
 | Aim View | Shoulder, Centred | Modern only. Centred = rac1's "Modern, No Zoom" |
+| Aim Distance / Side Offset | 2.5 .. 6 / 0 .. 1.2 | Modern, Shoulder: the view behind and to the right of the pivot |
+| Aim Height | -0.5 .. +1.5 (0 = the game's own) | Modern, both views: added to the game's height while aiming (rac1 / RAC3 shoulder 1.3, RAC3 centred 1.6). Anya's ask on rac3 PR #7 (2026-12-17): lower or higher for flanking |
 | Aim Speed (horizontal) | 25 % .. 200 % | of rac1's 0.045 rad a frame at full tilt |
 | Aim Speed (vertical) | 25 % .. 200 % | of rac1's 0.03 |
 | Aim Sensitivity (mouse) | as rac1's Controls row | the mouse's Direct aim |
@@ -149,6 +151,10 @@ Per local player (1..4, as the pad Chooser):
 | Movement | Original, Responsive | rac1 only for now: its "RAC 3" row. Not offered where the game already moves that way (RAC3) |
 | Vibration | Off, Low, High | the engine's event pulses; in a game with its own vibration (RAC2, RAC3) Off / On = the game's, Low / High the engine's added events |
 | Adaptive Triggers | Off, On | DualSense only (shown only then) |
+
+Speedruns: tricks that lean on the camera (its proxy, its collision, where it stands) can behave differently with Modern,
+whose view and its wall test are ours. The **Original** style does not touch the camera at all: runs that need the
+original behaviour keep Original (Third Person).
 
 Presets: **Original** (everything the original's) and **Modern** (Modern, Shoulder, speeds 100 %, Trigger Fire on,
 Responsive where offered, Vibration High, Adaptive Triggers on a DualSense). rac1's New Game Original / Modern becomes
