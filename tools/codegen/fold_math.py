@@ -11,7 +11,10 @@
 # the call in place of the body. Gone with the body are the registers it left: the EE's caller-saved ones and VU0's. Compiled callers
 # read none of them; a hand-written one has to be looked at before its callee is listed.
 INCLUDES = '#include <rac/math/mem.h>\n#include <rac/math/motion.h>\n#include <rac/math/trig.h>\n'
-HELPERS = '''namespace math = RAC_PS2_NS::math;
+import re
+
+# (fold_math, not math: a game's own namespace may have a math of its own, rac3::math; Clang refuses the alias over it)
+HELPERS = '''namespace fold_math = RAC_PS2_NS::math;
 using FoldTrig = math::Trig<math::Programs::%s>;
 using FoldMotion = math::Motion<%d>;
 namespace {
@@ -193,4 +196,6 @@ def read(path):
         assert int(f[0], 16) not in at, '%s:%d: twice' % (path, n)
         at[int(f[0], 16)] = '\n' + RETURNS[back] % text + '\n}'
     assert has.get('programs') in ('First', 'Second') and has.get('game') in ('1', '2', '3', '4'), path
-    return INCLUDES + ('#include <%s>\n' % has['mobys'] if 'mobys' in has else ''), HELPERS % (has['programs'], int(has['game'])), at
+    ours = lambda t: re.sub(r'(?<![\w:])math::', 'fold_math::', t)
+    return (INCLUDES + ('#include <%s>\n' % has['mobys'] if 'mobys' in has else ''), ours(HELPERS % (has['programs'], int(has['game']))),
+            {k: ours(b) for k, b in at.items()})
