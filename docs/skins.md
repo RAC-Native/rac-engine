@@ -371,9 +371,9 @@ fields inherit strictly validated defaults from the named material's generator (
 }
 ```
 
-| Material | Default look | Key defaults (`roughness`, `specular`, `metallic`, `rim_sheen`, `env_strength`, `normal_strength`, `fur_weight`, `wrap_light`, `aniso_strength`, `height_strength`) |
+| Material | Default look | Key defaults (`roughness`, `specular`, `metallic`, `rim_sheen`, `env_strength`, `normal_strength`, `aniso_strength`, `height_strength`) |
 |---|---|---|
-| `fur` | Dedicated fur shading: soft wrapped light, Kajiya-Kay hair-flow sheen, subtle root darkening, scattered outline rim | `0.84, 0.14, 0.0, 0.72 (power 2.1), 0.0, 0.0, 1.0, 0.48, 0.72, 0.25` |
+| `fur` | Fine fur strands drawn in the layer, matte shading with a soft outline rim | `0.84, 0.14, 0.0, 0.72 (power 2.1), 0.0, 0.0, 0.72, 0.25` |
 | `leather` | Broad satin dielectric specular + subtle micro-pebble normal relief + crisp stitched feature relief | `0.42, 1.25 (f0 0.058), 0.0, 0.0, 0.52, 0.10, 0.0, 0.0, 0.0, 1.05` |
 | `cloth` | Soft matte woven fabric with gentle wrap | `0.94, 0.02, 0.0, 0.12 (power 3.6), 0.0, 0.0, 0.0, 0.10, 0.0, 0.85` |
 | `metal` | Brushed metallic specular with anisotropic sheen along brush flow | `0.32, 1.35, 0.92, 0.0, 1.25, 0.02, 0.0, 0.0, 0.35, 0.95` |
@@ -421,7 +421,7 @@ On the GPU, every region entry packs into three `vec4` values (48 bytes, `std430
 
 - `p0`: `(roughness, specular, metallic, rim_sheen)`
 - `p1`: `(rim_power, env_strength, normal_strength, f0)`
-- `p2`: `(fur_weight, wrap_light, aniso_strength, height_strength)` (all continuous so parameters blend smoothly across soft region borders)
+- `p2`: `(unused, unused, aniso_strength, height_strength)` (all continuous so parameters blend smoothly across soft region borders)
 
 #### Built in RAC1's current MRP moby renderer (`mrp_moby_renderer.cpp` + `mrp_materials_glsl.inc`)
 

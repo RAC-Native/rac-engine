@@ -664,8 +664,7 @@ class DetailLayersTest(unittest.TestCase):
             self.assertLess(by_name["chrome"]["roughness"], 0.2)
             self.assertEqual(by_name["chrome"]["normal_strength"], 0.0)
             self.assertGreater(by_name["chrome"]["height_strength"], 0.8)
-            self.assertAlmostEqual(by_name["plush"]["fur_weight"], 1.0, places=3)
-            self.assertGreater(by_name["plush"]["wrap_light"], 0.3)
+            self.assertNotIn("fur_weight", by_name["plush"])
             self.assertGreater(by_name["plush"]["aniso_strength"], 0.4)
 
             # Reject unknown feature kind cleanly.
