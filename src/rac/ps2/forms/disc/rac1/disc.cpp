@@ -413,6 +413,7 @@ const char* disc_path_file() {
 
 namespace {
 // SYSTEM.CNF's BOOT2 file name, read through the ISO9660 root directory ("" when it cannot be read)
+// (not rac/io/iso9660.h's IsoImage: this one reads the disc's sectors through disc_read, the mods' over the image's)
 std::string read_boot2() {
     auto rd = [](uint32_t lba, uint32_t n) {
         std::vector<uint8_t> b(static_cast<size_t>((n + kSector - 1) / kSector) * kSector);

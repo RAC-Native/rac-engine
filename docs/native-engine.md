@@ -359,3 +359,5 @@ by the disc's names, `directories`, `root_names`, `boot_file`, `version`. A dama
   All the same. Two differences on purpose: rac1's root list has the "." and ".." records (no caller looks at them), and its find
   answers for a directory too (here `directories()` says that).
 - **To take it:** the game's own reader goes, its calls become `IsoImage`'s. A movie's `file_source(iso, file->offset(), file->size)`.
+- In the engine, ps2 group `disc=rac3` (RAC3 and Deadlocked) reads SYSTEM.CNF through it (the same boot file on their three discs).
+  `disc=rac1` keeps its own: it reads through `disc_read`, the mods' sectors over the image's.

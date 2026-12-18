@@ -3,6 +3,7 @@
 
 #include <rac/ps2/ee_memory.h>
 #include <rac/core/env.h>
+#include <rac/io/iso9660.h>
 
 #include <rac/platform/platform.h>
 
@@ -74,47 +75,10 @@ std::string disc_path() {
 
 const char* disc_path_file() { return "assets/iso/disc-path.txt"; }
 
+// SYSTEM.CNF's BOOT2 file name ("" when it cannot be read): rac/io/iso9660.h's
 std::string disc_read_boot2(const std::string& path) {
-    std::FILE* f = std::fopen(path.c_str(), "rb");
-    if (f == nullptr) return "";
-    auto rd = [f](uint32_t off, uint32_t n) {
-        std::vector<uint8_t> b(n);
-        if (std::fseek(f, static_cast<long>(off), SEEK_SET) != 0 || std::fread(b.data(), 1, n, f) != n) b.clear();
-        return b;
-    };
-    std::string out;
-    const std::vector<uint8_t> pvd = rd(16 * 2048, 2048);
-    if (pvd.size() == 2048 && std::memcmp(&pvd[1], "CD001", 5) == 0) {
-        uint32_t lba = 0, size = 0;
-        std::memcpy(&lba, &pvd[156 + 2], 4);
-        std::memcpy(&size, &pvd[156 + 10], 4);
-        const std::vector<uint8_t> dir = size < 0x10000 ? rd(lba * 2048, size) : std::vector<uint8_t>{};
-        for (size_t o = 0; o < dir.size();) {
-            const uint8_t len = dir[o];
-            if (len == 0) {
-                o = (o / 2048 + 1) * 2048;
-                continue;
-            }
-            if (o + len > dir.size() || len < 34) break;
-            const std::string name(reinterpret_cast<const char*>(&dir[o + 33]), dir[o + 32]);
-            if (name.rfind("SYSTEM.CNF", 0) == 0) {
-                uint32_t flba = 0, fsize = 0;
-                std::memcpy(&flba, &dir[o + 2], 4);
-                std::memcpy(&fsize, &dir[o + 10], 4);
-                const std::vector<uint8_t> cnf = fsize < 2048 ? rd(flba * 2048, fsize) : std::vector<uint8_t>{};
-                const std::string txt(cnf.begin(), cnf.end());
-                const size_t b = txt.find("cdrom0:\\");
-                if (b != std::string::npos) {
-                    const size_t e = txt.find_first_of(";\r\n", b + 8);
-                    out = txt.substr(b + 8, e == std::string::npos ? std::string::npos : e - (b + 8));
-                }
-                break;
-            }
-            o += len;
-        }
-    }
-    std::fclose(f);
-    return out;
+    rac::io::IsoImage iso;
+    return iso.open(path) ? iso.boot_file() : "";
 }
 
 const std::string& disc_boot_elf() {
