@@ -116,7 +116,9 @@ struct Wind {
     float lean = 0;                  // the gusts' strength
     float gusts = 0;                 // how much of it comes and goes: 0 steady, 1 all of it
     float gust_x = 0, gust_y = 0;    // where the gusts lean to
-    float flutter = 0;
+    float flutter = 0;               // with +sin, +cos: x = cos(b)·flutter, y = sin(b/2)·flutter. The PS2 games' cull reads a table of
+                                     // -127·sin (scratchpad 0x3d00), so a game passes its own flutter negated (RAC2: -f(0x3e04)); the
+                                     // gusts are a product of two sines and keep their sign
     float stiff = 1;                 // what a class of sway 1 takes of it all
     float reach = 0;                 // beyond this distance nothing moves
 };
