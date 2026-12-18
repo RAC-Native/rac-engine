@@ -1,6 +1,7 @@
 // rac/ps2/vu0.cpp (stage A5, docs/a5.md): rac3's (56bb808), with rac1's (9ac87129) as RAC_KNOB_VU0_INTERLOCK 0 (no
 // vif0_send of its own, no run_to_mbit) and rac1's portable profiler clock (prof_ticks: the TSC on x86-64 as rac3's).
 #include <rac/ps2/vu0.h>
+#include <type_traits>
 
 #include <rac/ps2/ee_memory.h>
 #include <rac/ps2/vu_prof.h>
@@ -310,6 +311,27 @@ void run_to_mbit() {
 }
 #endif
 
+namespace {
+constexpr size_t kSeenWords = 2 + 64 + 4;  // ACC, the 32 vf, the 16 vi
+static_assert(sizeof(VUVector) == 16 && sizeof(VUState::vi) == 32 && sizeof(VUState::vf) == 512);
+// (Deadlocked's) the registers into `w`; true when they were there already
+inline bool seen_swap(uint64_t* __restrict w, const VUState& st) {
+    uint64_t diff = 0;
+    auto part = [&diff](uint64_t* __restrict d, const void* from, auto n) {
+        uint64_t s[n()];
+        std::memcpy(s, from, sizeof s);
+        for (size_t i = 0; i < n(); ++i) {
+            diff |= d[i] ^ s[i];
+            d[i] = s[i];
+        }
+    };
+    part(w, &st.acc, std::integral_constant<size_t, 2>{});
+    for (size_t r = 0; r < 32; r += 4) part(w + 2 + 2 * r, &st.vf[r], std::integral_constant<size_t, 8>{});
+    part(w + 66, st.vi.data(), std::integral_constant<size_t, 4>{});
+    return diff == 0;
+}
+}  // namespace
+
 void run_until_blocked() {
     Vu0& v = global();
     vuprof::Scope prof(0);
@@ -327,12 +349,11 @@ void run_until_blocked() {
         }
     } done{v, prof, i0, fb};
     // a backward jump that finds the registers (vi, vf, ACC) as they were the last time it was
-    // taken: the program spins waiting for the EE
+    // taken: the program spins waiting for the EE. Compared and kept in one pass over the words (Deadlocked's: this runs several
+    // times for each vertex of the skinning; a memcmp and a copy of their own were a tenth of its frame)
     struct Seen {
         uint32_t target;
-        std::array<int16_t, 16> vi;
-        std::array<VUVector, 32> vf;
-        VUVector acc;
+        alignas(16) uint64_t w[kSeenWords];
     };
     static Seen seen[8];
     int nseen = 0;
@@ -355,17 +376,13 @@ void run_until_blocked() {
         if (after < before || v.run.pipe().back_jump) {  // (a fast port runs on to its backward jump: it says so)
             int k = 0;
             while (k < nseen && seen[k].target != after) ++k;
-            if (k < nseen && seen[k].vi == v.st.vi && std::memcmp(seen[k].vf.data(), v.st.vf.data(), sizeof(seen[k].vf)) == 0 &&
-                std::memcmp(&seen[k].acc, &v.st.acc, sizeof(VUVector)) == 0)
-                return;
-            if (k == nseen) {
+            const bool known = k < nseen;
+            if (!known) {
                 if (nseen == 8) k = 0;  // (more loops than slots: the oldest reused)
                 else ++nseen;
             }
             seen[k].target = after;
-            seen[k].vi = v.st.vi;
-            seen[k].vf = v.st.vf;
-            seen[k].acc = v.st.acc;
+            if (seen_swap(seen[k].w, v.st) && known) return;
         }
     }
 }
