@@ -675,6 +675,74 @@ class DetailLayersTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unknown kind"):
                 detail_recipe.build_recipes([bad_p], root / "rec_bad")
 
+    def test_parametric_shapes_contour_outlines_and_alignment_inspector(self):
+        # 1. Ellipse and rounded-rect primitives rasterise cleanly via detail_mask.
+        tex_cfg = {
+            "base_size": [64, 64],
+            "scale": 2,
+            "pad_uv": 0.01,
+            "regions": [
+                {"id": 1, "name": "cloth", "material": "cloth"},
+                {"id": 2, "name": "pad", "material": "rubber"},
+                {"id": 3, "name": "rivet", "material": "polished_metal"},
+            ],
+            "shapes": [
+                {"name": "base_panel", "region": "cloth", "rect": [0.05, 0.05, 0.95, 0.95]},
+                {"name": "rounded_pad", "region": "pad", "rect": [0.55, 0.15, 0.85, 0.45], "corner_radius": 0.05},
+                {"name": "stud", "region": "rivet", "ellipse": {"center": [0.25, 0.50], "radii": [0.08, 0.06], "steps": 24}},
+            ],
+        }
+        rmap, unpad, _, by_id, _ = detail_mask.rasterise_texture(tex_cfg)
+        self.assertEqual(rmap.shape, (128, 128))
+        self.assertEqual(set(int(v) for v in np.unique(rmap)), {0, 1, 2, 3})
+        # Center of rounded pad -> region 2, corner of rounded pad -> stays region 1 due to corner_radius.
+        self.assertEqual(int(unpad[int(0.30 * 128), int(0.70 * 128)]), 2)
+        self.assertEqual(int(unpad[int(0.155 * 128), int(0.555 * 128)]), 1)
+        # Center of ellipse stud -> region 3.
+        self.assertEqual(int(unpad[int(0.50 * 128), int(0.25 * 128)]), 3)
+
+        # Reject shapes declaring multiple geometry keys.
+        with self.assertRaisesRegex(ValueError, "only one of"):
+            detail_mask.expand_shape_polygon({
+                "name": "ambiguous",
+                "rect": [0.1, 0.1, 0.5, 0.5],
+                "ellipse": {"center": [0.3, 0.3], "radius": 0.1},
+            })
+
+        # 2. Concave L-shaped UV island: 'contour' mode preserves the notch unlike 'hull'.
+        l_tris = [
+            [[0.10, 0.10], [0.35, 0.10], [0.35, 0.80]],
+            [[0.10, 0.10], [0.35, 0.80], [0.10, 0.80]],
+            [[0.35, 0.55], [0.85, 0.55], [0.85, 0.80]],
+            [[0.35, 0.55], [0.85, 0.80], [0.35, 0.80]],
+        ]
+        isl_hull = detail_uv_helper.find_uv_islands(l_tris, outline_mode="hull")[0]
+        isl_cont = detail_uv_helper.find_uv_islands(l_tris, outline_mode="contour", max_verts=16)[0]
+        hull_m = detail_uv_helper._rasterise_uv_polygon(isl_hull.starter_polygon, 256, 256)
+        cont_m = detail_uv_helper._rasterise_uv_polygon(isl_cont.starter_polygon, 256, 256)
+        # Inner notch point (0.55, 0.42): hull covers it (below diagonal from (0.35,0.10) to (0.85,0.55)), contour leaves it empty.
+        self.assertTrue(bool(hull_m[int(0.42 * 256), int(0.55 * 256)]))
+        self.assertFalse(bool(cont_m[int(0.42 * 256), int(0.55 * 256)]))
+
+        # 3. Coverage check recognises nested sub-regions and supports parametric shapes.
+        rep = detail_uv_helper.check_spec_coverage("synth", tex_cfg, l_tris, check_res=256)
+        self.assertEqual(rep.covered_triangles, 4)
+        self.assertEqual(rep.uncovered_triangle_indices, [])
+        self.assertEqual(len(rep.overlaps), 2)
+        self.assertTrue(all(ov.nested for ov in rep.overlaps))
+
+        # 4. Alignment diagnostic plot renders side-by-side PNG on a synthetic texture.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tex_p = root / "synth.png"
+            Image.new("RGB", (64, 64), (110, 130, 140)).save(tex_p)
+            out_p = root / "inspect.png"
+            detail_uv_helper.render_alignment_plot(tex_p, tex_cfg, l_tris, out_p, size=256, title="synthetic check")
+            with Image.open(out_p) as im:
+                self.assertEqual(im.mode, "RGB")
+                self.assertGreater(im.size[0], 512)
+                self.assertGreater(im.size[1], 256)
+
 
 if __name__ == "__main__":
     if not HAS_DEPS:

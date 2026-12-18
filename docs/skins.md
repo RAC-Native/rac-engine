@@ -256,11 +256,11 @@ data file (and optionally hand-painted PNG layers), never new generator code:
 Three model-agnostic Python scripts (`numpy` and `Pillow`) generate region masks, procedural layers, and `skin.json`
 from JSON data files without reading any game pixels:
 
-- `tools/skin/detail_mask.py`: rasterises normalised `[0, 1]` UV polygons (including optional smooth centripetal
-  Catmull-Rom curves via `"smooth": true`) into flat RGBA masks (`R = G = B = region_id`, `A = 255`), applies
-  background-only mipmap padding (`pad_uv`) that never overwrites neighbouring islands, computes interior distance fields
-  for smooth edge feathering, and packs the RGBA8 auxiliary map (`aux/<hash>.png`: height, anisotropic flow direction,
-  and soft region-border flag).
+- `tools/skin/detail_mask.py`: rasterises normalised `[0, 1]` UV shapes (`"polygon"` with optional smooth centripetal
+  Catmull-Rom curves via `"smooth": true`, `"ellipse"` with `center`/`radius` or `radii`/`angle_deg`, and `"rect"` with
+  optional `corner_radius`) into flat RGBA masks (`R = G = B = region_id`, `A = 255`), applies background-only mipmap
+  padding (`pad_uv`) that never overwrites neighbouring islands, computes interior distance fields for smooth edge
+  feathering, and packs the compact 2-channel `LA` auxiliary map (`aux/<hash>.png`: height and soft region-border flag).
 - `tools/skin/detail_features.py`: analytic signed-distance rasteriser for hand-placed UV vector features (`seam`,
   `groove`, `crease`, `panel_edge`, `bezel`, `strap_edge`, `rivet`, `bolt`, `screw`, `louver`, `vent`, `stitch`, `fold`).
   Outputs a signed height field into `aux/<hash>.png` so edges catch light in the shader, plus optional thin recess/rim
@@ -468,8 +468,11 @@ On the GPU, every region entry packs into three `vec4` values (48 bytes, `std430
 
 #### Built in Step C (2026-12-17): UV-island helper, new general materials, and optional shader presets
 
-- `tools/skin/detail_uv_helper.py`: geometry-only UV-island grouper, starter-polygon printer, wireframe plotter, and
-  spec coverage/overlap validator (zero game names or pixel access).
+- `tools/skin/detail_uv_helper.py`: UV-island grouper (convex `"hull"` or non-convex `"contour"` via `--outline-mode`),
+  starter-polygon printer, wireframe plotter, spec coverage/overlap validator (evaluating expanded smooth/ellipse/rect
+  shapes and distinguishing intentional nested sub-regions from partial overlaps via `--allow-nested`), and an optional
+  local-only side-by-side texture/mask alignment inspector (`--dump-dir` + `--out-inspect`; never reads or embeds game
+  pixels in any repository).
 - `tools/skin/detail_materials.py`: added general `painted_metal` (satin enamel / powder-coat micro-finish clearly
   distinguishable from bare brushed `metal` under light) and `hide` (dual-scale Voronoi + mottle organic hide/scales)
   generators with validated shader defaults, plus `validate_shader_preset()` for optional preset files.

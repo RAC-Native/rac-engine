@@ -39,7 +39,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from detail_mask import resolve_region_table
+from detail_mask import expand_shape_polygon, rasterise_texture, resolve_region_table
 
 
 def _rasterise_uv_polygon(polygon: list[list[float]], width: int, height: int) -> np.ndarray:
@@ -69,6 +69,7 @@ class OverlapFinding:
     region_b: str
     overlap_pixels: int
     overlap_uv_area: float
+    nested: bool = False
 
 
 @dataclass(frozen=True)
@@ -171,14 +172,105 @@ def _pad_hull(
     return out
 
 
+def _trace_outer_contour(binary_mask: np.ndarray) -> list[tuple[int, int]]:
+    """Trace the longest outer 8-connected boundary loop of a binary mask."""
+    padded = np.pad(binary_mask, 1, mode="constant", constant_values=False)
+    interior = (
+        padded[1:-1, 1:-1]
+        & padded[:-2, 1:-1]
+        & padded[2:, 1:-1]
+        & padded[1:-1, :-2]
+        & padded[1:-1, 2:]
+    )
+    boundary = binary_mask & ~interior
+    ys, xs = np.where(boundary)
+    if len(ys) == 0:
+        return []
+
+    # Moore-neighbor contour tracing starting from the top-most, left-most boundary pixel.
+    bset = set(zip(xs.tolist(), ys.tolist()))
+    start = min(bset, key=lambda p: (p[1], p[0]))
+    nbrs = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)]
+
+    loop: list[tuple[int, int]] = [start]
+    cur = start
+    backtrack_dir = 4  # entered from left -> search clockwise starting around top-left
+    max_steps = len(bset) * 4 + 16
+    for _ in range(max_steps):
+        found = None
+        for k in range(8):
+            d = (backtrack_dir + 1 + k) % 8
+            cand = (cur[0] + nbrs[d][0], cur[1] + nbrs[d][1])
+            if cand in bset:
+                found = (cand, d)
+                break
+        if found is None:
+            break
+        nxt, d = found
+        if nxt == start and len(loop) >= 3:
+            break
+        loop.append(nxt)
+        cur = nxt
+        backtrack_dir = (d + 4) % 8
+    return loop
+
+
+def _island_contour_polygon(
+    triangles: list[list[list[float]]],
+    tids: list[int],
+    pad_uv: float,
+    simplify_tol: float,
+    max_verts: int,
+    res: int = 512,
+) -> list[tuple[float, float]]:
+    """Build a simplified non-convex outer contour polygon around an island's triangles."""
+    im = Image.new("L", (res, res), 0)
+    dr = ImageDraw.Draw(im)
+    for ti in tids:
+        pts = [(min(1.0, max(0.0, float(u))) * res, min(1.0, max(0.0, float(v))) * res) for u, v in triangles[ti]]
+        dr.polygon(pts, fill=255)
+    mask = np.asarray(im, dtype=np.uint8) > 0
+    pad_px = max(1, int(round(pad_uv * res)))
+    for _ in range(pad_px):
+        p = np.pad(mask, 1, mode="constant", constant_values=False)
+        mask = (
+            p[1:-1, 1:-1]
+            | p[:-2, 1:-1]
+            | p[2:, 1:-1]
+            | p[1:-1, :-2]
+            | p[1:-1, 2:]
+            | p[:-2, :-2]
+            | p[:-2, 2:]
+            | p[2:, :-2]
+            | p[2:, 2:]
+        )
+    loop = _trace_outer_contour(mask)
+    if len(loop) < 3:
+        return []
+    # Subsample dense pixel chains slightly before iterative vertex simplification.
+    stride = max(1, len(loop) // 160)
+    pts_uv = [((x + 0.5) / res, (y + 0.5) / res) for x, y in loop[::stride]]
+    if len(pts_uv) < 3:
+        pts_uv = [((x + 0.5) / res, (y + 0.5) / res) for x, y in loop]
+    return _simplify_closed_polygon(pts_uv, tol=simplify_tol, max_verts=max_verts)
+
+
 def find_uv_islands(
     triangles: list[list[list[float]]],
     weld_tol: float = 1e-3,
     simplify_tol: float = 0.004,
     hull_pad: float = 0.002,
     max_verts: int = 12,
+    outline_mode: str = "hull",
 ) -> list[UvIsland]:
-    """Group UV triangles sharing quantized vertices into connected UV islands."""
+    """Group UV triangles sharing quantized vertices into connected UV islands.
+
+    outline_mode:
+      - 'hull': simplified convex hull (default)
+      - 'contour': simplified non-convex outer contour (tracks concave islands accurately)
+    """
+    if outline_mode not in ("hull", "contour"):
+        raise ValueError(f"unknown outline_mode '{outline_mode}' (expected 'hull' or 'contour')")
     n = len(triangles)
     if n == 0:
         return []
@@ -236,21 +328,27 @@ def find_uv_islands(
 
         umin, umax = min(us), max(us)
         vmin, vmax = min(vs), max(vs)
-        hull = _convex_hull(pts)
-        if len(hull) < 3:
-            # Degenerate sliver: fall back to a small padded axis-aligned rectangle.
-            eps = max(hull_pad, 0.002)
-            hull = [
-                (max(0.0, umin - eps), max(0.0, vmin - eps)),
-                (min(1.0, umax + eps), max(0.0, vmin - eps)),
-                (min(1.0, umax + eps), min(1.0, vmax + eps)),
-                (max(0.0, umin - eps), min(1.0, vmax + eps)),
-            ]
-        else:
-            hull = _simplify_closed_polygon(hull, tol=simplify_tol, max_verts=max_verts)
-            hull = _pad_hull(hull, hull_pad)
+        outline: list[tuple[float, float]] = []
+        if outline_mode == "contour":
+            outline = _island_contour_polygon(
+                triangles, tids, pad_uv=hull_pad, simplify_tol=simplify_tol, max_verts=max_verts
+            )
+        if len(outline) < 3:
+            hull = _convex_hull(pts)
+            if len(hull) < 3:
+                # Degenerate sliver: fall back to a small padded axis-aligned rectangle.
+                eps = max(hull_pad, 0.002)
+                outline = [
+                    (max(0.0, umin - eps), max(0.0, vmin - eps)),
+                    (min(1.0, umax + eps), max(0.0, vmin - eps)),
+                    (min(1.0, umax + eps), min(1.0, vmax + eps)),
+                    (max(0.0, umin - eps), min(1.0, vmax + eps)),
+                ]
+            else:
+                hull = _simplify_closed_polygon(hull, tol=simplify_tol, max_verts=max_verts)
+                outline = _pad_hull(hull, hull_pad)
 
-        starter = [[round(x, 3), round(y, 3)] for x, y in hull]
+        starter = [[round(x, 3), round(y, 3)] for x, y in outline]
         cx = 0.5 * (umin + umax)
         cy = 0.5 * (vmin + vmax)
         islands.append(
@@ -299,12 +397,17 @@ def check_spec_coverage(
     for idx, sh in enumerate(shapes):
         sname = str(sh.get("name", f"shape_{idx}"))
         rname = region_label(sh.get("region", "?"))
-        m = _rasterise_uv_polygon(sh["polygon"], check_res, check_res)
+        poly = [[u, v] for u, v in expand_shape_polygon(sh)]
+        m = _rasterise_uv_polygon(poly, check_res, check_res)
         masks.append((sname, rname, m))
-        union_mask |= m
+        if rname != "none" and sh.get("region") != 0:
+            union_mask |= m
+        else:
+            union_mask &= ~m
 
     # Pairwise interior overlap check (eroded 1px so adjacent shapes sharing an exact edge do not false-positive).
     interiors = [_erode1(m) for _, _, m in masks]
+    interior_counts = [int(np.count_nonzero(im)) for im in interiors]
     overlaps: list[OverlapFinding] = []
     inv_area = 1.0 / float(check_res * check_res)
     for i in range(len(masks)):
@@ -314,6 +417,9 @@ def check_spec_coverage(
             nb, rb, _ = masks[j]
             ov = int(np.count_nonzero(ia & interiors[j]))
             if ov > 0:
+                jb_count = max(1, interior_counts[j])
+                # Later shape B almost wholly inside earlier shape A is an intentional layered sub-region.
+                is_nested = (ov / float(jb_count)) >= 0.92
                 overlaps.append(
                     OverlapFinding(
                         shape_a=na,
@@ -322,6 +428,7 @@ def check_spec_coverage(
                         region_b=rb,
                         overlap_pixels=ov,
                         overlap_uv_area=ov * inv_area,
+                        nested=is_nested,
                     )
                 )
 
@@ -448,7 +555,7 @@ def render_wireframe_plot(
     # Optional spec region shapes overlay in bright green.
     if spec_shapes:
         for sh in spec_shapes:
-            poly = sh.get("polygon", [])
+            poly = expand_shape_polygon(sh)
             if len(poly) >= 3:
                 ppts = [to_px(u, v) for u, v in poly]
                 dr.line(ppts + [ppts[0]], fill=(85, 240, 120), width=2)
@@ -459,6 +566,195 @@ def render_wireframe_plot(
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_path)
+    return out_path
+
+
+def _region_palette(rid: int) -> tuple[int, int, int]:
+    palette = [
+        (80, 80, 90),     # 0 none
+        (255, 165, 45),   # 1 orange
+        (65, 200, 255),   # 2 cyan
+        (195, 110, 65),   # 3 leather brown/ochre
+        (235, 240, 255),  # 4 bright steel/white
+        (245, 95, 165),   # 5 pink/magenta
+        (90, 245, 120),   # 6 green
+        (170, 95, 245),   # 7 purple
+        (250, 235, 70),   # 8 yellow
+        (255, 115, 85),   # 9 coral
+        (140, 255, 215),  # 10 mint
+        (70, 145, 255),   # 11 cobalt
+        (225, 185, 255),  # 12 lavender
+    ]
+    return palette[rid % len(palette)]
+
+
+def render_alignment_plot(
+    tex_path: Path,
+    spec_tex_cfg: dict[str, Any],
+    triangles: list[list[list[float]]],
+    out_path: Path,
+    size: int = 1024,
+    uncovered_indices: set[int] | None = None,
+    title: str = "",
+) -> Path:
+    """Render a local-only side-by-side mask alignment diagnostic over a user-supplied texture.
+
+    Left panel: nearest-upscaled texture + subtle UV wireframe + crisp unpadded region borders
+                + red highlights on uncovered UV triangles.
+    Right panel: texture tinted by rasterised region IDs + region borders + drawn features
+                 + shape name labels and region colour legend.
+    """
+    margin = 36
+    legend_h = 44
+    gap = 24
+    total_w = size * 2 + margin * 2 + gap
+    total_h = size + margin * 2 + legend_h
+
+    with Image.open(tex_path) as src_im:
+        tex_rgb = src_im.convert("RGB").resize((size, size), Image.Resampling.NEAREST)
+
+    # Rasterise the exact region map via detail_mask at output size.
+    tmp_cfg = dict(spec_tex_cfg)
+    tmp_cfg["base_size"] = [size, size]
+    tmp_cfg["scale"] = 1
+    region_map, unpadded_map, _, by_id, _ = rasterise_texture(tmp_cfg, scale=1)
+
+    # Compute crisp 2-pixel border mask of unpadded region transitions.
+    pad_u = np.pad(unpadded_map, 1, mode="edge")
+    border_1 = (
+        (pad_u[:-2, 1:-1] != unpadded_map)
+        | (pad_u[2:, 1:-1] != unpadded_map)
+        | (pad_u[1:-1, :-2] != unpadded_map)
+        | (pad_u[1:-1, 2:] != unpadded_map)
+    )
+    # Border colour comes from the non-zero region on this pixel (or max neighbor).
+    border_rid = np.where(
+        unpadded_map != 0,
+        unpadded_map,
+        np.maximum(np.maximum(pad_u[:-2, 1:-1], pad_u[2:, 1:-1]), np.maximum(pad_u[1:-1, :-2], pad_u[1:-1, 2:])),
+    )
+
+    tex_arr = np.asarray(tex_rgb, dtype=np.float32)
+    lut = np.zeros((256, 3), dtype=np.float32)
+    for rid in range(256):
+        lut[rid] = _region_palette(rid)
+
+    # Right panel: blend 42% region tint over texture where region_map > 0 (unpadded stronger than pad).
+    tint_rgb = lut[region_map]
+    alpha = np.where(unpadded_map != 0, 0.42, np.where(region_map != 0, 0.18, 0.0))[..., None]
+    right_arr = np.clip(tex_arr * (1.0 - alpha) + tint_rgb * alpha, 0.0, 255.0).astype(np.uint8)
+
+    # Left panel: crisp original texture + dark/bright region boundary outline.
+    left_arr = tex_arr.astype(np.uint8).copy()
+    by_y, by_x = np.where(border_1)
+    if len(by_y) > 0:
+        bcol = lut[border_rid[by_y, by_x]].astype(np.uint8)
+        left_arr[by_y, by_x] = bcol
+        right_arr[by_y, by_x] = bcol
+
+    canvas = Image.new("RGB", (total_w, total_h), (18, 20, 26))
+    x_left = margin
+    x_right = margin + size + gap
+    y_top = margin
+    canvas.paste(Image.fromarray(left_arr, mode="RGB"), (x_left, y_top))
+    canvas.paste(Image.fromarray(right_arr, mode="RGB"), (x_right, y_top))
+    dr = ImageDraw.Draw(canvas)
+
+    # Draw coordinate ticks & faint 0.1 grid on both panels.
+    for x0 in (x_left, x_right):
+        for k in range(11):
+            t = k / 10.0
+            gx = x0 + t * size
+            gy = y_top + t * size
+            dr.line([(gx, y_top - 4), (gx, y_top)], fill=(180, 185, 200), width=1)
+            dr.line([(x0 - 4, gy), (x0, gy)], fill=(180, 185, 200), width=1)
+            dr.text((gx - 10, 10), f"{t:.1f}", fill=(175, 180, 195))
+            if x0 == x_left:
+                dr.text((4, gy - 6), f"{t:.1f}", fill=(175, 180, 195))
+        dr.rectangle([(x0, y_top), (x0 + size - 1, y_top + size - 1)], outline=(90, 95, 110), width=1)
+
+    # Left panel: subtle UV wireframe + bright red uncovered triangles.
+    uncov = uncovered_indices or set()
+    for ti, tri in enumerate(triangles):
+        pts = [(x_left + u * size, y_top + v * size) for u, v in tri]
+        if ti in uncov:
+            dr.polygon(pts, outline=(255, 45, 45), fill=None)
+            dr.line([pts[0], pts[1], pts[2], pts[0]], fill=(255, 50, 50), width=2)
+        else:
+            dr.line([pts[0], pts[1], pts[2], pts[0]], fill=(255, 255, 255), width=1)
+
+    # Re-stamp colored region borders on left panel so they stay visible above UV wireframe.
+    left_crop = np.asarray(canvas.crop((x_left, y_top, x_left + size, y_top + size)), dtype=np.uint8).copy()
+    if len(by_y) > 0:
+        bcol = lut[border_rid[by_y, by_x]].astype(np.uint8)
+        left_crop[by_y, by_x] = bcol
+    canvas.paste(Image.fromarray(left_crop, mode="RGB"), (x_left, y_top))
+
+    # Right panel: drawn features preview (yellow lines/dots) + shape names.
+    for feat in spec_tex_cfg.get("features", []):
+        fcol = (255, 245, 90)
+        if "points" in feat and isinstance(feat["points"], list) and len(feat["points"]) >= 2:
+            fpts = [(x_right + p[0] * size, y_top + p[1] * size) for p in feat["points"]]
+            dr.line(fpts, fill=fcol, width=2)
+        if "positions" in feat and isinstance(feat["positions"], list):
+            r_px = max(3.0, float(feat.get("radius", 0.008)) * size)
+            for p in feat["positions"]:
+                cx, cy = x_right + p[0] * size, y_top + p[1] * size
+                dr.ellipse([(cx - r_px, cy - r_px), (cx + r_px, cy + r_px)], outline=fcol, width=2)
+        if "pos" in feat and isinstance(feat["pos"], (list, tuple)):
+            r_px = max(3.0, float(feat.get("radius", 0.012)) * size)
+            cx, cy = x_right + feat["pos"][0] * size, y_top + feat["pos"][1] * size
+            dr.ellipse([(cx - r_px, cy - r_px), (cx + r_px, cy + r_px)], outline=fcol, width=2)
+        if "center" in feat and isinstance(feat["center"], (list, tuple)):
+            cx, cy = x_right + feat["center"][0] * size, y_top + feat["center"][1] * size
+            if "radii" in feat:
+                rx, ry = float(feat["radii"][0]) * size, float(feat["radii"][1]) * size
+            else:
+                rx = ry = float(feat.get("radius", 0.02)) * size
+            dr.ellipse([(cx - rx, cy - ry), (cx + rx, cy + ry)], outline=fcol, width=2)
+        if "rect" in feat and isinstance(feat["rect"], (list, tuple)) and len(feat["rect"]) == 4:
+            u0, v0, u1, v1 = feat["rect"]
+            dr.rectangle(
+                [(x_right + u0 * size, y_top + v0 * size), (x_right + u1 * size, y_top + v1 * size)],
+                outline=fcol,
+                width=2,
+            )
+
+    for sh in spec_tex_cfg.get("shapes", []):
+        poly = expand_shape_polygon(sh)
+        if len(poly) >= 3:
+            us = [p[0] for p in poly]
+            vs = [p[1] for p in poly]
+            sx = x_right + (sum(us) / len(us)) * size
+            sy = y_top + (sum(vs) / len(vs)) * size
+            lbl = str(sh.get("name", ""))
+            if lbl:
+                bx = max(x_right + 2, min(x_right + size - len(lbl) * 6 - 6, sx - len(lbl) * 3))
+                by = max(y_top + 2, min(y_top + size - 14, sy - 6))
+                dr.rectangle([(bx - 2, by - 1), (bx + len(lbl) * 6 + 2, by + 11)], fill=(12, 14, 18))
+                dr.text((bx, by), lbl, fill=(245, 248, 255))
+
+    # Bottom title + region colour legend.
+    ly = y_top + size + 10
+    if title:
+        dr.text((margin, ly), title, fill=(225, 230, 240))
+    lx = margin
+    ly2 = ly + 18
+    for rid in sorted(by_id):
+        if rid == 0:
+            continue
+        col = _region_palette(rid)
+        rname = by_id[rid]["name"]
+        dr.rectangle([(lx, ly2), (lx + 12, ly2 + 12)], fill=col, outline=(230, 230, 235))
+        txt = f"{rid}:{rname}"
+        dr.text((lx + 16, ly2), txt, fill=(225, 230, 240))
+        lx += 24 + len(txt) * 6
+        if lx > total_w - 140:
+            lx = margin
+            ly2 += 16
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(out_path)
     return out_path
 
 
@@ -496,6 +792,29 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--weld-tol", type=float, default=1e-3, help="UV vertex weld tolerance for island grouping")
     ap.add_argument("--simplify-tol", type=float, default=0.004, help="Polygon simplification tolerance in UV units")
     ap.add_argument("--max-verts", type=int, default=12, help="Maximum vertices per starter polygon (default 12)")
+    ap.add_argument(
+        "--outline-mode",
+        choices=("hull", "contour"),
+        default="hull",
+        help="Starter polygon outline mode: convex 'hull' (default) or non-convex 'contour'",
+    )
+    ap.add_argument(
+        "--dump-dir",
+        type=Path,
+        default=None,
+        help="Optional local directory of <hash>.png textures for local-only alignment plots (requires --out-inspect and --check-spec)",
+    )
+    ap.add_argument(
+        "--out-inspect",
+        type=Path,
+        default=None,
+        help="Optional local directory to write side-by-side texture/mask alignment inspection PNGs",
+    )
+    ap.add_argument(
+        "--allow-nested",
+        action="store_true",
+        help="With --strict, allow nested sub-region overlaps (later shape >=92%% inside an earlier shape)",
+    )
     ap.add_argument("--strict", action="store_true", help="Exit with code 1 if any overlap or uncovered triangle is found")
     args = ap.parse_args(argv)
 
@@ -520,6 +839,7 @@ def main(argv: list[str] | None = None) -> int:
             weld_tol=args.weld_tol,
             simplify_tol=args.simplify_tol,
             max_verts=args.max_verts,
+            outline_mode=args.outline_mode,
         )
         print(f"Texture {key} (base_size={base_size}, {len(tris)} triangles, {len(islands)} UV islands):")
         for isl in islands:
@@ -536,14 +856,19 @@ def main(argv: list[str] | None = None) -> int:
         if spec_cfg is not None:
             rep = check_spec_coverage(key, spec_cfg, tris, check_res=args.check_res, weld_tol=args.weld_tol)
             uncov_set = set(rep.uncovered_triangle_indices)
+            nested_n = sum(1 for ov in rep.overlaps if ov.nested)
+            partial_n = len(rep.overlaps) - nested_n
             print(
                 f"  Spec check for {key}: covered {rep.covered_triangles}/{rep.total_triangles} triangles, "
-                f"{len(rep.uncovered_triangle_indices)} uncovered, {len(rep.overlaps)} shape overlap(s)"
+                f"{len(rep.uncovered_triangle_indices)} uncovered, "
+                f"{len(rep.overlaps)} shape overlap(s) ({partial_n} partial, {nested_n} nested)"
             )
             for ov in rep.overlaps:
-                had_issues = True
+                if not (args.allow_nested and ov.nested):
+                    had_issues = True
+                kind = "nested" if ov.nested else "partial"
                 print(
-                    f"    OVERLAP: '{ov.shape_a}' ({ov.region_a}) <-> '{ov.shape_b}' ({ov.region_b}): "
+                    f"    OVERLAP [{kind}]: '{ov.shape_a}' ({ov.region_a}) <-> '{ov.shape_b}' ({ov.region_b}): "
                     f"{ov.overlap_pixels} px (UV area {ov.overlap_uv_area:.5f})"
                 )
             for grp in rep.uncovered_by_island:
@@ -565,6 +890,27 @@ def main(argv: list[str] | None = None) -> int:
                 title=f"{uv_doc.get('model', '')} tex={key} ({len(tris)} tris, {len(islands)} islands)".strip(),
             )
             print(f"  wrote wireframe plot: {plot_path}")
+
+        if args.out_inspect is not None and args.dump_dir is not None and spec_cfg is not None:
+            tex_file = args.dump_dir / f"{key}.png"
+            if tex_file.is_file():
+                insp_path = args.out_inspect / f"inspect_{spec_cfg.get('label', key)}_{key}.png"
+                render_alignment_plot(
+                    tex_file,
+                    spec_cfg,
+                    tris,
+                    insp_path,
+                    size=args.plot_size,
+                    uncovered_indices=uncov_set,
+                    title=(
+                        f"{spec_cfg.get('label', key)} ({key}) — "
+                        f"{rep.covered_triangles}/{rep.total_triangles} tris covered, "
+                        f"{len(uncov_set)} uncovered"
+                    ),
+                )
+                print(f"  wrote alignment plot: {insp_path}")
+            else:
+                print(f"  [inspect] texture not found in dump dir: {tex_file}")
 
     return 1 if (args.strict and had_issues) else 0
 

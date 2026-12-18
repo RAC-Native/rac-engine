@@ -78,9 +78,100 @@ def expand_polyline_uv(
     return out
 
 
+def _expand_ellipse_uv(ellipse: Any, sname: str) -> list[tuple[float, float]]:
+    """Expand an ellipse primitive {'center': [u, v], 'radius' or 'radii', optional 'angle_deg', 'steps'}."""
+    if not isinstance(ellipse, dict):
+        raise ValueError(f"shape '{sname}': 'ellipse' must be an object")
+    center = ellipse.get("center")
+    if (
+        not isinstance(center, (list, tuple))
+        or len(center) != 2
+        or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) for v in center)
+    ):
+        raise ValueError(f"shape '{sname}': ellipse 'center' must be [u, v]")
+    cx, cy = float(center[0]), float(center[1])
+    if "radii" in ellipse:
+        radii = ellipse["radii"]
+        if (
+            not isinstance(radii, (list, tuple))
+            or len(radii) != 2
+            or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and float(v) > 0.0 for v in radii)
+        ):
+            raise ValueError(f"shape '{sname}': ellipse 'radii' must be two positive numbers [ru, rv]")
+        rx, ry = float(radii[0]), float(radii[1])
+    elif "radius" in ellipse:
+        r = ellipse["radius"]
+        if not isinstance(r, (int, float)) or isinstance(r, bool) or float(r) <= 0.0:
+            raise ValueError(f"shape '{sname}': ellipse 'radius' must be a positive number")
+        rx = ry = float(r)
+    else:
+        raise ValueError(f"shape '{sname}': ellipse requires 'radius' or 'radii'")
+    angle_deg = ellipse.get("angle_deg", 0.0)
+    if not isinstance(angle_deg, (int, float)) or isinstance(angle_deg, bool) or not math.isfinite(float(angle_deg)):
+        raise ValueError(f"shape '{sname}': ellipse 'angle_deg' must be a finite number")
+    steps = ellipse.get("steps", 32)
+    if not isinstance(steps, int) or isinstance(steps, bool) or not 8 <= steps <= 128:
+        raise ValueError(f"shape '{sname}': ellipse 'steps' must be an integer 8..128")
+    rad = math.radians(float(angle_deg))
+    ca, sa = math.cos(rad), math.sin(rad)
+    pts: list[tuple[float, float]] = []
+    for k in range(steps):
+        th = 2.0 * math.pi * k / float(steps)
+        lx = rx * math.cos(th)
+        ly = ry * math.sin(th)
+        pts.append((cx + lx * ca - ly * sa, cy + lx * sa + ly * ca))
+    return pts
+
+
+def _expand_rect_uv(rect: Any, corner_radius: Any, curve_steps: Any, sname: str) -> list[tuple[float, float]]:
+    """Expand a rectangle [u0, v0, u1, v1] with optional rounded corners."""
+    if (
+        not isinstance(rect, (list, tuple))
+        or len(rect) != 4
+        or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) for v in rect)
+    ):
+        raise ValueError(f"shape '{sname}': 'rect' must be [u0, v0, u1, v1]")
+    u0, v0, u1, v1 = float(rect[0]), float(rect[1]), float(rect[2]), float(rect[3])
+    if u1 <= u0 or v1 <= v0:
+        raise ValueError(f"shape '{sname}': 'rect' must have u1 > u0 and v1 > v0")
+    cr = 0.0 if corner_radius is None else corner_radius
+    if not isinstance(cr, (int, float)) or isinstance(cr, bool) or float(cr) < 0.0:
+        raise ValueError(f"shape '{sname}': 'corner_radius' must be >= 0")
+    cr_f = min(float(cr), 0.5 * (u1 - u0), 0.5 * (v1 - v0))
+    if cr_f <= 1e-6:
+        return [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+    steps = 6 if curve_steps is None else curve_steps
+    if not isinstance(steps, int) or isinstance(steps, bool) or not 1 <= steps <= 32:
+        raise ValueError(f"shape '{sname}': 'curve_steps' must be an integer 1..32")
+    corners = [
+        (u1 - cr_f, v0 + cr_f, -0.5 * math.pi, 0.0),
+        (u1 - cr_f, v1 - cr_f, 0.0, 0.5 * math.pi),
+        (u0 + cr_f, v1 - cr_f, 0.5 * math.pi, math.pi),
+        (u0 + cr_f, v0 + cr_f, math.pi, 1.5 * math.pi),
+    ]
+    pts: list[tuple[float, float]] = []
+    for cx, cy, a0, a1 in corners:
+        for k in range(steps + 1):
+            a = a0 + (a1 - a0) * (k / float(steps))
+            pts.append((cx + cr_f * math.cos(a), cy + cr_f * math.sin(a)))
+    return pts
+
+
 def expand_shape_polygon(shape: dict) -> list[tuple[float, float]]:
-    """Validate and expand a shape's 'polygon' (with optional smooth=true / curve_steps)."""
+    """Validate and expand a shape ('polygon', 'ellipse', or 'rect') to UV vertices."""
     sname = shape.get("name", "shape")
+    kinds = [k for k in ("polygon", "ellipse", "rect") if k in shape]
+    if len(kinds) != 1:
+        if not kinds:
+            raise ValueError(f"shape '{sname}' needs 'polygon', 'ellipse', or 'rect'")
+        raise ValueError(f"shape '{sname}' must specify only one of polygon/ellipse/rect (got {', '.join(kinds)})")
+
+    if "ellipse" in shape:
+        return _expand_ellipse_uv(shape["ellipse"], sname)
+
+    if "rect" in shape:
+        return _expand_rect_uv(shape["rect"], shape.get("corner_radius", 0.0), shape.get("curve_steps", 6), sname)
+
     polygon = shape.get("polygon")
     if not isinstance(polygon, list) or len(polygon) < 3:
         raise ValueError(f"shape '{sname}' polygon needs at least 3 [u, v] vertices")
