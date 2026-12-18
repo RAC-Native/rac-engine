@@ -349,3 +349,13 @@ model of the GS). `rac/movie/movie.h` (module `movie`, opt-in) is one native pla
 
 No game uses it yet. Not done: a decoder without FFmpeg (RAC1's Wii U has one); Metal's shaders, as for the other renderers.
 The "files" half of N8: each game still reads its own disc's image through its model of the disc.
+**The disc's file system, 2026-12-18.** `rac/io/iso9660.h` (module `io`, header only) is one reader of the image's ISO 9660 tree and of
+SYSTEM.CNF, in place of rac1's setup's (`src/setup/iso_extract.cpp`), rac2's (`src/formats/iso9660.cpp`) and Deadlocked's boot file
+(`runtime/kernel/disc.cpp`). `IsoImage::open` takes a path (positional reads, any thread) or bytes already mapped; `find` and `read_file`
+by the disc's names, `directories`, `root_names`, `boot_file`, `version`. A damaged table is refused with where it is.
+- `tests/io` (no game data): its own made-up images, damaged ones too; with the address and undefined sanitizers.
+- `tests/io/compare.sh` against the games' own readers, built from their sources: rac1's four discs (the August 2002 beta too), rac2's
+  three, rac3's two and Deadlocked's: every file of the tree, the root, SYSTEM.CNF's boot file and version, a megabyte read both ways.
+  All the same. Two differences on purpose: rac1's root list has the "." and ".." records (no caller looks at them), and its find
+  answers for a directory too (here `directories()` says that).
+- **To take it:** the game's own reader goes, its calls become `IsoImage`'s. A movie's `file_source(iso, file->offset(), file->size)`.
