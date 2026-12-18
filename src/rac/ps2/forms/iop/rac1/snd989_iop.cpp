@@ -295,6 +295,37 @@ void host_place(uint32_t handle, int mode, int pan) {
     }
 }
 
+// This machine's own volume and pan of the play and set commands (snd989_host_own): one entry for each such command the EE
+// sends, in order; the mirror's record takes it, the game's IOP runs the game's words. Out of step (a command the EE sent
+// with no entry): the queue is dropped and the commands keep the game's words.
+struct OwnEntry {
+    uint32_t id, key;
+    bool on;
+    int32_t vol, pan;
+};
+std::mutex g_own_m;
+std::deque<OwnEntry> g_own;
+unsigned long long g_own_used = 0, g_own_lost = 0;
+// orig: (none) — host
+void own_take(uint32_t id, uint32_t* w) {
+    OwnEntry e{};
+    {
+        std::scoped_lock lock(g_own_m);
+        if (g_own.empty()) return;
+        e = g_own.front();
+        g_own.pop_front();
+        if (e.id != id || e.key != w[0]) {
+            g_own.clear();
+            ++g_own_lost;
+            return;
+        }
+    }
+    if (!e.on) return;
+    w[2] = static_cast<uint32_t>(e.vol);
+    w[3] = static_cast<uint32_t>(e.pan);
+    ++g_own_used;
+}
+
 // The places of the play commands the EE sent and the game's IOP has not run yet, in order (snd989_host_play_place).
 struct PlayPlace {
     uint32_t bank, sound;
@@ -415,6 +446,7 @@ void cmd_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint
         const uint32_t bank = op.w[0], sound = op.w[1];
         if (id == 0x09 && op.w[0] < std::size(g_own_volume))  // (the mirror's: this machine's own part of it)
             op.w[1] = static_cast<uint32_t>(static_cast<float>(static_cast<int32_t>(op.w[1])) * g_own_volume[op.w[0]]);
+        if (id == 0x11 || id == 0x21) own_take(id, op.w);  // (the mirror's: this machine's own listener's volume and pan)
         if (rec) record(std::move(op));
         if (id == 0x11) host_play_done(bank, sound, static_cast<uint32_t>(r));  // (after its record: the mirror's handle known)
         return r;
@@ -532,6 +564,19 @@ void snd989_host_bank_unload(uint32_t handle) {
     op.w[0] = handle;
     op.reply = command(game(), 0x06, op.w);
     if (g_rec.on.load(std::memory_order_relaxed)) record(std::move(op));
+}
+
+// orig: (none) — host, see snd989_iop.h
+void snd989_host_own(uint32_t id, uint32_t key, bool on, int32_t vol, int32_t pan) {
+    std::scoped_lock lock(g_own_m);
+    if (g_own.size() >= 512) g_own.clear();  // (no IOP running them)
+    g_own.push_back(OwnEntry{id, key, on, vol, pan});
+}
+// orig: (none) — host, see snd989_iop.h
+void snd989_host_own_counts(unsigned long long& used, unsigned long long& lost) {
+    std::scoped_lock lock(g_own_m);
+    used = g_own_used;
+    lost = g_own_lost;
 }
 
 // orig: (none) — host, see snd989_iop.h
