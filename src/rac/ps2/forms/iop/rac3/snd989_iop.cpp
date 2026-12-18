@@ -405,7 +405,8 @@ void cmd_server(uint32_t fno, uint32_t send, uint32_t, uint32_t recv, uint32_t) 
     auto one = [&](uint32_t id, uint32_t at) {
         Op op;
         op.id = id;
-        for (uint32_t i = 0; i < kArgWords; ++i) op.w[i] = ee_read<uint32_t>(at + i * 4);
+        // no send buffer: RAC2 sends 0x18 (StopAllSounds) with none
+        for (uint32_t i = 0; i < kArgWords; ++i) op.w[i] = at != 0 ? ee_read<uint32_t>(at + i * 4) : 0;
         op.reply = command(io, id, op.w);
         const int32_t r = op.reply;
         if (g_command_hook != nullptr) g_command_hook(id, op.w, r);
