@@ -73,6 +73,7 @@ struct Stream {
     uint64_t copied = 0;                     // ADPCM bytes copied to the SPU buffer
     uint64_t part_base = 0;                  // `copied` when the playing part's first block was copied
     std::shared_ptr<snd::Voice> voice;
+    uint32_t lead = 0;  // (the mirror) 48 kHz frames it played alone, ahead of the game's same stream (snd989_stream_alone)
     // a stereo stream: the right channel's VAG, read and played alongside by a second voice (its record: no handle of
     // its own; this one then plays the left channel only)
     std::shared_ptr<Stream> right;
@@ -519,11 +520,31 @@ void snd989_stream_update(Snd989Streams* io) {
     if (st().player != nullptr) st().player->SetStreamSounding(sounding);
 }
 
-// orig: (none) the reader's first buffer in: the streams started before this vsync keyed on (0x4f answers 1)
+// orig: (none) the reader's first buffer in: the streams started before this vsync keyed on (0x4f answers 1). The mirror's: a
+// stream ahead of the game's (snd989_stream_alone) played 2 % slower until it is back with it
 void snd989_stream_vsync(Snd989Streams* io) {
     Use use(io);
-    for (Stream& s : st().streams)
+    for (Stream& s : st().streams) {
         if (s.handle != 0) s.started = true;
+        if (s.lead == 0 || !s.voice || s.paused || s.group_paused) continue;
+        constexpr uint32_t kBack = 800 / 50;  // (2 % of a vsync's 800 frames)
+        s.lead = s.lead > kBack ? s.lead - kBack : 0;
+        if (s.lead == 0) {
+            voice_apply(s);
+            continue;
+        }
+        s.voice->SetPitch(static_cast<uint16_t>(s.pitch * 49 / 50));
+        if (s.right && s.right->voice) s.right->voice->SetPitch(static_cast<uint16_t>(s.right->pitch * 49 / 50));
+    }
+}
+
+// orig: (none) decision 13: the mirror played `frames` alone (the game's thread stalled): its streams playing are that much
+// ahead of the game's, whose IOP decides when one has ended and what follows it (a level's music played again from its
+// start: without this its end came early by every stall of its two minutes, a silence before the game's play arrived)
+void snd989_stream_alone(Snd989Streams* io, int frames) {
+    Use use(io);
+    for (Stream& s : st().streams)
+        if (s.handle != 0 && s.voice && !s.paused && !s.group_paused) s.lead += static_cast<uint32_t>(frames);
 }
 
 // orig: (none)
