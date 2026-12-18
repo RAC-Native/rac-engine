@@ -29,8 +29,8 @@ bool movie_hw_enabled();
 // play (the PSS of R&C1 carry one per language: 0 English, 2 French, 3 German, 4 Spanish, 5
 // Italian; a missing track falls back to the first). False if it cannot be read or decoded.
 // `audio_bytes` not 0: the sound from that PSS instead (`audio_bytes` bytes from sector `audio_lba`: the same movie of a
-// data disc, runtime/kernel/disc.h), its track `track`; the pictures always from the first.
-bool movie_hw_open(uint32_t lba, uint32_t bytes, int track, uint32_t audio_lba = 0, uint32_t audio_bytes = 0);
+// data disc, runtime/kernel/disc.h), its track `audio_track` (-1: `track`); the pictures always from the first.
+bool movie_hw_open(uint32_t lba, uint32_t bytes, int track, uint32_t audio_lba = 0, uint32_t audio_bytes = 0, int audio_track = -1);
 bool movie_hw_is_open();
 // The time code of the last group of pictures (its GOP header's 25 bits: drop flag, hours, minutes, seconds, pictures) of
 // the PSS of `bytes` bytes from sector `lba`, read from the file's end; -1 when none is found. Two PSS with the same one are
@@ -73,7 +73,13 @@ void movie_hw_close();
 // no movie picture is shown.
 void movie_hw_show(const std::vector<uint8_t>& rgba, int w, int h);
 const std::vector<uint8_t>* movie_hw_shown(int& w, int& h);
+// (rac2) The picture shown, copied into `rgba` (0xAABBGGRR pixels) when it is not the one `serial` names (then updated): safe from
+// any thread. False when no movie picture is shown.
+bool movie_hw_shown(std::vector<uint32_t>& rgba, int& w, int& h, uint64_t& serial);
 void movie_hw_show_clear();
+// (rac2) The sound's clock: the seconds of the movie's sound the host has taken (movie_hw_audio_take), -1 before it took any (no
+// audio device): the player then times the pictures by the vsyncs.
+double movie_hw_audio_seconds();
 
 // The setup's movie subtitles (tools/movie_subtitles.py, `rac1-native --setup --movie-audio`): the sound tracks a PSS file
 // carries (their numbers: 0 English, 2 French, 3 German, 4 Spanish, 5 Italian on the North American and PAL discs, 0
@@ -85,5 +91,8 @@ bool movie_hw_file_track(const uint8_t* pss, size_t bytes, int track, std::vecto
 // The SPU2's ADPCM: one 16-byte block (shift / filter, flags, 14 bytes of 4-bit samples) to 28
 // samples, with the channel's two previous samples.
 void spu2_adpcm_block(const uint8_t* block, int16_t* out, int32_t& h1, int32_t& h2);
+// (rac2) A block whose flags are 7 (the stream's end: padding never sounded) decoded as silence, its history cleared. Off:
+// decoded as any other (rac1's, rac3's).
+void movie_hw_set_end_silent(bool on);
 
 }  // namespace RAC_PS2_NS

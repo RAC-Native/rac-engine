@@ -102,5 +102,7 @@ uint32_t snd989_bank_load_ee(uint32_t addr);
 void snd989_set_free_silent(bool on);
 // (Deadlocked) With no sink, no verify and no extras the game's IOP advances without mixing (its answers the same). Off: rac3's.
 void snd989_set_unheard(bool on);
+// (RAC2) Before snd989_iop_start: at most `n` voices at once, the SPU2's 48 (Player::SetVoiceLimit; with the module sound). 0: none.
+void snd989_set_voice_limit(int n);
 
 }  // namespace RAC_PS2_NS

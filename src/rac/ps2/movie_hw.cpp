@@ -46,12 +46,19 @@ struct Movie {
     double fps = 30.0;
     std::vector<int16_t> audio;  // the chosen track, 48 kHz stereo (g_audio_lock), decoded so far
     size_t audio_pos = 0;        // sample frames played
+    bool audio_taken = false;    // (rac2's: the host took some: movie_hw_audio_seconds is the sound's clock)
     // the file's loader: the rest of the file read, demultiplexed and its sound decoded on a worker thread after
     // the open; `video_done` / `audio_done`: all of it there (what a read of the whole file at the open gave)
     std::thread loader;
     std::atomic<bool> stop{false}, video_done{false}, audio_done{false};
     std::mutex lk;  // (with cv: the video's progress)
     std::condition_variable cv;
+    ~Movie() {  // (rac2's: the program ending during a movie: its loader stopped, not left running)
+        if (loader.joinable()) {
+            stop.store(true);
+            loader.join();
+        }
+    }
 #ifdef RAC_PS2_MOVIE_AVCODEC
     const AVCodec* codec = nullptr;
     AVCodecContext* ctx = nullptr;
@@ -64,6 +71,7 @@ struct Movie {
 
 Movie g_movie;
 bool g_enabled = true;
+bool g_end_silent = false;  // (movie_hw_set_end_silent)
 std::mutex g_audio_lock;
 std::condition_variable g_audio_cv;  // (the sound decoded further, or all of it)
 std::vector<uint8_t> g_shown;
@@ -238,6 +246,11 @@ void csc(const uint8_t* y, int ys, const uint8_t* cb, int cbs, const uint8_t* cr
 
 void spu2_adpcm_block(const uint8_t* block, int16_t* out, int32_t& h1, int32_t& h2) {
     static const int32_t f[5][2] = {{0, 0}, {60, 0}, {115, -52}, {98, -55}, {122, -60}};
+    if (g_end_silent && block[1] == 0x07) {  // (rac2's: flags 7, "end": the stream's closing padding, 0x77 nibbles, never sounded)
+        std::fill(out, out + 28, int16_t{0});
+        h1 = h2 = 0;
+        return;
+    }
     const int shift = block[0] & 0xf;
     const int filter = std::min(block[0] >> 4, 4);
     for (int i = 0; i < 28; ++i) {
@@ -361,7 +374,9 @@ void load_rest(Movie& m) {
     while (!m.stop.load(std::memory_order_relaxed) && !m.video_done.load(std::memory_order_relaxed)) load_step(g_load, m);
 }
 
-bool movie_hw_open(uint32_t lba, uint32_t bytes, int track, uint32_t audio_lba, uint32_t audio_bytes) {
+void movie_hw_set_end_silent(bool on) { g_end_silent = on; }
+
+bool movie_hw_open(uint32_t lba, uint32_t bytes, int track, uint32_t audio_lba, uint32_t audio_bytes, int audio_track) {
     LoadProf prof_all("movie_hw_open");
     movie_hw_close();
     if (!movie_hw_available()) {
@@ -381,6 +396,7 @@ bool movie_hw_open(uint32_t lba, uint32_t bytes, int track, uint32_t audio_lba, 
         L.audio.lba = audio_lba;
         L.audio.bytes = audio_bytes;
         L.audio.d.resize((static_cast<size_t>(audio_bytes) + 2047) / 2048 * 2048);
+        if (audio_track >= 0) L.track = track = audio_track;
         std::printf("[movie] its sound from sector %#x (%u bytes), track %d\n", audio_lba, audio_bytes, track);
     }
     m.video.resize(bytes);
@@ -540,6 +556,7 @@ int movie_hw_audio_take(int16_t* dst, int frames) {
     g_audio_cv.wait(lock, [&m, frames] { return m.audio_done.load() || m.audio.size() / 2 >= m.audio_pos + static_cast<size_t>(frames); });
     const size_t total = m.audio.size() / 2;
     int i = 0;
+    m.audio_taken = true;
     for (; i < frames && m.audio_pos < total; ++i, ++m.audio_pos) {
         dst[i * 2] = m.audio[m.audio_pos * 2];
         dst[i * 2 + 1] = m.audio[m.audio_pos * 2 + 1];
@@ -601,6 +618,7 @@ void movie_hw_close() {
     m.audio.shrink_to_fit();
     m.video_pos = 0;
     m.audio_pos = 0;
+    m.audio_taken = false;
     m.video_ended = false;
 }
 
@@ -636,10 +654,24 @@ bool movie_hw_file_track(const uint8_t* pss, size_t bytes, int track, std::vecto
     return !pcm48.empty();
 }
 
+// orig: (host, rac2's)
+double movie_hw_audio_seconds() {
+    std::scoped_lock lock(g_audio_lock);
+    const Movie& m = g_movie;
+    return m.open && m.audio_taken ? static_cast<double>(m.audio_pos) / 48000.0 : -1.0;
+}
+
+namespace {
+std::mutex g_shown_lock;  // (rac2's: the picture set on the game's thread, copied on the host's)
+uint64_t g_shown_serial = 0;
+}  // namespace
+
 void movie_hw_show(const std::vector<uint8_t>& rgba, int w, int h) {
+    std::scoped_lock lock(g_shown_lock);
     g_shown = rgba;
     g_shown_w = w;
     g_shown_h = h;
+    ++g_shown_serial;
 }
 
 const std::vector<uint8_t>* movie_hw_shown(int& w, int& h) {
@@ -649,9 +681,25 @@ const std::vector<uint8_t>* movie_hw_shown(int& w, int& h) {
     return &g_shown;
 }
 
+// orig: (host, rac2's)
+bool movie_hw_shown(std::vector<uint32_t>& rgba, int& w, int& h, uint64_t& serial) {
+    std::scoped_lock lock(g_shown_lock);
+    if (g_shown.empty()) return false;
+    if (serial != g_shown_serial) {
+        rgba.resize(g_shown.size() / 4);
+        std::memcpy(rgba.data(), g_shown.data(), rgba.size() * 4);
+        serial = g_shown_serial;
+    }
+    w = g_shown_w;
+    h = g_shown_h;
+    return true;
+}
+
 void movie_hw_show_clear() {
+    std::scoped_lock lock(g_shown_lock);
     g_shown.clear();
     g_shown_w = g_shown_h = 0;
+    ++g_shown_serial;
 }
 
 }  // namespace RAC_PS2_NS

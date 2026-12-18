@@ -72,6 +72,7 @@ void snd989_set_command_hook(Snd989CommandHook hook) { g_command_hook = hook; }
 Snd989External g_external = nullptr;
 bool g_free_silent = false;
 bool g_unheard = false;  // (snd989_set_unheard)
+int g_voice_limit = 0;   // (snd989_set_voice_limit)
 
 namespace {
 constexpr int kArgWords = 36;  // (rac3's longest command, 0x2c, has 7; Deadlocked's 0x68 3 and its block's 32)
@@ -515,6 +516,7 @@ void make(Iop& io) {
 #if defined(RAC_SOUND_PLAYER)  // (the module sound: one player for the games; rac3's own 989snd has this curve alone)
         io.player->SetGroupCurve(snd::VoiceManager::GroupCurve::SquaredGroup);
         io.player->SetFreeSilent(g_free_silent);
+        if (g_voice_limit > 0) io.player->SetVoiceLimit(g_voice_limit);
 #endif
     }
     if (io.streams == nullptr) io.streams = snd989_streams(io.mirror);
@@ -614,6 +616,7 @@ void snd989_set_sink(Snd989Sink sink) { g_sink = sink; }
 void snd989_set_external(Snd989External fn) { g_external = fn; }
 void snd989_set_free_silent(bool on) { g_free_silent = on; }
 void snd989_set_unheard(bool on) { g_unheard = on; }
+void snd989_set_voice_limit(int n) { g_voice_limit = n; }
 uint32_t snd989_bank_load(const std::vector<uint8_t>& bytes, const char* where, uint32_t at) { return bank_load(bytes, where, at); }
 uint32_t snd989_bank_load_ee(uint32_t addr) {
     addr &= 0x1fffffffu;
