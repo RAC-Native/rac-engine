@@ -52,6 +52,7 @@ void Player::Tick(s16Output* stream, int samples, s16* multi, int channels, floa
 
 void Player::HandlersTick() {
   mTick++;
+  mVmanager.FreeSilent();  // (the IRX's loop: the voices before the sounds)
   if ((mTick & 3) == 0) {  // rac3: the duckers, every 4th tick (the IRX's loop 0xffe8)
     mDuckChanged |= mVmanager.DuckerTick();
   }
