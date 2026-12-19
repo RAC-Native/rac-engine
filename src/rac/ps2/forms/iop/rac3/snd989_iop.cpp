@@ -315,7 +315,15 @@ void render(Iop& io, int16_t* out, int frames, int16_t* multi = nullptr, int cha
         return;
     }
     if (out != nullptr) io.player->Tick(reinterpret_cast<snd::s16Output*>(out), frames, multi, channels, hp, hp_multi);
+#if defined(RAC_SOUND_PLAYER)
     else io.player->Advance(frames);
+#else  // (rac3's own 989snd has no Advance: the mix made and dropped, the same answers)
+    else {
+        static thread_local std::vector<int16_t> dropped;
+        dropped.resize(static_cast<size_t>(frames) * 2);
+        io.player->Tick(reinterpret_cast<snd::s16Output*>(dropped.data()), frames, multi, channels, hp, hp_multi);
+    }
+#endif
     if (const uint32_t ducked = io.player->TakeDuckChanges(); ducked != 0) {
         snd989_stream_group_volume(io.streams, ducked);
         static uint64_t logged = ~0ull;  // (the trace: a ducker moving, once a vsync)
@@ -654,7 +662,11 @@ void snd989_iop_vsync() {
     render(io, heard ? pcm : nullptr, kFrames, mp, ch, fp, fmp);
     if (g_vsyncs % 600 == 0) {
         static const bool count = std::getenv(RAC_ENV("SND_VOICES")) != nullptr;  // (testing) the voices alive, every 10 s
+#if defined(RAC_SOUND_PLAYER)
         if (count && io.player) std::fprintf(stderr, "[989snd] v%llu: %d voices, %d sounds\n", static_cast<unsigned long long>(g_vsyncs), io.player->LiveVoices(), io.player->ActiveSounds());
+#else
+        if (count && io.player) std::fprintf(stderr, "[989snd] v%llu: %d sounds\n", static_cast<unsigned long long>(g_vsyncs), io.player->ActiveSounds());
+#endif
     }
     {
         std::scoped_lock lock(io.render_lock);
