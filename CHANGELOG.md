@@ -1,0 +1,30 @@
+# Changelog
+
+rac-engine's releases. Each is an annotated tag `v<version>` on `dev`; the games pin their `engine/` submodule to a tag,
+never to a commit between two of them, and move to a newer one on purpose (a game's own commit "engine: v<version>").
+The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
+rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
+
+## 0.1.0 (2026-12-19)
+
+The first release: the engine as the four ports use it on this day, with every fix made until now. Not complete (1.0 is
+the goal); what follows is what it holds.
+
+Pinned by: RAC1 `dev`, RAC2 `native/1.0`, RAC3 `wip/shared-code`, Deadlocked `native/engine` (until this day they pinned
+four different commits: RAC1 2ef0dff, RAC2 eb4d00c, RAC3 477194c, Deadlocked 86a670a, all contained here).
+
+- **Base**: core (the game's description, env prefix, views and players), platform, io, jobs, profiler with lanes, verify,
+  audio, pad (DualSense, rumble, Bluetooth on Windows), input.
+- **GPU**: vk (device context, safety net, GPU choice integrated/discrete), the `rac::gpu::Device` facade on Vulkan and on
+  Metal (mtl), gs and gs_gpu (the GS replica, the MRP renderer, ties, tfrags, AO).
+- **PS2 runtime** (ps2): the A4/A5 chain, EE memory, FPU, interpreter, VU0/VU1 forms, SIF, IOP, movie, disc, the shared
+  sound driver mirror (989snd) with its streams held while a player plays alone (the catch-up variant is off by default).
+- **Game parts**: level (incl. the ties' own cutout for RAC2), scene, moby, anim, collision, content, formats, math, sound,
+  movie, skin, script.
+- **Controls** (control): the movement and aiming styles (Modern), remap, Lock-Strafe Mode with mouse angles, Aim Height.
+- **Menus** (ui): `rac::ui`, the mouse pointer in menus (RAC1, RAC2, Deadlocked).
+- **Online** (net): sessions, join, chat, the Directory client of rac-native-network, the pacing fix.
+- **Edit and mods** (edit): the edit mode's engine side.
+
+Left out on purpose (still on their own branches): design/modding's later steps, agy/* (Detail Layers and materials, under
+review), tools/smoke, the Wii U platform branches.

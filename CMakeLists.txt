@@ -32,7 +32,13 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     message(FATAL_ERROR "rac-engine is added by a game (add_subdirectory(engine)), not configured on its own: see docs/DESIGN.md section 4.")
 endif()
 
-project(rac-engine VERSION 0.0.0 LANGUAGES CXX)
+project(rac-engine VERSION 0.1.0 LANGUAGES CXX)
+
+# The engine's release (CHANGELOG.md; the git tag v<version> on dev). A game pins the submodule to such a tag and may set
+# RAC_GAME_ENGINE_VERSION to the version it was pinned to: rac_engine_check_game() stops the configure when they differ, so a
+# submodule moved by hand cannot go unnoticed. RAC_ENGINE_VERSION reaches the game's scope (its title bar, its logs).
+set(RAC_ENGINE_VERSION ${PROJECT_VERSION})
+set(RAC_ENGINE_VERSION ${PROJECT_VERSION} PARENT_SCOPE)
 
 # Raised on any breaking change to a public header (a removal, a rename, a changed signature); a game declares the level it
 # was written against in RAC_GAME_ENGINE_API, and this level and the one before are accepted (DESIGN.md section 5).

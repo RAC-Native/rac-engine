@@ -41,6 +41,12 @@ function(rac_engine_check_game)
                 "RAC_GAME_MAX_VIEWS (${_views}): view v is player v's.")
         endif()
     endif()
+    # (the release the game pinned, when it says: CHANGELOG.md, the tag v<version>)
+    if(DEFINED RAC_GAME_ENGINE_VERSION AND NOT RAC_GAME_ENGINE_VERSION STREQUAL ""
+       AND NOT RAC_GAME_ENGINE_VERSION VERSION_EQUAL RAC_ENGINE_VERSION)
+        message(FATAL_ERROR "rac-engine: the game pins engine ${RAC_GAME_ENGINE_VERSION}, engine/ is ${RAC_ENGINE_VERSION}: "
+            "run the game's setup (git submodule update), or move RAC_GAME_ENGINE_VERSION with the submodule.")
+    endif()
     # (the API window: this level and the one before)
     math(EXPR _oldest "${RAC_ENGINE_API} - 1")
     if(RAC_GAME_ENGINE_API GREATER RAC_ENGINE_API OR RAC_GAME_ENGINE_API LESS _oldest)
