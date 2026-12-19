@@ -271,7 +271,8 @@ void mirror_command(Op& op) {
     if (op.id == 0x11 && gr == 0 && mr != 0 && mirror_catch_up()) {
         m.player->StopSound(mr);
         static uint64_t n = 0;
-        if ((++n & (n - 1)) == 0) std::fprintf(stderr, "[989snd] mirror: %llu sounds the game did not start, stopped\n", static_cast<unsigned long long>(n));
+        const uint64_t k = ++n;
+        if ((k & (k - 1)) == 0) std::fprintf(stderr, "[989snd] mirror: %llu sounds the game did not start, stopped\n", static_cast<unsigned long long>(k));
     }
     if (op.id == 0x2c) {
         if (snd989_is_stream_handle(gr)) m.handles[gr] = mr;

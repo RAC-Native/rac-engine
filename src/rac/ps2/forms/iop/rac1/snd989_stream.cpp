@@ -547,6 +547,22 @@ bool snd989_stream_command(Snd989Streams* io, snd::Player& p, uint32_t id, const
 // orig: (host) snd989_stream.h
 void snd989_dialog_gain(float gain) { g_dialog_gain.store(gain < 0.0f ? 0.0f : gain > 1.0f ? 1.0f : gain, std::memory_order_relaxed); }
 
+// orig: (none) (rac3's form, 477194c) ADR 0013: the mirror plays alone (the game's thread stalled): its streams held still meanwhile
+// (their voices' pitch 0), then as they were. The game's IOP decides when a stream has ended and what follows it (a level's music
+// played again from its start); a stream that played on alone ended early by every stall, a silence before the game's play arrived
+void snd989_stream_hold(Snd989Streams* io, bool hold) {
+    Use use(io);
+    for (Stream& s : st().streams) {
+        if (s.handle == 0 || !s.voice || s.paused || s.group_paused) continue;
+        if (!hold) {
+            voice_apply(s);
+            continue;
+        }
+        s.voice->SetPitch(0);
+        if (s.voice2) s.voice2->SetPitch(0);
+    }
+}
+
 void snd989_stream_update(Snd989Streams* io) {
     Use use(io);
     if (const float g = g_dialog_gain.load(std::memory_order_relaxed); g != st().dialog_gain) {  // (host: its voices follow)
