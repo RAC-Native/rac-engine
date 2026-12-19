@@ -88,6 +88,12 @@ void snd989_own_volume(uint32_t group, float part);
 uint32_t snd989_host_bank_load(const std::vector<uint8_t>& bank);
 void snd989_host_bank_unload(uint32_t handle);
 void snd989_host_place_next(int mode, int pan);
+// Host: this machine's own listener (network play: each machine hears from its own hero and camera, the game's IOP and
+// everything the game reads hearing as the session's). The EE's snd_play_sound (id 0x11, key its bank) and snd_set_sound
+// (0x21, key its handle) each give one, in order, `on` false for the game's own words; the mirror plays the command with
+// `vol` and `pan` instead. Only what is heard changes: never the game's IOP, its replies, nor the EE's memory.
+void snd989_host_own(uint32_t id, uint32_t key, bool on, int32_t vol, int32_t pan);
+void snd989_host_own_counts(unsigned long long& used, unsigned long long& lost);  // (testing: commands changed, queues dropped)
 void snd989_host_play_sent(uint32_t bank, uint32_t sound);
 
 // The host's mirror (see above). Enabled before the first command (snd989_iop_start), when an audio device plays it.
