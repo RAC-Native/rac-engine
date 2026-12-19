@@ -143,3 +143,55 @@ at D2. When rac1 and rac3 converge their interpreters, the knob goes and the ops
 of `rdtsc`. The engine's `vu0.cpp` already has the portable clock (`prof_ticks`, nanoseconds off x86-64). The switches are the
 port's tools. They stay in the game, or join the engine later as `<PREFIX>` options if another game wants them. Nothing to join
 now. The self-check (`DL_VU_SELFCHECK`) is game code in both ports.
+
+## 9. The co-op and more than two players (2026-12-11: what is known, what to measure)
+
+The user's goal (2026-12-11): Deadlocked's story co-op playable online as well as in split screen, and if possible with more
+than two players, with the original two-player experience kept as it is. Whether it is feasible depends on what the game's
+code assumes about two players. This section separates what is read from the port's reversing notes from what the
+generated code still has to show.
+
+**Read (docs/reversing in the port, 8fb60ae):**
+
+- **The co-op maps are their own level ids.** A new game picks level 1 or 21 (0x4ca81c: `next_level = f_4ca8e8() ? 21 : 1`).
+  `f_4ca8e8` tests the mode words 0x21edd4 / 0x21edd8, or 0x21ee18 with `f_4a22e0() == 1`. Ids 21..35 run the same code record
+  as 1..15, with their own map data and the base level's audio and scenes. So the co-op is the story's code with a mode set,
+  not separate code. The extra data per map (*hypothesis*: lighter detail for two views) is the only thing that differs.
+- **The front end keeps eight player slots.** `settings_copy_hyp` 0x45cb88 copies the settings block 0x171d38 into eight
+  slots at 0x1dfab0 (stride 4 per player, 0x20 per setting). So the front end's per-player data is sized for 8, not 2.
+- **The online code already carries more than two players.** The multiplayer image (ids 41..74) runs online matches with up
+  to 10 players and local split screen with up to 4 ([Wikipedia](https://en.wikipedia.org/wiki/Ratchet:_Deadlocked); not
+  checked against the code). The co-op itself is two players: Ratchet and a second player as a combat bot
+  ([fandom](https://ratchetandclank.fandom.com/wiki/Ratchet:_Deadlocked)).
+- **Where the mode is read.** Folded addresses in the generated sources: 0x21edd4 is read 355 times in the boot module and
+  once in level 1's code, 0x21edd8 121 times and once. The level code reaches its globals mostly through registers, so these
+  counts are a lower bound for the level side. A map needs the runs below.
+
+**What the two-player assumption may sit in (to check, in this order):**
+
+| place | the question | how to measure |
+|---|---|---|
+| the player list | is the hero / player array sized by a count word (2 in co-op) or by a fixed 2? | the RAM of level 21 against level 1 at the same frame (`DL_RAM_DUMP`), the words that are 1 vs 2; `DL_WATCH` on them |
+| the views | the split screen's two views: a count word, or two fixed passes? | the frame's viewport list in the MRP's hooks (docs/reversing/mrp_addresses.md) on level 21 |
+| the pads | which pad slots the co-op reads | libpad's port and slot arguments (src/game/lib/libpad.cpp) on level 21 |
+| the HUD | per view, or drawn for player 0 and 1 explicitly | the HUD's draws per frame on level 21 against level 1 |
+| death and revive | the partner's countdown: a per-player timer, or "the other player" | the hero's state words on a scripted death |
+| spawns | the co-op spawn points per map: two in the map data, or one with an offset | the +20 map data against the base's (the header's sections, dl_level_sections.py) |
+| missions | arena challenges and mission scripts that name player 0 / player 1 | the mission loader's per-player reads (the 0xc68 header's sections) |
+| the camera | the co-op camera per player | the camera's records per view (camera.md, C2 with `ViewId`) |
+
+**For the engine (online.md, the N-player co-op model):**
+
+- Players, views and pad slots stay separate indices (DESIGN 12.3, `PlayerId` / `ViewId` / `PadSlot`). Online co-op is
+  two players with one view each on two machines, so it needs no split screen at all. That makes it the cheapest first
+  step: the original two-player co-op, each player on their own machine, through `rac::net`.
+- More than two players is a change to the game's data, not only to the engine: every place in the table above that is a
+  fixed 2 becomes the description's `kMaxPlayers` behind an option whose default keeps 2 (the original experience). The
+  online thread's model should let a game declare where its player count lives (a word in EE memory, read by the game
+  code), so the engine can raise it without editing ported functions in place.
+- What can be promised before measuring: nothing about more than two. What the code reads shows whether it is a count
+  (cheap) or a hard-coded pair (a port of each such function with a loop over players, proved against the original at
+  count 2).
+
+The measurements need the port's build at `8fb60ae` (in progress on branch `native/engine` of the port, 2026-12-11). Their
+results go into this section.
