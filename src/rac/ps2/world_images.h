@@ -33,6 +33,8 @@ void derive_images(World& w);
 std::string level_dir_name(int level);  // "level<N>"
 // Reads <dir>/level<N>/world.mrpw and derives its images.
 bool load_world(const std::string& dir, int level, World& w);
+// A world.mrpw's bytes, read elsewhere (an asset pack's), and its images derived.
+bool load_world(const std::vector<uint8_t>& bytes, World& w);
 
 }  // namespace RAC_PS2_NS::mrpw
 

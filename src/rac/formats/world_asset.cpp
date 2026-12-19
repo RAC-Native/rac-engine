@@ -217,10 +217,15 @@ bool write_world(const std::string& path, const World& w0) {
 }
 
 bool read_world(const std::string& path, World& w) {
-    R a;
     std::ifstream f(path, std::ios::binary);
     if (!f) return false;
-    a.b.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    const std::vector<std::uint8_t> b(std::istreambuf_iterator<char>(f), {});
+    return read_world(b.data(), b.size(), w);
+}
+
+bool read_world(const std::uint8_t* data, std::size_t size, World& w) {
+    R a;
+    a.b.assign(data, data + size);
     io(a, w);
     return a.ok;
 }

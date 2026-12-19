@@ -49,10 +49,15 @@ bool read_textures(const std::string& path, std::vector<Texture>& textures, std:
     std::uint8_t buf[65536];
     for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) b.insert(b.end(), buf, buf + n);
     std::fclose(f);
+    return read_textures(b.data(), b.size(), path, textures, error);
+}
+
+bool read_textures(const std::uint8_t* data, std::size_t bytes, const std::string& path, std::vector<Texture>& textures, std::string& error) {
+    textures.clear();
     std::size_t at = 0;
     auto get = [&](void* p, std::size_t n) {
-        if (at + n > b.size()) return false;
-        std::memcpy(p, b.data() + at, n);
+        if (at + n > bytes) return false;
+        std::memcpy(p, data + at, n);
         at += n;
         return true;
     };
@@ -70,11 +75,11 @@ bool read_textures(const std::string& path, std::vector<Texture>& textures, std:
         }
         for (std::uint32_t m = 0; m < n; ++m) {
             std::uint32_t size = 0;
-            if (!get(&size, 4) || at + size > b.size()) {
+            if (!get(&size, 4) || at + size > bytes) {
                 error = path + ": cut short";
                 return false;
             }
-            t.mips.emplace_back(b.data() + at, b.data() + at + size);
+            t.mips.emplace_back(data + at, data + at + size);
             at += size;
         }
         textures.push_back(std::move(t));

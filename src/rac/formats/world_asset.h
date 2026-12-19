@@ -16,6 +16,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -180,6 +181,7 @@ struct World {
 
 bool write_world(const std::string& path, const World& w);
 bool read_world(const std::string& path, World& w);
+bool read_world(const std::uint8_t* data, std::size_t size, World& w);  // (the file's bytes, read elsewhere: an asset pack's)
 
 }  // namespace rac::mrpw
 

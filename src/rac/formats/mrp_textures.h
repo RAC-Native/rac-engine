@@ -19,5 +19,7 @@ constexpr std::uint32_t kMrptVersion = 1;          // (rac1's kMobyVersion)
 
 bool write_textures(const std::string& path, const std::vector<Texture>& textures, std::string& error);
 bool read_textures(const std::string& path, std::vector<Texture>& textures, std::string& error);
+// The file's bytes, read elsewhere (an asset pack's); `name` only for the error
+bool read_textures(const std::uint8_t* data, std::size_t size, const std::string& name, std::vector<Texture>& textures, std::string& error);
 
 }  // namespace rac::formats
