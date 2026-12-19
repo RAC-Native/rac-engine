@@ -9,6 +9,10 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#if defined(__WIIU__)
+#include <cstdint>
+#include <malloc.h>
+#endif
 
 namespace RAC_PS2_NS {
 
@@ -17,6 +21,14 @@ inline bool load_prof_on() {
     return on;
 }
 
+#if defined(__WIIU__)
+// orig: (host) the memory malloc holds, MB (rac1's Wii U: its heap is the whole of the app's memory there)
+inline unsigned host_mem_mb() {
+    const struct mallinfo mi = mallinfo();
+    return static_cast<unsigned>(static_cast<uint32_t>(mi.uordblks) >> 20);
+}
+
+#endif
 // orig: (host) a step's wall time, printed at the end of its scope
 struct LoadProf {
     const char* what;
