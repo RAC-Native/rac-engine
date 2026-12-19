@@ -349,7 +349,8 @@ bool GcLevel::load(std::span<const std::uint8_t> memory, const GcTables& t, GcSo
             StandIn s;
             if (kind == kTies) {
                 p = tie_place(m, t, at);
-                in.phase = static_cast<std::uint16_t>(instances.size() * 37 & 511);
+                // (RAC2's cull sways every tie with the phase 0: its a3 >> 9 is always 0 there)
+                in.phase = t.tie_mirror != 0 ? 0 : static_cast<std::uint16_t>(instances.size() * 37 & 511);
                 in.colours = colours.add_tie(ties_[kind_class]);
                 tie_class_of_.push_back(kind_class);
             } else if (kind == kShrubs) {
