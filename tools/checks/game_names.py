@@ -7,8 +7,10 @@ Every difference between the games goes through the game's description (a knob, 
 names no game: no rac1 / RAC2_ / Rac3 / R1BT-style word, and no `RAC_GAME_ID ==` test. Comments are left out first (the
 provenance lines name the games on purpose: "From src/... of rac1-native-game ..."), and so is the description's own
 CMake side, which checks the games' values (cmake/RacEngine.cmake). The shared file formats' own names, R1BT, R1BD and
-R1BGUARD, are let through where those files are written and read (FORMATS_IN), and nowhere else. Read only; needs nothing but
-Python 3.
+R1BGUARD, are let through where those files are written and read (FORMATS_IN), and nowhere else. A ps2 group's forms,
+src/rac/ps2/forms/<group>/<form>/, are left out too: each is one game's code taken whole (docs/a5.md, "Groups"), game-named
+by design (its include guards, its env variables and messages the game's users already know); the engine's shared code that
+chooses between them names no game. Read only; needs nothing but Python 3.
 """
 import os
 import re
@@ -22,6 +24,7 @@ NAME = re.compile(r"\b(?:rac|RAC|Rac)[0-9]|\bR[0-9]B[A-Z]|RAC_GAME_ID\s*[=!<>]")
 # words in every game's files (the goldens hold them), so here they name a format, not a game. Exactly these words, and
 # only in the module and the tools that write and read those files.
 FORMATS = re.compile(r"\b(?:R1BT|R1BD|R1BGUARD)\b")
+FORMS = os.path.join("src", "rac", "ps2", "forms", "")  # (its <group>/<form>/ directories: one game's code each)
 FORMATS_IN = tuple(os.path.join(*d, "") for d in (("src", "rac", "verify"), ("tools", "behav_trace"), ("tools", "bridge")))
 
 
@@ -79,7 +82,7 @@ def files():
 
 hits = 0
 for rel in files():
-    if rel in ALLOWED:
+    if rel in ALLOWED or (rel.startswith(FORMS) and rel[len(FORMS):].count(os.sep) >= 2):
         continue
     text = open(os.path.join(ROOT, rel), encoding="utf-8", errors="replace").read()
     if rel.endswith((".h", ".hpp", ".cpp", ".cc", ".c", ".S", ".in", ".def")):

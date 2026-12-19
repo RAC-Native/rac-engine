@@ -45,6 +45,9 @@ struct VUState {
     std::vector<GsPrimitive> xgkick_primitives; // Extracted primitives from XGKICK
     std::function<void(uint32_t)> xgkick_hook;    // when set, XGKICK hands it the packet's quadword address instead
     uint32_t xtop = 0;                            // VIF1's TOP as XTOP reads it (set at the program's start)
+#if defined(RAC_PS2_VU_FMAC_STALLS) && RAC_PS2_VU_FMAC_STALLS
+    uint32_t data_gen = 0;  // (host, rac2's MRP) bumped by each program start and each UNPACK outside the double buffer
+#endif
 };
 
 // Represents a 128-bit general purpose Emotion Engine CPU register
@@ -89,10 +92,21 @@ struct VuPipe {
     int vi_hz_reg = -1;
     int16_t vi_hz_old = 0;
     uint32_t pc_mask = 0xffffffffu;  // (VuMicroRun::set_pc_mask: the interpreter's wrap of branch targets)
+#if defined(RAC_PS2_VU_FMAC_STALLS) && RAC_PS2_VU_FMAC_STALLS
+    // (the FMAC stalls, vu_stall.h) the cycle count (an instruction: 1 + its stall), the cycle each of the last four instructions issued
+    // at (the flags' ring), the cycle each VF lane's pending write lands at
+    uint64_t cycle = 0;
+    uint64_t ring_cycle[4] = {};
+    uint64_t vf_ready[32][4] = {};
+#endif
 };
 // A ported micro program: runs the instruction at pipe.pc as the interpreter
 // would; false once halted or past the memory.
 using VuNativeStep = bool (*)(VUState& state, VuPipe& pipe);
+#if defined(RAC_PS2_VU_FMAC_STALLS) && RAC_PS2_VU_FMAC_STALLS
+// The port for the code at a pc (null: none): where a running port goes when the program leaves its code.
+using VuResolve = VuNativeStep (*)(uint32_t pc);
+#endif
 
 // A micro program run one instruction at a time (the VU0 beside the EE: the EE interpreter
 // steps it as it goes); execute_microprogram runs one to its end. With a native step set, the
@@ -108,11 +122,28 @@ public:
     void limit_issue(uint64_t n) { p_.issue_limit = n; }  // (a fast port does not run past n instructions in all)
     // branch / jump targets wrap with this mask (VU1's 2048-instruction micro memory: 0x7ff; default none: a target past the program stops it)
     void set_pc_mask(uint32_t m) { p_.pc_mask = m; }
+#if defined(RAC_PS2_VU_FMAC_STALLS) && RAC_PS2_VU_FMAC_STALLS
+    // (testing) the same run, at the same point, on the interpreter over the registers `s`: a port checked step by step
+    VuMicroRun shadow(VUState& s) const {
+        VuMicroRun r = *this;
+        r.st_ = &s;
+        r.native_ = nullptr;
+        return r;
+    }
+    bool ported() const { return native_ != nullptr; }
+    // a port that leaves its code goes on as the port `r` finds for the pc there, else on the interpreter
+    void set_resolver(VuResolve r) { resolve_ = r; }
+    void set_pipe(const VuPipe& p) { p_ = p; }  // (testing: a recorded run resumed)
+    VuPipe& pipe_mut() { return p_; }           // (vu0: the turns of a spin loop counted without running them)
+#endif
 
 private:
     VUState* st_ = nullptr;
     const uint64_t* mem_ = nullptr;
     VuNativeStep native_ = nullptr;
+#if defined(RAC_PS2_VU_FMAC_STALLS) && RAC_PS2_VU_FMAC_STALLS
+    VuResolve resolve_ = nullptr;
+#endif
     VuPipe p_;
 };
 

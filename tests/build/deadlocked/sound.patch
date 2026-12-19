@@ -1,0 +1,35 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -52,7 +52,7 @@
+ set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (checked by the engine)
+ set(RAC_GAME_MAX_VIEWS 4)                 # (the local split screen)
+ set(RAC_GAME_MAX_PLAYERS 4)
+-set(RAC_GAME_MODULES platform)
++set(RAC_GAME_MODULES platform sound)      # (sound: 989snd, its target opengoal_989snd)
+ set(RAC_KNOB_COROUTINE 1)          # (the hand-written switch on x86-64 / AArch64 POSIX, ucontext elsewhere)
+ set(RAC_KNOB_COROUTINE_WIN32 1)    # (Windows: the fiber resumed from any thread, its resume makes the thread a fiber)
+ set(RAC_KNOB_WIN32_THREAD_LIST 0)  # (Windows: the threads listed by a system snapshot at each sample)
+@@ -73,9 +73,6 @@
+ target_include_directories(dl_platform INTERFACE src)
+ target_link_libraries(dl_platform INTERFACE $<LINK_ONLY:rac::platform>)
+ 
+-# ---- third-party libraries (THIRD_PARTY_NOTICES.md): 989snd (OpenGOAL's, adapted by rac1 / rac3-native-game) ----
+-add_subdirectory(third_party/989snd EXCLUDE_FROM_ALL)
+-
+ # ---- runtime/: the PS2's hardware, replaced by host code (rac3-native-game's; no game logic). The GS replica (gs_emu,
+ # gs_store) is the oracle's reference only (docs/decisions.md D2): the picture is drawn by src/render/ ----
+ add_library(dl_runtime STATIC
+--- a/runtime/iop/snd989_iop.cpp
++++ b/runtime/iop/snd989_iop.cpp
+@@ -428,7 +428,10 @@
+ 
+ void make(Iop& io) {
+     std::scoped_lock lock(io.render_lock);
+-    if (!io.player) io.player = std::make_unique<snd::Player>();
++    if (!io.player) {
++        io.player = std::make_unique<snd::Player>();
++        io.player->SetGroupCurve(snd::VoiceManager::GroupCurve::SquaredGroup);  // (this driver's volumes, RAC3's)
++    }
+     if (io.streams == nullptr) io.streams = snd989_streams(io.mirror);
+ }
+ }  // namespace

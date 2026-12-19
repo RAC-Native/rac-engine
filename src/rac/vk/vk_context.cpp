@@ -5,7 +5,8 @@
 #include <rac/profiler/host_profiler.h>
 #include <rac/platform/platform.h>
 // The knobs (src/rac/vk/CMakeLists.txt), each rac3's value when unset:
-//   RAC_KNOB_VK_GPU_CHOICE  0 Automatic only (rac3); 1 rac1's GPU row (list_gpus, set_gpu_choice, device_name, <PREFIX>GPU, [gpu] lines)
+//   RAC_KNOB_VK_GPU_CHOICE  0 Automatic only (rac3); 1 rac1's GPU row (list_gpus, set_gpu_choice, device_name, <PREFIX>GPU, [gpu] lines);
+//                           2 as 1, and a kind (integrated, discrete) also chooses: its first device
 //   RAC_KNOB_VK_PERF        1 rac3's M34 .. M58 as rac3 has them (the extra device features turned on where the device has them, each
 //                           switch on unless =0); 0 rac1's device and frame: those features never turned on nor logged, each switch off
 //                           unless =1 (<PREFIX>VK_BEGIN_BARRIER, PERF_VK_STATE_CACHE, PERF_COPY_BARRIERS, PERF_READ_STAGE, PERF_WORLD_DYN)
@@ -55,6 +56,9 @@
 #endif
 
 namespace rac::vk {
+#if defined(RAC_VK_BACKEND_NS)  // (Windows with Direct3D 12 beside it, RAC_KNOB_VK_D3D12 1: this backend's API in rac::vk::native, vk_dispatch.cpp)
+namespace RAC_VK_BACKEND_NS {
+#endif
 
 namespace {
 
@@ -136,6 +140,9 @@ struct Context {
 
     GpuImage main_color{};
     GpuImage main_depth{};
+    // (begin_view_frame: the other set, a view's while the window's is in the two above and the other way round)
+    GpuImage other_color{}, other_depth{};
+    bool view_targets = false;  // the two above are a view's now
     GpuImage scaled_color{};
     GpuImage imgui_color{};  // (render_imgui's flipped copy of the frame: its own, not the render scale's scaled_color)
     GpuImage scaled_depth{};
@@ -1138,6 +1145,7 @@ bool has_vertex_stores() { return g_ctx.has_vertex_stores; }
 bool has_color_write_enable() { return g_ctx.has_color_write_enable; }
 bool has_post_storage() { return g_ctx.has_post_storage; }
 bool has_draw_indirect_count() { return g_ctx.has_draw_indirect_count; }
+bool has_anisotropy() { return g_ctx.has_anisotropy; }
 bool has_local_read() { return g_ctx.has_local_read; }
 bool has_compression_control() { return g_ctx.has_compression_control; }
 uint32_t vendor_id() { return g_ctx.dev_props.vendorID; }
@@ -1478,6 +1486,12 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
                 char* end = nullptr;
                 const long idx = std::strtol(env, &end, 10);
                 if (*end == '\0' && idx >= 0 && static_cast<size_t>(idx) < infos.size()) want = static_cast<int>(idx);
+#if RAC_KNOB_VK_GPU_CHOICE >= 2
+                else if (std::strcmp(env, "integrated") == 0 || std::strcmp(env, "discrete") == 0)  // (a kind: its first device)
+                    for (size_t i = 0; i < infos.size() && want < 0; ++i) {
+                        if (std::strcmp(infos[i].type, env) == 0) want = static_cast<int>(i);
+                    }
+#endif
                 else  // (not a number of the list - "4070" - a part of a name)
                     for (size_t i = 0; i < infos.size() && want < 0; ++i)
                         if (gpu_contains(infos[i].name, env) || gpu_contains(infos[i].uuid, env)) want = static_cast<int>(i);
@@ -1487,6 +1501,12 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
             }
         } else if (!g_gpu_name.empty() || !g_gpu_uuid.empty()) {
             want_text = "the GPU row's choice '" + g_gpu_name + "'";
+#if RAC_KNOB_VK_GPU_CHOICE >= 2
+            if (g_gpu_uuid.empty() && (g_gpu_name == "integrated" || g_gpu_name == "discrete"))  // (a kind: its first device)
+                for (size_t i = 0; i < infos.size() && want < 0; ++i) {
+                    if (g_gpu_name == infos[i].type) want = static_cast<int>(i);
+                }
+#endif
             for (size_t i = 0; i < infos.size() && want < 0; ++i)  // (the UUID first: it stays when an eGPU moves; then the name)
                 if (!g_gpu_uuid.empty() && infos[i].uuid == g_gpu_uuid) want = static_cast<int>(i);
             for (size_t i = 0; i < infos.size() && want < 0; ++i)
@@ -1891,6 +1911,8 @@ void shutdown() {
         destroy_image_now(g_ctx.dummy_dcube);
         destroy_image_now(g_ctx.main_color);
         destroy_image_now(g_ctx.main_depth);
+        destroy_image_now(g_ctx.other_color);
+        destroy_image_now(g_ctx.other_depth);
         destroy_image_now(g_ctx.scaled_color);
         destroy_image_now(g_ctx.imgui_color);
         destroy_image_now(g_ctx.scaled_depth);
@@ -2000,9 +2022,14 @@ void set_vsync(bool vsync) {
     }
 }
 
-void begin_frame(int win_w, int win_h, float clear_r, float clear_g, float clear_b, float clear_a) {
+static void begin_frame_on(bool view, int win_w, int win_h, float clear_r, float clear_g, float clear_b, float clear_a) {
     if (!g_ctx.active) return;
     if (g_ctx.in_frame) end_frame();
+    if (g_ctx.view_targets != view) {
+        std::swap(g_ctx.main_color, g_ctx.other_color);
+        std::swap(g_ctx.main_depth, g_ctx.other_depth);
+        g_ctx.view_targets = view;
+    }
 
     win_w = std::max(1, win_w);
     win_h = std::max(1, win_h);
@@ -2039,7 +2066,7 @@ void begin_frame(int win_w, int win_h, float clear_r, float clear_g, float clear
     f.active_pool_idx = 0;
 
     g_ctx.swap_image_acquired = false;
-    if (!g_ctx.headless && g_ctx.surface != VK_NULL_HANDLE) {
+    if (!view && !g_ctx.headless && g_ctx.surface != VK_NULL_HANDLE) {
         if (g_ctx.swapchain == VK_NULL_HANDLE || g_ctx.swapchain_dirty || win_w != g_ctx.swap_w || win_h != g_ctx.swap_h) {
             recreate_swapchain(win_w, win_h);
         }
@@ -2121,6 +2148,13 @@ void begin_frame(int win_w, int win_h, float clear_r, float clear_g, float clear
 
     const float rgba[4] = {clear_r, clear_g, clear_b, clear_a};
     begin_rendering_internal(main_rt, true, rgba, true, 1.0f, true, 0);
+}
+
+void begin_frame(int win_w, int win_h, float clear_r, float clear_g, float clear_b, float clear_a) {
+    begin_frame_on(false, win_w, win_h, clear_r, clear_g, clear_b, clear_a);
+}
+void begin_view_frame(int w, int h, float clear_r, float clear_g, float clear_b, float clear_a) {
+    begin_frame_on(true, w, h, clear_r, clear_g, clear_b, clear_a);
 }
 
 #if RAC_KNOB_VK_IMGUI
@@ -3663,4 +3697,7 @@ void register_shutdown_callback(void (*fn)()) {
     g_ctx.shutdown_callbacks.push_back(fn);
 }
 
+#if defined(RAC_VK_BACKEND_NS)
+}  // namespace RAC_VK_BACKEND_NS
+#endif
 }  // namespace rac::vk

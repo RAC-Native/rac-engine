@@ -83,7 +83,9 @@ void* ee_interp_ptr(uint32_t addr) {
     return ee_get_ram_base() + phys;
 }
 
-static std::vector<uint64_t>& vu0_micromem() {
+std::vector<uint64_t>& ee_interp_vu0_micromem();
+static std::vector<uint64_t>& vu0_micromem() { return ee_interp_vu0_micromem(); }
+std::vector<uint64_t>& ee_interp_vu0_micromem() {
     static std::vector<uint64_t> mem;
     if (mem.empty()) {
         mem.assign(512, 0);  // VU0 micro memory: 4 KB
@@ -117,6 +119,7 @@ template <typename T> void EeInterpreter::store(uint32_t addr, T v) {
         if ((addr & 0x1FFF0000u) == 0x10000000u) hw_write(addr & 0x1FFFFFFCu, static_cast<uint32_t>(v));
         return;
     }
+    if (undo_log_) note_write(addr, sizeof(T), p);
     std::memcpy(p, &v, sizeof(T));
     if (write_log_) write_log_->push_back({addr, sizeof(T)});
     if (watch_ != 0 && watch_ - (addr & ~3u) < sizeof(T) + (addr & 3u)) {  // debugging: who writes the watched word
@@ -207,6 +210,7 @@ void EeInterpreter::dma_spr(int ch) {
             uint8_t* r = static_cast<uint8_t*>(ee_interp_ptr((ram + q * 16) & ~15u));
             if (!r) break;
             uint8_t* s = spr + ((sadr + q * 16) & 0x3ff0u);
+            if (undo_log_) note_write(ch == 9 ? SPR_BASE + ((sadr + q * 16) & 0x3ff0u) : (ram + q * 16) & ~15u, 16, ch == 9 ? s : r);
             if (ch == 9) std::memcpy(s, r, 16);
             else { std::memcpy(r, s, 16); if (write_log_) write_log_->push_back({(ram + q * 16) & ~15u, 16}); }
         }
@@ -248,14 +252,30 @@ void EeInterpreter::store128(uint32_t addr, const u128& v) {
     store<uint64_t>(addr + 8, v.hi);
 }
 
+void EeInterpreter::note_write(uint32_t addr, uint32_t size, const void* p) {
+    Undo u{addr, size, {}};
+    std::memcpy(u.old, p, size);
+    undo_log_->push_back(u);
+}
+
+void EeInterpreter::undo(const std::vector<Undo>& log) {
+    for (auto it = log.rbegin(); it != log.rend(); ++it)
+        if (void* p = ee_interp_ptr(it->addr)) std::memcpy(p, it->old, it->size);
+}
+
 bool EeInterpreter::call(uint32_t addr, std::initializer_list<uint32_t> args, uint32_t gp, uint64_t max_instructions) {
-    error_.clear();
-    executed_ = 0;
-    call_stack_.assign(1, addr);
     int r = 4;
     for (uint32_t a : args) { if (r <= 11) cpu_.set32(r++, static_cast<int32_t>(a)); }
     cpu_.set32(28, static_cast<int32_t>(gp));
     if (cpu_.r32(29) == 0) cpu_.set32(29, static_cast<int32_t>(STACK_TOP - 64));
+    return run(addr, max_instructions);
+}
+
+bool EeInterpreter::run(uint32_t addr, uint64_t max_instructions) {
+    error_.clear();
+    executed_ = 0;
+    call_stack_.assign(1, addr);
+    cpu_.vu0 = &vu0_;  // (the caller may have put a whole CpuState in cpu())
     cpu_.set32(31, static_cast<int32_t>(RETURN_MAGIC));
     cpu_.pc = addr;
     while (cpu_.pc != RETURN_MAGIC) {
@@ -564,6 +584,7 @@ bool EeInterpreter::exec(uint32_t pc, uint32_t in, uint32_t& target, bool& taken
             case 0x01: set(mkw(w(s,0)-w(t,0), w(s,1)-w(t,1), w(s,2)-w(t,2), w(s,3)-w(t,3))); return true;  // PSUBW
             case 0x03: { uint32_t r[4]; for (int i = 0; i < 4; ++i) r[i] = std::max<int32_t>(static_cast<int32_t>(w(s,i)), static_cast<int32_t>(w(t,i))); set(mkw(r[0],r[1],r[2],r[3])); return true; }  // PMAXW
             case 0x04: { u128 r{}; for (int i = 0; i < 8; ++i) { uint64_t v = static_cast<uint16_t>(h(s,i) + h(t,i)); (i < 4 ? r.lo : r.hi) |= v << ((i & 3) * 16); } set(r); return true; }  // PADDH
+            case 0x14: { u128 r{}; for (int i = 0; i < 8; ++i) { const int v = std::clamp(static_cast<int16_t>(h(s,i)) + static_cast<int16_t>(h(t,i)), -32768, 32767); (i < 4 ? r.lo : r.hi) |= static_cast<uint64_t>(static_cast<uint16_t>(v)) << ((i & 3) * 16); } set(r); return true; }  // PADDSH
             case 0x05: { u128 r{}; for (int i = 0; i < 8; ++i) { uint64_t v = static_cast<uint16_t>(h(s,i) - h(t,i)); (i < 4 ? r.lo : r.hi) |= v << ((i & 3) * 16); } set(r); return true; }  // PSUBH
             case 0x08: case 0x09: { u128 r{}; for (int i = 0; i < 16; ++i) { const uint8_t v = static_cast<uint8_t>(sa == 0x08 ? b(s,i) + b(t,i) : b(s,i) - b(t,i)); (i < 8 ? r.lo : r.hi) |= static_cast<uint64_t>(v) << ((i & 7) * 8); } set(r); return true; }  // PADDB / PSUBB
             case 0x12: set(mkw(w(t,0), w(s,0), w(t,1), w(s,1))); return true;                   // PEXTLW
@@ -1362,6 +1383,7 @@ bool EeInterpreter::exec(uint32_t pc, uint32_t in, uint32_t& target, bool& taken
             case 0x03: { uint32_t r[4]; for (int i = 0; i < 4; ++i) r[i] = std::max<int32_t>(static_cast<int32_t>(w(s,i)), static_cast<int32_t>(w(t,i))); set(mkw(r[0],r[1],r[2],r[3])); return true; }  // PMAXW
             case 0x07: { u128 r{}; for (int i = 0; i < 8; ++i) { const uint64_t v = static_cast<uint16_t>(std::max<int16_t>(static_cast<int16_t>(h(s,i)), static_cast<int16_t>(h(t,i)))); (i < 4 ? r.lo : r.hi) |= v << ((i & 3) * 16); } set(r); return true; }  // PMAXH
             case 0x04: { u128 r{}; for (int i = 0; i < 8; ++i) { uint64_t v = static_cast<uint16_t>(h(s,i) + h(t,i)); (i < 4 ? r.lo : r.hi) |= v << ((i & 3) * 16); } set(r); return true; }  // PADDH
+            case 0x14: { u128 r{}; for (int i = 0; i < 8; ++i) { const int v = std::clamp(static_cast<int16_t>(h(s,i)) + static_cast<int16_t>(h(t,i)), -32768, 32767); (i < 4 ? r.lo : r.hi) |= static_cast<uint64_t>(static_cast<uint16_t>(v)) << ((i & 3) * 16); } set(r); return true; }  // PADDSH
             case 0x05: { u128 r{}; for (int i = 0; i < 8; ++i) { uint64_t v = static_cast<uint16_t>(h(s,i) - h(t,i)); (i < 4 ? r.lo : r.hi) |= v << ((i & 3) * 16); } set(r); return true; }  // PSUBH
             case 0x08: case 0x09: { u128 r{}; for (int i = 0; i < 16; ++i) { const uint8_t v = static_cast<uint8_t>(sa == 0x08 ? b(s,i) + b(t,i) : b(s,i) - b(t,i)); (i < 8 ? r.lo : r.hi) |= static_cast<uint64_t>(v) << ((i & 7) * 8); } set(r); return true; }  // PADDB / PSUBB
             case 0x12: set(mkw(w(t,0), w(s,0), w(t,1), w(s,1))); return true;                   // PEXTLW
@@ -1372,6 +1394,10 @@ bool EeInterpreter::exec(uint32_t pc, uint32_t in, uint32_t& target, bool& taken
             case 0x1a: { u128 r{}; for (int i = 0; i < 8; ++i) { uint64_t lo = b(t,i), hi = b(s,i); (i < 4 ? r.lo : r.hi) |= (lo | (hi << 8)) << ((i & 3) * 16); } set(r); return true; }  // PEXTLB
             case 0x1b: { u128 r{}; for (int i = 0; i < 8; ++i) { r.lo |= static_cast<uint64_t>(b(t, i * 2)) << (i * 8); r.hi |= static_cast<uint64_t>(b(s, i * 2)) << (i * 8); } set(r); return true; }  // PPACB
             case 0x1e: { uint32_t r[4]; for (int i = 0; i < 4; ++i) { const uint32_t x = w(t,i); r[i] = ((x & 0x1fu) << 3) | ((x & 0x3e0u) << 6) | ((x & 0x7c00u) << 9) | ((x & 0x8000u) << 16); } set(mkw(r[0],r[1],r[2],r[3])); return true; }  // PEXT5
+#if defined(RAC_PS2_EE_MMI_HALF) && RAC_PS2_EE_MMI_HALF
+            case 0x06: { u128 r{}; for (int i = 0; i < 8; ++i) { const uint64_t v = static_cast<int16_t>(h(s,i)) > static_cast<int16_t>(h(t,i)) ? 0xffffu : 0; (i < 4 ? r.lo : r.hi) |= v << ((i & 3) * 16); } set(r); return true; }  // PCGTH
+            case 0x15: { u128 r{}; for (int i = 0; i < 8; ++i) { const uint64_t v = static_cast<uint16_t>(std::clamp(static_cast<int16_t>(h(s,i)) - static_cast<int16_t>(h(t,i)), -32768, 32767)); (i < 4 ? r.lo : r.hi) |= v << ((i & 3) * 16); } set(r); return true; }  // PSUBSH
+#endif
             default: return unsupported("MMI0");
             }
         }
@@ -1412,6 +1438,10 @@ bool EeInterpreter::exec(uint32_t pc, uint32_t in, uint32_t& target, bool& taken
                 set(u128{static_cast<uint64_t>(r), static_cast<uint64_t>(r >> 64)});
                 return true;
             }
+#if defined(RAC_PS2_EE_MMI_HALF) && RAC_PS2_EE_MMI_HALF
+            case 0x06: { u128 r{}; for (int i = 0; i < 8; ++i) { const uint64_t v = h(s,i) == h(t,i) ? 0xffffu : 0; (i < 4 ? r.lo : r.hi) |= v << ((i & 3) * 16); } set(r); return true; }  // PCEQH
+            case 0x14: case 0x15: { u128 r{}; for (int i = 0; i < 8; ++i) { const uint64_t v = static_cast<uint16_t>(std::clamp(sa == 0x14 ? h(s,i) + h(t,i) : h(s,i) - h(t,i), 0, 0xffff)); (i < 4 ? r.lo : r.hi) |= v << ((i & 3) * 16); } set(r); return true; }  // PADDUH / PSUBUH
+#endif
             default: return unsupported("MMI1");
             }
         }
@@ -1460,6 +1490,16 @@ bool EeInterpreter::exec(uint32_t pc, uint32_t in, uint32_t& target, bool& taken
                 set(o);
                 return true;
             }
+#if defined(RAC_PS2_EE_MMI_HALF) && RAC_PS2_EE_MMI_HALF
+            if (sa == 3) {  // .LH: the lower halfword of each LO / HI word, in order
+                const uint16_t r[8] = {static_cast<uint16_t>(w(c.lo,0)), static_cast<uint16_t>(w(c.lo,1)), static_cast<uint16_t>(w(c.hi,0)), static_cast<uint16_t>(w(c.hi,1)),
+                                       static_cast<uint16_t>(w(c.lo,2)), static_cast<uint16_t>(w(c.lo,3)), static_cast<uint16_t>(w(c.hi,2)), static_cast<uint16_t>(w(c.hi,3))};
+                u128 o{};
+                for (int i = 0; i < 8; ++i) (i < 4 ? o.lo : o.hi) |= static_cast<uint64_t>(r[i]) << ((i & 3) * 16);
+                set(o);
+                return true;
+            }
+#endif
             return unsupported("PMFHL");
         }
         case 0x10: c.set64(rd, c.hi.hi); return true;                                           // MFHI1

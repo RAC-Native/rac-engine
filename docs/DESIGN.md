@@ -48,6 +48,8 @@ rac-engine/
     platform/ io/ jobs/ profiler/ vk/ pad/ audio/      stage A: leaf host libraries
     verify/                  stage A: trace format and reader, bridge guard core
     content/                 the content file system: mods' mounts and overrides (docs/modding.md; opt-in)
+    input/                   the host's controls: keyboard, mouse and gamepads to the pad's packet, the bindings (docs/a5.md; opt-in)
+    ui/                      the mouse in the games' own menus: the pointer, the items under it, the cursor (docs/menu-pointer.md; opt-in)
     script/                  mod code as WebAssembly on the game's wasm3 (docs/modding.md, section 5; opt-in)
     ps2/{ee,vu,sif,iop,gs,kernel}/                     stage A, last: the PS2 runtime
     facade/                  stage B: contracts (declarations, concepts, docs) the games implement
@@ -80,7 +82,8 @@ What the description contains, by stage:
   - `RAC_GAME_NAME` (`rac3`), `RAC_GAME_APP_NAME` (`rac3-native`: the config and data directory names in `platform`),
     `RAC_GAME_ENV_PREFIX` (`RAC3_`), `RAC_GAME_NAMESPACE` (`rac3`).
   - `RAC_GAME_MODULES` (optional): the modules the game uses; the engine adds the ones they need and configures no other, so a
-    game sets the knobs and targets of its own modules only. Unset: all of them. `vk_safety` is a module of its own
+    game sets the knobs and targets of its own modules only. Unset: all of them but the opt-in ones (`net`: online.md
+    section 9). `vk_safety` is a module of its own
     (`src/rac/vk/safety`), so a game can take it without the device context.
   - `RAC_GAME_ENGINE_API`: the engine API level the game was written against (section 5).
   - **Knobs**: one per divergence the inventory found. Each is an integer, because a bare word evaluates to 0 in `#if`; CMake
@@ -94,7 +97,10 @@ What the description contains, by stage:
       and taken again on a thread of its own at most every 5 s (Windows only). Since A1, in `platform`;
     - `RAC_KNOB_VK_RAY_TRACING`: 0 off (rac3), 1 read from `RT` (rac1). Since A2, in `vk`;
     - `RAC_KNOB_VK_GPU_CHOICE`: 0 the Automatic choice only (rac3, and the default when unset), 1 rac1's GPU row (`list_gpus`,
-      `set_gpu_choice`, `device_name`, `<PREFIX>GPU`, the `[gpu]` lines). In `vk`;
+      `set_gpu_choice`, `device_name`, `<PREFIX>GPU`, the `[gpu]` lines), 2 as 1 and a kind too (`<PREFIX>GPU=integrated` or
+      `=discrete`, `set_gpu_choice("integrated", "")`: the first device of that kind; for a machine whose integrated GPU is the
+      performance target while a discrete eGPU is kept for other work). Unpicked, every value keeps the Automatic choice
+      (discrete 100, integrated 50). In `vk`;
     - `RAC_KNOB_VK_PERF`: 1 rac3's M34 .. M58 as rac3 has them (the default when unset), 0 rac1's device and frames: the extra
       features never turned on and each of those switches off unless set to 1. In `vk`;
     - `RAC_GAME_VK_APPLE_SOURCES` (optional): on macOS the game's own implementation of `rac/vk/vk_context.h` (rac1's Metal renderer)
@@ -177,6 +183,12 @@ What the choice requires:
   - The engine adds no compile options and no `CMAKE_CXX_FLAGS`. It inherits the game's directory options, because the game
     adds it after its `add_compile_options`. rac3 has `-frounding-math -ffp-contract=off -fno-strict-aliasing`; rac1 has its
     own set.
+  - The CPU switch is the same for every game (2026-12-10, from RAC3's `RAC3_ARCH`): `cmake/RacArch.cmake`'s `rac_engine_arch()`,
+    called by the game next to its `add_compile_options`, adds `-march=<value>` from a cache variable (`RAC_ARCH`, or the game's
+    own name: `rac_engine_arch(CACHE_VAR RAC3_ARCH)`). Empty, the default, adds nothing (every object as before; `tests/build`'s
+    flags identical). The float options hold at any `-march`, so the game's state is the same (RAC3, x86-64-v3: ~10 % faster,
+    exact on its RAM and shot checks; rac3 docs/perf.md). `rac_engine_check_game()` fails when the `-march` is not among the
+    inherited options. `tests/build` takes `-DRAC_ARCH=x86-64-v3` (rac3's modules built so: 2026-12-10).
   - No engine target has PUBLIC compile definitions or adds directory-scope include paths.
   - Engine targets are linked PRIVATE by the program and the tools, never by rac3's `rac3_game` or level units. rac3 already
     does the same for Vulkan (`rac3_vk` PRIVATE) so the generated units' flags never change.
@@ -264,7 +276,9 @@ Every step is done in rac3 first. rac1 is only read, from pinned commits.
   wrap-safe check, 4 lines; `mapped_file.h`: renames). `platform` moved on both sides since the inventory: rac1 added
   `can_relaunch_self`, `relaunch_self` and `set_environment(const char*, const char*)` (86c042a6, 2026-11-20, beside its
   older `set_environment(const char*, const std::string&)`) and `gpu_select.h` (its GPU row: game code, it stays in rac1);
-  rac3 added M39's `place_thread` / `placement_report` (`ThreadKind`, `RAC3_PERF_AFFINITY*`). The Windows file differs in
+  rac3 added M39's `place_thread` / `placement_report` (`ThreadKind`, `RAC3_PERF_AFFINITY*`). A mode that leaves the last fast core to the system
+  (`PERF_AFFINITY=2`, sets `Fs` / `F1s`) came later behind `RAC_KNOB_AFFINITY_SPARE` (unset 0: not compiled, rac1's and rac3's
+  objects unchanged). The Windows file differs in
   two behaviours (the fiber resumed from any thread; the thread list's cached snapshot): both became knobs. rac1's `io/
   asset_paths.*` is rac1's assets lookup (`RAC1_ASSETS`): it stays there for now.
 - **The engine** (`a1`): `rac/audio/limiter.h` (`rac::audio::AudioLimiter`, header-only); `rac/platform/` (`rac::platform`,
@@ -516,12 +530,16 @@ in the engine now; each is cheaper now than as an API break later.
    Metal renderer, through `RAC_GAME_VK_APPLE_SOURCES`, its Metal one). rac1 and rac3 keep calling `rac::vk` until their
    renderers move, so nothing they run changes. The interface keeps to what MoltenVK runs: no 64-bit floats in shaders, the
    provoking vertex stated. Written as a facade before any rendering facade of stage B or D.
+   Sketch: [gpu-device.md](gpu-device.md) (branch `design/gpu-device`, `src/rac/facade/gpu_device.h`, `rac::gpu`).
 3. **N players and N views in the contracts.** Split-screen (Deadlocked's co-op and local multiplayer) needs a view per
    player. Every contract that names "the camera", "the hero" or "the pad" takes a view or player index from its first
    version: the camera's C2 (camera.md), the hero's view, the pad's input. A game's description gives `kMaxViews` (1 for rac1
    and rac2; 4 for RAC3, whose multiplayer program is split screen for two to four players: [online.md](online.md) section 1,
    corrected 2026-12-10). One view stays the only case run until a game draws two. Players, views and pad slots are separate
-   indices ([online.md](online.md) section 4).
+   indices ([online.md](online.md) section 4). Since 2026-12-10 (branch `design/deadlocked`) the description has
+   `RAC_GAME_MAX_VIEWS` and `RAC_GAME_MAX_PLAYERS` (unset: 1, and as many players as views). `rac/core/views.h` has the
+   distinct types `PlayerId`, `ViewId`, `PadSlot` and `PerView<T, N>`, with no count, so a game's units may include it.
+   `rac/core/game.h` gives `kMaxViews` and `kMaxPlayers` to the engine's `.cpp` files.
 4. **The prefix**: `DL_` (11.4 above).
 5. **Online play stays out**: Deadlocked's port stubs it offline at the SCE-RT boundary; the engine has no network module.
    The design of a future one, `rac::net`, and what the contracts must allow for it now: [online.md](online.md) (2026-12-10,
@@ -540,7 +558,8 @@ in the engine now; each is cheaper now than as an API break later.
 8. **One profiler with lanes (planned after A5).** rac2's profiler is a third design (lanes per thread with self time
    and phases, zones without a token, GPU times pushed by the game, vsync marks, a sampler and a stall dump); rac2 keeps it
    until `rac::profiler` grows a lane model that both rac1 / rac3's frames and rac2's lanes come out of, unchanged. That
-   profiler serves Deadlocked and the performance work after the ports.
+   profiler serves Deadlocked and the performance work after the ports. Its design, steps L1 .. L5 and the replay that proves
+   rac1 / rac3 / rac2 unchanged: [profiler-lanes.md](profiler-lanes.md) (2026-12-10).
 9. **The order after the ports' stage A (2026-12-10).** The lane profiler (8), then `rac::net` as [online.md](online.md)
    proposes (a shared session layer, the games' own protocols on it), after the contracts that take a player or view index
    (3). Until then every per-view state (the camera's included) is kept per view, so RAC3's split screen (up to four

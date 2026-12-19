@@ -10,7 +10,8 @@
 #                             when the GPU is lost
 # and two with rac3's value when unset:
 #   RAC_KNOB_VK_GPU_CHOICE    0 the Automatic choice only (rac3); 1 rac1's GPU row: list_gpus, set_gpu_choice, device_name, <PREFIX>GPU
-#                             and the log's [gpu] lines (vk_context.h)
+#                             and the log's [gpu] lines (vk_context.h); 2 as 1, and also a kind: <PREFIX>GPU=integrated or =discrete,
+#                             set_gpu_choice("integrated" or "discrete", "") (the first device of that kind; the default stays Automatic)
 #   RAC_KNOB_VK_PERF          1 rac3's M34 .. M58 (its docs/performance.md) as rac3 has them: the device's extra features turned on
 #                             where it has them (vertexPipelineStoresAndAtomics, drawIndirectCount, dynamic rendering local read,
 #                             image compression control, and color write enable unless PERF_WORLD_DYN=0), and the switches
@@ -30,7 +31,10 @@ endif()
 if("${RAC_GAME_RENDERER_ROW}" STREQUAL "" OR "${RAC_GAME_RENDERER_ROW}" MATCHES "[%\"\\]")  # (it goes into a printf format)
     message(FATAL_ERROR "rac-engine: vk needs RAC_GAME_RENDERER_ROW (where the game's options choose the renderer, plain words: src/rac/vk/CMakeLists.txt).")
 endif()
-foreach(knob RAC_KNOB_VK_GPU_CHOICE RAC_KNOB_VK_PERF RAC_KNOB_VK_GLFW RAC_KNOB_VK_IMGUI)
+if(DEFINED RAC_KNOB_VK_GPU_CHOICE AND NOT "${RAC_KNOB_VK_GPU_CHOICE}" MATCHES "^[012]$")
+    message(FATAL_ERROR "rac-engine: RAC_KNOB_VK_GPU_CHOICE is '${RAC_KNOB_VK_GPU_CHOICE}' (0, 1 or 2: src/rac/vk/CMakeLists.txt).")
+endif()
+foreach(knob RAC_KNOB_VK_PERF RAC_KNOB_VK_GLFW RAC_KNOB_VK_IMGUI)
     if(DEFINED ${knob} AND NOT "${${knob}}" MATCHES "^[01]$")
         message(FATAL_ERROR "rac-engine: ${knob} is '${${knob}}' (0 or 1: src/rac/vk/CMakeLists.txt).")
     endif()
@@ -54,5 +58,28 @@ endforeach()
 set(_rac_vk_sources vk_context.cpp)
 if(APPLE AND RAC_GAME_VK_APPLE_SOURCES)
     set(_rac_vk_sources ${RAC_GAME_VK_APPLE_SOURCES})
+endif()
+# RAC_KNOB_VK_GPU_DEVICE (optional, unset: 0): 1 adds rac/vk/gpu_vk_device.{h,cpp}, rac::gpu::Device (rac/facade/gpu_device.h)
+# on Vulkan (docs/gpu-device.md; its self-test: tests/gpu_vk/run.sh). No game uses it yet.
+if(DEFINED RAC_KNOB_VK_GPU_DEVICE AND NOT "${RAC_KNOB_VK_GPU_DEVICE}" MATCHES "^[01]$")
+    message(FATAL_ERROR "rac-engine: RAC_KNOB_VK_GPU_DEVICE is '${RAC_KNOB_VK_GPU_DEVICE}' (0 or 1: src/rac/vk/CMakeLists.txt).")
+endif()
+if(RAC_KNOB_VK_GPU_DEVICE)
+    list(APPEND _rac_vk_sources gpu_vk_device.cpp)
+endif()
+# RAC_KNOB_VK_D3D12 (optional, unset: 0): 1 adds Direct3D 12 beside Vulkan on Windows (d3d12/, docs/d3d12.md): rac::vk's functions
+# become vk_dispatch.cpp's, which forwards them to the backend select_backend (vk_backend.h) picked before init, Vulkan unless told
+# otherwise. The game gives its shaders to rac::d3d12::set_shaders (made by tools/d3d12/gen_shaders.py), and its imgui target also has
+# Dear ImGui's DX12 backend. On every other system, and unset, this module is Vulkan alone, its object the same as before the knob.
+if(DEFINED RAC_KNOB_VK_D3D12 AND NOT "${RAC_KNOB_VK_D3D12}" MATCHES "^[01]$")
+    message(FATAL_ERROR "rac-engine: RAC_KNOB_VK_D3D12 is '${RAC_KNOB_VK_D3D12}' (0 or 1: src/rac/vk/CMakeLists.txt).")
+endif()
+if(WIN32 AND RAC_KNOB_VK_D3D12)
+    list(APPEND _rac_vk_sources vk_dispatch.cpp d3d12/d3d12_context.cpp d3d12/d3d12_commands.cpp d3d12/d3d12_rt.cpp)
+    set_source_files_properties(vk_context.cpp PROPERTIES COMPILE_DEFINITIONS RAC_VK_BACKEND_NS=native)
+    list(APPEND _rac_vk_private d3d12 dxgi dxguid)
+    include(${CMAKE_CURRENT_LIST_DIR}/d3d12/D3d12Shaders.cmake)  # (rac_vk_d3d12_shaders, for the game)
+else()
+    list(APPEND _rac_vk_sources vk_backend.cpp)
 endif()
 rac_engine_add_module(vk SOURCES ${_rac_vk_sources} PRIVATE_DEPS rac::core rac::profiler ${_rac_vk_private} DEPS rac::vk_safety rac::platform volk)

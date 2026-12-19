@@ -14,6 +14,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace RAC_PS2_NS::vu0 {
@@ -46,6 +47,23 @@ void run_to_mbit();
 // The EE waits for the program's end (interlocked transfers, macro ops while it runs).
 void drain();
 inline bool running() { return global().run.running(); }  // (inline: every COP2 instruction of the EE code asks)
+#if defined(RAC_PS2_VU0_RAC2)  // (RAC_KNOB_VU0_RAC2 1)
+// (rac2's) VIF0's DMA data (codes and their data, in order; a code's data may continue in the next packet): STCYCL / STMOD /
+// STMASK / STROW / STCOL, UNPACK into the data memory, MPG into the micro memory, MSCAL / MSCALF / MSCNT start a program.
+void vif0_packet(const uint8_t* p, uint32_t n);
+void vif0_packet_fresh(const uint8_t* p, uint32_t n);  // (the same, nothing pending)
+// Testing (<PREFIX>VU0_REPLAY=<file>): the releases a run recorded (<PREFIX>VU0_RECORD=<file>:<skip>) run again, timed and checked;
+// the game defines register_generated_programs (its generated ports' registration)
+int replay_releases(const char* path);
+// A count that changes whenever the micro memory may have (an MPG that changed a word, a port registered, a state put back)
+uint64_t micro_gen();
+// (testing, the port checker) VU0 and VIF0 as they are -- the registers, both memories, a running program, VIF0's registers
+// and a code's pending data --, to be put back
+struct Saved;
+std::shared_ptr<Saved> save();
+void restore(const Saved& s);
+const Vu0& saved_vu(const Saved& s);  // (its VU0)
+#endif
 // Testing (<PREFIX>VU0_CHAIN=1): the hash of the VU0 state at the points where the program stopped (see vu0.cpp).
 uint64_t chain_hash();
 // Testing (<PREFIX>VU_FALLBACK=1): the programs that ran on the interpreter (no port for their code), per start and micro image (stderr).

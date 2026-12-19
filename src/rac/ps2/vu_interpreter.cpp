@@ -6,12 +6,18 @@
 #if !defined(RAC_KNOB_VU_INTERP)
 #define RAC_KNOB_VU_INTERP 0
 #endif
+#if !defined(RAC_KNOB_VU_OPERAND_STALLS)
+#define RAC_KNOB_VU_OPERAND_STALLS 0  // (rac3's side only: 1 Deadlocked's, the operands' stalls counted)
+#endif
 #if RAC_KNOB_VU_INTERP == 0
 #include <rac/ps2/vu_cop2.h>
 #include <rac/ps2/vu_efu.h>
 #include <rac/ps2/vu_native.h>
 #endif
 #include <rac/ps2/vu_xgkick.h>
+#if defined(RAC_PS2_VU_FMAC_STALLS) && RAC_PS2_VU_FMAC_STALLS
+#include <rac/ps2/vu_stall.h>
+#endif
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -602,12 +608,13 @@ void execute_cop2_instruction(VUState& state, uint32_t opcode, u128* ee_gprs, bo
                 break;
             }
             case 46: { // VOPMSUB
-                if (fd != 0) {
-                    if (dest_x) state.vf[fd].u[0] = update_mac_flag(state, 0, acc_x - fs_y * ft_z); else clear_mac_flag(state, 0);
-                    if (dest_y) state.vf[fd].u[1] = update_mac_flag(state, 1, acc_y - fs_z * ft_x); else clear_mac_flag(state, 1);
-                    if (dest_z) state.vf[fd].u[2] = update_mac_flag(state, 2, acc_z - fs_x * ft_y); else clear_mac_flag(state, 2);
-                    clear_mac_flag(state, 3);
-                }
+                // (into vf0 too: the result is dropped, the MAC flags are set as by any FMAC - tie A's back-face test reads them)
+                VUVector drop;
+                VUVector& d = fd != 0 ? state.vf[fd] : drop;
+                if (dest_x) d.u[0] = update_mac_flag(state, 0, acc_x - fs_y * ft_z); else clear_mac_flag(state, 0);
+                if (dest_y) d.u[1] = update_mac_flag(state, 1, acc_y - fs_z * ft_x); else clear_mac_flag(state, 1);
+                if (dest_z) d.u[2] = update_mac_flag(state, 2, acc_z - fs_x * ft_y); else clear_mac_flag(state, 2);
+                clear_mac_flag(state, 3);
                 update_status_flag(state);
                 break;
             }
@@ -1466,7 +1473,27 @@ void VuMicroRun::start(VUState& state, const uint64_t* micromem, size_t micromem
 
 bool VuMicroRun::step() {
     if (p_.halted || p_.pc >= p_.size) return false;
+#if defined(RAC_PS2_VU_FMAC_STALLS) && RAC_PS2_VU_FMAC_STALLS
+    if (native_ != nullptr) {
+        if (native_(*st_, p_)) return true;
+        if (p_.halted || p_.pc >= p_.size) return false;
+        // a port at a pc outside its code: the port of the code there goes on (on the same pipeline state), else the interpreter runs this instruction
+        if (resolve_ != nullptr) {
+            if (const VuNativeStep next = resolve_(p_.pc); next != nullptr && next != native_) {
+                native_ = next;
+                return true;
+            }
+        }
+        if (mem_ == nullptr) return false;
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            std::fprintf(stderr, "[vu] a ported program left its code at pc %03x: the interpreter runs it there\n", p_.pc);
+        }
+    }
+#else
     if (native_ != nullptr) return native_(*st_, p_);
+#endif
     VUState& state = *st_;
     const uint64_t* const micromem = mem_;
     uint32_t& pc = p_.pc;
@@ -1486,6 +1513,44 @@ bool VuMicroRun::step() {
         if (state.xgkick_hook) state.xgkick_hook(addr);
         else vu_execute_xgkick(state, addr, state.xgkick_primitives);
     };
+#if defined(RAC_PS2_VU_FMAC_STALLS) && RAC_PS2_VU_FMAC_STALLS
+        uint64_t instr = micromem[pc];
+        // the FMAC stall: wait for the VF lanes this bundle reads (an EFU op also for the one in flight)
+        static const bool no_stall = std::getenv(RAC_ENV("VU_NO_STALL")) != nullptr;
+        vustall::Use use;
+        if (!no_stall) {
+            const uint32_t up = static_cast<uint32_t>(instr >> 32), lo = static_cast<uint32_t>(instr);
+            vustall::upper(use, up & 0x1ffffff);
+            if ((up & 0x80000000u) == 0) vustall::lower(use, lo);
+            uint64_t at = p_.cycle;
+            for (int k = 0; k < use.nread; ++k)
+                for (int l = 0; l < 4; ++l)
+                    if (use.read[k].lanes & (8u >> l)) at = std::max(at, p_.vf_ready[use.read[k].reg][l]);
+            const uint32_t ls = (lo & 3) | ((lo >> 4) & 0x7c);
+            if ((up & 0x80000000u) == 0 && (lo & 0x80000000u) != 0 && (lo & 0x3c) == 0x3c && ls >= 0x38 && ls <= 0x3b && q_pending)
+                at = std::max(at, q_ready);
+            p_.cycle = at;
+            // the flags of the latest instruction issued 4 cycles or more before this one
+            int back = 1;
+            while (back < 4 && p_.ring_cycle[(issued - back) & 3] + 4 > p_.cycle) ++back;
+            const uint64_t slot = (issued - back) & 3;
+            state.mac_visible = mac_ring[slot];
+            state.status_visible = p_.status_ring[slot];
+            state.clip_visible = p_.clip_ring[slot];
+            if (q_pending && p_.cycle >= q_ready) {
+                state.q = q_next;
+                q_pending = false;
+            }
+        } else {
+            state.mac_visible = mac_ring[issued & 3];  // value after instruction (issued - 4)
+            state.status_visible = p_.status_ring[issued & 3];
+            state.clip_visible = p_.clip_ring[issued & 3];
+            if (q_pending && issued >= q_ready) {
+                state.q = q_next;
+                q_pending = false;
+            }
+        }
+#else
         state.mac_visible = mac_ring[issued & 3];  // value after instruction (issued - 4)
         state.status_visible = p_.status_ring[issued & 3];
         state.clip_visible = p_.clip_ring[issued & 3];
@@ -1494,6 +1559,7 @@ bool VuMicroRun::step() {
             q_pending = false;
         }
         uint64_t instr = micromem[pc];
+#endif
         static const bool pctrace = std::getenv(RAC_ENV("VU_PCTRACE")) != nullptr;
         if (pctrace)
             std::fprintf(stderr, "[vu] %03x vi1 %x vi2 %x vi9 %x vi10 %x vi11 %x vi12 %x vi13 %x vi15 %x\n", pc, static_cast<uint16_t>(state.vi[1]),
@@ -1668,7 +1734,11 @@ bool VuMicroRun::step() {
             q_next = state.q;
             state.q = q_before;
             q_pending = lower_special != 0x3b;
+#if defined(RAC_PS2_VU_FMAC_STALLS) && RAC_PS2_VU_FMAC_STALLS
+            q_ready = (no_stall ? issued : p_.cycle) + (lower_special == 0x3a ? 13 : 7);
+#else
             q_ready = issued + (lower_special == 0x3a ? 13 : 7);
+#endif
             if (lower_special == 0x3b) state.q = q_before;  // WAITQ
         }
         if (hz_swapped >= 0) state.vi[static_cast<size_t>(hz_swapped)] = vi_before[static_cast<size_t>(hz_swapped)];
@@ -1713,6 +1783,13 @@ bool VuMicroRun::step() {
         mac_ring[issued & 3] = state.macflag;
         p_.status_ring[issued & 3] = state.statusflag;
         p_.clip_ring[issued & 3] = state.clipflag;
+#if defined(RAC_PS2_VU_FMAC_STALLS) && RAC_PS2_VU_FMAC_STALLS
+        p_.ring_cycle[issued & 3] = p_.cycle;
+        for (int k = 0; k < use.nwrite; ++k)
+            for (int l = 0; l < 4; ++l)
+                if (use.write[k].lanes & (8u >> l)) p_.vf_ready[use.write[k].reg][l] = p_.cycle + 4;
+        ++p_.cycle;
+#endif
         ++issued;
         if (kick_delay != 0 && --kick_delay == 0) do_kick(kick_addr);
 
@@ -1920,6 +1997,12 @@ void waitp(VUState& s, VuPipe& p, uint64_t) {
 void run_start(const VuPipe& p) {
     if (Slot* sl = find(p)) close(*sl);
 }
+
+#if RAC_KNOB_VU_OPERAND_STALLS
+void bubble(const VuPipe& p, int k) {
+    if (Slot* sl = find(p); sl != nullptr && sl->pending) sl->ready -= static_cast<uint64_t>(k);
+}
+#endif
 
 void run_finish(VUState& s, const VuPipe& p) {
     if (Slot* sl = find(p)) {
@@ -2172,6 +2255,123 @@ static void execute_lower2_instruction(VUState& state, uint32_t instr, uint32_t 
     }
 }
 
+#if RAC_KNOB_VU_OPERAND_STALLS
+namespace {
+
+// The operand stalls: an instruction that reads a vf lane (or an integer register loaded from memory) less than 4 cycles
+// after the instruction that wrote it waits, and the waited cycles count for Q and the flags (vun::bubble). The ports have them
+// where they matter (Deadlocked's tools/codegen/vu_timing.py, the same model); here every one. The cycles each run's registers are ready at:
+// kept beside the run (a few runs at most are under way on a thread), so the pipeline's layout, which every game source sees, stays.
+struct Scoreboard {
+    const VuPipe* owner = nullptr;
+    uint64_t now = 0;
+    uint64_t vf[32][4] = {};
+    uint64_t vi[16] = {};
+};
+thread_local Scoreboard g_boards[4];
+thread_local unsigned g_board_next = 0;
+
+Scoreboard& board_of(const VuPipe* p, bool fresh) {
+    Scoreboard* b = nullptr;
+    for (Scoreboard& x : g_boards)
+        if (x.owner == p) b = &x;
+    if (b == nullptr || fresh) {
+        if (b == nullptr) b = &g_boards[g_board_next++ & 3];
+        *b = Scoreboard{};
+        b->owner = p;
+    }
+    return *b;
+}
+
+struct OperandUse {
+    uint8_t r[32] = {}, w[32] = {};  // vf lanes read / written, bit = lane
+    uint16_t vi = 0, vl = 0;         // integer registers read / loaded from memory
+};
+
+void upper_use(uint32_t u, OperandUse& o) {
+    const uint32_t ft = (u >> 16) & 31, fs = (u >> 11) & 31, fd = (u >> 6) & 31, fn = u & 63, d = (u >> 21) & 15;
+    const uint8_t m = static_cast<uint8_t>(((d >> 3) & 1) | ((d >> 1) & 2) | ((d << 1) & 4) | ((d << 3) & 8));
+    const auto scalar = [](uint32_t n) { return n == 0x1c || (n >= 0x1e && n <= 0x27 && n != 0x1f); };  // Q / I: fs only
+    if (fn < 0x3c) {
+        o.w[fd] |= m;
+        if (fn == 0x2e) { o.r[fs] |= 7; o.r[ft] |= 7; return; }
+        o.r[fs] |= m;
+        if (fn < 0x1c) o.r[ft] |= static_cast<uint8_t>(1u << (fn & 3));
+        else if (!scalar(fn) && fn != 0x1d && fn != 0x1f) o.r[ft] |= m;
+        return;
+    }
+    const uint32_t op = (fd << 2) | (fn & 3);
+    if (op == 0x2f) return;                                         // NOP
+    if (op == 0x1f) { o.r[fs] |= 7; o.r[ft] |= 8; return; }         // CLIP
+    if (op == 0x2e) { o.r[fs] |= 7; o.r[ft] |= 7; return; }         // OPMULA
+    o.r[fs] |= m;
+    if (op < 0x10 || (op >= 0x18 && op < 0x1c)) o.r[ft] |= static_cast<uint8_t>(1u << (op & 3));
+    else if (op < 0x18 || op == 0x1d) o.w[ft] |= m;                 // ITOF / FTOI / ABS
+    else if (!scalar(op)) o.r[ft] |= m;
+}
+
+void lower_use(uint32_t l, OperandUse& o) {
+    const uint32_t ft = (l >> 16) & 31, fs = (l >> 11) & 31, d = (l >> 21) & 15;
+    const uint8_t m = static_cast<uint8_t>(((d >> 3) & 1) | ((d >> 1) & 2) | ((d << 1) & 4) | ((d << 3) & 8));
+    const uint16_t it = static_cast<uint16_t>(1u << (ft & 15)), is = static_cast<uint16_t>(1u << (fs & 15));
+    const uint8_t fsf = static_cast<uint8_t>(1u << ((l >> 21) & 3)), ftf = static_cast<uint8_t>(1u << ((l >> 23) & 3));
+    if ((l & 0x80000000) != 0) {
+        const uint32_t fn = l & 63;
+        if ((fn & 0x3c) != 0x3c) {
+            o.vi |= is;
+            if (fn != 0x32) o.vi |= it;
+            return;
+        }
+        switch ((l & 3) | ((l >> 4) & 0x7c)) {
+            case 0x30: o.r[fs] |= m; o.w[ft] |= m; break;
+            case 0x31: o.r[fs] |= static_cast<uint8_t>(((m << 1) | (m >> 3)) & 15); o.w[ft] |= m; break;
+            case 0x3c: o.r[fs] |= fsf; break;
+            case 0x3d: case 0x34: case 0x36: o.vi |= is; o.w[ft] |= m; break;
+            case 0x3e: o.vi |= is; o.vl |= it; break;
+            case 0x3f: o.vi |= static_cast<uint16_t>(is | it); break;
+            case 0x35: case 0x37: o.vi |= it; o.r[fs] |= m; break;
+            case 0x38: case 0x3a: o.r[fs] |= fsf; o.r[ft] |= ftf; break;
+            case 0x39: o.r[ft] |= ftf; break;
+            case 0x6c: o.vi |= is; break;
+            default: break;
+        }
+        return;
+    }
+    const uint32_t op = (l >> 25) & 0x7f;
+    switch (op) {
+        case 0x00: o.vi |= is; o.w[ft] |= m; break;
+        case 0x01: o.vi |= it; o.r[fs] |= m; break;
+        case 0x04: o.vi |= is; o.vl |= it; break;
+        case 0x05: case 0x28: case 0x29: o.vi |= static_cast<uint16_t>(is | it); break;
+        case 0x08: case 0x09: case 0x18: case 0x1a: case 0x1b: case 0x24: case 0x25: case 0x2c: case 0x2d: case 0x2e: case 0x2f: o.vi |= is; break;
+        default: break;
+    }
+}
+
+// the cycles the instruction waits for its operands; its own results are ready 4 cycles after it issues
+int operand_stall(Scoreboard& b, uint32_t upper, uint32_t lower) {
+    OperandUse o;
+    upper_use(upper & 0x1ffffff, o);
+    if ((upper & 0x80000000) == 0) lower_use(lower, o);
+    uint64_t t = b.now;
+    for (int r = 1; r < 32; ++r)
+        for (int l = 0; l < 4; ++l)
+            if (((o.r[r] >> l) & 1) != 0 && b.vf[r][l] > t) t = b.vf[r][l];
+    for (int r = 1; r < 16; ++r)
+        if (((o.vi >> r) & 1) != 0 && b.vi[r] > t) t = b.vi[r];
+    for (int r = 1; r < 32; ++r)
+        for (int l = 0; l < 4; ++l)
+            if (((o.w[r] >> l) & 1) != 0) b.vf[r][l] = t + 4;
+    for (int r = 1; r < 16; ++r)
+        if (((o.vl >> r) & 1) != 0) b.vi[r] = t + 4;
+    const int k = static_cast<int>(t - b.now);
+    b.now = t + 1;
+    return k;
+}
+
+}  // namespace
+#endif
+
 void VuMicroRun::start(VUState& state, const uint64_t* micromem, size_t micromem_size, uint32_t start_pc, VuNativeStep native) {
     st_ = &state;
     mem_ = micromem;
@@ -2187,6 +2387,9 @@ void VuMicroRun::start(VUState& state, const uint64_t* micromem, size_t micromem
     for (uint32_t& m : p_.status_ring) m = state.statusflag;
     for (uint32_t& m : p_.clip_ring) m = state.clipflag;
     efu::run_start(p_);
+#if RAC_KNOB_VU_OPERAND_STALLS
+    if (native == nullptr) board_of(&p_, true);
+#endif
 }
 
 bool VuMicroRun::step() {
@@ -2211,6 +2414,12 @@ bool VuMicroRun::step() {
         if (state.xgkick_hook) state.xgkick_hook(addr);
         else vu_execute_xgkick(state, addr, state.xgkick_primitives);
     };
+#if RAC_KNOB_VU_OPERAND_STALLS
+        if (const int k = operand_stall(board_of(&p_, false), static_cast<uint32_t>(micromem[pc] >> 32), static_cast<uint32_t>(micromem[pc])); k != 0) {
+            vun::bubble(state, p_, k);
+            efu::bubble(p_, k);
+        }
+#endif
         state.mac_visible = mac_ring[issued & 3];  // value after instruction (issued - 4)
         state.status_visible = p_.status_ring[issued & 3];
         state.clip_visible = p_.clip_ring[issued & 3];

@@ -4,10 +4,13 @@
 #include <rac/pad/rumble.h>
 
 #include <rac/pad/dualsense.h>
+#include <rac/pad/pad_lights.h>
 
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <map>
+#include <utility>
 
 #if defined(__linux__)
 #include <cerrno>
@@ -36,11 +39,15 @@ struct State {
     bool hid = false;           // a DualSense driven by its output report (dualsense.h), else the motors below
     bool triggers_held = false; // its triggers' effects set (given back when the setting goes off or the pad changes)
     bool light_held = false;    // its light bar set
+    dualsense::Device* dev = nullptr;  // (set_pads: a device of its own; null: dualsense.h's open / write / close)
+    bool ds4 = false;           // (set_pads: a DualShock 4, its motors the big and the small one)
 #if defined(__linux__)
     int fd = -1;
     int effect = -1;
 #endif
-} g_state;
+};
+State g_state;                                     // (set's)
+std::map<std::pair<std::string, int>, State> g_pads;  // (set_pads')
 
 constexpr int kSteps = 64;
 constexpr auto kRefresh = std::chrono::milliseconds(500);
@@ -63,17 +70,18 @@ std::string evdev_guid(const input_id& id) {
 }
 
 // orig: (host) the event device's effect removed, the device closed
-void close_device() {
-    if (g_state.fd >= 0) {
-        if (g_state.effect >= 0) ioctl(g_state.fd, EVIOCRMFF, g_state.effect);
-        close(g_state.fd);
+void close_device(State& s) {
+    if (s.fd >= 0) {
+        if (s.effect >= 0) ioctl(s.fd, EVIOCRMFF, s.effect);
+        close(s.fd);
     }
-    g_state.fd = -1;
-    g_state.effect = -1;
+    s.fd = -1;
+    s.effect = -1;
 }
 
-// orig: (host) the event device with FF_RUMBLE whose GUID is `guid`
-void open_device(const std::string& guid) {
+// orig: (host) the event device with FF_RUMBLE whose GUID is `guid`, the `nth` of them
+void open_device(State& s, const std::string& guid, int nth) {
+    int seen = 0;
     for (int i = 0; i < 64; ++i) {
         char path[32];
         std::snprintf(path, sizeof path, "/dev/input/event%d", i);
@@ -82,8 +90,8 @@ void open_device(const std::string& guid) {
         input_id id{};
         unsigned long ff[(FF_MAX + 8 * sizeof(unsigned long)) / (8 * sizeof(unsigned long))] = {};
         if (ioctl(fd, EVIOCGID, &id) == 0 && evdev_guid(id) == guid && ioctl(fd, EVIOCGBIT(EV_FF, sizeof ff), ff) >= 0 &&
-            test_bit(ff, FF_RUMBLE)) {
-            g_state.fd = fd;
+            test_bit(ff, FF_RUMBLE) && seen++ == nth) {
+            s.fd = fd;
             char name[128] = {};
             ioctl(fd, EVIOCGNAME(sizeof name), name);
             std::printf("[rumble] %s (%s): force feedback\n", path, name);
@@ -97,30 +105,30 @@ void open_device(const std::string& guid) {
 }
 
 // orig: (host) the motors set (in 64ths): the effect uploaded and played, and stopped at 0
-bool write_motors(int low, int high) {
-    if (g_state.fd < 0) return false;
+bool write_motors(State& s, int low, int high) {
+    if (s.fd < 0) return false;
     ff_effect e{};
     e.type = FF_RUMBLE;
-    e.id = static_cast<int16_t>(g_state.effect);
+    e.id = static_cast<int16_t>(s.effect);
     e.u.rumble.strong_magnitude = static_cast<uint16_t>(low * 0xffff / kSteps);
     e.u.rumble.weak_magnitude = static_cast<uint16_t>(high * 0xffff / kSteps);
     e.replay.length = kLengthMs;
-    if (ioctl(g_state.fd, EVIOCSFF, &e) < 0) {
-        if (errno == ENODEV) close_device();
+    if (ioctl(s.fd, EVIOCSFF, &e) < 0) {
+        if (errno == ENODEV) close_device(s);
         return false;
     }
-    g_state.effect = e.id;
+    s.effect = e.id;
     // played even at 0, then stopped: ff-memless (most pad drivers) restarts a playing effect after an upload at its
     // next tick, and a stop written before that tick is taken as the stop of an effect not playing, which sends
     // nothing to the pad (it kept its last strength). Played, the 0 is sent at once; the stop then ends the effect.
     input_event ev{};
     ev.type = EV_FF;
-    ev.code = static_cast<uint16_t>(g_state.effect);
+    ev.code = static_cast<uint16_t>(s.effect);
     ev.value = 1;
-    bool ok = write(g_state.fd, &ev, sizeof ev) == static_cast<ssize_t>(sizeof ev);
+    bool ok = write(s.fd, &ev, sizeof ev) == static_cast<ssize_t>(sizeof ev);
     if (low == 0 && high == 0) {
         ev.value = 0;
-        ok = write(g_state.fd, &ev, sizeof ev) == static_cast<ssize_t>(sizeof ev) && ok;
+        ok = write(s.fd, &ev, sizeof ev) == static_cast<ssize_t>(sizeof ev) && ok;
     }
     return ok;
 }
@@ -139,11 +147,11 @@ SetStateFn xinput_set() {
     return fn;
 }
 // orig: (host) (XInput: no device of its own)
-void close_device() {}
+void close_device(State&) {}
 // orig: (host) (XInput: no device of its own)
-void open_device(const std::string&) {}
+void open_device(State&, const std::string&, int) {}
 // orig: (host) the motors set (in 64ths) on every XInput pad
-bool write_motors(int low, int high) {
+bool write_motors(State&, int low, int high) {
     SetStateFn fn = xinput_set();
     if (fn == nullptr) return false;
     XInputVibration v{static_cast<WORD>(low * 0xffff / kSteps), static_cast<WORD>(high * 0xffff / kSteps)};
@@ -172,11 +180,11 @@ bool write_motors(int low, int high) {
 }
 #else
 // orig: (host) (none elsewhere)
-void close_device() {}
+void close_device(State&) {}
 // orig: (host) (none elsewhere)
-void open_device(const std::string&) {}
+void open_device(State&, const std::string&, int) {}
 // orig: (host) (none elsewhere)
-bool write_motors(int, int) { return false; }
+bool write_motors(State&, int, int) { return false; }
 #endif
 
 // orig: (host) a strength in 64ths
@@ -186,11 +194,10 @@ uint8_t byte(float v) { return static_cast<uint8_t>(std::lround(std::fmin(std::f
 
 // orig: (host) the DualSense's report for `out` written: the triggers' effects and the light bar while the setting is
 // on, given back to neutral (effects off, the pad's own colour) once when it goes off
-void hid_write(const Output& out) {
-    State& s = g_state;
+void hid_write(State& s, const Output& out, bool now = false) {
     dualsense::State d;
-    d.left = byte(out.left);
-    d.right = byte(out.right);
+    d.left = byte(s.ds4 ? out.low : out.left);
+    d.right = byte(s.ds4 ? out.high : out.right);
     if (out.dualsense || s.triggers_held) {
         d.triggers = true;
         if (out.dualsense) {
@@ -198,8 +205,13 @@ void hid_write(const Output& out) {
             d.l2 = dualsense::trigger(out.l2.kind, out.l2.a, out.l2.b, out.l2.c);
         }
     }
-    const bool light = out.dualsense && out.health >= 0.0f;
-    if (light) {  // the health's colour: green when full, through yellow to red, a little dimmed
+    const bool light = (out.dualsense && out.health >= 0.0f) || out.player > 0;
+    if (out.player > 0) {  // the player's colour and number (local multiplayer: pad_lights.h)
+        d.lightbar = true;
+        pad_lights::colour(out.player, d.red, d.green, d.blue);
+        d.player_leds_on = true;
+        d.player_leds = dualsense::player_pattern(out.player);
+    } else if (light) {  // the health's colour: green when full, through yellow to red, a little dimmed
         const float h = std::fmin(std::fmax(out.health, 0.0f), 1.0f);
         d.lightbar = true;
         d.red = byte(0.75f * std::fmin(1.0f, 2.0f * (1.0f - h)));
@@ -207,23 +219,53 @@ void hid_write(const Output& out) {
         d.blue = 0;
     } else if (s.light_held) {
         d.lightbar = true;
-        dualsense::lightbar_neutral(d.red, d.green, d.blue);
+        if (s.dev != nullptr) dualsense::device_neutral(s.dev, d.red, d.green, d.blue);
+        else dualsense::lightbar_neutral(d.red, d.green, d.blue);
+        d.player_leds_on = true;  // (a player's number put out)
     }
-    if (!dualsense::write(d)) return;
+    if (!(s.dev != nullptr ? dualsense::device_write(s.dev, d, now) : dualsense::write(d, now))) return;
     s.triggers_held = out.dualsense;
     s.light_held = light;
 }
 
 // orig: (host) the pad driven let go: motors still, triggers and light bar given back, the device closed
-void release() {
-    State& s = g_state;
+void release(State& s) {
     if (s.hid) {
-        hid_write(Output{});
-        dualsense::close();
+        hid_write(s, Output{}, true);
+        if (s.dev != nullptr) dualsense::device_close(s.dev);
+        else dualsense::close();
     } else {
-        if (s.low != 0 || s.high != 0) write_motors(0, 0);
-        close_device();
+        if (s.low != 0 || s.high != 0) write_motors(s, 0, 0);
+        close_device(s);
     }
+}
+
+// orig: (host) the pad of `s` driven with `out`: its device looked for when it first vibrates (or shows something)
+void drive(State& s, const Output& out, int nth, bool own) {
+    const int l = steps(out.low), h = steps(out.high);
+    const bool running = l != 0 || h != 0 || out.left > 0.0f || out.right > 0.0f;
+    if (!s.tried && (running || out.dualsense || out.player > 0)) {
+        s.tried = true;
+        if (own) {
+            s.ds4 = dualsense::is_dualshock4(s.guid);
+            if (s.ds4 || dualsense::is_dualsense(s.guid)) s.dev = dualsense::device_open(s.guid, nth);
+            s.hid = s.dev != nullptr;
+        } else {
+            s.hid = dualsense::is_dualsense(s.guid) && dualsense::open(s.guid);
+        }
+        if (!s.hid) open_device(s, s.guid, nth);
+    }
+    if (s.hid) {
+        hid_write(s, out);
+        return;
+    }
+    const Clock::time_point now = Clock::now();
+    if (l == s.low && h == s.high && (!(l != 0 || h != 0) || now - s.last < kRefresh)) return;
+    if (!s.tried) return;  // (never vibrated: nothing to stop)
+    write_motors(s, l, h);
+    s.low = l;
+    s.high = h;
+    s.last = now;
 }
 }  // namespace
 
@@ -243,34 +285,34 @@ void set(const std::string& guid_in, const Output& out_in) {
     const Output& out = out_in;
 #endif
     if (guid != s.guid) {  // another pad (or none): the old one stilled, the new one looked for when it first vibrates
-        release();
+        release(s);
         s = State{};
         s.guid = guid;
     }
     if (guid.empty()) return;
-    const int l = steps(out.low), h = steps(out.high);
-    const bool running = l != 0 || h != 0 || out.left > 0.0f || out.right > 0.0f;
-    if (!s.tried && (running || out.dualsense)) {
-        s.tried = true;
-        s.hid = dualsense::is_dualsense(guid) && dualsense::open(guid);
-        if (!s.hid) open_device(guid);
+    drive(s, out, 0, false);
+}
+
+// orig: (host) (rumble.h)
+void set_pads(const std::vector<PadOutput>& pads) {
+    for (auto it = g_pads.begin(); it != g_pads.end();) {
+        bool kept = false;
+        for (const PadOutput& p : pads) kept |= p.guid == it->first.first && p.nth == it->first.second;
+        if (!kept) release(it->second);
+        it = kept ? std::next(it) : g_pads.erase(it);
     }
-    if (s.hid) {
-        hid_write(out);
-        return;
+    for (const PadOutput& p : pads) {
+        if (p.guid.empty()) continue;
+        State& s = g_pads[{p.guid, p.nth}];
+        s.guid = p.guid;
+        drive(s, p.out, p.nth, true);
     }
-    const Clock::time_point now = Clock::now();
-    if (l == s.low && h == s.high && (!(l != 0 || h != 0) || now - s.last < kRefresh)) return;
-    if (!s.tried) return;  // (never vibrated: nothing to stop)
-    write_motors(l, h);
-    s.low = l;
-    s.high = h;
-    s.last = now;
 }
 
 // orig: (host) (rumble.h)
 void shutdown() {
-    release();
+    set_pads({});
+    release(g_state);
     g_state = State{};
 }
 

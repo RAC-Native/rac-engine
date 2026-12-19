@@ -24,6 +24,11 @@ namespace RAC_PS2_NS {
 inline constexpr u32 SPR_BASE = 0x70000000u;
 inline constexpr size_t SPR_SIZE = 0x4000;
 
+// The host's bytes after the RAM's end and after the scratchpad's. The inline paths test only where an access starts: one of up to
+// this many bytes (any scalar, quadword or small record) that runs past the end lands here and not on the host's own memory.
+// They are no EE address: a longer access goes through ee_ram_ptr_range, which refuses one that does not fit.
+inline constexpr size_t EE_SLACK = 256;
+
 // Initialize the virtual memory buffers (RAM and scratchpad).
 void init_memory();
 
@@ -63,12 +68,22 @@ extern u32 g_mirror_mask;     // the mirrors' fold: 32 MB - 1, or a session's RA
 // the mirrors' 32 MB fold and ee_game_ram_end are the original's.
 // orig: (host) the RAM's usable size: 64 MB, or the session's
 u32 ee_ram_size();
+// orig: (host) a second memory aside (a room's own pause menu, src/game/net/room_menu.h): ee_ram_aside_take copies the RAM and
+// the scratchpad into it, ee_ram_aside_swap puts it in the RAM's place (and again: back), every access then its own. At a
+// game frame's boundary only, with nothing reading the memory beside (the pipelined frame drawn, the game thread idle). False,
+// and nothing done, while a journal is on or when the RAM's size changed since the copy. ee_ram_aside_base: the one not in place
+bool ee_ram_aside_take();
+bool ee_ram_aside_swap();
+const u8* ee_ram_aside_base();
 // orig: (host) the most a session's RAM may be: 256 MB (<PREFIX>SESSION_RAM_MB, testing: a power of two from 64 to 512)
 u32 ee_session_ram_max();
 // orig: (host) the RAM grown to `bytes` (a power of two, 64 MB to ee_session_ram_max: the part above 64 MB zero), or with
 // 0 back to the original's 64 MB (what was above dropped: zeros when grown again). Not while a journal is on; false when
 // refused
 bool ee_session_memory(u32 bytes);
+// orig: (host) classes of the game in the host's areas above 32 MB (the extra players' items in hand,
+// host_layout::MULTIHERO_ITEMS): ee_game_ram_end and the DMA addresses' mask reach the whole 64 MB while on
+void ee_host_area_classes(bool on);
 // orig: (host) the end of the game's memory for the host's sanity checks of the game's pointers (a class's packets, a
 // moby walk, a DMA source): the PS2's 32 MB, or the session's whole RAM while a session's memory is on
 RAC_PS2_HOT_INLINE u32 ee_game_ram_end() { return ee_detail::g_game_end; }
@@ -108,6 +123,9 @@ RAC_PS2_HOT_INLINE const void* ee_ram_ptr_read(u32 vaddr) {
     return ee_ram_ptr_slow(vaddr, false);
 }
 const void* ee_ram_ptr_const(u32 vaddr);  // (rac3's)
+// A pointer to `n` bytes in one piece, for the copies below when they are longer than EE_SLACK: throws when they run past the
+// end of the RAM or the scratchpad they start in. `write`: the journal saves every page of them
+void* ee_ram_ptr_range(u32 vaddr, size_t n, bool write);
 
 // On the EE address 0 is ordinary (kernel) memory: the original code reads it through null class
 // slots and the like. The host treats 0 as a null pointer unless this is set (rac1: <PREFIX>REAL_HERO).
@@ -208,13 +226,13 @@ const u8* ee_bytes_view(u32 vaddr, size_t n, std::vector<u8>& tmp);
 // (a little-endian host: the plain copies, inline)
 inline void ee_copy_in(u32 vaddr, const void* src, size_t n) {
     if (n == 0) return;
-    void* p = ee_ram_ptr_write(vaddr, static_cast<u32>(n));
+    void* p = n <= EE_SLACK ? ee_ram_ptr_write(vaddr, static_cast<u32>(n)) : ee_ram_ptr_range(vaddr, n, true);
     if (p == nullptr) throw std::runtime_error("Attempted write to null pointer");
     std::memcpy(p, src, n);
 }
 inline void ee_copy_out(void* dst, u32 vaddr, size_t n) {
     if (n == 0) return;
-    const void* p = ee_ram_ptr_read(vaddr);
+    const void* p = n <= EE_SLACK ? ee_ram_ptr_read(vaddr) : ee_ram_ptr_range(vaddr, n, false);
     if (p == nullptr) throw std::runtime_error("Attempted read from null pointer");
     std::memcpy(dst, p, n);
 }
@@ -222,7 +240,7 @@ inline void ee_bytes_to_words(u8* base, size_t off, const void* src, size_t n) {
 inline void ee_words_to_bytes(void* dst, const u8* base, size_t off, size_t n) { std::memcpy(dst, base + off, n); }
 inline void ee_zero(u32 vaddr, size_t n) {
     if (n == 0) return;
-    void* p = ee_ram_ptr_write(vaddr, static_cast<u32>(n));
+    void* p = n <= EE_SLACK ? ee_ram_ptr_write(vaddr, static_cast<u32>(n)) : ee_ram_ptr_range(vaddr, n, true);
     if (p == nullptr) throw std::runtime_error("Attempted write to null pointer");
     std::memset(p, 0, n);
 }
