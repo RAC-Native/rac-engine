@@ -18,6 +18,8 @@
 #   rac/ps2/vu_cop2.h, vu_efu.h rac3's COP2 table and VU1 EFU; rac/ps2/vu_prof.h the VU programs' timing (rac1's and rac3's)
 #   rac/ps2/vu0.{h,cpp}       VU0: its state, VIF0's MPG, the micro programs beside the EE (rac3's; rac1's without vif0_send
 #                             and run_to_mbit: RAC_KNOB_VU0_INTERLOCK 0, the .cpp's own, unset 1)
+#                             rac2's: RAC_KNOB_VU0_RAC2 1, with vu1=rac2 (VIF0's packets, its testing paths)
+#   rac/ps2/vu1.{h,cpp}       VU1 behind VIF1: group vu1, forms rac1, rac3, rac2 (rac2's: port-first, vu1_instead.h)
 #   rac/ps2/iop_ram, sif_rpc, ee_callback the SIF RPCs to the host's IOP servers (rac3's; rac1's form RAC_KNOB_SIF_FULL 0:
 #                             no end function called back, no state save / restore; the .cpp's own knob, unset 1)
 #   rac/ps2/world_kick, world_images, world_check the CPU reference of tfrag A / B and shrub A / B, the world asset's VU1 images,
@@ -275,6 +277,20 @@ if(DEFINED RAC_KNOB_VU_OPERAND_STALLS AND NOT "${RAC_KNOB_VU_OPERAND_STALLS}" MA
 endif()
 if(DEFINED RAC_KNOB_VU0_INTERLOCK AND NOT "${RAC_KNOB_VU0_INTERLOCK}" MATCHES "^[01]$")
     message(FATAL_ERROR "rac-engine: RAC_KNOB_VU0_INTERLOCK is 0 or 1; it is '${RAC_KNOB_VU0_INTERLOCK}'.")
+endif()
+# RAC_KNOB_VU0_RAC2 0 / 1 (the .cpp's own, unset 0): rac2's VU0 (vu0.cpp's head): VIF0's whole packets with VU1's VIF code,
+# so vu1=rac2; it has no vif0_send nor run_to_mbit, so RAC_KNOB_VU0_INTERLOCK 0
+if(DEFINED RAC_KNOB_VU0_RAC2 AND NOT "${RAC_KNOB_VU0_RAC2}" MATCHES "^[01]$")
+    message(FATAL_ERROR "rac-engine: RAC_KNOB_VU0_RAC2 is 0 or 1; it is '${RAC_KNOB_VU0_RAC2}'.")
+endif()
+if("${RAC_KNOB_VU0_RAC2}" STREQUAL "1")
+    if(NOT "vu1=rac2" IN_LIST _ps2_groups)
+        message(FATAL_ERROR "rac-engine: RAC_KNOB_VU0_RAC2 1 needs the group vu1=rac2.")
+    endif()
+    if(NOT "${RAC_KNOB_VU0_INTERLOCK}" STREQUAL "0")
+        message(FATAL_ERROR "rac-engine: RAC_KNOB_VU0_RAC2 1 needs RAC_KNOB_VU0_INTERLOCK 0.")
+    endif()
+    target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_VU0_RAC2=1)  # (vu0.h's declarations of rac2's)
 endif()
 if(DEFINED RAC_KNOB_MEMCARD_DOTS AND NOT "${RAC_KNOB_MEMCARD_DOTS}" MATCHES "^[01]$")
     message(FATAL_ERROR "rac-engine: RAC_KNOB_MEMCARD_DOTS is 0 or 1; it is '${RAC_KNOB_MEMCARD_DOTS}'.")
