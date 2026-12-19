@@ -56,6 +56,7 @@ WorldClass tie_class(const Ram& m, const GcTables& t, std::uint32_t cls) {
     k.max_distance = static_cast<float>(m.u32(t.tie_most) >> 4) * 16.0f;
     for (std::uint32_t j = 0; j < 3; ++j) k.lod[j] = m.f32(cls + 0x10 + 4 * j);
     for (std::uint32_t j = 0; j < 8; ++j) k.box.corner[j] = times(m.vec3(cls + 0x80 + 16 * j), m.f32(cls + 0x40) * kUnit);
+    k.cutout = t.tie_cutout;
     return k;
 }
 void tie_instance(const Ram& m, std::uint32_t at, WorldInstance& in) {
