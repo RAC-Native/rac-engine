@@ -161,12 +161,12 @@ bool write_motors(State&, int low, int high) {
 }
 #elif defined(__WIIU__)
 // orig: (host) the GamePad's one motor (VPAD), stopped. From rac1-native-game port/wiiu 58ad18c
-void close_device() { VPADStopMotor(VPAD_CHAN_0); }
+void close_device(State&) { VPADStopMotor(VPAD_CHAN_0); }
 // orig: (host) (nothing to open: the GamePad)
-void open_device(const std::string&) {}
+void open_device(State&, const std::string&, int) {}
 // orig: (host) the GamePad's motor at the stronger of the two strengths: a 120-bit pattern (~1 s at 120 Hz) whose share of
 // set bits is that strength in 64ths
-bool write_motors(int low, int high) {
+bool write_motors(State&, int low, int high) {
     const int m = low > high ? low : high;
     if (m <= 0) {
         VPADStopMotor(VPAD_CHAN_0);

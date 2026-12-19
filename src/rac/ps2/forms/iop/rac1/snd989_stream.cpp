@@ -23,6 +23,7 @@
 // started once its header is in, a half whose bytes are not in yet silence (an underrun).
 #if defined(__WIIU__)
 #include <rac/platform/per_thread.h>
+#include <rac/core/env.h>
 #include <coreinit/core.h>
 #include <coreinit/thread.h>
 #endif
@@ -253,7 +254,6 @@ struct Stream {
     bool started = false;       // flag 8
 #if defined(__WIIU__)
     bool pending = false;       // (async) its first part's header not in yet: no voice
-    bool reverb = false;        // (the 0x2c flag 2)
     uint32_t half_data[2] = {};  // (async) the data bytes in each SPU half (the rest silence)
 #endif
     int32_t vol = 0, pan = 0, group = 0;

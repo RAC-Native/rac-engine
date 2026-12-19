@@ -808,12 +808,12 @@ bool disc_read_level_wad(int level, std::vector<std::byte>& out) {
     }
     const int32_t hdr_prefix[4] = {0x30, 0, level, 0};
 #if defined(__WIIU__)
-    for (int k = 0; k < 4; ++k) le_store(out.data() + 4 * k, hdr_prefix[k]);
+    for (int k = 0; k < 4; ++k) ::rac::io::le_store32(out.data() + 4 * k, static_cast<uint32_t>(hdr_prefix[k]));
     for (int k = 0; k < 4; ++k) {
         const uint32_t rel_o = lv->ranges[k].second != 0 ? lv->ranges[k].first - adjust : 0;
         const uint32_t rel_n = lv->ranges[k].second;
-        le_store(out.data() + 16 + 8 * k, rel_o);
-        le_store(out.data() + 20 + 8 * k, rel_n);
+        ::rac::io::le_store32(out.data() + 16 + 8 * k, rel_o);
+        ::rac::io::le_store32(out.data() + 20 + 8 * k, rel_n);
 #else
     std::memcpy(out.data(), hdr_prefix, 16);
     for (int k = 0; k < 4; ++k) {

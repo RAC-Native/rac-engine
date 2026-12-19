@@ -17,6 +17,9 @@
 #include <random>
 #include <sys/socket.h>
 #include <unistd.h>
+#if defined(__WIIU__) && !defined(MSG_NOSIGNAL)
+#define MSG_NOSIGNAL 0  // (wut's sockets raise no SIGPIPE: nothing to turn off)
+#endif
 #endif
 
 namespace rac::edit {
