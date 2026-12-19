@@ -27,6 +27,9 @@
 #include <rac/ps2/ns.h>  // (the game's disc: its functions declared below)
 #include <rac/ps2/ee_memory.h>
 #include <rac/ps2/sif_rpc.h>
+#if defined(__WIIU__)
+#include <rac/io/le_bytes.h>
+#endif
 
 #include "game/sound/989snd/player.h"
 #include "game/sound/989snd/util.h"
@@ -527,7 +530,11 @@ void loader_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, u
             const uint32_t o = off % 2048;
             const uint32_t end = ::rac::ps2::snd989_bank_end([&](uint32_t k) {
                 uint32_t v = 0;
+#if defined(__WIIU__)
+                if (o + k + 4 <= head.size()) v = ::rac::io::le32(&head[o + k]);  // (the disc's words little-endian, whatever the host's order)
+#else
                 if (o + k + 4 <= head.size()) std::memcpy(&v, &head[o + k], 4);
+#endif
                 return v;
             });
             std::vector<u8> all(((o + end + 2047) / 2048) * 2048);
@@ -756,6 +763,23 @@ std::string snd989_iop_net_trace_take() {
     return s;
 }
 
+#if defined(__WIIU__)
+// orig: (host) RAC1_IOP_STATE_ONLY: the game's IOP's state without its mix (snd989_iop.h)
+bool snd989_iop_state_only() {
+    static const bool on = [] {
+        const char* e = std::getenv(RAC_ENV("IOP_STATE_ONLY"));
+        return e != nullptr && std::atoi(e) != 0;
+    }();
+    return on && g_rec.on.load(std::memory_order_relaxed) && !g_rec.verify;
+}
+
+void snd989_iop_tick_state(int frames) {
+    Iop& io = game();
+    std::scoped_lock lock(io.render_lock);
+    if (io.player) io.player->TickState(frames);
+}
+
+#endif
 void snd989_movie_add_multi(int16_t* multi, int channels, const int16_t* movie, int movie_frames, float gl, float gr) {
     movie_add_multi(multi, channels, movie, movie_frames, gl, gr);
 }

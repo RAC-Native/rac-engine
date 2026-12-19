@@ -143,8 +143,10 @@ endif()
 # (group movie) the movies' MPEG-2 pictures (docs/a5-gs-movie.md section 1):
 #   RAC_KNOB_MOVIE_DECODER  0 / 1   none (a movie cannot be opened: the game's "Can't Open movie" path); FFmpeg's libavcodec, the
 #                                   game's target ffmpeg_avcodec (libavcodec and libavutil), made before the engine. Unset: 1
-#                                   when that target exists, else 0 (the games' "when pkg-config finds it"). (2, a built-in
-#                                   decoder, rac1's Wii U: later)
+#                                   when that target exists, else 0 (the games' "when pkg-config finds it"). 2: the built-in
+#                                   decoder (rac/ps2/mpeg2_dec.h, from rac1's Wii U port, which has no libavcodec), with that
+#                                   port's movie loader (the file read a chunk at a time, its demultiplexed part dropped);
+#                                   RAC_PS2_MOVIE_BUILTIN=1 public (movie_hw.h's lines for it)
 if("movie" IN_LIST _ps2_seen)
     if(NOT DEFINED RAC_KNOB_MOVIE_DECODER)
         if(TARGET ffmpeg_avcodec)
@@ -153,8 +155,11 @@ if("movie" IN_LIST _ps2_seen)
             set(RAC_KNOB_MOVIE_DECODER 0)
         endif()
     endif()
-    if(NOT "${RAC_KNOB_MOVIE_DECODER}" MATCHES "^[01]$")
-        message(FATAL_ERROR "rac-engine: RAC_KNOB_MOVIE_DECODER is 0 or 1; it is '${RAC_KNOB_MOVIE_DECODER}'.")
+    if(NOT "${RAC_KNOB_MOVIE_DECODER}" MATCHES "^[012]$")
+        message(FATAL_ERROR "rac-engine: RAC_KNOB_MOVIE_DECODER is 0, 1 or 2; it is '${RAC_KNOB_MOVIE_DECODER}'.")
+    endif()
+    if(RAC_KNOB_MOVIE_DECODER EQUAL 2)
+        target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_MOVIE_BUILTIN=1)
     endif()
     if(RAC_KNOB_MOVIE_DECODER EQUAL 1)
         if(NOT TARGET ffmpeg_avcodec)

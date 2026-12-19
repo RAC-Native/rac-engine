@@ -1,5 +1,8 @@
 // rac/ps2/disc.cpp, group disc, rac1's form (6893276f; docs/a5.md "Groups")
 #include <rac/ps2/disc.h>
+#if defined(__WIIU__)
+#include <rac/io/le_bytes.h>
+#endif
 
 #include <rac/ps2/ee_memory.h>
 #include <rac/core/env.h>
@@ -10,6 +13,9 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#if defined(__WIIU__)
+#include <chrono>
+#endif
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -19,6 +25,9 @@
 #include <memory>
 #include <mutex>
 #include <sstream>
+#if defined(__WIIU__)
+#include <thread>
+#endif
 #include <unordered_map>
 #include <vector>
 
@@ -48,7 +57,13 @@ std::atomic<int> g_source{-1};  // -1: not decided yet, 0: the files, 1: the ima
 // overlapping; the bytes no piece holds are zero. One place maps the disc's bytes to the host's files (files_find):
 // the mods folder in front of assets/disc/ changes only which path a piece's file opens (files_load, mods.h).
 constexpr const char* kLayoutMagic = "rac1-native disc layout 1";
+#if defined(__WIIU__)
+// ((2026-11-02) 16 -> 8: after Veldin's three story movies the 16 kept with the game's other files left no handle for Novalis's overlay
+// map - the level kept on Veldin's addresses, an exception at its start)
+constexpr size_t kOpenFiles = 8;  // the files kept open at once (the oldest closed past that; the Wii U's file system has few handles)
+#else
 constexpr size_t kOpenFiles = 64;  // the files kept open at once (the oldest closed past that)
+#endif
 
 struct DiscPiece {
     uint64_t first = 0, size = 0, file_offset = 0;
@@ -61,6 +76,9 @@ struct DiscFiles {
     std::string error;
     uint64_t image_bytes = 0;
     std::vector<std::filesystem::path> paths;  // per file: where it is on the host
+#if defined(__WIIU__)
+    std::vector<std::string> names;            // per file: its path in the layout
+#endif
     std::vector<uint64_t> sizes;               // per file: its size in the layout
     std::vector<DiscPiece> pieces;             // by their first byte
     std::mutex lock;                           // (the handles: the game's thread and the audio thread read at once)
@@ -71,6 +89,16 @@ struct DiscFiles {
 // a file of the layout on the host: <dir>/<path> (assets/disc/<path> for the game's disc); on Windows a long one (past
 // the old 260 characters) through the \\?\ prefix, which takes it whatever the system's long path setting
 std::filesystem::path files_host_path(const std::string& dir, const std::string& rel) {
+#if defined(__WIIU__)
+    // (the Wii U: toc/'s 1,581 files in one folder made each open scan it on the SD card's FAT - 140-190 ms, a stream's start stalling
+    // the game -; there they are spread in sub-folders by the name's first two hex digits, toc/row_1ac4.vag -> toc/1a/row_1ac4.vag:
+    // ports/wiiu/tools/sd_disc_layout.py lays the SD card's copy out so)
+    if (rel.size() > 10 && rel.compare(0, 8, "toc/row_") == 0) {
+        std::string r = rel;
+        r.insert(4, rel.substr(8, 2) + "/");
+        return std::filesystem::path(dir) / std::filesystem::path(r);
+    }
+#endif
     std::filesystem::path p = std::filesystem::path(dir) / std::filesystem::path(rel);
 #if defined(_WIN32)
     std::error_code ec;
@@ -126,6 +154,49 @@ void files_load(DiscFiles& d) {
         std::filesystem::path p = game_disc ? mods_disc_file(names[i], d.sizes[i]) : std::filesystem::path();
         d.paths.push_back(p.empty() ? files_host_path(d.dir, names[i]) : p);
     }
+#if defined(__WIIU__)
+#if defined(__WIIU__)
+    // (the Wii U: a level's hdr_ files read from its one pack, levels/levelNN/hdr.pack, where levels/hdr_packs.txt lists it -
+    // ports/wiiu/tools/sd_level_packs.py; a file a mod replaces, or not of the layout's size, read from its own file still)
+    if (game_disc) {
+        std::ifstream pf(d.dir + "/levels/hdr_packs.txt");
+        std::string pl;
+        if (pf && std::getline(pf, pl) && pl == "rac1-native hdr packs 1") {
+            std::unordered_map<std::string, uint32_t> packs;  // (by level)
+            std::vector<std::pair<uint32_t, uint64_t>> to(names.size(), {~0u, 0});  // (a file's pack and offset in it)
+            size_t moved = 0;
+            while (std::getline(pf, pl)) {
+                std::istringstream in(pl);
+                std::string a, b;
+                uint64_t x = 0, y = 0;
+                if (!(in >> a >> b >> x)) continue;
+                if (a == "pack") {
+                    const std::string rel = "levels/" + b + "/hdr.pack";
+                    packs[b] = static_cast<uint32_t>(names.size());
+                    names.push_back(rel);
+                    d.sizes.push_back(x);
+                    d.paths.push_back(files_host_path(d.dir, rel));
+                    continue;
+                }
+                const auto pk = packs.find(a);
+                const auto it = index.find("levels/" + a + "/" + b);
+                if (!(in >> y) || pk == packs.end() || it == index.end()) continue;
+                const uint32_t i = it->second;
+                if (d.sizes[i] != y || d.paths[i] != files_host_path(d.dir, names[i])) continue;
+                to[i] = {pk->second, x};
+                ++moved;
+            }
+            for (DiscPiece& p : d.pieces)
+                if (p.file < to.size() && to[p.file].first != ~0u) {
+                    p.file_offset += to[p.file].second;
+                    p.file = to[p.file].first;
+                }
+            std::printf("[disc] %zu levels' hdr_ files in their packs (%zu files)\n", packs.size(), moved);
+        }
+    }
+#endif
+    d.names = names;
+#endif
     d.handles.resize(d.paths.size());
     d.ok = true;
 }
@@ -145,9 +216,21 @@ std::shared_ptr<std::FILE> files_handle(DiscFiles& d, uint32_t i) {
     std::scoped_lock lock(d.lock);
     if (d.handles[i]) return d.handles[i];
     std::FILE* raw = ::rac::platform::open_file(d.paths[i], "rb");
+#if defined(__WIIU__)
+    // (no handle left - the file system's limit, below kOpenFiles on some hosts -: the kept ones closed, once, and the open tried again)
+    if (raw == nullptr && !d.opened.empty()) {
+        for (uint32_t k : d.opened) d.handles[k].reset();
+        d.opened.clear();
+        raw = ::rac::platform::open_file(d.paths[i], "rb");
+    }
+    std::error_code ec;
+    if (raw == nullptr || std::filesystem::file_size(d.paths[i], ec) != d.sizes[i]) {
+        if (raw != nullptr) ::rac::platform::close_file(raw);
+#else
     std::error_code ec;
     if (raw == nullptr || std::filesystem::file_size(d.paths[i], ec) != d.sizes[i]) {
         if (raw != nullptr) std::fclose(raw);
+#endif
         static std::vector<bool> said;
         said.resize(d.paths.size());
         if (!said[i]) {
@@ -157,7 +240,11 @@ std::shared_ptr<std::FILE> files_handle(DiscFiles& d, uint32_t i) {
         }
         return nullptr;
     }
+#if defined(__WIIU__)
+    d.handles[i] = std::shared_ptr<std::FILE>(raw, [](std::FILE* h) { ::rac::platform::close_file(h); });
+#else
     d.handles[i] = std::shared_ptr<std::FILE>(raw, [](std::FILE* h) { std::fclose(h); });
+#endif
     d.opened.push_back(i);
     if (d.opened.size() > kOpenFiles) {
         d.handles[d.opened.front()].reset();  // (closed once no read still holds it)
@@ -188,6 +275,67 @@ bool read_full(std::FILE* f, uint64_t at, char* dst, size_t n) {
     return true;
 }
 
+#if defined(__WIIU__)
+#if defined(__WIIU__)
+// (the Wii U) a level's first file read: its sound banks and voices (levels/levelNN/hdr_*, 30-60 MB) read into memory then, in the
+// load - their first reads in play stalled the game at a landing, after a cutscene (40-650 ms on the SD card); the level before's
+// dropped (::rac::platform::keep_in_memory)
+void level_files_kept(const DiscFiles& d, uint32_t file) {
+    const std::string& name = d.names[file];
+    if (name.compare(0, 12, "levels/level") != 0) return;
+    const size_t slash = name.find('/', 7);
+    if (slash == std::string::npos) return;
+    static std::mutex m;
+    static std::string level;
+    std::string now;
+    {
+        std::scoped_lock lock(m);
+        if (name.compare(0, slash + 1, level) == 0) return;
+        level = name.substr(0, slash + 1);
+        now = level;
+    }
+    std::vector<std::filesystem::path> keep;
+    for (size_t i = 0; i < d.names.size() && keep.empty(); ++i)  // (its pack, if it has one)
+        if (d.names[i] == now + "hdr.pack") keep.push_back(d.paths[i]);
+    const bool packed = !keep.empty();
+    for (size_t i = 0; i < d.names.size() && !packed; ++i)
+        if (d.names[i].size() > now.size() + 4 && d.names[i].compare(0, now.size(), now) == 0 && d.names[i].compare(now.size(), 4, "hdr_") == 0)
+            keep.push_back(d.paths[i]);
+    ::rac::platform::keep_in_memory(0, keep);
+}
+#endif
+
+bool files_read(DiscFiles& d, uint64_t offset, size_t n, char* dst) {
+    if (!d.ok || offset + n > d.image_bytes) return false;
+    uint64_t zeroed = offset;  // (what no piece holds, zeroed: the gaps between the pieces, in order - not the whole buffer first, 17 MB
+                               // for a level's data.wad, 0.45 s of a load on the Wii U)
+    // (testing, RAC1_DISC_SLOWLOG=<ms>: a read slower than that on the log - its file, its size, the open's share)
+    static const double slow = std::getenv(RAC_ENV("DISC_SLOWLOG")) != nullptr ? std::atof(std::getenv(RAC_ENV("DISC_SLOWLOG"))) : -1.0;
+    const auto t0 = std::chrono::steady_clock::now();
+    double open_ms = 0.0;
+    uint32_t last_file = 0;
+    const bool ok = files_find(d, offset, n, [&](const DiscPiece& p, uint64_t a, uint64_t b) {
+        if (a > zeroed) std::memset(dst + (zeroed - offset), 0, static_cast<size_t>(a - zeroed));
+        zeroed = std::max(zeroed, b);
+#if defined(__WIIU__)  // (a file kept in memory: no handle opened for it - its open alone 50-100 ms on the SD card)
+        if (&d == &files()) level_files_kept(d, p.file);
+        if (::rac::platform::read_kept(d.paths[p.file], p.file_offset + (a - p.first), dst + (a - offset), static_cast<size_t>(b - a))) return true;
+#endif
+        const auto o0 = std::chrono::steady_clock::now();
+        const std::shared_ptr<std::FILE> f = files_handle(d, p.file);
+        if (slow >= 0.0) open_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - o0).count();
+        last_file = p.file;
+        return f && read_full(f.get(), p.file_offset + (a - p.first), dst + (a - offset), static_cast<size_t>(b - a));
+    });
+    if (zeroed < offset + n) std::memset(dst + (zeroed - offset), 0, static_cast<size_t>(offset + n - zeroed));
+    if (slow >= 0.0) {
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        if (ms > slow)
+            std::fprintf(stderr, "[disc] slow read: %.1f ms (the open %.1f), %zu bytes of %s\n", ms, open_ms, n,
+                         last_file < d.paths.size() ? d.paths[last_file].string().c_str() : "?");
+    }
+    return ok;
+#else
 bool files_read(DiscFiles& d, uint64_t offset, size_t n, char* dst) {
     if (!d.ok || offset + n > d.image_bytes) return false;
     std::memset(dst, 0, n);  // (what no piece holds)
@@ -195,6 +343,7 @@ bool files_read(DiscFiles& d, uint64_t offset, size_t n, char* dst) {
         const std::shared_ptr<std::FILE> f = files_handle(d, p.file);
         return f && read_full(f.get(), p.file_offset + (a - p.first), dst + (a - offset), static_cast<size_t>(b - a));
     });
+#endif
 }
 
 // ---- The data discs (assets/data-discs.txt, written by the setup's --data-iso) ----
@@ -295,7 +444,11 @@ bool image_open(const std::string& path) {
     std::scoped_lock lock(g_iso_lock);
     if (g_iso != nullptr) return true;
     g_iso_path = path.empty() ? disc_path() : path;
+#if defined(__WIIU__)
+    g_iso = ::rac::platform::open_file(g_iso_path, "rb");  // (the Wii U reads it through several handles: platform_wiiu.cpp)
+#else
     g_iso = std::fopen(g_iso_path.c_str(), "rb");
+#endif
     return g_iso != nullptr;
 }
 
@@ -312,6 +465,15 @@ bool parse_level_header(uint32_t lsn, int want_level, DiscLevel& out) {
     uint8_t h[2048];
     if (!disc_read(lsn, 1, h)) return false;
     int32_t lid = 0, hsize = 0;
+#if defined(__WIIU__)
+    lid = ::rac::io::le32s(h);
+    hsize = ::rac::io::le32s(h + 4);
+    if (lid != want_level || hsize != 0x2434) return false;
+    for (int k = 0; k < 4; ++k) {
+        uint32_t o = 0, n = 0;
+        o = ::rac::io::le32(h + 8 + 8 * k);
+        n = ::rac::io::le32(h + 12 + 8 * k);
+#else
     std::memcpy(&lid, h, 4);
     std::memcpy(&hsize, h + 4, 4);
     if (lid != want_level || hsize != 0x2434) return false;
@@ -319,6 +481,7 @@ bool parse_level_header(uint32_t lsn, int want_level, DiscLevel& out) {
         uint32_t o = 0, n = 0;
         std::memcpy(&o, h + 8 + 8 * k, 4);
         std::memcpy(&n, h + 12 + 8 * k, 4);
+#endif
         out.ranges[k] = {o, n};
     }
     out.state = 1;
@@ -348,8 +511,13 @@ const DiscLevel* get_disc_level(int level) {
             g_toc.clear();
             return nullptr;
         }
+#if defined(__WIIU__)
+        magic = ::rac::io::le32s(g_toc.data());
+        toc_size = ::rac::io::le32s(g_toc.data() + 4);
+#else
         std::memcpy(&magic, g_toc.data(), 4);
         std::memcpy(&toc_size, g_toc.data() + 4, 4);
+#endif
         if (magic != 1 || toc_size < 8 || static_cast<size_t>(toc_size) > g_toc.size()) {
             g_toc.clear();
             dl.state = -1;
@@ -361,12 +529,20 @@ const DiscLevel* get_disc_level(int level) {
     const size_t std_ofs = 0x28c8 + static_cast<size_t>(level) * 8;
     if (std_ofs + 4 <= g_toc.size()) {
         uint32_t lsn = 0;
+#if defined(__WIIU__)
+        lsn = ::rac::io::le32(g_toc.data() + std_ofs);
+#else
         std::memcpy(&lsn, g_toc.data() + std_ofs, 4);
+#endif
         if (parse_level_header(lsn, level, dl)) return &dl;
     }
     for (size_t ofs = 8; ofs + 8 <= g_toc.size(); ofs += 8) {
         uint32_t lsn = 0;
+#if defined(__WIIU__)
+        lsn = ::rac::io::le32(g_toc.data() + ofs);
+#else
         std::memcpy(&lsn, g_toc.data() + ofs, 4);
+#endif
         if (parse_level_header(lsn, level, dl)) return &dl;
     }
     dl.state = -1;
@@ -425,8 +601,13 @@ std::string read_boot2() {
     const std::vector<uint8_t> pvd = rd(16, 2048);
     if (pvd.size() == 2048 && std::memcmp(&pvd[1], "CD001", 5) == 0) {
         uint32_t lba = 0, size = 0;
+#if defined(__WIIU__)
+        lba = ::rac::io::le32(&pvd[156 + 2]);  // (ISO 9660: both byte orders; the little-endian half)
+        size = ::rac::io::le32(&pvd[156 + 10]);
+#else
         std::memcpy(&lba, &pvd[156 + 2], 4);
         std::memcpy(&size, &pvd[156 + 10], 4);
+#endif
         const std::vector<uint8_t> dir = size < 0x10000 ? rd(lba, size) : std::vector<uint8_t>{};
         for (size_t o = 0; o < dir.size();) {
             const uint8_t len = dir[o];
@@ -438,8 +619,13 @@ std::string read_boot2() {
             const std::string name(reinterpret_cast<const char*>(&dir[o + 33]), dir[o + 32]);
             if (name.rfind("SYSTEM.CNF", 0) == 0) {
                 uint32_t flba = 0, fsize = 0;
+#if defined(__WIIU__)
+                flba = ::rac::io::le32(&dir[o + 2]);
+                fsize = ::rac::io::le32(&dir[o + 10]);
+#else
                 std::memcpy(&flba, &dir[o + 2], 4);
                 std::memcpy(&fsize, &dir[o + 10], 4);
+#endif
                 const std::vector<uint8_t> cnf = fsize < 2048 ? rd(flba, fsize) : std::vector<uint8_t>{};
                 const std::string txt(cnf.begin(), cnf.end());
                 const size_t b = txt.find("cdrom0:\\");
@@ -471,7 +657,11 @@ std::string disc_boot_elf_path() { return io::asset_path("dumps/" + disc_boot_el
 bool disc_other_region() { return disc_boot_elf() != "SCUS_971.99"; }
 
 const char* disc_files_dir() {
+#if defined(__WIIU__)  // (the Wii U: a copy on the console's USB storage, ports/wiiu/game/wiiu_usb.cpp)
+    static const std::string dir = std::getenv(RAC_ENV("WIIU_DISC_DIR")) != nullptr ? std::string(std::getenv(RAC_ENV("WIIU_DISC_DIR"))) : io::asset_path("disc");
+#else
     static const std::string dir = io::asset_path("disc");
+#endif
     return dir.c_str();
 }
 
@@ -538,7 +728,24 @@ bool disc_read_from(DiscSource src, uint32_t lba, uint32_t sectors, void* dst) {
     return read_full(g_iso, uint64_t{lba} * kSector, static_cast<char*>(dst), n);
 }
 
+#if defined(__WIIU__)
+bool disc_read(uint32_t lba, uint32_t sectors, void* dst) {
+    // (testing, RAC1_DISC_DELAY_MS=<ms>: each read waits that long first - a slow medium, the Wii U's SD card, on any host)
+    static const int delay = std::getenv(RAC_ENV("DISC_DELAY_MS")) != nullptr ? std::atoi(std::getenv(RAC_ENV("DISC_DELAY_MS"))) : 0;
+    if (delay > 0) std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+    return disc_read_from(disc_source(), lba, sectors, dst);
+}
+
+void disc_close_kept() {
+    if (disc_source() != DiscSource::Files) return;
+    DiscFiles& d = files();
+    std::scoped_lock lock(d.lock);
+    for (uint32_t k : d.opened) d.handles[k].reset();
+    d.opened.clear();
+}
+#else
 bool disc_read(uint32_t lba, uint32_t sectors, void* dst) { return disc_read_from(disc_source(), lba, sectors, dst); }
+#endif
 
 void disc_will_need(uint32_t lba, uint32_t sectors) {
     if (lba >= kDataDiscWindow) return;  // (a data disc's: read when asked)
@@ -600,12 +807,21 @@ bool disc_read_level_wad(int level, std::vector<std::byte>& out) {
         return false;
     }
     const int32_t hdr_prefix[4] = {0x30, 0, level, 0};
+#if defined(__WIIU__)
+    for (int k = 0; k < 4; ++k) le_store(out.data() + 4 * k, hdr_prefix[k]);
+    for (int k = 0; k < 4; ++k) {
+        const uint32_t rel_o = lv->ranges[k].second != 0 ? lv->ranges[k].first - adjust : 0;
+        const uint32_t rel_n = lv->ranges[k].second;
+        le_store(out.data() + 16 + 8 * k, rel_o);
+        le_store(out.data() + 20 + 8 * k, rel_n);
+#else
     std::memcpy(out.data(), hdr_prefix, 16);
     for (int k = 0; k < 4; ++k) {
         const uint32_t rel_o = lv->ranges[k].second != 0 ? lv->ranges[k].first - adjust : 0;
         const uint32_t rel_n = lv->ranges[k].second;
         std::memcpy(out.data() + 16 + 8 * k, &rel_o, 4);
         std::memcpy(out.data() + 20 + 8 * k, &rel_n, 4);
+#endif
     }
     return true;
 }
@@ -617,8 +833,13 @@ bool disc_read_level_overlay(int level, std::vector<std::byte>& out) {
     std::byte head[2048];
     if (!disc_read(data_lba, 1, head)) return false;
     int32_t ovl_off = 0, ovl_size = 0;
+#if defined(__WIIU__)
+    ovl_off = ::rac::io::le32s(head);
+    ovl_size = ::rac::io::le32s(head + 4);
+#else
     std::memcpy(&ovl_off, head, 4);
     std::memcpy(&ovl_size, head + 4, 4);
+#endif
     if (ovl_off < 0 || ovl_size <= 0) return false;
     const uint64_t end = static_cast<uint64_t>(ovl_off) + static_cast<uint64_t>(ovl_size);
     const uint64_t need_sectors = (end + 2047) / 2048;

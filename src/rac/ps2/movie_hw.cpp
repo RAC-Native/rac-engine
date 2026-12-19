@@ -1,9 +1,16 @@
 // rac/ps2/movie_hw.cpp, group movie: rac1's and rac3's, one (rac1's sound from another file, rac3's thread placement)
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+// The movie hardware stand-in: PSS demux, MPEG-2 pictures (libavcodec, or the built-in mpeg2_dec: RAC_KNOB_MOVIE_DECODER), SPU2 ADPCM
+#else
 // The movie hardware stand-in: PSS demux, MPEG-2 pictures (libavcodec, optional), SPU2 ADPCM
+#endif
 // sound. See movie_hw.h.
 #include <rac/ps2/movie_hw.h>
 #include <rac/core/env.h>
 #include <rac/platform/platform.h>
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+#include <rac/ps2/mpeg2_dec.h>
+#endif
 
 #include <rac/ps2/ns.h>  // (the game's disc: its functions declared below)
 #include <rac/ps2/load_prof.h>
@@ -19,6 +26,9 @@
 #include <string>
 #include <thread>
 
+#if defined(__WIIU__)
+#include <coreinit/thread.h>
+#endif
 #ifdef RAC_PS2_MOVIE_AVCODEC
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -59,6 +69,10 @@ struct Movie {
             loader.join();
         }
     }
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+    bool use_builtin = true;
+    ::rac::ps2::mpeg2::Decoder mpeg2_dec;
+#endif
 #ifdef RAC_PS2_MOVIE_AVCODEC
     const AVCodec* codec = nullptr;
     AVCodecContext* ctx = nullptr;
@@ -105,7 +119,13 @@ struct Demux {
             const uint8_t id = d[i + 3];
             if (id == 0xba) {  // pack header (MPEG-2: 14 bytes + stuffing)
                 if (!more(i + 14)) return;
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+                const size_t pack_len = 14 + (d[i + 13] & 7);
+                if (!more(i + pack_len)) return;
+                i += pack_len;
+#else
                 i += 14 + (d[i + 13] & 7);
+#endif
                 continue;
             }
             if (id == 0xb9) {  // program end
@@ -140,13 +160,21 @@ struct Demux {
 // sample waits for the one after it, the last ones for the track's end).
 struct TrackDecoder {
     int phase = 0;  // 0 the header not there yet, 1 decoding, 2 done (or not decodable)
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+    uint32_t rate = 0, chans = 0, inter = 0, body_size = 0;
+#else
     uint32_t rate = 0, chans = 0, inter = 0;
+#endif
     size_t b = 0, off = 0, out_i = 0;
     int32_t h[2][2] = {};
     std::vector<int16_t> pcm;  // at the track's rate (rate != 48000)
     // `t`: the track's bytes so far; `out(samples, n)`: n stereo frames more of the 48 kHz track
     template <class Out>
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+    void step(std::vector<uint8_t>& t, bool complete, Out&& out) {
+#else
     void step(const std::vector<uint8_t>& t, bool complete, Out&& out) {
+#endif
         if (phase == 0) {
             if (t.size() < 0x28) {
                 if (complete) phase = 2;
@@ -175,22 +203,42 @@ struct TrackDecoder {
                 phase = 2;
                 return;
             }
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+            body_size = le32(&t[b + 4]);
+            t.erase(t.begin(), t.begin() + static_cast<std::ptrdiff_t>(b + 8));
+            phase = 1;
+        }
+        if (phase != 1) return;
+        const uint8_t* p = t.data();
+        const size_t rem = off < body_size ? static_cast<size_t>(body_size) - off : 0;
+        const size_t n = std::min<size_t>(rem, t.size());
+#else
             phase = 1;
         }
         if (phase != 1) return;
         const uint8_t* p = &t[b + 8];
         const size_t n = std::min<size_t>(le32(&t[b + 4]), t.size() - (b + 8));
+#endif
         const size_t per = inter * chans;
         const size_t samples_per = inter / 16 * 28;
         int16_t blk[28];
         std::vector<int16_t> o48;
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+        size_t consumed = 0;
+        for (; consumed + per <= n; consumed += per) {
+#else
         for (; off + per <= n; off += per) {
+#endif
             std::vector<int16_t>& out_ = rate == 48000 ? o48 : pcm;
             const size_t base = out_.size();
             out_.resize(base + samples_per * 2);
             for (uint32_t c = 0; c < chans; ++c) {
                 for (size_t k = 0; k < inter / 16; ++k) {
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+                    spu2_adpcm_block(p + consumed + c * inter + k * 16, blk, h[c][0], h[c][1]);
+#else
                     spu2_adpcm_block(p + off + c * inter + k * 16, blk, h[c][0], h[c][1]);
+#endif
                     for (int s = 0; s < 28; ++s) {
                         const size_t o = base + (k * 28 + static_cast<size_t>(s)) * 2;
                         out_[o + c] = blk[s];
@@ -198,6 +246,12 @@ struct TrackDecoder {
                     }
                 }
             }
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+        }
+        if (consumed > 0) {
+            t.erase(t.begin(), t.begin() + static_cast<std::ptrdiff_t>(consumed));
+            off += consumed;
+#endif
         }
         if (rate == 48000) {
             if (!o48.empty()) out(o48.data(), o48.size() / 2);
@@ -268,11 +322,15 @@ void movie_hw_enable(bool on) { g_enabled = on; }
 bool movie_hw_enabled() { return g_enabled; }
 
 bool movie_hw_available() {
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+    return g_enabled;
+#else
     if (!g_enabled) return false;
 #ifdef RAC_PS2_MOVIE_AVCODEC
     return avcodec_find_decoder(AV_CODEC_ID_MPEG2VIDEO) != nullptr;
 #else
     return false;
+#endif
 #endif
 }
 
@@ -308,10 +366,29 @@ constexpr size_t kChunk = 256 * 1024;  // bytes read at a time
 
 // orig: (host) the next part of the file read and demultiplexed, the sound decoded as far as it goes
 void load_step(Load& L, Movie& m) {
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+    // (the movie's file read a chunk at a time and its demultiplexed part dropped: the Wii U's memory)
+    if (L.got < L.bytes && L.ok) {
+        const size_t read_cap = (static_cast<size_t>(L.bytes) + 2047) / 2048 * 2048;
+        const size_t n = std::min<size_t>(kChunk, read_cap - L.got);
+        const size_t old_sz = L.d.size();
+        L.d.resize(old_sz + n);
+        if (!disc_read(L.lba + static_cast<uint32_t>(L.got / 2048), static_cast<uint32_t>(n / 2048), L.d.data() + old_sz)) {
+            L.d.resize(old_sz);
+            L.ok = false;
+        } else {
+            L.got += n;
+            if (L.got > L.bytes) {
+                const size_t excess = L.got - L.bytes;
+                if (excess <= L.d.size()) L.d.resize(L.d.size() - excess);
+            }
+        }
+#else
     if (L.got < L.bytes && L.ok) {
         const size_t n = std::min<size_t>(kChunk, L.d.size() - L.got);
         if (!disc_read(L.lba + static_cast<uint32_t>(L.got / 2048), static_cast<uint32_t>(n / 2048), L.d.data() + L.got)) L.ok = false;
         else L.got += n;
+#endif
     }
     AudioFile& A = L.audio;
     if (A.bytes != 0 && A.got < A.bytes && L.ok) {
@@ -320,6 +397,20 @@ void load_step(Load& L, Movie& m) {
         else A.got += n;
     }
     const bool complete = L.got >= L.bytes || !L.ok;
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+    auto track = [&L](int t, const uint8_t* p, size_t n) {
+        if (L.tracks.size() <= static_cast<size_t>(t)) L.tracks.resize(static_cast<size_t>(t) + 1);
+        if (L.chosen >= 0 && t != L.chosen) return;
+        L.tracks[static_cast<size_t>(t)].insert(L.tracks[static_cast<size_t>(t)].end(), p, p + n);
+    };
+    L.dx.step(L.d.data(), L.d.size(), complete,
+              [&m](const uint8_t* p, size_t n) {
+                  const size_t at = m.video_len.load(std::memory_order_relaxed);
+                  if (at + n <= m.video.capacity()) {
+                      m.video.insert(m.video.end(), p, p + n);
+                      m.video_len.store(at + n, std::memory_order_release);
+                  }
+#else
     const size_t avail = std::min<size_t>(L.got, L.bytes);
     auto track = [&L](int t, const uint8_t* p, size_t n) {
         if (L.tracks.size() <= static_cast<size_t>(t)) L.tracks.resize(static_cast<size_t>(t) + 1);
@@ -330,10 +421,18 @@ void load_step(Load& L, Movie& m) {
                   const size_t at = m.video_len.load(std::memory_order_relaxed);
                   std::memcpy(m.video.data() + at, p, n);
                   m.video_len.store(at + n, std::memory_order_release);
+#endif
               },
               [&](int t, const uint8_t* p, size_t n) {
                   if (A.bytes == 0) track(t, p, n);
               });
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+    if (L.dx.i > 0) {
+        const size_t consumed = std::min(L.dx.i, L.d.size());
+        L.d.erase(L.d.begin(), L.d.begin() + static_cast<std::ptrdiff_t>(consumed));
+        L.dx.i -= consumed;
+    }
+#endif
     bool audio_ended = true;
     if (A.bytes != 0) {
         const bool a_complete = A.complete(L.ok);
@@ -346,6 +445,16 @@ void load_step(Load& L, Movie& m) {
         else if (all)
             for (size_t k = 0; L.chosen < 0 && k < L.tracks.size(); ++k)
                 if (!L.tracks[k].empty()) L.chosen = static_cast<int>(k);
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+        if (L.chosen >= 0) {
+            for (size_t k = 0; k < L.tracks.size(); ++k) {
+                if (static_cast<int>(k) != L.chosen) {
+                    L.tracks[k].clear();
+                    L.tracks[k].shrink_to_fit();
+                }
+            }
+        }
+#endif
     }
     if (L.chosen >= 0)
         L.dec.step(L.tracks[static_cast<size_t>(L.chosen)], all, [&m](const int16_t* pcm, size_t frames) {
@@ -353,11 +462,27 @@ void load_step(Load& L, Movie& m) {
             m.audio.insert(m.audio.end(), pcm, pcm + frames * 2);
         });
     if (all) {
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+        const size_t num_tracks = L.tracks.size();
+        L.d.clear();
+        L.d.shrink_to_fit();
+        L.audio.d.clear();
+        L.audio.d.shrink_to_fit();
+        L.tracks.clear();
+        L.tracks.shrink_to_fit();
+        m.video_done.store(true, std::memory_order_release);
+        {
+            std::scoped_lock lock(g_audio_lock);
+            m.audio.shrink_to_fit();
+            m.audio_done.store(true, std::memory_order_release);
+            std::printf("[movie] sector %u read: video %zu bytes, %zu sound tracks, track %d %.1f s\n", L.lba, m.video_len.load(), num_tracks, L.chosen,
+#else
         m.video_done.store(true, std::memory_order_release);
         {
             std::scoped_lock lock(g_audio_lock);
             m.audio_done.store(true, std::memory_order_release);
             std::printf("[movie] sector %u read: video %zu bytes, %zu sound tracks, track %d %.1f s\n", L.lba, m.video_len.load(), L.tracks.size(), L.chosen,
+#endif
                         static_cast<double>(m.audio.size() / 2) / 48000.0);
         }
     }
@@ -371,6 +496,12 @@ void load_step(Load& L, Movie& m) {
 // orig: (host) the rest of the file (the worker thread)
 void load_rest(Movie& m) {
     ::rac::platform::place_thread(::rac::platform::ThreadKind::Other);  // (its cores, <PREFIX>PERF_AFFINITY)
+#if defined(__WIIU__)
+    if (OSThread* self = OSGetCurrentThread()) {
+        OSSetThreadAffinity(self, OS_THREAD_ATTRIB_AFFINITY_CPU2);
+        OSSetThreadPriority(self, 24);
+    }
+#endif
     while (!m.stop.load(std::memory_order_relaxed) && !m.video_done.load(std::memory_order_relaxed)) load_step(g_load, m);
 }
 
@@ -380,9 +511,15 @@ bool movie_hw_open(uint32_t lba, uint32_t bytes, int track, uint32_t audio_lba, 
     LoadProf prof_all("movie_hw_open");
     movie_hw_close();
     if (!movie_hw_available()) {
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+        return false;
+    }
+    if (bytes == 0) return false;
+#else
         if (g_enabled) std::fprintf(stderr, "[movie] no MPEG-2 decoder (built without libavcodec): movie at sector %u not played\n", lba);
         return false;
     }
+#endif
     if (!disc_is_open() && !disc_open()) return false;
     Movie& m = g_movie;
     Load& L = g_load;
@@ -390,8 +527,12 @@ bool movie_hw_open(uint32_t lba, uint32_t bytes, int track, uint32_t audio_lba, 
     L.lba = lba;
     L.bytes = bytes;
     L.track = track;
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+    L.d.reserve(kChunk + 65536);
+#else
     L.d.resize((static_cast<size_t>(bytes) + 2047) / 2048 * 2048);
     if (L.d.empty()) return false;
+#endif
     if (audio_bytes != 0) {
         L.audio.lba = audio_lba;
         L.audio.bytes = audio_bytes;
@@ -399,14 +540,29 @@ bool movie_hw_open(uint32_t lba, uint32_t bytes, int track, uint32_t audio_lba, 
         if (audio_track >= 0) L.track = track = audio_track;
         std::printf("[movie] its sound from sector %#x (%u bytes), track %d\n", audio_lba, audio_bytes, track);
     }
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+    m.video.clear();
+    m.video.reserve(bytes);
+    m.video_len.store(0);
+    m.audio.clear();
+    m.audio.reserve(std::max<size_t>(bytes / 6, 48000 * 2 * 10));
+#else
     m.video.resize(bytes);
     m.video_len.store(0);
+#endif
     m.stop.store(false);
     m.video_done.store(false);
     m.audio_done.store(false);
     // the start: until the video's first bytes are there and its sequence header (12-bit width / height, frame rate code)
     // found, or the whole file read (as a demux of the whole file would see them)
     bool header = false;
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+#if defined(__WIIU__)
+    constexpr size_t kMinPrebuffer = 512 * 1024;
+#else
+    constexpr size_t kMinPrebuffer = 12;
+#endif
+#endif
     for (;;) {
         load_step(L, m);
         if (!L.ok) return false;  // (the disc read failed: the open of the whole file failed)
@@ -422,6 +578,34 @@ bool movie_hw_open(uint32_t lba, uint32_t bytes, int track, uint32_t audio_lba, 
             }
         }
         if (m.video_done.load()) break;
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+        if (vl >= kMinPrebuffer && header) break;
+    }
+    if (m.video_len.load() < 12) return false;
+    m.mpeg2_dec.reset();
+    m.use_builtin = true;
+#ifdef RAC_PS2_MOVIE_AVCODEC
+    const char* env_builtin = std::getenv(RAC_ENV("BUILTIN_MPEG2"));
+    m.use_builtin = (env_builtin != nullptr && std::atoi(env_builtin) != 0);
+    if (!m.use_builtin) {
+        m.codec = avcodec_find_decoder(AV_CODEC_ID_MPEG2VIDEO);
+        m.ctx = m.codec ? avcodec_alloc_context3(m.codec) : nullptr;
+        m.parser = av_parser_init(AV_CODEC_ID_MPEG2VIDEO);
+        m.pkt = av_packet_alloc();
+        m.frame = av_frame_alloc();
+        if (m.ctx == nullptr || m.parser == nullptr || m.pkt == nullptr || m.frame == nullptr || avcodec_open2(m.ctx, m.codec, nullptr) < 0) {
+            if (m.frame != nullptr) av_frame_free(&m.frame);
+            if (m.pkt != nullptr) av_packet_free(&m.pkt);
+            if (m.parser != nullptr) av_parser_close(m.parser);
+            if (m.ctx != nullptr) avcodec_free_context(&m.ctx);
+            m.parser = nullptr;
+            m.codec = nullptr;
+            m.use_builtin = true;
+        }
+        m.flushed = false;
+    }
+#endif
+#else
         if (vl >= 12 && header) break;
     }
     if (m.video_len.load() < 12) return false;
@@ -437,11 +621,17 @@ bool movie_hw_open(uint32_t lba, uint32_t bytes, int track, uint32_t audio_lba, 
     }
     m.flushed = false;
 #endif
+#endif
     m.video_pos = 0;
     m.video_ended = false;
     m.open = true;
     if (!m.video_done.load()) m.loader = std::thread([&m] { load_rest(m); });
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+    std::printf("[movie] sector %u, %u bytes: %d x %d, %.2f fps (%s, the rest read as it plays)\n",
+                lba, bytes, m.width, m.height, m.fps, m.use_builtin ? "builtin-mpeg2" : "libavcodec");
+#else
     std::printf("[movie] sector %u, %u bytes: %d x %d, %.2f fps (the rest read as it plays)\n", lba, bytes, m.width, m.height, m.fps);
+#endif
     return true;
 }
 
@@ -481,9 +671,40 @@ int movie_hw_height() { return g_movie.height; }
 double movie_hw_fps() { return g_movie.fps; }
 bool movie_hw_video_ended() { return !g_movie.open || g_movie.video_ended; }
 
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+bool movie_hw_next_picture(std::vector<uint8_t>& rgba, bool render_rgba) {
+    Movie& m = g_movie;
+    if (!m.open || m.video_ended) return false;
+    if (m.use_builtin) {
+        for (;;) {
+            size_t vlen = m.video_len.load(std::memory_order_acquire);
+            const bool vdone = m.video_done.load(std::memory_order_acquire);
+            if (vdone) vlen = m.video_len.load(std::memory_order_acquire);
+            int out_w = m.width, out_h = m.height;
+            const int res = m.mpeg2_dec.next_picture(m.video.data(), vlen, vdone, m.video_pos, rgba, out_w, out_h, render_rgba);
+            if (res == 1) {
+                if (out_w > 0 && out_h > 0) {
+                    m.width = out_w;
+                    m.height = out_h;
+                }
+                return true;
+            }
+            if (res < 0) {
+                m.video_ended = true;
+                return false;
+            }
+            std::unique_lock lock(m.lk);
+            m.cv.wait(lock, [&m, vlen] {
+                return m.video_len.load(std::memory_order_acquire) >= vlen + 0x4000 ||
+                       m.video_done.load(std::memory_order_acquire);
+            });
+        }
+    }
+#else
 bool movie_hw_next_picture(std::vector<uint8_t>& rgba) {
     Movie& m = g_movie;
     if (!m.open || m.video_ended) return false;
+#endif
 #ifdef RAC_PS2_MOVIE_AVCODEC
     for (;;) {
         const int r = avcodec_receive_frame(m.ctx, m.frame);
@@ -495,7 +716,11 @@ bool movie_hw_next_picture(std::vector<uint8_t>& rgba) {
             }
             m.width = f->width;
             m.height = f->height;
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+            if (render_rgba) csc(f->data[0], f->linesize[0], f->data[1], f->linesize[1], f->data[2], f->linesize[2], f->width, f->height, rgba);
+#else
             csc(f->data[0], f->linesize[0], f->data[1], f->linesize[1], f->data[2], f->linesize[2], f->width, f->height, rgba);
+#endif
             av_frame_unref(m.frame);
             return true;
         }
@@ -609,6 +834,10 @@ void movie_hw_close() {
     m.parser = nullptr;
     m.codec = nullptr;
 #endif
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+    m.mpeg2_dec.reset();
+    g_load = Load{};
+#endif
     std::scoped_lock lock(g_audio_lock);
     m.open = false;
     m.video.clear();
@@ -647,7 +876,11 @@ std::vector<int> movie_hw_file_tracks(const uint8_t* pss, size_t bytes) {
 // orig: (host)
 bool movie_hw_file_track(const uint8_t* pss, size_t bytes, int track, std::vector<int16_t>& pcm48) {
     pcm48.clear();
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+    auto tracks = file_tracks(pss, bytes);  // (not const: the decoder drops what it has decoded)
+#else
     const auto tracks = file_tracks(pss, bytes);
+#endif
     if (track < 0 || static_cast<size_t>(track) >= tracks.size() || tracks[static_cast<size_t>(track)].empty()) return false;
     TrackDecoder dec;
     dec.step(tracks[static_cast<size_t>(track)], true, [&pcm48](const int16_t* pcm, size_t frames) { pcm48.insert(pcm48.end(), pcm, pcm + frames * 2); });
@@ -674,6 +907,16 @@ void movie_hw_show(const std::vector<uint8_t>& rgba, int w, int h) {
     ++g_shown_serial;
 }
 
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+void movie_hw_show_swap(std::vector<uint8_t>& rgba, int w, int h) {
+    std::scoped_lock lock(g_shown_lock);
+    g_shown.swap(rgba);
+    g_shown_w = w;
+    g_shown_h = h;
+    ++g_shown_serial;
+}
+
+#endif
 const std::vector<uint8_t>* movie_hw_shown(int& w, int& h) {
     if (g_shown.empty()) return nullptr;
     w = g_shown_w;
@@ -695,9 +938,19 @@ bool movie_hw_shown(std::vector<uint32_t>& rgba, int& w, int& h, uint64_t& seria
     return true;
 }
 
+#if defined(RAC_PS2_MOVIE_BUILTIN)
+// orig: (host, rac1's Wii U)
+uint64_t movie_hw_shown_serial() { return g_shown_serial; }
+
 void movie_hw_show_clear() {
     std::scoped_lock lock(g_shown_lock);
     g_shown.clear();
+    g_shown.shrink_to_fit();
+#else
+void movie_hw_show_clear() {
+    std::scoped_lock lock(g_shown_lock);
+    g_shown.clear();
+#endif
     g_shown_w = g_shown_h = 0;
     ++g_shown_serial;
 }
