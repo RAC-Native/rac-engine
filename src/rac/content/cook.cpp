@@ -41,7 +41,13 @@ std::uint64_t files_stamp(FileList files) {
             mix(buf.data(), got);
             n += got;
         }
+#if defined(__WIIU__)
+        std::uint8_t nb[8];  // (the size little-endian whatever the host's order: a build stamped on the PC checked on rac1's Wii U)
+        for (int i = 0; i < 8; ++i) nb[i] = static_cast<std::uint8_t>(n >> (8 * i));
+        mix(nb, sizeof nb);
+#else
         mix(&n, sizeof n);
+#endif
     }
     return h;
 }
