@@ -5,6 +5,19 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.2 (2026-12-20)
+
+The Wii U (RAC1's port), from the branch port/wiiu: nothing changes on the other hosts. The games on Linux, Windows and macOS
+need no change but their pin.
+
+- **Platform**: the Wii U (Cafe OS through wut, `CMAKE_SYSTEM_NAME CafeOS`): platform_wiiu.cpp, the coroutine's switch on
+  32-bit PowerPC (coroutine_ppc.S), the slow storage's helpers (keep_in_memory, read_kept, read_packed: inline no-ops
+  elsewhere), the GamePad's motor (rumble), the profiler's thread flags without thread-local storage, the jobs' FPSCR.
+- **PS2 runtime** (ps2, RAC1's forms disc, iop, vu1 and movie): the Wii U's disc reads, its stream audio and VU1 parts, the FPU
+  mode and SIMD shim; movie: a built-in MPEG-2 decoder (mpeg2_dec.h) behind `RAC_KNOB_MOVIE_DECODER 2`.
+- Checked: on Linux the four games' engine objects byte-identical to 0.1.1's (the Wii U port's check); on Windows (clang and
+  MinGW-w64, RAC1's toolchain and modules) the 74 engine objects byte-identical to 0.1.1's.
+
 ## 0.1.1 (2026-12-19)
 
 A fix alone (no game has to change but its pin).
