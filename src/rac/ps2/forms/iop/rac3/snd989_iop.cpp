@@ -107,6 +107,14 @@ std::atomic<int> g_extra_channels{2};
 std::atomic<bool> g_extra_hp{false};
 
 bool trace() { return g_snd989_trace; }
+// (testing) RAC3_MIRROR_CATCHUP=0: the mirror as before (a refused sound kept, its streams played on alone)
+bool mirror_catch_up() {
+    static const bool on = [] {
+        const char* e = std::getenv(RAC_ENV("MIRROR_CATCHUP"));
+        return e == nullptr || std::atoi(e) != 0;
+    }();
+    return on;
+}
 
 snd::BankHandle bank_of(Iop& io, uint32_t h) {
     const auto it = io.banks.find(h);
@@ -257,11 +265,23 @@ void mirror_command(Op& op) {
     const int32_t r = command(m, op.id, w);
     const uint32_t gr = static_cast<uint32_t>(op.reply), mr = static_cast<uint32_t>(r);
     if (op.id == 0x11 && gr != 0) m.handles[gr] = mr;
+    // A sound the game's IOP did not start (its reply 0: the sound's instance limit, its older instances still playing there)
+    // that the mirror started (they ended earlier here, the mirror having run alone): the game never stops it nor moves its
+    // volume, so a looped one would sound on at its first volume until everything is stopped (a death, a level). Not kept.
+    if (op.id == 0x11 && gr == 0 && mr != 0 && mirror_catch_up()) {
+        m.player->StopSound(mr);
+        static uint64_t n = 0;
+        if ((++n & (n - 1)) == 0) std::fprintf(stderr, "[989snd] mirror: %llu sounds the game did not start, stopped\n", static_cast<unsigned long long>(n));
+    }
     if (op.id == 0x2c) {
         if (snd989_is_stream_handle(gr)) m.handles[gr] = mr;
         else if (gr == 1 && queued_to != 0 && snd989_is_stream_handle(mr)) m.handles[queued_to] = mr;  // (queued for the game, a new stream here)
     }
-    while (m.handles.size() > 4096) m.handles.erase(m.handles.begin());  // (the sound handles only grow: the oldest long gone)
+    if (m.handles.size() > 4096) {  // (the sound handles only grow) the ones whose sound is over; then, if still too many, the oldest
+        for (auto it = m.handles.begin(); it != m.handles.end();)
+            it = !snd989_is_stream_handle(it->first) && !m.player->SoundStillActive(it->second) ? m.handles.erase(it) : std::next(it);
+        while (m.handles.size() > 4096) m.handles.erase(m.handles.begin());
+    }
 }
 
 // orig: (none) one recorded op applied to the mirror (the audio thread)
@@ -770,7 +790,17 @@ void snd989_mirror_alone(int16_t* out, int16_t* multi, int channels, float* hp, 
         }
     }
     for (Op& op : ops) mirror_apply(op);
-    render(mirror(), out, kFrames, multi, channels, hp, hp_multi);
+    Iop& m = mirror();
+    const bool hold = mirror_catch_up() && m.streams != nullptr;
+    if (hold) {
+        std::scoped_lock lock(m.render_lock);
+        snd989_stream_hold(m.streams, true);
+    }
+    render(m, out, kFrames, multi, channels, hp, hp_multi);
+    if (hold) {
+        std::scoped_lock lock(m.render_lock);
+        snd989_stream_hold(m.streams, false);
+    }
     ++g_rec.alone;
 }
 
