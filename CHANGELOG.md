@@ -5,6 +5,16 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.1 (2026-12-19)
+
+A fix alone (no game has to change but its pin).
+
+- **Sound** (ps2 iop forms rac1 and rac3, so also RAC2's and Deadlocked's): a stream held while the mirror plays alone (the
+  catch-up, `<PREFIX>MIRROR_CATCHUP`) has its voices' volume at 0 too, sliding there over the voices' smoothing (1/120 s), and
+  back from 0 when it plays again. At pitch 0 alone a voice played its last sample on: a stall was a level in the output (RAC3's
+  Florana stall up to 2940, RAC1's co-op guest RMS 1636). Now RAC3 is back at its no-hold baseline (music loop gap still closed)
+  and RAC1's guest stall is at RMS 168 with no level. RAC1's catch-up stays off by default. Test: tests/sound/hold.sh.
+
 ## 0.1.0 (2026-12-19)
 
 The first release: the engine as the four ports use it on this day, with every fix made until now. Not complete (1.0 is
