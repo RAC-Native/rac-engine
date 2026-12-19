@@ -38,7 +38,7 @@ from detail_mask import (  # noqa: E402
 )
 from detail_materials import (  # noqa: E402
     LayerOutput,
-    generate_fur_root_height,
+    generate_material_micro_height,
     render_seam_lines_for_region,
     resolve_material,
     resolve_shader_params,
@@ -432,18 +432,28 @@ def build_materials_bundle(
             seen_hashes.add(key)
 
             label = str(tex_entry.get("label", key))
-            region_map, _, shape_map, by_id, name_to_id = rasterise_texture(tex_entry, scale=mask_scale_override)
+            region_map, unpadded_region_map, shape_map, by_id, name_to_id = rasterise_texture(
+                tex_entry, scale=mask_scale_override
+            )
             validate_mask(region_map, set(by_id.keys()))
             height, width = region_map.shape
             bw, bh = tex_entry["base_size"]
 
-            # Resolve per-shape flow direction (degrees) and collect fur shapes for subtle root height.
-            shape_flows: list[float] = []
-            fur_shapes_by_rid: dict[int, list[dict]] = {}
-            for idx, shape in enumerate(tex_entry["shapes"]):
+            # Precompute unpadded binary mask per shape for smooth interior edge feathering.
+            shapes = tex_entry["shapes"]
+            shape_unpadded: list[np.ndarray] = []
+            for shape in shapes:
+                poly_uv = expand_shape_polygon(shape)
+                poly_px = [(u * width, v * height) for u, v in poly_uv]
+                tmp = Image.new("L", (width, height), 0)
+                ImageDraw.Draw(tmp).polygon(poly_px, fill=255)
+                shape_unpadded.append(np.asarray(tmp) > 0)
+
+            # Collect shapes by (region_id, generator_name) for procedural micro-relief height.
+            shapes_by_group: dict[tuple[int, str], list[dict]] = {}
+            for idx, shape in enumerate(shapes):
                 rid = resolve_region_ref(shape["region"], by_id, name_to_id)
                 if rid == 0:
-                    shape_flows.append(0.0)
                     continue
                 reg_decl = by_id[rid]
                 mat_name = shape.get("material", reg_decl["material"])
@@ -462,19 +472,27 @@ def build_materials_bundle(
                         gen.params,
                         f"texture '{label}' shape '{shape.get('name', idx)}'",
                     )
-                shape_flows.append(float(merged_p.get("flow_deg", 0.0)))
-                if gen.name == "fur":
-                    fur_shapes_by_rid.setdefault(rid, []).append({
-                        "name": str(shape.get("name", f"shape_{idx}")),
-                        "mask": shape_map == idx,
-                        "params": merged_p,
-                    })
+                shapes_by_group.setdefault((rid, gen.name), []).append({
+                    "name": str(shape.get("name", f"shape_{idx}")),
+                    "mask": shape_map == idx,
+                    "unpadded_mask": shape_unpadded[idx],
+                    "params": merged_p,
+                })
 
             height_delta, _, _ = rasterise_features(tex_entry, width, height, region_map, by_id, name_to_id)
-            for fur_rid, fur_shapes in sorted(fur_shapes_by_rid.items()):
-                root_h = generate_fur_root_height(fur_shapes, region_map, fur_rid, key)
-                plain = np.abs(height_delta) < 1e-3
-                height_delta = np.where(plain & (region_map == fur_rid), root_h, height_delta)
+            plain_base = np.abs(height_delta) < 1e-3
+            for (g_rid, g_name), g_shapes in sorted(shapes_by_group.items()):
+                micro_h = generate_material_micro_height(
+                    g_name, g_shapes, region_map, g_rid, key,
+                    unpadded_region_map=unpadded_region_map,
+                )
+                if micro_h is None:
+                    continue
+                g_mask = np.zeros((height, width), dtype=bool)
+                for gs in g_shapes:
+                    g_mask |= gs["mask"]
+                apply_m = plain_base & (region_map == g_rid) & g_mask
+                height_delta = np.where(apply_m, micro_h, height_delta)
 
             regions_out: list[dict[str, Any]] = []
             max_rid = 0

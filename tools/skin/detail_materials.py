@@ -388,7 +388,7 @@ def _compute_edge_fade(
         if not np.any(smask):
             continue
         if s["params"].get("fade_shape_edges", False):
-            sdist = interior_distance_px(s["unpadded_mask"], max(1, int(round(fade_px))))
+            sdist = interior_distance_px(s.get("unpadded_mask", smask), max(1, int(round(fade_px))))
             w_fade = _smoothstep(sdist / fade_px)
         else:
             w_fade = _smoothstep(reg_dist / fade_px)
@@ -1324,13 +1324,13 @@ DEFAULT_SHADER_PROFILES: dict[str, dict[str, float]] = {
         "height_strength": 0.60,
     },
     "gloss": {
-        "roughness": 0.10,
-        "specular": 1.65,
-        "f0": 0.075,
+        "roughness": 0.08,
+        "specular": 1.85,
+        "f0": 0.085,
         "metallic": 0.0,
         "rim_sheen": 0.0,
         "rim_power": 3.0,
-        "env_strength": 0.85,
+        "env_strength": 1.15,
         "normal_strength": 0.0,
         "aniso_strength": 0.0,
         "height_strength": 0.85,
@@ -1348,64 +1348,64 @@ DEFAULT_SHADER_PROFILES: dict[str, dict[str, float]] = {
         "height_strength": 1.00,
     },
     "fur": {
-        "roughness": 0.84,
-        "specular": 0.14,
+        "roughness": 0.86,
+        "specular": 0.10,
         "f0": 0.025,
         "metallic": 0.0,
-        "rim_sheen": 0.72,
-        "rim_power": 2.1,
+        "rim_sheen": 0.92,
+        "rim_power": 2.0,
         "env_strength": 0.0,
         "normal_strength": 0.0,
-        "aniso_strength": 0.72,
-        "height_strength": 0.25,
+        "aniso_strength": 0.0,
+        "height_strength": 0.65,
     },
     "leather": {
-        "roughness": 0.42,
-        "specular": 1.25,
-        "f0": 0.058,
+        "roughness": 0.36,
+        "specular": 1.45,
+        "f0": 0.065,
         "metallic": 0.0,
         "rim_sheen": 0.0,
         "rim_power": 3.2,
-        "env_strength": 0.52,
-        "normal_strength": 0.10,
+        "env_strength": 0.72,
+        "normal_strength": 0.04,
         "aniso_strength": 0.0,
-        "height_strength": 1.05,
+        "height_strength": 1.10,
     },
     "cloth": {
-        "roughness": 0.94,
+        "roughness": 0.96,
         "specular": 0.02,
         "f0": 0.02,
         "metallic": 0.0,
-        "rim_sheen": 0.12,
-        "rim_power": 3.6,
+        "rim_sheen": 0.28,
+        "rim_power": 2.6,
         "env_strength": 0.0,
         "normal_strength": 0.0,
         "aniso_strength": 0.0,
-        "height_strength": 0.85,
+        "height_strength": 0.90,
     },
     "metal": {
-        "roughness": 0.32,
-        "specular": 1.35,
+        "roughness": 0.28,
+        "specular": 1.45,
         "f0": 0.04,
         "metallic": 0.92,
         "rim_sheen": 0.0,
         "rim_power": 3.0,
-        "env_strength": 1.25,
+        "env_strength": 1.30,
         "normal_strength": 0.02,
-        "aniso_strength": 0.35,
-        "height_strength": 0.95,
+        "aniso_strength": 0.45,
+        "height_strength": 1.00,
     },
     "rubber": {
-        "roughness": 0.78,
-        "specular": 0.14,
-        "f0": 0.035,
+        "roughness": 0.58,
+        "specular": 0.55,
+        "f0": 0.048,
         "metallic": 0.0,
         "rim_sheen": 0.0,
         "rim_power": 3.0,
-        "env_strength": 0.04,
-        "normal_strength": 0.06,
+        "env_strength": 0.22,
+        "normal_strength": 0.04,
         "aniso_strength": 0.0,
-        "height_strength": 0.85,
+        "height_strength": 1.00,
     },
     "pad": {
         "roughness": 0.86,
@@ -1420,42 +1420,212 @@ DEFAULT_SHADER_PROFILES: dict[str, dict[str, float]] = {
         "height_strength": 0.65,
     },
     "wood": {
-        "roughness": 0.80,
-        "specular": 0.14,
-        "f0": 0.035,
+        "roughness": 0.78,
+        "specular": 0.24,
+        "f0": 0.04,
         "metallic": 0.0,
         "rim_sheen": 0.0,
         "rim_power": 3.0,
-        "env_strength": 0.03,
-        "normal_strength": 0.10,
+        "env_strength": 0.06,
+        "normal_strength": 0.06,
         "aniso_strength": 0.0,
-        "height_strength": 0.85,
+        "height_strength": 1.00,
     },
     "painted_metal": {
-        "roughness": 0.50,
-        "specular": 0.85,
-        "f0": 0.05,
-        "metallic": 0.25,
+        "roughness": 0.36,
+        "specular": 1.35,
+        "f0": 0.065,
+        "metallic": 0.32,
         "rim_sheen": 0.0,
         "rim_power": 3.0,
-        "env_strength": 0.30,
+        "env_strength": 0.68,
         "normal_strength": 0.02,
+        "aniso_strength": 0.0,
+        "height_strength": 1.05,
+    },
+    "hide": {
+        "roughness": 0.52,
+        "specular": 0.65,
+        "f0": 0.045,
+        "metallic": 0.0,
+        "rim_sheen": 0.18,
+        "rim_power": 2.8,
+        "env_strength": 0.22,
+        "normal_strength": 0.06,
         "aniso_strength": 0.0,
         "height_strength": 0.95,
     },
-    "hide": {
-        "roughness": 0.62,
-        "specular": 0.38,
-        "f0": 0.04,
-        "metallic": 0.0,
-        "rim_sheen": 0.08,
-        "rim_power": 3.2,
-        "env_strength": 0.10,
-        "normal_strength": 0.12,
-        "aniso_strength": 0.0,
-        "height_strength": 0.85,
-    },
 }
+
+
+MICRO_HEIGHT_MATERIALS = frozenset({"fur", "leather", "cloth", "rubber", "wood", "hide"})
+
+
+def generate_material_micro_height(
+    gen_name: str,
+    shapes: list[dict],
+    region_map: np.ndarray,
+    region_id: int,
+    seed_key: str,
+    unpadded_region_map: np.ndarray | None = None,
+) -> np.ndarray | None:
+    """Synthesise deterministic, band-limited procedural micro-relief height for a material region.
+
+    Returns a float32 array in signed height-delta units (0.0 = flat 128 in aux.r),
+    feathered smoothly at polygon/region edges, or None for smooth/flat materials
+    (polished_metal, metal, painted_metal, gloss, none, pad) that must remain 100% flat.
+    """
+    if gen_name not in MICRO_HEIGHT_MATERIALS:
+        return None
+
+    h, w = region_map.shape
+    active = region_map == region_id
+    out = np.zeros((h, w), dtype=np.float32)
+    if not np.any(active) or not shapes:
+        return out
+
+    unit_1024 = min(w, h) / 1024.0
+    unit_512 = min(w, h) / 512.0
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+
+    for idx, s in enumerate(shapes):
+        smask = s["mask"]
+        if not np.any(smask):
+            continue
+        p = s["params"]
+        strength = float(p.get("strength", 1.0))
+        if strength <= 0.0:
+            continue
+
+        ys, xs = np.where(smask)
+        y0, y1 = int(ys.min()), int(ys.max()) + 1
+        x0, x1 = int(xs.min()), int(xs.max()) + 1
+        sx = xx[y0:y1, x0:x1]
+        sy = yy[y0:y1, x0:x1]
+        sub_m = smask[y0:y1, x0:x1]
+
+        if gen_name == "fur":
+            angle = float(p.get("flow_deg", 90.0))
+            s_len = max(3.5, float(p.get("strand_length", 16.0)) * unit_1024)
+            s_wid = max(1.8, float(p.get("strand_width", 2.8)) * unit_1024)
+            warp = float(p.get("warp_amp", 1.8)) * unit_1024
+            s_base = seed_from(seed_key, "fur", s["name"], str(idx))
+            fine = _fbm_aniso(
+                sx, sy, angle,
+                scale_along=s_len,
+                scale_across=s_wid,
+                seed=s_base,
+                warp_amp=warp,
+                warp_scale=max(10.0, s_len * 1.4),
+            )
+            mid = _fbm_aniso(
+                sx, sy, angle + 2.0,
+                scale_along=s_len * 1.5,
+                scale_across=s_wid * 1.9,
+                seed=s_base ^ 0x1F2E3D4C,
+                warp_amp=warp * 1.15,
+                warp_scale=max(12.0, s_len * 1.8),
+            )
+            field = _normalize_in_mask(0.62 * fine + 0.38 * mid, sub_m)
+            amp, clip_lim = 0.24, 0.32
+        elif gen_name == "leather":
+            cell_px = max(2.6, float(p.get("grain_size", 5.5)) * max(unit_1024, 0.35))
+            s_base = seed_from(seed_key, "leather", s["name"], str(idx))
+            fine_pebble = _voronoi_pebble(sx, sy, cell_px=cell_px, seed=s_base, jitter=0.88)
+            sub_pebble = _voronoi_pebble(sx, sy, cell_px=cell_px * 1.85, seed=s_base ^ 0xA1B2, jitter=0.84)
+            field = _normalize_in_mask(0.72 * fine_pebble + 0.28 * sub_pebble, sub_m)
+            amp, clip_lim = 0.16, 0.22
+        elif gen_name == "cloth":
+            angle = float(p.get("flow_deg", 0.0))
+            period = max(2.8, float(p.get("weave_period", 4.6)) * max(unit_512, 0.5))
+            fold_w = float(p.get("fold_weight", 0.30))
+            s_base = seed_from(seed_key, "cloth", s["name"], str(idx))
+            rad = math.radians(angle)
+            ca, sa = math.cos(rad), math.sin(rad)
+            u_rot = sx * ca + sy * sa
+            v_rot = -sx * sa + sy * ca
+            warp_c = np.cos(2.0 * math.pi * u_rot / period)
+            weft_c = np.cos(2.0 * math.pi * v_rot / period)
+            twill_c = np.cos(2.0 * math.pi * (u_rot + v_rot) / (period * 1.5))
+            slub = 0.78 + 0.22 * _value_noise(
+                sx / (18.0 * max(unit_512, 0.5)),
+                sy / (18.0 * max(unit_512, 0.5)),
+                24, 24,
+                s_base ^ 0x11,
+            )
+            weave = (0.38 * warp_c + 0.32 * weft_c + 0.30 * twill_c) * slub
+            if fold_w > 0.0:
+                folds = _fbm_aniso(
+                    sx, sy, angle + 5.0,
+                    scale_along=62.0 * max(unit_512, 0.5),
+                    scale_across=24.0 * max(unit_512, 0.5),
+                    seed=s_base ^ 0x4455,
+                    warp_amp=8.0 * max(unit_512, 0.5),
+                    warp_scale=44.0 * max(unit_512, 0.5),
+                )
+                combined = (1.0 - fold_w) * weave + fold_w * folds
+            else:
+                combined = weave
+            field = _normalize_in_mask(combined, sub_m)
+            amp, clip_lim = 0.12, 0.18
+        elif gen_name == "rubber":
+            cell_px = max(2.5, float(p.get("grain_size", 4.5)) * max(unit_1024, 0.35))
+            s_base = seed_from(seed_key, "rubber", s["name"], str(idx))
+            stipple = _voronoi_pebble(sx, sy, cell_px=cell_px, seed=s_base, jitter=0.90)
+            tread_period = float(p.get("tread_period", 0.0))
+            if tread_period > 0.0:
+                rad = math.radians(float(p.get("flow_deg", 0.0)))
+                coord = sx * math.cos(rad) + sy * math.sin(rad)
+                tp = max(5.0, tread_period * max(unit_1024, 0.35))
+                tread = np.cos(2.0 * math.pi * coord / tp)
+                combined = 0.55 * stipple + 0.45 * np.tanh(tread * 1.6)
+            else:
+                combined = stipple
+            field = _normalize_in_mask(combined, sub_m)
+            amp, clip_lim = 0.16, 0.24
+        elif gen_name == "wood":
+            angle = float(p.get("flow_deg", 0.0))
+            g_len = max(10.0, float(p.get("grain_length", 46.0)) * max(unit_512, 0.45))
+            g_wid = max(2.2, float(p.get("grain_width", 4.2)) * max(unit_512, 0.45))
+            warp = float(p.get("ring_warp", 5.0)) * max(unit_512, 0.45)
+            s_base = seed_from(seed_key, "wood", s["name"], str(idx))
+            fibres = _fbm_aniso(
+                sx, sy, angle,
+                scale_along=g_len,
+                scale_across=g_wid,
+                seed=s_base,
+                warp_amp=warp,
+                warp_scale=max(16.0, g_len * 0.9),
+            )
+            rad = math.radians(angle)
+            across = -sx * math.sin(rad) + sy * math.cos(rad)
+            rings = np.sin(2.0 * math.pi * (across + fibres * warp * 0.8) / max(6.0, g_wid * 3.8))
+            field = _normalize_in_mask(0.68 * fibres + 0.32 * rings, sub_m)
+            amp, clip_lim = 0.20, 0.28
+        else:  # hide
+            cell_px = max(2.8, float(p.get("scale_size", 9.0)) * max(unit_1024, 0.40))
+            macro_w = float(p.get("mottle_weight", 0.18))
+            s_base = seed_from(seed_key, "hide", s["name"], str(idx))
+            coarse = _voronoi_pebble(sx, sy, cell_px=cell_px, seed=s_base, jitter=0.82)
+            fine = _voronoi_pebble(sx, sy, cell_px=max(2.2, cell_px * 0.48), seed=s_base ^ 0x61A7, jitter=0.90)
+            grain = 0.68 * coarse + 0.32 * fine
+            if macro_w > 0.0:
+                ms = max(12.0, cell_px * 3.5)
+                mpu = max(4, int(round(w / ms)))
+                mpv = max(4, int(round(h / ms)))
+                mottle = _value_noise(sx / ms, sy / ms, mpu, mpv, s_base ^ 0x91D3)
+                grain = (1.0 - macro_w) * grain + macro_w * (0.5 + 0.5 * mottle)
+            field = _normalize_in_mask(grain, sub_m)
+            amp, clip_lim = 0.18, 0.26
+
+        out[y0:y1, x0:x1][sub_m] = np.clip(field[sub_m] * (amp * strength), -clip_lim, clip_lim)
+
+    unpad_active = (unpadded_region_map == region_id) if unpadded_region_map is not None else active
+    default_fade = float(GENERATORS[gen_name].params["edge_fade_px"].default)
+    fade = _compute_edge_fade(active, unpad_active, shapes, default_fade, unit_1024)
+    out = out * fade
+    out[~active] = 0.0
+    return out
 
 
 def generate_fur_root_height(
@@ -1464,33 +1634,11 @@ def generate_fur_root_height(
     region_id: int,
     seed_key: str,
 ) -> np.ndarray:
-    """Synthesise subtle fine strand-root micro-height in [-0.14, 0.14] for fur root darkening."""
-    h, w = region_map.shape
-    out = np.zeros((h, w), dtype=np.float32)
-    unit = min(w, h) / 1024.0
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    for idx, s in enumerate(shapes):
-        smask = s["mask"]
-        if not np.any(smask):
-            continue
-        p = s["params"]
-        angle = float(p.get("flow_deg", 90.0))
-        s_len = max(3.5, float(p.get("strand_length", 16.0)) * unit)
-        s_wid = max(1.5, float(p.get("strand_width", 2.8)) * unit)
-        warp = float(p.get("warp_amp", 1.8)) * unit
-        s_base = seed_from(seed_key, "fur", s["name"], str(idx))
-        ys, xs = np.where(smask)
-        y0, y1 = int(ys.min()), int(ys.max()) + 1
-        x0, x1 = int(xs.min()), int(xs.max()) + 1
-        sub_m = smask[y0:y1, x0:x1]
-        fine = _fbm_aniso(
-            xx[y0:y1, x0:x1], yy[y0:y1, x0:x1], angle,
-            scale_along=s_len, scale_across=s_wid, seed=s_base,
-            warp_amp=warp, warp_scale=max(10.0, s_len * 1.4),
-        )
-        fine = _normalize_in_mask(fine, sub_m)
-        out[y0:y1, x0:x1][sub_m] = np.clip(fine[sub_m] * 0.08, -0.14, 0.14)
-    return out
+    """Thin wrapper returning directional short-fur micro-height."""
+    res = generate_material_micro_height("fur", shapes, region_map, region_id, seed_key)
+    if res is None:
+        return np.zeros(region_map.shape, dtype=np.float32)
+    return res
 
 
 def resolve_material(

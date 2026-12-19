@@ -373,18 +373,18 @@ fields inherit strictly validated defaults from the named material's generator (
 
 | Material | Default look | Key defaults (`roughness`, `specular`, `metallic`, `rim_sheen`, `env_strength`, `normal_strength`, `aniso_strength`, `height_strength`) |
 |---|---|---|
-| `fur` | Fine fur strands drawn in the layer, matte shading with a soft outline rim | `0.84, 0.14, 0.0, 0.72 (power 2.1), 0.0, 0.0, 0.72, 0.25` |
-| `leather` | Broad satin dielectric specular + subtle micro-pebble normal relief + crisp stitched feature relief | `0.42, 1.25 (f0 0.058), 0.0, 0.0, 0.52, 0.10, 0.0, 0.0, 0.0, 1.05` |
-| `cloth` | Soft matte woven fabric with gentle wrap | `0.94, 0.02, 0.0, 0.12 (power 3.6), 0.0, 0.0, 0.0, 0.10, 0.0, 0.85` |
-| `metal` | Brushed metallic specular with anisotropic sheen along brush flow | `0.32, 1.35, 0.92, 0.0, 1.25, 0.02, 0.0, 0.0, 0.35, 0.95` |
-| `polished_metal` | Smooth mirror-like chromed metal with sliding runtime sky/ground reflection bands (zero colour grain) | `0.16, 1.60, 0.96, 0.0, 1.45, 0.0, 0.0, 0.0, 0.0, 1.00` |
-| `gloss` | Sharp glossy dielectric catchlight + upper-sky sheen (eyes, lenses) | `0.10, 1.65 (f0 0.075), 0.0, 0.0, 0.85, 0.0, 0.0, 0.0, 0.0, 0.85` |
-| `rubber` | Dull low-sheen rubber | `0.78, 0.14, 0.0, 0.0, 0.04, 0.06, 0.0, 0.0, 0.0, 0.85` |
-| `pad` | Soft matte pad | `0.86, 0.08, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.65` |
-| `wood` | Dry matte-satin timber with subtle grain normal relief | `0.80, 0.14, 0.0, 0.0, 0.03, 0.10, 0.0, 0.0, 0.0, 0.85` |
-| `painted_metal` | Non-directional satin enamel / powder-coated metal (contrasts cleanly with bare `polished_metal` / `metal`) | `0.50, 0.85 (f0 0.05), 0.25, 0.0, 0.30, 0.02, 0.0, 0.0, 0.0, 0.95` |
-| `hide` | Organic dual-scale mottled hide / scaled skin with subtle biological sheen | `0.62, 0.38, 0.0, 0.08 (power 3.2), 0.10, 0.12, 0.0, 0.08, 0.0, 0.85` |
-| `none` | Untouched neutral diffuse | `0.90, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.60` |
+| `fur` | Short directional fur micro-relief in `aux.r`, soft diffuse shading with strong outline rim sheen | `0.86, 0.10 (f0 0.025), 0.0, 0.92 (power 2.0), 0.0, 0.0, 0.0, 0.65` |
+| `leather` | Clear satin dielectric highlight + subtle Voronoi pebble micro-relief + crisp stitched feature relief | `0.36, 1.45 (f0 0.065), 0.0, 0.0, 0.72, 0.04, 0.0, 1.10` |
+| `cloth` | Soft matte woven fabric with twill/drape micro-relief and gentle rim wrap | `0.96, 0.02 (f0 0.02), 0.0, 0.28 (power 2.6), 0.0, 0.0, 0.0, 0.90` |
+| `metal` | Brushed metallic specular with anisotropic sheen along brush flow (flat `aux.r` on plain areas) | `0.28, 1.45, 0.92, 0.0, 1.30, 0.02, 0.45, 1.00` |
+| `polished_metal` | Smooth mirror-like chromed metal with sliding runtime sky/ground reflection bands (zero colour grain, flat `aux.r`) | `0.16, 1.60, 0.96, 0.0, 1.45, 0.0, 0.0, 1.00` |
+| `gloss` | Sharp glossy dielectric catchlight + upper-sky sheen (eyes, lenses; flat `aux.r`) | `0.08, 1.85 (f0 0.085), 0.0, 0.0, 1.15, 0.0, 0.0, 0.85` |
+| `rubber` | Semi-matte vulcanised rubber with subtle stipple/tread micro-relief | `0.58, 0.55 (f0 0.048), 0.0, 0.0, 0.22, 0.04, 0.0, 1.00` |
+| `pad` | Soft matte pad (flat `aux.r`) | `0.86, 0.08, 0.0, 0.0, 0.0, 0.0, 0.0, 0.65` |
+| `wood` | Dry matte-satin timber with directional fibrous grain micro-relief | `0.78, 0.24, 0.0, 0.0, 0.06, 0.06, 0.0, 1.00` |
+| `painted_metal` | Satin enamel / powder-coated metal contrasting cleanly with bare `polished_metal` / `metal` (flat `aux.r`) | `0.36, 1.35 (f0 0.065), 0.32, 0.0, 0.68, 0.02, 0.0, 1.05` |
+| `hide` | Organic dual-scale mottled hide / scaled skin with subtle biological sheen and micro-relief | `0.52, 0.65 (f0 0.045), 0.0, 0.18 (power 2.8), 0.22, 0.06, 0.0, 0.95` |
+| `none` | Untouched neutral diffuse (flat `aux.r`) | `0.90, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.60` |
 
 An optional shader preset JSON (`--shader-preset <file.json>` in `detail_recipe.py`) can override any subset of the
 per-generator shader defaults cleanly in data (`generator default -> preset -> material.shader -> region.shader`); when
@@ -412,10 +412,12 @@ plain JSON list of UV triangles per texture (exported by each game's thin geomet
   detail layers' scale by default (configurable via `--mask-scale`, e.g. `1` or `4`) with background-only `pad_uv`
   dilation and no mipmaps.
 - `aux/<hash>.png` (optional): compact 2-channel `LA` PNG (uploaded as `RG8_UNORM` on the GPU, halving VRAM while keeping
-  full height/border sharpness) carrying drawn-feature / fur-root height (`L` / GPU `R`, `128` = flat) and a soft
-  region-border interior flag (`A` / GPU `G`, `255` deep inside a region, `0` within 2 texels of a boundary between
-  different regions). Polygon `bezel` / `panel_edge` / `strap_edge` features accept `"closed": false` for open borders
-  along mirrored UV seams.
+  full height/border sharpness) carrying signed height (`L` / GPU `R`, `128` = flat) and a soft region-border interior
+  flag (`A` / GPU `G`, `255` deep inside a region, `0` within 2 texels of a boundary between different regions). Vector
+  `features` always take priority in `L`; on plain areas, `generate_material_micro_height()` populates deterministic,
+  band-limited, edge-feathered micro-relief for `fur`, `leather`, `cloth`, `rubber`, `wood`, and `hide`, while
+  `polished_metal`, `metal`, `painted_metal`, `gloss`, `none`, and `pad` remain 100 % flat (`128`). Polygon `bezel` /
+  `panel_edge` / `strap_edge` features accept `"closed": false` for open borders along mirrored UV seams.
 
 On the GPU, every region entry packs into three `vec4` values (48 bytes, `std430`, `vec4 uRegMat[768]`, 12 KB):
 

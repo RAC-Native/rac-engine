@@ -665,7 +665,9 @@ class DetailLayersTest(unittest.TestCase):
             self.assertEqual(by_name["chrome"]["normal_strength"], 0.0)
             self.assertGreater(by_name["chrome"]["height_strength"], 0.8)
             self.assertNotIn("fur_weight", by_name["plush"])
-            self.assertGreater(by_name["plush"]["aniso_strength"], 0.4)
+            self.assertEqual(by_name["plush"]["aniso_strength"], 0.0)
+            self.assertGreater(by_name["plush"]["rim_sheen"], 0.8)
+            self.assertGreater(by_name["plush"]["height_strength"], 0.5)
 
             # Reject unknown feature kind cleanly.
             bad_spec = json.loads(spec_p.read_text(encoding="utf-8"))
@@ -742,6 +744,151 @@ class DetailLayersTest(unittest.TestCase):
                 self.assertEqual(im.mode, "RGB")
                 self.assertGreater(im.size[0], 512)
                 self.assertGreater(im.size[1], 256)
+
+    def test_material_micro_height_and_shader_separation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Synthetic swatch board covering flat and micro-relief materials plus vector features.
+            spec = {
+                "name": "Synthetic Material Board",
+                "game": "skintest",
+                "character": "swatch",
+                "textures": {
+                    "fedcba9876543210": {
+                        "label": "board",
+                        "base_size": [64, 64],
+                        "scale": 4,
+                        "filter": "bilinear",
+                        "pad_uv": 0.008,
+                        "regions": [
+                            {"id": 1, "name": "polished", "material": "polished_metal"},
+                            {"id": 2, "name": "brushed", "material": "metal"},
+                            {"id": 3, "name": "enamel", "material": "painted_metal"},
+                            {"id": 4, "name": "lens", "material": "gloss"},
+                            {"id": 5, "name": "fur_patch", "material": "fur"},
+                            {"id": 6, "name": "leather_patch", "material": "leather"},
+                            {"id": 7, "name": "cloth_patch", "material": "cloth"},
+                            {"id": 8, "name": "rubber_patch", "material": "rubber"},
+                            {"id": 9, "name": "wood_patch", "material": "wood"},
+                            {"id": 10, "name": "hide_patch", "material": "hide"},
+                            {"id": 11, "name": "pad_patch", "material": "pad"},
+                            {"id": 12, "name": "plain_none", "material": "none"},
+                        ],
+                        "shapes": [
+                            {"name": "s_polished", "region": "polished", "rect": [0.02, 0.02, 0.23, 0.30]},
+                            {"name": "s_brushed", "region": "brushed", "rect": [0.27, 0.02, 0.48, 0.30]},
+                            {"name": "s_enamel", "region": "enamel", "rect": [0.52, 0.02, 0.73, 0.30]},
+                            {"name": "s_lens", "region": "lens", "rect": [0.77, 0.02, 0.98, 0.30]},
+                            {"name": "s_fur", "region": "fur_patch", "params": {"flow_deg": 90.0}, "rect": [0.02, 0.35, 0.23, 0.63]},
+                            {"name": "s_leather", "region": "leather_patch", "rect": [0.27, 0.35, 0.48, 0.63]},
+                            {"name": "s_cloth", "region": "cloth_patch", "rect": [0.52, 0.35, 0.73, 0.63]},
+                            {"name": "s_rubber", "region": "rubber_patch", "params": {"tread_period": 12.0}, "rect": [0.77, 0.35, 0.98, 0.63]},
+                            {"name": "s_wood", "region": "wood_patch", "params": {"flow_deg": 0.0}, "rect": [0.02, 0.68, 0.23, 0.96]},
+                            {"name": "s_hide", "region": "hide_patch", "rect": [0.27, 0.68, 0.48, 0.96]},
+                            {"name": "s_pad", "region": "pad_patch", "rect": [0.52, 0.68, 0.73, 0.96]},
+                            {"name": "s_none", "region": "plain_none", "rect": [0.77, 0.68, 0.98, 0.96]},
+                        ],
+                        "features": [
+                            {
+                                "name": "fur_deep_seam",
+                                "kind": "seam",
+                                "points": [[0.06, 0.49], [0.19, 0.49]],
+                                "width": 0.014,
+                                "depth": -0.80,
+                            },
+                            {
+                                "name": "leather_rivet",
+                                "kind": "rivet",
+                                "positions": [[0.375, 0.49]],
+                                "radius": 0.020,
+                                "depth": 0.85,
+                            },
+                        ],
+                    }
+                },
+            }
+            spec_p = root / "board.json"
+            spec_p.write_text(json.dumps(spec), encoding="utf-8")
+
+            mat1 = root / "mat1"
+            mat2 = root / "mat2"
+            m1_p = detail_recipe.build_materials_bundle([spec_p], mat1)
+            m2_p = detail_recipe.build_materials_bundle([spec_p], mat2)
+
+            # Determinism of materials.json and aux PNG.
+            self.assertEqual(m1_p.read_bytes(), m2_p.read_bytes())
+            self.assertEqual(
+                (mat1 / "aux/fedcba9876543210.png").read_bytes(),
+                (mat2 / "aux/fedcba9876543210.png").read_bytes(),
+            )
+
+            manifest = json.loads(m1_p.read_text(encoding="utf-8"))
+            tex_m = manifest["textures"]["fedcba9876543210"]
+            mask = np.asarray(Image.open(mat1 / tex_m["mask"]))
+            aux = np.asarray(Image.open(mat1 / tex_m["aux"]))
+            height_u8 = aux[..., 0]
+
+            # Flat materials MUST remain 100% flat (128) on plain areas.
+            for rid, name in (
+                (1, "polished_metal"),
+                (2, "metal"),
+                (3, "painted_metal"),
+                (4, "gloss"),
+                (11, "pad"),
+                (12, "none"),
+            ):
+                vals = height_u8[mask == rid]
+                self.assertTrue(np.all(vals == 128), f"{name} (region {rid}) must stay flat 128, got {np.unique(vals)}")
+                self.assertIsNone(
+                    detail_materials.generate_material_micro_height(name, [], mask, rid, "fedcba9876543210")
+                )
+
+            # Relief materials populate clean, band-limited micro-height centered near 128.
+            for rid, name, max_dev in (
+                (5, "fur", 40),
+                (6, "leather", 28),
+                (7, "cloth", 24),
+                (8, "rubber", 30),
+                (9, "wood", 36),
+                (10, "hide", 33),
+            ):
+                # Sample interior away from the two placed vector features.
+                ys, xs = np.where(mask == rid)
+                # Exclude the feature band around v=0.49 (y ~ 125) for fur (5) and leather (6).
+                if rid in (5, 6):
+                    keep = np.abs(ys - int(0.49 * 256)) > 16
+                    ys, xs = ys[keep], xs[keep]
+                vals = height_u8[ys, xs].astype(np.float32)
+                self.assertGreater(float(vals.std()), 3.0, f"{name} micro-height should have visible relief")
+                self.assertLess(abs(float(vals.mean()) - 128.0), 6.0, f"{name} micro-height should stay zero-centered")
+                self.assertLessEqual(float(np.max(np.abs(vals - 128.0))), float(max_dev), f"{name} exceeded amplitude clip")
+
+            # Vector features inside fur & leather MUST take priority (never overwritten by micro-height).
+            seam_h = int(height_u8[int(0.49 * 256), int(0.125 * 256)])
+            rivet_h = int(height_u8[int(0.49 * 256), int(0.375 * 256)])
+            self.assertLess(seam_h, 60, f"vector seam in fur was overwritten (got {seam_h})")
+            self.assertGreater(rivet_h, 200, f"vector rivet in leather was overwritten (got {rivet_h})")
+
+            # Compatibility wrapper generate_fur_root_height matches generate_material_micro_height('fur', ...).
+            fur_shapes = [{"name": "s_fur", "mask": mask == 5, "params": {"flow_deg": 90.0}}]
+            h_wrap = detail_materials.generate_fur_root_height(fur_shapes, mask, 5, "fedcba9876543210")
+            h_gen = detail_materials.generate_material_micro_height("fur", fur_shapes, mask, 5, "fedcba9876543210")
+            self.assertIsNotNone(h_gen)
+            self.assertTrue(np.array_equal(h_wrap, h_gen))
+
+            # Verify calibrated shader profile separation (polished_metal unchanged).
+            by_name = {r["name"]: r["shader"] for r in tex_m["regions"]}
+            self.assertEqual(by_name["polished"], {
+                "roughness": 0.16, "specular": 1.6, "f0": 0.04, "metallic": 0.96,
+                "rim_sheen": 0.0, "rim_power": 3.0, "env_strength": 1.45,
+                "normal_strength": 0.0, "aniso_strength": 0.0, "height_strength": 1.0,
+            })
+            self.assertLess(by_name["lens"]["roughness"], by_name["polished"]["roughness"])
+            self.assertGreater(by_name["leather_patch"]["specular"], by_name["rubber_patch"]["specular"])
+            self.assertGreater(by_name["rubber_patch"]["specular"], by_name["cloth_patch"]["specular"])
+            self.assertGreater(by_name["fur_patch"]["rim_sheen"], by_name["cloth_patch"]["rim_sheen"])
+            self.assertEqual(by_name["fur_patch"]["aniso_strength"], 0.0)
+            self.assertGreater(by_name["brushed"]["aniso_strength"], 0.4)
 
 
 if __name__ == "__main__":
