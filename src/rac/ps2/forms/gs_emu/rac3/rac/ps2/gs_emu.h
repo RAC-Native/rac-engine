@@ -138,6 +138,10 @@ struct DrawState {
     uint64_t xyoffset = 0;  // (host) XYOFFSET of the context: the kicked X / Y are the vertices' x / y x 16 + its x / y
 };
 
+// orig: (none) (host) the drawing state a primitive kicked with the registers `r` (0x80 of them) would have (PRIM's or PRMODE's,
+// the context's registers)
+DrawState draw_state(const uint64_t* r);
+
 // A texture as the local memory held it when a primitive sampled it (TEX0's size, CLUT and
 // TEXA applied, RGBA with the raw alpha): the memory is rewritten during a frame (the same
 // blocks reused by later uploads), so a texture is read at its draw, as the GS does.
@@ -145,6 +149,7 @@ struct TexImage {
     uint64_t id = 0;  // unique per decode
     int w = 0, h = 0;
     std::vector<uint32_t> px;
+    bool absent = false;  // (host) a mip level the game did not load, stood in for (Gs::set_absent_levels): not the memory's
 };
 
 // (host) An MRP batch (a Primitive of type 9): the triangles a VU1 program's kicks would have made, drawn by the host's
@@ -213,6 +218,8 @@ struct Primitive {
     // (host, M8: src/render/hud_wide.h, Gs::set_stream_hud) the element it was drawn by: the HUD block's 1 left side (a HUD wider than
     // 4:3), 2 right side, 3 middle; 5 the frame's 3D section; 0 none; `hud_id` the element's note (testing: RAC3_HUD_LOG)
     uint8_t hud = 0;
+    // (host) made inside a kept span (Gs::DrySpan::keep): its tag
+    uint8_t world = 0;
     uint32_t fx_id = 0;
     DrawState st;
     VertList v;  // 2 (line, sprite) or 3 (triangle) (M36: held in the primitive)
@@ -231,7 +238,7 @@ struct Primitive {
 class Gs {
 public:
     Gs();
-    void reset_frame() { prims_.clear(); tag_left_ = 0; fx_mark_ = SIZE_MAX; moby_mark_ = SIZE_MAX; fx_external_ = false; scr_prim_ = -1; hud_marked_ = false; }
+    void reset_frame() { run_at_ = 0; prims_.clear(); tag_left_ = 0; fx_mark_ = SIZE_MAX; moby_mark_ = SIZE_MAX; fx_external_ = false; scr_prim_ = -1; hud_marked_ = false; }
     // Host: the frame the game draws into (block `bp`, `bw` x 64 pixels wide, `h` rows, CT32; bw 0: none). The GS
     // replica draws no pixels into its memory (the host draws its primitives), so an IMAGE transfer into the frame - the game
     // putting a stored picture back as the frame, the Vendor's screens (0x2a0fc8) - is kept as a primitive of type 7 in the
@@ -261,11 +268,17 @@ public:
     // and its DIRECT packets taken as usual (the registers, the uploads, the programs run) - but its primitives (the DIRECT packets' and
     // the programs' kicks) are the host's: none made; the picture of each textured kick's TEX0 (texture_at_kick, level 0) recorded in its
     // mark's textures, a TEX0 again only when its picture changed
+    // `keep` (Deadlocked's tfrag check): not dry at all - taken as usual -, only its mark made and the primitives its codes make
+    // marked (Primitive::world = `tag`); with `pictures` (Deadlocked's sky check) its textured kicks' pictures recorded in its mark as
+    // a `gif` span's are, its primitives still made
     struct DrySpan {
         uint32_t first = 0, end = 0;
         uint32_t mark = 0;
         bool dbuf = false;
         bool gif = false;
+        bool keep = false;
+        bool pictures = false;
+        uint8_t tag = 0;
     };
     void set_stream_dry(std::vector<DrySpan> spans) { dry_spans_ = std::move(spans); }
     uint64_t dry_bytes() const { return dry_bytes_; }
@@ -360,7 +373,17 @@ public:
     const std::vector<Primitive>& primitives() const { return prims_; }
     // (host, the pipelined frame: src/host/gs_display.h) the frame's primitives handed over: swapped with `out`'s (empty, its
     // capacity reused), the replica's list left empty for reset_frame
-    void take_primitives(std::vector<Primitive>& out) { prims_.swap(out); }
+    void take_primitives(std::vector<Primitive>& out) { run_at_ = 0; prims_.swap(out); }
+    // (host, Deadlocked's GPU renderer) consecutive triangles of one state kicked into one primitive (type 3, 3 n vertices), for a
+    // host that only draws them; end_run: the ones so far were drawn, the next triangle starts a primitive of its own. Off by default.
+    void set_runs(bool on) { runs_ = on; run_at_ = 0; }
+    void end_run() { run_at_ = 0; }
+    // (host, Deadlocked) a mip level whose base is block 0 - the displayed frame's memory, never a texture's: how that game marks a
+    // level it did not stream in - stood in for by the next level, loaded, its texels repeated (absent_level). Off by default: the
+    // memory's, as the GS reads it. RAC_ENV("GS_ABSENT")=0 turns it off again.
+    void set_absent_levels(bool on) { absent_on_ = on; }
+    // (host, Deadlocked) the `gif` spans' kicks that make no primitive record their mip levels' pictures in the mark too. Off by default.
+    void set_dry_mip_pictures(bool on) { dry_mips_ = on; }
     // (host, the MRP) a batch (HostBatch, type 9) where the next kicked primitive would go, marked as a VU1 kick's of the
     // program started last (Primitive::vu, vu_start; moby / sub / fx as a kicked primitive's)
     void add_host_batch(std::shared_ptr<const HostBatch> b, bool twin = false);
@@ -379,6 +402,8 @@ public:
         no_prims_ = false;
     }
     const uint64_t* regs() const { return regs_; }
+    // (host, Deadlocked's state replica: a Gs of its own) the registers set as `r` holds them
+    void set_regs(const uint64_t* r) { std::copy(r, r + 0x80, regs_); }
     // (host, testing: the MRP's check of the state gif_state_only leaves) the GIF and GS register state: the registers, the
     // vertex in progress and the vertex queue, the GIF tag in progress
     struct RegState {
@@ -456,6 +481,7 @@ private:
     std::vector<DrySpan> dry_spans_;     // (set_stream_dry: the next vif1_stream call's)
     std::shared_ptr<WorldMark> dry_mark_;  // (the last mark of a `dbuf` / `gif` span: the TEX0s' pictures go to it)
     WorldMark* gif_dry_ = nullptr;         // (a `gif` span's DIRECT being taken: its kicks' pictures go to this mark, no primitive)
+    bool gif_draw_ = false;                // (gif_dry_'s span a `pictures` one: its primitives made too)
     uint64_t dry_gif_kicks_ = 0, dry_tex_changed_ = 0;
     void dry_picture(WorldMark& m, uint64_t tex0);
     bool in_gif_span() const;
@@ -480,6 +506,7 @@ private:
     uint32_t vif_cl_ = 1, vif_wl_ = 1;
     bool no_prims_ = false;   // (gif_state_only) the registers written, no primitive made
     bool twin_kicks_ = false;  // (set_twin_kicks)
+    void (*gif_out_)(const uint8_t*, uint32_t, bool, uint32_t) = nullptr;  // (set_gif_out)
     bool vu_kick_ = false;    // the GIF data being read comes from the VU1 (path 1)
     bool moby_kick_ = false;  // the GIF data comes from the moby VU1 program
     uint64_t gen_ = 0;
@@ -527,10 +554,17 @@ private:
     size_t hud_at_ = 0;
     uint8_t hud_now_ = 0;             // (the DIRECT packet being taken: its HUD element's side and note)
     uint32_t hud_id_ = 0;
+    uint8_t world_now_ = 0;  // (a kept span's tag, while its codes are taken)
     size_t fx_mark_ = SIZE_MAX;
     size_t moby_mark_ = SIZE_MAX;
     const FxRange* fx_tag(uint32_t addr, uint8_t sub) const;
 public:
+    // (host, Deadlocked) the GIF packets of vif1_stream handed to `out` in their order instead of drawn at once (nullptr, the
+    // default: drawn): the GS on another thread than VIF1 and the VU1. `vu`: kicked by the program started at `start`. gif_packet
+    // draws one there
+    using GifOut = void (*)(const uint8_t* data, uint32_t qwc, bool vu, uint32_t start);
+    void set_gif_out(GifOut out) { gif_out_ = out; }
+    void gif_packet(const uint8_t* data, uint32_t qwc, bool vu, uint32_t start);
     void set_moby_kick(bool mk) { moby_kick_ = mk; }
     bool moby_kick() const { return moby_kick_; }
 private:
@@ -572,6 +606,14 @@ private:
         std::shared_ptr<const TexImage> mip_tex[3];
     };
     TexMemo tex_memo_;
+    // (set_absent_levels) a level not loaded, stood in for by the next one's texels: (that one's id, its size) -> the picture
+    std::shared_ptr<const TexImage> absent_level(const std::shared_ptr<const TexImage>& next, uint64_t tex0);
+    std::unordered_map<std::pair<uint64_t, uint64_t>, std::shared_ptr<const TexImage>, TexKeyHash> absent_;
+    bool absent_on_ = false;
+    bool dry_mips_ = false;  // (set_dry_mip_pictures)
+    bool runs_ = false;      // (set_runs)
+    size_t run_at_ = 0;      // the open run's index + 1 in prims_ (0 none): no state register written since with another value
+    uint64_t run_gen_ = 0;   // (the memory's count then)
     mutable TexStats tex_stats_;  // (taken by the drawing, RAC3_FRAME_PROF)
     uint64_t tex_ids_ = 0;
     // the writes that changed the local memory's bytes: [lo, hi) per run of changes, numbered
@@ -645,6 +687,34 @@ void set_join_hook(void (*hook)());
 using StoreImageHook = void (*)(uint32_t bp, uint32_t bw, uint32_t psm);
 void set_store_image_hook(StoreImageHook hook);
 StoreImageHook store_image_hook();
+// Host (Deadlocked's GPU renderer): called when a host -> local transfer starts (TRXDIR 0), with its destination rectangle
+// (BITBLTBUF's DBP / DBW / DPSM, TRXPOS's DSAX / DSAY, TRXREG's RRW / RRH), before any of its data: a renderer that holds that memory
+// as a frame draws what was kicked before and takes the data from the local memory before it draws there again. nullptr: none.
+using UploadHook = void (*)(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+void set_upload_hook(UploadHook hook);
+// Host: called when a host -> local transfer's last pixel is written (the one set_upload_hook's call announced): its bytes are all
+// in the local memory now, before any later primitive. nullptr: none.
+using UploadDoneHook = void (*)();
+void set_upload_done_hook(UploadDoneHook hook);
+// Host (Deadlocked): the local memory's depth formats read and written as their colour formats of the same size (Z32 CT32, Z24 CT24,
+// Z16 / Z16S CT16 / CT16S), for frames a renderer draws with a depth PSM. Off by default: a depth format is read as 32 bits.
+void set_depth_as_colour(bool on);
+// The local memory's bytes [first, second) a transfer's rectangle writes: from its blocks (the whole pages' rows, for the depth
+// formats), not wrapping past the memory's end
+std::pair<uint32_t, uint32_t> transfer_bytes(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+// The local memory's bytes [first, second) a texture (TEX0) may read: its pages in its own format, from its first block - whole
+// pages, a bound (the downloads' reckoning)
+inline std::pair<uint32_t, uint32_t> texture_bytes(uint64_t tex0) {
+    const uint32_t tbp = static_cast<uint32_t>(tex0 & 0x3fff), psm = static_cast<uint32_t>((tex0 >> 20) & 63);
+    const uint32_t tbw = static_cast<uint32_t>((tex0 >> 14) & 63);
+    const uint32_t tw = 1u << std::min(10u, static_cast<uint32_t>((tex0 >> 26) & 15)), th = 1u << std::min(10u, static_cast<uint32_t>((tex0 >> 30) & 15));
+    const bool t32 = psm == 0x00 || psm == 0x01 || psm == 0x1b || psm == 0x24 || psm == 0x2c || psm == 0x30 || psm == 0x31;
+    const bool t16 = psm == 0x02 || psm == 0x0a || psm == 0x32 || psm == 0x3a;
+    const uint32_t pw = t32 || t16 ? 64 : 128, ph = t32 ? 32 : t16 ? 64 : psm == 0x14 ? 128 : 64;
+    const uint32_t ppr = std::max(1u, tbw * 64 / pw);
+    const uint32_t lo = tbp * 256;
+    return {lo, lo + (((th + ph - 1) / ph - 1) * ppr + (tw + pw - 1) / pw) * 8192};
+}
 
 }  // namespace RAC_PS2_NS::gs
 

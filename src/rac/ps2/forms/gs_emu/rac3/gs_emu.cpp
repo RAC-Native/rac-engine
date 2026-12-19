@@ -106,6 +106,17 @@ float f32(uint32_t v) {
 uint32_t bits(uint64_t v, int lo, int n) { return static_cast<uint32_t>((v >> lo) & ((1ull << n) - 1)); }
 
 enum Psm : uint32_t { CT32 = 0, CT24 = 1, CT16 = 2, CT16S = 0xa, T8 = 0x13, T4 = 0x14, T8H = 0x1b, T4HL = 0x24, T4HH = 0x2c };
+// orig: (none) (host, set_depth_as_colour) a depth format's pixels as its colour format's of the same size (Z32 CT32, Z24 CT24, Z16 /
+// Z16S CT16 / CT16S): the frames a renderer draws with a depth PSM read and written with the same addressing it reads them by
+bool g_depth_as_colour = false;
+uint32_t ct_of(uint32_t psm) { return psm == 0x30 ? CT32 : psm == 0x31 ? CT24 : psm == 0x32 ? CT16 : psm == 0x3a ? CT16S : psm; }
+// (host) the renderer's hooks on the host -> local transfers (set_upload_hook, set_upload_done_hook)
+UploadHook g_upload_hook = nullptr;
+UploadDoneHook g_upload_done_hook = nullptr;
+// a transfer's last pixel written: its bytes all in the memory now
+void upload_done() {
+    if (g_upload_done_hook != nullptr) g_upload_done_hook();
+}
 }  // namespace
 
 Gs::Gs() : vram_(VRAM) {}
@@ -275,7 +286,7 @@ int upload_t8_mode() {
 }
 
 // orig: (none)
-// (host) `count` pixels of an upload in format PSM (CT32, CT16 / CT16S, T8, T4) from the transfer's position (xx, xy) of its
+// (host) `count` pixels of an upload in format PSM (CT32, CT24, CT16 / CT16S, T8, T4; T8H, T4HL, T4HH: a CT32 pixel's upper byte) from the transfer's position (xx, xy) of its
 // w x h area at (sx, sy): write_pixel's result for each, a row's run at a time; the bytes that changed widen [lo, hi). `simd`: T8's
 // rows by t8_run_simd (M37)
 template <uint32_t PSM>
@@ -289,7 +300,7 @@ void upload_rows(uint8_t* m, uint32_t dbp, uint32_t dbw, uint32_t sx, uint32_t s
         const uint32_t y = (sy + xy) % 2048;
         const uint32_t* row;
         uint32_t base;
-        if (PSM == CT32) row = &t.ct32[(y & 31) << 6], base = dbp * 256 + (y >> 5) * ppr * 8192;
+        if (PSM == CT32 || PSM == CT24 || PSM == T8H || PSM == T4HL || PSM == T4HH) row = &t.ct32[(y & 31) << 6], base = dbp * 256 + (y >> 5) * ppr * 8192;
         else if (PSM == CT16) row = &t.ct16[(y & 63) << 6], base = dbp * 256 + (y >> 6) * ppr * 8192;
         else if (PSM == CT16S) row = &t.ct16s[(y & 63) << 6], base = dbp * 256 + (y >> 6) * ppr * 8192;
         else if (PSM == T8) row = &t.t8[(y & 63) << 7], base = dbp * 256 + (y >> 6) * ppr * 8192;
@@ -306,6 +317,23 @@ void upload_rows(uint8_t* m, uint32_t dbp, uint32_t dbw, uint32_t sx, uint32_t s
                 if (r32(m + a) != v) {
                     std::memcpy(m + a, &v, 4);
                     lo = std::min(lo, a), hi = std::max(hi, a + 4);
+                    ++nchg;
+                }
+            } else if (PSM == CT24) {  // (orig: none; Deadlocked's)
+                const uint32_t a = (base + (x >> 6) * 8192 + row[x & 63]) & (VRAM - 1);
+                if (std::memcmp(m + a, p + i * 3, 3) != 0) {
+                    std::memcpy(m + a, p + i * 3, 3);
+                    lo = std::min(lo, a), hi = std::max(hi, a + 3);
+                    ++nchg;
+                }
+            } else if (PSM == T8H || PSM == T4HL || PSM == T4HH) {  // (a CT32 pixel's upper byte; orig: none, Deadlocked's)
+                const uint32_t a = ((base + (x >> 6) * 8192 + row[x & 63]) & (VRAM - 1)) + 3;
+                const uint8_t b = m[a];
+                const uint8_t v = PSM == T8H ? p[i] : static_cast<uint8_t>((p[i >> 1] >> ((i & 1) * 4)) & 0xf);
+                const uint8_t nb = PSM == T8H ? v : PSM == T4HL ? static_cast<uint8_t>((b & 0xf0) | v) : static_cast<uint8_t>((b & 0x0f) | (v << 4));
+                if (nb != b) {
+                    m[a] = nb;
+                    lo = std::min(lo, a), hi = std::max(hi, a + 1);
                     ++nchg;
                 }
             } else if (PSM == CT16 || PSM == CT16S) {
@@ -346,6 +374,7 @@ void upload_rows(uint8_t* m, uint32_t dbp, uint32_t dbw, uint32_t sx, uint32_t s
 }  // namespace
 
 uint32_t Gs::read_pixel(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y) const {
+    if (g_depth_as_colour) psm = ct_of(psm);
     // (the bytes read, for the texture decodes' validity: whole words at most, inside a block)
     auto note = [this](uint32_t a, uint32_t n) {
         if (rd_track_) {
@@ -408,6 +437,7 @@ bool Gs::snap_stale(const TexSnap& s) const {
 }
 
 void Gs::write_pixel(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y, uint32_t v) {
+    if (g_depth_as_colour) psm = ct_of(psm);
     // the bytes a write of this format touches (a, n), compared before and after: a write of what is
     // there is no change (the snapshots of textures stay valid)
     if (psm == CT32) {
@@ -463,6 +493,7 @@ void Gs::write_ct32_rect(uint32_t bp, uint32_t bw, uint32_t w, uint32_t h, const
 }
 
 void Gs::write_pixel_raw(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y, uint32_t v) {
+    if (g_depth_as_colour) psm = ct_of(psm);
     switch (psm) {
     case CT32: {
         const uint32_t a = addr32(bp, bw, x, y);
@@ -951,6 +982,34 @@ inline void prefetch_prims(const std::vector<Primitive>& l) {
 }
 }  // namespace
 
+// orig: (none) (host) mip level lv + 1's TEX0: its base and width from MIPTBP1, its size halved lv + 1 times
+static uint64_t mip_tex0(uint64_t tex0, uint64_t miptbp1, uint32_t lv) {
+    const uint64_t tbp = bits(miptbp1, static_cast<int>(20 * lv), 14), tbw = bits(miptbp1, static_cast<int>(20 * lv + 14), 6);
+    const uint64_t tw = bits(tex0, 26, 4), th = bits(tex0, 30, 4);
+    const uint64_t ntw = tw > lv + 1 ? tw - lv - 1 : 0, nth = th > lv + 1 ? th - lv - 1 : 0;
+    return (tex0 & ~((0x3fffull) | (0x3full << 14) | (0xfull << 26) | (0xfull << 30))) | tbp | (tbw << 14) | (ntw << 26) | (nth << 30);
+}
+
+// orig: (none) (host, Deadlocked's; see gs_emu.h set_absent_levels)
+std::shared_ptr<const TexImage> Gs::absent_level(const std::shared_ptr<const TexImage>& next, uint64_t tex0) {
+    const int w = 1 << std::min(10u, bits(tex0, 26, 4)), h = 1 << std::min(10u, bits(tex0, 30, 4));
+    if (absent_.size() > 4096) absent_.clear();
+    std::shared_ptr<const TexImage>& e = absent_[{next->id, static_cast<uint64_t>(w) << 32 | static_cast<uint64_t>(h)}];
+    if (e != nullptr) return e;
+    auto img = std::make_shared<TexImage>();
+    img->id = ++tex_ids_;
+    img->w = w;
+    img->h = h;
+    img->absent = true;
+    img->px.resize(static_cast<size_t>(w) * h);
+    for (int y = 0; y < h; ++y) {
+        const uint32_t* row = &next->px[static_cast<size_t>(y * next->h / h) * next->w];
+        for (int x = 0; x < w; ++x) img->px[static_cast<size_t>(y) * w + x] = row[x * next->w / w];
+    }
+    e = img;
+    return e;
+}
+
 void Gs::vertex_kick(const Vertex& vin, bool draw) {
     const uint64_t prim = bits(regs_[0x1a], 0, 1) ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
     const int ctx = bits(prim, 9, 1);
@@ -971,10 +1030,33 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
     if (static_cast<int>(queue_.size()) < need) return;
     if (draw && type != 0 && !no_prims_ && gif_dry_ != nullptr) {  // (host, a `gif` dry span: the host draws it; its texture's picture now)
         ++dry_gif_kicks_;
-        if (bits(prim, 4, 1) != 0) dry_picture(*gif_dry_, regs_[0x06 + ctx]);
-        draw = false;
+        draw = gif_draw_;
+        if (bits(prim, 4, 1) != 0) {
+            dry_picture(*gif_dry_, regs_[0x06 + ctx]);
+            // (set_dry_mip_pictures: no primitive made, its mip levels' pictures here, as the drawing path below records them)
+            const uint64_t tex1 = regs_[0x14 + ctx];
+            const uint32_t mxl = std::min(bits(tex1, 2, 3), 3u);
+            if (dry_mips_ && !draw && mxl != 0 && !bits(prim, 8, 1) && bits(tex1, 6, 3) >= 2)
+                for (uint32_t lv = 0; lv < mxl; ++lv) dry_picture(*gif_dry_, mip_tex0(regs_[0x06 + ctx], regs_[0x34 + ctx], lv));
+        }
     }
-    if (draw && type != 0 && !no_prims_) {
+    // (host, set_runs) a triangle of the open run's state: its vertices added to that primitive
+    bool joined = false;
+    if (draw && assembled == 3 && run_at_ != 0 && run_at_ == prims_.size() && run_gen_ == gen_ && gif_dry_ == nullptr && !no_prims_ && scr_prim_ < 0) {
+        Primitive& r = prims_.back();
+        if (r.v.size() < 3 * 512 && r.vu == vu_kick_ && r.vu_start == (vu_kick_ ? vu1::g_last_start : 0) && r.moby == moby_kick_ && r.wide == sub_wide_ &&
+            !sub_drop_ && r.fx == fx_now_ && r.fx_id == fx_id_ && r.twin == (twin_kicks_ ? 2 : 0) && r.world == world_now_ && r.hud == hud_now_ &&
+            r.hud_id == hud_id_) {
+            const size_t k = r.v.size();
+            r.v.resize(k + 3);
+            Vertex* o = r.v.data() + k;
+            std::copy(queue_.end() - 3, queue_.end(), o);
+            if (!bits(prim, 3, 1))  // flat: the last vertex's colour
+                for (int i = 0; i < 2; ++i) { o[i].r = o[2].r; o[i].g = o[2].g; o[i].b = o[2].b; o[i].a = o[2].a; }
+            joined = true;
+        }
+    }
+    if (draw && type != 0 && !no_prims_ && !joined) {
         if (scr_prim_ >= 0) screen_picture();  // (the frame's picture put back before this primitive)
         prefetch_prims(prims_);
         Primitive& p = prims_.emplace_back();  // (M37: made in its place in the list, not moved there)
@@ -1010,7 +1092,9 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
             const bool mipmapped = mxl != 0 && !bits(prim, 8, 1) && bits(s.tex1, 6, 3) >= 2;
             // (the last primitive's textures when nothing they depend on changed: texture_at_kick would return the same pictures)
             TexMemo& tm = tex_memo_;
+            bool tm_hit = false;
             if (tm.valid && tm.gen == gen_ && tm.tex0 == s.tex0 && tm.texa == s.texa && tm.mxl == (mipmapped ? mxl : 0u) && (!mipmapped || tm.miptbp1 == s.miptbp1)) {
+                tm_hit = true;
                 p.tex = tm.tex;
                 for (uint32_t l = 0; l < tm.mxl; ++l) {
                     p.mip_tex0[l] = tm.mip_tex0[l];
@@ -1018,19 +1102,25 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
                 }
                 p.mip_n = static_cast<int>(tm.mxl);
             } else if (mipmapped) {
-                for (uint32_t l = 1; l <= mxl; ++l) {
-                    const uint32_t lv = l - 1;
-                    const uint64_t tbp = bits(s.miptbp1, static_cast<int>(20 * lv), 14), tbw = bits(s.miptbp1, static_cast<int>(20 * lv + 14), 6);
-                    const uint64_t tw = bits(s.tex0, 26, 4), th = bits(s.tex0, 30, 4);
-                    const uint64_t ntw = tw > lv + 1 ? tw - lv - 1 : 0, nth = th > lv + 1 ? th - lv - 1 : 0;
-                    p.mip_tex0[lv] = (s.tex0 & ~((0x3fffull) | (0x3full << 14) | (0xfull << 26) | (0xfull << 30))) | tbp | (tbw << 14) | (ntw << 26) | (nth << 30);
-                    p.mip_tex[lv] = texture_at_kick(p.mip_tex0[lv], s.texa);
-                }
+                static const bool absent_env = std::getenv(RAC_ENV("GS_ABSENT")) == nullptr || std::atoi(std::getenv(RAC_ENV("GS_ABSENT"))) != 0;
+                if (absent_on_ && absent_env) {
+                    // (set_absent_levels: the last level first: a level not loaded, its base 0, is made from the one after it)
+                    for (uint32_t lv = mxl; lv-- > 0;) {
+                        p.mip_tex0[lv] = mip_tex0(s.tex0, s.miptbp1, lv);
+                        const bool absent = lv + 1 < mxl && bits(p.mip_tex0[lv], 0, 14) == 0;
+                        p.mip_tex[lv] = absent ? absent_level(p.mip_tex[lv + 1], p.mip_tex0[lv]) : texture_at_kick(p.mip_tex0[lv], s.texa);
+                    }
+                    if (bits(s.tex0, 0, 14) == 0) p.tex = absent_level(p.mip_tex[0], s.tex0);
+                } else
+                    for (uint32_t lv = 0; lv < mxl; ++lv) {
+                        p.mip_tex0[lv] = mip_tex0(s.tex0, s.miptbp1, lv);
+                        p.mip_tex[lv] = texture_at_kick(p.mip_tex0[lv], s.texa);
+                    }
                 p.mip_lo = 0;
                 p.mip_n = static_cast<int>(mxl);
             }
-            if (!p.tex) {
-                p.tex = texture_at_kick(s.tex0, s.texa);
+            if (!tm_hit) {
+                if (!p.tex) p.tex = texture_at_kick(s.tex0, s.texa);
                 tm.valid = true;
                 tm.gen = gen_;
                 tm.tex0 = s.tex0;
@@ -1044,6 +1134,9 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
                 }
             }
         }
+        // (host, a `pictures` span: the mip levels' pictures in its mark too, by their TEX0s as above)
+        if (gif_dry_ != nullptr)
+            for (int l = 0; l < p.mip_n; ++l) dry_picture(*gif_dry_, p.mip_tex0[l]);
         if (!bits(prim, 3, 1))  // flat: the last vertex's colour
             for (Vertex& w : p.v) { w.r = p.v.back().r; w.g = p.v.back().g; w.b = p.v.back().b; w.a = p.v.back().a; }
         p.vu = vu_kick_;
@@ -1059,7 +1152,10 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
         p.twin = twin_kicks_ ? 2 : 0;
         p.hud = hud_now_;
         p.hud_id = hud_id_;
+        p.world = world_now_;
         if (hud_id_ != 0) hud_log(p);
+        run_at_ = runs_ && assembled == 3 ? prims_.size() : 0;
+        run_gen_ = gen_;
     }
     switch (type) {
     case 2: queue_.erase(queue_.begin(), queue_.end() - 1); break;
@@ -1110,13 +1206,10 @@ void Gs::add_host_batch(std::shared_ptr<const HostBatch> b, bool twin) {
     prims_.push_back(std::move(p));
 }
 
-bool Gs::host_group(const uint64_t* r, HostBatch::Group& g) {
-    // (vertex_kick's drawing state, for the registers given)
-    const uint64_t prim = bits(r[0x1a], 0, 1) ? r[0x00] : (r[0x1b] & ~7ull) | (r[0x00] & 7);
-    const int ctx = bits(prim, 9, 1);
-    g = HostBatch::Group{};
-    DrawState& s = g.st;
-    s.prim = prim;
+DrawState draw_state(const uint64_t* r) {
+    DrawState s;
+    s.prim = bits(r[0x1a], 0, 1) ? r[0x00] : (r[0x1b] & ~7ull) | (r[0x00] & 7);
+    const int ctx = bits(s.prim, 9, 1);
     s.tex0 = r[0x06 + ctx];
     s.clamp = r[0x08 + ctx];
     s.tex1 = r[0x14 + ctx];
@@ -1133,17 +1226,22 @@ bool Gs::host_group(const uint64_t* r, HostBatch::Group& g) {
     s.fogcol = r[0x3d];
     s.dthe = r[0x45];
     s.xyoffset = r[0x18 + ctx];
+    return s;
+}
+
+bool Gs::host_group(const uint64_t* r, HostBatch::Group& g) {
+    // (vertex_kick's drawing state, for the registers given)
+    g = HostBatch::Group{};
+    g.st = draw_state(r);
+    const DrawState& s = g.st;
+    const uint64_t prim = s.prim;
     g.flat = bits(prim, 3, 1) == 0;
     if (bits(prim, 4, 1) == 0) return true;
     if (bits(prim, 8, 1) != 0) return false;  // (FST)
     const uint32_t mxl = std::min(bits(s.tex1, 2, 3), 3u);
     if (mxl != 0 && bits(s.tex1, 6, 3) >= 2) {
-        for (uint32_t l = 1; l <= mxl; ++l) {
-            const uint32_t lv = l - 1;
-            const uint64_t tbp = bits(s.miptbp1, static_cast<int>(20 * lv), 14), tbw = bits(s.miptbp1, static_cast<int>(20 * lv + 14), 6);
-            const uint64_t tw = bits(s.tex0, 26, 4), th = bits(s.tex0, 30, 4);
-            const uint64_t ntw = tw > lv + 1 ? tw - lv - 1 : 0, nth = th > lv + 1 ? th - lv - 1 : 0;
-            g.mip_tex0[lv] = (s.tex0 & ~((0x3fffull) | (0x3full << 14) | (0xfull << 26) | (0xfull << 30))) | tbp | (tbw << 14) | (ntw << 26) | (nth << 30);
+        for (uint32_t lv = 0; lv < mxl; ++lv) {
+            g.mip_tex0[lv] = mip_tex0(s.tex0, s.miptbp1, lv);
             g.mip_tex[lv] = texture_at_kick(g.mip_tex0[lv], s.texa);
         }
         g.mip_n = static_cast<int>(mxl);
@@ -1154,6 +1252,12 @@ bool Gs::host_group(const uint64_t* r, HostBatch::Group& g) {
 
 void Gs::write_reg(uint32_t reg, uint64_t v) {
     reg &= 0x7f;
+    // (set_runs: a run of triangles ends at a change of the drawing state: any register but the vertex's and PRIM's type; a
+    // transfer's always)
+    if (run_at_ != 0) {
+        if (reg > 0x05 && reg != 0x0a && reg != 0x0c && reg != 0x0d && (regs_[reg] != v || reg == 0x3f || (reg >= 0x50 && reg <= 0x54))) run_at_ = 0;
+        if (reg == 0x00 && ((regs_[0] ^ v) & ~7ull) != 0) run_at_ = 0;
+    }
     regs_[reg] = v;
     switch (reg) {
     case 0x00: queue_.clear(); break;  // PRIM
@@ -1178,6 +1282,11 @@ void Gs::write_reg(uint32_t reg, uint64_t v) {
     }
     case 0x53:  // TRXDIR: host -> local
         if (bits(v, 0, 2) == 0) {
+            if (g_upload_hook != nullptr) {  // (first: the renderer draws what was kicked before it)
+                const uint64_t bb = regs_[0x50], pos = regs_[0x51], rg = regs_[0x52];
+                g_upload_hook(bits(bb, 32, 14), bits(bb, 48, 6), bits(bb, 56, 6), bits(pos, 32, 11), bits(pos, 48, 11), bits(rg, 0, 12),
+                              bits(rg, 32, 12));
+            }
             xfer_ = true; xx_ = 0; xy_ = 0; xpend_.clear(); wr_open_ = false;
             if (scr_bw_ != 0 || pic_bw_ != 0) screen_transfer(bits(regs_[0x50], 32, 14));
         }
@@ -1204,6 +1313,7 @@ void Gs::image_data(const uint8_t* p, uint32_t n) {
     const bool open0 = wr_open_, xfer0 = xfer_;
     const uint32_t xx0 = xx_, xy0 = xy_;
     const TexStats st0 = tex_stats_;
+    const std::vector<uint8_t> pend0 = xpend_;
     if (!image_data_fast(p, n)) {
         image_data_pixels(p, n);
         return;
@@ -1215,6 +1325,7 @@ void Gs::image_data(const uint8_t* p, uint32_t n) {
     const uint32_t xx1 = xx_, xy1 = xy_;
     vram_ = mem0, wr_log_ = log0, wr_seq_ = seq0, wr_floor_ = floor0, gen_ = gen0, wr_open_ = open0, xfer_ = xfer0, xx_ = xx0, xy_ = xy0;
     tex_stats_ = st0;
+    xpend_ = pend0;
     image_data_pixels(p, n);
     bool same_log = log1.size() == wr_log_.size();
     for (size_t i = 0; same_log && i < log1.size(); ++i)
@@ -1277,9 +1388,10 @@ bool Gs::image_data_fast(const uint8_t* p, uint32_t n) {
     const uint32_t sx = bits(pos, 32, 11), sy = bits(pos, 48, 11);
     const uint32_t w = bits(rg, 0, 12), h = bits(rg, 32, 12);
     if (w == 0 || h == 0) return true;
-    if (vundo_on_ || !(dpsm == CT32 || dpsm == CT16 || dpsm == CT16S || dpsm == T8 || dpsm == T4)) return false;
-    // (M37) the piece as it ran last: skipped when the memory holds its bytes already
-    const int skip = upload_skip_mode();
+    const bool common = dpsm == CT32 || dpsm == CT16 || dpsm == CT16S || dpsm == T8 || dpsm == T4;
+    if (vundo_on_ || !(common || dpsm == CT24 || dpsm == T8H || dpsm == T4HL || dpsm == T4HH)) return false;
+    // (M37) the piece as it ran last: skipped when the memory holds its bytes already (the common formats: upload_bytes' pages)
+    const int skip = common ? upload_skip_mode() : 0;
     const UpKey key{bb, pos, rg, xx_, xy_, n};
     bool hit = false;
     if (skip != 0 && n != 0) {
@@ -1290,7 +1402,10 @@ bool Gs::image_data_fast(const uint8_t* p, uint32_t n) {
             xy_ = r.xy;
             tex_stats_.upload_px += r.npx;
             tex_stats_.upload_skip += r.npx;
-            if (xy_ >= h) xfer_ = false;
+            if (xy_ >= h) {
+                xfer_ = false;
+                upload_done();
+            }
             return true;
         }
     }
@@ -1322,6 +1437,16 @@ bool Gs::image_data_fast(const uint8_t* p, uint32_t n) {
         case CT16: upload_rows<CT16>(vram_.data(), dbp, dbw, sx, sy, w, h, p, n / 2, xx_, xy_, lo, hi, npx, nchg); break;
         case CT16S: upload_rows<CT16S>(vram_.data(), dbp, dbw, sx, sy, w, h, p, n / 2, xx_, xy_, lo, hi, npx, nchg); break;
         case T8: upload_rows<T8>(vram_.data(), dbp, dbw, sx, sy, w, h, p, n, xx_, xy_, lo, hi, npx, nchg, t8 == 1); break;
+        case T8H: upload_rows<T8H>(vram_.data(), dbp, dbw, sx, sy, w, h, p, n, xx_, xy_, lo, hi, npx, nchg); break;
+        case T4HL: upload_rows<T4HL>(vram_.data(), dbp, dbw, sx, sy, w, h, p, n * 2, xx_, xy_, lo, hi, npx, nchg); break;
+        case T4HH: upload_rows<T4HH>(vram_.data(), dbp, dbw, sx, sy, w, h, p, n * 2, xx_, xy_, lo, hi, npx, nchg); break;
+        case CT24: {  // (three bytes a pixel: one may be split between two pieces of the transfer)
+            append_bytes(xpend_, p, p + n);
+            const size_t px = xpend_.size() / 3;
+            upload_rows<CT24>(vram_.data(), dbp, dbw, sx, sy, w, h, xpend_.data(), static_cast<uint32_t>(px), xx_, xy_, lo, hi, npx, nchg);
+            xpend_.erase(xpend_.begin(), xpend_.begin() + static_cast<long>(px * 3));
+            break;
+        }
         default: upload_rows<T4>(vram_.data(), dbp, dbw, sx, sy, w, h, p, n * 2, xx_, xy_, lo, hi, npx, nchg); break;
         }
     }
@@ -1354,7 +1479,10 @@ bool Gs::image_data_fast(const uint8_t* p, uint32_t n) {
             up_bytes_ = 0;
         }
     }
-    if (xy_ >= h) xfer_ = false;
+    if (xy_ >= h) {
+        xfer_ = false;
+        upload_done();
+    }
     return true;
 }
 
@@ -1381,7 +1509,10 @@ void Gs::image_data_pixels(const uint8_t* p, uint32_t n) {
         for (; i + 3 <= xpend_.size(); i += 3) put(xpend_[i] | (xpend_[i + 1] << 8) | (xpend_[i + 2] << 16));
         xpend_.erase(xpend_.begin(), xpend_.begin() + static_cast<long>(i));
     }
-    if (xy_ >= h) xfer_ = false;
+    if (xy_ >= h) {
+        xfer_ = false;
+        upload_done();
+    }
 }
 
 void Gs::packed(const uint8_t* q, uint32_t d) {
@@ -1453,7 +1584,7 @@ void Gs::gif(const uint8_t* p, uint32_t qwc) {
 
 // orig: (none) (host) the VIF code being taken is in a `gif` dry span (set_stream_dry)
 bool Gs::in_gif_span() const {
-    return !dry_spans_.empty() && vif1_at_ >= 0 && dry_at_ < dry_spans_.size() && dry_spans_[dry_at_].gif &&
+    return !dry_spans_.empty() && vif1_at_ >= 0 && dry_at_ < dry_spans_.size() && (dry_spans_[dry_at_].gif || dry_spans_[dry_at_].pictures) &&
            dry_spans_[dry_at_].first <= static_cast<uint32_t>(vif1_at_) && static_cast<uint32_t>(vif1_at_) < dry_spans_[dry_at_].end;
 }
 
@@ -1477,6 +1608,7 @@ void Gs::vif1_stream(const uint8_t* p, uint32_t bytes) {
             g.dry_at_ = 0;
             g.hud_spans_.clear();
             g.hud_at_ = 0;
+            g.world_now_ = 0;
         }
     } clear_dry{*this};
     if (vif1_pending_.empty()) {  // (the usual case: a whole transfer, nothing pending)
@@ -1501,6 +1633,14 @@ void Gs::vif1_stream(const uint8_t* p, uint32_t bytes) {
     }
 }
 
+// orig: (none) (host, Deadlocked's; see gs_emu.h set_gif_out)
+void Gs::gif_packet(const uint8_t* data, uint32_t qwc, bool vu, uint32_t start) {
+    if (vu) vu1::g_last_start = start;  // (this thread's: the primitives' vu_start)
+    vu_kick_ = vu;
+    gif(data, qwc);
+    vu_kick_ = false;
+}
+
 uint32_t Gs::vif_stream(const uint8_t* p, uint32_t n, bool, uint32_t from) {
     uint32_t i = from;
     while (i + 4 <= n) {
@@ -1518,14 +1658,16 @@ uint32_t Gs::vif_stream(const uint8_t* p, uint32_t n, bool, uint32_t from) {
         if (!dry_spans_.empty() && vif1_at_ >= 0) {
             const uint32_t o = static_cast<uint32_t>(vif1_at_);
             while (dry_at_ < dry_spans_.size() && dry_spans_[dry_at_].end <= o) ++dry_at_;
+            world_now_ = 0;
             if (dry_at_ < dry_spans_.size() && dry_spans_[dry_at_].first <= o) {
                 DrySpan& ds = dry_spans_[dry_at_];
+                if (ds.keep) world_now_ = ds.tag;
                 if (ds.mark != 0) {
                     if (scr_prim_ >= 0) screen_picture();
                     auto wm = std::make_shared<WorldMark>();
                     std::copy(regs_, regs_ + 0x80, wm->regs);
                     wm->pass = ds.mark;
-                    dry_mark_ = ds.dbuf || ds.gif ? wm : nullptr;
+                    dry_mark_ = ds.dbuf || ds.gif || ds.pictures ? wm : nullptr;
                     Primitive pm;
                     pm.type = 10;
                     pm.fx_id = ds.mark;
@@ -1533,7 +1675,7 @@ uint32_t Gs::vif_stream(const uint8_t* p, uint32_t n, bool, uint32_t from) {
                     prims_.push_back(std::move(pm));
                     ds.mark = 0;
                 }
-                if (cmd != 0x50 && cmd != 0x51 && !ds.gif) {
+                if (cmd != 0x50 && cmd != 0x51 && !ds.gif && !ds.keep) {
                     vu1::Vu1& vu = vu1::vu1_global();
                     const uint32_t nb = vu1::vif_data_bytes(vu, code);
                     if (nb != 0 && i + nb > n) return at;  // (its data not all here yet)
@@ -1570,8 +1712,16 @@ uint32_t Gs::vif_stream(const uint8_t* p, uint32_t n, bool, uint32_t from) {
             const uint32_t q = imm == 0 ? 65536 : imm;
             i = (i + 15) & ~15u;
             if (i + q * 16 > n) return at;  // (its data not all here yet)
-            // (host, a `gif` dry span's: its primitives the host's, set_stream_dry)
-            if (in_gif_span() && dry_mark_) gif_dry_ = dry_mark_.get();
+            if (gif_out_ != nullptr) {  // (set_gif_out: drawn on the host's GS thread)
+                gif_out_(p + i, q, false, 0);
+                i += q * 16;
+                continue;
+            }
+            // (host, a `gif` dry span's: its primitives the host's, set_stream_dry; a `pictures` span's made too)
+            if (in_gif_span() && dry_mark_) {
+                gif_dry_ = dry_mark_.get();
+                gif_draw_ = dry_spans_[dry_at_].pictures;
+            }
             // (host, a HUD element's packet: its primitives marked with its side, set_stream_hud)
             if (!hud_spans_.empty() && vif1_at_ >= 0) {
                 const uint32_t o = static_cast<uint32_t>(vif1_at_);
@@ -1583,6 +1733,7 @@ uint32_t Gs::vif_stream(const uint8_t* p, uint32_t n, bool, uint32_t from) {
             }
             gif(p + i, q);
             gif_dry_ = nullptr;
+            gif_draw_ = false;
             hud_now_ = 0;
             hud_id_ = 0;
             i += q * 16;
@@ -1592,11 +1743,18 @@ uint32_t Gs::vif_stream(const uint8_t* p, uint32_t n, bool, uint32_t from) {
             if (nb != 0 && i + nb > n) return at;  // (its data not all here yet)
             // (host, a `gif` dry span's program: run, its kicks' primitives the host's, their pictures recorded)
             WorldMark* const kick_dry = in_gif_span() ? dry_mark_.get() : nullptr;
-            vu1::vif1_command(vu, code, p + i, [this, kick_dry](const uint8_t* d, uint32_t q) {
+            const bool kick_draw = kick_dry != nullptr && dry_spans_[dry_at_].pictures;
+            vu1::vif1_command(vu, code, p + i, [this, kick_dry, kick_draw](const uint8_t* d, uint32_t q) {
+                if (gif_out_ != nullptr) {
+                    gif_out_(d, q, true, vu1::g_last_start);
+                    return;
+                }
                 vu_kick_ = true;
                 gif_dry_ = kick_dry;
+                gif_draw_ = kick_draw;
                 gif(d, q);
                 gif_dry_ = nullptr;
+                gif_draw_ = false;
                 vu_kick_ = false;
             });
             i += nb;
@@ -2004,6 +2162,36 @@ StoreImageHook g_store_image_hook = nullptr;
 
 void set_store_image_hook(StoreImageHook hook) { g_store_image_hook = hook; }
 StoreImageHook store_image_hook() { return g_store_image_hook; }
+void set_upload_hook(UploadHook hook) { g_upload_hook = hook; }
+void set_upload_done_hook(UploadDoneHook hook) { g_upload_done_hook = hook; }
+void set_depth_as_colour(bool on) { g_depth_as_colour = on; }
+
+// orig: (none) (Deadlocked's, from rac2-native's runtime/gs/gs_emu.cpp; see gs_emu.h)
+std::pair<uint32_t, uint32_t> transfer_bytes(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    w = std::max(w, 1u), h = std::max(h, 1u);
+    const bool b32 = psm == 0x00 || psm == 0x01 || psm == 0x1b || psm == 0x24 || psm == 0x2c;
+    const bool b16 = psm == 0x02 || psm == 0x0a;
+    if (!(b32 || b16 || psm == 0x13 || psm == 0x14)) {  // (depth: by pages, 64 x 32 or 64 x 64 pixels)
+        const uint32_t ph = psm == 0x32 || psm == 0x3a ? 64 : 32, ppr = std::max(1u, bw);
+        return {bp * 256 + y / ph * ppr * 8192, std::min(VRAM, bp * 256 + (y + h + ph - 1) / ph * ppr * 8192)};
+    }
+    // (a block: 8 x 8 pixels for 32 bits, 16 x 8 for 16, 16 x 16 for T8, 32 x 16 for T4)
+    const uint32_t bwp = b32 ? 8 : b16 || psm == 0x13 ? 16 : 32, bhp = b32 || b16 ? 8 : 16;
+    uint32_t lo = 0xffffffffu, hi = 0;
+    for (uint32_t by = y / bhp; by <= (y + h - 1) / bhp; ++by)
+        for (uint32_t bx = x / bwp; bx <= (x + w - 1) / bwp; ++bx) {
+            const uint32_t px = bx * bwp, py = by * bhp;
+            uint32_t a;
+            if (b32) a = Gs::addr32(bp, bw, px, py);
+            else if (b16) a = Gs::addr16(bp, bw, px, py, psm == 0x0a);
+            else if (psm == 0x13) a = Gs::addr8(bp, bw, px, py);
+            else a = Gs::addr4(bp, bw, px, py) >> 1;
+            a &= ~255u;
+            lo = std::min(lo, a);
+            hi = std::max(hi, a + 256);
+        }
+    return {lo, hi};
+}
 
 namespace {
 // the chain's run on a worker thread
