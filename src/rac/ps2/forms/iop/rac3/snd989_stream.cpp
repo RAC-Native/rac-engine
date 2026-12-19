@@ -526,8 +526,8 @@ void snd989_stream_vsync(Snd989Streams* io) {
         if (s.handle != 0) s.started = true;
 }
 
-// orig: (none) decision 13: the mirror plays alone (the game's thread stalled): its streams held still meanwhile (their voices' pitch
-// 0), then as they were. The game's IOP decides when a stream has ended and what follows it (a level's music played again from its
+// orig: (none) decision 13: the mirror plays alone (the game's thread stalled): its streams held still meanwhile (their voices' pitch and
+// volume 0), then as they were. The game's IOP decides when a stream has ended and what follows it (a level's music played again from its
 // start); a stream that played on alone ended early by every stall of its two minutes, a silence before the game's play arrived
 void snd989_stream_hold(Snd989Streams* io, bool hold) {
     Use use(io);
@@ -537,8 +537,11 @@ void snd989_stream_hold(Snd989Streams* io, bool hold) {
             voice_apply(s);
             continue;
         }
+        // (volume to 0 too: a voice at pitch 0 plays its last sample on, a level -- a step in the output for the stall's
+        // length; its volume slides there over the voice's smoothing, 1/120 s, and back from 0 when the stream plays again)
+        s.voice->SetVolume(0, 0);
         s.voice->SetPitch(0);
-        if (s.right && s.right->voice) s.right->voice->SetPitch(0);
+        if (s.right && s.right->voice) s.right->voice->SetVolume(0, 0), s.right->voice->SetPitch(0);
     }
 }
 
