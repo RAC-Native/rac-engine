@@ -11,9 +11,15 @@
 //     and answers how long is left; what "down", "beside" and "restart" mean is the game's.
 #include <cstdint>
 
+#include <rac/core/views.h>
+
 namespace rac::net {
 
 inline constexpr int kCoopMaxPlayers = 8;
+
+// co-op's players count from 1, the engine's PlayerId from 0 (rac/core/players.h): player n is PlayerId n - 1
+constexpr ::rac::PlayerId coop_player_id(int player) { return static_cast<::rac::PlayerId>(player - 1); }
+constexpr int coop_player_of(::rac::PlayerId p) { return static_cast<int>(::rac::index(p)) + 1; }
 
 struct CoopSlots {
     uint8_t lead = 0;

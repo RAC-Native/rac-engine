@@ -2,6 +2,7 @@
 #pragma once
 
 #include <rac_game_config.h>
+#include <rac/core/players.h>
 #include <rac/core/views.h>
 
 namespace rac::game {
@@ -13,5 +14,7 @@ static_assert(kMaxViews >= 1 && kMaxPlayers >= kMaxViews, "the description's vie
 
 template <typename T>
 using PerView = ::rac::PerView<T, static_cast<std::size_t>(kMaxViews)>;
+// this game's players (rac/core/players.h)
+using Players = ::rac::PlayersT<static_cast<std::size_t>(kMaxPlayers), static_cast<std::size_t>(kMaxViews)>;
 
 }  // namespace rac::game

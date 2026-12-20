@@ -60,6 +60,46 @@ Every facade entry that means "the player" takes a `PlayerId` from its first ver
 the HUD's owner. With `kMaxPlayers` 1 (rac1, rac2, RAC3's single-player program) the parameter is always 0 and the code is
 today's. Asked of every stage-B thread: no new global "the hero" accessor without the index.
 
+## 3a. The players this frame: `rac/core/players.h` (agreed 2026-12-20, with the rac1 multiplayer thread)
+
+The indices of section 1 say *which* player; `PlayersT<MaxPlayers, MaxViews>` says who the players are this frame, for the
+engine code that means "the player" (sound's ear, the mobys' update and draw centres, later the scene's views). A game's
+engine units have it as `rac::game::Players` (game.h).
+
+| Field | What it is | Same on every machine? |
+|---|---|---|
+| `count` | slots in use, 1 .. `kMaxPlayers` | yes |
+| `present` | a bit per `PlayerId`: in the game now (not dropped out, not an empty slot) | yes: from the lockstep records |
+| `down` | a bit per `PlayerId`: dead or waiting to come back (net/coop.h's countdown) | yes |
+| `team[p]` | 0 none (co-op); competitive modes' teams from 1 (Deadlocked, RAC3 multiplayer) | yes |
+| `hero[p]` | position and yaw (`HeroPose`) | yes |
+| `view[v]` | camera eye, forward, up, fov and flags (`kViewUnderwater` for the sound's filter); view v is player v's | yes: the sim's camera |
+| `LocalPlayers::mask` | a bit per `PlayerId` played on this machine | **no**: presentation |
+
+The rules (also in the header):
+
+1. Every engine entry point that means "the player" takes `const Players&` (and `LocalPlayers` when it is about what this
+   machine shows or plays) as a parameter. No global "the players" accessor (section 3).
+2. The game fills it **once per frame**, after its simulation step, from its own state (rac1: from the players' contexts
+   after the step), before the engine code that reads it. The engine never writes it; it is never part of the hashed state.
+3. Code that changes the simulation (the mobys' update centres, anything whose result reaches the sim's memory) reads only
+   what is identical on every machine: the sim's cameras and heroes, `present` and `down` as the lockstep records give them.
+   Never `LocalPlayers`, never a drawn or interpolated camera. Sound and drawing may use `LocalPlayers`.
+4. The defaults are one player (count 1, player 0 present and local): today's behaviour. Nothing reads the struct until a game
+   passes it.
+
+Not in it: whose turn it is in a context swap (rac1 swaps many times within a step, so one value a frame would be wrong); a
+consumer that needs it takes it as an argument of its call. Doppler and the other per-game sound details stay in the game.
+
+A sound's two ears, rac1's: `nearest_present(players, pos, &who, &distance)` is the session's ear, the nearest of all
+present players, the same on every machine (its volumes reach the 989snd commands the IOP's mirror plays and its hash
+covers, so it must not depend on this machine); `nearest_local(players, local, pos, ...)` is this machine's own ear,
+presentation only. Both are `nearest_view` over a mask (ties: the lower `PlayerId`, a strict `<`; the distance as rac1's
+`sound_nearest_listener` computes it). net/coop.h counts players from 1: `coop_player_id(n)` and `coop_player_of(p)` convert.
+
+Next, one module per step, each with one player byte-identical: rac1's two ears through `nearest_present` and `nearest_local` (the first user);
+the mobys' update centres from `view[]` (replacing rac1's `g_extra_view_centre`, rule 3); the scene's views.
+
 ## 4. Per game, today
 
 | Game | `kMaxPlayers` | `kMaxViews` | Record today | Notes |

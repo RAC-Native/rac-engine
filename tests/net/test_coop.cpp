@@ -1,5 +1,7 @@
 // rac/net/coop.h: CoopSlots is rac1's hero_of_slot / slot_of_hero (net_play, F4a) for every lead and slot, the two
-// inverse; CoopCountdown answers as rac1's players_down_left (S2).
+// inverse; CoopCountdown answers as rac1's players_down_left (S2). Also rac/core/players.h: coop's 1-based players to
+// PlayerId and back, and the nearest views (present, local, ties to the lower id).
+#include <rac/core/players.h>
 #include <rac/net/coop.h>
 
 #include "check.h"
@@ -42,5 +44,29 @@ int main() {
     c.clear(2);
     CHECK(!c.down(2) && c.left(2, 2000) == -1);
     CHECK(c.mark(0 + 1, 0) && c.down(1) && c.left(1, 0) == 600);  // (frame 0 is a frame like any other)
+    for (int n = 1; n <= kCoopMaxPlayers; ++n)
+        CHECK(coop_player_of(coop_player_id(n)) == n && rac::index(coop_player_id(n)) == static_cast<size_t>(n - 1));
+
+    rac::PlayersT<4, 4> ps;
+    ps.count = 3;
+    ps.present = 0b111;
+    ps.view[rac::ViewId{0}].eye[0] = 10;
+    ps.view[rac::ViewId{1}].eye[0] = 2;
+    ps.view[rac::ViewId{2}].eye[0] = -2;
+    const float at[3] = {0, 0, 0};
+    rac::PlayerId who{};
+    float d = 0;
+    CHECK(rac::nearest_present(ps, at, &who, &d) && rac::index(who) == 1 && d == 2);  // (a tie with player 2: the lower)
+    CHECK(rac::nearest_local(ps, rac::LocalPlayers{0b101}, at, &who, &d) && rac::index(who) == 2 && d == 2);
+    CHECK(rac::nearest_local(ps, rac::LocalPlayers{0b001}, at, &who, &d) && rac::index(who) == 0 && d == 10);
+    ps.present = 0b011;
+    CHECK(!rac::nearest_local(ps, rac::LocalPlayers{0b100}, at, &who));  // (not present)
+    CHECK(rac::nearest_present(ps, at, &who) && rac::index(who) == 1);
+    ps.count = 1;
+    CHECK(!rac::nearest_local(ps, rac::LocalPlayers{0b010}, at, &who));  // (past the count)
+    CHECK(rac::nearest_present(ps, at, &who) && rac::index(who) == 0);
+    const rac::PlayersT<1, 1> one;
+    CHECK(rac::nearest_present(one, at, &who) && rac::index(who) == 0);
+    CHECK(rac::nearest_local(one, rac::LocalPlayers{}, at, &who) && rac::index(who) == 0);
     return finish("coop");
 }
