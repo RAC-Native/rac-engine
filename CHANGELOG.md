@@ -5,6 +5,16 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.5 (2026-12-20)
+
+No game must change but its pin. Only the Wii U's code changes (under `__WIIU__`): on the PC the objects are the same bytes
+as 0.1.4's (lobby, game_lobby and state_sync compiled for Linux and Windows).
+
+- **net, the Wii U**: it hosts on the LAN and by address only: `LobbyModel::host` drops `relay`, `GameLobby` never publishes
+  on the online list (docs/online.md 9.32). Joining a PC's game through the list or a relay is still allowed.
+- **net, the Wii U**: a state page's hash reads its words little-endian, as a PC does: the same page gives the same hash on
+  both, so no false desync between them.
+
 ## 0.1.4 (2026-12-20)
 
 No game must change but its pin; RAC1's join uses the new call.
