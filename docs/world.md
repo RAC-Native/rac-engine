@@ -22,19 +22,28 @@ Each row has the following:
 
 rac1's rows, from the flag-reader scan (rac1-scratch/flag-readers, phase.txt):
 
-| Row | Save row | Slice | Working copy | Rule | Why |
+| Row | Save row | Slice | `live` | Rule | Why |
 | --- | --- | --- | --- | --- | --- |
-| 3004 | 0x14c050 | 16 B | 0x15fc88 | kGrow | A level's doors and items only open |
-| 3005 | 0x14c190 | 256 B | 0x1ba4d0 (copied to the save row at checkpoints) | kBits | A bit per moby gone for good; classes 655 and 1038, Quartu's 233 and 491 clear bits again |
+| 3004 | 0x14c050 | 16 B | 0 | kGrow | A level's doors and items only open |
+| 3005 | 0x14c190 | 256 B | 0 | kBits | A bit per moby gone for good; classes 655 and 1038, Quartu's 233 and 491 clear bits again |
 | 3006 | 0x14d590 | — | — | kGrow | Global flags |
+
+rac1 has no working copy in the store's sense, since its game writes both rows directly:
+
+- **0x15fc88** is a snapshot of the level's 3004 slice, taken at load (`level_setup_body`). Class 830, the doors and the
+  infobots compare it with the row to tell "done this visit".
+- **0x1ba4d0** holds only the 3005 bits set during this visit. `level_setup.cpp:296` zeroes it.
+
+Naming either as `live` would hide local facts from harvest(), and `leave(kKeep)` would wipe older 3005 bits. rac1 uses
+`live = 0`, and its `on_fact_live` copies an arriving 3005 bit into 0x1ba4d0. `live` is for a game whose loaded level
+really works on a copy of its slice, and copies it back.
 
 sections.cpp's `session_bit_clear` and `rows_put` are a mod's own session state: a row with `shared = false`, or nothing.
 
 ## Each frame
 
 1. `harvest(memory, mine)` runs after the game's step. It reads every row and returns the words the game changed: this
-   machine's facts. For the loaded level it reads the working copy, not the save row. A bit set there is a fact at once, not
-   at the next checkpoint.
+   machine's facts. For the loaded level of a row with a working copy (`live`), it reads the copy instead of the save row.
 2. `Link::record(mine)` sends the shared ones.
 3. A fact from elsewhere (`Link::poll`) is carried to a tick the room agrees on (the game's lockstep records, as in
    progress.h). Then `apply(memory, row, level, word, value)` writes it:

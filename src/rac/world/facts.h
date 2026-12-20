@@ -5,15 +5,16 @@
 // for good (3005), the game's global flags (3006). The store keeps a copy of every row (the shadow) and each frame finds what
 // the game changed (harvest()): this machine's own facts, for the store's other users (another level of the same game, the
 // session through world_net.h). A fact from elsewhere is written back (apply()): into the save row, and when its level is
-// the loaded one into the level's working copy too (rac1's 0x15fc88 for 3004, 0x1ba4d0 for 3005), then the game hears of it
-// (on_fact_live) and makes the level show it (re-creates a moby that reads the flag only when it spawns).
+// the loaded one into the level's working copy too (for a game whose level works on a copy of its slice; rac1 has none: its
+// game writes the rows themselves), then the game hears of it (on_fact_live) and makes the level show it (re-creates a moby
+// that reads the flag only when it spawns; rac1 also copies a 3005 bit into its visit's bits at 0x1ba4d0).
 //
 // Each row has a merge rule (Rule, the same as rac::net::Merge): kGrow (bits only set), kMax (counters only rise), kLast
 // (the last write) and kBits (bits set and cleared, by mask). The store is the same in single player: nothing is applied
 // there, and a session can start at any moment from the shadow (world_net.h).
 //
-//   Facts facts({{"3004", 0x14c050, 16, 4, 59, Rule::kGrow, true, 0x15fc88},
-//                {"3005", 0x14c190, 256, 64, 29, Rule::kBits, true, 0x1ba4d0}});
+//   Facts facts({{"3004", 0x14c050, 16, 4, 59, Rule::kGrow, true, 0},
+//                {"3005", 0x14c190, 256, 64, 29, Rule::kBits, true, 0}});
 //   after a save is loaded:          facts.rebase(mem);              (its rows are not this machine's facts)
 //   when a level is entered / left:  facts.enter(mem, level); ... facts.leave(mem, Leave::kKeep);
 //   each frame, after the step:      facts.harvest(mem, mine);       (then world_net.h records them)
