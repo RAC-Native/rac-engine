@@ -249,5 +249,9 @@ void process_end();
 // The calling thread's call stack (up to `frames` return addresses) printed on stderr; nothing where
 // it is not supported.
 void print_backtrace(int frames);
+// The calling thread's call stack kept (up to `max` return addresses, the count returned) to print later with
+// print_backtrace_frames, as print_backtrace prints its own; 0 where it is not supported.
+int capture_backtrace(void** frames, int max);
+void print_backtrace_frames(void* const* frames, int count);
 
 }  // namespace rac::platform

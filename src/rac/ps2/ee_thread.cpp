@@ -2,6 +2,7 @@
 #include <rac/ps2/ee_thread.h>
 
 #include <rac/platform/platform.h>
+#include <rac/ps2/ee_memory.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -60,10 +61,21 @@ bool ee_thread_run(const std::function<void()>& fn) {
     }
     g_co.suspended = false;
     g_co.inside = true;
+    const unsigned long long bad_before = ee_debug_backtrace_serial();
     ::rac::platform::coroutine_resume();
     g_co.inside = false;
     if (g_co.error) {
         std::exception_ptr e = g_co.error;
+        // (a bad EE address met in this run: where it was, before the rethrow loses it; the host's own trace is the rethrow's)
+        if (ee_debug_backtrace_serial() != bad_before) {
+            try {
+                std::rethrow_exception(e);
+            } catch (const std::exception& x) {
+                ee_debug_backtrace_print_kept(x.what());
+            } catch (...) {
+                ee_debug_backtrace_print_kept(nullptr);
+            }
+        }
         g_co.error = nullptr;
         g_co.suspended = false;
         g_co.running = false;

@@ -931,6 +931,25 @@ void print_backtrace(int frames) {
 #endif
 }
 
+int capture_backtrace(void** frames, int max) {
+#if defined(__GLIBC__) || defined(__APPLE__)
+    return max > 0 ? backtrace(frames, max) : 0;
+#else
+    (void)frames;
+    (void)max;
+    return 0;
+#endif
+}
+
+void print_backtrace_frames(void* const* frames, int count) {
+#if defined(__GLIBC__) || defined(__APPLE__)
+    if (count > 0) backtrace_symbols_fd(frames, count, 2);
+#else
+    (void)frames;
+    (void)count;
+#endif
+}
+
 // ==== rac1's additions (the union of stage A1), kept after rac3's functions so these keep their places in the object ====
 
 // ---- Reserved memory ----

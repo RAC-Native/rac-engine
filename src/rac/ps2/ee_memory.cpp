@@ -35,6 +35,17 @@
 
 namespace RAC_PS2_NS {
 
+namespace {
+// the place of this thread's last bad EE address (ee_debug_backtrace, before each throw), kept for ee_debug_backtrace_print_kept:
+// the error reaches the host only after the EE thread's coroutine has rethrown it, its own place gone by then
+struct KeptTrace {
+    void* frames[32];
+    int count = 0;
+    unsigned long long serial = 0;
+};
+thread_local KeptTrace t_kept;
+}  // namespace
+
 // orig: (host) the game's: the path of its disc's boot ELF (the first PT_LOAD is the EE's memory at start)
 std::string disc_boot_elf_path();
 
@@ -540,6 +551,8 @@ u8* ee_get_scratchpad_base() {
 }
 
 void ee_debug_backtrace() {
+    t_kept.count = ::rac::platform::capture_backtrace(t_kept.frames, 32);
+    ++t_kept.serial;
     if (std::getenv("EE_BT") != nullptr) ::rac::platform::print_backtrace(32);
 }
 
@@ -1030,10 +1043,21 @@ u8* ee_get_scratchpad_base() {
 }
 
 void ee_debug_backtrace() {
+    t_kept.count = ::rac::platform::capture_backtrace(t_kept.frames, 32);
+    ++t_kept.serial;
     if (std::getenv("EE_BT") != nullptr) ::rac::platform::print_backtrace(32);
 }
 
 #endif
+
+unsigned long long ee_debug_backtrace_serial() { return t_kept.serial; }
+
+void ee_debug_backtrace_print_kept(const char* why) {
+    if (t_kept.count <= 0) return;
+    std::fprintf(stderr, "[ee] %s: where the last bad EE address was met on this thread\n", why != nullptr ? why : "an error");
+    ::rac::platform::print_backtrace_frames(t_kept.frames, t_kept.count);
+    std::fflush(stderr);
+}
 
 void* ee_ram_ptr_range(u32 vaddr, size_t n, bool write) {
     if (n <= RAM_SIZE) {

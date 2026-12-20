@@ -509,5 +509,7 @@ bool gpu_client_info(GpuClientInfo*) { return false; }
 void process_begin() {}
 void process_end() {}
 void print_backtrace(int) {}
+int capture_backtrace(void**, int) { return 0; }
+void print_backtrace_frames(void* const*, int) {}
 
 }  // namespace rac::platform

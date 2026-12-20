@@ -552,4 +552,13 @@ void print_backtrace(int frames) {
     for (USHORT i = 0; i < n; ++i) std::fprintf(stderr, "  %p\n", f[i]);
 }
 
+int capture_backtrace(void** frames, int max) {
+    return max > 0 ? CaptureStackBackTrace(0, static_cast<DWORD>(max < 62 ? max : 62), frames, nullptr) : 0;
+}
+
+void print_backtrace_frames(void* const* frames, int count) {
+    std::fprintf(stderr, "[backtrace] base %p\n", static_cast<void*>(GetModuleHandleW(nullptr)));
+    for (int i = 0; i < count; ++i) std::fprintf(stderr, "  %p\n", frames[i]);
+}
+
 }  // namespace rac::platform

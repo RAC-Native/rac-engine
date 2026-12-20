@@ -146,8 +146,12 @@ bool ee_journal_active();
 void ee_journal_unsaved(u32 lo, u32 hi);
 #endif
 
-// Debugging: with EE_BT set, prints a backtrace (where a bad EE address came from).
+// Debugging: with EE_BT set, prints a backtrace (where a bad EE address came from). Always keeps it (cheap: return
+// addresses only) for ee_debug_backtrace_print_kept, which the EE thread prints when such an error leaves the game's thread;
+// the serial counts the kept ones (one more per bad address)
 void ee_debug_backtrace();
+unsigned long long ee_debug_backtrace_serial();
+void ee_debug_backtrace_print_kept(const char* why);
 
 // Check if a virtual address range is valid.
 bool ee_is_valid_addr(u32 vaddr, u32 size);
