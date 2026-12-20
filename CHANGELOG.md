@@ -5,13 +5,20 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
-## Unreleased
+## 0.1.7 (2026-12-20)
+
+No game must change but its pin; the new module is opt-in.
 
 - **world** (new, opt-in): the games' shared world, phase 1 ([docs/world.md](docs/world.md)): `rac::world::Facts`, the
   game's save rows harvested each frame and written back (the save row and the loaded level's working copy, then the
   game's `on_fact_live`), and `world_net.h`, the store over a session.
 - **net**: Progress's rules `kLast` (the last write, in the host's order) and `kBits` (bits set and cleared by mask), for
   state that goes back; `kOr` and `kMax` unchanged.
+- **iop (rac1), the Wii U**: the network's sound table goes over as the PS2's bytes on every host (`rac/io/le_bytes.h`:
+  `kHostBigEndian`, `swap_words32`), and a net reset's streams take their bytes from the stream cache.
+- Checked against 0.1.6, on Linux (clang) the engine objects of all four games' descriptions and on Windows (clang and
+  MinGW-w64) RAC1's: every object the same bytes but progress.cpp's (the new rules; RAC1 and RAC3, the games with the net
+  module). The sound branch alone changes no PC object. tests/net 30 of 30 under ASan and UBSan.
 
 ## 0.1.6 (2026-12-20)
 
