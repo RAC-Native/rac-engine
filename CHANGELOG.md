@@ -5,6 +5,22 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.3 (2026-12-20)
+
+No game must change but its pin.
+
+- **ps2, platform**: where a bad EE address was met is kept (return addresses only, at the four places that throw for it) and
+  printed when that error leaves the EE thread, with the error's text: the host's own trace starts at the rethrow and had lost
+  it. New `rac::platform::capture_backtrace` / `print_backtrace_frames` (POSIX, Windows; nothing on the Wii U). No change to
+  the simulation.
+- **The Wii U** (RAC1's port; under `__WIIU__` / CafeOS, nothing elsewhere): load_prof's memory in use; a mod's inputs stamp
+  with each file's size little-endian; 0.1.2's Wii U parts compile (rumble, disc header words, the stream's env and reverb,
+  edit_link); the network: IPv4 sockets, no libdl, and random bytes from a jitter-seeded BLAKE2b pool, as there is no system
+  source (docs/online.md 9.32: a Wii U hosts only LAN and local games).
+- Checked against 0.1.2, on Linux (clang) the engine objects of all four games' descriptions and on Windows (clang and
+  MinGW-w64) RAC1's: the same bytes except ee_memory, ee_thread and the platform file, the backtrace's; the Wii U commits
+  alone change no PC object.
+
 ## 0.1.2 (2026-12-20)
 
 The Wii U (RAC1's port), from the branch port/wiiu: nothing changes on the other hosts. The games on Linux, Windows and macOS
