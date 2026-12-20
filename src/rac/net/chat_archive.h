@@ -9,7 +9,7 @@
 //
 //   ChatArchive archive({.game_id = RAC_GAME_ID, .server = settings.server, .title = lobby_name, .build = build, .mode = "coop"});
 //   each frame, on the host:  archive.update(chat.lines(), now);
-//   when the game ends:       archive.reset()  (or let it go: its destructor closes the log)
+//   when the game ends:       let it go (its destructor closes the log)
 //
 // A server that keeps no chat (an older one, or its operator chose not to) makes state() kOff, and nothing more is sent.
 // A line the server could not take yet (no answer, a restart) is sent again; one that is already kept is not kept twice.
