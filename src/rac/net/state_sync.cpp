@@ -9,13 +9,29 @@
 
 namespace rac::net {
 
+#if defined(__WIIU__)
+namespace {
+// (a page between EE memory's host-native words, RAC_PS2_EE_WORDS_BE, and the wire's bytes: the PS2's, a PC's memory as it is)
+void swap_words(uint8_t* dst, const uint8_t* src) {
+    for (size_t i = 0; i < kStatePage; i += 4) {
+        dst[i] = src[i + 3];
+        dst[i + 1] = src[i + 2];
+        dst[i + 2] = src[i + 1];
+        dst[i + 3] = src[i];
+    }
+}
+}  // namespace
+#endif
+
 uint64_t state_page_hash(const uint8_t* p) {
     uint64_t a = 0xcbf29ce484222325ull;
     for (size_t i = 0; i < kStatePage; i += 8) {
         uint64_t w;
         std::memcpy(&w, p + i, 8);
 #if defined(__WIIU__)
-        w = __builtin_bswap64(w);  // (the words as a little-endian machine reads them: the same hash as a PC's for the same page)
+        // (EE memory there is host-native 32-bit words, RAC_PS2_EE_WORDS_BE: the PS2's doubleword (w0, w1) read as a PC reads it,
+        // w0 the low half - the same hash as a PC's for the same state)
+        w = (w << 32) | (w >> 32);
 #endif
         a = (a ^ w) * 0x100000001b3ull;
         a ^= a >> 29;
@@ -55,7 +71,13 @@ std::vector<uint8_t> state_pages_block(const StateSource& s, const std::vector<u
     w.u32(k);
     for (uint32_t i = 0; i < k; ++i) {
         w.u32(pages[at + i]);
+#if defined(__WIIU__)
+        uint8_t wire[kStatePage];
+        swap_words(wire, s.page(pages[at + i]));
+        w.bytes(wire, kStatePage);
+#else
         w.bytes(s.page(pages[at + i]), kStatePage);
+#endif
     }
     return body;
 }
@@ -67,7 +89,13 @@ std::vector<uint8_t> state_pages_block_packed(const StateSource& s, const std::v
     Writer w(body);
     w.u32(k | kStatePackedBlock);
     for (uint32_t i = 0; i < k; ++i) {
+#if defined(__WIIU__)
+        uint8_t wire[kStatePage];
+        swap_words(wire, s.page(pages[at + i]));
+        const uint8_t* p = wire;
+#else
         const uint8_t* p = s.page(pages[at + i]);
+#endif
         one.clear();
         state_pack(p, kStatePage, one);
         const bool raw = one.size() >= kStatePage;
@@ -92,8 +120,13 @@ uint32_t state_pages_apply(const StateSource& s, const uint8_t* block, size_t si
             if (n > r.left()) break;
             const uint8_t* bytes = r.take(n);
             if (p < s.pages) {
+#if defined(__WIIU__)
+                if (n == kStatePage) swap_words(s.page(p), bytes);
+                else if (state_unpack(bytes, n, page, kStatePage)) swap_words(s.page(p), page);
+#else
                 if (n == kStatePage) std::memcpy(s.page(p), bytes, kStatePage);
                 else if (state_unpack(bytes, n, page, kStatePage)) std::memcpy(s.page(p), page, kStatePage);
+#endif
             }
             ++applied;
         }
@@ -102,7 +135,11 @@ uint32_t state_pages_apply(const StateSource& s, const uint8_t* block, size_t si
     for (uint32_t i = 0; i < k && r.left() >= 4 + kStatePage; ++i) {
         const uint32_t p = r.u32();
         const uint8_t* bytes = r.take(kStatePage);
+#if defined(__WIIU__)
+        if (p < s.pages) swap_words(s.page(p), bytes);
+#else
         if (p < s.pages) std::memcpy(s.page(p), bytes, kStatePage);
+#endif
         ++applied;
     }
     return applied;
