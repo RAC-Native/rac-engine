@@ -27,9 +27,7 @@
 #include <rac/ps2/ns.h>  // (the game's disc: its functions declared below)
 #include <rac/ps2/ee_memory.h>
 #include <rac/ps2/sif_rpc.h>
-#if defined(__WIIU__)
 #include <rac/io/le_bytes.h>
-#endif
 
 #include "game/sound/989snd/player.h"
 #include "game/sound/989snd/util.h"
