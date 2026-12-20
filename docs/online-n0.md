@@ -91,11 +91,13 @@ The rules (also in the header):
 Not in it: whose turn it is in a context swap (rac1 swaps many times within a step, so one value a frame would be wrong); a
 consumer that needs it takes it as an argument of its call. Doppler and the other per-game sound details stay in the game.
 
-`listener_for(players, local, pos, &who, &distance)`: the local, present player whose camera eye is nearest `pos` (ties:
-the lower `PlayerId`), the distance as rac1's `sound_nearest_listener` computes it. net/coop.h counts players from 1:
-`coop_player_id(n)` and `coop_player_of(p)` convert.
+A sound's two ears, rac1's: `nearest_present(players, pos, &who, &distance)` is the session's ear, the nearest of all
+present players, the same on every machine (its volumes reach the 989snd commands the IOP's mirror plays and its hash
+covers, so it must not depend on this machine); `nearest_local(players, local, pos, ...)` is this machine's own ear,
+presentation only. Both are `nearest_view` over a mask (ties: the lower `PlayerId`, a strict `<`; the distance as rac1's
+`sound_nearest_listener` computes it). net/coop.h counts players from 1: `coop_player_id(n)` and `coop_player_of(p)` convert.
 
-Next, one module per step, each with one player byte-identical: rac1's ear choice through `listener_for` (the first user);
+Next, one module per step, each with one player byte-identical: rac1's two ears through `nearest_present` and `nearest_local` (the first user);
 the mobys' update centres from `view[]` (replacing rac1's `g_extra_view_centre`, rule 3); the scene's views.
 
 ## 4. Per game, today

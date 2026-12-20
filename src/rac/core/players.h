@@ -4,7 +4,8 @@
 //   PlayersT<MaxPlayers, MaxViews>  the sim's players: how many slots, who is present, who is down, each one's team, hero
 //                                   pose and camera (view v is player v's, views.h). The same on every machine.
 //   LocalPlayers                    which of them this machine plays: presentation only.
-//   listener_for                    the local player whose camera is nearest a point (a sound's ear).
+//   nearest_present, nearest_local  the present player (any, or this machine's) whose camera is nearest a point: a sound's
+//                                   two ears (nearest_view: among any mask).
 //
 // The rules (online-n0.md 3a):
 //   1. Every engine entry point that means "the player" takes `const Players&` (and `LocalPlayers` when it is about what
@@ -68,15 +69,15 @@ struct LocalPlayers {
     constexpr bool has(PlayerId p) const { return (mask >> index(p) & 1u) != 0; }
 };
 
-// The local, present player with a view whose camera eye is nearest `pos` (ties: the lower PlayerId), and that distance;
-// false when there is none. Presentation (sound), so LocalPlayers is allowed here
+// The present player, among those in `among` (a bit per PlayerId), with a view whose camera eye is nearest `pos` (ties: the
+// lower PlayerId, a strict <), and that distance; false when there is none
 template <std::size_t P, std::size_t V>
-bool listener_for(const PlayersT<P, V>& ps, LocalPlayers local, const float pos[3], PlayerId* who, float* distance = nullptr) {
+bool nearest_view(const PlayersT<P, V>& ps, std::uint32_t among, const float pos[3], PlayerId* who, float* distance = nullptr) {
     bool found = false;
     float best = 0;
     for (std::size_t i = 0; i < V; ++i) {
         const auto p = static_cast<PlayerId>(i);
-        if (!local.has(p) || !ps.is_present(p)) continue;
+        if ((among >> i & 1u) == 0 || !ps.is_present(p)) continue;
         const CameraPose& c = ps.view[static_cast<ViewId>(i)];
         const float dx = c.eye[0] - pos[0], dy = c.eye[1] - pos[1], dz = c.eye[2] - pos[2];
         const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
@@ -84,6 +85,18 @@ bool listener_for(const PlayersT<P, V>& ps, LocalPlayers local, const float pos[
     }
     if (found && distance != nullptr) *distance = best;
     return found;
+}
+
+// A sound's two ears (rac1's): the session's, the nearest of all present players, the same on every machine (it may reach
+// the sim's or the IOP's state: rule 3 allows it, it reads no LocalPlayers) ...
+template <std::size_t P, std::size_t V>
+bool nearest_present(const PlayersT<P, V>& ps, const float pos[3], PlayerId* who, float* distance = nullptr) {
+    return nearest_view(ps, ps.present, pos, who, distance);
+}
+// ... and this machine's, the nearest of its own players: presentation only
+template <std::size_t P, std::size_t V>
+bool nearest_local(const PlayersT<P, V>& ps, LocalPlayers local, const float pos[3], PlayerId* who, float* distance = nullptr) {
+    return nearest_view(ps, local.mask, pos, who, distance);
 }
 
 }  // namespace rac

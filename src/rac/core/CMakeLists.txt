@@ -7,6 +7,6 @@
 #   rac/core/views.h    PlayerId, ViewId, PadSlot (distinct types), PerView<T, N>: the indices of every per-player / per-view contract (no
 #                       count: a game's units may include it)
 #   rac/core/players.h  PlayersT (the sim's players this frame: count, present, down, team, hero poses, cameras), LocalPlayers,
-#                       listener_for: what engine code meaning "the player" takes as a parameter (no count: a game's units may include it)
+#                       nearest_present / nearest_local: what engine code meaning "the player" takes as a parameter (no count: a game's units may include it)
 #   rac/core/game.h     the description's values for the engine's .cpp files (kId, kMaxViews, kMaxPlayers), from rac_game_config.h
 rac_engine_add_module(core)

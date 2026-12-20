@@ -1,6 +1,6 @@
 // rac/net/coop.h: CoopSlots is rac1's hero_of_slot / slot_of_hero (net_play, F4a) for every lead and slot, the two
 // inverse; CoopCountdown answers as rac1's players_down_left (S2). Also rac/core/players.h: coop's 1-based players to
-// PlayerId and back, and listener_for (local, present, nearest, ties to the lower id).
+// PlayerId and back, and the nearest views (present, local, ties to the lower id).
 #include <rac/core/players.h>
 #include <rac/net/coop.h>
 
@@ -56,13 +56,17 @@ int main() {
     const float at[3] = {0, 0, 0};
     rac::PlayerId who{};
     float d = 0;
-    CHECK(rac::listener_for(ps, rac::LocalPlayers{0b111}, at, &who, &d) && rac::index(who) == 1 && d == 2);  // (a tie: the lower)
-    CHECK(rac::listener_for(ps, rac::LocalPlayers{0b101}, at, &who, &d) && rac::index(who) == 2 && d == 2);
+    CHECK(rac::nearest_present(ps, at, &who, &d) && rac::index(who) == 1 && d == 2);  // (a tie with player 2: the lower)
+    CHECK(rac::nearest_local(ps, rac::LocalPlayers{0b101}, at, &who, &d) && rac::index(who) == 2 && d == 2);
+    CHECK(rac::nearest_local(ps, rac::LocalPlayers{0b001}, at, &who, &d) && rac::index(who) == 0 && d == 10);
     ps.present = 0b011;
-    CHECK(!rac::listener_for(ps, rac::LocalPlayers{0b100}, at, &who));  // (not present)
+    CHECK(!rac::nearest_local(ps, rac::LocalPlayers{0b100}, at, &who));  // (not present)
+    CHECK(rac::nearest_present(ps, at, &who) && rac::index(who) == 1);
     ps.count = 1;
-    CHECK(!rac::listener_for(ps, rac::LocalPlayers{0b010}, at, &who));  // (past the count)
+    CHECK(!rac::nearest_local(ps, rac::LocalPlayers{0b010}, at, &who));  // (past the count)
+    CHECK(rac::nearest_present(ps, at, &who) && rac::index(who) == 0);
     const rac::PlayersT<1, 1> one;
-    CHECK(rac::listener_for(one, rac::LocalPlayers{}, at, &who) && rac::index(who) == 0);
+    CHECK(rac::nearest_present(one, at, &who) && rac::index(who) == 0);
+    CHECK(rac::nearest_local(one, rac::LocalPlayers{}, at, &who) && rac::index(who) == 0);
     return finish("coop");
 }
