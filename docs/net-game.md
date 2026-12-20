@@ -67,6 +67,22 @@ a different order on each machine.
 Not there yet: writing with a pad, a side to choose, sounds, the chat in the lobby before the game. The messages may grow without
 a new version: a reader leaves what it does not know.
 
+### A copy on the server, for testers: `chat_archive.h`
+
+Testers decide things in the chat during a game, and with no copy they were lost. `ChatArchive` lets the host send the lines it
+numbered to a RAC Native Network server that keeps chat logs (its `docs/protocol.md`, "Chat logs"), where whoever runs it reads
+them live in a browser and downloads them. The chat above does not change: it still goes through the session, and the copy is
+a second, optional path, off unless the host turns it on. It works only where there is a server (not on a LAN alone).
+
+| the engine's | what it does |
+|---|---|
+| `ChatArchive({game_id, server, key, title, build, mode})` | opens a log at once; `update(chat.lines(), now)` each frame on the host sends the new lines, 50 at most a request, one request at a time; lines wait (2,000 at most) while the server does not answer; a restarted server or a full log gets a new log; a server that keeps none makes it `kOff` |
+
+| what a game gives | |
+|---|---|
+| the host's choice, off by default, shown to every player in the lobby and as a line in the chat before the first line goes | (to do: the lobby's option, Codex's chat model with a `system` line) |
+| a new `ChatArchive` per session (the host's numbers start again), `update` beside `Chat::update` | |
+
 ## 3. The play: what a game must be able to do
 
 Not behind one interface yet: in RAC1 these are calls out of `net_play.cpp`. A new game needs each of them whatever form
