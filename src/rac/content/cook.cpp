@@ -17,7 +17,9 @@ FileList files_under(const fs::path& dir) {
     for (auto it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec);
          !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
         if (!it->is_regular_file(ec)) continue;
-        out.emplace_back(fs::relative(it->path(), dir, ec).generic_string(), it->path());
+        // (lexically: the iterator's paths are dir's own followed by the file's; fs::relative went through weakly_canonical,
+        // which fails on rac1's Wii U SD card - every name came out empty, so no build stamped on the PC matched there)
+        out.emplace_back(it->path().lexically_relative(dir).generic_string(), it->path());
     }
     std::sort(out.begin(), out.end());
     return out;
