@@ -5,9 +5,22 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
-## Unreleased
+## 0.1.6 (2026-12-20)
 
-- The optional net module provides [multiplayer menu models](docs/mp-ui.md) for game lists, rooms, chat, pad typing and notifications.
+No game must change but its pin; the new parts are there for a game that uses them.
+
+- **core**: `rac/core/players.h`, the players this frame (count, present, down, team, hero poses, cameras), `LocalPlayers`
+  and a sound's two ears, `nearest_present` (the session's, the same on every machine) and `nearest_local` (this
+  machine's); `rac::game::Players`; net/coop.h converts its 1-based players to `PlayerId` (docs/online-n0.md 3a).
+- **net**: `ChatArchive`, the host's optional copy of the chat on a RAC Native Network server that keeps chat logs
+  (docs/net-game.md); the [multiplayer pages' models](docs/mp-ui.md), `rac/ui/mp.h`, built with the net module: game
+  lists, rooms, chat pane, pad keyboard, toasts.
+- **net, the Wii U**: a join's pages between the Wii U and a PC: EE memory there is host-native 32-bit words, the wire the
+  PS2's bytes; each page's words swapped going out and coming in, and its hash reads the doubleword's halves as a PC does
+  (0.1.5's byte swap read them in the wrong order).
+- Checked against 0.1.5, on Linux (clang) the engine objects of all four games' descriptions and on Windows (clang and
+  MinGW-w64) RAC1's: every object the same bytes; new only chat_archive and mp (games with the net module). tests/net
+  29 of 29 under ASan and UBSan.
 
 ## 0.1.5 (2026-12-20)
 
