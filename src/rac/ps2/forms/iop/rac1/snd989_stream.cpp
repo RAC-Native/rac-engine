@@ -254,6 +254,7 @@ struct Stream {
     bool started = false;       // flag 8
 #if defined(__WIIU__)
     bool pending = false;       // (async) its first part's header not in yet: no voice
+    uint32_t resume = 0;        // (async) a net reset's: the cursor it starts from once the header is in
     uint32_t half_data[2] = {};  // (async) the data bytes in each SPU half (the rest silence)
 #endif
     int32_t vol = 0, pan = 0, group = 0;
@@ -632,6 +633,7 @@ void stream_free(Stream& s, const char* why) {
     s.handle = 0;
 #if defined(__WIIU__)
     s.pending = false;
+    s.resume = 0;
     s.part.data.reset();
 #endif
     s.queue.clear();
@@ -959,6 +961,10 @@ void snd989_stream_update(Snd989Streams* io) {
                 stream_free(s, "no VAGp header");
                 continue;
             }
+            if (s.resume != 0) {  // (a net reset's stream: on from where the host's was)
+                s.cursor = s.resume < s.size ? s.resume & ~15u : 0;
+                s.resume = 0;
+            }
             stream_start(*st().player, s);
             if (!quiet())
                 std::fprintf(stderr, "[989snd] stream %08x started (its header in, %.0f ms after the play)\n", s.handle,
@@ -1103,6 +1109,24 @@ void snd989_stream_net_restore(Snd989Streams* io, snd::Player& p, const uint8_t*
             continue;
         }
         s.handle = n.handle, s.serial = static_cast<uint16_t>(n.serial), s.reverb = (n.flags & 4) != 0;
+#if defined(__WIIU__)
+        if (stream_async()) {  // (its bytes from the cache, as stream_play's: the voice made in the update once the header is in, at the cursor)
+            Part first{n.lsn, n.offset, (n.flags & 8) != 0};
+            first.data = cache_request(n.lsn, n.offset);
+            for (Part& q : s.queue) q.data = cache_request(q.lsn, q.offset);
+            s.voice.reset();
+            s.voice2.reset();
+            s.started = false;
+            s.data_end = false;
+            s.rate = s.size = s.cursor = 0;
+            s.part = first;
+            s.pending = true;
+            s.resume = n.cursor;
+            s.played = uint64_t{n.played_hi} << 32 | n.played_lo;
+            s.copied = uint64_t{n.copied_hi} << 32 | n.copied_lo;
+            continue;
+        }
+#endif
         if (!part_open(s, {n.lsn, n.offset, (n.flags & 8) != 0})) {
             s.handle = 0;
             s.queue.clear();
