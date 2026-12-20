@@ -14,6 +14,9 @@ uint64_t state_page_hash(const uint8_t* p) {
     for (size_t i = 0; i < kStatePage; i += 8) {
         uint64_t w;
         std::memcpy(&w, p + i, 8);
+#if defined(__WIIU__)
+        w = __builtin_bswap64(w);  // (the words as a little-endian machine reads them: the same hash as a PC's for the same page)
+#endif
         a = (a ^ w) * 0x100000001b3ull;
         a ^= a >> 29;
     }
