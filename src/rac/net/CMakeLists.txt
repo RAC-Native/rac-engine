@@ -13,6 +13,8 @@
 #   rac/net/presence.h    Presence: the session's directory of who is where (room, level, state), kept by the host
 #   rac/net/chat.h        Chat: the members' text chat through the host, the last lines for who joins later; ChatBox: its field and fading
 #   rac/net/chat_archive.h ChatArchive: the host keeps a copy of the chat on a network server (optional, for testers)
+#   rac/ui/mp.h           rac::ui::mp: the multiplayer pages' models (browser, room, chat pane, pad keyboard, toasts, Painter),
+#                         built here with the net module (src/rac/ui/mp.cpp; docs/mp-ui.md)
 #   rac/net/start_gate.h  StartGate: after a lobby's start, the game held until every member has loaded
 #   rac/net/text_pad.h    TextPad: an on-screen keyboard's keys, cursor and text, for codes, addresses and names
 #   rac/net/pad_record.h  the N0 pad record: one player's input for one tick, 15 bytes (online-n0.md)
