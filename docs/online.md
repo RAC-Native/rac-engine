@@ -969,6 +969,19 @@ Tests: `net_pad_record` (20 000 random records and 5 000 merges against RAC1's c
 blocks, apply against RAC1's code; a transfer makes two sources equal; skipped and cut entries), `net_coop` (every lead and
 slot against RAC1's formulas; the countdown). RAC1 proof: its single player and net runs' hashes the same before and after.
 
+- **Packed pages (2026-12-20, `engine.state_pack`).** A drop-in moved every differing page raw: RAC1's join of 19.12 sent
+  2,156 pages (8.6 MB) over the internet while the host waited. `rac/net/state_pack.h` is a small LZ codec of the engine's
+  own (no dependency: Linux, Windows, macOS and the Wii U alike; LZ4's block format in spirit, not its bytes), and
+  `state_pages_block_packed` the packed block: u32 k | `kStatePackedBlock`, then k x (u32 page, u32 size, the packed page, or
+  the raw page where packing does not shrink it). Each page stands alone, so a bad one is skipped and the state's hash after
+  the transfer catches it. `state_pages_apply` reads both forms. The Session puts `engine.state_pack` 1 in its Hello
+  (`SessionConfig::state_pack`, on); `Session::state_pack_with(member)` says whether that peer agreed it (the host: that
+  member; a guest: the host). A game packs only for a peer that agreed and sends raw blocks to any other, so an older peer
+  still joins. Measured on the pages that differ between two of RAC1's Novalis states: 479 pages, 1,916 KB raw, 834 KB packed
+  (2.3 times; lz4 -1 per page 829 KB, zstd -1 per page 640 KB), packed in 5 ms and unpacked in 2 ms. Test: `net_state_pack`
+  (the codec on zeros, runs, noise and EE-like pages, cut and damaged inputs under the sanitizers; packed blocks; a host and a
+  guest each with and without it, in both directions).
+
 ### 9.24 Relay-only joins: `LobbyConfig::punching` (2026-12-12)
 
 A game that joins or hosts through a relay punches for a direct path (9.15) unless its `LobbyConfig::punching` is false:

@@ -70,6 +70,9 @@ inline constexpr const char* kCapabilityChat = "engine.chat";
 // drop-in (docs/online.md 9.20): a host admits a JOIN while the game runs only when the joiner and every member agreed it
 // (Session: the new member's kStart; Lockstep: message 22, a slot added at a tick)
 inline constexpr const char* kCapabilityDropIn = "engine.drop_in";
+// packed state pages (state_sync.h, state_pages_block_packed): a host packs a joiner's pages only when the joiner agreed it;
+// raw pages to any other, so mixed versions still join
+inline constexpr const char* kCapabilityStatePack = "engine.state_pack";
 
 inline constexpr size_t kMaxBuildSize = 64;
 inline constexpr size_t kMaxCapabilities = 64;

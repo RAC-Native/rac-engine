@@ -109,6 +109,11 @@ Session::Session(std::unique_ptr<Transport> transport, SessionConfig config, boo
         for (const Capability& c : ec.hello.capabilities) d = d || c.id == kCapabilityDropIn;
         if (!d) ec.hello.capabilities.push_back({kCapabilityDropIn, 1, false});
     }
+    if (config_.state_pack) {
+        bool p = false;
+        for (const Capability& c : ec.hello.capabilities) p = p || c.id == kCapabilityStatePack;
+        if (!p) ec.hello.capabilities.push_back({kCapabilityStatePack, 1, false});
+    }
     if (host) ec.max_peers = std::min<size_t>(ec.max_peers, config_.max_players);
     endpoint_ = std::make_unique<Endpoint>(std::move(transport), std::move(ec));
     if (config_.local_names.empty() && !host) error_ = "a guest needs one local player at least";
@@ -398,6 +403,21 @@ bool Session::can_relay_block() const {
     if (ended_ || host_ || member_ == kNoMember) return false;
     const Negotiation* n = endpoint_->negotiation(host_peer_);
     return n && n->version_of(kCapabilitySession) >= 3;
+}
+
+bool Session::state_pack_with(uint8_t member) const {
+    if (ended_) return false;
+    PeerId peer = host_peer_;
+    if (host_) {
+        peer = kNoPeer;
+        for (const Member& m : members_)
+            if (m.id == member) peer = m.peer;
+    } else if (member_ == kNoMember) {
+        return false;
+    }
+    if (peer == kNoPeer) return false;
+    const Negotiation* n = endpoint_->negotiation(peer);
+    return n && n->version_of(kCapabilityStatePack) >= 1;
 }
 
 void Session::leave(uint64_t now) {
