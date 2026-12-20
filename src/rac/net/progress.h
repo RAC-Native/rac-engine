@@ -1,10 +1,13 @@
 #pragma once
 // rac/net/progress.h - progress shared by events (docs/online.md section 9.21 item 3; free mode's F1).
 //
-// A campaign's progress only grows (a gold bolt got stays got, a planet open stays open), so it can be shared without anyone
-// waiting and without ordering: an event is (kind, id, value), and each kind has a merge rule the game gives (kOr: the bits
-// OR'ed, a flag or a set of flags; kMax: the larger, a counter). Merging is commutative, associative and idempotent, so
-// every machine that has seen the same events holds the same state, whatever their order or how often one came.
+// Most of a campaign's progress only grows (a gold bolt got stays got, a planet open stays open), so it can be shared without
+// anyone waiting and without ordering: an event is (kind, id, value), and each kind has a merge rule the game gives (kOr: the
+// bits OR'ed, a flag or a set of flags; kMax: the larger, a counter). Those merges are commutative, associative and
+// idempotent, so every machine that has seen the same events holds the same state, whatever their order or how often one came.
+// Some state also goes back (rac1's row 3005: a bit set when a moby is gone for good, cleared again by a switch's reset):
+// kLast and kBits take the writes in the order the host merges them, and every machine ends with the host's value (the host
+// sends what it merged to everyone, the writer too, so a write a machine made before it heard of an earlier one is put right).
 //
 //   - A machine records what its game did (record()): merged at once into its own state, and reported to the session's host.
 //   - The host merges each report; an event that changed its state is numbered into the campaign's log (log(): the game
@@ -32,8 +35,12 @@
 namespace rac::net {
 
 enum class Merge : uint8_t {
-    kOr = 0,   // value | value: flags, a set of bits
-    kMax = 1,  // the larger (unsigned): counters that only grow
+    kOr = 0,    // value | value: flags, a set of bits
+    kMax = 1,   // the larger (unsigned): counters that only grow
+    kLast = 2,  // the last write in the host's order: a value that may also go back (0 is a value like any other)
+    kBits = 3,  // bits written under a mask, in the host's order: value = mask << 32 | bits (u32 each); bits outside the mask
+                // keep theirs, so two machines writing two different bits of one byte do not undo each other. The state, a
+                // poll() and the log give the whole word: 0xffffffff << 32 | bits
 };
 
 struct ProgressEvent {
@@ -62,7 +69,8 @@ public:
     bool valid() const { return error_.empty(); }
     const std::string& error() const { return error_; }
 
-    // this machine's game did something: merged here at once (true when it changed the state) and reported to the host
+    // this machine's game did something: merged here at once (true when it changed the state) and reported to the host.
+    // kBits: value = mask << 32 | bits
     bool record(uint16_t kind, uint32_t id, uint64_t value);
     uint64_t value(uint16_t kind, uint32_t id) const;
     // the merged state, by key (kind << 32 | id)
@@ -88,6 +96,8 @@ public:
 
 private:
     static uint64_t key(uint16_t kind, uint32_t id) { return (static_cast<uint64_t>(kind) << 32) | id; }
+    static constexpr uint64_t kAllBits = 0xffffffffull << 32;  // (kBits' whole word: every bit named)
+    static uint64_t merged_value(Merge rule, uint64_t now, uint64_t value);
     // merged into state_: true when it changed; false also when refused (counted)
     bool merge(const ProgressEvent& ev, bool& refused);
     void send_events(uint8_t to, uint32_t type, const std::vector<ProgressEvent>& events);
