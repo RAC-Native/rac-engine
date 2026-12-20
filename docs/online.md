@@ -1123,3 +1123,23 @@ they were known, about 50 ms of the round trip spent in queues. With `LockstepCo
 two guests. A frame's packets are two where they were one.
 
 Tests: `net_lockstep`, `test_lead`: 15 to 40 ms each way with 3 % lost.
+
+### 9.32 Random bytes on the Wii U (2026-12-20)
+
+Everything secret in 9.10 and 9.27 starts from `crypto::random_bytes`: the handshake's X25519 keys, the host's own key, the
+server's cookie secret and the relay's tokens. Every PC host takes them from its system's generator (BCryptGenRandom,
+arc4random_buf, getrandom). The Wii U has no such source for a game: wut offers none, and the console's hardware generator sits
+behind IOSU's `/dev/crypto`, which only IOSU's own modules may open. There the bytes come from a pool seeded once from the
+timer's jitter (thousands of readings of the tick counter around short sleeps), then BLAKE2b of the pool, a counter and the
+time for each 64 bytes, with the pool hashed forward after each call.
+
+That is weaker than a system generator, and how much weaker is not measured: the seed's real entropy depends on how much the
+tick counter's readings vary on that console. What it means:
+
+- **A Wii U as a guest**: its handshake key and its share of the session key come from that pool. A weak seed would let someone
+  who recorded the traffic try to guess the key; the host's half (from a PC) does not help, because X25519's shared secret
+  needs only one side's secret.
+- **A Wii U as the host** is the weaker case: its host key (9.27), its cookie secret (9.4) and every guest's session depend on it.
+- **The rule for the games**: a game on the Wii U hosts only LAN and local games. An internet game, through the directory or
+  a relay, is hosted by a PC; the Wii U joins it. Adding a real source later (an IOSU call opened to the PPC, if one is found)
+  changes only `random_bytes`.
