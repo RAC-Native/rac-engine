@@ -5,6 +5,14 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## Unreleased
+
+- **world** (new, opt-in): the games' shared world, phase 1 ([docs/world.md](docs/world.md)): `rac::world::Facts`, the
+  game's save rows harvested each frame and written back (the save row and the loaded level's working copy, then the
+  game's `on_fact_live`), and `world_net.h`, the store over a session.
+- **net**: Progress's rules `kLast` (the last write, in the host's order) and `kBits` (bits set and cleared by mask), for
+  state that goes back; `kOr` and `kMax` unchanged.
+
 ## 0.1.6 (2026-12-20)
 
 No game must change but its pin; the new parts are there for a game that uses them.

@@ -54,18 +54,32 @@ bool Progress::merge(const ProgressEvent& ev, bool& refused) {
     }
     auto it = state_.find(key(ev.kind, ev.id));
     if (it == state_.end()) {
-        if (ev.value == 0) return false;  // (0 is every rule's nothing: never stored)
+        const uint64_t first = merged_value(config_.kinds[ev.kind], config_.kinds[ev.kind] == Merge::kBits ? kAllBits : 0, ev.value);
+        if (first == 0 || first == kAllBits) return false;  // (0, and kBits' no bits set, is every rule's nothing: never stored)
         if (state_.size() >= config_.max_entries) {
             refused = true;
             return false;
         }
-        state_.emplace(key(ev.kind, ev.id), ev.value);
+        state_.emplace(key(ev.kind, ev.id), first);
         return true;
     }
-    const uint64_t merged = config_.kinds[ev.kind] == Merge::kOr ? (it->second | ev.value) : std::max(it->second, ev.value);
+    const uint64_t merged = merged_value(config_.kinds[ev.kind], it->second, ev.value);
     if (merged == it->second) return false;
     it->second = merged;
     return true;
+}
+
+uint64_t Progress::merged_value(Merge rule, uint64_t now, uint64_t value) {
+    switch (rule) {
+    case Merge::kOr: return now | value;
+    case Merge::kMax: return std::max(now, value);
+    case Merge::kLast: return value;
+    case Merge::kBits: {
+        const uint64_t mask = value >> 32;
+        return kAllBits | (((now & ~mask) | (value & mask)) & 0xffffffffu);
+    }
+    }
+    return now;
 }
 
 bool Progress::record(uint16_t kind, uint32_t id, uint64_t value) {
@@ -81,14 +95,16 @@ bool Progress::record(uint16_t kind, uint32_t id, uint64_t value) {
         append(ev);
         send_events(kAllMembers, kEvents, {ev});
     } else {
-        to_report_.push_back(ev);
+        // (the write itself for kBits: the host merges only the bits it names; the merged value for the others)
+        to_report_.push_back(config_.kinds[kind] == Merge::kBits ? ProgressEvent{kind, id, value} : ev);
     }
     return true;
 }
 
 uint64_t Progress::value(uint16_t kind, uint32_t id) const {
     auto it = state_.find(key(kind, id));
-    return it == state_.end() ? 0 : it->second;
+    if (it != state_.end()) return it->second;
+    return kind < config_.kinds.size() && config_.kinds[kind] == Merge::kBits ? kAllBits : 0;
 }
 
 std::vector<ProgressEvent> Progress::state_events() const {

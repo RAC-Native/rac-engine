@@ -16,7 +16,8 @@ using namespace rac::net;
 namespace {
 
 constexpr uint64_t kStep = 16'667;
-const std::vector<Merge> kKinds = {Merge::kOr, Merge::kMax, Merge::kOr, Merge::kMax};
+std::vector<Merge> kKinds = {Merge::kOr, Merge::kMax, Merge::kOr, Merge::kMax};  // (test_ordered changes it)
+constexpr uint64_t kAllBits = 0xffffffffull << 32;
 
 SessionConfig config(std::vector<std::string> names, uint64_t seed, bool progress = true, bool drop_in = false) {
     SessionConfig c;
@@ -39,11 +40,29 @@ struct Machine {
     bool on = true;
 };
 
-uint64_t merge(Merge m, uint64_t a, uint64_t b) { return m == Merge::kOr ? (a | b) : std::max(a, b); }
+uint64_t merge(Merge m, uint64_t a, uint64_t b) {
+    switch (m) {
+    case Merge::kOr: return a | b;
+    case Merge::kMax: return std::max(a, b);
+    case Merge::kLast: return b;
+    case Merge::kBits: return kAllBits | (((a & ~(b >> 32)) | (b & (b >> 32))) & 0xffffffffu);
+    }
+    return a;
+}
 void merge_into(std::map<uint64_t, uint64_t>& s, uint16_t kind, uint32_t id, uint64_t v) {
-    if (v == 0) return;
-    uint64_t& x = s[(static_cast<uint64_t>(kind) << 32) | id];
-    x = merge(kKinds[kind], x, v);
+    const bool ordered = kKinds[kind] == Merge::kLast || kKinds[kind] == Merge::kBits;
+    if (v == 0 && !ordered) return;
+    const uint64_t k = (static_cast<uint64_t>(kind) << 32) | id;
+    auto it = s.find(k);
+    uint64_t x = it != s.end() ? it->second : kKinds[kind] == Merge::kBits ? kAllBits : 0;
+    s[k] = merge(kKinds[kind], x, v);
+}
+// a state with every rule's nothing left out (0; kBits' word with no bit set), to compare states made in different ways
+std::map<uint64_t, uint64_t> plain(const std::map<uint64_t, uint64_t>& s) {
+    std::map<uint64_t, uint64_t> out;
+    for (const auto& [k, v] : s)
+        if (v != 0 && v != kAllBits) out.emplace(k, v);
+    return out;
 }
 
 uint64_t rnd(uint64_t& z) {
@@ -187,6 +206,91 @@ void test_rules() {
     w.check_equal();
 }
 
+// kLast and kBits: values that also go back (rac1's row 3005, a bit cleared again by a switch's reset). Every machine ends
+// with the host's value, the game's own applying of its writes and its polls too, and the host's log replays to it; a bit one
+// machine clears after another set it stays clear (kOr would set it again); two machines writing two bits of one word in the
+// same frame both keep theirs; a member that comes later gets the words whole.
+void test_ordered(uint64_t seed, bool lossy) {
+    const auto kept = kKinds;
+    kKinds = {Merge::kLast, Merge::kBits, Merge::kOr};
+    {
+        World w(seed);
+        w.lobby(3, false, true);
+        Machine& h = w.m[0];
+        Machine& a = w.m[1];
+        Machine& b = w.m[2];
+        CHECK(a.p->record(1, 5, (0x1ull << 32) | 0x1));   // a sets bit 0
+        w.settle(60);
+        CHECK(h.p->value(1, 5) == (kAllBits | 0x1) && b.p->value(1, 5) == (kAllBits | 0x1));
+        CHECK(b.p->record(1, 5, (0x1ull << 32) | 0x0));   // b clears it
+        CHECK(a.p->record(0, 9, 7));
+        w.settle(60);
+        for (auto& x : w.m) CHECK(x.p->value(1, 5) == kAllBits && x.p->value(0, 9) == 7);
+        CHECK(a.p->record(0, 9, 0));                       // kLast: 0 is a value
+        CHECK(a.p->record(1, 6, (0x2ull << 32) | 0x2));    // two bits of one word in one frame, by two machines
+        CHECK(b.p->record(1, 6, (0x8ull << 32) | 0x8));
+        CHECK(!b.p->record(1, 6, (0x8ull << 32) | 0x8));   // (nothing new)
+        w.settle(60);
+        for (auto& x : w.m) CHECK(x.p->value(0, 9) == 0 && x.p->value(1, 6) == (kAllBits | 0xa));
+        CHECK(h.p->value(1, 77) == kAllBits && h.p->value(0, 77) == 0);  // (never written: no bit, 0)
+
+        if (lossy) w.net.set_conditions({30'000, 20'000, 0.1, 0.05});
+        uint64_t z = seed;
+        for (int f = 0; f < 600; ++f) {
+            for (auto& x : w.m) {
+                if (rnd(z) % 3 != 0) continue;
+                const auto kind = static_cast<uint16_t>(rnd(z) % kKinds.size());
+                const auto id = static_cast<uint32_t>(rnd(z) % 24);
+                uint64_t v = rnd(z) % 4;
+                if (kKinds[kind] == Merge::kBits) {
+                    const uint64_t bit = 1ull << (rnd(z) % 8);
+                    v = (bit << 32) | (rnd(z) % 2 ? bit : 0);
+                } else if (kKinds[kind] == Merge::kOr) {
+                    v = 1ull << (rnd(z) % 16);
+                }
+                x.p->record(kind, id, v);
+                merge_into(x.applied, kind, id, v);
+            }
+            w.frame();
+        }
+        w.settle(400);
+        const auto want = plain(h.p->state());
+        CHECK(want.size() > 20);
+        for (auto& x : w.m) {
+            CHECK(plain(x.p->state()) == want);
+            CHECK(plain(x.applied) == want);  // (its own writes and its polls, applied in order)
+            CHECK(x.p->stats().refused == 0);
+        }
+        std::map<uint64_t, uint64_t> replay;
+        for (const ProgressEvent& ev : h.p->log()) merge_into(replay, ev.kind, ev.id, ev.value);
+        CHECK(plain(replay) == want);
+
+        // one more member, later: the words whole
+        w.net.set_conditions({});
+        w.m.emplace_back();
+        Machine& c = w.m.back();
+        c.session = Session::join(w.net.create(), config({"C"}, 99, true, true),
+                                  w.m[0].session->endpoint().transport().local_address(), w.now);
+        for (int f = 0; f < 600 && !c.p; ++f) {
+            c.session->update(w.now);
+            SessionEvent e;
+            bool started = false;
+            while (c.session->poll(e)) started = started || e.kind == SessionEvent::Kind::kStarted;
+            if (started) w.make(c, false);
+            w.frame();
+        }
+        CHECK(c.p != nullptr);
+        if (!c.p) {
+            kKinds = kept;
+            return;
+        }
+        for (int f = 0; f < 600 && !c.p->synced(); ++f) w.frame();
+        CHECK(c.p->synced());
+        CHECK(plain(c.p->state()) == want);
+    }
+    kKinds = kept;
+}
+
 void test_late_member(uint64_t seed) {
     // a member that drops in after many events: synced() with the merged state, then the events from there
     World w(seed);
@@ -284,6 +388,8 @@ int main() {
     test_merged(102, true);
     test_merged(103, true);
     test_late_member(111);
+    test_ordered(121, false);
+    test_ordered(122, true);
     test_greedy_member();
     test_with_lockstep();
     return finish("net_progress");
