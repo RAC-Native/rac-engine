@@ -13,6 +13,11 @@
 #  include <bcrypt.h>
 #elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__)
 #  include <stdlib.h>  // arc4random_buf
+#elif defined(__WIIU__)
+#  include <coreinit/core.h>
+#  include <coreinit/thread.h>
+#  include <coreinit/time.h>
+#  include <mutex>
 #else
 #  include <sys/random.h>
 #  include <cerrno>
@@ -25,6 +30,50 @@ bool random_bytes(void* out, size_t size) {
     return BCryptGenRandom(nullptr, static_cast<PUCHAR>(out), static_cast<ULONG>(size), BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0;
 #elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__)
     arc4random_buf(out, size);
+    return true;
+#elif defined(__WIIU__)
+    // (wut offers no system random source: a pool seeded once from the timer's jitter - thousands of readings of the CPU's
+    // tick counter around short sleeps on the three cores' scheduler -, then BLAKE2b of the pool, a counter and the time for
+    // each 64 bytes, the pool hashed forward after each call. Weaker than an OS's generator; enough for a game's session keys)
+    static std::mutex lock;
+    static uint8_t pool[64];
+    static bool seeded = false;
+    static uint64_t counter = 0;
+    std::lock_guard<std::mutex> hold(lock);
+    if (!seeded) {
+        crypto_blake2b_ctx c;
+        crypto_blake2b_init(&c, sizeof pool);
+        for (int round = 0; round < 64; ++round) {
+            for (int i = 0; i < 256; ++i) {
+                const OSTick t = OSGetTick();
+                crypto_blake2b_update(&c, reinterpret_cast<const uint8_t*>(&t), sizeof t);
+            }
+            const OSTime now = OSGetSystemTime();
+            crypto_blake2b_update(&c, reinterpret_cast<const uint8_t*>(&now), sizeof now);
+            OSSleepTicks(OSMicrosecondsToTicks(round % 7 + 1));
+        }
+        const uintptr_t where[2] = {reinterpret_cast<uintptr_t>(&c), reinterpret_cast<uintptr_t>(OSGetCurrentThread())};
+        crypto_blake2b_update(&c, reinterpret_cast<const uint8_t*>(where), sizeof where);
+        crypto_blake2b_final(&c, pool);
+        seeded = true;
+    }
+    auto* p = static_cast<uint8_t*>(out);
+    while (size > 0) {
+        uint8_t block[64];
+        crypto_blake2b_ctx c;
+        crypto_blake2b_init(&c, sizeof block);
+        crypto_blake2b_update(&c, pool, sizeof pool);
+        ++counter;
+        const OSTime now = OSGetSystemTime();
+        crypto_blake2b_update(&c, reinterpret_cast<const uint8_t*>(&counter), sizeof counter);
+        crypto_blake2b_update(&c, reinterpret_cast<const uint8_t*>(&now), sizeof now);
+        crypto_blake2b_final(&c, block);
+        const size_t n = size < sizeof block ? size : sizeof block;
+        std::memcpy(p, block, n);
+        p += n;
+        size -= n;
+    }
+    crypto_blake2b(pool, sizeof pool, pool, sizeof pool);  // (forward: the bytes given out cannot be found from a later pool)
     return true;
 #else
     auto* p = static_cast<uint8_t*>(out);

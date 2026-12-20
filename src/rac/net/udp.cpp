@@ -21,6 +21,25 @@ using socklen_t = int;
 #  include <sys/socket.h>
 #  include <unistd.h>
 #endif
+#if defined(__WIIU__)
+// (wut's sockets are IPv4 only: the IPv6 names below let the dual-stack code compile, its IPv6 paths never taken - open() refuses
+// an IPv6 socket, and lobby.cpp then opens an IPv4 one)
+#  include <cstdint>
+#  define AF_INET6 23
+#  define IPPROTO_IPV6 41
+#  define IPV6_V6ONLY 27
+struct in6_addr {
+    uint8_t s6_addr[16];
+};
+struct sockaddr_in6 {
+    sa_family_t sin6_family;
+    in_port_t sin6_port;
+    uint32_t sin6_flowinfo;
+    in6_addr sin6_addr;
+    uint32_t sin6_scope_id;
+};
+static const in6_addr in6addr_any = {};
+#endif
 
 namespace rac::net {
 
@@ -67,6 +86,9 @@ socklen_t to_sockaddr(const Address& a, bool ipv6, sockaddr_storage& ss) {
         std::memcpy(&s4->sin_addr, a.bytes, 4);
         return sizeof(sockaddr_in);
     }
+#if defined(__WIIU__)
+    return 0;  // (no IPv6 socket there: see above)
+#endif
     auto* s6 = reinterpret_cast<sockaddr_in6*>(&ss);
     s6->sin6_family = AF_INET6;
     s6->sin6_port = htons(a.port);
@@ -90,6 +112,7 @@ Address from_sockaddr(const sockaddr_storage& ss) {
         a.family = Address::Family::kIpv4;
         std::memcpy(a.bytes, &s4->sin_addr, 4);
         a.port = ntohs(s4->sin_port);
+#if !defined(__WIIU__)
     } else if (ss.ss_family == AF_INET6) {
         const auto* s6 = reinterpret_cast<const sockaddr_in6*>(&ss);
         const uint8_t* b = reinterpret_cast<const uint8_t*>(&s6->sin6_addr);
@@ -102,6 +125,7 @@ Address from_sockaddr(const sockaddr_storage& ss) {
             std::memcpy(a.bytes, b, 16);
         }
         a.port = ntohs(s6->sin6_port);
+#endif
     }
     return a;
 }
@@ -114,6 +138,12 @@ std::unique_ptr<UdpTransport> UdpTransport::open(uint16_t port, bool ipv6, std::
         return nullptr;
     };
     if (!winsock_up()) return fail("WSAStartup");
+#if defined(__WIIU__)
+    if (ipv6) {
+        if (error) *error = "socket: no IPv6 on the Wii U";
+        return nullptr;
+    }
+#endif
     const Sock s = socket(ipv6 ? AF_INET6 : AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s == kNoSocket) return fail("socket");
     std::unique_ptr<UdpTransport> t(new UdpTransport());
