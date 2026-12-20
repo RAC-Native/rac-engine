@@ -37,7 +37,7 @@
 enable_language(C)
 rac_engine_add_module(net SOURCES protocol.cpp loopback.cpp udp.cpp crypto.cpp endpoint.cpp session.cpp lockstep.cpp
     relay.cpp lan.cpp dedicated.cpp rollback.cpp code.cpp lobby.cpp progress.cpp presence.cpp
-    pad_record.cpp start_gate.cpp text_pad.cpp state_sync.cpp state_pack.cpp directory.cpp https.cpp json.cpp host_key.cpp game_lobby.cpp chat.cpp chat_archive.cpp
+    pad_record.cpp start_gate.cpp text_pad.cpp state_sync.cpp state_pack.cpp directory.cpp https.cpp json.cpp host_key.cpp game_lobby.cpp chat.cpp chat_archive.cpp ../ui/mp.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/monocypher/monocypher.c)
 if(WIN32)
     target_link_libraries(rac_net PRIVATE ws2_32 bcrypt winhttp crypt32)

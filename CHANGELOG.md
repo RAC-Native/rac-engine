@@ -5,6 +5,10 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## Unreleased
+
+- The optional net module provides [multiplayer menu models](docs/mp-ui.md) for game lists, rooms, chat, pad typing and notifications.
+
 ## 0.1.5 (2026-12-20)
 
 No game must change but its pin. Only the Wii U's code changes (under `__WIIU__`): on the PC the objects are the same bytes
