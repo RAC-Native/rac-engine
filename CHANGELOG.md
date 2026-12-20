@@ -5,6 +5,13 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.8 (2026-12-20)
+
+No game must change but its pin; the new header is there for a game that uses it.
+
+- **ui**: `rac/ui/focus.h`, `FocusHold`: Pause on Focus Loss, held only once the window has had the focus (on Wayland a game
+  held before its first focus never showed: RAC3, 2026-12-20). The option is each game's, Off by default. tests/ui.
+
 ## 0.1.7 (2026-12-20)
 
 No game must change but its pin; the new module is opt-in.

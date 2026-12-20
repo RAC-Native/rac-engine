@@ -1,5 +1,6 @@
 // rac::ui: the mapping, the pointer's samples, the menu's answers and the cursor's picture.
 #include <rac/ui/cursor.h>
+#include <rac/ui/focus.h>
 #include <rac/ui/menu.h>
 #include <rac/ui/pointer.h>
 
@@ -212,6 +213,16 @@ void cursor() {
     }
     CHECK(cursor_size(480) == 32 && cursor_size(1080) == 64 && cursor_size(720) == 48 && cursor_size(2160) == 64);
 }
+
+void focus() {
+    FocusHold h;
+    CHECK(!h.step(true, false) && !h.step(true, false));  // (never focused yet: the window not shown, the game runs)
+    CHECK(!h.step(true, true));
+    CHECK(h.step(true, false) && h.changed() && h.step(true, false) && !h.changed() && h.turns() == 2);
+    CHECK(!h.step(true, true) && h.changed() && h.turns() == 2);
+    CHECK(!h.step(false, false));  // (the option off)
+    CHECK(h.step(true, false) && h.turns() == 1);
+}
 }  // namespace
 
 int main() {
@@ -219,5 +230,6 @@ int main() {
     pointer();
     menu();
     cursor();
+    focus();
     return finish("ui");
 }
