@@ -63,6 +63,9 @@ struct SessionConfig {
     // drop-in (online.md 9.20): this machine can join a running game, and a host with it admits a JOIN while the game runs
     // when the joiner and every member have it too (engine.drop_in in the Hello). Off: a running host says "running"
     bool drop_in = false;
+    // the state's pages packed at a join (engine.state_pack in the Hello; state_pages_block_packed): on unless a test turns it
+    // off to be an older peer
+    bool state_pack = true;
 };
 
 struct SessionEvent {
@@ -130,6 +133,8 @@ public:
     // passes it only to a guest that agreed 3 too, otherwise it is dropped there). A room's host that is a guest sends its
     // room's state this way (online.md 9.21, F4)
     bool can_relay_block() const;
+    // the host: that member agreed engine.state_pack (its state may go packed); a guest: the host agreed it (`member` unused)
+    bool state_pack_with(uint8_t member) const;
     void leave(uint64_t now_us);
 
     void update(uint64_t now_us);

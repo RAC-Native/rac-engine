@@ -5,6 +5,17 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.4 (2026-12-20)
+
+No game must change but its pin; RAC1's join uses the new call.
+
+- **net**: packed state pages at a join (`engine.state_pack`, rac/net/state_pack.h, `state_pages_block_packed`,
+  `Session::state_pack_with`; docs/online.md 9.23): the engine's own small LZ codec (no dependency), each page framed alone
+  and raw where packing does not shrink it, negotiated in the Hello, raw pages to a peer without it. A game that does not
+  call it is unchanged but for one more capability in its Hello. Novalis's pages: 1916 KB to 834 KB.
+- Checked: tests/net's 27 under ASan and UBSan; the unpacker under 200,000 mutated and random inputs (ASan, UBSan), never
+  outside its buffers. Only the net module's files change.
+
 ## 0.1.3 (2026-12-20)
 
 No game must change but its pin.

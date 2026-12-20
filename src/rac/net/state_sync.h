@@ -10,7 +10,10 @@
 //   - the state's hash is FNV-1a over the pages' hashes in order (kStateHashSeed, state_hash_step);
 //   - the hash list is u32 n, then n x u64 (little-endian);
 //   - a pages block is u32 k, then k x (u32 page, kStatePage bytes); at most kStatePagesPerBlock pages a block (16 MiB,
-//     the Session's block limit).
+//     the Session's block limit);
+//   - a packed block (engine.state_pack agreed with that peer: Session::state_pack_with) is u32 k | kStatePackedBlock, then
+//     k x (u32 page, u32 size, size bytes): the page packed by state_pack.h, or (size kStatePage) raw where packing does not
+//     shrink it. Each page stands alone: a bad one is skipped and the rest still apply. state_pages_apply reads both.
 // The game gives a StateSource: the page count, each page's bytes, and its flush / import (state kept outside the pages,
 // written into them before a hash or a send and read back after the pages change: rac1's sim_state). A page whose number
 // is past the count is skipped by the guest but still counted, so a short host is caught by the count check.
@@ -24,6 +27,7 @@ namespace rac::net {
 inline constexpr size_t kStatePage = 4096;
 inline constexpr uint32_t kStatePagesPerBlock = 4000;
 inline constexpr uint64_t kStateHashSeed = 1469598103934665603ull;
+inline constexpr uint32_t kStatePackedBlock = 0x80000000u;  // (a packed block's count's top bit)
 
 struct StateSource {
     uint32_t pages = 0;
@@ -53,7 +57,12 @@ inline std::vector<uint32_t> state_pages_differing(const StateSource& s, const u
 std::vector<uint8_t> state_pages_block(const StateSource& s, const std::vector<uint32_t>& pages, size_t at,
                                        uint32_t per_block = kStatePagesPerBlock);
 
-// a block's pages written (those within s.pages); returns the entries read, the ones skipped included
+// the same pages packed, for a peer that agreed engine.state_pack
+std::vector<uint8_t> state_pages_block_packed(const StateSource& s, const std::vector<uint32_t>& pages, size_t at,
+                                              uint32_t per_block = kStatePagesPerBlock);
+
+// a block's pages written (those within s.pages), raw or packed; returns the entries read, the ones skipped included (a
+// packed page that does not unpack to a whole page is skipped: the state's hash check after the transfer catches it)
 uint32_t state_pages_apply(const StateSource& s, const uint8_t* block, size_t size);
 
 }  // namespace rac::net

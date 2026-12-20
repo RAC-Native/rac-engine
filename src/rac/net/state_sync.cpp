@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "state_pack.h"
 #include "wire.h"
 
 namespace rac::net {
@@ -56,11 +57,45 @@ std::vector<uint8_t> state_pages_block(const StateSource& s, const std::vector<u
     return body;
 }
 
+std::vector<uint8_t> state_pages_block_packed(const StateSource& s, const std::vector<uint32_t>& pages, size_t at, uint32_t per_block) {
+    const uint32_t k = at < pages.size() ? static_cast<uint32_t>(std::min<size_t>(per_block, pages.size() - at)) : 0;
+    std::vector<uint8_t> body, one;
+    body.reserve(4 + static_cast<size_t>(k) * 1024);
+    Writer w(body);
+    w.u32(k | kStatePackedBlock);
+    for (uint32_t i = 0; i < k; ++i) {
+        const uint8_t* p = s.page(pages[at + i]);
+        one.clear();
+        state_pack(p, kStatePage, one);
+        const bool raw = one.size() >= kStatePage;
+        w.u32(pages[at + i]);
+        w.u32(static_cast<uint32_t>(raw ? kStatePage : one.size()));
+        if (raw) w.bytes(p, kStatePage);
+        else w.bytes(one.data(), one.size());
+    }
+    return body;
+}
+
 uint32_t state_pages_apply(const StateSource& s, const uint8_t* block, size_t size) {
     if (size < 4) return 0;
     Reader r(block, size);
-    const uint32_t k = r.u32();
+    uint32_t k = r.u32();
     uint32_t applied = 0;
+    if ((k & kStatePackedBlock) != 0) {
+        k &= ~kStatePackedBlock;
+        uint8_t page[kStatePage];
+        for (uint32_t i = 0; i < k && r.left() >= 8; ++i) {
+            const uint32_t p = r.u32(), n = r.u32();
+            if (n > r.left()) break;
+            const uint8_t* bytes = r.take(n);
+            if (p < s.pages) {
+                if (n == kStatePage) std::memcpy(s.page(p), bytes, kStatePage);
+                else if (state_unpack(bytes, n, page, kStatePage)) std::memcpy(s.page(p), page, kStatePage);
+            }
+            ++applied;
+        }
+        return applied;
+    }
     for (uint32_t i = 0; i < k && r.left() >= 4 + kStatePage; ++i) {
         const uint32_t p = r.u32();
         const uint8_t* bytes = r.take(kStatePage);

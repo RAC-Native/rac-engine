@@ -16,6 +16,7 @@
 #   rac/net/text_pad.h    TextPad: an on-screen keyboard's keys, cursor and text, for codes, addresses and names
 #   rac/net/pad_record.h  the N0 pad record: one player's input for one tick, 15 bytes (online-n0.md)
 #   rac/net/state_sync.h  a game's state in pages: the desync hash, a joining guest's page transfer
+#   rac/net/state_pack.h  the pages' own small LZ codec (no dependency: every host, the Wii U's too)
 #   rac/net/coop.h        co-op's players: slot <-> player with a lead slot, the death countdown (header-only)
 #   rac/net/relay.h       RelayTransport, RelayServer: a session code and forwarding for players who cannot reach each other
 #   rac/net/lan.h         LanBrowser: the LAN server list a join menu shows (round trip, players, info, compatible)
@@ -35,7 +36,7 @@
 enable_language(C)
 rac_engine_add_module(net SOURCES protocol.cpp loopback.cpp udp.cpp crypto.cpp endpoint.cpp session.cpp lockstep.cpp
     relay.cpp lan.cpp dedicated.cpp rollback.cpp code.cpp lobby.cpp progress.cpp presence.cpp
-    pad_record.cpp start_gate.cpp text_pad.cpp state_sync.cpp directory.cpp https.cpp json.cpp host_key.cpp game_lobby.cpp chat.cpp
+    pad_record.cpp start_gate.cpp text_pad.cpp state_sync.cpp state_pack.cpp directory.cpp https.cpp json.cpp host_key.cpp game_lobby.cpp chat.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/monocypher/monocypher.c)
 if(WIN32)
     target_link_libraries(rac_net PRIVATE ws2_32 bcrypt winhttp crypt32)
