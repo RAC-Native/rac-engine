@@ -622,6 +622,16 @@ void snd989_host_play_sent(uint32_t bank, uint32_t sound) {
     g_next_mode = g_next_pan = 0;
 }
 
+// The table goes over as the PS2's bytes, a PC's own: a big-endian host (the Wii U) turns its words over going out and coming
+// in (every field a 32-bit word but each bank's 64-bit hash, whose two words change places too). `n`: the table's bank count
+[[maybe_unused]] static void net_table_order(std::vector<uint8_t>& t, uint32_t n) {
+    ::rac::io::swap_words32(t.data(), t.size());
+    for (uint32_t i = 0; i < n && 20 + static_cast<size_t>(i) * 12 <= t.size(); ++i) {
+        uint8_t* h = t.data() + 12 + static_cast<size_t>(i) * 12;
+        std::swap_ranges(h, h + 4, h + 4);
+    }
+}
+
 // orig: (none) — host, network play: see snd989_iop.h
 std::vector<uint8_t> snd989_iop_net_table() {
     Iop& io = game();
@@ -635,11 +645,18 @@ std::vector<uint8_t> snd989_iop_net_table() {
         put(&hash, 8);
     }
     if (io.streams != nullptr) snd989_stream_net_state(io.streams, t);
+    if constexpr (::rac::io::kHostBigEndian) net_table_order(t, n);
     return t;
 }
 
 // orig: (none) — host, network play: see snd989_iop.h
-std::string snd989_iop_net_reset(const std::vector<uint8_t>& table) {
+std::string snd989_iop_net_reset(const std::vector<uint8_t>& wire) {
+#if RAC_IO_HOST_BIG_ENDIAN
+    std::vector<uint8_t> table = wire;  // (the table in this host's order)
+    if (table.size() >= 8) net_table_order(table, ::rac::io::le32(table.data() + 4));
+#else
+    const std::vector<uint8_t>& table = wire;
+#endif
     Iop& io = game();
     if (table.size() < 8 || !io.player) return "no sound table";
     uint32_t next = 0, n = 0;
