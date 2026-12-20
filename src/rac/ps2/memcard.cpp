@@ -54,6 +54,7 @@ struct Card {
     OpenFile fds[MAX_FDS];
     std::vector<std::string> listing;  // GetDir's matches, and the next one to give
     size_t listed = 0;
+    std::vector<std::string> shown;    // folders shown from another place (mc_card_show_folder): never written back
 };
 
 struct Pending {
@@ -145,9 +146,15 @@ int32_t used_clusters() {
 // orig: (host)
 fs::path host_path(const std::string& p) { return fs::path(g_card.host) / p; }
 
+// orig: (host) a path in a folder shown from another place: the card's in memory only
+bool shown_path(const std::string& p) {
+    const std::string top = p.substr(0, p.find('/'));
+    return std::find(g_card.shown.begin(), g_card.shown.end(), top) != g_card.shown.end();
+}
+
 // orig: (host) the file as the card has it
 void host_write(const std::string& p) {
-    if (g_card.host.empty()) return;
+    if (g_card.host.empty() || shown_path(p)) return;
     const Entry& e = g_card.entries[p];
     // (through a temporary file renamed over the old one: a crash or a full disk during a save never leaves half a file)
     if (!rac::platform::write_file_replace(host_path(p), e.data.data(), e.data.size()))
@@ -156,24 +163,30 @@ void host_write(const std::string& p) {
 
 // orig: (host)
 void host_mkdir(const std::string& p) {
-    if (g_card.host.empty()) return;
+    if (g_card.host.empty() || shown_path(p)) return;
     std::error_code ec;
     fs::create_directories(host_path(p), ec);
 }
 
 // orig: (host)
 void host_remove(const std::string& p) {
-    if (g_card.host.empty()) return;
+    if (g_card.host.empty() || shown_path(p)) return;
     std::error_code ec;
     fs::remove(host_path(p), ec);
 }
 
 // orig: (host) the card's tree read from the directory
-void host_load(const fs::path& root) {
+void host_load(const fs::path& root, const std::string& under = {}) {
     std::error_code ec;
     std::vector<std::pair<std::string, Entry>> found;
+    if (!under.empty()) {
+        Entry d;
+        d.dir = true;
+        found.emplace_back(under, std::move(d));
+    }
     for (auto it = fs::recursive_directory_iterator(root, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-        const std::string rel = fs::relative(it->path(), root, ec).generic_string();
+        std::string rel = fs::relative(it->path(), root, ec).generic_string();
+        if (!under.empty() && !rel.empty()) rel = under + "/" + rel;
         if (ec || rel.empty()) continue;
         Entry e;
         e.dir = it->is_directory(ec);
@@ -507,6 +520,17 @@ void mc_card_insert(const std::string& dir) {
         fs::create_directories(dir, ec);
         host_load(dir);
     }
+}
+
+// orig: (host) see memcard.h
+bool mc_card_show_folder(const std::string& host_folder, const std::string& name) {
+    std::error_code ec;
+    if (!g_card.present || name.empty() || name.find('/') != std::string::npos || g_card.entries.count(name) != 0 ||
+        !fs::is_directory(host_folder, ec))
+        return false;
+    host_load(host_folder, name);
+    g_card.shown.push_back(name);
+    return true;
 }
 
 // orig: (host)
