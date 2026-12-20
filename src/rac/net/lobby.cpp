@@ -66,6 +66,15 @@ std::vector<uint8_t> LobbyModel::envelope(const std::vector<uint8_t>& game, bool
 }
 
 bool LobbyModel::host(const HostOptions& o, uint64_t now) {
+#if defined(__WIIU__)
+    // (docs/online.md 9.32: the Wii U has no system random source, crypto.cpp: it hosts on the LAN and by address only, never a
+    // relay's room - nor so on the online list, which lists only games with a relay's code. Internet games are a PC's to host)
+    if (o.relay) {
+        HostOptions lan_only = o;
+        lan_only.relay = false;
+        return host(lan_only, now);
+    }
+#endif
     (void)now;
     if (state_ != LobbyState::kIdle && state_ != LobbyState::kEnded) return false;
     reset();

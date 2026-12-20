@@ -128,6 +128,12 @@ bool GameLobby::relay_to_wait_for() {
 }
 // this machine's open game on the list, or off it
 void GameLobby::publish_locked() {
+#if defined(__WIIU__)
+    {  // (never on the Wii U: docs/online.md 9.32, lobby.cpp's LobbyModel::host)
+        if (directory_) directory_->unpublish();
+        return;
+    }
+#endif
     LobbyModel& l = *lobby;
     const LobbyState st = l.state();
     const bool on = listed && relay[0] == 0 && l.is_host() && !l.full_code().empty() &&
