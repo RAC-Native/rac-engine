@@ -362,8 +362,15 @@ bool Session::send(uint8_t to, Channel channel, uint32_t type, const void* data,
     if (ended_ || type < kFirstServiceMessageType || to == member_) return false;
     if (host_) {
         bool any = false;
-        for (const Member& m : members_)
-            if (m.joined && (to == kAllMembers || to == m.id)) any = endpoint_->send(m.peer, channel, type, data, size) || any;
+        for (const Member& m : members_) {
+            if (!m.joined || (to != kAllMembers && to != m.id)) continue;
+            const bool ok = endpoint_->send(m.peer, channel, type, data, size);
+            // The public result means at least one recipient accepted the send.
+            // Report individual failures even when a broadcast succeeds elsewhere.
+            if (!ok && channel == Channel::kReliable)
+                std::fprintf(stderr, "[net] reliable enqueue failed to=%u type=%u bytes=%zu\n", m.id, type, size);
+            any |= ok;
+        }
         return any;
     }
     if (member_ == kNoMember) return false;
@@ -621,10 +628,11 @@ void Session::host_message(Member& m, const Event& e) {
             w.u8(m.id);
             w.u32(type);
             w.bytes(payload, size);
-            for (const Member& o : members_)
-                if (o.joined && o.id != m.id && (to == kAllMembers || to == o.id))
-                    if (!endpoint_->send(o.peer, e.channel, kRelayed, body.data(), body.size()) && e.channel == Channel::kReliable)
-                        std::fprintf(stderr, "[net] relay enqueue failed from=%u to=%u type=%u bytes=%zu\n", m.id, o.id, type, size);
+            for (const Member& o : members_) {
+                if (!o.joined || o.id == m.id || (to != kAllMembers && to != o.id)) continue;
+                if (!endpoint_->send(o.peer, e.channel, kRelayed, body.data(), body.size()) && e.channel == Channel::kReliable)
+                    std::fprintf(stderr, "[net] relay enqueue failed from=%u to=%u type=%u bytes=%zu\n", m.id, o.id, type, size);
+            }
             break;
         }
         case kRelayBlock: {
