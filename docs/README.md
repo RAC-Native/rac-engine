@@ -3,7 +3,7 @@
 One list of every document. Since 2026-12-19 the engine has one development branch, `dev`, and every document below is on
 it (`main` holds the engine of the released games and gets `dev` at a release: see [branches.md](branches.md)). The
 releases are tags `vX.Y.Z` on `dev`; the change log is [CHANGELOG.md](../CHANGELOG.md). Last checked 2026-12-21, `dev`
-9bc828e (v0.1.9).
+the v0.1.10 release.
 
 **Start here:** [overview.md](overview.md): how the engine and the four games fit together (what a game describes, the
 modules and who uses them, what is shared and what is not, rendering, sound, memory, saves, input, online play, mods).

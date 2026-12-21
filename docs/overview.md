@@ -3,7 +3,7 @@
 What rac-engine is, how the four games use it, what is shared and what each game keeps, and where each big system
 (rendering, sound, memory, saves, input, online, mods) lives today. It is the map; the details are in the documents it
 links. State of **2026-12-14**, with the branches and the pins brought up to date on **2026-12-21** (`dev` 9bc828e,
-release v0.1.9): the per-game columns of the module table (section 3) are still those of 12-14. For every document, see
+release v0.1.10): the per-game columns of the module table (section 3) are still those of 12-14. For every document, see
 [README.md](README.md).
 
 ## 1. What it is
@@ -72,7 +72,7 @@ point downwards only; `core` is every module's.
 | `edit` | the editor's link: the game held in edit mode ([editor.md](editor.md)) | yes | yes | | | |
 | `facade`, `engine` | stage B's contracts the games implement, stage D's shared game code ([DESIGN.md](DESIGN.md) section 8) | | | | yes (empty) | |
 
-Pins on 2026-12-21 (each game's `dev`): rac1 and rac2 v0.1.9, rac3 and Deadlocked v0.1.8. The `net` module is on `dev`
+Pins on 2026-12-21 (each game's `dev`): all four v0.1.10. The `net` module is on `dev`
 too, so a multiplayer build takes it from the same release as the rest.
 
 ## 4. Shared and not shared
