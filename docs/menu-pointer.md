@@ -78,6 +78,11 @@ game had it before or if it was clicked in the menu; otherwise the first click i
 
 rac1's is `src/game/enhance/menu_pointer.cpp` (its docs/menu-mouse.md).
 
+5. The option **Mouse in Menus** (On by default; asked by a tester, 2026-12-21): `set_enabled` with the player's choice once a host
+   frame, before `set_active`, and everything above decided by `Pointer::active()`, not by the menu being open. Off, the menus
+   are the pad's and the keyboard's, no pointer shows, and the capture and the mouse's bindings do as they did before this
+   module. A game with `rac::input` keeps it in `Bindings::menu_mouse` (`menu_mouse` in controls.txt).
+
 ## 6. The other games
 
 - **RAC1**: the first one.

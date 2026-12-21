@@ -98,6 +98,25 @@ void pointer() {
     CHECK(!p.cursor_shown() && p.used());
     p.set_active(true);
     CHECK(!p.used());
+    // Mouse in Menus turned off by a click in the open menu: nothing more is the pointer's, nor in the next menu
+    p.sample(100, 100, true, false, true);
+    p.take();
+    p.set_enabled(false);
+    p.set_active(true);
+    CHECK(!p.enabled() && !p.active() && !p.cursor_shown() && !p.used());
+    p.sample(100, 100, false, false, true);
+    p.sample(200, 100, true, true, true);
+    p.sample(200, 100, false, false, true);
+    p.wheel(-2);
+    f = p.take();
+    CHECK(!f.awake && !f.moved && !f.left_pressed && !f.left_released && !f.right_clicked && f.wheel == 0);
+    // on again by the pad, the menu still open: asleep until the mouse moves
+    p.set_enabled(true);
+    p.set_active(true);
+    p.sample(200, 100, false, false, true);
+    CHECK(p.active() && !p.take().awake);
+    p.sample(220, 100, false, false, true);
+    CHECK(p.take().awake && p.cursor_shown());
 }
 
 PointerFrame at(float x, float y) {

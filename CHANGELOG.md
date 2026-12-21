@@ -7,6 +7,9 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 
 ## Unreleased
 
+- **ui**, **input**: the option Mouse in Menus (On by default): `Pointer::set_enabled` and `Bindings::menu_mouse`, a line of
+  controls.txt (a file without it: On). Off, `Pointer::active()` stays false and a game that follows it leaves its menus to
+  the pad and the keyboard, the mouse as before `rac::ui`. The row is each game's. tests/ui.
 - **net** (`udp.cpp`), the Wii U only: the socket's buffers the largest the console takes (it refuses a size past its limit and
   kept its small default). Every PC object of the file is the same bytes (gcc, clang, MinGW-w64).
 

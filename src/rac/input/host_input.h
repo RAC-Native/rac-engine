@@ -80,6 +80,7 @@ struct Bindings {
     float mouse_sensitivity = 1.0f;  // Stick: 1.0 is 20 pixels in a game frame for a full tilt; Direct: 1.0 is kDirectRadPerPixel
     float aim_sensitivity = 1.0f;    // Direct, while aiming (a game with an aim of its own): a factor of mouse_sensitivity
     bool mouse_look = true;          // a click in the window captures the cursor for the mouse's stick bindings
+    bool menu_mouse = true;          // the menus take the mouse (rac::ui's Pointer::set_enabled); false: pad and keyboard only
     bool invert_look_y = false;      // the right stick's up / down swapped, whatever drives it (pad, mouse, keys)
     MouseMode mouse_mode = MouseMode::kDirect;
     float vibration = 1.0f;          // the gamepad's rumble: the game's motors scaled by it (0 off .. 1 full; Game::vibration)
