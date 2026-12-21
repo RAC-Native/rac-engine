@@ -34,6 +34,12 @@ public:
     virtual void store(gs::Gs& gs, std::uint32_t bp, std::uint32_t bw, std::uint32_t psm) = 0;
     // A vsync: the picture the PCRTC shows now (`crtc`) is published to the host's window.
     virtual void vsync(gs::Gs& gs, const gs::Pcrtc& crtc) = 0;
+    // As vsync, optionally returning a CPU copy of the visible output in
+    // renderer pixels. The caller owns the copy. Empty if unavailable.
+    virtual void vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* out) {
+        if (out) *out = {};
+        vsync(gs, crtc);
+    }
     // (testing) every frame the GPU drew written into the local memory
     virtual void sync_all(gs::Gs& gs) { (void)gs; }
     // (threads: the drawing on its own thread, the GS replica on another) the local memory's lock, held around the

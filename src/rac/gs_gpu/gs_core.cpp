@@ -176,6 +176,8 @@ struct Rt {
     std::uint32_t rows = 0;  // in use (a whole number of pages)
     GsImage* color = nullptr;
     GsImage* copy = nullptr;
+    GsImage* snap = nullptr;  // renderer pixels retained across a store and matching upload
+    std::vector<std::uint8_t> snap_bytes;  // corresponding GS bytes starting at lo()
     float sx = 0, sy = 0;  // (an MRP target: its own scale, image pixels to a GS pixel; 0 the replica's, scale_)
     bool copy_valid = false;  // `copy` holds what `color` does, but in the `dirty` rectangles
     std::vector<std::array<int, 4>> dirty;  // drawn since the copy: x0, y0, x1, y1 (GS pixels, exclusive ends)
@@ -238,7 +240,8 @@ public:
         for (auto& rt : rts_)
             if (rt->gpu_dirty) download(gs, *rt);
     }
-    void vsync(gs::Gs& gs, const gs::Pcrtc& crtc) override;
+    void vsync(gs::Gs& gs, const gs::Pcrtc& crtc) override { vsync_capture(gs, crtc, nullptr); }
+    void vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* capture) override;
     bool picture(GpuPicture& out) override;
     // (with the MRP's 2D at the window's resolution the GS's own targets take their scale from the window: mrp_rt_scale, not this)
     void set_scale(int n) override {
@@ -409,9 +412,6 @@ private:
     struct MrpTarget {
         std::unique_ptr<Rt> rt;
         GsImage* depth = nullptr;
-        GsImage* snap = nullptr;  // (a full-resolution copy of rt->color taken when the game reads the frame back with store())
-        std::uint32_t snap_lo = 0;
-        std::vector<std::uint8_t> snap_bytes;
         bool shown = true;  // (shown since its last clear: the next draw clears it)
         // (present_view: its image published, shared with the picture until its next draw, which takes this one -- the game may read
         // the picture back before it draws again; an upload takes it with the picture copied in)
@@ -710,6 +710,7 @@ GsCore::~GsCore() {
     for (auto& rt : rts_) {
         destroy_image(rt->color);
         destroy_image(rt->copy);
+        destroy_image(rt->snap);
     }
     for (auto& [k, im] : depths_) destroy_image(im);
     for (auto& [k, t] : mrp_targets_) {
@@ -717,9 +718,9 @@ GsCore::~GsCore() {
             if (t.spare != nullptr) t.rt->color = t.spare;  // (the shared image the picture's holder's)
             destroy_image(t.rt->color);
             destroy_image(t.rt->copy);
+            destroy_image(t.rt->snap);
         }
         destroy_image(t.depth);
-        destroy_image(t.snap);
     }
     for (auto& [k, t] : texs_) destroy_image(t.img);
     for (auto& [k, v] : tex_pool_)
@@ -964,6 +965,7 @@ void GsCore::drop_rt(gs::Gs& gs, std::size_t i) {
     }
     trash(rt.color);
     trash(rt.copy);
+    trash(rt.snap);
     rts_.erase(rts_.begin() + static_cast<long>(i));
 }
 
@@ -1090,8 +1092,7 @@ Rt* GsCore::mrp_target(const Rt& like, bool keep) {
             trash(t.rt->color);
             trash(t.rt->copy);
             trash(t.depth);
-            trash(t.snap);
-            t.snap_bytes.clear();
+            trash(t.rt->snap);
         }
         t.rt = std::make_unique<Rt>();
         t.rt->fbp = like.fbp;
@@ -1183,24 +1184,16 @@ void GsCore::apply_pending(gs::Gs&, Rt& rt) {
         else if (y1 >= rt.gd_hi) rt.gd_hi = y0;
     }
     const float sx = rt_sx(rt), sy = rt_sy(rt);
-    if (mrp_) {
-        if (auto mt = mrp_targets_.find(rt.fbp); mt != mrp_targets_.end() && mt->second.rt.get() == &rt &&
-                                                 mt->second.snap != nullptr && mt->second.snap->w == rt.color->w &&
-                                                 mt->second.snap->h == rt.color->h) {
-            const std::uint32_t row_bytes = std::max(1u, rt.fbw) * 8192, pr = rt.page_rows();
-            const std::uint32_t blo = rt.lo() + y0 / pr * row_bytes, bhi = rt.lo() + (y1 + pr - 1) / pr * row_bytes;
-            if (bhi > blo && blo >= mt->second.snap_lo && bhi <= mt->second.snap_lo + mt->second.snap_bytes.size() &&
-                bhi <= mem_.size() &&
-                std::memcmp(mem_.data() + blo, mt->second.snap_bytes.data() + (blo - mt->second.snap_lo), bhi - blo) == 0) {
-                const std::int32_t iy0 = std::clamp(static_cast<std::int32_t>(std::lround(static_cast<float>(y0) * sy)), 0,
-                                                    static_cast<std::int32_t>(rt.color->h));
-                const std::int32_t iy1 = std::clamp(static_cast<std::int32_t>(std::lround(static_cast<float>(y1) * sy)), iy0,
-                                                    static_cast<std::int32_t>(rt.color->h));
-                if (iy1 > iy0)
-                    dev_->copy_image(mt->second.snap, GsRect{0, iy0, rt.color->w, static_cast<std::uint32_t>(iy1 - iy0)}, rt.color, 0, iy0);
-                rt.copy_valid = false;
-                return;
-            }
+    if (rt.snap) {
+        const std::uint32_t row_bytes = std::max(1u, rt.fbw) * 8192, pr = rt.page_rows();
+        const std::uint32_t lo = y0 / pr * row_bytes, hi = (y1 + pr - 1) / pr * row_bytes;
+        if (hi > lo && hi <= rt.snap_bytes.size() && rt.lo() + hi <= mem_.size() &&
+            std::memcmp(mem_.data() + rt.lo() + lo, rt.snap_bytes.data() + lo, hi - lo) == 0) {
+            const auto iy0 = std::clamp(static_cast<std::int32_t>(std::lround(static_cast<float>(y0) * sy)), 0, static_cast<std::int32_t>(rt.snap->h));
+            const auto iy1 = std::clamp(static_cast<std::int32_t>(std::lround(static_cast<float>(y1) * sy)), iy0, static_cast<std::int32_t>(rt.snap->h));
+            if (iy1 > iy0) dev_->copy_image(rt.snap, GsRect{0, iy0, rt.color->w, static_cast<std::uint32_t>(iy1 - iy0)}, rt.color, 0, iy0);
+            rt.copy_valid = false;
+            return;
         }
     }
     const std::uint32_t w = rt.fbw * 64, h = y1 - y0;
@@ -4170,22 +4163,23 @@ void GsCore::store(gs::Gs& gs, std::uint32_t bp, std::uint32_t, std::uint32_t) {
     MrpTarget* mt = nullptr;
     if (mrp_)
         if (auto it = mrp_targets_.find(rt->fbp); it != mrp_targets_.end() && it->second.rt.get() == rt) mt = &it->second;
-    if (mt != nullptr) {
-        if (mt->ao_due) mrp_ao(*mt);
+    const bool preserve = mt || (!mrp_ && scale_ > 1 && hooks().preserve_scaled_store(rt->fbp));
+    if (preserve) {
+        if (mt && mt->ao_due) mrp_ao(*mt);
         flush_batch();
         end_rendering();
         apply_pending(gs, *rt);
-        if (mt->snap == nullptr || mt->snap->w != rt->color->w || mt->snap->h != rt->color->h) {
-            trash(mt->snap);
-            mt->snap = dev_->make_image(GsImageKind::Copy, rt->color->w, rt->color->h);
+        const auto h = mt ? rt->color->h : std::min(rt->color->h, rt->rows * static_cast<std::uint32_t>(scale_));
+        if (!rt->snap || rt->snap->h != h || rt->snap->w != rt->color->w) {
+            trash(rt->snap);
+            rt->snap = dev_->make_image(GsImageKind::Copy, rt->color->w, h);
         }
-        if (mt->snap != nullptr) dev_->copy_image(rt->color, GsRect{0, 0, rt->color->w, rt->color->h}, mt->snap, 0, 0);
+        rt->snap_bytes.clear();
+        if (rt->snap) dev_->copy_image(rt->color, GsRect{0, 0, rt->color->w, h}, rt->snap, 0, 0);
     }
     download(gs, *rt);
-    if (mt != nullptr && rt->hi() > rt->lo() && rt->hi() <= mem_.size()) {
-        mt->snap_lo = rt->lo();
-        mt->snap_bytes.assign(mem_.data() + rt->lo(), mem_.data() + rt->hi());
-    }
+    if (preserve && rt->snap && rt->hi() > rt->lo() && rt->hi() <= mem_.size())
+        rt->snap_bytes.assign(mem_.data() + rt->lo(), mem_.data() + rt->hi());
 }
 
 // An image published as a picture, no longer wanted: the window may be about to sample it, or its own frames in flight do, which the
@@ -4301,7 +4295,7 @@ void GsCore::rescale(gs::Gs& gs, int n) {
     std::fprintf(stderr, "[%s] scale %d\n", tag_, scale_);
 }
 
-void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
+void GsCore::vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* capture) {
     ++vsyncs_;
     pp_end();
     flush_batch();
@@ -4366,6 +4360,10 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
             if (mrp_ && mrp_shown == nullptr && mrp_last_ != nullptr && mrp_last_fbp_ == fbp)
                 if (auto mt = mrp_targets_.find(fbp); mt != mrp_targets_.end() && mt->second.drawn) mrp_again = true;
             if (mrp_again) {
+                // A previously published image can already be sampled by
+                // the window. Wait for a fresh frame before reading it.
+                if (capture) *capture = {};
+                capture = nullptr;
                 shown = mrp_last_;
                 pw = mrp_last_w_;
                 ph = mrp_last_h_;
@@ -4538,6 +4536,27 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                     }
                 }
             }
+        }
+    }
+    if (capture) {
+        // Read only the visible rows. A present_view may be taller than
+        // the display. Unit scale bypasses the GS memory downsample.
+        *capture = {};
+        if (shown && shown->img && pw && ph && pw <= shown->img->w && ph <= shown->img->h) {
+            const std::uint64_t bytes = std::uint64_t{pw} * ph * 4;
+            GsBuffer* extra = nullptr;
+            GsBuffer* dst = readback_;
+            if (!dst || bytes > dst->size) dst = extra = dev_->make_buffer(GsBufferKind::Readback, bytes);
+            if (dst && dst->ptr) {
+                dev_->read_rows(shown->img, shown->img, pw, 0, ph, 1.0f, 1.0f, dst);
+                dev_->present_end(shown->img);
+                flush_wait();
+                capture->w = static_cast<int>(pw);
+                capture->h = static_cast<int>(ph);
+                capture->px.resize(static_cast<std::size_t>(pw) * ph);
+                std::memcpy(capture->px.data(), dst->ptr, bytes);
+            }
+            destroy_buffer(extra);
         }
     }
     for (auto& [fbp, t] : mrp_targets_) t.ao_done = false;  // (the ambient occlusion: once a vsync)

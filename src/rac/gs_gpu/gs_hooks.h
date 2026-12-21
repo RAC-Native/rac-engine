@@ -61,6 +61,9 @@ struct Hooks {
     virtual std::uint64_t program_hash(std::uint32_t page) { (void)page; return 0; }
     // the HUD's horizontal squeeze (rac2's widescreen HUD: 1 none)
     virtual float hud_squeeze() { return 1.0f; }
+    // A scaled replica target the game saves and restores as an image.
+    // Requires a device supporting equal-position copy_image.
+    virtual bool preserve_scaled_store(std::uint32_t) { return false; }
     // (testing) the local memory's bytes [lo, hi) read or written by the drawing (rac2's RAC2_RACE_CHECK); null: none
     virtual bool race_checking() { return false; }
     virtual void race_check(std::uint32_t lo, std::uint32_t hi, bool write, const char* what) { (void)lo, (void)hi, (void)write, (void)what; }
