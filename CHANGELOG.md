@@ -7,6 +7,8 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 
 ## Unreleased
 
+- **vk**, **d3d12** (`scaled_scene_begin`): the render-scale target cleared to black (0, 0, 0), not a dark navy (0.02, 0.02,
+  0.04): RAC1's in-game black was lit on an OLED. Only RAC1 calls it today.
 - **net** (`udp.cpp`), the Wii U only: the socket's buffers the largest the console takes (it refuses a size past its limit and
   kept its small default). Every PC object of the file is the same bytes (gcc, clang, MinGW-w64).
 

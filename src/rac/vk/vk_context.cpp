@@ -2590,7 +2590,7 @@ void scaled_scene_begin(int /*win_w*/, int /*win_h*/, int bw, int bh) {
     rt.height = g_ctx.scaled_color.height;
 
     g_ctx.scaled_active = true;
-    const float clear_col[4] = {0.02f, 0.02f, 0.04f, 1.0f};
+    const float clear_col[4] = {0.0f, 0.0f, 0.0f, 1.0f};  // (true black: the frame's edges and gaps nothing draws)
     set_viewport(0, 0, bw, bh);
     push_target(rt, true, clear_col, true, 1.0f, true, 0);
 }
