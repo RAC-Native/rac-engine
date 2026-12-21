@@ -18,8 +18,19 @@ void Pointer::set_mapping(const Mapping& m) {
     map_ = m;
 }
 
+void Pointer::set_enabled(bool on) {
+    std::lock_guard<std::mutex> hold(lock_);
+    if (on == enabled_) return;
+    enabled_ = on;
+    active_ = awake_ = used_ = known_ = false;
+    left_armed_ = right_armed_ = false;
+    wheel_ = 0.0;
+    next_ = {};
+}
+
 void Pointer::set_active(bool on) {
     std::lock_guard<std::mutex> hold(lock_);
+    on = on && enabled_;
     if (on == active_) return;
     active_ = on;
     awake_ = false;
@@ -104,6 +115,10 @@ void Pointer::other_input() {
     next_ = {};
 }
 
+bool Pointer::enabled() const {
+    std::lock_guard<std::mutex> hold(lock_);
+    return enabled_;
+}
 bool Pointer::active() const {
     std::lock_guard<std::mutex> hold(lock_);
     return active_;

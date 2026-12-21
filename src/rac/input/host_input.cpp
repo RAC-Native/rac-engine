@@ -256,6 +256,7 @@ std::string bindings_to_text(const Bindings& b) {
     o << "aim_sensitivity = " << buf << "  # Direct mouse while aiming: a factor of mouse_sensitivity\n";
     o << "mouse_mode = " << (b.mouse_mode == MouseMode::kStick ? "stick" : "direct") << "  # direct: the mouse turns the camera by its movement; stick: a simulated right stick\n";
     o << "mouse_look = " << (b.mouse_look ? 1 : 0) << "  # 1: a click in the window captures the mouse for its right stick bindings\n";
+    o << "menu_mouse = " << (b.menu_mouse ? 1 : 0) << "  # 1: the mouse's pointer in the menus; 0: the menus by pad and keyboard only\n";
     if (g_game.vibration) {
         std::snprintf(buf, sizeof(buf), "%g", b.vibration);
         o << "vibration_strength = " << buf << "  # the gamepad's rumble, of what the game asks (0 off .. 1; the game's own Vibration switch first)\n";
@@ -316,6 +317,7 @@ Bindings bindings_from_text(std::string_view text, std::vector<std::string>* war
             continue;
         }
         if (name == "mouse_look") { b.mouse_look = std::atoi(value.c_str()) != 0; continue; }
+        if (name == "menu_mouse") { b.menu_mouse = std::atoi(value.c_str()) != 0; continue; }
         if (name == "invert_look_y") { b.invert_look_y = std::atoi(value.c_str()) != 0; continue; }
         int ctl = -1;
         for (int i = 0; i < kControlCount; ++i) if (name == control_info(i).name) ctl = i;
@@ -823,6 +825,7 @@ void reset_device(Bindings& b, Device d) {
         b.mouse_sensitivity = def.mouse_sensitivity;
         b.aim_sensitivity = def.aim_sensitivity;
         b.mouse_mode = def.mouse_mode;
+        b.menu_mouse = def.menu_mouse;
     }
     if (d == Device::kPad) b.vibration = def.vibration;  // (the gamepad's defaults put back its rumble's strength)
     b.invert_look_y = def.invert_look_y;

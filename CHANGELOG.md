@@ -5,8 +5,13 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
-## Unreleased
+## 0.1.10 (2026-12-21)
 
+No game must change but its pin; the option shows once the game has a row for it.
+
+- **ui**, **input**: the option Mouse in Menus (On by default): `Pointer::set_enabled` and `Bindings::menu_mouse`, a line of
+  controls.txt (a file without it: On). Off, `Pointer::active()` stays false and a game that follows it leaves its menus to
+  the pad and the keyboard, the mouse as before `rac::ui`. The row is each game's. tests/ui.
 - **net** (`udp.cpp`), the Wii U only: the socket's buffers the largest the console takes (it refuses a size past its limit and
   kept its small default). Every PC object of the file is the same bytes (gcc, clang, MinGW-w64).
 

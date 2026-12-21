@@ -48,6 +48,11 @@ public:
     void set_mapping(const Mapping& m);
     // A menu the pointer works in is open. Opened: asleep, and a button already held is not a click until pressed again.
     void set_active(bool on);
+    // The player's option, Mouse in Menus (each game's row; Bindings::menu_mouse, On by default). Off, no menu is the
+    // pointer's: active() stays false whatever set_active says, so a host that asks it leaves the mouse and its bindings to the
+    // game, as before rac::ui. Every host frame, before set_active: it may change with the menu open.
+    void set_enabled(bool on);
+    bool enabled() const;
     // Once a host frame: the cursor's position in the window, the buttons held. `inside` false: the cursor is elsewhere or the
     // window has no focus (nothing is pressed there; a button held is let go without a click).
     void sample(double wx, double wy, bool left, bool right, bool inside);
@@ -63,7 +68,7 @@ public:
 private:
     mutable std::mutex lock_;
     Mapping map_;
-    bool active_ = false, awake_ = false, used_ = false, known_ = false;
+    bool enabled_ = true, active_ = false, awake_ = false, used_ = false, known_ = false;
     double wx_ = 0.0, wy_ = 0.0, rest_x_ = 0.0, rest_y_ = 0.0;
     bool left_ = false, right_ = false, left_armed_ = false, right_armed_ = false;
     double wheel_ = 0.0;

@@ -4,12 +4,12 @@ This is the shared engine for the native Ratchet & Clank ports: rac1-native-game
 deadlocked-native-game. Each game keeps its own repository and attaches the engine as a git submodule at `engine/`, pinned
 to an engine release (a tag `vX.Y.Z`). A game moves to a newer release only after its own checks pass on it.
 
-**Status (2026-12-21, v0.1.9).** All four games build on the engine. Besides the host modules (pad, audio, platform, io,
+**Status (2026-12-21, v0.1.10).** All four games build on the engine. Besides the host modules (pad, audio, platform, io,
 vk, profiler, jobs, verify), the PS2 runtime (`rac::ps2`, with each game's own pieces as "forms") and the GS replica's GPU
 core (`rac::gs`, `rac::gs_gpu`), it holds the game code the ports share (math, collision, animation, mobys, camera, control
 styles, the pad chooser, the menus' pointer and options, skins), the shared world (`world`), the content, script and editor
-modules, Direct3D 12 beside Vulkan on Windows, and online play (`rac::net`, opt-in). Pins today: rac1 and rac2 v0.1.9, rac3
-and Deadlocked v0.1.8. What each release changed is in [CHANGELOG.md](CHANGELOG.md).
+modules, Direct3D 12 beside Vulkan on Windows, and online play (`rac::net`, opt-in). Pins today: all four games
+v0.1.10. What each release changed is in [CHANGELOG.md](CHANGELOG.md).
 
 **Branches.** All work lands on `dev` (short-lived `feat/*` and `fix/*` branches merge into it); `main` gets `dev` at a
 release of every game. See [docs/branches.md](docs/branches.md).
