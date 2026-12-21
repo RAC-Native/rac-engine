@@ -20,4 +20,8 @@ for form in rac3: rac1:-DRAC_PS2_EE_SESSION=1; do
         [[ $form != rac1* ]] || RAC9_SESSION_RAM_MB=64 "$W/mem" 2>"$W/err" || { bad=1; grep -vE '^\[EE Memory\]' "$W/err" | head -12; }
     else bad=1; fi
 done
+echo "# the memory card"
+mkdir "$W/card" "$W/other"
+$CXX $F -I"$W" -DRAC_PS2_NS=t "$here/memcard_test.cpp" "$E/rac/ps2/memcard.cpp" "$E/rac/ps2/ee_memory.cpp" "$here/stubs.cpp" -ldl -o "$W/mc" &&
+    "$W/mc" "$W" 2>"$W/err" || { bad=1; grep -vE '^\[EE Memory\]' "$W/err" | head -12; }
 exit $bad
