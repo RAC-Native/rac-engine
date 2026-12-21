@@ -159,8 +159,15 @@ std::unique_ptr<UdpTransport> UdpTransport::open(uint16_t port, bool ipv6, std::
     // only some tens of full packets on Linux and fewer on Windows; a block's burst past that is dropped before the
     // game reads it: docs/online.md 9.19)
     int buffer = 4 << 20;
+#if defined(__WIIU__)
+    // (the console refuses a size past its limit instead of capping it, and keeps its small default: the largest it takes)
+    for (const int which : {SO_RCVBUF, SO_SNDBUF})
+        for (int size = buffer; size >= 16 << 10; size /= 2)
+            if (setsockopt(s, SOL_SOCKET, which, reinterpret_cast<const char*>(&size), sizeof size) == 0) break;
+#else
     setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&buffer), sizeof buffer);
     setsockopt(s, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&buffer), sizeof buffer);
+#endif
     if (!set_nonblocking(s)) return fail("non-blocking");
     sockaddr_storage ss;
     std::memset(&ss, 0, sizeof ss);

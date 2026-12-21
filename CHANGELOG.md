@@ -5,6 +5,11 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## Unreleased
+
+- **net** (`udp.cpp`), the Wii U only: the socket's buffers the largest the console takes (it refuses a size past its limit and
+  kept its small default). Every PC object of the file is the same bytes (gcc, clang, MinGW-w64).
+
 ## 0.1.9 (2026-12-21)
 
 No game must change but its pin; the new calls are there for a game that uses them.
