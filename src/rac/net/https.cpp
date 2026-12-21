@@ -21,6 +21,23 @@
 #elif (defined(__linux__) && !defined(__ANDROID__)) || defined(__APPLE__)
 #define RAC_NET_CURL 1
 #include <dlfcn.h>
+#elif defined(__WIIU__) && defined(RAC_NET_WIIU_CURL)
+// rac1's Wii U (RAC_NET_WIIU_CURL, the game links it): libcurl linked into the game (devkitPro's wiiu-curl over wiiu-mbedtls: the console's own TLS has neither
+// ECDSA keys nor today's roots), the certificates from a file next to the game (RAC_NET_CA_FILE, default cacert.pem)
+#define RAC_NET_CURL 1
+#define RAC_NET_CURL_LINKED 1
+#include <cstdlib>
+extern "C" {
+int curl_global_init(long);
+void* curl_easy_init();
+int curl_easy_setopt(void*, int, ...);
+int curl_easy_perform(void*);
+int curl_easy_getinfo(void*, int, ...);
+void curl_easy_cleanup(void*);
+const char* curl_easy_strerror(int);
+struct curl_slist* curl_slist_append(struct curl_slist*, const char*);
+void curl_slist_free_all(struct curl_slist*);
+}
 #endif
 
 namespace rac::net {
@@ -59,7 +76,7 @@ struct Curl {
         kSslVerifyPeer = 64, kSslVerifyHost = 81, kSslVersion = 32, kProtocols = 181,
         kWriteData = 10001, kUrl = 10002, kErrorBuffer = 10010, kPostFields = 10015, kUserAgent = 10018,
         kHttpHeader = 10023, kCustomRequest = 10036, kXferInfoData = 10057, kPinnedPublicKey = 10230,
-        kPostFieldSize = 60, kWriteFunction = 20011, kXferInfoFunction = 20219,
+        kPostFieldSize = 60, kWriteFunction = 20011, kXferInfoFunction = 20219, kCaInfo = 10065,
     };
     static constexpr int kInfoResponseCode = 0x200000 + 2;
     static constexpr long kGlobalDefault = 3, kTls12 = 6, kOnlyHttps = 2;
@@ -81,6 +98,20 @@ struct Curl {
     }
 
 private:
+#ifdef RAC_NET_CURL_LINKED
+    Curl() {
+        global_init = &curl_global_init;
+        init = &curl_easy_init;
+        setopt = &curl_easy_setopt;
+        perform = &curl_easy_perform;
+        getinfo = &curl_easy_getinfo;
+        cleanup = &curl_easy_cleanup;
+        strerror = &curl_easy_strerror;
+        append = reinterpret_cast<List* (*)(List*, const char*)>(&curl_slist_append);
+        free_all = reinterpret_cast<void (*)(List*)>(&curl_slist_free_all);
+        ready = global_init(kGlobalDefault) == kOk;
+    }
+#else
     Curl() {
         void* lib = nullptr;
 #ifdef __APPLE__
@@ -100,6 +131,7 @@ private:
                 find(append, "curl_slist_append") && find(free_all, "curl_slist_free_all") &&
                 global_init(kGlobalDefault) == kOk;
     }
+#endif
 };
 
 class CurlBackend final : public Backend {
@@ -133,6 +165,10 @@ public:
         set(Curl::kConnectTimeoutMs, static_cast<long>(kConnectMs));
         set(Curl::kTimeoutMs, static_cast<long>(kTotalMs));
         set(Curl::kUserAgent, "rac-engine");
+#ifdef RAC_NET_CURL_LINKED
+        static const char* const ca = std::getenv("RAC_NET_CA_FILE") != nullptr ? std::getenv("RAC_NET_CA_FILE") : "cacert.pem";
+        if (r.pin.empty()) set(Curl::kCaInfo, ca);
+#endif
         set(Curl::kSslVerifyPeer, r.pin.empty() ? 1L : 0L);
         set(Curl::kSslVerifyHost, r.pin.empty() ? 2L : 0L);
         std::string pin;
@@ -189,7 +225,7 @@ private:
 
 std::unique_ptr<Backend> open_backend(std::string* error) {
     if (Curl::get().ready) return std::make_unique<CurlBackend>();
-    if (error) *error = "libcurl is not installed";
+    if (error) *error = "libcurl is not installed";  // (linked: it did not start)
     return nullptr;
 }
 
