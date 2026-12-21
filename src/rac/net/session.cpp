@@ -3,6 +3,7 @@
 #include "session.h"
 
 #include <algorithm>
+#include <cstdio>
 
 namespace rac::net {
 
@@ -160,10 +161,10 @@ Session::Member* Session::member_by_peer(PeerId peer) {
 }
 
 void Session::send_engine(PeerId peer, uint32_t type, const std::vector<uint8_t>& body) {
-    if (body.size() <= kMaxMessageSize)
-        endpoint_->send(peer, Channel::kReliable, type, body.data(), body.size());
-    else
-        endpoint_->send_block(peer, type, body.data(), body.size());
+    const bool ok = body.size() <= kMaxMessageSize
+        ? endpoint_->send(peer, Channel::kReliable, type, body.data(), body.size())
+        : endpoint_->send_block(peer, type, body.data(), body.size());
+    if (!ok) std::fprintf(stderr, "[net] session control enqueue failed type=%u bytes=%zu\n", type, body.size());
 }
 
 void Session::end(Reason reason, const std::string& detail) {
@@ -622,7 +623,8 @@ void Session::host_message(Member& m, const Event& e) {
             w.bytes(payload, size);
             for (const Member& o : members_)
                 if (o.joined && o.id != m.id && (to == kAllMembers || to == o.id))
-                    endpoint_->send(o.peer, e.channel, kRelayed, body.data(), body.size());
+                    if (!endpoint_->send(o.peer, e.channel, kRelayed, body.data(), body.size()) && e.channel == Channel::kReliable)
+                        std::fprintf(stderr, "[net] relay enqueue failed from=%u to=%u type=%u bytes=%zu\n", m.id, o.id, type, size);
             break;
         }
         case kRelayBlock: {
@@ -640,7 +642,8 @@ void Session::host_message(Member& m, const Event& e) {
             for (const Member& o : members_) {
                 if (!o.joined || o.id != to) continue;
                 const Negotiation* n = endpoint_->negotiation(o.peer);
-                if (n && n->version_of(kCapabilitySession) >= 3) endpoint_->send_block(o.peer, kRelayedBlock, body.data(), body.size());
+                if (!n || n->version_of(kCapabilitySession) < 3 || !endpoint_->send_block(o.peer, kRelayedBlock, body.data(), body.size()))
+                    std::fprintf(stderr, "[net] block relay failed from=%u to=%u type=%u bytes=%zu\n", m.id, o.id, type, body.size());
             }
             break;
         }
