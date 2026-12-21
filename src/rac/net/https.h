@@ -2,7 +2,7 @@
 // rac/net/https.h - HTTPS requests for the network directory (directory.h), with the system's own library and certificate
 // store: WinHTTP on Windows, libcurl on Linux and macOS, opened when first used, so a game neither links nor ships one
 // and still runs where there is none. The requests run one after another on a thread of their own: send() and poll() never
-// wait. A platform with neither (a console) gives its own HttpClient.
+// wait. rac1's Wii U links libcurl (RAC_NET_WIIU_CURL); another platform with neither gives its own HttpClient.
 #include <cstdint>
 #include <memory>
 #include <string>

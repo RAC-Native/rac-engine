@@ -5,18 +5,21 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## Unreleased
+
+- **content**: `files_under` names a mod's files lexically below its folder (`fs::relative` went through
+  `weakly_canonical`, which fails on the Wii U's SD card: the names came out empty, and no mod stamped on a PC matched
+  there). The names, and so the stamps, are the same on the PC.
+- **net** (`https.cpp`), rac1's Wii U only: with `RAC_NET_WIIU_CURL` the HTTPS client runs over the libcurl the game links,
+  the certificates from `RAC_NET_CA_FILE` (default `cacert.pem`). Every PC object of the file is the same bytes (gcc, clang,
+  MinGW-w64).
+
 ## 0.1.8 (2026-12-20)
 
 No game must change but its pin; the new header is there for a game that uses it.
 
 - **ui**: `rac/ui/focus.h`, `FocusHold`: Pause on Focus Loss, held only once the window has had the focus (on Wayland a game
   held before its first focus never showed: RAC3, 2026-12-20). The option is each game's, Off by default. tests/ui.
-
-## Unreleased
-
-- **content**: `files_under` names a mod's files lexically below its folder (`fs::relative` went through
-  `weakly_canonical`, which fails on the Wii U's SD card: the names came out empty, and no mod stamped on a PC matched
-  there). The names, and so the stamps, are the same on the PC.
 
 ## 0.1.7 (2026-12-20)
 
