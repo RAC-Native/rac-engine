@@ -504,6 +504,8 @@ zero run-time effect. It proves nothing about the env rule or a moved consumer, 
    It stays private until a published game needs it. rac1-native-game is public, and a public repository cannot use a
    private submodule, so the engine becomes public when rac1 adds the submodule.
 2. **The licence.** MIT, "Copyright (c) 2026 Daino Selvatico" (the LICENSE here).
+   2026-12-21: "RAC-Native contributors" added as the first holder in every RAC-Native repository (CREDITS.md);
+   the earlier lines stay.
 3. **The name.** `rac-engine`, namespace `rac::`, macro prefix `RAC_`.
 4. **Deadlocked's prefix.** `RAC4_` was reserved; since 2026-12-10 `DL_` instead (a naming choice, easily undone). Deadlocked's port
    already reads `DL_*` everywhere (`DL_LEVEL` ...), and section 6 renames no existing variable; `DL_` is as distinct from

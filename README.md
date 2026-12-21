@@ -59,6 +59,6 @@ tools/inventory/inventory.sh ~/progetti/rac2-native-game <rac2 commit> ~/progett
 
 ## Licence
 
-MIT, as rac1-native-game and rac3-native-game ([LICENSE](LICENSE), copied from them), holder Daino Selvatico (decided
-2026-11-29, docs/DESIGN.md section 11). rac2-native-game keeps its own licence for its own code; the parts that come from it
+MIT, as every RAC-Native game ([LICENSE](LICENSE)). Holder: RAC-Native contributors ([CREDITS.md](CREDITS.md)), next to
+the earlier line for Daino Selvatico (decided 2026-11-29, docs/DESIGN.md section 11; organization added 2026-12-21). rac2-native-game keeps its own licence for its own code; the parts that come from it
 are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
