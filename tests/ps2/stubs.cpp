@@ -20,6 +20,8 @@ void memory_discard(void* base, std::size_t from, std::size_t to) {
 }
 void memory_release(void* base, std::size_t bytes) { munmap(base, pages(bytes) + kPage); }
 void print_backtrace(int) {}
+int capture_backtrace(void**, int) { return 0; }
+void print_backtrace_frames(void* const*, int) {}
 }  // namespace rac::platform
 namespace rac::verify {
 enum class GuardAccess : std::uint8_t;

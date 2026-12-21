@@ -10,6 +10,9 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 - **content**: `files_under` names a mod's files lexically below its folder (`fs::relative` went through
   `weakly_canonical`, which fails on the Wii U's SD card: the names came out empty, and no mod stamped on a PC matched
   there). The names, and so the stamps, are the same on the PC.
+- **ps2** (group memcard): `mc_card_show_folder`, a folder of another place shown on the inserted card, never written back and
+  taking none of its room: a game's look for another game's saves (RAC3 for RAC1's). A game that does not call it sees no
+  change; memcard.cpp's is the only PC object that differs. tests/ps2.
 - **net** (`https.cpp`), rac1's Wii U only: with `RAC_NET_WIIU_CURL` the HTTPS client runs over the libcurl the game links,
   the certificates from `RAC_NET_CA_FILE` (default `cacert.pem`). Every PC object of the file is the same bytes (gcc, clang,
   MinGW-w64).
