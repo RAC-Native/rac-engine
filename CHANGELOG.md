@@ -16,6 +16,9 @@ No game must change but its pin; the new calls are there for a game that uses th
 - **content**: `files_under` names a mod's files lexically below its folder (`fs::relative` went through
   `weakly_canonical`, which fails on the Wii U's SD card: the names came out empty, and no mod stamped on a PC matched
   there). The names, and so the stamps, are the same on the PC.
+- **net** (`https.cpp`), rac1's Wii U only: with `RAC_NET_WIIU_CURL` the HTTPS client runs over the libcurl the game links,
+  the certificates from `RAC_NET_CA_FILE` (default `cacert.pem`). Every PC object of the file is the same bytes (gcc, clang,
+  MinGW-w64).
 
 ## 0.1.8 (2026-12-20)
 
