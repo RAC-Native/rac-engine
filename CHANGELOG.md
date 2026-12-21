@@ -5,18 +5,24 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.9 (2026-12-21)
+
+No game must change but its pin; the new calls are there for a game that uses them.
+
+- **gs_gpu**: a paused frame kept at the render resolution ([docs/gs-paused-frames.md](docs/gs-paused-frames.md)).
+  `Backend::vsync_capture` gives the game the picture shown, at its own size, for a menu drawn over it. The full-resolution
+  copy of a target the game reads back is the target's own now, and `Hooks::preserve_scaled_store` (off by default) keeps
+  one on the scaled replica too. RAC2 uses both.
+- **content**: `files_under` names a mod's files lexically below its folder (`fs::relative` went through
+  `weakly_canonical`, which fails on the Wii U's SD card: the names came out empty, and no mod stamped on a PC matched
+  there). The names, and so the stamps, are the same on the PC.
+
 ## 0.1.8 (2026-12-20)
 
 No game must change but its pin; the new header is there for a game that uses it.
 
 - **ui**: `rac/ui/focus.h`, `FocusHold`: Pause on Focus Loss, held only once the window has had the focus (on Wayland a game
   held before its first focus never showed: RAC3, 2026-12-20). The option is each game's, Off by default. tests/ui.
-
-## Unreleased
-
-- **content**: `files_under` names a mod's files lexically below its folder (`fs::relative` went through
-  `weakly_canonical`, which fails on the Wii U's SD card: the names came out empty, and no mod stamped on a PC matched
-  there). The names, and so the stamps, are the same on the PC.
 
 ## 0.1.7 (2026-12-20)
 
