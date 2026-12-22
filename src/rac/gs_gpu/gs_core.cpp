@@ -652,6 +652,13 @@ private:
     gs::Primitive wide_;
     bool stretch(const gs::Primitive& p);
     bool edge(const gs::Primitive& p);
+    // (extras: GsDeviceExtras::copy_depth) the game's depth into a frame's alpha, depth_to_alpha: the depth's copy the draw samples
+    // (ztex_ null: none), the next sprite's x
+    bool depth_to_alpha(gs::Gs& gs, const gs::Primitive& p);
+    GsImage* zcopy_ = nullptr;
+    GsBuffer* zvia_ = nullptr;
+    const GsImage* ztex_ = nullptr;
+    float zalpha_x_ = -1.0f;
     int cov_x_ = 0;  // (cover: the target's margin, the widened view's, its pixels' columns from the image's edge)
     std::vector<std::uint64_t> cov_ = std::vector<std::uint64_t>(kCovWords * kRtRows);
     std::vector<double> cov_z_ = std::vector<double>(kCovWords * 64 * kRtRows);  // (a covered pixel's: the frontmost Z)
@@ -728,6 +735,8 @@ GsCore::~GsCore() {
         destroy_image(rt->snap);
     }
     for (auto& [k, im] : depths_) destroy_image(im);
+    destroy_image(zcopy_);
+    destroy_buffer(zvia_);
     for (auto& [k, t] : mrp_targets_) {
         if (t.rt != nullptr) {
             if (t.spare != nullptr) t.rt->color = t.spare;  // (the shared image the picture's holder's)
@@ -2518,7 +2527,7 @@ bool GsCore::stretch(const gs::Primitive& p) {
         return true;
     }
     const std::uint32_t tbw = bits(s.tex0, 14, 6);
-    if (bits(s.prim, 4, 1) != 0) {
+    if (bits(s.prim, 4, 1) != 0 && ztex_ == nullptr) {
         if (bits(s.prim, 8, 1) == 0 || tbw == 0 || (1u << std::min(10u, bits(s.tex0, 26, 4))) < tbw * 64) return false;
         if (p.tex != nullptr && ((p.tex->id >> 62) & 1) != 0) return false;  // (a picture the host made: its own pixels)
         const Rt* src = rt_at(bits(s.tex0, 0, 14) * 256);
@@ -2534,6 +2543,57 @@ bool GsCore::stretch(const gs::Primitive& p) {
     return true;
 }
 
+// (extras) the Z buffer's middle byte into a frame's alpha, as a game writes it on the GS (Deadlocked's fog on Orxon, its level 8): the
+// Z buffer read as Z16 (a Z24 pixel's low half the 8 columns at 16 n), a sprite for each 8 columns drawn into the CT32 frame as CT16, 8
+// pixels to the right (its pixels' upper half), FBMSK keeping all but the upper byte. The two layouts are one, so what the sprites do
+// together is: alpha = Z >> 8, pixel by pixel. Drawn so at the first of them, from the GPU's depth (the memory has none of it), the others
+// skipped. False: not such a sprite, or the device declines (drawn as it is)
+bool GsCore::depth_to_alpha(gs::Gs& gs, const gs::Primitive& p) {
+    const gs::DrawState& s = p.st;
+    const float next = std::exchange(zalpha_x_, -1.0f);
+    const std::uint32_t fbw = bits(s.frame, 16, 6);
+    if (p.type != 6 || p.v.size() != 2 || bits(s.tex0, 20, 6) != Z16 || bits(s.frame, 24, 6) != CT16 || bits(s.frame, 32, 32) != 0x3fffu ||
+        bits(s.prim, 4, 1) == 0 || bits(s.prim, 8, 1) == 0 || bits(s.prim, 6, 1) != 0 || bits(s.tex0, 14, 6) != fbw || bits(s.tex0, 35, 2) != 1 ||
+        bits(s.tex0, 34, 1) == 0 || bits(s.test, 0, 1) != 0 || bits(s.test, 14, 1) != 0 || bits(s.test, 17, 2) != 1 || bits(s.zbuf, 32, 1) == 0)
+        return false;
+    const gs::Vertex &a = p.v[0], &b = p.v[1];
+    if (b.x - a.x != 8.0f || a.y != 0.0f || std::floor(a.u) != a.x - 8.0f || std::floor(a.v) != 0.0f || b.u - a.u != 8.0f || b.v - a.v != b.y) return false;
+    if (a.x != 8.0f) {
+        if (a.x != next) return false;
+        zalpha_x_ = a.x + 16.0f;
+        return true;
+    }
+    const auto it = depths_.find(bits(s.tex0, 0, 14));
+    if (it == depths_.end() || it->second == nullptr) return false;
+    GsImage* d = it->second;
+    if (zcopy_ == nullptr || zcopy_->w != d->w || zcopy_->h != d->h) {
+        flush_batch();
+        end_rendering();
+        if (zcopy_ != nullptr) trash(zcopy_);
+        if (zvia_ != nullptr) dev_->wait_idle(), destroy_buffer(zvia_);
+        zcopy_ = dev_->make_image(GsImageKind::Copy, d->w, d->h);
+        zvia_ = dev_->make_buffer(GsBufferKind::Storage, static_cast<std::uint64_t>(d->w) * d->h * 4);
+        if (zcopy_ == nullptr || zvia_ == nullptr) return false;
+    }
+    flush_batch();
+    end_rendering();
+    if (!ex_->copy_depth(d, zcopy_, zvia_)) return false;
+    gs::Primitive q = p;
+    const float w = static_cast<float>(fbw * 64), h = std::floor(b.y / 2.0f);
+    q.st.frame = (s.frame & 0x00ffffffull & ~(0x3full << 24)) | (0x00ffffffull << 32);  // (CT32, the alpha alone)
+    q.st.scissor = (static_cast<std::uint64_t>(fbw * 64 - 1) << 16) | (static_cast<std::uint64_t>(std::max(h - 1.0f, 0.0f)) << 48);
+    q.st.clamp = 5;
+    q.st.tex1 = 0;
+    q.v[0].x = q.v[0].y = q.v[0].u = q.v[0].v = 0.0f;
+    q.v[1].x = q.v[1].u = w;
+    q.v[1].y = q.v[1].v = h;
+    ztex_ = zcopy_;
+    draw(gs, q);
+    ztex_ = nullptr;
+    zalpha_x_ = 24.0f;
+    return true;
+}
+
 // (extras, a higher resolution) a sprite from pixel 0 on: pixel 0's own first columns and rows, before its centre, are outside it --
 // at the GS's resolution none is --, and keep whatever the memory held (Deadlocked's glow's small frames spread it: a coloured line
 // along the picture's left and top edges). wide_ (the sprite, or stretch's) then begins half a pixel earlier. False: nothing to move
@@ -2541,7 +2601,7 @@ bool GsCore::edge(const gs::Primitive& p) {
     if (p.type != 6 || p.v.size() < 2) return false;
     const gs::DrawState& s = p.st;
     if (!is32(bits(s.frame, 24, 6))) return false;  // (16-bit frames and textures left as they are)
-    if (bits(s.prim, 4, 1) != 0 && (bits(s.prim, 8, 1) == 0 || !is32(bits(s.tex0, 20, 6)))) return false;
+    if (bits(s.prim, 4, 1) != 0 && ztex_ == nullptr && (bits(s.prim, 8, 1) == 0 || !is32(bits(s.tex0, 20, 6)))) return false;
     const float m = -static_cast<float>(margin(bits(s.frame, 16, 6)));
     const std::size_t l = p.v[0].x <= p.v[1].x ? 0 : 1, t = p.v[0].y <= p.v[1].y ? 0 : 1;
     const float x0 = p.v[l].x, x1 = p.v[1 - l].x, y0 = p.v[t].y, y1 = p.v[1 - t].y;
@@ -2563,7 +2623,7 @@ bool GsCore::edge(const gs::Primitive& p) {
 
 void GsCore::draw(gs::Gs& gs, const gs::Primitive& p) {
     if (ex_ != nullptr && !moved_ && !mrp_ && (widen_ > 1.0f || scale_ > 1)) {
-        const bool wide = widen_ > 1.0f && bits(p.st.tex0, 20, 6) != Z16 && stretch(p);
+        const bool wide = widen_ > 1.0f && (ztex_ != nullptr || bits(p.st.tex0, 20, 6) != Z16) && stretch(p);
         const bool cut = scale_ > 1 && edge(wide ? wide_ : p);
         if (wide || cut) {
             moved_ = true;
@@ -2573,6 +2633,7 @@ void GsCore::draw(gs::Gs& gs, const gs::Primitive& p) {
             return;
         }
     }
+    if (ex_ != nullptr && ztex_ == nullptr && !mrp_ && depth_to_alpha(gs, p)) return;
     if (dev_->passes_on()) {
         const PrimMarks pm = hooks().marks(p);  // (RAC2_GPU_PASSES: the primitive's kind, kPassKinds; a primitive drawn from another keeps the other's)
         // (the game's full-screen passes over a frame: sprites the frame's height, 16 strips a pass -- its clear, untextured; blended,
@@ -2881,7 +2942,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         const int tw = 1 << std::min(10u, bits(tex0, 26, 4)), th = 1 << std::min(10u, bits(tex0, 30, 4));
         // (the MRP's sky: its own texture always, p.tex -- the asset's, or the decode of what the game changed --, not a target over its
         // memory: level 22's frame copy is drawn where its sky textures are uploaded)
-        Rt* src = p.clip ? nullptr : mrp_source(rt_at(tbp * 256));
+        Rt* src = p.clip || ztex_ != nullptr ? nullptr : mrp_source(rt_at(tbp * 256));
         if (src != nullptr && src->sx > 0)  // (an MRP target read: its ambient occlusion first)
             if (auto at = mrp_targets_.find(src->fbp); at != mrp_targets_.end() && at->second.rt.get() == src && at->second.ao_due) mrp_ao(at->second);
         // (a texture the replica left to the frame -- p.tex_frame, rc_gpu.cpp's tex_frame --: read from the target's image even in rows
@@ -2889,6 +2950,15 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         if (src != nullptr && !tex_drawn(gs, *src, tbp, tbw, tpsm, tw, th) && !p.tex_frame) src = nullptr;
         const gs::TexImage* img = p.tex.get();
         bool from_rt = false;
+        if (ztex_ != nullptr) {  // (extras: depth_to_alpha's draw, the depth's copy its texture: GsPush flags bit 31, the device's)
+            from_rt = true;
+            k.tex = zcopy_;
+            pu.flags |= 1u << 31;
+            pu.toff[0] = fmx;
+            pu.toff[2] = pu.toff[3] = std::bit_cast<std::int32_t>(static_cast<float>(scale_));
+            pu.tsize[0] = tw;
+            pu.tsize[1] = th;
+        }
         if (src != nullptr) {
             const bool one_page = tw <= 64 && th <= 32;  // (a texture inside one page: TBW does not matter)
             const std::uint32_t cbp = bits(tex0, 37, 14), cpsm = bits(tex0, 51, 4);
