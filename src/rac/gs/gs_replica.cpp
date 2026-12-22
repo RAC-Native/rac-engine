@@ -799,13 +799,13 @@ void Gs::mip_textures(Primitive& p, int lo, int hi) {
 // (set_absent_levels) level `level`'s texture: a level not loaded -- its base 0, not the last -- the next one's texels repeated
 std::shared_ptr<const TexImage> Gs::level_texture(const DrawState& s, int level, int mxl) {
     const uint64_t t0 = mip_level_tex0(s, level);
-    if (level < mxl && bits(t0, 0, 14) == 0) return absent_level(level_texture(s, level + 1, mxl), t0);
+    if (level < mxl && bits(t0, 0, 14) == 0) return absent_level(level_texture(s, level + 1, mxl), t0, s.texa);
     return texture_at_kick(t0, s.texa);
 }
 
-std::shared_ptr<const TexImage> Gs::absent_level(const std::shared_ptr<const TexImage>& next, uint64_t tex0) {
+std::shared_ptr<const TexImage> Gs::absent_level(const std::shared_ptr<const TexImage>& next, uint64_t tex0, uint64_t texa) {
     const int w = 1 << std::min(10u, bits(tex0, 26, 4)), h = 1 << std::min(10u, bits(tex0, 30, 4));
-    if (next == nullptr || next->w <= 0 || next->h <= 0 || next->px.size() < static_cast<size_t>(next->w) * next->h) return texture_at_kick(tex0, regs_[0x3b]);
+    if (next == nullptr || next->w <= 0 || next->h <= 0 || next->px.size() < static_cast<size_t>(next->w) * next->h) return texture_at_kick(tex0, texa);
     if (absent_.size() > 4096) absent_.clear();
     std::shared_ptr<const TexImage>& e = absent_[{next->id, static_cast<uint64_t>(w) << 32 | static_cast<uint64_t>(h)}];
     if (e != nullptr) return e;

@@ -401,7 +401,7 @@ private:
     uint64_t tex_ids_ = 0;
     // (set_absent_levels) a level not loaded, stood in for by the next one's texels: (that one's id, its size) -> the picture;
     // mip_textures' base when it is one (the caller's p.tex)
-    std::shared_ptr<const TexImage> absent_level(const std::shared_ptr<const TexImage>& next, uint64_t tex0);
+    std::shared_ptr<const TexImage> absent_level(const std::shared_ptr<const TexImage>& next, uint64_t tex0, uint64_t texa);
     std::shared_ptr<const TexImage> level_texture(const DrawState& s, int level, int mxl);
     std::unordered_map<std::pair<uint64_t, uint64_t>, std::shared_ptr<const TexImage>, TexKeyHash> absent_;
     std::shared_ptr<const TexImage> absent_base_;
