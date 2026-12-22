@@ -5,6 +5,17 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.11 (2026-12-22)
+
+No game must change but its pin.
+
+- **math**: RAC1's and RAC2's overlay helpers: `mat_to_quat`, `quat_from_axis_sin`, `quat_rotate_product`,
+  `Trig<P>::quat_axis_angle`, `Trig<P>::vec_rotate_axis` (docs/shared-math.md); RAC2's against its disc's code, none differs.
+- Checked against 0.1.10: on Linux (clang) the engine objects of all four games' descriptions and on Windows (clang and
+  MinGW-w64) RAC1's are the same bytes, but trig.cpp's in the games with the math module (RAC2, RAC3, Deadlocked): its old
+  functions the same instructions, only the new ones added. tests/math: the four games' hashes, RAC2's new one recorded
+  against its disc.
+
 ## 0.1.10 (2026-12-21)
 
 No game must change but its pin; the option shows once the game has a row for it.
