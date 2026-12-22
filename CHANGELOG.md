@@ -5,7 +5,9 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
-## Unreleased
+## 0.1.21 (2026-12-23)
+
+The GS device's extras for Deadlocked (its own core stays its default until the engine core is as fast).
 
 - **gs_gpu**: `GsDeviceExtras` (gs_device_extras.h), a game device's additions handed to the core beside it
   (`create_gs_core(device, extras, error)`): the widened view's margins, a target retaken at another width kept on the GPU and
@@ -15,6 +17,8 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 - **gs**: `Gs::set_absent_levels` (off by default): a mip level not streamed in, its base 0, stood in for by the next level
   (`TexImage::absent`), drawn by the core from its own pixels (docs/gs.md 6.1). rac2's drawing as before; the replica's
   objects change (a field and a branch).
+- Checked: RAC2 dev 4f7c358 on 0.1.20 and on this: tours boot, 1, 2, 4, 22, the same traces and the same 21 pictures; the
+  Deadlocked thread's gate.
 
 ## 0.1.20 (2026-12-22)
 
