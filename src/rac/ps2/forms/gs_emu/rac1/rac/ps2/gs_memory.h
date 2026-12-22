@@ -13,6 +13,7 @@
 #include <rac/ps2/ns.h>
 #include <rac/ps2/perf_switch.h>
 #include <rac/ps2/gs_types.h>
+#include <rac/ps2/gs_snapshot.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -81,7 +82,9 @@ public:
     void set_bytes(const std::vector<uint8_t>& b);
     // Between frames, after memory_join(). Exchange with a snapshot taken from
     // this GS. Keep the VRAM address stable for consumers caching vram().
-    void exchange_bytes(std::vector<uint8_t>& other, TransferState& transfer);
+    using Snapshot = ::rac::ps2::GsSnapshot<TransferState>;
+    Snapshot snapshot() const { return {bytes(), transfer_state()}; }
+    bool exchange_bytes(Snapshot& other);
     void undo_end() { vundo_on_ = false; }  // (the writes no longer kept, those kept not put back)
 
     // (host) the upload memo (RAC1_PERF_UPLOAD_MEMO, transfer_data): pieces skipped whole / written; with =2 every piece is written and

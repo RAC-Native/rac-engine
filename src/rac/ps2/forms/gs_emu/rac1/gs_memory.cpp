@@ -756,23 +756,17 @@ void LocalMemory::undo_restore() {
     vundo_.clear();
 }
 
-void LocalMemory::exchange_bytes(std::vector<uint8_t>& other, TransferState& transfer) {
-    constexpr uint32_t piece = 256;
-    static_assert(VRAM % piece == 0);
-    if (other.size() != VRAM) return;
+bool LocalMemory::exchange_bytes(Snapshot& other) {
     wr_open_ = false;
-    for (uint32_t a = 0; a < VRAM; a += piece) {
-        auto* here = vram_.data() + a;
-        auto* there = other.data() + a;
-        if (std::memcmp(here, there, piece) == 0) continue;
-        std::swap_ranges(here, here + piece, there);
-        note_change(a, piece);
-    }
-    wr_open_ = false;
-    std::swap(xfer_, transfer.on);
-    std::swap(xx_, transfer.xx);
-    std::swap(xy_, transfer.xy);
-    xpend_.swap(transfer.pend);
+    return other.exchange(vram_, [this](size_t a, size_t n) {
+        note_change(static_cast<uint32_t>(a), static_cast<uint32_t>(n));
+    }, [this](TransferState& transfer) {
+        wr_open_ = false;
+        std::swap(xfer_, transfer.on);
+        std::swap(xx_, transfer.xx);
+        std::swap(xy_, transfer.xy);
+        xpend_.swap(transfer.pend);
+    });
 }
 
 void LocalMemory::set_bytes(const std::vector<uint8_t>& b) {

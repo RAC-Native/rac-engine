@@ -42,7 +42,9 @@ A local preview of a destination needs no question.
 ## Local presentation
 
 Keep device preferences in the local profile. Apply `snd989_own_playback`
-only to the listening mixer. For private UI that changes GS memory use
+only to the listening mixer. For private UI, use `rac::ps2::GsSnapshot<Transfer>` from
+`rac/ps2/gs_snapshot.h` with a transfer state specific to the GS implementation.
+RAC1 wraps this with `LocalMemory::snapshot` and
 `LocalMemory::exchange_bytes` at a safe render boundary, pair entry and exit,
 and keep the simulation's GS state separate. Leave shared timing and world
 rules in the synchronized stream.
