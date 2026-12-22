@@ -63,3 +63,24 @@ any temporary player context before the shared object resumes. The return
 value tells whether anyone matched. Advance shared timers, particle systems
 and switches once per object update. Keep exclusive claims for interactions
 with a single owner, such as a cockpit.
+
+## Joining an optional activity
+
+Use `rac::Invitation` for a fixed invitation window. The initiator joins
+immediately. Capture the eligible mask once, consume synchronized answers
+and advance once per tick. Remove disconnected players before reusing a
+slot. Missing answers expire without affecting anyone else's selection.
+Serialize waiting, joined and remaining with the activity. Keep travel
+consent separate as it requires unanimous agreement.
+
+## Returning a player to safe ground
+
+Keep a `rac::RespawnTrail<Pose>` per player and map. Supply a pose without
+pointers, an on-foot stability test and a squared distance function. Store
+the actor's checkpoint separately from sampled ground. Test each candidate
+against current collision, hazards and clearance in the game's adapter.
+Serialize only populated poses, count, stable ticks and the optional
+checkpoint. Bound counts before installation. Discard history on map change
+or departure. The engine does not prescribe a death delay or checkpoint
+policy. See `tests/net/test_activity.cpp` for settling, spacing, tie breaks,
+failed probes and stale invitations.
