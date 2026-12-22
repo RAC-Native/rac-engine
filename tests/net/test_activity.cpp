@@ -1,3 +1,4 @@
+#include <rac/core/invitation.h>
 #include <rac/core/respawn.h>
 #include <rac/core/player_activity.h>
 #include "check.h"
@@ -22,6 +23,23 @@ int main() {
     CHECK(!trail.nearest(10, d, [](int) { return false; }));
     rac::PlayerActivities<unsigned, 4> activities;
     const rac::PlayerId a{0}, b{1};
+    const rac::PlayerId c{2}, late{3};
+    auto invite = rac::Invitation::open(b, 7, 3);
+    CHECK(invite.participates(b) && invite.pending(a) && invite.pending(c));
+    CHECK(!invite.answer(late, true) && !invite.answer(b, false));
+    CHECK(invite.answer(a, true) && !invite.answer(a, false));
+    CHECK(invite.answer(c, false) && !invite.remaining && invite.joined == 3);
+    invite.remove(b);
+    CHECK(invite.joined == 1);
+    invite = rac::Invitation::open(a, 7, 2);
+    invite.remove(b);
+    CHECK(!invite.answer(b, true));
+    invite.advance();
+    CHECK(invite.pending(c));
+    invite.advance();
+    CHECK(!invite.answer(c, true) && invite.joined == 1);
+    CHECK(!rac::Invitation::open(b, 1, 10).joined);
+    CHECK(!rac::Invitation::open(a, 1, 10).remaining);
     const rac::ViewId left{0}, right{1};
     const rac::PlayerFocus story{b, rac::Audience::everyone};
     CHECK(story.visible(left) && story.visible(right));
