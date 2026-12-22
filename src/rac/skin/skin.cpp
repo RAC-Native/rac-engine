@@ -276,6 +276,21 @@ bool parse_skin(std::string_view json, Skin& out, std::string& error) {
                         if (!parse_hex(*s, rgb, 6)) return error = "skin.json: " + key + ": colour \"" + *s + "\" is not RRGGBB", false;
                         c.colour = static_cast<std::uint32_t>(rgb);
                     }
+                    if (const Value* m = e.get("matrix")) {
+                        if (m->kind != Value::Kind::Array || m->items.size() != 12)
+                            return error = "skin.json: " + key + ": \"matrix\" is not a list of 12 numbers", false;
+                        if (e.get("hue") || e.get("sat") || e.get("value") || e.get("colour"))
+                            return error = "skin.json: " + key + ": \"matrix\" beside hue, sat, value or colour", false;
+                        std::array<float, 12> t{};
+                        for (std::size_t i = 0; i < t.size(); ++i) {
+                            const double* d = num(&m->items[i]);
+                            // (written so that a NaN fails too)
+                            if (!d || !(*d >= -kMatrixLimit && *d <= kMatrixLimit))
+                                return error = "skin.json: " + key + ": \"matrix\" holds something that is not a number from -16 to 16", false;
+                            t[i] = static_cast<float>(*d);
+                        }
+                        c.matrix = t;
+                    }
                     r.recolour.push_back(c);
                 }
             }
@@ -315,6 +330,11 @@ std::uint32_t byte(float f) { return static_cast<std::uint32_t>(std::lround(std:
 
 std::uint32_t recolour(std::uint32_t px, const Recolour& c) {
     float r = (px & 0xff) / 255.0f, g = ((px >> 8) & 0xff) / 255.0f, b = ((px >> 16) & 0xff) / 255.0f, h, s, v;
+    if (c.matrix) {
+        const auto& m = *c.matrix;
+        const auto row = [&](std::size_t i) { return byte(m[i] * r + m[i + 1] * g + m[i + 2] * b + m[i + 3]); };
+        return row(0) | row(4) << 8 | row(8) << 16 | (px & 0xff000000u);
+    }
     to_hsv(r, g, b, h, s, v);
     if (c.colour) {
         float th, ts, tv;

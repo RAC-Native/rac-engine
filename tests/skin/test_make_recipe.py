@@ -60,6 +60,42 @@ class MakeRecipe(unittest.TestCase):
             with open(os.path.join(out, "skin.json")) as f:
                 self.assertEqual(len(json.load(f)["textures"]), 2)
 
+    def test_regions(self):
+        """a recipe by regions: the painter's colour changes found again, nothing of the original kept in the files"""
+        rnd = random.Random(7)
+        w, h, k = 16, 8, 2
+        orig = bytes(x for _ in range(w * h) for x in (rnd.randrange(40, 200), rnd.randrange(40, 200), rnd.randrange(40, 200), 255))
+        big = make_recipe.smooth(w, h, orig, k)
+        true = {1: [0.2, 0.5, 0.1, 0.05, 0.3, 0.3, 0.3, 0, 0, 0.1, 0.8, 0.1], 2: [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0]}
+        mask, painted = bytearray(), bytearray()
+        for i in range(w * k * h * k):
+            region = (i % (w * k)) // 8  # 0: left alone, 1 and 2: recoloured, 3: painted anew
+            px = big[i * 4:i * 4 + 3]
+            mask += bytes((region, 77, 77, 255))
+            painted += bytes(make_recipe.matrix_apply(true[region], px) if region in true else px if region == 0 else (i % 251, 9, 8)) + b"\xff"
+        with tempfile.TemporaryDirectory() as d:
+            o, p, m, out = (os.path.join(d, n) for n in ("o.png", "p.png", "m.png", "s"))
+            write_png(o, w, h, orig)
+            write_png(p, w * k, h * k, bytes(painted))
+            write_png(m, w * k, h * k, bytes(mask))
+            args = ["--texture", "2" * 16, "--original", o, "--painted", p, "--out", out]
+            self.assertEqual(make_recipe.main(args + ["--mask", m, "--paint", "3"]), 0)
+            with open(os.path.join(out, "skin.json")) as f:
+                entry = json.load(f)["textures"]["2" * 16]
+            self.assertEqual(sorted(os.listdir(out)), sorted(["skin.json", entry["mask"], entry["overlay"]]))
+            self.assertEqual((entry["scale"], entry["filter"]), (2, "bilinear"))
+            self.assertEqual([r["region"] for r in entry["recolour"]], [1, 2])
+            for r in entry["recolour"]:
+                for got, want in zip(r["matrix"], true[r["region"]]):
+                    self.assertAlmostEqual(got, want, delta=0.03)
+            _, _, flat = make_recipe.load_rgba(os.path.join(out, entry["mask"]))
+            self.assertEqual({flat[i:i + 4] for i in range(0, len(flat), 4)}, {bytes((r, 0, 0, 255)) for r in range(4)})
+            _, _, over = make_recipe.load_rgba(os.path.join(out, entry["overlay"]))
+            for i in range(w * k * h * k):
+                self.assertEqual(over[i * 4:i * 4 + 4], bytes(painted[i * 4:i * 4 + 4]) if mask[i * 4] == 3 else bytes(4))
+            with self.assertRaises(SystemExit):
+                make_recipe.main(args + ["--paint", "3"])
+
     def test_scale(self):
         rnd = random.Random(6)
         orig = bytes(rnd.randrange(256) for _ in range(4 * 3 * 4))

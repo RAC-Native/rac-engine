@@ -65,6 +65,19 @@ static void test_parse() {
         std::string err;
         CHECK(!parse_skin(b, k, err) && !err.empty());
     }
+    // a matrix: 12 numbers in range, alone in its entry
+    const auto matrix = [](const std::string& m, const std::string& beside = "") {
+        Skin k;
+        std::string err;
+        const bool ok = parse_skin(R"({"textures":{"00112233445566aa":{"recolour":[{"matrix":)" + m + beside + "}]}}}", k, err);
+        CHECK(ok ? k.textures[0].recolour[0].matrix.has_value() : !err.empty());
+        return ok;
+    };
+    CHECK(matrix("[1,0,0,0, 0,1,0,0, 0,0,1,0]") && matrix("[-16,16,0,0, 0,1,0,0, 0,0,1,0.5]"));
+    CHECK(!matrix("[1,0,0,0, 0,1,0,0, 0,0,1]") && !matrix("[1,0,0,0, 0,1,0,0, 0,0,1,0,0]") && !matrix("1") && !matrix("[]"));
+    CHECK(!matrix("[1,0,0,0, 0,1,0,0, 0,0,1,16.5]") && !matrix("[1e999,0,0,0, 0,1,0,0, 0,0,1,0]") && !matrix("[-1e30,0,0,0, 0,1,0,0, 0,0,1,0]"));
+    CHECK(!matrix("[nan,0,0,0, 0,1,0,0, 0,0,1,0]") && !matrix(R"(["1",0,0,0, 0,1,0,0, 0,0,1,0])"));
+    CHECK(!matrix("[1,0,0,0, 0,1,0,0, 0,0,1,0]", R"(,"sat":0.5)") && matrix("[1,0,0,0, 0,1,0,0, 0,0,1,0]", R"(,"region":2)"));
     Skin any;
     CHECK(parse_skin(R"({"game":"*","textures":{"00112233445566aa":"a.png"}})", any, e) && any.for_game("dl"));
 }
@@ -120,6 +133,13 @@ static void test_recipes() {
     TextureRecipe rh;
     rh.recolour.push_back({.hue = 120, .value = 0.5f, .colour = std::nullopt});
     CHECK(apply(rh, &red, {}, out, e) && out.rgba[0] == 0xff008000u);
+
+    // a matrix: red and blue exchanged with a constant, clamped at both ends, by region; the alpha kept
+    TextureRecipe rm;
+    rm.mask = "m";
+    rm.recolour.push_back({.region = 1, .colour = std::nullopt, .matrix = std::array<float, 12>{0, 0, 1, 0.2f, 0, -1, 0, 0, 2, 0, 0, 0}});
+    Image two{2, 1, {0x80336699u, 0x80336699u}};
+    CHECK(apply(rm, &two, mf, out, e) && out.rgba[0] == 0x80336699u && out.rgba[1] == 0x80ff0066u);
 
     // overlay: half-transparent white over black
     Image black{1, 1, {0xff000000u}};
