@@ -8,9 +8,9 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 ## Unreleased
 
 - **gs_gpu**: `GsDeviceExtras` (gs_device_extras.h), a game device's additions handed to the core beside it
-  (`create_gs_core(device, extras, error)`): the widened view's margins, a target retaken at another width kept on the GPU,
-  the depth read as colour, the composite's hooks reserved (docs/gs.md 6.1). Null, the other overload: the core as before;
-  only its own objects change, rac2's are the same.
+  (`create_gs_core(device, extras, error)`): the widened view's margins, a target retaken at another width kept on the GPU and
+  the depth read as colour (docs/gs.md 6.1). Null, the other overload: the core as before (rac2's objects: only gs_core's
+  changes; its tours on the release's tip).
 
 ## 0.1.11 (2026-12-22)
 

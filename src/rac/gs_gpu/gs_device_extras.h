@@ -1,5 +1,4 @@
-// What a game's GS device does beyond GsDevice (gs_device.h), for Deadlocked's additions to the core (docs/gs.md section 6,
-// docs/gs-device-extras.md). A game hands it to the core next to its device (create_gs_core's `extras`); none, the default,
+// What a game's GS device does beyond GsDevice (gs_device.h), for Deadlocked's additions to the core (docs/gs.md 6.1). A game hands it to the core next to its device (create_gs_core's `extras`); none, the default,
 // and the core does exactly what it does without this header. GsDevice itself is not changed: rac2's devices keep their
 // objects. A device may implement both classes (one object, given to the core twice).
 //
@@ -18,8 +17,9 @@ public:
     virtual ~GsDeviceExtras() = default;
 
     // ---- the widened view (a picture wider than 4:3, Hor+) ----
-    // How many times as wide as the GS's frame the picture is (1: as it is), asked at each vsync: from the next frame the targets
-    // at least 256 pixels wide take margins beside the frame, which what the GS's scissor would let through, were it wider, draws.
+    // How many times as wide as the GS's frame the picture is (1: as it is), asked at each vsync: from the next frame every target
+    // (the small ones too: a blur's steps keep their margins as they shrink) takes margins beside the frame, which what the GS's
+    // scissor would let through, were it wider, draws.
     virtual float widen() { return 1.0f; }
     // The picture just published (GsRenderer::picture): its shape on the television, 4:3 times the widening the targets had
     virtual void picture_aspect(float aspect) { (void)aspect; }
@@ -38,16 +38,6 @@ public:
         (void)depth, (void)copy, (void)via;
         return false;
     }
-
-    // ---- the composite (another device drawing into the core's targets on the same GPU, docs/gs.md section 6) ----
-    // A target's or depth's image for that device (vk: its shared image); the command buffer being recorded; what the device keeps
-    // bound forgotten (the other device's commands recorded in between). Null: no composite.
-    virtual const void* native(GsImage* im) {
-        (void)im;
-        return nullptr;
-    }
-    virtual const void* native_cmd() { return nullptr; }
-    virtual void forget_bound() {}
 };
 
 }  // namespace rac::gs_gpu

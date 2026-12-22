@@ -592,6 +592,14 @@ private:
     std::uint32_t margin(std::uint32_t fbw) const {
         return widen_ > 1.0f && !mrp_ ? static_cast<std::uint32_t>(std::lround(static_cast<float>(fbw) * 32.0f * (widen_ - 1.0f))) : 0u;
     }
+    // (the widened view) the margin of the target a frame is drawn into: the one it has, or (none yet, or of another width) the one
+    // target() will give it
+    std::uint32_t frame_margin(std::uint32_t fbp, std::uint32_t fbw, std::uint32_t psm) const {
+        if (widen_ <= 1.0f || mrp_) return 0u;
+        for (const auto& r : rts_)
+            if (r->fbp == fbp) return r->fbw == fbw && is16(r->psm) == is16(psm) ? r->mx : margin(fbw);
+        return margin(fbw);
+    }
     // (the drawing on its own thread) the local memory's lock (rc_gpu.cpp), held around what reads or writes it here
     std::mutex* mem_mu_ = nullptr;
     std::atomic<std::uint32_t> mem_writes_{0};
@@ -647,6 +655,8 @@ private:
     const bool two_exact_ = std::getenv(RAC_ENV("TWO_EXACT")) != nullptr;  // (testing: AFAIL's halves primitive by primitive)
     // the pixels the batch's primitives cover (AFAIL's halves: see cover), a bit each, kCovWords words a row; its rows marked
     static constexpr std::uint32_t kCovWords = 32;
+    // (the widened view: a 640-pixel frame with its margins at the widest, widen 3, fits; cover() clamps anything wider, as without)
+    static_assert(kCovWords * 64 >= 640 * 3, "the coverage's columns: a 640-pixel frame and its margins at widen 3");
     bool moved_ = false;      // (draw: the primitive is wide_, stretch's or edge's: the widened view)
     bool stretched_ = false;  // (stretch's: it reaches into the margins)
     gs::Primitive wide_;
@@ -1286,7 +1296,11 @@ void GsCore::apply_pending(gs::Gs&, Rt& rt) {
     std::uint64_t off;
     auto* px = reinterpret_cast<std::uint32_t*>(stage(static_cast<std::uint64_t>(iw) * h * 4, buf, off));
     if (px == nullptr) return;
-    if (rt.mx != 0) std::memset(px, 0, static_cast<std::size_t>(iw) * h * 4);  // (the margins: the memory has none)
+    if (rt.mx != 0)  // (the margins: the memory has none)
+        for (std::uint32_t y = 0; y < h; ++y) {
+            std::memset(px + static_cast<std::size_t>(y) * iw, 0, static_cast<std::size_t>(rt.mx) * 4);
+            std::memset(px + static_cast<std::size_t>(y) * iw + rt.mx + w, 0, static_cast<std::size_t>(rt.mx) * 4);
+        }
     // (from the drawing's copy of the memory, mem_: the replica's may hold a later transfer's bytes already)
     std::vector<std::uint32_t> half(is16(rt.psm) ? w : 0);  // (16-bit pixels read here, not back from the staging memory)
     for (std::uint32_t y = 0; y < h; ++y) {
@@ -2487,7 +2501,7 @@ void GsCore::tie_check(Slot& s) {
 bool GsCore::stretch(const gs::Primitive& p) {
     if ((p.type != 6 && p.type != 1 && p.type != 3) || p.v.size() < 2) return false;
     const gs::DrawState& s = p.st;
-    const std::uint32_t fbw = bits(s.frame, 16, 6), dm = margin(fbw);
+    const std::uint32_t fbw = bits(s.frame, 16, 6), dm = frame_margin(bits(s.frame, 0, 9) * 32, fbw, bits(s.frame, 24, 6));
     if (dm == 0) return false;
     const float m = static_cast<float>(dm), fw = static_cast<float>(fbw * 64);
     if (p.type == 3) {
@@ -2573,7 +2587,13 @@ bool GsCore::depth_to_alpha(gs::Gs& gs, const gs::Primitive& p) {
         if (zvia_ != nullptr) dev_->wait_idle(), destroy_buffer(zvia_);
         zcopy_ = dev_->make_image(GsImageKind::Copy, d->w, d->h);
         zvia_ = dev_->make_buffer(GsBufferKind::Storage, static_cast<std::uint64_t>(d->w) * d->h * 4);
-        if (zcopy_ == nullptr || zvia_ == nullptr) return false;
+        if (zcopy_ == nullptr || zvia_ == nullptr) {  // (both or neither: the next call makes them again)
+            if (zcopy_ != nullptr) trash(zcopy_);
+            if (zvia_ != nullptr) destroy_buffer(zvia_);
+            zcopy_ = nullptr;
+            zvia_ = nullptr;
+            return false;
+        }
     }
     flush_batch();
     end_rendering();
@@ -2602,7 +2622,7 @@ bool GsCore::edge(const gs::Primitive& p) {
     const gs::DrawState& s = p.st;
     if (!is32(bits(s.frame, 24, 6))) return false;  // (16-bit frames and textures left as they are)
     if (bits(s.prim, 4, 1) != 0 && ztex_ == nullptr && (bits(s.prim, 8, 1) == 0 || !is32(bits(s.tex0, 20, 6)))) return false;
-    const float m = -static_cast<float>(margin(bits(s.frame, 16, 6)));
+    const float m = -static_cast<float>(frame_margin(bits(s.frame, 0, 9) * 32, bits(s.frame, 16, 6), bits(s.frame, 24, 6)));
     const std::size_t l = p.v[0].x <= p.v[1].x ? 0 : 1, t = p.v[0].y <= p.v[1].y ? 0 : 1;
     const float x0 = p.v[l].x, x1 = p.v[1 - l].x, y0 = p.v[t].y, y1 = p.v[1 - t].y;
     const bool ex = x0 > m - 0.5f && x0 <= m && x1 > x0, ey = y0 > -0.5f && y0 <= 0.0f && y1 > y0;
@@ -2828,7 +2848,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
 
     // the pixels it may touch: its box inside the scissor (a run: its triangles' with finite coordinates)
     // (the widened view: a scissor as wide as the frame is the margins' too; fmx 0 without extras)
-    const int fmx = static_cast<int>(margin(fbw)), fw = static_cast<int>(fbw * 64);
+    const int fmx = static_cast<int>(frame_margin(fbp, fbw, fpsm)), fw = static_cast<int>(fbw * 64);
     int sx0 = static_cast<int>(bits(s.scissor, 0, 11)), sx1 = static_cast<int>(bits(s.scissor, 16, 11));
     const int full = fmx != 0 && sx0 == 0 && sx1 >= fw - 1 ? fmx : 0;
     if (full != 0) sx0 = -full, sx1 = fw - 1 + full;
@@ -2859,7 +2879,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     if (bx0 > bx1 || by0 > by1) return;
 
     Rt* rt = target(gs, fbp, fbw, fpsm, static_cast<std::uint32_t>(by1) + 1);
-    if (rt == nullptr) return;
+    if (rt == nullptr || static_cast<int>(rt->mx) != fmx) return;  // (the margin frame_margin promised: always)
     // (the MRP's frame, docs/mrp-frame.md: every primitive of a frame buffer the display shows goes into the MRP's target for it --
     // the 3D (the VU programs' and the records') with its own depth, from Q = 1 / w (a moby's: num / w); the 2D over it, untested)
     if (mrp_ && (tie || p.vu || p.clip)) mrp_3d_fbps_.insert(fbp);

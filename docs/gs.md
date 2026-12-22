@@ -128,10 +128,9 @@ it, and an entry that answers false sends the core the way it goes without extra
 
 | entry | what the core does with it | Deadlocked's |
 |---|---|---|
-| `widen()`, `picture_aspect()` | the widened view (Hor+): targets at least as wide as the frame take margins each side (`Rt::mx`, `margin()`); a scissor as wide as the frame is the margins' too; full-width sprites, a flat layer of triangles and edge lines stretched into them (`stretch`); the picture published with the margins, its shape told back. Asked at each vsync; a new value drops the targets (their pixels through the local memory) | M7, the Widescreen setting |
+| `widen()`, `picture_aspect()` | the widened view (Hor+): every target takes margins each side (`Rt::mx`, `margin()`); a scissor as wide as the frame is the margins' too; full-width sprites, a flat layer of triangles and edge lines stretched into them (`stretch`); the picture published with the margins, its shape told back. Asked at each vsync; a new value drops the targets (their pixels through the local memory) | M7, the Widescreen setting |
 | `move_regions()` | a target retaken at another width over the same memory keeps its pages on the GPU, the margins with them (`rewiden`): a blur's 256, 128, 64 pixel steps | the glow's small frames |
 | `copy_depth()` | the depth read as colour: a game's sprites that write Z >> 8 into a frame's alpha drawn once from the GPU's depth (`depth_to_alpha`; `GsPush::flags` bit 31 for the device's fragment shader) | Orxon's fog |
-| `native()`, `native_cmd()`, `forget_bound()` | (reserved for the composite, E2: not called yet) | the MRP's composite |
 | (with a scale above 1) | `edge`: a sprite from pixel 0 begins half a pixel earlier, so the pixel's first columns and rows are drawn | the glow's coloured edge |
 
 Not with the MRP's frame (`mrp_`): its targets have their own scale and no margins. No per-axis scale entry: the core's
