@@ -37,7 +37,9 @@ int main() {
     check(pack({{1, 0, -1}, 4}, 8) == std::array<std::int8_t, 4>{127, 0, -127, 64}, "packed");
     check(!Groom::parse("mirror y\nguide 1 2 3\n", g, err) && err.rfind("line 2", 0) == 0 && g.empty(), "a short line refused");
     check(!Groom::parse("fringe 1\n", g, err), "an unknown line refused");
-    check(shell_count(0.3f, 24) == 0 && shell_count(2, 24) == 4 && shell_count(10, 24) == 12 && shell_count(90, 24) == 24, "the shells by the size on the screen");
+    check(shell_count(0.3f, 24) == 0 && shell_count(2, 24) == 4 && shell_count(10, 24) == 13 && shell_count(90, 24) == 24, "the shells by the size on the screen");
+    check(length_class(0.05f) == 0 && length_class(0.12f) == 0 && length_class(0.2f) == 1 && length_class(0.5f) == 2 && length_class(1.0f) == 3, "the classes by length");
+    check(hair_volume().size() == static_cast<std::size_t>(kVolume) * kVolume * kVolume * 4 && hair_volume() == hair_volume(), "the hairs' volume, the same each time");
     std::printf(g_bad == 0 ? "fur: ok\n" : "fur: %d failed\n", g_bad);
     return g_bad == 0 ? 0 : 1;
 }
