@@ -27,10 +27,11 @@ its shaders (RAC1 does, for OpenGL and Vulkan both).
 ## Using it
 
 - `n` goes to `model_light` as it comes from the game's normals: turned to the eye (`model_normal`) only for the lights that are
-  the host's own (the sun, the point lights), as the game's formula lights the back of a face by `wrap` itself.
+  the host's own (point lights, reflections), as the game's formula lights the back of a face by `wrap` itself.
 - A colour the game has already lit (a level's: painted base + lights) is not lit again. To move one light of it, take the
   term off with the normal interpolated **the way the colour is** (`noperspective` where the colour is), not made a unit:
-  it is then exactly what the interpolated colour holds. Put the light back with `model_normal`'s.
+  it is then exactly what the interpolated colour holds. Put the light back with that normal made a unit, not turned to the
+  eye: a leaf lit on one side is lit on both in the games, and turned it goes dark seen from behind (RAC1's Kerwan).
 - Weights that blend two levels of detail blend the normals too; they must sum to 1.
 - A mesh without normals gives 0: `model_normal` falls back to the face.
 
