@@ -3211,6 +3211,39 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                 pu.tsize[0] = tw;
                 pu.tsize[1] = th;
                 ++st_t8_;
+            } else if (ex_ != nullptr && !mrp_ && pal_ok_ && tpsm == 0x1b && src->psm == CT32 && src->gpu_dirty &&
+                       (clut_rt == nullptr || !clut_rt->gpu_dirty) && (cpsm == CT32 || cpsm == CT16 || cpsm == CT16S) &&
+                       (tbw == src->fbw || (tw <= 64 && th <= 32)) && (tbp - src->fbp) % 32 == 0) {
+                // (extras, for now: GS behaviour, docs/gs.md 6.1) a T8H texture that is a CT32 frame (its indices the pixels' upper
+                // bytes): the frame's copy -- its margins too --, the CLUT as T8's, GsPush flags bit 29; no download
+                from_rt = true;
+                const std::uint32_t page = (tbp - src->fbp) / 32, fbw = std::max(1u, src->fbw);
+                const int ox = static_cast<int>(page % fbw * 64), oy = static_cast<int>(page / fbw * 32);
+                refresh_copy(gs, *src, ox, oy, ox + tw, oy + th);
+                std::array<std::uint32_t, 256> pal;
+                const std::uint32_t ta0 = bits(s.texa, 0, 8), aem = bits(s.texa, 15, 1), ta1 = bits(s.texa, 32, 8);
+                for (std::uint32_t raw = 0; raw < 256; ++raw) {
+                    const std::uint32_t j = (raw & 0xe7) | ((raw & 0x08) << 1) | ((raw & 0x10) >> 1), cx = j & 0xf, cy = j >> 4;
+                    if (cpsm == CT32) {
+                        pal[raw] = gs.read_pixel_untracked(CT32, cbp, 1, cx, cy);
+                    } else {
+                        const std::uint32_t v = gs.read_pixel_untracked(cpsm, cbp, 1, cx, cy);
+                        std::uint32_t a = (v & 0x8000) ? ta1 : ta0;
+                        if (aem && (v & 0x7fff) == 0 && !(v & 0x8000)) a = 0;
+                        pal[raw] = ((v & 0x1f) << 3) | (((v >> 5) & 0x1f) << 11) | (((v >> 10) & 0x1f) << 19) | (a << 24);
+                    }
+                }
+                if (pals_.empty() || pals_.back() != pal) pals_.push_back(pal);
+                k.tex = src->copy;
+                k.pad = static_cast<std::uint32_t>(pals_.size()) << 2;
+                pu.flags |= 1u << 29;
+                pu.toff[0] = ox + static_cast<std::int32_t>(src->mx);
+                pu.toff[1] = oy;
+                pu.toff[2] = std::bit_cast<std::int32_t>(rt_sx(*src));
+                pu.toff[3] = std::bit_cast<std::int32_t>(rt_sy(*src));
+                pu.tsize[0] = tw;
+                pu.tsize[1] = th;
+                ++st_t8_;
             } else if (src->gpu_dirty && !(src->psm == CT24 && (tpsm == 0x1b || tpsm == 0x24 || tpsm == 0x2c)) &&
                        !(mrp_ && (mrp_shown_fbps_.count(src->fbp) != 0 || mrp_3d_fbps_.count(src->fbp) != 0))) {
                 // (not a frame buffer the MRP draws: the replica's pixels there are not the picture's -- its 3D is the MRP's
@@ -3622,6 +3655,33 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     if (fpsm == CT24 || fpsm == Z24) mask &= ~8u;
     for (int i = 0; i < 4; ++i)
         if (((fbmsk >> (8 * i)) & 0xffu) == 0xffu) mask &= ~(1u << i);
+    if (ex_ != nullptr && !mrp_) {
+        // (extras, for now: GS behaviour, docs/gs.md 6.1) FBMSK bits inside a channel the draw writes: the shader keeps them from
+        // the target's pixel (local read; GsPush flags bit 28, the mask in its last word), an unblended draw only (the mask
+        // applies after the blend). A 16-bit frame's channel is the byte's top five bits, its alpha bit 31. (Deadlocked's level 2
+        // gets a texture's bytes into its frame's pixels' halves by a CT16 sprite with 0x00003fff.)
+        for (int i = 0; i < 4; ++i) {
+            const std::uint32_t m = is16(fpsm) ? (i < 3 ? 0xf8u : 0x80u) : 0xffu;
+            if (((fbmsk >> (8 * i)) & m) == m) mask &= ~(1u << i);
+        }
+        const std::uint32_t live = is16(fpsm) ? 0x80f8f8f8u : (fpsm == CT24 || fpsm == Z24) ? 0x00ffffffu : 0xffffffffu;
+        std::uint32_t whole = 0;
+        for (int i = 0; i < 4; ++i)
+            if ((mask & (1u << i)) == 0) whole |= 0xffu << (8 * i);
+        const bool tme_on = (pu.flags & 1u) != 0;
+        if ((fbmsk & live & ~whole) != 0 && bits(s.prim, 6, 1) == 0 && caps_.fetch && (fetch || !tme_on || caps_.dst_read)) {
+            if (!fetch && !tme_on) {
+                fetch = true;
+                k.tex = rt->color;
+                k.pad |= 1u;
+                ++st_fetches_;
+            } else if (!fetch) {
+                dstread = true;
+            }
+            pu.flags |= 1u << 28;
+            pu.xyoff = fbmsk;
+        }
+    }
     std::uint32_t pkey = 0;
     k.bconst = 0.0f;
     if (bits(s.prim, 6, 1) != 0) {
