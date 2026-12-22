@@ -87,7 +87,7 @@ void ChatArchive::on_answer(const HttpResponse& r, uint64_t now) {
 
     if (r.status == 201 && ask == Ask::kOpen && !j["id"].text().empty() && !j["token"].text().empty()) {
         id_ = std::string(j["id"].text()), token_ = std::string(j["token"].text());
-        state_ = State::kOn, problem_.clear(), failures_ = 0;
+        state_ = State::kOn, problem_.clear();  // (failures_ kept: a log that opens but never takes lines still waits longer)
         ++stats_.opened;
         return;
     }
@@ -105,6 +105,7 @@ void ChatArchive::on_answer(const HttpResponse& r, uint64_t now) {
         id_.clear(), token_.clear();
         state_ = State::kOpening;
         problem_ = code.empty() ? "the log was closed" : std::string(code);
+        next_ = now + backoff_us(++failures_);  // (a server that opens logs and refuses every line: not asked again at once)
         return;
     }
     if (ask == Ask::kLines && r.status == 400) {  // these lines will never be taken: drop them, not the rest
