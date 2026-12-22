@@ -5,6 +5,15 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.22 (2026-12-23)
+
+Skins: a colour matrix per region.
+
+- **skin**: a recolour may give `matrix`, 12 numbers from -16 to 16 (three rows: the red, green and blue factors and a
+  constant), in place of hue, sat, value and colour (refused beside them, as a NaN is); files without one read as before.
+  `tools/skin/make_recipe.py --mask` fits it per region from an edited texture; docs/skins.md: diff recipes are never published.
+- Checked: tests/skin with gcc and clang, test_make_recipe.py, the engine's other standalone suites.
+
 ## 0.1.21 (2026-12-23)
 
 The GS device's extras for Deadlocked (its own core stays its default until the engine core is as fast).

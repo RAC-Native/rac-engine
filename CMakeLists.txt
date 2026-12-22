@@ -32,7 +32,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     message(FATAL_ERROR "rac-engine is added by a game (add_subdirectory(engine)), not configured on its own: see docs/DESIGN.md section 4.")
 endif()
 
-project(rac-engine VERSION 0.1.21 LANGUAGES CXX)
+project(rac-engine VERSION 0.1.22 LANGUAGES CXX)
 
 # The engine's release (CHANGELOG.md; the git tag v<version> on dev). A game pins the submodule to such a tag and may set
 # RAC_GAME_ENGINE_VERSION to the version it was pinned to: rac_engine_check_game() stops the configure when they differ, so a
