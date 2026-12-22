@@ -8,6 +8,20 @@ int main() {
     const rac::PlayerFocus story{b, rac::Audience::everyone};
     CHECK(story.visible(left) && story.visible(right));
     CHECK(!story.controls(a) && story.controls(b));
+    // Moving the first passenger may change the live trigger while
+    // processing the tick. Both original contacts must still be applied.
+    bool inside[] = {true, false, true, false};
+    unsigned hits = 0;
+    CHECK(rac::for_each_contact<4>(
+        [&](rac::PlayerId id) { return inside[rac::index(id)]; },
+        [&](rac::PlayerId id) {
+            hits = hits * 10 + unsigned(rac::index(id) + 1);
+            inside[1] = true;
+            inside[2] = false;
+        }));
+    CHECK(hits == 13);
+    CHECK(!rac::for_each_contact<4>([](rac::PlayerId) { return false; }, [&](rac::PlayerId) { ++hits; }));
+    CHECK(hits == 13);
     rac::SceneClock clock{3};
     CHECK(!clock.input(story, b, true) && clock.advance());
     CHECK(!clock.input(story, b, false) && clock.advance());

@@ -52,3 +52,14 @@ rules in the synchronized stream.
 Run the net suite in Debug, including `net_activity` and `net_consent`.
 Each game still needs integration tests for its own script triggers, removal,
 repaired snapshots and the views on both sides of a two-player session.
+
+## Shared triggers
+
+Use `rac::for_each_contact<MaxPlayers>(test, apply)` for a trigger with
+independent effects on several players. The read-only test filters absent
+players and evaluates the simulation's contacts. Effects run once for each
+matching player, in ID order, after the full set has been sampled. Restore
+any temporary player context before the shared object resumes. The return
+value tells whether anyone matched. Advance shared timers, particle systems
+and switches once per object update. Keep exclusive claims for interactions
+with a single owner, such as a cockpit.

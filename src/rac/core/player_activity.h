@@ -47,6 +47,24 @@ struct SceneClock {
     }
 };
 
+// A shared trigger may touch several actors on the same tick. Sample all
+// candidates before the first effect moves anyone. Visit hits in player
+// order, independent of object iteration order and local cameras. The caller
+// runs shared work (animation, sound clocks, switches) outside the callbacks.
+template<std::size_t Players, class Test, class Apply>
+bool for_each_contact(Test test, Apply apply) {
+    static_assert(Players > 0 && Players <= 256);
+    std::array<bool, Players> hits{};
+    for (std::size_t i = 0; i < Players; ++i) hits[i] = test(static_cast<PlayerId>(i));
+    bool any = false;
+    for (std::size_t i = 0; i < Players; ++i) {
+        if (!hits[i]) continue;
+        apply(static_cast<PlayerId>(i));
+        any = true;
+    }
+    return any;
+}
+
 template<class Entity, std::size_t Players>
 class PlayerActivities {
 public:
