@@ -17,7 +17,7 @@ The debug menu's Profiler tab moves into the engine: one copy instead of three.
   the lane drawn in the graph). `<prefix>PROFILER_OVERLAY=1` and the export names (`rac2_profile_<date>.csv`) stay each game's.
 - RAC2 takes it first. RAC3 and RAC1 keep their own copy for now and move when their open work is in.
 - Checked: the view compiles with rac1's (Linux, Windows), rac3's and rac2's descriptions without a warning; rac2-native builds
-  with it; no other engine object differs from 0.1.13's but for the version.
+  with it; every other engine object of the five builds (rac1 Linux and Windows, rac2, rac3, Deadlocked) is the same as 0.1.13's.
 
 ## 0.1.13 (2026-12-22)
 
