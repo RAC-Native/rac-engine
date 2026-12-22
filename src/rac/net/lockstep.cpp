@@ -429,7 +429,7 @@ bool Lockstep::admit(uint8_t member) {
 }
 
 bool Lockstep::dismiss(uint8_t member) {
-    if (!host_ || !valid() || config_.room == 0) return false;
+    if (!host_ || !valid() || (config_.room == 0 && !config_.generations)) return false;
     bool any = false;
     for (Remote& rm : remotes_)
         if (rm.member == member && !rm.gone) {
@@ -437,7 +437,10 @@ bool Lockstep::dismiss(uint8_t member) {
             rm.gone_from = rm.next_needed;  // (as a member that left the session: zeros from its first missing tick)
             any = true;
         }
-    if (any) host_complete();
+    if (any) {
+        bind_generation(member, 0);
+        host_complete();
+    }
     return any;
 }
 

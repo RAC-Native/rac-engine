@@ -132,6 +132,8 @@ public:
     bool admit(uint8_t member);
     void bind_generation(uint8_t member, uint64_t generation);
     uint64_t generation(uint8_t member) const;
+    // Generation-bound streams can also evict from room zero without
+    // ending the session. The caller decides when to release the hold.
     bool dismiss(uint8_t member);
     uint8_t room() const { return config_.room; }
 

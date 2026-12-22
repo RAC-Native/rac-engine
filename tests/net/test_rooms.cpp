@@ -325,5 +325,18 @@ int main() {
     generations = true;
     test_two_rooms_and_a_move(24);
     test_recycled_stream();
+    World w(78);
+    w.lobby();
+    LockstepConfig config{kInput, kDelay, 30};
+    config.capacity = kSlots;
+    Lockstep legacy(*w.m[0].session, config);
+    CHECK(!legacy.dismiss(1));
+    config.generations = true;
+    Lockstep scoped(*w.m[0].session, config);
+    scoped.bind_generation(1, 200);
+    CHECK(scoped.dismiss(1) && !scoped.generation(1) && !scoped.dismiss(1));
+    scoped.bind_generation(1, 201);
+    CHECK(scoped.admit(1) && scoped.dismiss(1));
+    scoped.release();
     return finish("net_rooms");
 }
