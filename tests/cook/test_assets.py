@@ -164,6 +164,17 @@ def test_models(extra):
         check(r == [(0.0, -5.0, 0.0), (1.0, -5.0, 0.0), (0.0, -6.0, 0.0)], f"the turned node's triangle ({r})")
         m = [tuple(round(v, 5) + 0.0 for v in c[0]) for c in h[1]]
         check(m == [(0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (-1.0, 0.0, 0.0)], f"the mirrored node: its winding kept ({m})")
+        # a buffer or an image outside the model's folder is refused
+        os.mkdir(os.path.join(tmp, "mod"))
+        for out in ({"buffers": [{"uri": "../a.gltf", "byteLength": 1}]}, {"images": [{"uri": "%2e%2e/stone.png"}]},
+                    {"buffers": [{"uri": os.path.join(tmp, "a.gltf"), "byteLength": 1}]}):
+            with open(os.path.join(tmp, "mod", "x.gltf"), "w") as f:
+                json.dump(dict({"asset": {"version": "2.0"}}, **out), f)
+            try:
+                models.gltf_to_obj(os.path.join(tmp, "mod", "x.gltf"), os.path.join(tmp, "x.obj"))
+                check(False, f"{out}: read outside the model's folder")
+            except ValueError as e:
+                check("outside" in str(e), f"{out}: refused ({e})")
     for p in extra:
         with tempfile.TemporaryDirectory() as tmp:
             models.obj_to_gltf(p, os.path.join(tmp, "m.gltf"))
