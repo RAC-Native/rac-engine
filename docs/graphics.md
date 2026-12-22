@@ -59,6 +59,9 @@ for it. A step is released (a tag) when RAC1 is on it; the other games move thei
 - **G2, the light data.** The light file's format (`sun`, `sun_rays`, `emit`, `emissive`, `material`, placed lights,
   `classes.txt`, sections), its reader and writer, the picking under the crosshair, the Lights tab in `rac::ui`. RAC1's
   files read the same; RAC3's too.
+  Anya tunes RAC3's lighting and materials with the debug menu from 2026-12-22 (rac3 issue 20), as she did RAC1's: every RAC3
+  light file she writes loads unchanged after G2 to G4 (or is converted without losing a value, checked by reading it back),
+  and her Lights tab keeps working at every step.
 - **G3, the Graphics page's model.** The rows, their file keys (RAC1's), the presets, Graphics: Original / Enhanced, what
   a row needs from the device (Metal, a GPU too weak). Each game keeps its page's look and only lists which rows it has.
 - **G4, the lighting itself, one copy.** RAC1's lit shader parts (`sh_clip`, `sh_apply`, the points, the tiles, the
