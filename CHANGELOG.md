@@ -5,6 +5,49 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.20 (2026-12-22)
+
+Fur for RAC1's Ratchet.
+
+- **fur** (new, opt-in): short fur over a skinned model, shells with the hairs from a repeated volume (docs/fur.md). RAC1's Ratchet uses it.
+  Plain C++ and GLSL strings (no graphics API, no game header); a game without `fur` in RAC_GAME_MODULES builds none of it.
+- Checked: tests/fur (clang and gcc), the engine's other standalone suites (18 of them).
+
+## 0.1.19 (2026-12-22)
+
+Codex's networking for RAC1's online play (branch feat/net-player-protection), all opt-in: no other game changes.
+
+- **net**: explicit admission with link generations, bounded transfers and reversible strict page imports; a session leader
+  may dismiss one peer without closing room zero; per-recipient reports of a failed reliable broadcast; unanimous decisions
+  keyed by stream sequence and tick (travel, destination); tick-based invitations with a fixed set of eligible players;
+  scene authority apart from its audience, one actor and audience across a multi-object interaction; player contacts
+  sampled before shared trigger effects, in player order; a trail of settled poses for a safe respawn.
+- **ps2**: private GS snapshots shared across forms (a private menu over live play), RAC1's GS pages and pending transfer
+  exchanged between them; local playback mode on the listening mirror.
+- Tests: tests/net (consent, pad latency, lockstep pacing at three RTTs, 1,000 recycled room streams), gs_snapshot_test.
+
+## 0.1.18 (2026-12-22)
+
+The enhanced graphics into the engine: the plan, and its first step.
+
+- **look** (new, opt-in, header-only): `rac/look/glsl.h`, the GLSL bodies of the ambient occlusion's modes, its blurs and the
+  sun's rays, once (docs/graphics.md, G1a), from rac1's two copies; `look_glsl.py` for a game's Python shader generator.
+  docs/graphics.md: the plan for the enhanced graphics in the engine (G1 to G7).
+- Checked in RAC1 (branch feat/look): its 44 Vulkan shaders compile to the same SPIR-V; 18 pictures on level 1 (OpenGL and
+  Vulkan, SSAO, GTAO and MXAO, Sun Rays High) the same pixels as before. No other game names the module.
+
+## 0.1.17 (2026-12-22)
+
+RAC2's menus at the window's resolution over a frozen scene (Codex's work on RAC2's HD menus, fonts and icons).
+
+- **gs_gpu** (`Hooks::starts_ui_pass`, new, false by default): a game can mark a 2D pass drawn over a complete uploaded
+  background (a paused or frozen picture); that frame buffer's MRP target is then made at the window's resolution, not
+  the Render Resolution, until 3D is drawn into it again, and the frozen picture is scaled into the new target once
+  (docs/gs-paused-frames.md). `RAC2_MRP_RT_SCALE` (the game's `MRP_RT_SCALE`) set keeps the old intermediate.
+- A game whose hook never answers true draws exactly as before: every new path waits on a UI pass having started
+  (`ui_source`, `ui_seen_`). RAC3 and Deadlocked do not set the hook.
+- Checked: RAC2 dev with the hook (unit tests, the HD menu tours, its memory card tours).
+
 ## 0.1.16 (2026-12-22)
 
 True black for OLED screens.

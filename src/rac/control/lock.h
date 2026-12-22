@@ -127,6 +127,24 @@ public:
     void reset() { *this = Lock{}; }
     bool active() const { return was_; }
 
+    // Visit a copy for writing, or a temporary Lock for reading. The camera frame alone
+    // cannot resume an active lock. Its springs and turbo delay affect the next tick.
+    template <class Visitor>
+    void visit_state(Visitor& v) {
+        v(was_);
+        v(fp_);
+        v(yaw_);
+        v(pitch_);
+        v(up_);
+        v(yaw_speed_);
+        v(pitch_speed_);
+        v(distance_);
+        v(dist_speed_);
+        v(height_);
+        v(height_speed_);
+        v(turbo_);
+    }
+
 private:
     bool was_ = false, fp_ = false;
     float yaw_ = 0.0f, pitch_ = 0.0f, up_ = 0.0f;

@@ -67,6 +67,7 @@ modules and who uses them, what is shared and what is not, rendering, sound, mem
 | [`sdk/README.md`](../sdk/README.md) | What a mod's code is written against: the per-game profiles |
 | [codegen.md](codegen.md) | The code generators the games share (`tools/codegen`): one body for the levels' functions and the rest |
 | [skins.md](skins.md) | Skins for all four games' heroes, per player and online: design, plan, `rac::skin` (S1) |
+| [fur.md](fur.md) | Short fur over a skinned model: how it is drawn, the groom, what a game does (`rac::fur`) |
 
 ## How these documents are kept
 

@@ -90,6 +90,9 @@ void snd989_host_place(uint32_t handle, int mode, int pan);
 void snd989_menu_commands(bool on);
 // Host: this machine's own volume of a group of sounds, as a part of the session's (1: the same): the mirror's only
 void snd989_own_volume(uint32_t group, float part);
+// Game thread. Route Mono/Stereo to the listening mirror alone. On release apply
+// the last local choice and let subsequent game commands control playback again.
+void snd989_own_playback(bool active, bool mono);
 // Host: a sound bank of the host's own (a 989snd file, as the game's: a level mod's sounds.bnk, src/game/enhance/mod_code.cpp)
 // handed to the game's IOP (and the mirror, by its record): its handle (as the game's banks', for the play command's sound
 // definitions), 0 when it is not a bank; and unloaded (its sounds stopped)
