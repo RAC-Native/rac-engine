@@ -5,6 +5,30 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.13 (2026-12-22)
+
+The engine's findings of the code audit of 2026-12-22. Nothing changes while all goes well; what changes is what a failure does.
+
+- **memcard** (fix): a save the host cannot write (a full disk, a folder it may not write) is answered to the game as a failed
+  write (sceMcWrite -5), not as saved; the card keeps what the file still holds, and a file or directory the host cannot make is
+  not made. A name with `\` or `:` (a path of the host's own on Windows) is refused. RAC3 and Deadlocked.
+- **platform** (fix): `write_file_replace` puts the bytes on the disk (`sync_file`: fsync, F_FULLFSYNC on macOS, _commit on
+  Windows) before the rename, so a power cut soon after a save keeps it. Saves and the input bindings of every game.
+- **gpu_vk** (fix): a refused vkQueueSubmit is not waited on (its fence never signalled: the game froze); a failed wait ends the
+  slot. RAC2.
+- **vk** (fix): frame data with no video memory left is a null range (said once) and the image upload skips it, instead of a copy
+  into a null pointer.
+- **content, skin** (fix): `ContentFs::mounts()` returns a copy taken under the lock; a skin scan makes a new list beside the old
+  ones, so a reader on another thread never sees it change under it. `mounts()` now returns by value.
+- **ee_memory** (fix): the boot ELF's segment is checked against the RAM with no sum that can wrap (a damaged file).
+- **net/chat_archive** (fix): a server that opens chat logs and refuses every line is asked again after the usual wait, not every
+  frame.
+- **cook** (fix): a build word whose value holds its key no longer loops; `tools/cook/models.py` refuses a glTF buffer or image
+  outside the model's folder.
+- Not yet: a time limit for the WASM plugins (wasm3 has none to give; it needs a design of its own).
+- Checked: tests/ps2 (the card's failures), tests/net, tests/content, tests/skin, tests/cook, the Vulkan device's self-test; the
+  engine objects of all four games build (Linux clang, RAC1 on Windows too), and only the files above differ from 0.1.12's.
+
 ## 0.1.12 (2026-12-22)
 
 A game's compiled engine is the same; what changes is the code `tools/codegen/mips2cpp.py` generates, when a game generates it again.
