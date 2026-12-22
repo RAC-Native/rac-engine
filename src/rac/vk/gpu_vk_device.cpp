@@ -862,10 +862,17 @@ void VkGpuDevice::ready_defaults() {  // (the white texture's and the blank pict
 void VkGpuDevice::wait_slot(int slot) {
     Slot& s = slots_[static_cast<std::size_t>(slot)];
     if (!s.submitted) return;
-    vkWaitForFences(dev_, 1, &s.fence, VK_TRUE, UINT64_MAX);
+    // (a lost device answers at once, VK_ERROR_DEVICE_LOST: said once, and the slot taken as done, its times dropped)
+    const VkResult r = vkWaitForFences(dev_, 1, &s.fence, VK_TRUE, UINT64_MAX);
     vkResetFences(dev_, 1, &s.fence);
     s.submitted = false;
-    report_times(s);
+    if (r == VK_SUCCESS) {
+        report_times(s);
+        return;
+    }
+    s.npass = 0;
+    static std::atomic<bool> said{false};
+    if (!said.exchange(true)) std::fprintf(stderr, "[gpu-vk] waiting for a frame's commands failed (%d)\n", static_cast<int>(r));
 }
 
 void VkGpuDevice::report_times(Slot& s) {
@@ -942,9 +949,14 @@ std::uint64_t VkGpuDevice::submit_slot(int slot) {
     std::lock_guard<std::mutex> lock(*c_.queue_mutex);
     const auto waited = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
     s.submit_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    if (VkResult r = vkQueueSubmit(c_.queue, 1, &si, s.fence); r != VK_SUCCESS)
-        std::fprintf(stderr, "[gpu-vk] vkQueueSubmit failed (%d)\n", static_cast<int>(r));
-    s.submitted = true;
+    // (a submit refused leaves the fence unsignalled: the slot is not waited on, else the wait would never end)
+    const VkResult r = vkQueueSubmit(c_.queue, 1, &si, s.fence);
+    s.submitted = r == VK_SUCCESS;
+    if (r != VK_SUCCESS) {
+        s.npass = 0;
+        static std::atomic<bool> said{false};
+        if (!said.exchange(true)) std::fprintf(stderr, "[gpu-vk] vkQueueSubmit failed (%d)\n", static_cast<int>(r));
+    }
     cmd_ = VK_NULL_HANDLE;
     return static_cast<std::uint64_t>(waited);
 }
