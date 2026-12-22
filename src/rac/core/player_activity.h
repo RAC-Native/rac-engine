@@ -13,6 +13,40 @@ namespace rac {
 // shared scene never gives spectators control of the actor.
 enum class Audience { owner, everyone };
 
+// Authority, input capture and presentation are separate questions. Even a
+// scene shown to every player has exactly one actor for script effects.
+struct PlayerFocus {
+    PlayerId actor;
+    Audience audience;
+
+    constexpr bool controls(PlayerId player) const { return player == actor; }
+    constexpr bool watches(PlayerId player) const { return audience == Audience::everyone || controls(player); }
+    constexpr bool visible(ViewId view) const { return watches(player_of(view)); }
+};
+
+// For media that run alongside the world. The game serializes these four
+// fields with its focus. Only a fresh press from the actor requests a skip.
+// Feed one synchronized sample per player per tick, independent of decoding.
+struct SceneClock {
+    uint32_t frames = 0;
+    uint32_t elapsed = 0;
+    bool start_was = true;
+    bool skip = false;
+
+    bool input(PlayerFocus focus, PlayerId player, bool pressed) {
+        if (!focus.controls(player) || skip) return false;
+        skip = pressed && !start_was;
+        start_was = pressed;
+        return skip;
+    }
+
+    bool advance() {
+        if (skip || elapsed >= frames) return false;
+        ++elapsed;
+        return true;
+    }
+};
+
 template<class Entity, std::size_t Players>
 class PlayerActivities {
 public:
@@ -21,7 +55,7 @@ public:
         Audience audience;
 
         bool visible(PlayerId actor, ViewId view) const {
-            return audience == Audience::everyone || actor == player_of(view);
+            return PlayerFocus{actor, audience}.visible(view);
         }
     };
 
