@@ -1,6 +1,6 @@
 # The enhanced graphics in the engine: the plan
 
-Status, 2026-12-22: the plan only. Nothing below is moved yet. Asked by Daino on 2026-12-22: custom shaders, textures,
+Status, 2026-12-22: the plan, and G1's first step (below). Asked by Daino on 2026-12-22: custom shaders, textures,
 materials, shadows and lights all end up in the engine, for the four games. Every one of them stays an option, off in
 Graphics: Original, and RAC1's picture does not change with any move.
 
@@ -56,6 +56,10 @@ for it. A step is released (a tag) when RAC1 is on it; the other games move thei
   projection, the stencil, the frame). Vulkan through `rac::gpu::Device`, and RAC1's OpenGL kept by the same sources
   compiled for it. Then RAC3 drops its copy, RAC2 its MXAO. The easiest to prove (same shaders, same inputs) and it
   removes two copies.
+  - **G1a, done 2026-12-22**: the shaders' bodies once, `rac/look/glsl.h` (and `look_glsl.py` for a Python generator).
+    RAC1 (branch feat/look) builds its OpenGL strings and its Vulkan GLSL from them: its 44 Vulkan shaders compile to the same
+    SPIR-V bytes, and 18 pictures (level 1, OpenGL and Vulkan, SSAO, GTAO and MXAO with the sun's rays on High) are the
+    same pixels as dev's. Next, G1b: the passes' host side (images, pipelines, the stencil marks) into the module.
 - **G2, the light data.** The light file's format (`sun`, `sun_rays`, `emit`, `emissive`, `material`, placed lights,
   `classes.txt`, sections), its reader and writer, the picking under the crosshair, the Lights tab in `rac::ui`. RAC1's
   files read the same; RAC3's too.

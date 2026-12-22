@@ -5,6 +5,12 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## Unreleased
+
+- **look** (new, opt-in, header-only): `rac/look/glsl.h`, the GLSL bodies of the ambient occlusion's modes, its blurs and the
+  sun's rays, once (docs/graphics.md, G1a), from rac1's two copies; `look_glsl.py` for a game's Python shader generator.
+  docs/graphics.md: the plan for the enhanced graphics in the engine (G1 to G7).
+
 ## 0.1.16 (2026-12-22)
 
 True black for OLED screens.
