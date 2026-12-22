@@ -5,6 +5,22 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.15 (2026-12-22)
+
+A time limit for the mods' WebAssembly (docs/modding.md, section 5).
+
+- **script** (new): `rac/script/wasm_meter.h` puts a step counter into a module when it loads (wasm3 has none): every function
+  and every loop takes its cost from an exported i64 global and traps below zero. `WasmPlugin::load` takes `Limits` (the
+  mod's name, the stack, `steps_per_call` 2,000,000, `steps_at_load` 20,000,000); a call that runs out fails, the plugin is
+  then off (`off()`, every call refused, the error naming the mod); `steps_used()`. The count is the same on every machine:
+  online, every peer turns the mod off at the same call. A module that names the counter, or one the host cannot read whole,
+  is refused. The old `load(wasm, services, stack_bytes)` takes the default limits.
+- Its cost in wasm3: about +80 % in a 6-instruction loop, less in longer ones.
+- Checked: tests/script with ASan and UBSan on the host (`-DSANITIZE=ON`): malformed and hostile modules built by hand, the
+  test mod cut at every length and changed at random 3000 times (1204 of those still loaded and ran within their steps),
+  the test mod's callbacks at 210 steps at most (0.01 % of the limit), an endless loop stopped at the same step on every run,
+  endless recursion an ordinary trap. No game builds `script`, so no game object changes; no game's pin moves.
+
 ## 0.1.14 (2026-12-22)
 
 The debug menu's Profiler tab moves into the engine: one copy instead of three.

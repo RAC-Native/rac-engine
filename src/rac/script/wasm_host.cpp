@@ -1,7 +1,10 @@
 // Mod code as WebAssembly (see wasm_host.h), on wasm3.
 #include <rac/script/wasm_host.h>
 
+#include <rac/script/wasm_meter.h>
+
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
 
 #include <wasm3.h>
@@ -63,6 +66,10 @@ struct WasmPlugin::Impl {
     std::vector<std::uint8_t> bytes;
     std::vector<HostFn> services;  // (kept: their addresses are the raw calls' user data)
     bool loaded = false;           // (set only when the whole load succeeded: has() and call() refuse before)
+    Limits limits;
+    IM3Global fuel = nullptr;      // (the step counter; null: none put in)
+    bool off = false;
+    std::uint64_t used = 0;
     ~Impl() {
         if (runtime != nullptr) m3_FreeRuntime(runtime);  // (frees the loaded module too)
         if (env != nullptr) m3_FreeEnvironment(env);
@@ -85,9 +92,42 @@ const void* trampoline(IM3Runtime runtime, IM3ImportContext ctx, std::uint64_t* 
 WasmPlugin::WasmPlugin() : impl_(std::make_unique<Impl>()) {}
 WasmPlugin::~WasmPlugin() = default;
 
+namespace {
+void set_fuel(IM3Global g, std::uint64_t steps) {
+    M3TaggedValue v{};
+    v.type = c_m3Type_i64;
+    v.value.i64 = steps;
+    m3_SetGlobal(g, &v);
+}
+std::int64_t fuel_left(IM3Global g) {
+    M3TaggedValue v{};
+    v.type = c_m3Type_i64;
+    m3_GetGlobal(g, &v);
+    return static_cast<std::int64_t>(v.value.i64);
+}
+}  // namespace
+
 bool WasmPlugin::load(std::vector<std::uint8_t> wasm, const std::vector<HostFn>& services, std::uint32_t stack_bytes) {
+    Limits l;
+    l.stack_bytes = stack_bytes;
+    return load(std::move(wasm), services, l);
+}
+
+bool WasmPlugin::load(std::vector<std::uint8_t> wasm, const std::vector<HostFn>& services, const Limits& limits) {
     impl_ = std::make_unique<Impl>();
     error_.clear();
+    impl_->limits = limits;
+    const std::uint32_t stack_bytes = limits.stack_bytes;
+    if (limits.steps_per_call > 0) {
+        Metered m;
+        std::string why;
+        if (limits.steps_at_load > static_cast<std::uint64_t>(INT64_MAX) || limits.steps_per_call > static_cast<std::uint64_t>(INT64_MAX) ||
+            !meter_module(wasm, static_cast<std::int64_t>(limits.steps_at_load), &m, &why)) {
+            error_ = limits.name + ": " + (why.empty() ? std::string("limits too large") : why);
+            return false;
+        }
+        wasm = std::move(m.wasm);
+    }
     impl_->bytes = std::move(wasm);
     impl_->services = services;
     impl_->env = m3_NewEnvironment();
@@ -119,6 +159,27 @@ bool WasmPlugin::load(std::vector<std::uint8_t> wasm, const std::vector<HostFn>&
         error_ = std::string("it imports what the game does not give: ") + r;
         return false;
     }
+    if (limits.steps_per_call > 0) {
+        impl_->fuel = m3_FindGlobal(module, kFuelExport);
+        if (impl_->fuel == nullptr || m3_GetGlobalType(impl_->fuel) != c_m3Type_i64) {
+            error_ = limits.name + ": the step counter is missing after the load";
+            return false;
+        }
+    }
+    // the start function, now (wasm3 would run it at the first lookup), within the load's steps
+    r = m3_RunStart(module);
+    if (impl_->fuel != nullptr) {
+        const std::int64_t left = fuel_left(impl_->fuel);
+        impl_->used = static_cast<std::uint64_t>(static_cast<std::int64_t>(limits.steps_at_load) - left);
+        if (left < 0) {
+            error_ = limits.name + ": its start function used up its " + std::to_string(limits.steps_at_load) + " steps";
+            return false;
+        }
+    }
+    if (r != m3Err_none) {
+        error_ = limits.name + ": its start function failed: " + r;
+        return false;
+    }
     impl_->loaded = true;
     return true;
 }
@@ -130,6 +191,10 @@ bool WasmPlugin::has(const char* name) const {
 
 bool WasmPlugin::call(const char* name, const std::vector<std::int32_t>& args, std::int32_t* result) {
     error_.clear();
+    if (impl_->off) {
+        error_ = impl_->limits.name + " is off: it ran out of its " + std::to_string(impl_->limits.steps_per_call) + " steps earlier";
+        return false;
+    }
     IM3Function f = nullptr;
     if (!impl_->loaded || m3_FindFunction(&f, impl_->runtime, name) != m3Err_none) {
         error_ = std::string("no export ") + name;
@@ -153,7 +218,18 @@ bool WasmPlugin::call(const char* name, const std::vector<std::int32_t>& args, s
     }
     std::vector<const void*> ptrs;
     for (const std::int32_t& a : args) ptrs.push_back(&a);
+    if (impl_->fuel != nullptr) set_fuel(impl_->fuel, impl_->limits.steps_per_call);
     M3Result r = m3_Call(f, static_cast<std::uint32_t>(ptrs.size()), ptrs.data());
+    if (impl_->fuel != nullptr) {
+        const std::int64_t left = fuel_left(impl_->fuel);
+        impl_->used = static_cast<std::uint64_t>(static_cast<std::int64_t>(impl_->limits.steps_per_call) - left);
+        if (r != m3Err_none && left < 0) {
+            impl_->off = true;
+            error_ = impl_->limits.name + " used up its " + std::to_string(impl_->limits.steps_per_call) + " steps in " + name +
+                     " and is off for the rest of the match";
+            return false;
+        }
+    }
     if (r != m3Err_none) {
         M3ErrorInfo info;
         m3_GetErrorInfo(impl_->runtime, &info);
@@ -166,6 +242,9 @@ bool WasmPlugin::call(const char* name, const std::vector<std::int32_t>& args, s
     }
     return true;
 }
+
+bool WasmPlugin::off() const { return impl_->off; }
+std::uint64_t WasmPlugin::steps_used() const { return impl_->used; }
 
 std::uint8_t* WasmPlugin::memory(std::uint32_t* size) const {
     return impl_->runtime != nullptr ? m3_GetMemory(impl_->runtime, size, 0) : nullptr;
