@@ -476,6 +476,7 @@ private:
     const bool mrp_2d_rac1_ = mrp_2d_native_ && mrp::chain_2d_mode() != 0;
     // An explicit replica scale keeps the old intermediate for comparisons.
     const bool native_ui_ = mrp_2d_rac1_ && std::getenv(RAC_ENV("MRP_RT_SCALE")) == nullptr;
+    bool ui_seen_ = false;  // (a UI pass started once, Hooks::starts_ui_pass: until then a game draws exactly as before the hook)
     std::uint64_t mrp_out_ = 0, mrp_out_new_ = 0;  // (the box | the display's size << 32 that the scale follows; the last one seen)
     std::uint64_t mrp_out_since_ = 0;
     // (the MRP's last picture, its frame buffer and size: shown again while that buffer is, undrawn since)
@@ -2646,6 +2647,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         mrp_3d_fbps_.insert(fbp);
     } else if (mrp_ && native_ui_ && mrp_sx_ > 0 && !rt->ui_source && hooks().starts_ui_pass(p)) {
         rt->ui_source = true;
+        ui_seen_ = true;
     }
     const bool mrp_draw = mrp_ && (rt->ui_source || mrp_shown_fbps_.count(fbp) != 0 || mrp_3d_fbps_.count(fbp) != 0);
 #if RAC_GS_GPU_MRP
@@ -2965,7 +2967,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                 pu.tsize[1] = th;
                 ++st_t8_;
             } else if (src->gpu_dirty && !(src->psm == CT24 && (tpsm == 0x1b || tpsm == 0x24 || tpsm == 0x2c)) &&
-                       !(mrp_ && (src->sx > 0 || mrp_shown_fbps_.count(src->fbp) != 0 || mrp_3d_fbps_.count(src->fbp) != 0))) {
+                       !(mrp_ && ((ui_seen_ && src->sx > 0) || mrp_shown_fbps_.count(src->fbp) != 0 || mrp_3d_fbps_.count(src->fbp) != 0))) {
                 // (not a frame buffer the MRP draws: the replica's pixels there are not the picture's -- its 3D is the MRP's
                 // -- and a download waits for the whole GPU; the local memory's are read as they are)
                 // another format: the replica decodes it from the target's pixels (not the 8H / 4HL / 4HH textures inside a 24-bit frame: they
