@@ -515,7 +515,10 @@ bool read_file(const std::filesystem::path& p, std::string& out) {
 }
 }  // namespace
 
-Catalog::Catalog(std::string game, LoadImage load) : game_(std::move(game)), load_(std::move(load)) {}
+Catalog::Catalog(std::string game, LoadImage load) : game_(std::move(game)), load_(std::move(load)) {
+    lists_.push_back(std::make_unique<const std::vector<Skin>>());
+    skins_.store(lists_.back().get(), std::memory_order_release);
+}
 
 void Catalog::scan(std::span<const std::filesystem::path> roots, std::vector<std::string>& log) {
     std::vector<Skin> found;
@@ -573,19 +576,20 @@ void Catalog::scan(std::span<const std::filesystem::path> roots, std::vector<std
         }
     }
     std::lock_guard lock(mutex_);
-    skins_ = std::move(found);
+    lists_.push_back(std::make_unique<const std::vector<Skin>>(std::move(found)));
+    skins_.store(lists_.back().get(), std::memory_order_release);
     made_.clear();
 }
 
 const Skin* Catalog::find(std::string_view id) const {
-    for (const Skin& s : skins_)
+    for (const Skin& s : skins())
         if (s.id == id) return &s;
     return nullptr;
 }
 
 std::vector<Offer> Catalog::offers(std::string_view character) const {
     std::vector<Offer> out;
-    for (const Skin& s : skins_)
+    for (const Skin& s : skins())
         if (s.character == character) out.push_back({s.id, s.slot_default});
     return out;
 }

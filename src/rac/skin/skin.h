@@ -8,6 +8,7 @@
 // are whose hero and which texture hash a texture has. Cosmetic only: nothing here enters the simulation.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -110,9 +111,11 @@ public:
 
     // The skins under each root's skins/ (a mod's folder), the first root first: a skin id found twice keeps the first
     // (a mod of higher priority) and logs the other. Replaces what was scanned before. `log`: one line each, "[skins] ..."
+    // Thread-safe with the readers below: a scan's list is a new one, and the lists before it are kept (a Skin& or a
+    // skins() taken before a scan stays valid; a scan is rare: the start, the mod menu)
     void scan(std::span<const std::filesystem::path> roots, std::vector<std::string>& log);
 
-    const std::vector<Skin>& skins() const { return skins_; }
+    const std::vector<Skin>& skins() const { return *skins_.load(std::memory_order_acquire); }
     const Skin* find(std::string_view id) const;
     // The skins of a character for this game, as assign() takes them
     std::vector<Offer> offers(std::string_view character) const;
@@ -127,7 +130,8 @@ public:
 private:
     std::string game_;
     LoadImage load_;
-    std::vector<Skin> skins_;
+    std::vector<std::unique_ptr<const std::vector<Skin>>> lists_;  // every scan's list (under mutex_), the last one current
+    std::atomic<const std::vector<Skin>*> skins_;                 // the current list
     std::mutex mutex_;
     std::map<std::pair<std::string, std::uint64_t>, std::shared_ptr<const Image>> made_;
     std::vector<std::string> log_;

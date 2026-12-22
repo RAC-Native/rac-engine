@@ -97,6 +97,8 @@ bool resolve(const std::string& name, std::string& out) {
         while (i <= s.size()) {
             const size_t j = s.find('/', i);
             const std::string p = s.substr(i, j == std::string::npos ? std::string::npos : j - i);
+            // (a name the host's file system would read as a path of its own, Windows' `\` and `C:`: a PS2 card has none)
+            if (p.find_first_of("\\:") != std::string::npos) return false;
             if (p == "..") {
                 if (parts.empty()) return false;
                 parts.pop_back();
@@ -153,20 +155,25 @@ int32_t used_clusters() {
 // orig: (host)
 fs::path host_path(const std::string& p) { return fs::path(g_card.host) / p; }
 
-// orig: (host) the file as the card has it
-void host_write(const std::string& p) {
-    if (g_card.host.empty() || shown_path(p)) return;
+// orig: (host) the file as the card has it; false when the host could not write it (the old file is left whole: the caller
+// answers the game with an error, so it does not say "saved")
+bool host_write(const std::string& p) {
+    if (g_card.host.empty() || shown_path(p)) return true;
     const Entry& e = g_card.entries[p];
     // (through a temporary file renamed over the old one: a crash or a full disk during a save never leaves half a file)
-    if (!rac::platform::write_file_replace(host_path(p), e.data.data(), e.data.size()))
-        std::fprintf(stderr, "[memcard] cannot write %s\n", host_path(p).string().c_str());
+    if (rac::platform::write_file_replace(host_path(p), e.data.data(), e.data.size())) return true;
+    std::fprintf(stderr, "[memcard] cannot write %s\n", host_path(p).string().c_str());
+    return false;
 }
 
-// orig: (host)
-void host_mkdir(const std::string& p) {
-    if (g_card.host.empty() || shown_path(p)) return;
+// orig: (host) false when the host could not make the directory
+bool host_mkdir(const std::string& p) {
+    if (g_card.host.empty() || shown_path(p)) return true;
     std::error_code ec;
     fs::create_directories(host_path(p), ec);
+    if (!ec) return true;
+    std::fprintf(stderr, "[memcard] cannot make %s\n", host_path(p).string().c_str());
+    return false;
 }
 
 // orig: (host)
@@ -267,7 +274,10 @@ int32_t do_open(int32_t port, int32_t slot, const std::string& name, int32_t mod
         e.order = g_card.next_order++;
         e.created = e.modified = std::time(nullptr);
         g_card.entries[p] = e;
-        host_mkdir(p);
+        if (!host_mkdir(p)) {
+            g_card.entries.erase(p);
+            return DENIED;
+        }
         return 0;
     }
     if (it == g_card.entries.end()) {
@@ -276,7 +286,10 @@ int32_t do_open(int32_t port, int32_t slot, const std::string& name, int32_t mod
         e.order = g_card.next_order++;
         e.created = e.modified = std::time(nullptr);
         it = g_card.entries.emplace(p, e).first;
-        host_write(p);
+        if (!host_write(p)) {
+            g_card.entries.erase(it);
+            return DENIED;
+        }
     } else if (it->second.dir) {
         return DENIED;
     }
@@ -371,6 +384,7 @@ int32_t mc_write(int32_t fd, uint32_t buf, int32_t size) {
     Entry& e = g_card.entries[f->path];
     const uint32_t n = size <= 0 ? 0u : static_cast<uint32_t>(size);
     const size_t end = static_cast<size_t>(f->pos) + n;
+    const Entry before = g_card.host.empty() ? Entry{} : e;  // (put back when the host cannot write the file)
     if (end > e.data.size()) {
         const int32_t grow = static_cast<int32_t>((end + 1023) / 1024 - (e.data.size() + 1023) / 1024);
         if (used_clusters() + grow > CLUSTERS) return post(6, NO_ROOM);
@@ -382,9 +396,13 @@ int32_t mc_write(int32_t fd, uint32_t buf, int32_t size) {
         for (uint32_t i = 0; i < n; ++i) h = (h ^ e.data[f->pos + i]) * 0x01000193u;
         trace(0x60, h);
     }
-    f->pos += n;
     e.modified = std::time(nullptr);
-    host_write(f->path);
+    if (!host_write(f->path)) {
+        // the card keeps what the host's file still holds, and the game hears of a failed write (not "saved")
+        e = before;
+        return post(6, DENIED);
+    }
+    f->pos += n;
     return post(6, static_cast<int32_t>(n));
 }
 
@@ -595,16 +613,20 @@ bool mc_card_file_write(const std::string& path, const std::vector<uint8_t>& dat
     if (!g_card.present || !g_card.formatted) return false;
     std::string p;
     if (!resolve("/" + path, p) || p.empty() || !dir_exists(parent_of(p))) return false;
+    const bool existed = g_card.entries.count(p) != 0;
     Entry& e = g_card.entries[p];
     if (e.dir) return false;
+    const Entry before = e;  // (put back when the host cannot write the file)
     if (e.order == 0) {
         e.order = g_card.next_order++;
         e.created = std::time(nullptr);
     }
     e.modified = std::time(nullptr);
     e.data = data;
-    host_write(p);
-    return true;
+    if (host_write(p)) return true;
+    if (existed) e = before;
+    else g_card.entries.erase(p);
+    return false;
 }
 
 // orig: (host)

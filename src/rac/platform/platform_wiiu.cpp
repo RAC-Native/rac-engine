@@ -237,6 +237,9 @@ bool read_kept(const std::filesystem::path& path, std::uint64_t offset, void* ds
     return true;
 }
 
+// (the SD card's driver writes through at the file's close: fsync is not offered)
+bool sync_file(std::FILE* f) { return std::fflush(f) == 0; }
+
 std::FILE* open_file(const std::filesystem::path& path, const char* mode) {
     std::FILE* f = std::fopen(path.c_str(), mode);  // (outside g_fs_m, as before)
     if (f != nullptr && std::strcmp(mode, "rb") == 0) {

@@ -52,9 +52,10 @@ public:
     const std::filesystem::path& base() const { return base_; }
 
     // Adds a mount; the mounts are kept in load order (priority high to low, then name). A second mount of the same name
-    // replaces the first. Changing the mounts drops the index.
+    // replaces the first. Changing the mounts drops the index. mounts(): a copy, taken under the lock (another thread may be
+    // changing them).
     void add_mount(Mount m);
-    const std::vector<Mount>& mounts() const { return mounts_; }
+    std::vector<Mount> mounts() const;
     void clear_mounts();
 
     // The policy of the subtree `sub` ("disc", "textures"; "" for the top). A subtree's own policy wins over its parents';
