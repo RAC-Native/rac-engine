@@ -612,6 +612,10 @@ def main():
         if a in targets:
             cx.reset()
         st, br = tr(a, w, mn, ops, cx)
+        if (w >> 26) == 0 and (w & 0x3f) in (0x21, 0x23, 0x25, 0x2d, 0x2f) and ((w >> 11) & 31) == 29 and st:
+            # (sp from a register: an alloca, `subu sp,sp,v0`, or its end, `move sp,s8`: the EE stack's top follows it, so that the
+            # callees' frames go below the block the function took, and its end hands the block back, cleared)
+            st += ' ee_stack_set(sp.w());'
         if saved is not None:
             cx.consts = saved
             saved = None

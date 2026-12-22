@@ -41,4 +41,18 @@ inline void ee_stack_free(uint32_t n) {
     ee_stack_ptr() += m;
 }
 
+// orig: (helper) sp written from a register (a generated function's alloca, `subu sp,sp,v0`, and its end, `move sp,s8`): the
+// stack's top follows it, so that a callee's frame is not taken from the block the function made for itself (a callee's frame
+// there, cleared at its end, left the block zero: a laser's beam drawn to the world's origin, RAC3's level 33); a block given
+// back is cleared, as a frame is
+inline void ee_stack_set(uint32_t sp) {
+    uint32_t& top = ee_stack_ptr();
+    while (top < sp) {
+        const uint32_t k = std::min(sp - top, 0x1000u - (top & 0xfffu));
+        std::memset(ee_ram_ptr_write(top, k), 0, k);
+        top += k;
+    }
+    top = sp;
+}
+
 }  // namespace RAC_PS2_NS
