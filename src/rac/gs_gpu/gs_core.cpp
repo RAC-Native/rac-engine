@@ -174,6 +174,7 @@ struct Rt {
     std::uint32_t fbw = 0;  // x 64 pixels
     std::uint32_t psm = 0;
     std::uint32_t rows = 0;  // in use (a whole number of pages)
+    std::uint32_t mx = 0;    // (the widened view, GsDeviceExtras::widen) the image's margin each side, GS pixels: the frame's column x is the image's mx + x
     GsImage* color = nullptr;
     GsImage* copy = nullptr;
     GsImage* snap = nullptr;  // renderer pixels retained across a store and matching upload
@@ -585,6 +586,11 @@ private:
     GsCaps caps_;
     const char* tag_ = "gs";
     int scale_ = 1;
+    float widen_ = 1.0f;  // (the widened view: GsDeviceExtras::widen, taken at a vsync; 1 without extras)
+    // (the widened view) a frame's margin each side, GS pixels: half its width times the widening less 1 (0: none)
+    std::uint32_t margin(std::uint32_t fbw) const {
+        return widen_ > 1.0f ? static_cast<std::uint32_t>(std::lround(static_cast<float>(fbw) * 32.0f * (widen_ - 1.0f))) : 0u;
+    }
     // (the drawing on its own thread) the local memory's lock (rc_gpu.cpp), held around what reads or writes it here
     std::mutex* mem_mu_ = nullptr;
     std::atomic<std::uint32_t> mem_writes_{0};
@@ -990,7 +996,8 @@ Rt* GsCore::target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32
         n->fbp = fbp;
         n->fbw = fbw;
         n->psm = psm;
-        const std::uint32_t w = fbw * 64 * static_cast<std::uint32_t>(scale_), h = kRtRows * static_cast<std::uint32_t>(scale_);
+        n->mx = margin(fbw);
+        const std::uint32_t w = (fbw * 64 + 2 * n->mx) * static_cast<std::uint32_t>(scale_), h = kRtRows * static_cast<std::uint32_t>(scale_);
         n->color = dev_->make_image(GsImageKind::Target, w, h);
         n->copy = n->color != nullptr ? dev_->make_image(GsImageKind::Copy, w, h) : nullptr;
         if (n->color == nullptr || n->copy == nullptr) {
@@ -1198,16 +1205,17 @@ void GsCore::apply_pending(gs::Gs&, Rt& rt) {
             return;
         }
     }
-    const std::uint32_t w = rt.fbw * 64, h = y1 - y0;
+    const std::uint32_t w = rt.fbw * 64, iw = w + 2 * rt.mx, h = y1 - y0;
     GsBuffer* buf;
     std::uint64_t off;
-    auto* px = reinterpret_cast<std::uint32_t*>(stage(static_cast<std::uint64_t>(w) * h * 4, buf, off));
+    auto* px = reinterpret_cast<std::uint32_t*>(stage(static_cast<std::uint64_t>(iw) * h * 4, buf, off));
     if (px == nullptr) return;
+    if (rt.mx != 0) std::memset(px, 0, static_cast<std::size_t>(iw) * h * 4);  // (the margins: the memory has none)
     // (from the drawing's copy of the memory, mem_: the replica's may hold a later transfer's bytes already)
     std::vector<std::uint32_t> half(is16(rt.psm) ? w : 0);  // (16-bit pixels read here, not back from the staging memory)
     for (std::uint32_t y = 0; y < h; ++y) {
         // (a 24-bit frame: its alpha the memory's upper byte, which the GS never draws -- a T8 texture inside the frame reads it)
-        std::uint32_t* row = px + static_cast<std::size_t>(y) * w;
+        std::uint32_t* row = px + static_cast<std::size_t>(y) * iw + rt.mx;
         if (!is16(rt.psm)) {
             gs::Gs::read_row_in(mem_.data(), rt.psm == CT24 ? CT32 : rt.psm, rt.fbp, rt.fbw, y0 + y, 0, w, row);
             continue;
@@ -1219,7 +1227,7 @@ void GsCore::apply_pending(gs::Gs&, Rt& rt) {
         }
     }
     st_rows_up_ += h;
-    dev_->upload_rows(rt.color, rt.copy, buf, off, w, y0, y1, sx, sy);
+    dev_->upload_rows(rt.color, rt.copy, buf, off, iw, y0, y1, sx, sy);
     rt.copy_valid = false;
 }
 
@@ -1235,7 +1243,9 @@ void GsCore::refresh_copy(gs::Gs& gs, Rt& rt, int x0, int y0, int x1, int y1) {
     std::vector<GsRect> regions;
     const float fx = rt_sx(rt), fy = rt_sy(rt);
     const int W = static_cast<int>(rt.color->w), H = std::min(static_cast<int>(rt.color->h), static_cast<int>(std::ceil(static_cast<float>(rt.rows) * fy)));
+    const int mx = static_cast<int>(rt.mx);
     auto add = [&](int ax0, int ay0, int ax1, int ay1) {
+        ax0 += mx, ax1 += mx;
         ax0 = std::max(0, static_cast<int>(std::floor(static_cast<float>(ax0) * fx)));
         ay0 = std::max(0, static_cast<int>(std::floor(static_cast<float>(ay0) * fy)));
         ax1 = std::min(W, static_cast<int>(std::ceil(static_cast<float>(ax1) * fx)));
@@ -1243,7 +1253,7 @@ void GsCore::refresh_copy(gs::Gs& gs, Rt& rt, int x0, int y0, int x1, int y1) {
         if (ax1 <= ax0 || ay1 <= ay0) return;
         regions.push_back({ax0, ay0, static_cast<std::uint32_t>(ax1 - ax0), static_cast<std::uint32_t>(ay1 - ay0)});
     };
-    if (!rt.copy_valid) add(0, 0, static_cast<int>(std::max(1u, rt.fbw) * 64), static_cast<int>(rt.rows));
+    if (!rt.copy_valid) add(-mx, 0, static_cast<int>(std::max(1u, rt.fbw) * 64) + mx, static_cast<int>(rt.rows));
     else
         for (const auto& d : rt.dirty) add(d[0], d[1], d[2], d[3]);
     dev_->copy_regions(rt.color, rt.copy, regions);
@@ -1264,10 +1274,10 @@ void GsCore::download(gs::Gs& gs, Rt& rt, std::uint32_t y0, std::uint32_t y1) {
     y1 = std::min(rt.rows, (std::min(y1, rt.rows) + prow - 1) / prow * prow);
     if (rt.gpu_dirty && (y1 <= rt.gd_lo || y0 >= rt.gd_hi)) return;  // (rows the GPU did not draw: the memory has them)
     const bool whole = y0 <= rt.gd_lo && y1 >= rt.gd_hi;
-    const std::uint32_t w = rt.fbw * 64, h = y1 > y0 ? y1 - y0 : 0;
+    const std::uint32_t w = rt.fbw * 64, iw = w + 2 * rt.mx, h = y1 > y0 ? y1 - y0 : 0;
     if (w == 0 || h == 0) return;
     const float sx = rt_sx(rt), sy = rt_sy(rt);
-    dev_->read_rows(rt.color, rt.copy, w, y0, y1, sx, sy, readback_);
+    dev_->read_rows(rt.color, rt.copy, iw, y0, y1, sx, sy, readback_);
     if (sx != 1.0f || sy != 1.0f) rt.copy_valid = false;  // (the copy took the scaled-down rows)
     flush_wait();
     const auto* px = reinterpret_cast<const std::uint32_t*>(readback_->ptr);
@@ -1275,7 +1285,12 @@ void GsCore::download(gs::Gs& gs, Rt& rt, std::uint32_t y0, std::uint32_t y1) {
     mem_writes_.fetch_add(1, std::memory_order_acq_rel);
     if (hooks().race_checking()) race_rows(rt, y0, y1, true, "download");
     if (is32(rt.psm)) {
-        std::vector<std::uint32_t> out(px, px + static_cast<std::size_t>(w) * h);
+        std::vector<std::uint32_t> out;
+        if (rt.mx == 0) out.assign(px, px + static_cast<std::size_t>(w) * h);
+        else {  // (the widened view: the frame's columns, without the margins)
+            out.resize(static_cast<std::size_t>(w) * h);
+            for (std::uint32_t y = 0; y < h; ++y) std::copy_n(px + static_cast<std::size_t>(y) * iw + rt.mx, w, out.data() + static_cast<std::size_t>(y) * w);
+        }
         if (rt.psm == CT24 || rt.psm == Z24) {  // (the upper byte the frame does not write: the memory's)
             std::vector<std::uint32_t> mem(w);
             for (std::uint32_t y = 0; y < h; ++y) {
@@ -1288,7 +1303,7 @@ void GsCore::download(gs::Gs& gs, Rt& rt, std::uint32_t y0, std::uint32_t y1) {
     } else {
         for (std::uint32_t y = 0; y < h; ++y)
             for (std::uint32_t x = 0; x < w; ++x) {
-                const std::uint32_t c = px[static_cast<std::size_t>(y) * w + x];
+                const std::uint32_t c = px[static_cast<std::size_t>(y) * iw + rt.mx + x];
                 const std::uint32_t v = ((c & 0xff) >> 3) | (((c >> 8) & 0xff) >> 3 << 5) | (((c >> 16) & 0xff) >> 3 << 10) |
                                         ((c & 0x80000000u) ? 0x8000u : 0u);
                 gs.write_pixel(rt.psm, rt.fbp, rt.fbw, x, y0 + y, v);
@@ -4308,6 +4323,7 @@ void GsCore::vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* capt
     if (const int n = want_scale_.exchange(0); n != 0 && n != scale_) rescale(gs, n);
     Present* shown = nullptr;
     std::uint32_t pw = 0, ph = 0;
+    float aspect = 4.0f / 3.0f;  // (the picture's shape on the television: the widened view's wider)
     const bool en1 = bits(crtc.pmode, 0, 1) != 0, en2 = bits(crtc.pmode, 1, 1) != 0;
     if (en1 || en2) {
         const std::uint64_t fb = en1 ? crtc.dispfb1 : crtc.dispfb2, disp = en1 ? crtc.display1 : crtc.display2;
@@ -4377,7 +4393,10 @@ void GsCore::vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* capt
                 // the picture's size: the replica's; the MRP's (its shown target's scale, or the scale its next ones take)
                 const float px = mrp_shown != nullptr ? mrp_shown->rt->sx : mrp_sx_ > 0 ? mrp_sx_ : static_cast<float>(scale_);
                 const float py = mrp_shown != nullptr ? mrp_shown->rt->sy : mrp_sy_ > 0 ? mrp_sy_ : static_cast<float>(scale_);
-                pw = static_cast<std::uint32_t>(std::lround(static_cast<float>(w) * px));
+                // (the widened view: the display's rectangle and the target's margins; none with the MRP's frame)
+                const int wide = mrp_shown == nullptr ? w + 2 * static_cast<int>(rt->mx) : w;
+                aspect = 4.0f / 3.0f * static_cast<float>(wide) / static_cast<float>(w);
+                pw = static_cast<std::uint32_t>(std::lround(static_cast<float>(wide) * px));
                 ph = static_cast<std::uint32_t>(std::lround(static_cast<float>(h) * py));
                 // (the MRP's target the picture itself, present_view: at the picture's place and width, as tall or taller, a device whose
                 // window samples its top rows. RAC2_MRP_PRESENT_VIEW=0: copied, as before)
@@ -4398,7 +4417,7 @@ void GsCore::vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* capt
                 if (shown != nullptr) {
                     pass_outside(2, rt);
                     const std::int32_t sx = dbx * scale_, sy = dby * scale_;
-                    const std::int32_t cw = std::min(w * scale_, static_cast<std::int32_t>(rt->color->w) - sx);
+                    const std::int32_t cw = std::min(wide * scale_, static_cast<std::int32_t>(rt->color->w) - sx);
                     const std::int32_t ch = std::min(h * scale_, static_cast<std::int32_t>(rt->color->h) - sy);
                     // (the MRP's region, at its scale: when it covers the picture, the picture is not cleared first; RAC2_MRP_CLEAR_SHOWN=1, testing:
                     // always)
@@ -4567,6 +4586,15 @@ void GsCore::vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* capt
     publish(shown, pw, ph);
     slot_i_ = (slot_i_ + 1) % kSlots;
     begin_slot();
+    if (ex_ != nullptr) {
+        ex_->picture_aspect(aspect);
+        // (the widened view: another shape from the next frame on, the targets made again, their pixels through the local memory)
+        const float wn = std::clamp(ex_->widen(), 1.0f, 3.0f);
+        if (wn != widen_) {
+            while (!rts_.empty()) drop_rt(gs, rts_.size() - 1);
+            widen_ = wn;
+        }
+    }
     dev_->pass_vsync(
         vsyncs_,
         [](std::uint64_t k) {

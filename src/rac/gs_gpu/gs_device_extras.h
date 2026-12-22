@@ -21,6 +21,8 @@ public:
     // How many times as wide as the GS's frame the picture is (1: as it is), asked at each vsync: from the next frame the targets
     // at least 256 pixels wide take margins beside the frame, which what the GS's scissor would let through, were it wider, draws.
     virtual float widen() { return 1.0f; }
+    // The picture just published (GsRenderer::picture): its shape on the television, 4:3 times the widening the targets had
+    virtual void picture_aspect(float aspect) { (void)aspect; }
     // Rectangles of one target's pixels to other places of another's (the same scale): from[i] of `from_image` to at[i]'s corner.
     // (A target taken over by one of another width over the same memory: its pages moved, not downloaded.) False: not done (the
     // core then goes through the local memory, as without extras).
