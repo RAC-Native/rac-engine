@@ -5,6 +5,7 @@ E=$(realpath "$1")/src; shift; here=$(dirname "$(realpath "$0")")
 W=$(mktemp -d "${TMPDIR:-/tmp}/ps2.XXXXXX"); trap 'rm -rf "${W:?}"' EXIT
 CXX=${CXX:-g++}; F="-std=c++20 -O1 -g -Wall -Wextra -frounding-math -ffp-contract=off -fno-strict-aliasing -fsanitize=address,undefined -I$E"
 bad=0
+$CXX $F "$here/gs_snapshot_test.cpp" -o "$W/gs" && "$W/gs" || bad=1
 $CXX $F "$here/snd989_bank_test.cpp" -o "$W/bank" && "$W/bank" "$@" || bad=1
 cat > "$W/rac_game_config.h" <<CFG
 #define RAC_GAME_NAMESPACE t

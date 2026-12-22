@@ -17,6 +17,8 @@
 // The game gives a StateSource: the page count, each page's bytes, and its flush / import (state kept outside the pages,
 // written into them before a hash or a send and read back after the pages change: rac1's sim_state). A page whose number
 // is past the count is skipped by the guest but still counted, so a short host is caught by the count check.
+#include <array>
+#include <map>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -34,6 +36,14 @@ struct StateSource {
     std::function<uint8_t*(uint32_t)> page;  // page p's kStatePage bytes, p < pages
     std::function<void()> flush;             // optional: outside state into the pages
     std::function<void()> import;            // optional: outside state back from the pages
+};
+
+// Optional strict staging for a single transaction. swap() is its own
+// inverse. Retain the journal through the final commit or abort decision.
+struct StateJournal {
+    std::map<uint32_t, std::array<uint8_t, kStatePage>> pages;
+    bool stage(uint32_t count, const std::vector<std::vector<uint8_t>>& blocks, uint32_t expected);
+    void swap(const StateSource& source);
 };
 
 uint64_t state_page_hash(const uint8_t* page);

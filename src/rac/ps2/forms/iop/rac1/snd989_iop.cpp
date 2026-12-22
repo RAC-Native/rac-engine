@@ -421,6 +421,7 @@ void movie_add_multi(int16_t* multi, int channels, const int16_t* movie, int mov
 bool g_menu_commands = false;
 constexpr uint32_t kMenuHandles = 0x7e000000u;
 uint32_t g_menu_handle = kMenuHandles;
+int g_own_playback = -1;
 float g_own_volume[16] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
 int32_t menu_command(Iop& io, uint32_t id, Op& op) {
     const bool own = op.w[0] > kMenuHandles && op.w[0] <= g_menu_handle;
@@ -466,6 +467,7 @@ void cmd_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint
         op.reply = command(io, id, op.w);
         const int32_t r = op.reply;
         const uint32_t bank = op.w[0], sound = op.w[1];
+        if (id == 0x0b && g_own_playback >= 0) op.w[0] = static_cast<uint32_t>(g_own_playback);
         if (id == 0x09 && op.w[0] < std::size(g_own_volume))  // (the mirror's: this machine's own part of it)
             op.w[1] = static_cast<uint32_t>(static_cast<float>(static_cast<int32_t>(op.w[1])) * g_own_volume[op.w[0]]);
         if (id == 0x11 || id == 0x21) own_take(id, op.w);  // (the mirror's: this machine's own listener's volume and pan)
@@ -571,6 +573,16 @@ void snd989_rand_use_game() { snd::RandUseGame(); }
 
 // orig: (none) — host, see snd989_iop.h
 void snd989_menu_commands(bool on) { g_menu_commands = on; }
+
+// orig: (host) see snd989_iop.h
+void snd989_own_playback(bool active, bool mono) {
+    g_own_playback = active ? int(mono) : -1;
+    if (!g_rec.on.load(std::memory_order_relaxed)) return;
+    Op op;
+    op.id = 0x0b;
+    op.w[0] = mono ? 1u : 0u;
+    record(std::move(op));
+}
 
 // orig: (host) see snd989_iop.h
 void snd989_own_volume(uint32_t group, float part) {

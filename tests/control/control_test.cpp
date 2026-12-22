@@ -1,6 +1,7 @@
 // tests/control/control_test.cpp: rac::control (docs/control-styles.md).
 #include <cfenv>
 #include <cmath>
+#include <vector>
 
 #include "check.h"
 #include "rac/control/aim.h"
@@ -242,6 +243,19 @@ int main() {
         in.rx = -1.0f;
         f = lock.step(s, in, t);
         CHECK(near(f.yaw, 0.5f + 0.00581776f * 1.03125f));
+        {
+            std::vector<double> saved;
+            auto write = [&](auto x) { saved.push_back(x); };
+            lock.visit_state(write);
+            Lock restored, reference = lock;
+            size_t at = 0;
+            auto read = [&](auto& x) { x = saved.at(at++); };
+            restored.visit_state(read);
+            for (int i = 0; i < 30; ++i) {
+                const auto a = reference.step(s, in, t), b = restored.step(s, in, t);
+                CHECK(a.yaw == b.yaw && a.pitch == b.pitch && a.height == b.height && a.distance == b.distance);
+            }
+        }
         // half stick (squared: 0.25): the wanted speed under the current one is taken at once
         in.rx = -0.5f;
         const float y0 = f.yaw;
