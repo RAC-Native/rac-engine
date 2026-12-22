@@ -23,7 +23,12 @@ int main() {
     CHECK(activities.start(a, 6, rac::Audience::everyone));
     CHECK(activities.visible(6, left) && activities.visible(6, right));
     CHECK(activities.owner(6) == a);
+    CHECK(!activities.retarget(b, 5, 6) && activities.owner(5) == b);
+    CHECK(!activities.retarget(a, 5, 7));
+    CHECK(activities.retarget(b, 5, 7));
+    CHECK(!activities.owner(5) && activities.visible(7, right) && !activities.visible(7, left));
     activities.release(b);
+    CHECK(!activities.owner(7));
     CHECK(!activities.owner(5) && activities.owner(6) == a);
     CHECK(activities.start(b, 5));
     activities.clear();

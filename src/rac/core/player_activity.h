@@ -78,6 +78,14 @@ public:
         auto actor = owner(entity);
         return actor && current(*actor)->visible(*actor, view);
     }
+    // Continue an interaction on another entity, e.g. the receiving end
+    // of a transporter. Never free the old end if the new one is busy.
+    bool retarget(PlayerId actor, Entity source, Entity destination) {
+        const auto* active = current(actor);
+        if (!active || !(active->entity == source) || owner(destination)) return false;
+        current_[index(actor)]->entity = destination;
+        return true;
+    }
     void release(PlayerId actor) {
         if (index(actor) < Players) current_[index(actor)].reset();
     }
