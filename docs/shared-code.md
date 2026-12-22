@@ -17,7 +17,7 @@ The same code in two games is one file here, and the games drop theirs. A row is
 | `src/game/lib/libmc.cpp`, `libpad.cpp` | ps2 groups `memcard`, `padlib` | its own | - | dropped | dropped |
 | `src/mrp/` world_mrp, mrp_world_check, world_assets | ps2 group `world` | - | - | dropped | dropped |
 | `src/formats/` wad_lz, mrp_textures, level_core, world_mrp | module `formats` (world_mrp is `world_asset`; the game keeps `read_level_core`, its disc's layout, as Deadlocked's) | its own | dropped but `mrp_textures` (another layout of the file) | dropped | dropped |
-| the disc's ISO 9660 tree, SYSTEM.CNF | `rac/io/iso9660.h` ([native-engine.md](native-engine.md), N8) | `src/setup/iso_extract.cpp`'s, to drop | `src/formats/iso9660.cpp`, to drop | its setup's Python only | `runtime/kernel/disc.cpp`'s boot file, to drop |
+| the disc's ISO 9660 tree, SYSTEM.CNF | `rac/io/iso9660.h` ([native-engine.md](native-engine.md), N8) | `src/setup/iso_extract.cpp`'s, to drop | dropped (2026-12-22: `formats/iso9660.h` gives RAC2's names to the engine's) | its setup's Python only | `runtime/kernel/disc.cpp`'s boot file, to drop |
 | `src/host/host_input` | module `input` ([a5.md](a5.md), "The host's controls") | dropped | `controls`, not taken | dropped | - |
 | the collision queries (segment, sphere, capsule, mobys in a sphere, the hero's mesh) | module `collision` ([shared-collision.md](shared-collision.md)) | its hand port to drop | dropped | taken | the recompiled ones to drop |
 | the poses of the mobys' joints | module `anim` ([shared-anim.md](shared-anim.md)) | `ovl/moby_joints` pose, to drop | `ovl/moby_joints` pose, to drop | taken | the recompiled one to drop |
