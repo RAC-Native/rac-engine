@@ -5,6 +5,14 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.20 (2026-12-22)
+
+Fur for RAC1's Ratchet.
+
+- **fur** (new, opt-in): short fur over a skinned model, shells with the hairs from a repeated volume (docs/fur.md). RAC1's Ratchet uses it.
+  Plain C++ and GLSL strings (no graphics API, no game header); a game without `fur` in RAC_GAME_MODULES builds none of it.
+- Checked: tests/fur (clang and gcc), the engine's other standalone suites (18 of them).
+
 ## 0.1.19 (2026-12-22)
 
 Codex's networking for RAC1's online play (branch feat/net-player-protection), all opt-in: no other game changes.
