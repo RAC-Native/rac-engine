@@ -41,8 +41,32 @@ inline int length_class(float longest) {
     return c;
 }
 
+// orig: (none) — every shell to draw for a longest hair of `pixels`: draw(length class, height 0..1, fade), the classes' shells
+// together in the order of their height - a see-through edge must not hide a lower shell of its neighbour's
+template <class Draw>
+void each_shell(float pixels, int most, Draw&& draw) {
+    int shells[kLengthClasses], next[kLengthClasses];
+    for (int c = 0; c < kLengthClasses; ++c) {
+        shells[c] = shell_count(pixels * length_class_top(c), most);
+        next[c] = 1;
+    }
+    for (;;) {
+        int c = -1;
+        float h = 2.0f;
+        for (int i = 0; i < kLengthClasses; ++i)
+            if (next[i] <= shells[i] && static_cast<float>(next[i]) < h * static_cast<float>(shells[i])) {
+                h = static_cast<float>(next[i]) / static_cast<float>(shells[i]);
+                c = i;
+            }
+        if (c < 0) return;
+        ++next[c];
+        draw(c, h, shell_fade(pixels * length_class_top(c)));
+    }
+}
+
 // The hairs as a volume the shaders repeat over the bind pose, kVolume^3 RGBA8 texels (linear filter, repeat, no mips):
-// r the distance to the nearest hair (1: a whole cell), g that hair's number, b white noise for the locks
+// r the distance to the nearest hair (1: a whole cell), g that hair's number, b white noise for the locks, a the next slice's b.
+// A renderer without 3D textures gives it as an array of kVolume layers (repeat in the layer's plane) and defines FUR_ARRAY
 inline constexpr int kVolume = 64, kVolumeCells = 16;
 std::vector<uint8_t> hair_volume();
 
@@ -56,17 +80,34 @@ vec3 fur_offset(vec3 n, vec3 flow, float len, float h, float lean) {
 }
 )";
 
-// Fragment: `vol` hair_volume's texture, `p` the point in the bind pose, `flow` the way the hair lies there (bind pose, any
+// Fragment (FUR_ARRAY: the volume is a 2D array): `vol` hair_volume's texture, `p` the point in the bind pose, `flow` the way the hair lies there (bind pose, any
 // length), `len` the hair's length at this point, `cell` the hairs' spacing, `h` the shell's height
 inline constexpr const char* kFragmentGlsl = R"(
+#ifdef FUR_ARRAY
+#define FurVolume sampler2DArray
+// (the two slices about q.z mixed by hand; the noise's second one is in the same texel)
+float fur_noise(FurVolume vol, vec3 q) {
+    float z = q.z * 64.0 - 0.5, k = floor(z);
+    vec2 n = textureLod(vol, vec3(q.xy, mod(k, 64.0)), 0.0).ba;
+    return mix(n.x, n.y, z - k);
+}
+vec2 fur_hair(FurVolume vol, vec3 q) {
+    float z = q.z * 64.0 - 0.5, k = floor(z);
+    return mix(textureLod(vol, vec3(q.xy, mod(k, 64.0)), 0.0).rg, textureLod(vol, vec3(q.xy, mod(k + 1.0, 64.0)), 0.0).rg, z - k);
+}
+#else
+#define FurVolume sampler3D
+float fur_noise(FurVolume vol, vec3 q) { return textureLod(vol, q, 0.0).b; }
+vec2 fur_hair(FurVolume vol, vec3 q) { return textureLod(vol, q, 0.0).rg; }
+#endif
 // the locks: noise smeared along the hair, strokes about eight hairs long and two wide (0..1)
-float fur_lock(sampler3D vol, vec3 q, vec3 dir) {
+float fur_lock(FurVolume vol, vec3 q, vec3 dir) {
     float s = 0.0;
-    for (int k = -2; k <= 2; ++k) s += textureLod(vol, (q * 0.6 + dir * (float(k) * 1.1)) / 64.0, 0.0).b;
+    for (int k = -2; k <= 2; ++k) s += fur_noise(vol, (q * 0.6 + dir * (float(k) * 1.1)) / 64.0);
     return clamp((s * 0.2 - 0.5) * 2.8 + 0.5, 0.0, 1.0);
 }
 // x: how much of the pixel is hair (0..1), y: the hair's own number (0..1)
-vec2 fur_coverage(sampler3D vol, vec3 p, vec3 flow, float len, float cell, float h) {
+vec2 fur_coverage(FurVolume vol, vec3 p, vec3 flow, float len, float cell, float h) {
     vec3 q = p / cell;
     float px = max(length(dFdx(q)), length(dFdy(q)));  // (the pixel's size in hairs; before any discard)
     if (len < 0.5) return vec2(0.0);
@@ -75,7 +116,7 @@ vec2 fur_coverage(sampler3D vol, vec3 p, vec3 flow, float len, float cell, float
     float lock_ = fur_lock(vol, q, fl > 1e-4 ? flow / fl : vec3(0.0));
     float t = h / mix(0.35, 1.0, lock_);
     if (t >= 1.0) return vec2(0.0);
-    vec2 hair = textureLod(vol, q / 16.0, 0.0).rg;
+    vec2 hair = fur_hair(vol, q / 16.0);
     float radius = 0.62 * sqrt(max(1.0 - t / (0.7 + 0.3 * hair.y), 0.0));
     float dots = radius > 0.0 ? clamp((radius - hair.x) / clamp(px, 0.08, 1.0) + 0.5, 0.0, 1.0) : 0.0;
     float mean = 0.75 * (1.0 - min(t / 0.85, 1.0));    // hairs thinner than a pixel: their mean instead of a sparkle

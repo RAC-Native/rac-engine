@@ -29,7 +29,8 @@ game's pictures.
 ## What a game does
 
 1. Reads a groom and, for each furred class, packs `Groom::at` of every vertex into an attribute of four signed bytes.
-2. Lists the triangles with some hair a second time, by `length_class`, and makes the hairs' texture from `hair_volume`.
+2. Lists the triangles with some hair a second time, by `length_class`, and makes the hairs' texture from `hair_volume`. A renderer without 3D
+   textures gives it as a 2D array and defines `FUR_ARRAY` before the fragment GLSL: the slices are mixed there.
 3. Builds a variant of its model shader with `kVertexGlsl` and `kFragmentGlsl`: the vertex moves by `fur_offset`; the
    fragment is dropped where `fur_coverage` is about zero, before the lighting, and shaded by `fur_tint`.
 4. After all the model's opaque parts, draws the second list blended, with the depth written: each class `shell_count` times,

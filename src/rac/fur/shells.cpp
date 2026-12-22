@@ -55,7 +55,7 @@ std::vector<uint8_t> hair_volume() {
                 out[at] = byte(std::sqrt(best));
                 out[at + 1] = byte(id);
                 out[at + 2] = byte(cell_random(static_cast<uint32_t>(x) + 1000u, static_cast<uint32_t>(y), static_cast<uint32_t>(z))[1]);
-                out[at + 3] = 255;
+                out[at + 3] = byte(cell_random(static_cast<uint32_t>(x) + 1000u, static_cast<uint32_t>(y), static_cast<uint32_t>((z + 1) % kN))[1]);
             }
     return out;
 }

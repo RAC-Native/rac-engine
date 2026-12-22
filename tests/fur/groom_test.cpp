@@ -40,6 +40,15 @@ int main() {
     check(shell_count(0.3f, 24) == 0 && shell_count(2, 24) == 4 && shell_count(10, 24) == 13 && shell_count(90, 24) == 24, "the shells by the size on the screen");
     check(length_class(0.05f) == 0 && length_class(0.12f) == 0 && length_class(0.2f) == 1 && length_class(0.5f) == 2 && length_class(1.0f) == 3, "the classes by length");
     check(hair_volume().size() == static_cast<std::size_t>(kVolume) * kVolume * kVolume * 4 && hair_volume() == hair_volume(), "the hairs' volume, the same each time");
+    float last = 0.0f;
+    bool rising = true;
+    int drawn = 0;
+    each_shell(10.0f, 24, [&](int, float h, float) {
+        rising = rising && h >= last;
+        last = h;
+        ++drawn;
+    });
+    check(rising && last == 1.0f && drawn == 13 + 7 + 4 + 4, "the classes' shells by height");
     std::printf(g_bad == 0 ? "fur: ok\n" : "fur: %d failed\n", g_bad);
     return g_bad == 0 ? 0 : 1;
 }
