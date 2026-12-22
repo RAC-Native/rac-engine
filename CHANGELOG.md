@@ -5,6 +5,16 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.18 (2026-12-22)
+
+The enhanced graphics into the engine: the plan, and its first step.
+
+- **look** (new, opt-in, header-only): `rac/look/glsl.h`, the GLSL bodies of the ambient occlusion's modes, its blurs and the
+  sun's rays, once (docs/graphics.md, G1a), from rac1's two copies; `look_glsl.py` for a game's Python shader generator.
+  docs/graphics.md: the plan for the enhanced graphics in the engine (G1 to G7).
+- Checked in RAC1 (branch feat/look): its 44 Vulkan shaders compile to the same SPIR-V; 18 pictures on level 1 (OpenGL and
+  Vulkan, SSAO, GTAO and MXAO, Sun Rays High) the same pixels as before. No other game names the module.
+
 ## 0.1.17 (2026-12-22)
 
 RAC2's menus at the window's resolution over a frozen scene (Codex's work on RAC2's HD menus, fonts and icons).
