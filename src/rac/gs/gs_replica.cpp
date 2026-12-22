@@ -771,14 +771,56 @@ void Gs::mip_textures(Primitive& p, int lo, int hi) {
     hi = std::clamp(hi, lo, mxl);
     p.mip_lo = lo;
     p.mip_n = hi - lo;
-    for (int l = lo + 1; l <= hi; ++l) {
-        const int idx = l - lo - 1;
-        if (idx >= 0 && idx < 3) {
-            p.mip_tex0[idx] = mip_level_tex0(s, l);
-            p.mip_tex[idx] = texture_at_kick(p.mip_tex0[idx], s.texa);
+    static const bool absent_env = [] {
+        const char* e = std::getenv(RAC_ENV("GS_ABSENT"));
+        return e == nullptr || std::atoi(e) != 0;
+    }();
+    absent_base_.reset();
+    if (absent_on_ && absent_env) {  // (set_absent_levels: a level not loaded, its base 0, made from the one after it)
+        for (int l = hi; l > lo; --l) {
+            const int idx = l - lo - 1;
+            if (idx >= 0 && idx < 3) {
+                p.mip_tex0[idx] = mip_level_tex0(s, l);
+                p.mip_tex[idx] = level_texture(s, l, mxl);
+            }
         }
-    }
+        if (bits(mip_level_tex0(s, lo), 0, 14) == 0 && lo < mxl) absent_base_ = level_texture(s, lo, mxl);
+    } else
+        for (int l = lo + 1; l <= hi; ++l) {
+            const int idx = l - lo - 1;
+            if (idx >= 0 && idx < 3) {
+                p.mip_tex0[idx] = mip_level_tex0(s, l);
+                p.mip_tex[idx] = texture_at_kick(p.mip_tex0[idx], s.texa);
+            }
+        }
     s.tex0 = mip_level_tex0(s, lo);
+}
+
+// (set_absent_levels) level `level`'s texture: a level not loaded -- its base 0, not the last -- the next one's texels repeated
+std::shared_ptr<const TexImage> Gs::level_texture(const DrawState& s, int level, int mxl) {
+    const uint64_t t0 = mip_level_tex0(s, level);
+    if (level < mxl && bits(t0, 0, 14) == 0) return absent_level(level_texture(s, level + 1, mxl), t0, s.texa);
+    return texture_at_kick(t0, s.texa);
+}
+
+std::shared_ptr<const TexImage> Gs::absent_level(const std::shared_ptr<const TexImage>& next, uint64_t tex0, uint64_t texa) {
+    const int w = 1 << std::min(10u, bits(tex0, 26, 4)), h = 1 << std::min(10u, bits(tex0, 30, 4));
+    if (next == nullptr || next->w <= 0 || next->h <= 0 || next->px.size() < static_cast<size_t>(next->w) * next->h) return texture_at_kick(tex0, texa);
+    if (absent_.size() > 4096) absent_.clear();
+    std::shared_ptr<const TexImage>& e = absent_[{next->id, static_cast<uint64_t>(w) << 32 | static_cast<uint64_t>(h)}];
+    if (e != nullptr) return e;
+    auto img = std::make_shared<TexImage>();
+    img->id = ++tex_ids_;
+    img->w = w;
+    img->h = h;
+    img->absent = true;
+    img->px.resize(static_cast<size_t>(w) * h);
+    for (int y = 0; y < h; ++y) {
+        const uint32_t* row = &next->px[static_cast<size_t>(y * next->h / h) * next->w];
+        for (int x = 0; x < w; ++x) img->px[static_cast<size_t>(y) * w + x] = row[x * next->w / w];
+    }
+    e = img;
+    return e;
 }
 
 
@@ -906,7 +948,7 @@ void Gs::packed_tris(const uint8_t* q, uint32_t nloop) {
                 mip_textures(p, lo, hi);
                 tex_n += p.mip_n;
             }
-            p.tex = texture_at_kick(p.st.tex0, p.st.texa);
+            p.tex = mip && absent_base_ ? std::move(absent_base_) : texture_at_kick(p.st.tex0, p.st.texa);
             ++tex_n;
         }
         if (flat)
@@ -1016,6 +1058,10 @@ void Gs::kick_textures(Primitive& p, bool frame_hook) {
             hi = std::max(hi, two ? a + 1 : a);
         }
         mip_textures(p, lo, hi);
+        if (absent_base_) {
+            p.tex = std::move(absent_base_);
+            return;
+        }
     }
     // (a texture the backend reads from a frame it holds: not decoded -- a frame's 512 x 448 pixels, again whenever an upload changed
     // the memory)

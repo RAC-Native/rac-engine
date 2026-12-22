@@ -174,6 +174,7 @@ struct Rt {
     std::uint32_t fbw = 0;  // x 64 pixels
     std::uint32_t psm = 0;
     std::uint32_t rows = 0;  // in use (a whole number of pages)
+    std::uint32_t mx = 0;    // (the widened view, GsDeviceExtras::widen) the image's margin each side, GS pixels: the frame's column x is the image's mx + x
     GsImage* color = nullptr;
     GsImage* copy = nullptr;
     GsImage* snap = nullptr;  // renderer pixels retained across a store and matching upload
@@ -230,6 +231,7 @@ struct TexEntry {
 class GsCore final : public GsRenderer {
 public:
     explicit GsCore(std::unique_ptr<GsDevice> dev) : dev_(std::move(dev)) {}
+    GsCore(std::unique_ptr<GsDevice> dev, GsDeviceExtras* ex) : dev_(std::move(dev)), ex_(ex) {}
     ~GsCore() override;
     bool init(std::string& error);
 
@@ -332,6 +334,7 @@ private:
     bool tex_drawn(gs::Gs& gs, Rt& rt, std::uint32_t tbp, std::uint32_t tbw, std::uint32_t tpsm, int tw, int th);
     Rt* target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32_t psm, std::uint32_t rows);
     void drop_rt(gs::Gs& gs, std::size_t i);
+    Rt* rewiden(gs::Gs& gs, std::size_t i, std::uint32_t fbw);
     GsImage* depth_for(std::uint32_t zbp, std::uint32_t w, std::uint32_t h);
     void apply_pending(gs::Gs& gs, Rt& rt);
     void refresh_copy(gs::Gs& gs, Rt& rt, int x0, int y0, int x1, int y1);
@@ -346,7 +349,8 @@ private:
     void pp_end();
     void download(gs::Gs& gs, Rt& rt, std::uint32_t y0 = 0, std::uint32_t y1 = 0xffffffffu);  // rows [y0, y1): whole pages
     GsImage* texture(const gs::TexImage& t);
-    GsImage* mip_atlas(const gs::Primitive& p, std::uint32_t& w, std::uint32_t& h);
+    // (`base`: the level 0 when not p.tex -- extras: a base decoded again from a target's rows)
+    GsImage* mip_atlas(const gs::Primitive& p, std::uint32_t& w, std::uint32_t& h, const gs::TexImage* base = nullptr);
     // (the MRP's full textures, runtime/mrp/texture_assets.h) the exported texture whose mip `mip` the decode `t` is: its
     // levels in one image (mip_atlas's layout), level 0's size, the levels after the first; nullptr: none
     // (`cls`: the world drawn natively, the group's class's texture, world_assets.h -- in place of the one found by the decode's content)
@@ -584,9 +588,23 @@ private:
     void publish(Present* p, std::uint32_t w, std::uint32_t h);
 
     std::unique_ptr<GsDevice> dev_;
+    GsDeviceExtras* ex_ = nullptr;  // (the device's extras, gs_device_extras.h: null, none -- every path that uses them asks)
     GsCaps caps_;
     const char* tag_ = "gs";
     int scale_ = 1;
+    float widen_ = 1.0f;  // (the widened view: GsDeviceExtras::widen, taken at a vsync; 1 without extras)
+    // (the widened view) a frame's margin each side, GS pixels: half its width times the widening less 1 (0: none)
+    std::uint32_t margin(std::uint32_t fbw) const {
+        return widen_ > 1.0f && !mrp_ ? static_cast<std::uint32_t>(std::lround(static_cast<float>(fbw) * 32.0f * (widen_ - 1.0f))) : 0u;
+    }
+    // (the widened view) the margin of the target a frame is drawn into: the one it has, or (none yet, or of another width) the one
+    // target() will give it
+    std::uint32_t frame_margin(std::uint32_t fbp, std::uint32_t fbw, std::uint32_t psm) const {
+        if (widen_ <= 1.0f || mrp_) return 0u;
+        for (const auto& r : rts_)
+            if (r->fbp == fbp) return r->fbw == fbw && is16(r->psm) == is16(psm) ? r->mx : margin(fbw);
+        return margin(fbw);
+    }
     // (the drawing on its own thread) the local memory's lock (rc_gpu.cpp), held around what reads or writes it here
     std::mutex* mem_mu_ = nullptr;
     std::atomic<std::uint32_t> mem_writes_{0};
@@ -642,6 +660,21 @@ private:
     const bool two_exact_ = std::getenv(RAC_ENV("TWO_EXACT")) != nullptr;  // (testing: AFAIL's halves primitive by primitive)
     // the pixels the batch's primitives cover (AFAIL's halves: see cover), a bit each, kCovWords words a row; its rows marked
     static constexpr std::uint32_t kCovWords = 32;
+    // (the widened view: a 640-pixel frame with its margins at the widest, widen 3, fits; cover() clamps anything wider, as without)
+    static_assert(kCovWords * 64 >= 640 * 3, "the coverage's columns: a 640-pixel frame and its margins at widen 3");
+    bool moved_ = false;      // (draw: the primitive is wide_, stretch's or edge's: the widened view)
+    bool stretched_ = false;  // (stretch's: it reaches into the margins)
+    gs::Primitive wide_;
+    bool stretch(const gs::Primitive& p);
+    bool edge(const gs::Primitive& p);
+    // (extras: GsDeviceExtras::copy_depth) the game's depth into a frame's alpha, depth_to_alpha: the depth's copy the draw samples
+    // (ztex_ null: none), the next sprite's x
+    bool depth_to_alpha(gs::Gs& gs, const gs::Primitive& p);
+    GsImage* zcopy_ = nullptr;
+    GsBuffer* zvia_ = nullptr;
+    const GsImage* ztex_ = nullptr;
+    float zalpha_x_ = -1.0f;
+    int cov_x_ = 0;  // (cover: the target's margin, the widened view's, its pixels' columns from the image's edge)
     std::vector<std::uint64_t> cov_ = std::vector<std::uint64_t>(kCovWords * kRtRows);
     std::vector<double> cov_z_ = std::vector<double>(kCovWords * 64 * kRtRows);  // (a covered pixel's: the frontmost Z)
     int cov_y0_ = INT32_MAX, cov_y1_ = -1;
@@ -717,6 +750,8 @@ GsCore::~GsCore() {
         destroy_image(rt->snap);
     }
     for (auto& [k, im] : depths_) destroy_image(im);
+    destroy_image(zcopy_);
+    destroy_buffer(zvia_);
     for (auto& [k, t] : mrp_targets_) {
         if (t.rt != nullptr) {
             if (t.spare != nullptr) t.rt->color = t.spare;  // (the shared image the picture's holder's)
@@ -973,6 +1008,65 @@ void GsCore::drop_rt(gs::Gs& gs, std::size_t i) {
     rts_.erase(rts_.begin() + static_cast<long>(i));
 }
 
+// (extras: GsDeviceExtras::move_regions) the target i taken over by one of another width over the same memory (a blur's steps:
+// 256, 128, 64 pixels wide at one block): a GS page (64 pixels wide) holds the same pixels whatever the frame's width, only its
+// place in the frame changes, so the pages are moved from image to image, the widened view's margins with them, and what the GPU
+// drew stays on the GPU -- no download, no wait. nullptr: not this case (drop_rt's way then; always without extras)
+Rt* GsCore::rewiden(gs::Gs& gs, std::size_t i, std::uint32_t fbw) {
+    if (ex_ == nullptr || mrp_) return nullptr;
+    Rt& o = *rts_[i];
+    const std::uint32_t ow = o.fbw, nw = fbw, ph = o.page_rows();
+    if (!o.gpu_dirty || ow == 0 || nw == 0 || o.rows == 0 || o.snap != nullptr) return nullptr;
+    const std::uint32_t pages = o.rows / ph * ow, rows = (pages + nw - 1) / nw * ph;
+    if (rows > kRtRows) return nullptr;
+    const std::uint32_t lo = o.hi(), hi = o.lo() + rows / ph * nw * 8192;  // (the new last row's pages the old frame did not have)
+    for (std::size_t k = 0; k < rts_.size(); ++k)
+        if (k != i && rts_[k]->rows != 0 && rts_[k]->lo() < hi && rts_[k]->hi() > lo) return nullptr;  // (only its new rows' memory: another target over the old rows lies there already)
+    auto n = std::make_unique<Rt>();
+    n->fbp = o.fbp;
+    n->fbw = nw;
+    n->psm = o.psm;
+    const std::uint32_t sc = static_cast<std::uint32_t>(scale_);
+    n->mx = margin(nw);
+    const std::uint32_t iw = (nw * 64 + 2 * n->mx) * sc;
+    n->color = dev_->make_image(GsImageKind::Target, iw, kRtRows * sc);
+    n->copy = n->color != nullptr ? dev_->make_image(GsImageKind::Copy, iw, kRtRows * sc) : nullptr;
+    if (n->copy == nullptr) {
+        destroy_image(n->color);
+        return nullptr;
+    }
+    std::vector<GsRect> from, at;
+    for (std::uint32_t p = 0; p < pages;) {
+        const std::uint32_t run = std::min({ow - p % ow, nw - p % nw, pages - p});  // (side by side in both)
+        from.push_back({static_cast<std::int32_t>((o.mx + p % ow * 64) * sc), static_cast<std::int32_t>(p / ow * ph * sc), run * 64 * sc, ph * sc});
+        at.push_back({static_cast<std::int32_t>((n->mx + p % nw * 64) * sc), static_cast<std::int32_t>(p / nw * ph * sc), run * 64 * sc, ph * sc});
+        p += run;
+    }
+    if (pp_rt_ == &o) pp_end();
+    flush_batch();
+    end_rendering();
+    apply_pending(gs, o);
+    n->rows = rows;
+    // (the rows as the memory holds them first -- the margins black --, the old target's pages moved over them)
+    if (hi > lo) mem_from_local(gs, lo, hi);
+    n->pend_lo = 0, n->pend_hi = rows;
+    apply_pending(gs, *n);
+    if (!ex_->move_regions(o.color, n->color, from, at)) {
+        destroy_image(n->color);
+        destroy_image(n->copy);
+        return nullptr;
+    }
+    // (the rows drawn: those the drawn pages are in now)
+    n->gpu_dirty = true;
+    n->gd_lo = o.gd_lo / ph * ow / nw * ph;
+    n->gd_hi = std::min(rows, (((o.gd_hi + ph - 1) / ph * ow - 1) / nw + 1) * ph);
+    if (cur_rt_ == &o) cur_rt_ = nullptr;
+    trash(o.color);
+    trash(o.copy);
+    rts_[i] = std::move(n);
+    return rts_[i].get();
+}
+
 Rt* GsCore::target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32_t psm, std::uint32_t rows) {
     Rt* rt = nullptr;
     for (std::size_t i = 0; i < rts_.size(); ++i) {
@@ -981,7 +1075,8 @@ Rt* GsCore::target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32
         if (r.fbw == fbw && is16(r.psm) == is16(psm)) {
             rt = &r;
         } else {  // the same memory as another frame: its pixels to the local memory, the new target takes them from there
-            drop_rt(gs, i);
+            if (r.psm == psm) rt = rewiden(gs, i, fbw);  // (extras: its pages moved on the GPU instead)
+            if (rt == nullptr) drop_rt(gs, i);
         }
         break;
     }
@@ -992,7 +1087,8 @@ Rt* GsCore::target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32
         n->fbp = fbp;
         n->fbw = fbw;
         n->psm = psm;
-        const std::uint32_t w = fbw * 64 * static_cast<std::uint32_t>(scale_), h = kRtRows * static_cast<std::uint32_t>(scale_);
+        n->mx = margin(fbw);
+        const std::uint32_t w = (fbw * 64 + 2 * n->mx) * static_cast<std::uint32_t>(scale_), h = kRtRows * static_cast<std::uint32_t>(scale_);
         n->color = dev_->make_image(GsImageKind::Target, w, h);
         n->copy = n->color != nullptr ? dev_->make_image(GsImageKind::Copy, w, h) : nullptr;
         if (n->color == nullptr || n->copy == nullptr) {
@@ -1226,16 +1322,21 @@ void GsCore::apply_pending(gs::Gs&, Rt& rt) {
             return;
         }
     }
-    const std::uint32_t w = rt.fbw * 64, h = y1 - y0;
+    const std::uint32_t w = rt.fbw * 64, iw = w + 2 * rt.mx, h = y1 - y0;
     GsBuffer* buf;
     std::uint64_t off;
-    auto* px = reinterpret_cast<std::uint32_t*>(stage(static_cast<std::uint64_t>(w) * h * 4, buf, off));
+    auto* px = reinterpret_cast<std::uint32_t*>(stage(static_cast<std::uint64_t>(iw) * h * 4, buf, off));
     if (px == nullptr) return;
+    if (rt.mx != 0)  // (the margins: the memory has none)
+        for (std::uint32_t y = 0; y < h; ++y) {
+            std::memset(px + static_cast<std::size_t>(y) * iw, 0, static_cast<std::size_t>(rt.mx) * 4);
+            std::memset(px + static_cast<std::size_t>(y) * iw + rt.mx + w, 0, static_cast<std::size_t>(rt.mx) * 4);
+        }
     // (from the drawing's copy of the memory, mem_: the replica's may hold a later transfer's bytes already)
     std::vector<std::uint32_t> half(is16(rt.psm) ? w : 0);  // (16-bit pixels read here, not back from the staging memory)
     for (std::uint32_t y = 0; y < h; ++y) {
         // (a 24-bit frame: its alpha the memory's upper byte, which the GS never draws -- a T8 texture inside the frame reads it)
-        std::uint32_t* row = px + static_cast<std::size_t>(y) * w;
+        std::uint32_t* row = px + static_cast<std::size_t>(y) * iw + rt.mx;
         if (!is16(rt.psm)) {
             gs::Gs::read_row_in(mem_.data(), rt.psm == CT24 ? CT32 : rt.psm, rt.fbp, rt.fbw, y0 + y, 0, w, row);
             continue;
@@ -1247,7 +1348,7 @@ void GsCore::apply_pending(gs::Gs&, Rt& rt) {
         }
     }
     st_rows_up_ += h;
-    dev_->upload_rows(rt.color, rt.copy, buf, off, w, y0, y1, sx, sy);
+    dev_->upload_rows(rt.color, rt.copy, buf, off, iw, y0, y1, sx, sy);
     rt.copy_valid = false;
 }
 
@@ -1263,7 +1364,9 @@ void GsCore::refresh_copy(gs::Gs& gs, Rt& rt, int x0, int y0, int x1, int y1) {
     std::vector<GsRect> regions;
     const float fx = rt_sx(rt), fy = rt_sy(rt);
     const int W = static_cast<int>(rt.color->w), H = std::min(static_cast<int>(rt.color->h), static_cast<int>(std::ceil(static_cast<float>(rt.rows) * fy)));
+    const int mx = static_cast<int>(rt.mx);
     auto add = [&](int ax0, int ay0, int ax1, int ay1) {
+        ax0 += mx, ax1 += mx;
         ax0 = std::max(0, static_cast<int>(std::floor(static_cast<float>(ax0) * fx)));
         ay0 = std::max(0, static_cast<int>(std::floor(static_cast<float>(ay0) * fy)));
         ax1 = std::min(W, static_cast<int>(std::ceil(static_cast<float>(ax1) * fx)));
@@ -1271,7 +1374,7 @@ void GsCore::refresh_copy(gs::Gs& gs, Rt& rt, int x0, int y0, int x1, int y1) {
         if (ax1 <= ax0 || ay1 <= ay0) return;
         regions.push_back({ax0, ay0, static_cast<std::uint32_t>(ax1 - ax0), static_cast<std::uint32_t>(ay1 - ay0)});
     };
-    if (!rt.copy_valid) add(0, 0, static_cast<int>(std::max(1u, rt.fbw) * 64), static_cast<int>(rt.rows));
+    if (!rt.copy_valid) add(-mx, 0, static_cast<int>(std::max(1u, rt.fbw) * 64) + mx, static_cast<int>(rt.rows));
     else
         for (const auto& d : rt.dirty) add(d[0], d[1], d[2], d[3]);
     dev_->copy_regions(rt.color, rt.copy, regions);
@@ -1292,10 +1395,10 @@ void GsCore::download(gs::Gs& gs, Rt& rt, std::uint32_t y0, std::uint32_t y1) {
     y1 = std::min(rt.rows, (std::min(y1, rt.rows) + prow - 1) / prow * prow);
     if (rt.gpu_dirty && (y1 <= rt.gd_lo || y0 >= rt.gd_hi)) return;  // (rows the GPU did not draw: the memory has them)
     const bool whole = y0 <= rt.gd_lo && y1 >= rt.gd_hi;
-    const std::uint32_t w = rt.fbw * 64, h = y1 > y0 ? y1 - y0 : 0;
+    const std::uint32_t w = rt.fbw * 64, iw = w + 2 * rt.mx, h = y1 > y0 ? y1 - y0 : 0;
     if (w == 0 || h == 0) return;
     const float sx = rt_sx(rt), sy = rt_sy(rt);
-    dev_->read_rows(rt.color, rt.copy, w, y0, y1, sx, sy, readback_);
+    dev_->read_rows(rt.color, rt.copy, iw, y0, y1, sx, sy, readback_);
     if (sx != 1.0f || sy != 1.0f) rt.copy_valid = false;  // (the copy took the scaled-down rows)
     flush_wait();
     const auto* px = reinterpret_cast<const std::uint32_t*>(readback_->ptr);
@@ -1303,7 +1406,12 @@ void GsCore::download(gs::Gs& gs, Rt& rt, std::uint32_t y0, std::uint32_t y1) {
     mem_writes_.fetch_add(1, std::memory_order_acq_rel);
     if (hooks().race_checking()) race_rows(rt, y0, y1, true, "download");
     if (is32(rt.psm)) {
-        std::vector<std::uint32_t> out(px, px + static_cast<std::size_t>(w) * h);
+        std::vector<std::uint32_t> out;
+        if (rt.mx == 0) out.assign(px, px + static_cast<std::size_t>(w) * h);
+        else {  // (the widened view: the frame's columns, without the margins)
+            out.resize(static_cast<std::size_t>(w) * h);
+            for (std::uint32_t y = 0; y < h; ++y) std::copy_n(px + static_cast<std::size_t>(y) * iw + rt.mx, w, out.data() + static_cast<std::size_t>(y) * w);
+        }
         if (rt.psm == CT24 || rt.psm == Z24) {  // (the upper byte the frame does not write: the memory's)
             std::vector<std::uint32_t> mem(w);
             for (std::uint32_t y = 0; y < h; ++y) {
@@ -1316,7 +1424,7 @@ void GsCore::download(gs::Gs& gs, Rt& rt, std::uint32_t y0, std::uint32_t y1) {
     } else {
         for (std::uint32_t y = 0; y < h; ++y)
             for (std::uint32_t x = 0; x < w; ++x) {
-                const std::uint32_t c = px[static_cast<std::size_t>(y) * w + x];
+                const std::uint32_t c = px[static_cast<std::size_t>(y) * iw + rt.mx + x];
                 const std::uint32_t v = ((c & 0xff) >> 3) | (((c >> 8) & 0xff) >> 3 << 5) | (((c >> 16) & 0xff) >> 3 << 10) |
                                         ((c & 0x80000000u) ? 0x8000u : 0u);
                 gs.write_pixel(rt.psm, rt.fbp, rt.fbw, x, y0 + y, v);
@@ -1390,8 +1498,8 @@ GsImage* GsCore::new_texture(std::uint64_t key, std::uint32_t w, std::uint32_t h
 
 // A mipmapped primitive's levels in one image: the first (mip_lo's) at the left, the next ones to its right, stacked
 // (gs_main.glsl's texel_mip). Keyed by the levels' decodes; replaced ones age out (reclaim_textures).
-GsImage* GsCore::mip_atlas(const gs::Primitive& p, std::uint32_t& w, std::uint32_t& h) {
-    const gs::TexImage& t0 = *p.tex;
+GsImage* GsCore::mip_atlas(const gs::Primitive& p, std::uint32_t& w, std::uint32_t& h, const gs::TexImage* base) {
+    const gs::TexImage& t0 = base != nullptr ? *base : *p.tex;
     std::uint64_t key = t0.id;
     for (int i = 0; i < p.mip_n; ++i) {
         if (!p.mip_tex[i]) return nullptr;
@@ -1846,9 +1954,9 @@ void GsCore::record_instanced(const GsDrawKey& k, const GsBuffer* inst, std::uin
 // software raster's: centres on whole pixels, the top-left rule, the GS's 1/16 pixel steps) are checked against the batch's
 // (mark false: true when one was covered already) or marked (mark true).
 bool GsCore::cover(int type, const gs::Vertex* pv, std::size_t nv, int cx0, int cy0, int cx1, int cy1, int zmode, bool mark) {
-    cx0 = std::max(cx0, 0);
+    cx0 = std::max(cx0 + cov_x_, 0);
     cy0 = std::max(cy0, 0);
-    cx1 = std::min(cx1, static_cast<int>(kCovWords * 64) - 1);
+    cx1 = std::min(cx1 + cov_x_, static_cast<int>(kCovWords * 64) - 1);
     cy1 = std::min(cy1, static_cast<int>(kRtRows) - 1);
     // zmode: 0 any pixel covered twice counts; 1 (ZTST GEQUAL) / 2 (GREATER): only where the new primitive is behind -- in front,
     // the depth test rejects the failing half's pixels drawn after it, as the GS's order would have it drawn over them
@@ -1902,7 +2010,7 @@ bool GsCore::cover(int type, const gs::Vertex* pv, std::size_t nv, int cx0, int 
     auto fix = [](float f) { return static_cast<std::int64_t>(std::lround(f * 16.0f)); };
     int x0, y0, x1, y1;
     if (type >= 3 && type <= 5) {
-        const std::int64_t X[3] = {fix(pv[0].x), fix(pv[1].x), fix(pv[2].x)}, Y[3] = {fix(pv[0].y), fix(pv[1].y), fix(pv[2].y)};
+        const std::int64_t mx = cov_x_ * 16, X[3] = {fix(pv[0].x) + mx, fix(pv[1].x) + mx, fix(pv[2].x) + mx}, Y[3] = {fix(pv[0].y), fix(pv[1].y), fix(pv[2].y)};
         const std::int64_t area = (X[1] - X[0]) * (Y[2] - Y[0]) - (X[2] - X[0]) * (Y[1] - Y[0]);
         if (area == 0) return false;
         x0 = std::max(cx0, static_cast<int>((std::min({X[0], X[1], X[2]}) + 15) >> 4));
@@ -1949,7 +2057,7 @@ bool GsCore::cover(int type, const gs::Vertex* pv, std::size_t nv, int cx0, int 
                 return true;
         }
     } else {
-        const float xa = std::min(pv[0].x, pv[nv - 1].x), xb = std::max(pv[0].x, pv[nv - 1].x);
+        const float cm = static_cast<float>(cov_x_), xa = std::min(pv[0].x, pv[nv - 1].x) + cm, xb = std::max(pv[0].x, pv[nv - 1].x) + cm;
         const float ya = std::min(pv[0].y, pv[nv - 1].y), yb = std::max(pv[0].y, pv[nv - 1].y);
         const bool spr = type == 6;  // (lines and points: their box, a pixel wider)
         x0 = std::max(cx0, static_cast<int>(spr ? std::ceil(xa) : std::floor(xa)));
@@ -2417,7 +2525,166 @@ void GsCore::tie_check(Slot& s) {
 }
 #endif  // RAC_GS_GPU_MRP
 
+// (the widened view) a primitive that covers the frame to its left or right edge taken into the margin there, into wide_: an
+// untextured sprite (a clear, a fade), a frame's pixels by UV (the picture copied, its post-processing: the texels the same steps
+// further on, into the source's margin), a flat layer of triangles over the whole frame, a vertical line at the edge moved to the
+// margin's. False: drawn as it is (always without extras: no margins)
+bool GsCore::stretch(const gs::Primitive& p) {
+    if ((p.type != 6 && p.type != 1 && p.type != 3) || p.v.size() < 2) return false;
+    const gs::DrawState& s = p.st;
+    const std::uint32_t fbw = bits(s.frame, 16, 6), dm = frame_margin(bits(s.frame, 0, 9) * 32, fbw, bits(s.frame, 24, 6));
+    if (dm == 0) return false;
+    const float m = static_cast<float>(dm), fw = static_cast<float>(fbw * 64);
+    if (p.type == 3) {
+        // a flat layer of triangles over the whole frame (a texture turning over the picture: Deadlocked's haze, by a 256-pixel
+        // frame): the vertices on its left and right edges moved to the margins', each triangle's texture carried on
+        const bool tme = bits(s.prim, 4, 1) != 0;
+        if (p.vu || p.v.size() < 6 || p.v.size() % 3 != 0 || (tme && bits(s.prim, 8, 1) == 0) || bits(s.test, 17, 2) != 1) return false;
+        bool left = false, right = false;
+        for (const gs::Vertex& v : p.v) {
+            if (!(v.x >= 0.0f && v.x <= fw) || v.z != p.v[0].z) return false;
+            left |= v.x == 0.0f;
+            right |= v.x == fw;
+        }
+        if (!left || !right) return false;
+        wide_ = p;
+        for (std::size_t i = 0; i < p.v.size(); i += 3) {
+            const gs::Vertex *a = &p.v[i], *b = a + 1, *c = a + 2;
+            const float d = (b->x - a->x) * (c->y - a->y) - (c->x - a->x) * (b->y - a->y);
+            if (d == 0.0f) continue;
+            const float du = ((b->u - a->u) * (c->y - a->y) - (c->u - a->u) * (b->y - a->y)) / d;
+            const float dv = ((b->v - a->v) * (c->y - a->y) - (c->v - a->v) * (b->y - a->y)) / d;
+            for (std::size_t k = i; k < i + 3; ++k) {
+                gs::Vertex& v = wide_.v[k];
+                const float dx = v.x == 0.0f ? -m : v.x == fw ? m : 0.0f;
+                v.x += dx, v.u += dx * du, v.v += dx * dv;
+            }
+        }
+        return true;
+    }
+    const gs::Vertex &a = p.v[0], &b = p.v[1];
+    if (p.type == 1) {
+        if (a.x != b.x || !(a.x <= 0.0f || a.x >= fw - 1.0f)) return false;
+        const float d = a.x <= 0.0f ? -m : m;
+        wide_ = p;
+        wide_.v[0].x += d;
+        wide_.v[1].x += d;
+        return true;
+    }
+    const std::uint32_t tbw = bits(s.tex0, 14, 6);
+    if (bits(s.prim, 4, 1) != 0 && ztex_ == nullptr) {
+        if (bits(s.prim, 8, 1) == 0 || tbw == 0 || (1u << std::min(10u, bits(s.tex0, 26, 4))) < tbw * 64) return false;
+        if (p.tex != nullptr && (((p.tex->id >> 62) & 1) != 0 || p.tex->absent)) return false;  // (a picture the host made, a level stood in for: its own pixels)
+        const Rt* src = rt_at(bits(s.tex0, 0, 14) * 256);
+        if (src == nullptr || src->mx == 0 || src->fbw != tbw || !src->gpu_dirty) return false;
+    }
+    const std::size_t l = a.x <= b.x ? 0 : 1, h = 1 - l;
+    const float x0 = p.v[l].x, x1 = p.v[h].x, u0 = p.v[l].u, u1 = p.v[h].u;
+    if (!(x1 > x0) || !(x0 <= 0.0f || x1 >= fw - 1.0f)) return false;
+    const float du = (u1 - u0) / (x1 - x0);
+    wide_ = p;
+    if (x0 <= 0.0f) wide_.v[l].x -= m, wide_.v[l].u -= m * du;
+    if (x1 >= fw - 1.0f) wide_.v[h].x += m, wide_.v[h].u += m * du;
+    return true;
+}
+
+// (extras) the Z buffer's middle byte into a frame's alpha, as a game writes it on the GS (Deadlocked's fog on Orxon, its level 8): the
+// Z buffer read as Z16 (a Z24 pixel's low half the 8 columns at 16 n), a sprite for each 8 columns drawn into the CT32 frame as CT16, 8
+// pixels to the right (its pixels' upper half), FBMSK keeping all but the upper byte. The two layouts are one, so what the sprites do
+// together is: alpha = Z >> 8, pixel by pixel. Drawn so at the first of them, from the GPU's depth (the memory has none of it), the others
+// skipped. False: not such a sprite, or the device declines (drawn as it is)
+bool GsCore::depth_to_alpha(gs::Gs& gs, const gs::Primitive& p) {
+    const gs::DrawState& s = p.st;
+    const float next = std::exchange(zalpha_x_, -1.0f);
+    const std::uint32_t fbw = bits(s.frame, 16, 6);
+    if (p.type != 6 || p.v.size() != 2 || bits(s.tex0, 20, 6) != Z16 || bits(s.frame, 24, 6) != CT16 || bits(s.frame, 32, 32) != 0x3fffu ||
+        bits(s.prim, 4, 1) == 0 || bits(s.prim, 8, 1) == 0 || bits(s.prim, 6, 1) != 0 || bits(s.tex0, 14, 6) != fbw || bits(s.tex0, 35, 2) != 1 ||
+        bits(s.tex0, 34, 1) == 0 || bits(s.test, 0, 1) != 0 || bits(s.test, 14, 1) != 0 || bits(s.test, 17, 2) != 1 || bits(s.zbuf, 32, 1) == 0)
+        return false;
+    const gs::Vertex &a = p.v[0], &b = p.v[1];
+    if (b.x - a.x != 8.0f || a.y != 0.0f || std::floor(a.u) != a.x - 8.0f || std::floor(a.v) != 0.0f || b.u - a.u != 8.0f || b.v - a.v != b.y) return false;
+    if (a.x != 8.0f) {
+        if (a.x != next) return false;
+        zalpha_x_ = a.x + 16.0f;
+        return true;
+    }
+    const auto it = depths_.find(bits(s.tex0, 0, 14));
+    if (it == depths_.end() || it->second == nullptr) return false;
+    GsImage* d = it->second;
+    if (zcopy_ == nullptr || zcopy_->w != d->w || zcopy_->h != d->h) {
+        flush_batch();
+        end_rendering();
+        if (zcopy_ != nullptr) trash(zcopy_);
+        if (zvia_ != nullptr) dev_->wait_idle(), destroy_buffer(zvia_);
+        zcopy_ = dev_->make_image(GsImageKind::Copy, d->w, d->h);
+        zvia_ = dev_->make_buffer(GsBufferKind::Storage, static_cast<std::uint64_t>(d->w) * d->h * 4);
+        if (zcopy_ == nullptr || zvia_ == nullptr) {  // (both or neither: the next call makes them again)
+            if (zcopy_ != nullptr) trash(zcopy_);
+            if (zvia_ != nullptr) destroy_buffer(zvia_);
+            zcopy_ = nullptr;
+            zvia_ = nullptr;
+            return false;
+        }
+    }
+    flush_batch();
+    end_rendering();
+    if (!ex_->copy_depth(d, zcopy_, zvia_)) return false;
+    gs::Primitive q = p;
+    const float w = static_cast<float>(fbw * 64), h = std::floor(b.y / 2.0f);
+    q.st.frame = (s.frame & 0x00ffffffull & ~(0x3full << 24)) | (0x00ffffffull << 32);  // (CT32, the alpha alone)
+    q.st.scissor = (static_cast<std::uint64_t>(fbw * 64 - 1) << 16) | (static_cast<std::uint64_t>(std::max(h - 1.0f, 0.0f)) << 48);
+    q.st.clamp = 5;
+    q.st.tex1 = 0;
+    q.v[0].x = q.v[0].y = q.v[0].u = q.v[0].v = 0.0f;
+    q.v[1].x = q.v[1].u = w;
+    q.v[1].y = q.v[1].v = h;
+    ztex_ = zcopy_;
+    draw(gs, q);
+    ztex_ = nullptr;
+    zalpha_x_ = 24.0f;
+    return true;
+}
+
+// (extras, a higher resolution) a sprite from pixel 0 on: pixel 0's own first columns and rows, before its centre, are outside it --
+// at the GS's resolution none is --, and keep whatever the memory held (Deadlocked's glow's small frames spread it: a coloured line
+// along the picture's left and top edges). wide_ (the sprite, or stretch's) then begins half a pixel earlier. False: nothing to move
+bool GsCore::edge(const gs::Primitive& p) {
+    if (p.type != 6 || p.v.size() < 2) return false;
+    const gs::DrawState& s = p.st;
+    if (!is32(bits(s.frame, 24, 6))) return false;  // (16-bit frames and textures left as they are)
+    if (bits(s.prim, 4, 1) != 0 && ztex_ == nullptr && (bits(s.prim, 8, 1) == 0 || !is32(bits(s.tex0, 20, 6)))) return false;
+    const float m = -static_cast<float>(frame_margin(bits(s.frame, 0, 9) * 32, bits(s.frame, 16, 6), bits(s.frame, 24, 6)));
+    const std::size_t l = p.v[0].x <= p.v[1].x ? 0 : 1, t = p.v[0].y <= p.v[1].y ? 0 : 1;
+    const float x0 = p.v[l].x, x1 = p.v[1 - l].x, y0 = p.v[t].y, y1 = p.v[1 - t].y;
+    const bool ex = x0 > m - 0.5f && x0 <= m && x1 > x0, ey = y0 > -0.5f && y0 <= 0.0f && y1 > y0;
+    if (!ex && !ey) return false;
+    if (&p != &wide_) wide_ = p;
+    if (ex) {
+        const float d = x0 - (m - 0.5f);
+        wide_.v[l].u -= d * (wide_.v[1 - l].u - wide_.v[l].u) / (x1 - x0);
+        wide_.v[l].x -= d;
+    }
+    if (ey) {
+        const float d = y0 + 0.5f;
+        wide_.v[t].v -= d * (wide_.v[1 - t].v - wide_.v[t].v) / (y1 - y0);
+        wide_.v[t].y -= d;
+    }
+    return true;
+}
+
 void GsCore::draw(gs::Gs& gs, const gs::Primitive& p) {
+    if (ex_ != nullptr && !moved_ && !mrp_ && (widen_ > 1.0f || scale_ > 1)) {
+        const bool wide = widen_ > 1.0f && (ztex_ != nullptr || bits(p.st.tex0, 20, 6) != Z16) && stretch(p);
+        const bool cut = scale_ > 1 && edge(wide ? wide_ : p);
+        if (wide || cut) {
+            moved_ = true;
+            stretched_ = wide && p.type != 3;  // (the triangles' texture wraps as it did)
+            draw(gs, wide_);
+            moved_ = stretched_ = false;
+            return;
+        }
+    }
+    if (ex_ != nullptr && ztex_ == nullptr && !mrp_ && depth_to_alpha(gs, p)) return;
     if (dev_->passes_on()) {
         const PrimMarks pm = hooks().marks(p);  // (RAC2_GPU_PASSES: the primitive's kind, kPassKinds; a primitive drawn from another keeps the other's)
         // (the game's full-screen passes over a frame: sprites the frame's height, 16 strips a pass -- its clear, untextured; blended,
@@ -2612,7 +2879,12 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     ++st_prims_;
 
     // the pixels it may touch: its box inside the scissor (a run: its triangles' with finite coordinates)
-    const int sx0 = static_cast<int>(bits(s.scissor, 0, 11)), sx1 = static_cast<int>(bits(s.scissor, 16, 11));
+    // (the widened view: a scissor as wide as the frame is the margins' too; fmx 0 without extras)
+    const int fmx = static_cast<int>(frame_margin(fbp, fbw, fpsm)), fw = static_cast<int>(fbw * 64);
+    int sx0 = static_cast<int>(bits(s.scissor, 0, 11)), sx1 = static_cast<int>(bits(s.scissor, 16, 11));
+    const int full = fmx != 0 && sx0 == 0 && sx1 >= fw - 1 ? fmx : 0;
+    if (full != 0) sx0 = -full, sx1 = fw - 1 + full;
+    cov_x_ = fmx;
     const int sy0 = static_cast<int>(bits(s.scissor, 32, 11)), sy1 = static_cast<int>(bits(s.scissor, 48, 11));
     auto finite = [](const gs::Vertex* v, std::size_t n) {
         for (std::size_t i = 0; i < n; ++i)
@@ -2634,12 +2906,12 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         if (!run) break;
     }
     if (!(minx <= maxx && miny <= maxy)) return;
-    const int bx0 = std::max({sx0, 0, static_cast<int>(std::floor(minx))}), bx1 = std::min({sx1, static_cast<int>(fbw * 64) - 1, static_cast<int>(std::ceil(maxx))});
+    const int bx0 = std::max({sx0, -full, static_cast<int>(std::floor(minx))}), bx1 = std::min({sx1, fw - 1 + full, static_cast<int>(std::ceil(maxx))});
     const int by0 = std::max({sy0, 0, static_cast<int>(std::floor(miny))}), by1 = std::min({sy1, static_cast<int>(kRtRows) - 1, static_cast<int>(std::ceil(maxy))});
     if (bx0 > bx1 || by0 > by1) return;
 
     Rt* rt = target(gs, fbp, fbw, fpsm, static_cast<std::uint32_t>(by1) + 1);
-    if (rt == nullptr) return;
+    if (rt == nullptr || static_cast<int>(rt->mx) != fmx) return;  // (the margin frame_margin promised: always)
     // (the MRP's frame, docs/mrp-frame.md: every primitive of a frame buffer the display shows goes into the MRP's target for it --
     // the 3D (the VU programs' and the records') with its own depth, from Q = 1 / w (a moby's: num / w); the 2D over it, untested)
     if (mrp_ && (tie || p.vu || p.clip)) {
@@ -2698,7 +2970,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     GsDrawKey k;
     std::memset(static_cast<void*>(&k), 0, sizeof k);  // (its padding too: keys are compared whole)
     GsPush& pu = k.push;
-    pu.target[0] = 2.0f / static_cast<float>(fbw * 64);
+    pu.target[0] = 2.0f / static_cast<float>(fw + 2 * fmx);
     pu.target[1] = 2.0f * rt_sy(*rt) / static_cast<float>(rt->color->h);  // (2 / the GS rows its image holds: an MRP target's fewer; a GS target's scale is scale_, its sy 0)
     pu.target[2] = zpsm == 0 ? 4294967295.0f : zpsm == 1 ? 16777215.0f : 65535.0f;
     k.tex = dummy_;
@@ -2728,18 +3000,40 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         const int tw = 1 << std::min(10u, bits(tex0, 26, 4)), th = 1 << std::min(10u, bits(tex0, 30, 4));
         // (the MRP's sky: its own texture always, p.tex -- the asset's, or the decode of what the game changed --, not a target over its
         // memory: level 22's frame copy is drawn where its sky textures are uploaded)
-        Rt* src = p.clip ? nullptr : mrp_source(rt_at(tbp * 256));
+        // (nor a level stood in for one not loaded -- gs::Gs::set_absent_levels --: its own pixels, whatever TEX0 names)
+        const bool absent = p.tex != nullptr && p.tex->absent;
+        Rt* src = p.clip || ztex_ != nullptr || absent ? nullptr : mrp_source(rt_at(tbp * 256));
         if (src != nullptr && src->sx > 0)  // (an MRP target read: its ambient occlusion first)
             if (auto at = mrp_targets_.find(src->fbp); at != mrp_targets_.end() && at->second.rt.get() == src && at->second.ao_due) mrp_ao(at->second);
         // (a texture the replica left to the frame -- p.tex_frame, rc_gpu.cpp's tex_frame --: read from the target's image even in rows
         // the GPU did not draw, which hold the memory's bytes, mem_)
+        // (extras, for now: GS behaviour, docs/gs.md 6.1) a mipmapped primitive with its levels: the GS picks a level per pixel, so
+        // its base is read from the memory -- the target's rows downloaded, decoded again (below) -- and the levels put beside it,
+        // not the target's copy alone (Deadlocked's tfrags: a base at block 0, in a 24-bit frame, its levels elsewhere)
+        bool mip_base = false;
+        if (src != nullptr && ex_ != nullptr && !mrp_ && bits(s.tex1, 2, 3) != 0 && bits(s.tex1, 6, 3) >= 2 && bits(s.tex1, 6, 3) <= 5 &&
+            bits(s.prim, 8, 1) == 0 && p.mip_n > 0) {
+            mip_base = true;
+            for (int i = 0; mip_base && i < p.mip_n; ++i) mip_base = p.mip_tex[i] != nullptr;
+            if (mip_base) src = nullptr;
+        }
         if (src != nullptr && !tex_drawn(gs, *src, tbp, tbw, tpsm, tw, th) && !p.tex_frame) src = nullptr;
         const gs::TexImage* img = p.tex.get();
         bool from_rt = false;
+        if (ztex_ != nullptr) {  // (extras: depth_to_alpha's draw, the depth's copy its texture: GsPush flags bit 31, the device's)
+            from_rt = true;
+            k.tex = zcopy_;
+            pu.flags |= 1u << 31;
+            pu.toff[0] = fmx;
+            pu.toff[2] = pu.toff[3] = std::bit_cast<std::int32_t>(static_cast<float>(scale_));
+            pu.tsize[0] = tw;
+            pu.tsize[1] = th;
+        }
         if (src != nullptr) {
             const bool one_page = tw <= 64 && th <= 32;  // (a texture inside one page: TBW does not matter)
             const std::uint32_t cbp = bits(tex0, 37, 14), cpsm = bits(tex0, 51, 4);
-            Rt* clut_rt = tpsm == 0x13 ? rt_at(cbp * 256) : nullptr;
+            // (extras: T8H too, below)
+            Rt* clut_rt = tpsm == 0x13 || (ex_ != nullptr && !mrp_ && tpsm == 0x1b) ? rt_at(cbp * 256) : nullptr;
             // (a CLUT inside a target, in rows the GPU did not draw: the local memory's is current)
             // (a CLUT inside a target, in rows the GPU did not draw or the memory's since -- an upload's, applied: the local memory's
             // is current)
@@ -2804,6 +3098,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                         x1 = std::min(tw, static_cast<int>(std::ceil(u1)) + 1);
                         y1 = std::min(th, static_cast<int>(std::ceil(v1)) + 1);
                     }
+                    if (stretched_) x0 = -static_cast<int>(src->mx), x1 = tw + static_cast<int>(src->mx);  // (the widened view: the margins' texels too)
                     const int ox = static_cast<int>(page % std::max(1u, src->fbw) * 64), oy = static_cast<int>(page / std::max(1u, src->fbw) * page_h);
                     // each pixel sampling its own texel (texel = pixel, as an effect that reworks the frame in place): the shader reads
                     // the target's pixel itself -- no copy, and each primitive sees what the previous ones drew there, as on the GS
@@ -2916,7 +3211,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                 }
                 k.tex = fetch || direct ? src->color : src->copy;
                 k.pad = fetch ? 1u : 0u;
-                pu.toff[0] = static_cast<std::int32_t>(page % std::max(1u, src->fbw) * 64);
+                pu.toff[0] = static_cast<std::int32_t>(page % std::max(1u, src->fbw) * 64 + src->mx);
                 pu.toff[1] = static_cast<std::int32_t>(page / std::max(1u, src->fbw) * page_h);
                 pu.toff[2] = std::bit_cast<std::int32_t>(rt_sx(*src));
                 pu.toff[3] = std::bit_cast<std::int32_t>(rt_sy(*src));
@@ -2961,6 +3256,40 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                 pu.flags |= 1u << 21;
                 if (f16) pu.flags |= 1u << 25;
                 pu.t8 = ppr8 | (fbw << 8) | (rel << 16);
+                pu.toff[0] = static_cast<std::int32_t>(src->mx);
+                pu.toff[2] = std::bit_cast<std::int32_t>(rt_sx(*src));
+                pu.toff[3] = std::bit_cast<std::int32_t>(rt_sy(*src));
+                pu.tsize[0] = tw;
+                pu.tsize[1] = th;
+                ++st_t8_;
+            } else if (ex_ != nullptr && !mrp_ && pal_ok_ && tpsm == 0x1b && src->psm == CT32 && src->gpu_dirty &&
+                       (clut_rt == nullptr || !clut_rt->gpu_dirty) && (cpsm == CT32 || cpsm == CT16 || cpsm == CT16S) &&
+                       (tbw == src->fbw || (tw <= 64 && th <= 32)) && (tbp - src->fbp) % 32 == 0) {
+                // (extras, for now: GS behaviour, docs/gs.md 6.1) a T8H texture that is a CT32 frame (its indices the pixels' upper
+                // bytes): the frame's copy -- its margins too --, the CLUT as T8's, GsPush flags bit 29; no download
+                from_rt = true;
+                const std::uint32_t page = (tbp - src->fbp) / 32, fbw = std::max(1u, src->fbw);
+                const int ox = static_cast<int>(page % fbw * 64), oy = static_cast<int>(page / fbw * 32);
+                refresh_copy(gs, *src, ox, oy, ox + tw, oy + th);
+                std::array<std::uint32_t, 256> pal;
+                const std::uint32_t ta0 = bits(s.texa, 0, 8), aem = bits(s.texa, 15, 1), ta1 = bits(s.texa, 32, 8);
+                for (std::uint32_t raw = 0; raw < 256; ++raw) {
+                    const std::uint32_t j = (raw & 0xe7) | ((raw & 0x08) << 1) | ((raw & 0x10) >> 1), cx = j & 0xf, cy = j >> 4;
+                    if (cpsm == CT32) {
+                        pal[raw] = gs.read_pixel_untracked(CT32, cbp, 1, cx, cy);
+                    } else {
+                        const std::uint32_t v = gs.read_pixel_untracked(cpsm, cbp, 1, cx, cy);
+                        std::uint32_t a = (v & 0x8000) ? ta1 : ta0;
+                        if (aem && (v & 0x7fff) == 0 && !(v & 0x8000)) a = 0;
+                        pal[raw] = ((v & 0x1f) << 3) | (((v >> 5) & 0x1f) << 11) | (((v >> 10) & 0x1f) << 19) | (a << 24);
+                    }
+                }
+                if (pals_.empty() || pals_.back() != pal) pals_.push_back(pal);
+                k.tex = src->copy;
+                k.pad = static_cast<std::uint32_t>(pals_.size()) << 2;
+                pu.flags |= 1u << 29;
+                pu.toff[0] = ox + static_cast<std::int32_t>(src->mx);
+                pu.toff[1] = oy;
                 pu.toff[2] = std::bit_cast<std::int32_t>(rt_sx(*src));
                 pu.toff[3] = std::bit_cast<std::int32_t>(rt_sy(*src));
                 pu.tsize[0] = tw;
@@ -3015,7 +3344,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             redecoded = gs.texture_at_kick(tex0, s.texa);
             img = redecoded.get();
         }
-        if (!from_rt && redecoded == nullptr) {
+        if (!from_rt && redecoded == nullptr && !absent) {
             // a texture that starts outside the targets but runs into one the GPU drew (a T8 texture over a 16-bit render:
             // its pixels as indices): those rows downloaded first, then decoded again
             const bool t32 = tpsm == CT32 || tpsm == CT24 || tpsm == 0x1b || tpsm == 0x24 || tpsm == 0x2c;
@@ -3101,7 +3430,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         static const bool no_mip_env = std::getenv(RAC_ENV("NO_MIP")) != nullptr;
         const bool no_mip = no_mip_env || g_tex_detail.load(std::memory_order_relaxed) >= 1;  // (the debug tools' texture detail)
         const std::uint32_t mmin_m = bits(s.tex1, 6, 3), mxl_m = std::min(bits(s.tex1, 2, 3), 3u);
-        const bool mipped = !from_rt && !no_mip && img == p.tex.get() && mxl_m != 0 && mmin_m >= 2 && mmin_m <= 5 && bits(s.prim, 8, 1) == 0;
+        const bool mipped = !from_rt && !no_mip && img != nullptr && (img == p.tex.get() || (mip_base && img == redecoded.get())) && mxl_m != 0 && mmin_m >= 2 && mmin_m <= 5 && bits(s.prim, 8, 1) == 0;
         bool atlas = false;
         bool full_tex = false;
         std::uint32_t full_tex_more = 0;
@@ -3112,7 +3441,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             const bool full_first = tfrag && mrp_3d && mrp_full();
             if (mipped && p.mip_n > 0 && !full_first) {
                 std::uint32_t aw, ah;
-                ti = mip_atlas(p, aw, ah);
+                ti = mip_atlas(p, aw, ah, img);
                 atlas = ti != nullptr;
             }
             // (the MRP's 3D: the exported texture, every mip, in place of the GS's decode -- a T8 / 8H one with a CT32 CLUT, by
@@ -3136,7 +3465,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
 #endif
             if (ti == nullptr && full_first && mipped && p.mip_n > 0) {
                 std::uint32_t aw, ah;
-                ti = mip_atlas(p, aw, ah);
+                ti = mip_atlas(p, aw, ah, img);
                 atlas = ti != nullptr;
             }
             if (ti == nullptr && img != nullptr) ti = texture(*img);
@@ -3157,6 +3486,9 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             }
         }
         pu.tsize[2] = static_cast<std::int32_t>(bits(s.clamp, 0, 2));
+        // (the widened view: a frame's pixels stretched into the margins read the source's margins, unwrapped; an index or a decode
+        // clamped at the edge)
+        if (stretched_) pu.tsize[2] = from_rt && (pu.flags & (1u << 21)) == 0 ? 4 : 1;
         pu.tsize[3] = static_cast<std::int32_t>(bits(s.clamp, 2, 2));
         pu.region[0] = static_cast<std::int32_t>(bits(s.clamp, 4, 10)) << full_tex_mip;
         pu.region[1] = static_cast<std::int32_t>(bits(s.clamp, 14, 10)) << full_tex_mip;
@@ -3374,6 +3706,33 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     if (fpsm == CT24 || fpsm == Z24) mask &= ~8u;
     for (int i = 0; i < 4; ++i)
         if (((fbmsk >> (8 * i)) & 0xffu) == 0xffu) mask &= ~(1u << i);
+    if (ex_ != nullptr && !mrp_) {
+        // (extras, for now: GS behaviour, docs/gs.md 6.1) FBMSK bits inside a channel the draw writes: the shader keeps them from
+        // the target's pixel (local read; GsPush flags bit 28, the mask in its last word), an unblended draw only (the mask
+        // applies after the blend). A 16-bit frame's channel is the byte's top five bits, its alpha bit 31. (Deadlocked's level 2
+        // gets a texture's bytes into its frame's pixels' halves by a CT16 sprite with 0x00003fff.)
+        for (int i = 0; i < 4; ++i) {
+            const std::uint32_t m = is16(fpsm) ? (i < 3 ? 0xf8u : 0x80u) : 0xffu;
+            if (((fbmsk >> (8 * i)) & m) == m) mask &= ~(1u << i);
+        }
+        const std::uint32_t live = is16(fpsm) ? 0x80f8f8f8u : (fpsm == CT24 || fpsm == Z24) ? 0x00ffffffu : 0xffffffffu;
+        std::uint32_t whole = 0;
+        for (int i = 0; i < 4; ++i)
+            if ((mask & (1u << i)) == 0) whole |= 0xffu << (8 * i);
+        const bool tme_on = (pu.flags & 1u) != 0;
+        if ((fbmsk & live & ~whole) != 0 && bits(s.prim, 6, 1) == 0 && caps_.fetch && (fetch || !tme_on || caps_.dst_read)) {
+            if (!fetch && !tme_on) {
+                fetch = true;
+                k.tex = rt->color;
+                k.pad |= 1u;
+                ++st_fetches_;
+            } else if (!fetch) {
+                dstread = true;
+            }
+            pu.flags |= 1u << 28;
+            pu.xyoff = fbmsk;
+        }
+    }
     std::uint32_t pkey = 0;
     k.bconst = 0.0f;
     if (bits(s.prim, 6, 1) != 0) {
@@ -3505,11 +3864,11 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     }
     // the scissor, in the target's pixels
     const float fx = rt_sx(*rt), fy = rt_sy(*rt);
-    const auto ix0 = static_cast<std::int32_t>(std::floor(static_cast<float>(std::max(0, sx0)) * fx));
+    const auto ix0 = static_cast<std::int32_t>(std::floor(static_cast<float>(std::max(-full, sx0) + fmx) * fx));
     const auto iy0 = static_cast<std::int32_t>(std::floor(static_cast<float>(std::max(0, sy0)) * fy));
     k.sc.x = ix0;
     k.sc.y = iy0;
-    const std::int32_t sw = std::min(static_cast<std::int32_t>(rt->color->w), static_cast<std::int32_t>(std::floor(static_cast<float>(std::min(sx1, static_cast<int>(fbw * 64) - 1) + 1) * fx))) - ix0;
+    const std::int32_t sw = std::min(static_cast<std::int32_t>(rt->color->w), static_cast<std::int32_t>(std::floor(static_cast<float>(std::min(sx1, fw - 1 + full) + 1 + fmx) * fx))) - ix0;
     const std::int32_t sh = std::min(static_cast<std::int32_t>(rt->color->h), static_cast<std::int32_t>(std::floor(static_cast<float>(std::min(sy1, static_cast<int>(kRtRows) - 1) + 1) * fy))) - iy0;
     if (sw <= 0 || sh <= 0) return;
     k.sc.w = static_cast<std::uint32_t>(sw);
@@ -3747,7 +4106,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     const bool flat = bits(s.prim, 3, 1) == 0;
     const bool fst = bits(s.prim, 8, 1) != 0;
     auto put = [&](GsVertex& o, const gs::Vertex& v, const gs::Vertex& col) {
-        o.x = v.x;
+        o.x = v.x + static_cast<float>(fmx);
         o.y = v.y;
         o.z = v.z;
         o.rgba = static_cast<std::uint32_t>(col.r) | (static_cast<std::uint32_t>(col.g) << 8) | (static_cast<std::uint32_t>(col.b) << 16) |
@@ -4343,6 +4702,7 @@ void GsCore::vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* capt
     if (const int n = want_scale_.exchange(0); n != 0 && n != scale_) rescale(gs, n);
     Present* shown = nullptr;
     std::uint32_t pw = 0, ph = 0;
+    float aspect = 4.0f / 3.0f;  // (the picture's shape on the television: the widened view's wider)
     const bool en1 = bits(crtc.pmode, 0, 1) != 0, en2 = bits(crtc.pmode, 1, 1) != 0;
     if (en1 || en2) {
         const std::uint64_t fb = en1 ? crtc.dispfb1 : crtc.dispfb2, disp = en1 ? crtc.display1 : crtc.display2;
@@ -4412,7 +4772,10 @@ void GsCore::vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* capt
                 // the picture's size: the replica's; the MRP's (its shown target's scale, or the scale its next ones take)
                 const float px = mrp_shown != nullptr ? mrp_shown->rt->sx : mrp_sx_ > 0 ? mrp_sx_ : static_cast<float>(scale_);
                 const float py = mrp_shown != nullptr ? mrp_shown->rt->sy : mrp_sy_ > 0 ? mrp_sy_ : static_cast<float>(scale_);
-                pw = static_cast<std::uint32_t>(std::lround(static_cast<float>(w) * px));
+                // (the widened view: the display's rectangle and the target's margins; none with the MRP's frame)
+                const int wide = mrp_shown == nullptr ? w + 2 * static_cast<int>(rt->mx) : w;
+                aspect = 4.0f / 3.0f * static_cast<float>(wide) / static_cast<float>(w);
+                pw = static_cast<std::uint32_t>(std::lround(static_cast<float>(wide) * px));
                 ph = static_cast<std::uint32_t>(std::lround(static_cast<float>(h) * py));
                 // (the MRP's target the picture itself, present_view: at the picture's place and width, as tall or taller, a device whose
                 // window samples its top rows. RAC2_MRP_PRESENT_VIEW=0: copied, as before)
@@ -4433,7 +4796,7 @@ void GsCore::vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* capt
                 if (shown != nullptr) {
                     pass_outside(2, rt);
                     const std::int32_t sx = dbx * scale_, sy = dby * scale_;
-                    const std::int32_t cw = std::min(w * scale_, static_cast<std::int32_t>(rt->color->w) - sx);
+                    const std::int32_t cw = std::min(wide * scale_, static_cast<std::int32_t>(rt->color->w) - sx);
                     const std::int32_t ch = std::min(h * scale_, static_cast<std::int32_t>(rt->color->h) - sy);
                     // (the MRP's region, at its scale: when it covers the picture, the picture is not cleared first; RAC2_MRP_CLEAR_SHOWN=1, testing:
                     // always)
@@ -4602,6 +4965,15 @@ void GsCore::vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* capt
     publish(shown, pw, ph);
     slot_i_ = (slot_i_ + 1) % kSlots;
     begin_slot();
+    if (ex_ != nullptr) {
+        ex_->picture_aspect(aspect);
+        // (the widened view: another shape from the next frame on, the targets made again, their pixels through the local memory)
+        const float wn = std::clamp(ex_->widen(), 1.0f, 3.0f);
+        if (wn != widen_) {
+            while (!rts_.empty()) drop_rt(gs, rts_.size() - 1);
+            widen_ = wn;
+        }
+    }
     dev_->pass_vsync(
         vsyncs_,
         [](std::uint64_t k) {
@@ -4684,6 +5056,12 @@ bool GsCore::picture(GpuPicture& out) {
 
 std::unique_ptr<GsRenderer> create_gs_core(std::unique_ptr<GsDevice> device, std::string& error) {
     auto gs = std::make_unique<GsCore>(std::move(device));
+    if (!gs->init(error)) return nullptr;
+    return gs;
+}
+
+std::unique_ptr<GsRenderer> create_gs_core(std::unique_ptr<GsDevice> device, GsDeviceExtras* extras, std::string& error) {
+    auto gs = std::make_unique<GsCore>(std::move(device), extras);
     if (!gs->init(error)) return nullptr;
     return gs;
 }

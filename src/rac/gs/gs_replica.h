@@ -53,6 +53,7 @@ struct TexImage {
     uint64_t prev = 0;  // the decode of the same TEX0/TEXA this one replaces (its memory changed), 0 none
     int w = 0, h = 0;
     std::vector<uint32_t> px;
+    bool absent = false;  // (Gs::set_absent_levels) a mip level the game did not load, stood in for: not the memory's
 };
 
 struct Primitive {
@@ -203,6 +204,10 @@ public:
     uint32_t path_tag_left(int path) const { return path == tag_path_ ? tag_left_ : path_tags_[path].left; }
     // A new texture image's id (TexImage::id)
     uint64_t new_tex_id() { return ++tex_ids_; }
+    // (Deadlocked) a mip level whose base is block 0 -- the displayed frame's memory, never a texture's: how that game marks a level
+    // it did not stream in -- stood in for by the next level, loaded, its texels repeated (TexImage::absent). Off by default: the
+    // memory's, as the GS reads it. RAC_ENV("GS_ABSENT")=0 turns it off again.
+    void set_absent_levels(bool on) { absent_on_ = on; }
     // The kicking VU1 program's micro address (gif_kicked's `start`)
     uint32_t vu_start() const { return vu_start_; }
     // A VIF1 chain ended: PATH2's IMAGE tag still waiting for its data is dropped; whether there was one
@@ -394,6 +399,13 @@ private:
     TexSnap* last_snap_ = nullptr;  // (the last lookup's; the map's nodes do not move)
     uint64_t last_snap_tex0_ = 0, last_snap_texa_ = 0;
     uint64_t tex_ids_ = 0;
+    // (set_absent_levels) a level not loaded, stood in for by the next one's texels: (that one's id, its size) -> the picture;
+    // mip_textures' base when it is one (the caller's p.tex)
+    std::shared_ptr<const TexImage> absent_level(const std::shared_ptr<const TexImage>& next, uint64_t tex0, uint64_t texa);
+    std::shared_ptr<const TexImage> level_texture(const DrawState& s, int level, int mxl);
+    std::unordered_map<std::pair<uint64_t, uint64_t>, std::shared_ptr<const TexImage>, TexKeyHash> absent_;
+    std::shared_ptr<const TexImage> absent_base_;
+    bool absent_on_ = false;
     // decodes by content: (TEX0 without CLD, TEXA, a hash of the bytes they read) -> image
     struct TexByContent {
         std::shared_ptr<const TexImage> img;
