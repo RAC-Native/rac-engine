@@ -80,9 +80,11 @@ struct Machine {
     std::vector<std::pair<uint32_t, uint8_t>> desyncs;
 };
 
+bool generations = false;
 LockstepConfig room_config(uint8_t room, uint8_t host, std::vector<uint8_t> members, bool join = false) {
     LockstepConfig c{kInput, kDelay, 30};
     c.capacity = kSlots;
+    c.generations = generations;
     c.room = room;
     c.room_host = host;
     c.room_members = std::move(members);
@@ -123,6 +125,10 @@ struct World {
     }
     void enter(Machine& x, uint8_t room, uint8_t host, std::vector<uint8_t> members, bool join = false) {
         x.ls = std::make_unique<Lockstep>(*x.session, room_config(room, host, std::move(members), join));
+        if (generations) {
+            for (uint8_t m = 0; m < 4; ++m)
+                x.ls->bind_generation(m, 1000 * room + (x.session->member() == host ? m : x.session->member()));
+        }
         CHECK(x.ls->valid());
         if (!x.ls->valid()) std::fprintf(stderr, "room %d: %s\n", room, x.ls->error().c_str());
         x.room = room;
@@ -265,5 +271,7 @@ void test_room_needs() {
 int main() {
     test_room_needs();
     for (uint64_t seed : {21ull, 22ull, 23ull}) test_two_rooms_and_a_move(seed);
+    generations = true;
+    test_two_rooms_and_a_move(24);
     return finish("net_rooms");
 }
