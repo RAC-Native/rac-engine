@@ -61,6 +61,9 @@ struct Hooks {
     virtual std::uint64_t program_hash(std::uint32_t page) { (void)page; return 0; }
     // the HUD's horizontal squeeze (rac2's widescreen HUD: 1 none)
     virtual float hud_squeeze() { return 1.0f; }
+    // First draw over a complete uploaded 2D background. Opt this buffer
+    // into the MRP display resolution until it receives 3D geometry again.
+    virtual bool starts_ui_pass(const gs::Primitive&) { return false; }
     // A scaled replica target the game saves and restores as an image.
     // Requires a device supporting equal-position copy_image.
     virtual bool preserve_scaled_store(std::uint32_t) { return false; }
