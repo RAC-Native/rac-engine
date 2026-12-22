@@ -36,6 +36,7 @@ FREGS = list(range(12, 20))                                # and its float ones,
 UFREGS = [0] + FREGS
 g_syscalls = False  # (--syscalls)
 CALLER_SAVED = ('at', 'v0', 'v1', 'a0', 'a1', 'a2', 'a3', 't0', 't1', 't2', 't3', 't4', 't5', 't6', 't7', 't8', 't9')
+DYN_SP_FUNCTS = (0x21, 0x23, 0x25, 0x2d, 0x2f)  # addu / subu / or / daddu / dsubu: sp written from a register (an alloca, its end)
 # ints the declarations use, by width (the generated glue's casts)
 INT32 = {'uint32_t', 'int32_t', 'uint16_t', 'int16_t', 'uint8_t', 'int8_t', 'int', 'unsigned'}
 INT64 = {'uint64_t', 'int64_t'}
@@ -574,6 +575,8 @@ def main():
             return vec, v0hi
         return (''.join(f'g_xr[{r}] = {_dis.GPR[r]}; ' for r in e['in'] if not 4 <= r <= 11) + vec,
                 ''.join(f' {_dis.GPR[r]} = g_xr[{r}];' for r in e['back']) + v0hi)
+    # (sp written from a register: an alloca; the EE stack's top follows it, and the function puts it back before it returns)
+    dyn_sp = any((w_ >> 26) == 0 and (w_ & 0x3f) in DYN_SP_FUNCTS and ((w_ >> 11) & 31) == 29 for _a, w_, _m, _o in ins)
     if gp_const is not None:
         out.append(f'    set32(gp, {lit(gp_const)});  // the image\'s $gp (crt0)')
     if 29 in xr['xin']:  # (sp used as data: the caller's, from the exchange, already loaded)
@@ -582,11 +585,13 @@ def main():
         out.append(f'    set32(sp, ee_stack_alloc({frame}) + {frame});  // the frame of the prologue\'s addiu sp,sp,-{frame}')
     else:  # (no frame: sp is the caller's, which reads the arguments past the eighth from it)
         out.append('    set32(sp, ee_stack_ptr());  // the caller\'s sp')
+    if dyn_sp:
+        out.append('    const uint32_t ee_top = ee_stack_ptr();  // (the EE stack\'s top at the frame: put back at the returns)')
     if entry != fn_lo:
         out.append(f'    goto L_{entry:06x};  // the entry (the code before it: a loop\'s start the function branches back to)')
 
     def ret_stmt():
-        r = f'ee_stack_free({frame}); ' if frame else ''
+        r = ('ee_stack_set(ee_top); ' if dyn_sp else '') + (f'ee_stack_free({frame}); ' if frame else '')
         if exports:
             r = exports + ' ' + r
         return r + (f'return {retexpr};' if retexpr else 'return;')
@@ -612,6 +617,10 @@ def main():
         if a in targets:
             cx.reset()
         st, br = tr(a, w, mn, ops, cx)
+        if (w >> 26) == 0 and (w & 0x3f) in DYN_SP_FUNCTS and ((w >> 11) & 31) == 29 and st:
+            # (sp from a register: an alloca, `subu sp,sp,v0`, or its end, `move sp,s8`: the EE stack's top follows it, so that the
+            # callees' frames go below the block the function took, and its end hands the block back, cleared)
+            st += ' ee_stack_set(sp.w());'
         if saved is not None:
             cx.consts = saved
             saved = None

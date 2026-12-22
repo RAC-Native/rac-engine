@@ -16,6 +16,84 @@ rises when a game has to change to follow (a header, a knob, a module's contract
   (`TexImage::absent`), drawn by the core from its own pixels (docs/gs.md 6.1). rac2's drawing as before; the replica's
   objects change (a field and a branch).
 
+## 0.1.16 (2026-12-22)
+
+True black for OLED screens.
+
+- **vk**, **d3d12** (`scaled_scene_begin`): the render-scale target cleared to black (0, 0, 0), not a dark navy (0.02, 0.02,
+  0.04): RAC1's in-game black was lit on an OLED. Only RAC1 calls it today (RAC3 builds the file and never calls it).
+- Checked in RAC1 (with its own clear made black, rac1 fix/true-black), a 4:3 picture in a 1280x720 window, before and
+  after, 4 shots each: OpenGL, the bars' 230,400 pixels went from (5, 5, 10) to (0, 0, 0) and nothing else changed;
+  Vulkan at 75 % render scale, the same, plus the picture's two edge columns a side, where the upscale blends in the
+  clear colour, darker by 9 at most.
+
+## 0.1.15 (2026-12-22)
+
+A time limit for the mods' WebAssembly (docs/modding.md, section 5).
+
+- **script** (new): `rac/script/wasm_meter.h` puts a step counter into a module when it loads (wasm3 has none): every function
+  and every loop takes its cost from an exported i64 global and traps below zero. `WasmPlugin::load` takes `Limits` (the
+  mod's name, the stack, `steps_per_call` 2,000,000, `steps_at_load` 20,000,000); a call that runs out fails, the plugin is
+  then off (`off()`, every call refused, the error naming the mod); `steps_used()`. The count is the same on every machine:
+  online, every peer turns the mod off at the same call. A module that names the counter, or one the host cannot read whole,
+  is refused. The old `load(wasm, services, stack_bytes)` takes the default limits.
+- Its cost in wasm3: about +80 % in a 6-instruction loop, less in longer ones.
+- Checked: tests/script with ASan and UBSan on the host (`-DSANITIZE=ON`): malformed and hostile modules built by hand, the
+  test mod cut at every length and changed at random 3000 times (1204 of those still loaded and ran within their steps),
+  the test mod's callbacks at 210 steps at most (0.01 % of the limit), an endless loop stopped at the same step on every run,
+  endless recursion an ordinary trap. No game builds `script`, so no game object changes; no game's pin moves.
+
+## 0.1.14 (2026-12-22)
+
+The debug menu's Profiler tab moves into the engine: one copy instead of three.
+
+- **profiler_view** (new module, opt-in): `rac/profiler/view/profiler_view.h`, namespace `rac::prof::view`: `tab()`,
+  `overlay()`, `overlay_wanted()`, drawn with the game's Dear ImGui (its target `imgui`, linked by name). It was each game's
+  `src/_devtools/dev_profiler.cpp` (rac1's, rac3's copy of it, rac2's version with its lanes): built with the game's zones, it
+  draws rac2's lanes with `RAC_PROF_LANES` and rac1's and rac3's main thread and workers without. What else differed is in
+  `Options` (the window's first size, the pacing's name, the short bottleneck lines, the GL object count, the GPU lanes' names,
+  the lane drawn in the graph). `<prefix>PROFILER_OVERLAY=1` and the export names (`rac2_profile_<date>.csv`) stay each game's.
+- RAC2 takes it first. RAC3 and RAC1 keep their own copy for now and move when their open work is in.
+- Checked: the view compiles with rac1's (Linux, Windows), rac3's and rac2's descriptions without a warning; rac2-native builds
+  with it; every other engine object of the five builds (rac1 Linux and Windows, rac2, rac3, Deadlocked) is the same as 0.1.13's.
+
+## 0.1.13 (2026-12-22)
+
+The engine's findings of the code audit of 2026-12-22. Nothing changes while all goes well; what changes is what a failure does.
+
+- **memcard** (fix): a save the host cannot write (a full disk, a folder it may not write) is answered to the game as a failed
+  write (sceMcWrite -5), not as saved; the card keeps what the file still holds, and a file or directory the host cannot make is
+  not made. A name with `\` or `:` (a path of the host's own on Windows) is refused. RAC3 and Deadlocked.
+- **platform** (fix): `write_file_replace` puts the bytes on the disk (`sync_file`: fsync, F_FULLFSYNC on macOS, _commit on
+  Windows) before the rename, so a power cut soon after a save keeps it. Saves and the input bindings of every game.
+- **gpu_vk** (fix): a refused vkQueueSubmit is not waited on (its fence never signalled: the game froze); a failed wait ends the
+  slot. RAC2.
+- **vk** (fix): frame data with no video memory left is a null range (said once) and the image upload skips it, instead of a copy
+  into a null pointer.
+- **content, skin** (fix): `ContentFs::mounts()` returns a copy taken under the lock; a skin scan makes a new list beside the old
+  ones, so a reader on another thread never sees it change under it. `mounts()` now returns by value.
+- **ee_memory** (fix): the boot ELF's segment is checked against the RAM with no sum that can wrap (a damaged file).
+- **net/chat_archive** (fix): a server that opens chat logs and refuses every line is asked again after the usual wait, not every
+  frame.
+- **cook** (fix): a build word whose value holds its key no longer loops; `tools/cook/models.py` refuses a glTF buffer or image
+  outside the model's folder.
+- Not yet: a time limit for the WASM plugins (wasm3 has none to give; it needs a design of its own).
+- Checked: tests/ps2 (the card's failures), tests/net, tests/content, tests/skin, tests/cook, the Vulkan device's self-test; the
+  engine objects of all four games build (Linux clang, RAC1 on Windows too), and only the files above differ from 0.1.12's.
+
+## 0.1.12 (2026-12-22)
+
+A game's compiled engine is the same; what changes is the code `tools/codegen/mips2cpp.py` generates, when a game generates it again.
+
+- **codegen** (fix): a generated function that writes sp from a register (an alloca, `subu sp,sp,v0`, and its end, `move sp,s8`)
+  moves the EE stack's top with it (`ee_stack_set`, rac/ps2/ee_common.h), so a callee's frame no longer lands in, and clears, the
+  block the function made; the top is put back at each return. An sp far from this stack (the scratchpad's, 0x70003ff0) is left
+  alone. RAC3: about 600 such writes in every level and the front end (Vid-Comic 2's laser beams drawn to the world's origin);
+  it takes the fix when it generates its code again.
+- Deadlocked: one function of its generated boot code has it (0x123b40, `subu sp,sp,v1` .. `move sp,s8`); it changes when its code
+  is generated again, nothing needs it now. RAC1 and RAC2 do not generate their code with this tool.
+- Checked: the engine objects of all four games' descriptions (Linux clang, RAC1 on Windows too) are the same bytes as 0.1.11's.
+
 ## 0.1.11 (2026-12-22)
 
 No game must change but its pin.

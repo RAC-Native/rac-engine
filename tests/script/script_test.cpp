@@ -2,6 +2,7 @@
 // from a fake state, the frames run twice give the same log (deterministic), the sandbox refuses what it must.
 #include <rac/script/wasm_host.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -52,15 +53,20 @@ std::vector<rac::script::HostFn> services(Game& g) {
     };
 }
 
+std::uint64_t g_most_steps = 0;  // (the most steps one call of the mod's callbacks used)
+
 std::string run(const std::vector<std::uint8_t>& wasm, int frames, std::int32_t* kills) {
     Game g;
     rac::script::WasmPlugin p;
     check(p.load(wasm, services(g)), ("load: " + p.error()).c_str());
     check(p.call("init"), "init");
+    g_most_steps = std::max(g_most_steps, p.steps_used());
     for (int f = 0; f < frames; ++f) {
         ++g.frame;
         check(p.call("frame"), ("frame: " + p.error()).c_str());
+        g_most_steps = std::max(g_most_steps, p.steps_used());
         check(p.call("hud"), "hud");
+        g_most_steps = std::max(g_most_steps, p.steps_used());
     }
     check(p.call("kills_so_far", {}, kills), "kills_so_far");
     return g.log + "bolts " + std::to_string(g.bolts) + "\nhud " + std::to_string(g.hud.size()) + " " +
@@ -100,6 +106,34 @@ int main(int argc, char** argv) {
         std::int32_t r = 7;
         check(!p.call("wide_arg", {1}), "an i64 argument is refused");
         check(!p.call("wide_ret", {}, &r) && r == 7, "an i64 result is refused");
+    }
+    {  // the time limit: the mod's callbacks far below it; an endless loop stopped at the same step every time, the plugin then off
+        const rac::script::Limits def;
+        std::printf("(steps: the most one callback used %llu, the limit %llu)\n", static_cast<unsigned long long>(g_most_steps),
+                    static_cast<unsigned long long>(def.steps_per_call));
+        check(g_most_steps > 0 && g_most_steps * 1000 < def.steps_per_call, "the mod's callbacks use under 0.1 % of the limit");
+        std::uint64_t used[2] = {};
+        for (int k = 0; k < 2; ++k) {
+            Game g;
+            rac::script::WasmPlugin p;
+            rac::script::Limits l;
+            l.name = "night-arena";
+            l.steps_per_call = 100000;
+            check(p.load(wasm, services(g), l), "load (limits)");
+            check(!p.call("spin"), "an endless loop is stopped");
+            used[k] = p.steps_used();
+            check(p.off(), "the plugin is off after it");
+            check(p.error().find("night-arena used up its 100000 steps in spin") == 0, ("spin's error: " + p.error()).c_str());
+            check(!p.call("hud") && g.hud.empty(), "an off plugin runs nothing more");
+            check(p.error().find("night-arena is off") == 0, ("an off plugin's error: " + p.error()).c_str());
+            check(p.load(wasm, services(g), l) && !p.off() && p.call("hud"), "a new load turns it on again");
+        }
+        check(used[0] == used[1] && used[0] > 100000 && used[0] < 100100, "it stops at the same step every time");
+        Game g;
+        rac::script::WasmPlugin p;
+        check(p.load(wasm, services(g)), "load (recursion)");
+        check(!p.call("recurse") && !p.off(), "endless recursion: the stack's trap, the plugin not off");
+        check(p.call("hud"), "it still runs after the stack's trap");
     }
     {  // an import the game does not give: refused at load
         Game g;

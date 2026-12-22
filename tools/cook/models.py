@@ -55,9 +55,20 @@ def load_gltf(path):
         elif uri.startswith("data:"):
             buffers.append(base64.b64decode(uri.split(",", 1)[1]))
         else:
-            with open(os.path.join(base, uri), "rb") as f:
+            with open(inside(base, uri), "rb") as f:
                 buffers.append(f.read())
     return doc, buffers, base
+
+
+def inside(base, uri):
+    """A glTF's file uri as a path under the model's own folder; an absolute path or one that climbs out is refused"""
+    from urllib.parse import unquote
+    rel = unquote(uri)
+    full = os.path.realpath(os.path.join(base, rel))
+    root = os.path.realpath(base)
+    if os.path.isabs(rel) or os.path.commonpath([root, full]) != root:
+        raise ValueError(f"{uri}: outside the model's folder")
+    return full
 
 
 def accessor(doc, buffers, i):
@@ -140,7 +151,7 @@ def gltf_to_obj(path, out_obj):
         elif img.get("uri", "").startswith("data:"):
             data = base64.b64decode(img["uri"].split(",", 1)[1])
         else:
-            with open(os.path.join(base, img["uri"]), "rb") as f:
+            with open(inside(base, img["uri"]), "rb") as f:
                 data = f.read()
         if data[:8] != b"\x89PNG\r\n\x1a\n":
             raise ValueError(f"image {i}: not a PNG (the mods' textures are PNG files: convert it first)")

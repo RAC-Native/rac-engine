@@ -16,7 +16,7 @@ namespace {
 constexpr uint64_t kSecond = 1'000'000;
 
 struct Logs {
-    bool on = true, silent = false;
+    bool on = true, silent = false, refuse_lines = false;
     std::string key;
     int opened = 0;
     std::string id, token;
@@ -45,7 +45,7 @@ public:
                 a.status = 201, a.body = R"({"id":")" + s_.id + R"(","token":")" + s_.token + R"("})";
             }
         } else if (r.method == "POST" && !s_.id.empty() && path == "/v1/games/1/chats/" + s_.id + "/lines") {
-            if (r.bearer != s_.token) a.status = 403;
+            if (r.bearer != s_.token || s_.refuse_lines) a.status = 403;
             else {
                 Json j;
                 CHECK(Json::parse(r.body, j));
@@ -162,6 +162,21 @@ void test_server_away_then_restarted() {
     CHECK(a.state() == ChatArchive::State::kOn);
 }
 
+void test_lines_always_refused() {  // a log opened, every line refused: asked again after a wait, not every frame
+    Logs logs;
+    logs.refuse_lines = true;
+    HostChat c;
+    uint64_t now = kSecond;
+    ChatArchive a(config(logs));
+    c.say("Daino", "one");
+    run(a, c, now, 60 * 60);  // a minute
+    CHECK(logs.asked.size() < 20);
+    CHECK(logs.opened >= 2);
+    logs.refuse_lines = false;
+    run(a, c, now, 2 * 60 * 60);
+    CHECK(all_kept(logs, 1));
+}
+
 void test_off() {
     Logs logs;
     logs.on = false;
@@ -198,6 +213,7 @@ void test_off() {
 int main() {
     test_order_and_batches();
     test_server_away_then_restarted();
+    test_lines_always_refused();
     test_off();
     return finish("net_chat_archive");
 }

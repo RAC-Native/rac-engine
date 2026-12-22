@@ -271,8 +271,21 @@ replacement if it stops building, and the header hides which one is used.
 - **What it does not give, by design**: the raw EE memory (`ram`, `rac1_lw` ...). That stays the native plugins' legacy
   view (section 3); a wasm mod does what the Arena does through the typed services of ABI 20 (M3). So M7's full proof (the
   Arena compiled to wasm, tour 08 byte-identical) comes after M3.
-- **Not yet**: a budget per call (wasm3 has no fuel counter; a mod in an endless loop holds its frame: for online play
-  the host will need one, or WAMR's), the whole of a profile's table (the services are the game's to give, one by one,
+- **A time limit** (`rac/script/wasm_meter.h`, engine 0.1.15): wasm3 has no fuel counter, so the host puts one into the
+  module before the interpreter sees it: an exported mutable i64 global (`__rac_fuel`) and, at the start of every function
+  and every loop's body, code that takes the piece's cost (its instructions up to the next check) from it and traps below
+  zero. `Limits` gives a call `steps_per_call` (2,000,000 by default, a few ms; tests/script's mod uses 210 at most) and the
+  start function `steps_at_load`. A call that runs out fails and the plugin is **off** until it is loaded again: every later
+  call refused, the error naming the mod (`Limits::name`). The count is the same on every machine, so online every peer
+  turns the same mod off at the same call. A module that names the counter (a `global.get`/`global.set` or an export of a
+  global past its own, an export called `__rac_fuel`) is refused, as is one the host cannot read whole or with an
+  instruction it does not know (SIMD, threads, exceptions, GC). Recursion is bounded by the interpreter's stack (an
+  ordinary trap). Its cost in wasm3: about +80 % in the tightest loop (6 instructions a turn), less as the loop's body
+  grows; a copy of the counter in a local would halve it, not done yet. tests/script: `meter_test` (malformed and hostile
+  modules built by hand, the mod cut at every length and changed at random 3000 times, `-DSANITIZE=ON`), `script_test`
+  (the mod far below the limit, an endless loop stopped at the same step every run). One more wasm3 0.5.0 limit found on
+  the way: it cannot read clang's padded table index of `call_indirect` (a call through a function pointer).
+- **Not yet**: the whole of a profile's table (the services are the game's to give, one by one,
   for now), the loader (`mod.json`'s `code: "mod.wasm"`, section 4 L4).
 
 ## 6. The SDK and the tools: layout

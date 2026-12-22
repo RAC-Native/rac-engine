@@ -5,6 +5,7 @@
 
 #include <rac/core/env.h>  // (RAC_ENV; the description: RAC_GAME_NAME, RAC_GAME_APP_NAME, the knobs)
 
+#include <cerrno>
 #include <fcntl.h>
 #include <spawn.h>
 #include <sys/mman.h>
@@ -231,6 +232,15 @@ void coroutine_yield() {
 // ---- Files ----
 
 std::FILE* open_file(const std::filesystem::path& path, const char* mode) { return std::fopen(path.c_str(), mode); }
+
+bool sync_file(std::FILE* f) {
+    if (std::fflush(f) != 0) return false;
+#if defined(__APPLE__)
+    if (fcntl(fileno(f), F_FULLFSYNC) == 0) return true;  // (fsync on macOS leaves the bytes in the drive's cache)
+#endif
+    // (a file system that cannot sync, EINVAL / ENOTSUP, is taken as it is: the save still goes through the rename)
+    return fsync(fileno(f)) == 0 || errno == EINVAL || errno == ENOTSUP;
+}
 
 std::int64_t read_at(std::FILE* f, std::uint64_t offset, void* dst, std::size_t n) {
     return static_cast<std::int64_t>(pread(fileno(f), dst, n, static_cast<off_t>(offset)));

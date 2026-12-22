@@ -41,6 +41,11 @@ void ContentFs::add_mount(Mount m) {
     index_.clear();
 }
 
+std::vector<Mount> ContentFs::mounts() const {
+    std::scoped_lock lock(lock_);
+    return mounts_;
+}
+
 void ContentFs::clear_mounts() {
     std::scoped_lock lock(lock_);
     mounts_.clear();
