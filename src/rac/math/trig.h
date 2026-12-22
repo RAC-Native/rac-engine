@@ -45,6 +45,14 @@ void quat_rotate3(Vec4& d0, Vec4& d1, Vec4& d2, const Vec4& v0, const Vec4& v1, 
 // a quaternion, a scale and a position as a matrix
 void quat_scale_to_mat4(Mat4& d, const Vec4& q, const Vec4& scale, const Vec4& at);
 
+// --- RAC1's and RAC2's overlay helpers (RAC1's ovl_24_25, RAC2's level overlays: docs/shared-math.md)
+// the rotation rows 0 .. 2 as a quaternion: by the trace when it is positive, else from the largest of the diagonal; the FPU's
+void mat_to_quat(Vec4& q, const Mat4& m);
+// xyz the axis at length s, w sqrt(1 - s^2)
+void quat_from_axis_sin(Vec4& q, const Vec4& axis, float s);
+// v turned by q as two products, q (v, 0) q*: w q's own product's (not quat_rotate's routine, nor its bits)
+void quat_rotate_product(Vec4& d, const Vec4& v, const Vec4& q);
+
 enum class Programs { First, Second };
 
 template <Programs P>
@@ -61,6 +69,10 @@ struct Trig {
     static void vec3_lerp(Vec4& d, const Vec4& a, const Vec4& b, float t);
     static void mat3_transpose(Mat4& d, const Mat4& s);  // rows 0 .. 2
     static void mat3_transpose_affine(Mat4& d, const Mat4& s) { mat3_transpose(d, s), d.r[3] = detail::kUnitW; }
+    // RAC1's and RAC2's overlay helpers: xyz the axis scaled by sin(angle / 2), w its cosine (the axis as given, w the axis's);
+    // v turned about an axis (made unit first) by quat_rotate_product, v itself when |angle| < 1e-5
+    static void quat_axis_angle(Vec4& q, const Vec4& axis, float angle);
+    static void vec_rotate_axis(Vec4& d, const Vec4& v, const Vec4& axis, float angle);
 };
 extern template struct Trig<Programs::First>;
 extern template struct Trig<Programs::Second>;

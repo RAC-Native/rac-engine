@@ -316,6 +316,70 @@ void Trig<P>::mat3_transpose(Mat4& d, const Mat4& s) {
     d.r[2] = Vec4{lane(a.z), lane(b.z), lane(c.z), 0.0f};
 }
 
+// --- RAC1's and RAC2's overlay helpers (RAC2 L1 0x314a28, 0x3167d8, 0x316748, 0x314d18, 0x316820; RAC1 0x25cef0, -, 0x25fb78,
+// 0x25d1d0, 0x25fc08)
+
+void mat_to_quat(Vec4& q, const Mat4& m) {
+    const float m00 = m.r[0].x, m11 = m.r[1].y, m22 = m.r[2].z;
+    const float tr = fpu::add(fpu::add(m00, m11), m22);
+    if (0.0f < tr) {
+        const float s = sqrt_f(fpu::add(tr, 1.0f));
+        q.w = fpu::mul(s, 0.5f);
+        const float k = fpu::div(0.5f, s);
+        q.x = fpu::mul(fpu::sub(m.r[2].y, m.r[1].z), k);
+        q.y = fpu::mul(fpu::sub(m.r[0].z, m.r[2].x), k);
+        q.z = fpu::mul(fpu::sub(m.r[1].x, m.r[0].y), k);
+        return;
+    }
+    const float a[9] = {m00, m.r[0].y, m.r[0].z, m.r[1].x, m11, m.r[1].z, m.r[2].x, m.r[2].y, m22};  // 3 by 3
+    static constexpr int32_t next[3] = {1, 2, 0};
+    int32_t i = (m00 < m11) ? 1 : 0;
+    if (a[i * 4] < m22) i = 2;
+    const int32_t j = next[i], k = next[j];
+    float out[3] = {q.x, q.y, q.z};
+    const float s = sqrt_f(fpu::add(fpu::sub(a[i * 4], fpu::add(a[j * 4], a[k * 4])), 1.0f));
+    out[i] = fpu::mul(s, 0.5f);
+    const float h = (s == 0.0f) ? s : fpu::div(0.5f, s);
+    q.w = fpu::mul(fpu::sub(a[k * 3 + j], a[j * 3 + k]), h);
+    out[j] = fpu::mul(fpu::add(a[j * 3 + i], a[i * 3 + j]), h);
+    out[k] = fpu::mul(fpu::add(a[k * 3 + i], a[i * 3 + k]), h);
+    q.x = out[0], q.y = out[1], q.z = out[2];
+}
+
+void quat_from_axis_sin(Vec4& q, const Vec4& axis, float s) {
+    vec3_set_length(q, axis, s);
+    q.w = sqrt_f(fpu::sub(1.0f, fpu::mul(s, s)));
+}
+
+void quat_rotate_product(Vec4& d, const Vec4& v, const Vec4& q) {
+    Vec4 c;
+    vec3_scale(c, q, -1.0f);
+    c.w = q.w;
+    const Vec4 p{v.x, v.y, v.z, 0.0f};
+    Vec4 t;
+    quat_mul(t, q, p);
+    quat_mul(d, t, c);
+}
+
+template <Programs P>
+void Trig<P>::quat_axis_angle(Vec4& q, const Vec4& axis, float angle) {
+    const float h = fpu::mul(angle, 0.5f);
+    vec3_scale(q, axis, sin_vu(h));
+    q.w = cos_vu(h);
+}
+
+template <Programs P>
+void Trig<P>::vec_rotate_axis(Vec4& d, const Vec4& v, const Vec4& axis, float angle) {
+    if (fpu::abs(angle) < flt(0x3727c5acu)) {
+        d = v;
+        return;
+    }
+    Vec4 q;
+    vec3_set_length(q, axis, 1.0f);
+    quat_axis_angle(q, q, angle);
+    quat_rotate_product(d, v, q);
+}
+
 template struct Trig<Programs::First>;
 template struct Trig<Programs::Second>;
 

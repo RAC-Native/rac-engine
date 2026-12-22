@@ -219,6 +219,12 @@ const Case kCases[] = {
     {"quat_rotate", {0, 0, 0x40cbc0, 0}, "DAB", 0, "vq", 0, M(m::quat_rotate(V(D), V(A), V(B)))},
     {"quat_rotate3", {0, 0, 0x40cbf8, 0}, "DABCEF", 0, "uvvvq", 0, M(m::quat_rotate3(V(D), c.ref<m::Vec4[4]>(D)[1], c.ref<m::Vec4[4]>(D)[2], V(A), V(B), V(C), V(E)))},
     {"rotate_about", {0, 0, 0x40cca0, 0}, "DAB", 1, "vu", 0, M(Second::rotate_about(V(D), V(A), V(B), c.f[0])), "a"},
+    // RAC1's and RAC2's overlay helpers (RAC1's in its ovl_24_25: 0x25cef0, 0x25d1d0, 0x25fb78, 0x25fc08)
+    {"mat_to_quat", {0, 0x314a28, 0, 0}, "DA", 0, "r", 0, M(m::mat_to_quat(V(D), c.mat(A)))},
+    {"quat_from_axis_sin", {0, 0x3167d8, 0, 0}, "DA", 1, "u", 0, M(m::quat_from_axis_sin(V(D), V(A), c.f[0])), "u"},
+    {"quat_rotate_product", {0, 0x316748, 0, 0}, "DAB", 0, "vq", 0, M(m::quat_rotate_product(V(D), V(A), V(B)))},
+    {"quat_axis_angle", {0, 0x314d18, 0, 0}, "DA", 1, "u", 0, M(TRIG(quat_axis_angle(V(D), V(A), c.f[0]))), "a"},
+    {"vec_rotate_axis", {0, 0x316820, 0, 0}, "DAB", 1, "vu", 0, M(TRIG(vec_rotate_axis(V(D), V(A), V(B), c.f[0]))), "a"},
     {"pose_unpack", {0, 0x2e43b8, 0x40ce20, 0}, "AD", 0, "k", 0, M(m::pose_unpack(c.ref<m::Pose>(D), c.ref<uint64_t[3]>(A)))},
     {"pose_lerp", {0, 0x2e4410, 0x40ce78, 0}, "DAB", 1, "vv", 0, M(m::pose_lerp(c.ref<m::Pose>(D), c.ref<m::Pose>(A), c.ref<m::Pose>(B), c.f[0])), "t"},
 
@@ -365,7 +371,7 @@ void make(Random& r, const Case& k, Call& c, int g) {
 }
 
 // recorded when the functions and the originals agreed on 20,000 cases each
-constexpr uint64_t kExpected[5] = {0, 0x4e752f3c7ceea0c2, 0xcf45143de3519c94, 0xe9eb59831195249c, 0xe697ec42a0af4f93};
+constexpr uint64_t kExpected[5] = {0, 0x4e752f3c7ceea0c2, 0x9abf9e7dc9eb6868, 0xe9eb59831195249c, 0xe697ec42a0af4f93};
 
 uint64_t mix(uint64_t h, const void* p, size_t n) {
     const auto* b = static_cast<const uint8_t*>(p);
