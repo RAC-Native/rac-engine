@@ -118,6 +118,25 @@ These are Deadlocked's, past rac2's core: `texture_in_memory` and `host_texture`
 `vsync_picture`, and `gs_read_display`. Each becomes a module call (a read of the core's state) or a hook. Its replica's
 differences from rac2's are read when its owner agrees (online-n0.md's table: "to read when Matteo agrees").
 
+### 6.1 The device's extras (2026-12-22, `rac/gs_gpu/gs_device_extras.h`)
+
+A game's device may do more than `GsDevice` asks. It says so through a second class, `GsDeviceExtras`, handed to the core
+beside the device: `create_gs_core(device, extras, error)`. `GsDevice` and `GsRenderer` keep their declarations, so rac2's
+devices and its calls into the core keep their objects; with no extras (the other overload, or null) `margin()` is 0,
+`ex_` is never called and every path below is skipped: the core draws as before. Each path that uses an entry asks for
+it, and an entry that answers false sends the core the way it goes without extras.
+
+| entry | what the core does with it | Deadlocked's |
+|---|---|---|
+| `widen()`, `picture_aspect()` | the widened view (Hor+): targets at least as wide as the frame take margins each side (`Rt::mx`, `margin()`); a scissor as wide as the frame is the margins' too; full-width sprites, a flat layer of triangles and edge lines stretched into them (`stretch`); the picture published with the margins, its shape told back. Asked at each vsync; a new value drops the targets (their pixels through the local memory) | M7, the Widescreen setting |
+| `move_regions()` | a target retaken at another width over the same memory keeps its pages on the GPU, the margins with them (`rewiden`): a blur's 256, 128, 64 pixel steps | the glow's small frames |
+| `copy_depth()` | the depth read as colour: a game's sprites that write Z >> 8 into a frame's alpha drawn once from the GPU's depth (`depth_to_alpha`; `GsPush::flags` bit 31 for the device's fragment shader) | Orxon's fog |
+| `native()`, `native_cmd()`, `forget_bound()` | (reserved for the composite, E2: not called yet) | the MRP's composite |
+| (with a scale above 1) | `edge`: a sprite from pixel 0 begins half a pixel earlier, so the pixel's first columns and rows are drawn | the glow's coloured edge |
+
+Not with the MRP's frame (`mrp_`): its targets have their own scale and no margins. No per-axis scale entry: the core's
+`upload_rows` / `read_rows` already take one per axis and Deadlocked draws at one scale.
+
 ## 7. G1's inventory: where rac2's MRP reaches into the GS (read at `polish` 9883cd7)
 
 The replica carries the MRP as well as the core does, so G1 carves both.
