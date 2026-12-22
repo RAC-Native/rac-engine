@@ -8,6 +8,7 @@
 // are whose hero and which texture hash a texture has. Cosmetic only: nothing here enters the simulation.
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -33,13 +34,17 @@ struct Image {
 using LoadImage = std::function<bool(const std::filesystem::path& path, Image& out, std::string& error)>;
 
 // One region's colour change, in hue / saturation / value. `colour` (0xRRGGBB): the region takes its hue and saturation,
-// each texel keeping its own value (its shading), then `value` scales it
+// each texel keeping its own value (its shading), then `value` scales it. `matrix` instead: the region's colour as a linear
+// function of the original's, three rows (red, green, blue) of four numbers, the red, green and blue factors and a constant
+// in the range 0..1; hue, sat, value and colour are then not used
 struct Recolour {
     int region = -1;               // the mask's region (its red channel); -1: every texel
     float hue = 0;                 // degrees added
     float sat = 1, value = 1;      // scales, clamped to 0..1 after
     std::optional<std::uint32_t> colour;
+    std::optional<std::array<float, 12>> matrix = std::nullopt;
 };
+inline constexpr float kMatrixLimit = 16;  // the largest factor a recipe's matrix may hold, either sign
 enum class Blend { Normal, Multiply, Screen, Overlay, Add };
 struct Layer {
     std::string file;
