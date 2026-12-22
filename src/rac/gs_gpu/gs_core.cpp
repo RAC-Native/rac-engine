@@ -179,6 +179,7 @@ struct Rt {
     GsImage* copy = nullptr;
     GsImage* snap = nullptr;  // renderer pixels retained across a store and matching upload
     std::vector<std::uint8_t> snap_bytes;  // corresponding GS bytes starting at lo()
+    bool ui_source = false;  // a 2D intermediate copied onto the display
     float sx = 0, sy = 0;  // (an MRP target: its own scale, image pixels to a GS pixel; 0 the replica's, scale_)
     bool copy_valid = false;  // `copy` holds what `color` does, but in the `dirty` rectangles
     std::vector<std::array<int, 4>> dirty;  // drawn since the copy: x0, y0, x1, y1 (GS pixels, exclusive ends)
@@ -477,6 +478,9 @@ private:
     // (the MRP's 2D drawn as rac1-native's mrp_2d: the GS's own targets at the window's scale, the glyphs in their cells -- with the
     // MRP's reader, mrp/chain_2d.h; RAC2_MRP_CHAIN=replica as before)
     const bool mrp_2d_rac1_ = mrp_2d_native_ && mrp::chain_2d_mode() != 0;
+    // An explicit replica scale keeps the old intermediate for comparisons.
+    const bool native_ui_ = mrp_2d_rac1_ && std::getenv(RAC_ENV("MRP_RT_SCALE")) == nullptr;
+    bool ui_seen_ = false;  // (a UI pass started once, Hooks::starts_ui_pass: until then a game draws exactly as before the hook)
     std::uint64_t mrp_out_ = 0, mrp_out_new_ = 0;  // (the box | the display's size << 32 that the scale follows; the last one seen)
     std::uint64_t mrp_out_since_ = 0;
     // (the MRP's last picture, its frame buffer and size: shown again while that buffer is, undrawn since)
@@ -1164,7 +1168,8 @@ Rt* GsCore::mrp_target(const Rt& like, bool keep) {
     // (its size: the frame buffer's at the MRP's scale -- the window's, or the replica's before the window gave one)
     const std::uint32_t gw = std::max(1u, like.fbw) * 64;
     // (the 3D's targets at the Render Resolution; the 2D's at the window's)
-    const float pc = !mrp_2d_native_ || mrp_3d_fbps_.count(like.fbp) != 0 ? mrp_pc_ : 1.0f;
+    const bool ui = like.ui_source;
+    const float pc = !mrp_2d_native_ || (!ui && mrp_3d_fbps_.count(like.fbp) != 0) ? mrp_pc_ : 1.0f;
     const std::uint32_t w = mrp_sx_ > 0 ? static_cast<std::uint32_t>(std::ceil(static_cast<float>(gw) * mrp_sx_ * pc)) : like.color->w;
     // (its rows: the game draws a frame buffer's first 448 at most -- the display's; 416 for the 3D, 256 for the ship's monitor --, so
     // the MRP's target holds kMrpRows of the GS's 1024: half the memory -- 5120 x 3545 a target at 32:9 before, its copy and depth as
@@ -1177,6 +1182,8 @@ Rt* GsCore::mrp_target(const Rt& like, bool keep) {
     const std::uint32_t h_all = mrp_sy_ > 0 ? static_cast<std::uint32_t>(std::ceil(static_cast<float>(kRtRows) * mrp_sy_ * pc * t.ky)) : like.color->h;
     const std::uint32_t h = mrp_sy_ > 0 ? (h_all * mrp_rows + kRtRows - 1) / kRtRows : h_all;
     if (t.rt == nullptr || t.rt->color->w != w || t.rt->color->h != h) {
+        GsImage* frozen = nullptr;
+        std::vector<std::uint8_t> frozen_bytes;
         if (t.rt != nullptr) {
             if (cur_rt_ == t.rt.get()) {
                 flush_batch();
@@ -1188,6 +1195,11 @@ Rt* GsCore::mrp_target(const Rt& like, bool keep) {
             trash(t.rt->color);
             trash(t.rt->copy);
             trash(t.depth);
+            if (ui && t.rt->snap && !t.rt->snap_bytes.empty()) {
+                frozen = t.rt->snap;
+                t.rt->snap = nullptr;
+                frozen_bytes = std::move(t.rt->snap_bytes);
+            }
             trash(t.rt->snap);
         }
         t.rt = std::make_unique<Rt>();
@@ -1207,8 +1219,26 @@ Rt* GsCore::mrp_target(const Rt& like, bool keep) {
             destroy_image(t.rt->color);
             destroy_image(t.rt->copy);
             destroy_image(t.depth);
+            trash(frozen);
             mrp_targets_.erase(like.fbp);
             return nullptr;
+        }
+        if (ui) {
+            // The upload which starts this pass preceded the new target.
+            // Reapply it here. Resize the frozen scene once on entry, so
+            // subsequent matching transfers still restore the GPU picture.
+            t.rt->pend_hi = std::min(like.rows, mrp_rows);
+            if (frozen) {
+                t.rt->snap = dev_->make_image(GsImageKind::Copy, w, h);
+                if (t.rt->snap) {
+                    flush_batch();
+                    end_rendering();
+                    dev_->blit_image(frozen, {0, 0, frozen->w, frozen->h}, t.rt->snap, {0, 0, w, h}, true);
+                    t.rt->snap_bytes = std::move(frozen_bytes);
+                }
+                trash(frozen);
+            }
+            std::fprintf(stderr, "[mrp] UI target %x: %ux%u, native display scale\n", like.fbp, w, h);
         }
         t.shown = true;
         t.drawn = false;
@@ -2740,6 +2770,7 @@ void GsCore::draw_scene(gs::Gs& gs, const gs::Primitive& p) {
     if (mrp_ && x0 < x1 && y0 < y1 && (is32(fpsm) || is16(fpsm))) rt = target(gs, fbp, fbw, fpsm, y1);
     if (rt != nullptr) {
         mrp_3d_fbps_.insert(fbp);
+        rt->ui_source = false;
         rt = mrp_target(*rt, false);
     }
     flush_batch();
@@ -2883,8 +2914,14 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     if (rt == nullptr || static_cast<int>(rt->mx) != fmx) return;  // (the margin frame_margin promised: always)
     // (the MRP's frame, docs/mrp-frame.md: every primitive of a frame buffer the display shows goes into the MRP's target for it --
     // the 3D (the VU programs' and the records') with its own depth, from Q = 1 / w (a moby's: num / w); the 2D over it, untested)
-    if (mrp_ && (tie || p.vu || p.clip)) mrp_3d_fbps_.insert(fbp);
-    const bool mrp_draw = mrp_ && (mrp_shown_fbps_.count(fbp) != 0 || mrp_3d_fbps_.count(fbp) != 0);
+    if (mrp_ && (tie || p.vu || p.clip)) {
+        rt->ui_source = false;
+        mrp_3d_fbps_.insert(fbp);
+    } else if (mrp_ && native_ui_ && mrp_sx_ > 0 && !rt->ui_source && hooks().starts_ui_pass(p)) {
+        rt->ui_source = true;
+        ui_seen_ = true;
+    }
+    const bool mrp_draw = mrp_ && (rt->ui_source || mrp_shown_fbps_.count(fbp) != 0 || mrp_3d_fbps_.count(fbp) != 0);
 #if RAC_GS_GPU_MRP
     const bool mrp_moby = tie ? tie_of(p)->t->moby : (p.vu && (vu1::program_hash(p.vu_start >> 12) == kMobyProgram || vu1::program_hash(p.vu_start >> 12) == kMobyClipProgram));
 #else
@@ -3259,7 +3296,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                 pu.tsize[1] = th;
                 ++st_t8_;
             } else if (src->gpu_dirty && !(src->psm == CT24 && (tpsm == 0x1b || tpsm == 0x24 || tpsm == 0x2c)) &&
-                       !(mrp_ && (mrp_shown_fbps_.count(src->fbp) != 0 || mrp_3d_fbps_.count(src->fbp) != 0))) {
+                       !(mrp_ && ((ui_seen_ && src->sx > 0) || mrp_shown_fbps_.count(src->fbp) != 0 || mrp_3d_fbps_.count(src->fbp) != 0))) {
                 // (not a frame buffer the MRP draws: the replica's pixels there are not the picture's -- its 3D is the MRP's
                 // -- and a download waits for the whole GPU; the local memory's are read as they are)
                 // another format: the replica decodes it from the target's pixels (not the 8H / 4HL / 4HH textures inside a 24-bit frame: they
