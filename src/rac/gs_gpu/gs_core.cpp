@@ -333,6 +333,7 @@ private:
     bool tex_drawn(gs::Gs& gs, Rt& rt, std::uint32_t tbp, std::uint32_t tbw, std::uint32_t tpsm, int tw, int th);
     Rt* target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32_t psm, std::uint32_t rows);
     void drop_rt(gs::Gs& gs, std::size_t i);
+    Rt* rewiden(gs::Gs& gs, std::size_t i, std::uint32_t fbw);
     GsImage* depth_for(std::uint32_t zbp, std::uint32_t w, std::uint32_t h);
     void apply_pending(gs::Gs& gs, Rt& rt);
     void refresh_copy(gs::Gs& gs, Rt& rt, int x0, int y0, int x1, int y1);
@@ -983,6 +984,65 @@ void GsCore::drop_rt(gs::Gs& gs, std::size_t i) {
     rts_.erase(rts_.begin() + static_cast<long>(i));
 }
 
+// (extras: GsDeviceExtras::move_regions) the target i taken over by one of another width over the same memory (a blur's steps:
+// 256, 128, 64 pixels wide at one block): a GS page (64 pixels wide) holds the same pixels whatever the frame's width, only its
+// place in the frame changes, so the pages are moved from image to image, the widened view's margins with them, and what the GPU
+// drew stays on the GPU -- no download, no wait. nullptr: not this case (drop_rt's way then; always without extras)
+Rt* GsCore::rewiden(gs::Gs& gs, std::size_t i, std::uint32_t fbw) {
+    if (ex_ == nullptr || mrp_) return nullptr;
+    Rt& o = *rts_[i];
+    const std::uint32_t ow = o.fbw, nw = fbw, ph = o.page_rows();
+    if (!o.gpu_dirty || ow == 0 || nw == 0 || o.rows == 0 || o.snap != nullptr) return nullptr;
+    const std::uint32_t pages = o.rows / ph * ow, rows = (pages + nw - 1) / nw * ph;
+    if (rows > kRtRows) return nullptr;
+    const std::uint32_t lo = o.hi(), hi = o.lo() + rows / ph * nw * 8192;  // (the new last row's pages the old frame did not have)
+    for (std::size_t k = 0; k < rts_.size(); ++k)
+        if (k != i && rts_[k]->rows != 0 && rts_[k]->lo() < std::max(hi, o.hi()) && rts_[k]->hi() > std::min(lo, o.lo())) return nullptr;
+    auto n = std::make_unique<Rt>();
+    n->fbp = o.fbp;
+    n->fbw = nw;
+    n->psm = o.psm;
+    const std::uint32_t sc = static_cast<std::uint32_t>(scale_);
+    n->mx = margin(nw);
+    const std::uint32_t iw = (nw * 64 + 2 * n->mx) * sc;
+    n->color = dev_->make_image(GsImageKind::Target, iw, kRtRows * sc);
+    n->copy = n->color != nullptr ? dev_->make_image(GsImageKind::Copy, iw, kRtRows * sc) : nullptr;
+    if (n->copy == nullptr) {
+        destroy_image(n->color);
+        return nullptr;
+    }
+    std::vector<GsRect> from, at;
+    for (std::uint32_t p = 0; p < pages;) {
+        const std::uint32_t run = std::min({ow - p % ow, nw - p % nw, pages - p});  // (side by side in both)
+        from.push_back({static_cast<std::int32_t>((o.mx + p % ow * 64) * sc), static_cast<std::int32_t>(p / ow * ph * sc), run * 64 * sc, ph * sc});
+        at.push_back({static_cast<std::int32_t>((n->mx + p % nw * 64) * sc), static_cast<std::int32_t>(p / nw * ph * sc), run * 64 * sc, ph * sc});
+        p += run;
+    }
+    if (pp_rt_ == &o) pp_end();
+    flush_batch();
+    end_rendering();
+    apply_pending(gs, o);
+    n->rows = rows;
+    // (the rows as the memory holds them first -- the margins black --, the old target's pages moved over them)
+    if (hi > lo) mem_from_local(gs, lo, hi);
+    n->pend_lo = 0, n->pend_hi = rows;
+    apply_pending(gs, *n);
+    if (!ex_->move_regions(o.color, n->color, from, at)) {
+        destroy_image(n->color);
+        destroy_image(n->copy);
+        return nullptr;
+    }
+    // (the rows drawn: those the drawn pages are in now)
+    n->gpu_dirty = true;
+    n->gd_lo = o.gd_lo / ph * ow / nw * ph;
+    n->gd_hi = std::min(rows, (((o.gd_hi + ph - 1) / ph * ow - 1) / nw + 1) * ph);
+    if (cur_rt_ == &o) cur_rt_ = nullptr;
+    trash(o.color);
+    trash(o.copy);
+    rts_[i] = std::move(n);
+    return rts_[i].get();
+}
+
 Rt* GsCore::target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32_t psm, std::uint32_t rows) {
     Rt* rt = nullptr;
     for (std::size_t i = 0; i < rts_.size(); ++i) {
@@ -991,7 +1051,8 @@ Rt* GsCore::target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32
         if (r.fbw == fbw && is16(r.psm) == is16(psm)) {
             rt = &r;
         } else {  // the same memory as another frame: its pixels to the local memory, the new target takes them from there
-            drop_rt(gs, i);
+            if (r.psm == psm) rt = rewiden(gs, i, fbw);  // (extras: its pages moved on the GPU instead)
+            if (rt == nullptr) drop_rt(gs, i);
         }
         break;
     }
