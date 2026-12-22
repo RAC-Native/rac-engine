@@ -295,7 +295,9 @@ that waits for S2b's region masks.
 - Tests: `tests/net/test_session.cpp` `test_looks`.
 - RAC1's side: `src/game/render/skins.cpp` (`skins::session_frame`).
 
-## Open
+## Pseudo-Rivet, settled 2026-12-22
 
-- Whether the white fur of Anya's Pseudo Rivet is wholly her own painting: until she says so its overlay stays out of every
-  repository. Her other two (Toasty, Faded) are recipes by region with nothing painted in them.
+Its white fur is Anya's variation of the original's tint, so her drawing carries the original's detail and is not shipped.
+The recipe has flat zones of the fur, its light, dark and deep stripes and the nose, a matrix for each and strokes made from
+noise. It is close, not identical: about 14 of 255 off on the fur, 7 on the dark parts, 10 on the light stripes (Toasty and
+Faded: 2 to 3). The three recipes are in rac1's `data/skins/`.
