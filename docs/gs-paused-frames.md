@@ -19,3 +19,21 @@ The copy and corresponding GS bytes belong to the same render target. When the g
 ## Regression checks
 
 Use a scene with fine detail and compare the regions outside the menu to the frozen game after accounting for dimming. Test the MRP and the replica at a scale greater than one. Change menus, resume, move and pause again. Check that the second pause shows the new view. An HD capture must also match the unadorned output on the same frame. RAC2 provides these checks in `tools/test/check_hd_menus.py` and the input in `tools/test/pad_hd_opening.txt` and `tools/test/pad_hd_reopen.txt`.
+
+## Rendering the interface at display resolution
+
+A game can reuse the same buffer for 3D and for a complete 2D screen
+which is later copied onto the display. With native MRP 2D enabled,
+`Hooks::starts_ui_pass` can identify the first primitive over a newly
+uploaded full background. The default is false. Record the decision
+when parsing the upload and carry it with the primitive so a queued
+draw never reads a newer frame's menu state.
+
+Only this intermediate uses the display scale on both axes. It retains
+the existing vertical stretch compensation. The next 3D draw into that
+buffer restores the configured 3D scale. When the dimensions change on
+entry, a matching saved picture can still be restored from its GPU
+snapshot after a single resize. Keep the override off for subimages,
+world effects, partial updates, and interfaces already drawn directly
+onto the display. Setting the game's `MRP_RT_SCALE` environment variable
+selects the previous intermediate path for comparison.
