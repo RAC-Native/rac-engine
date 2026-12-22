@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <random>
 
 #include "check.h"
 
@@ -254,6 +255,56 @@ void test_two_rooms_and_a_move(uint64_t seed) {
     for (auto& x : w.m) CHECK(x.desyncs.empty());
 }
 
+// Keep the same transport, roster and numeric room for every lifetime.
+// Leave the prior admission on the wire when the replacement starts.
+void test_recycled_stream() {
+    World w(77);
+    w.lobby();
+    std::mt19937 rng(0xc0ffee);
+    auto& host = w.m[0];
+    auto& guest = w.m[1];
+    for (uint64_t cycle = 1; cycle <= 1000; ++cycle) {
+        w.net.set_conditions({rng() % 20000, rng() % 8000, 0.02, 0.01});
+        w.enter(host, 1, 0, {0});
+        w.enter(guest, 1, 0, {}, true);
+        host.ls->bind_generation(1, cycle * 2);
+        guest.ls->bind_generation(0, cycle * 2 + 1);
+        CHECK(host.ls->admit(1));
+        CHECK(host.ls->dismiss(1));
+        host.ls->bind_generation(1, 0);
+        CHECK(!host.ls->admit(1));
+        host.ls->release();
+        for (int i = 3 + rng() % 7; i; --i) w.frame();
+        CHECK(guest.ls->waiting());
+        host.ls->bind_generation(1, cycle * 2 + 1);
+        CHECK(host.ls->admit(1));
+        for (int i = 0; i < 300 && (guest.ls->waiting() || !host.ls->holding()); ++i) w.frame();
+        const auto join = host.ls->tick();
+        CHECK(!guest.ls->waiting() && host.ls->holding() && join == guest.ls->tick());
+        *guest.sim = *host.sim;
+        guest.hashes = host.hashes;
+        guest.alive = true;
+        host.ls->release();
+        const auto until = join + 5 + rng() % 12;
+        for (int i = 0; i < 300 && host.ls->tick() < until; ++i) w.frame();
+        CHECK(host.ls->tick() >= until && host.ls->resync());
+        uint32_t t = 0, u = 0;
+        CHECK(host.ls->poll_resync(t));
+        for (int i = 0; i < 300 && (!host.ls->holding() || guest.ls->tick() < t); ++i) w.frame();
+        for (int i = 0; i < 300 && !guest.ls->poll_resync(u); ++i) w.frame();
+        CHECK(u == t && guest.ls->tick() == t && host.ls->tick() == t);
+        CHECK(same_prefix(host.hashes, guest.hashes, t));
+        CHECK(same_prefix(host.hashes, reference({{0}, {1, join}}, t), t));
+        guest.sim->rng ^= rng();  // repair the guest at the held tick
+        *guest.sim = *host.sim;
+        host.ls->release();
+        for (int i = 0; i < 300 && guest.ls->tick() < t + 3; ++i) w.frame();
+        CHECK(same_prefix(host.hashes, guest.hashes, t + 3));
+        CHECK(host.ls->dismiss(1));
+        CHECK(host.desyncs.empty() && guest.desyncs.empty());
+    }
+}
+
 void test_room_needs() {
     World w(9);
     w.lobby();
@@ -273,5 +324,6 @@ int main() {
     for (uint64_t seed : {21ull, 22ull, 23ull}) test_two_rooms_and_a_move(seed);
     generations = true;
     test_two_rooms_and_a_move(24);
+    test_recycled_stream();
     return finish("net_rooms");
 }
