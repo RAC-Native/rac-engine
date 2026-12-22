@@ -5,6 +5,19 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.12 (2026-12-22)
+
+A game's compiled engine is the same; what changes is the code `tools/codegen/mips2cpp.py` generates, when a game generates it again.
+
+- **codegen** (fix): a generated function that writes sp from a register (an alloca, `subu sp,sp,v0`, and its end, `move sp,s8`)
+  moves the EE stack's top with it (`ee_stack_set`, rac/ps2/ee_common.h), so a callee's frame no longer lands in, and clears, the
+  block the function made; the top is put back at each return. An sp far from this stack (the scratchpad's, 0x70003ff0) is left
+  alone. RAC3: about 600 such writes in every level and the front end (Vid-Comic 2's laser beams drawn to the world's origin);
+  it takes the fix when it generates its code again.
+- Deadlocked: one function of its generated boot code has it (0x123b40, `subu sp,sp,v1` .. `move sp,s8`); it changes when its code
+  is generated again, nothing needs it now. RAC1 and RAC2 do not generate their code with this tool.
+- Checked: the engine objects of all four games' descriptions (Linux clang, RAC1 on Windows too) are the same bytes as 0.1.11's.
+
 ## 0.1.11 (2026-12-22)
 
 No game must change but its pin.
