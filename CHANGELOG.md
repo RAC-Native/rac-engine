@@ -5,6 +5,20 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.14 (2026-12-22)
+
+The debug menu's Profiler tab moves into the engine: one copy instead of three.
+
+- **profiler_view** (new module, opt-in): `rac/profiler/view/profiler_view.h`, namespace `rac::prof::view`: `tab()`,
+  `overlay()`, `overlay_wanted()`, drawn with the game's Dear ImGui (its target `imgui`, linked by name). It was each game's
+  `src/_devtools/dev_profiler.cpp` (rac1's, rac3's copy of it, rac2's version with its lanes): built with the game's zones, it
+  draws rac2's lanes with `RAC_PROF_LANES` and rac1's and rac3's main thread and workers without. What else differed is in
+  `Options` (the window's first size, the pacing's name, the short bottleneck lines, the GL object count, the GPU lanes' names,
+  the lane drawn in the graph). `<prefix>PROFILER_OVERLAY=1` and the export names (`rac2_profile_<date>.csv`) stay each game's.
+- RAC2 takes it first. RAC3 and RAC1 keep their own copy for now and move when their open work is in.
+- Checked: the view compiles with rac1's (Linux, Windows), rac3's and rac2's descriptions without a warning; rac2-native builds
+  with it; every other engine object of the five builds (rac1 Linux and Windows, rac2, rac3, Deadlocked) is the same as 0.1.13's.
+
 ## 0.1.13 (2026-12-22)
 
 The engine's findings of the code audit of 2026-12-22. Nothing changes while all goes well; what changes is what a failure does.
