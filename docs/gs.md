@@ -132,7 +132,15 @@ it, and an entry that answers false sends the core the way it goes without extra
 | `move_regions()` | a target retaken at another width over the same memory keeps its pages on the GPU, the margins with them (`rewiden`): a blur's 256, 128, 64 pixel steps | the glow's small frames |
 | `copy_depth()` | the depth read as colour: a game's sprites that write Z >> 8 into a frame's alpha drawn once from the GPU's depth (`depth_to_alpha`; `GsPush::flags` bit 31 for the device's fragment shader) | Orxon's fog |
 | (GS behaviour, behind the extras for now) | T8H textures read from a CT32 frame's copy (its upper bytes the indices, the margins with them: `GsPush::flags` bit 29); FBMSK bits inside a channel kept by the shader from the target's pixel (bit 28, the mask in `GsPush`'s last word; a 16-bit frame's channels its top five bits). Gated on the extras so rac2's drawing stays as it is; a later release can take the gate away once rac2's tours show they change nothing there | the glow, level 2's frame halves |
+| (GS behaviour, behind the extras for now) | a mipmapped primitive with its levels reads its base from the memory, not from a target's copy over it (the target's drawn rows downloaded, decoded again, the levels beside it in the atlas, `mip_atlas`'s `base`); a T8H texture's CLUT inside a target looked up like a T8's | tfrags whose base lies in a frame |
 | (with a scale above 1) | `edge`: a sprite from pixel 0 begins half a pixel earlier, so the pixel's first columns and rows are drawn | the glow's coloured edge |
+
+**The replica's absent levels** (not an extra: a knob of `rac::gs::Gs`, off by default). `set_absent_levels(true)`: a mip
+level whose base is block 0 and is not the last, which is how Deadlocked marks a level it did not stream in, is stood in for
+by the next level's texels repeated (`TexImage::absent`), and a base so marked becomes the primitive's `p.tex`. The core draws
+such a texture from its own pixels, never from a target over block 0 nor through a download (`absent` in `draw_inner`,
+`stretch`). Off, nothing changes; the GS reads the memory. `RAC_ENV("GS_ABSENT")=0` turns it off again (gs_emu's rac3 form
+has the same knob, which Deadlocked's own replica uses).
 
 Not with the MRP's frame (`mrp_`): its targets have their own scale and no margins. No per-axis scale entry: the core's
 `upload_rows` / `read_rows` already take one per axis and Deadlocked draws at one scale.

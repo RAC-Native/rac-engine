@@ -348,7 +348,8 @@ private:
     void pp_end();
     void download(gs::Gs& gs, Rt& rt, std::uint32_t y0 = 0, std::uint32_t y1 = 0xffffffffu);  // rows [y0, y1): whole pages
     GsImage* texture(const gs::TexImage& t);
-    GsImage* mip_atlas(const gs::Primitive& p, std::uint32_t& w, std::uint32_t& h);
+    // (`base`: the level 0 when not p.tex -- extras: a base decoded again from a target's rows)
+    GsImage* mip_atlas(const gs::Primitive& p, std::uint32_t& w, std::uint32_t& h, const gs::TexImage* base = nullptr);
     // (the MRP's full textures, runtime/mrp/texture_assets.h) the exported texture whose mip `mip` the decode `t` is: its
     // levels in one image (mip_atlas's layout), level 0's size, the levels after the first; nullptr: none
     // (`cls`: the world drawn natively, the group's class's texture, world_assets.h -- in place of the one found by the decode's content)
@@ -1016,7 +1017,7 @@ Rt* GsCore::rewiden(gs::Gs& gs, std::size_t i, std::uint32_t fbw) {
     if (rows > kRtRows) return nullptr;
     const std::uint32_t lo = o.hi(), hi = o.lo() + rows / ph * nw * 8192;  // (the new last row's pages the old frame did not have)
     for (std::size_t k = 0; k < rts_.size(); ++k)
-        if (k != i && rts_[k]->rows != 0 && rts_[k]->lo() < std::max(hi, o.hi()) && rts_[k]->hi() > std::min(lo, o.lo())) return nullptr;
+        if (k != i && rts_[k]->rows != 0 && rts_[k]->lo() < hi && rts_[k]->hi() > lo) return nullptr;  // (only its new rows' memory: another target over the old rows lies there already)
     auto n = std::make_unique<Rt>();
     n->fbp = o.fbp;
     n->fbw = nw;
@@ -1467,8 +1468,8 @@ GsImage* GsCore::new_texture(std::uint64_t key, std::uint32_t w, std::uint32_t h
 
 // A mipmapped primitive's levels in one image: the first (mip_lo's) at the left, the next ones to its right, stacked
 // (gs_main.glsl's texel_mip). Keyed by the levels' decodes; replaced ones age out (reclaim_textures).
-GsImage* GsCore::mip_atlas(const gs::Primitive& p, std::uint32_t& w, std::uint32_t& h) {
-    const gs::TexImage& t0 = *p.tex;
+GsImage* GsCore::mip_atlas(const gs::Primitive& p, std::uint32_t& w, std::uint32_t& h, const gs::TexImage* base) {
+    const gs::TexImage& t0 = base != nullptr ? *base : *p.tex;
     std::uint64_t key = t0.id;
     for (int i = 0; i < p.mip_n; ++i) {
         if (!p.mip_tex[i]) return nullptr;
@@ -2543,7 +2544,7 @@ bool GsCore::stretch(const gs::Primitive& p) {
     const std::uint32_t tbw = bits(s.tex0, 14, 6);
     if (bits(s.prim, 4, 1) != 0 && ztex_ == nullptr) {
         if (bits(s.prim, 8, 1) == 0 || tbw == 0 || (1u << std::min(10u, bits(s.tex0, 26, 4))) < tbw * 64) return false;
-        if (p.tex != nullptr && ((p.tex->id >> 62) & 1) != 0) return false;  // (a picture the host made: its own pixels)
+        if (p.tex != nullptr && (((p.tex->id >> 62) & 1) != 0 || p.tex->absent)) return false;  // (a picture the host made, a level stood in for: its own pixels)
         const Rt* src = rt_at(bits(s.tex0, 0, 14) * 256);
         if (src == nullptr || src->mx == 0 || src->fbw != tbw || !src->gpu_dirty) return false;
     }
@@ -2962,11 +2963,23 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         const int tw = 1 << std::min(10u, bits(tex0, 26, 4)), th = 1 << std::min(10u, bits(tex0, 30, 4));
         // (the MRP's sky: its own texture always, p.tex -- the asset's, or the decode of what the game changed --, not a target over its
         // memory: level 22's frame copy is drawn where its sky textures are uploaded)
-        Rt* src = p.clip || ztex_ != nullptr ? nullptr : mrp_source(rt_at(tbp * 256));
+        // (nor a level stood in for one not loaded -- gs::Gs::set_absent_levels --: its own pixels, whatever TEX0 names)
+        const bool absent = p.tex != nullptr && p.tex->absent;
+        Rt* src = p.clip || ztex_ != nullptr || absent ? nullptr : mrp_source(rt_at(tbp * 256));
         if (src != nullptr && src->sx > 0)  // (an MRP target read: its ambient occlusion first)
             if (auto at = mrp_targets_.find(src->fbp); at != mrp_targets_.end() && at->second.rt.get() == src && at->second.ao_due) mrp_ao(at->second);
         // (a texture the replica left to the frame -- p.tex_frame, rc_gpu.cpp's tex_frame --: read from the target's image even in rows
         // the GPU did not draw, which hold the memory's bytes, mem_)
+        // (extras, for now: GS behaviour, docs/gs.md 6.1) a mipmapped primitive with its levels: the GS picks a level per pixel, so
+        // its base is read from the memory -- the target's rows downloaded, decoded again (below) -- and the levels put beside it,
+        // not the target's copy alone (Deadlocked's tfrags: a base at block 0, in a 24-bit frame, its levels elsewhere)
+        bool mip_base = false;
+        if (src != nullptr && ex_ != nullptr && !mrp_ && bits(s.tex1, 2, 3) != 0 && bits(s.tex1, 6, 3) >= 2 && bits(s.tex1, 6, 3) <= 5 &&
+            bits(s.prim, 8, 1) == 0 && p.mip_n > 0) {
+            mip_base = true;
+            for (int i = 0; mip_base && i < p.mip_n; ++i) mip_base = p.mip_tex[i] != nullptr;
+            if (mip_base) src = nullptr;
+        }
         if (src != nullptr && !tex_drawn(gs, *src, tbp, tbw, tpsm, tw, th) && !p.tex_frame) src = nullptr;
         const gs::TexImage* img = p.tex.get();
         bool from_rt = false;
@@ -2982,7 +2995,8 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         if (src != nullptr) {
             const bool one_page = tw <= 64 && th <= 32;  // (a texture inside one page: TBW does not matter)
             const std::uint32_t cbp = bits(tex0, 37, 14), cpsm = bits(tex0, 51, 4);
-            Rt* clut_rt = tpsm == 0x13 ? rt_at(cbp * 256) : nullptr;
+            // (extras: T8H too, below)
+            Rt* clut_rt = tpsm == 0x13 || (ex_ != nullptr && !mrp_ && tpsm == 0x1b) ? rt_at(cbp * 256) : nullptr;
             // (a CLUT inside a target, in rows the GPU did not draw: the local memory's is current)
             // (a CLUT inside a target, in rows the GPU did not draw or the memory's since -- an upload's, applied: the local memory's
             // is current)
@@ -3293,7 +3307,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             redecoded = gs.texture_at_kick(tex0, s.texa);
             img = redecoded.get();
         }
-        if (!from_rt && redecoded == nullptr) {
+        if (!from_rt && redecoded == nullptr && !absent) {
             // a texture that starts outside the targets but runs into one the GPU drew (a T8 texture over a 16-bit render:
             // its pixels as indices): those rows downloaded first, then decoded again
             const bool t32 = tpsm == CT32 || tpsm == CT24 || tpsm == 0x1b || tpsm == 0x24 || tpsm == 0x2c;
@@ -3379,7 +3393,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         static const bool no_mip_env = std::getenv(RAC_ENV("NO_MIP")) != nullptr;
         const bool no_mip = no_mip_env || g_tex_detail.load(std::memory_order_relaxed) >= 1;  // (the debug tools' texture detail)
         const std::uint32_t mmin_m = bits(s.tex1, 6, 3), mxl_m = std::min(bits(s.tex1, 2, 3), 3u);
-        const bool mipped = !from_rt && !no_mip && img == p.tex.get() && mxl_m != 0 && mmin_m >= 2 && mmin_m <= 5 && bits(s.prim, 8, 1) == 0;
+        const bool mipped = !from_rt && !no_mip && img != nullptr && (img == p.tex.get() || (mip_base && img == redecoded.get())) && mxl_m != 0 && mmin_m >= 2 && mmin_m <= 5 && bits(s.prim, 8, 1) == 0;
         bool atlas = false;
         bool full_tex = false;
         std::uint32_t full_tex_more = 0;
@@ -3390,7 +3404,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             const bool full_first = tfrag && mrp_3d && mrp_full();
             if (mipped && p.mip_n > 0 && !full_first) {
                 std::uint32_t aw, ah;
-                ti = mip_atlas(p, aw, ah);
+                ti = mip_atlas(p, aw, ah, img);
                 atlas = ti != nullptr;
             }
             // (the MRP's 3D: the exported texture, every mip, in place of the GS's decode -- a T8 / 8H one with a CT32 CLUT, by
@@ -3414,7 +3428,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
 #endif
             if (ti == nullptr && full_first && mipped && p.mip_n > 0) {
                 std::uint32_t aw, ah;
-                ti = mip_atlas(p, aw, ah);
+                ti = mip_atlas(p, aw, ah, img);
                 atlas = ti != nullptr;
             }
             if (ti == nullptr && img != nullptr) ti = texture(*img);

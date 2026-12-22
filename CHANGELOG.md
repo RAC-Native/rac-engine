@@ -10,7 +10,11 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 - **gs_gpu**: `GsDeviceExtras` (gs_device_extras.h), a game device's additions handed to the core beside it
   (`create_gs_core(device, extras, error)`): the widened view's margins, a target retaken at another width kept on the GPU and
   the depth read as colour; behind the same gate for now, T8H textures in a frame and FBMSK inside a channel (docs/gs.md 6.1). Null, the other overload: the core as before (rac2's objects: only gs_core's
-  changes; its tours on the release's tip).
+  changes; its tours on the release's tip). Behind the same gate, a mipmapped primitive's base read from the memory and a T8H
+  texture's CLUT in a target found as a T8's.
+- **gs**: `Gs::set_absent_levels` (off by default): a mip level not streamed in, its base 0, stood in for by the next level
+  (`TexImage::absent`), drawn by the core from its own pixels (docs/gs.md 6.1). rac2's drawing as before; the replica's
+  objects change (a field and a branch).
 
 ## 0.1.11 (2026-12-22)
 
