@@ -131,6 +131,15 @@ int main(int argc, char** argv) {
         check(hi::device_inputs(back, hi::PadControl::kCross, kbm).front().code == hi::KEY_Z, "the key taken from Cross: Cross gets L2's");
         std::filesystem::remove_all(argv[1], ec);
     }
+    {  // Mouse in Menus: a file from before it On, its line kept, back On with the keyboard and mouse's defaults
+        check(hi::bindings_from_text("mouse_look = 1\n").menu_mouse, "menu_mouse: On unless the file says");
+        hi::Bindings b = hi::bindings_from_text("menu_mouse = 0\n");
+        check(!b.menu_mouse && !hi::bindings_from_text(hi::bindings_to_text(b)).menu_mouse, "menu_mouse 0 read and written");
+        hi::reset_device(b, hi::Device::kPad);
+        check(!b.menu_mouse, "the gamepad's defaults leave it");
+        hi::reset_device(b, hi::Device::kKeyboardMouse);
+        check(b.menu_mouse, "the mouse's put it back");
+    }
     {  // the chat's key: only where a game has a chat, T, changed as the others, and not taken from a control that has T already
         const auto key = [](int code) { return hi::HostInput{hi::InputKind::kKey, code, 1}; };
         const auto chat = [](const hi::Bindings& b) { return b.map[static_cast<std::size_t>(hi::PadControl::kChat)]; };

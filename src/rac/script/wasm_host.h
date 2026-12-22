@@ -6,6 +6,7 @@
 // in that memory, checked against its size before the host reads or writes it (a bad one traps the call, never the game).
 // Deterministic: an interpreter (wasm3), no host clock, no threads, nothing the module can reach but the services given.
 // A first form (a prototype): the services are the game's to give, as HostFn; a game's profile table comes later.
+// Time-limited: a call that runs out of steps (Limits) fails and turns the plugin off.
 // A module opt-in: no game builds it until it names `script` in RAC_GAME_MODULES. Needs the game's target m3 (wasm3).
 
 #include <cstddef>
@@ -57,6 +58,17 @@ struct HostFn {
     void* user = nullptr;
 };
 
+// The time limit (rac/script/wasm_meter.h): a call may run `steps_per_call` steps (about one an instruction, the same count on
+// every machine); one that runs out traps, and the plugin is off from then on: every later call refused, its error naming
+// `name`. The start function, if any, runs at load with `steps_at_load`. 0: no counter put in (the module runs as it came:
+// for tests only).
+struct Limits {
+    std::string name = "the mod";       // (in the messages: the mod's folder)
+    std::uint32_t stack_bytes = 64 * 1024;
+    std::uint64_t steps_per_call = 2'000'000;  // (a few ms in wasm3 on a PC: a frame's callback uses far less)
+    std::uint64_t steps_at_load = 20'000'000;
+};
+
 class WasmPlugin {
 public:
     WasmPlugin();
@@ -66,6 +78,8 @@ public:
 
     // Loads the module (its bytes, kept by the plugin) and links the services it imports; an import the game does not
     // give fails the load (error() says which). `stack_bytes`: the interpreter's stack.
+    bool load(std::vector<std::uint8_t> wasm, const std::vector<HostFn>& services, const Limits& limits);
+    // (the default limits, this stack)
     bool load(std::vector<std::uint8_t> wasm, const std::vector<HostFn>& services, std::uint32_t stack_bytes = 64 * 1024);
     // Whether the module exports `name` (a callback it gives)
     bool has(const char* name) const;
@@ -73,6 +87,10 @@ public:
     // `result` gets its i32 result when it has one.
     bool call(const char* name, const std::vector<std::int32_t>& args = {}, std::int32_t* result = nullptr);
     const std::string& error() const { return error_; }
+    // Whether it ran out of steps and is off (every call refused until the next load)
+    bool off() const;
+    // The steps the last call (or the load's start function) used
+    std::uint64_t steps_used() const;
     // The module's memory (for a host that gives it data, as the save callback's bytes)
     std::uint8_t* memory(std::uint32_t* size) const;
 

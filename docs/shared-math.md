@@ -177,6 +177,11 @@ Level 0 of RAC1, level 1 of the others; `tools/codegen/xmatch.py` or the folded 
 | `quat_rotate` | - | - | 40cbc0 | - |
 | `quat_rotate3` | - | - | 40cbf8 | - |
 | `rotate_about` | - | - | 40cca0 | - |
+| `mat_to_quat` (overlay) | 25cef0 | 314a28 | - | - |
+| `quat_from_axis_sin` (overlay) | - | 3167d8 | - | - |
+| `quat_rotate_product` (overlay) | 25fb78 | 316748 | - | - |
+| `quat_axis_angle` (overlay) | 25d1d0 | 314d18 | - | - |
+| `vec_rotate_axis` (overlay) | 25fc08 | 316820 | - | - |
 | `pose_unpack` | - | 2e43b8 | 40ce20 | - |
 | `pose_lerp` | - | 2e4410 | 40ce78 | - |
 | `Motion::rand_mod` | 257b50 | 3104e8 | 440848 | 58ff08 |
@@ -220,6 +225,10 @@ Level 0 of RAC1, level 1 of the others; `tools/codegen/xmatch.py` or the folded 
 
 Not taken: the DMA to the scratchpad and the delay loop among them, and the integer `abs` and three-way `min`, a line each.
 
+RAC1's and RAC2's overlay helpers (2026-12-22, from RAC2's `src/game/math/vecmath.cpp`) are in their levels' code, not the library:
+`mat_to_quat`, `quat_from_axis_sin`, `quat_rotate_product` (q (v, 0) q*, two products: not `quat_rotate`'s routine), and `Trig<P>::quat_axis_angle`
+and `vec_rotate_axis`. RAC1's addresses are those its `ovl_24_25` names, in level 0, not checked against its image here.
+
 ## How it is checked
 
 `tests/math` calls every function on values it makes up (zeros of both signs, whole numbers, any exponent, angles at and past the ends,
@@ -233,3 +242,6 @@ cmake -S tests/math -B <build> && cmake --build <build> && ctest --test-dir <bui
 The second form runs each original in the EE interpreter on the same memory and compares every buffer and the answer, bit by bit.
 2026-12-16: at least 30,000 calls a routine in each game, none differs. Not compared: operands with exponent 255, where the interpreter does
 not follow the console, counts the originals run away on, and the fourth lane of `vec3_cross_ba`. No game has run on it yet.
+2026-12-22, RAC2 (its core and level 1's overlay as one image from 0x100000, made from the disc by its `tools/recomp/images.py`): 131
+functions, 30,000 calls each, none differs; and RAC2's own `src/game/math/vecmath.cpp`, 32 functions, a million calls each, the same bits as
+these but for operands with exponent 255.

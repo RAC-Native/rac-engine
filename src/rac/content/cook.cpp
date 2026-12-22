@@ -70,7 +70,9 @@ std::string stamp_text(std::uint64_t stamp) {
 
 namespace {
 std::string fill(std::string s, const char* key, const std::string& value) {
-    for (size_t at; (at = s.find(key)) != std::string::npos;) s.replace(at, std::char_traits<char>::length(key), value);
+    // (the search goes on past what was put in: a value that holds the key, a file named "{file}", does not loop)
+    const size_t k = std::char_traits<char>::length(key);
+    for (size_t at = 0; (at = s.find(key, at)) != std::string::npos; at += value.size()) s.replace(at, k, value);
     return s;
 }
 }  // namespace

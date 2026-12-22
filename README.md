@@ -1,19 +1,23 @@
 # rac-engine
 
-This is the shared engine for the native Ratchet & Clank ports: rac1-native-game, rac2-native-game, rac3-native-game, and
-later Deadlocked. Each game keeps its own repository and attaches the engine as a git submodule at `engine/`, pinned to a
-commit. A game moves to a newer engine only after its own gate passes.
+This is the shared engine for the native Ratchet & Clank ports: rac1-native-game, rac2-native-game, rac3-native-game and
+deadlocked-native-game. Each game keeps its own repository and attaches the engine as a git submodule at `engine/`, pinned
+to an engine release (a tag `vX.Y.Z`). A game moves to a newer release only after its own checks pass on it.
 
-**Status (2026-12-14, `engine-1.0` 810eae5).** Stages A0 to A5 have landed: the host modules (pad, audio, platform, io,
-vk, profiler, jobs, verify), the PS2 runtime's interpreters and replicas (`rac::ps2`, with each game's own pieces as
-"forms"), the GS replica's GPU core (`rac::gs`, `rac::gs_gpu`) and the first content, script and editor modules. Online play
-(`rac::net`) lives on the `net` branch and only an earlier part of it is here. Each game pins its own engine commit; the
-list of pins, modules and systems is in [docs/overview.md](docs/overview.md).
+**Status (2026-12-21, v0.1.10).** All four games build on the engine. Besides the host modules (pad, audio, platform, io,
+vk, profiler, jobs, verify), the PS2 runtime (`rac::ps2`, with each game's own pieces as "forms") and the GS replica's GPU
+core (`rac::gs`, `rac::gs_gpu`), it holds the game code the ports share (math, collision, animation, mobys, camera, control
+styles, the pad chooser, the menus' pointer and options, skins), the shared world (`world`), the content, script and editor
+modules, Direct3D 12 beside Vulkan on Windows, and online play (`rac::net`, opt-in). Pins today: all four games
+v0.1.10. What each release changed is in [CHANGELOG.md](CHANGELOG.md).
+
+**Branches.** All work lands on `dev` (short-lived `feat/*` and `fix/*` branches merge into it); `main` gets `dev` at a
+release of every game. See [docs/branches.md](docs/branches.md).
 
 - [docs/overview.md](docs/overview.md): **start here.** How the engine and the four games fit together: what a game
   describes, the modules and who uses them, what is shared and what is not, and how rendering, sound, memory, saves,
   input, online play and mods work.
-- [docs/README.md](docs/README.md): every document, for players and for developers, with the branch it is on.
+- [docs/README.md](docs/README.md): every document, for players and for developers.
 - [docs/compat.md](docs/compat.md): for each game, the engine commit its gate last passed on.
 
 - [docs/DESIGN.md](docs/DESIGN.md): the layout, how a game plugs in, the build integration, versioning and compatibility, the
@@ -33,8 +37,10 @@ src/rac/<module>/           one module per directory, <rac/<module>/...>, target
                               ps2                                                         PS2 runtime (EE, VU, IOP, GS, disc, movie; forms/)
                               gs, gs_gpu                                                  GS replica's GPU core (rac2, Deadlocked)
                               content, script, edit                                       mods, scripts, the level editor's core
-                              net                                                         online play (fuller on the `net` branch)
-                              engine                                                      shared game code (stage D; empty for now)
+                              math, collision, anim, moby, level, scene, sound, movie     shared game code and native systems
+                              control, input, ui, skin, world, formats                    styles, menus, skins, the shared world, file formats
+                              net                                                         online and LAN play (opt-in)
+                              engine                                                      shared game code (stage D; a placeholder)
 tools/checks/game_names.py  no game names in the engine's code (comments left out; a game's gate runs it)
 tools/inventory/            inventory.sh: the shared / diverged table between two repos at pinned commits (read only)
 tools/behav_trace/verify_trace.py  compares, digests and sums up the games' behaviour traces (R1BT, R1BD)
@@ -59,6 +65,6 @@ tools/inventory/inventory.sh ~/progetti/rac2-native-game <rac2 commit> ~/progett
 
 ## Licence
 
-MIT, as rac1-native-game and rac3-native-game ([LICENSE](LICENSE), copied from them), holder Daino Selvatico (decided
-2026-11-29, docs/DESIGN.md section 11). rac2-native-game keeps its own licence for its own code; the parts that come from it
+MIT, as every RAC-Native game ([LICENSE](LICENSE)). Holder: RAC-Native contributors ([CREDITS.md](CREDITS.md)), next to
+the earlier line for Daino Selvatico (decided 2026-11-29, docs/DESIGN.md section 11; organization added 2026-12-21). rac2-native-game keeps its own licence for its own code; the parts that come from it
 are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

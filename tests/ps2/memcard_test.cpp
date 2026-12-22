@@ -18,6 +18,7 @@ std::string disc_boot_elf_path() { return "/nonexistent"; }
 namespace rac::platform {  // what memcard.cpp calls of the platform
 fs::path data_dir() { return {}; }
 std::FILE* open_file(const fs::path& p, const char* mode) { return std::fopen(p.c_str(), mode); }
+bool sync_file(std::FILE* f) { return std::fflush(f) == 0; }
 bool local_time(std::time_t t, std::tm* out) { return localtime_r(&t, out) != nullptr; }
 }  // namespace rac::platform
 using namespace RAC_PS2_NS;
@@ -92,6 +93,22 @@ int main(int, char** argv) {
     CHECK(text(card / "OWN/A")[0] == 'X');
     CHECK((mc_mkdir(0, 0, name("/OTHER2")), result()) == 0);
     CHECK(fs::exists(card / "OTHER2"));
+
+    // a write the host cannot make (the directory read-only): the game hears of it, the card and the file keep the old data
+    fd = open("/OWN/A", 2);
+    fs::permissions(card / "OWN", fs::perms::owner_read | fs::perms::owner_exec);
+    ee_write<uint8_t>(kBuf, 'Y');
+    CHECK((mc_write(fd, kBuf, 1), result()) == -5);
+    CHECK(mc_card_get("OWN/A")[0] == 'X' && mc_card_get("OWN/A").size() == 3000);
+    CHECK(text(card / "OWN/A")[0] == 'X');
+    std::vector<uint8_t> got;
+    CHECK(open("/OWN/NEW", 0x203) == -5 && !mc_card_file_read("OWN/NEW", got));
+    CHECK((mc_mkdir(0, 0, name("/OWN/DIR")), result()) == -5 && open("/OWN/DIR/F", 0x203) == -4);
+    CHECK(!mc_card_file_write("OWN/A", {'Z'}) && mc_card_get("OWN/A")[0] == 'X');
+    fs::permissions(card / "OWN", fs::perms::owner_all);
+    mc_close(fd), result();
+    // names the host would read as its own paths
+    CHECK(open("/OWN/a\\b", 0x203) == -4 && open("/C:x", 0x203) == -4);
 
     // inserted again: only its own
     mc_card_insert(card.string());
