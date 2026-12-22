@@ -5,10 +5,16 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
-## Unreleased
+## 0.1.16 (2026-12-22)
+
+True black for OLED screens.
 
 - **vk**, **d3d12** (`scaled_scene_begin`): the render-scale target cleared to black (0, 0, 0), not a dark navy (0.02, 0.02,
-  0.04): RAC1's in-game black was lit on an OLED. Only RAC1 calls it today.
+  0.04): RAC1's in-game black was lit on an OLED. Only RAC1 calls it today (RAC3 builds the file and never calls it).
+- Checked in RAC1 (with its own clear made black, rac1 fix/true-black), a 4:3 picture in a 1280x720 window, before and
+  after, 4 shots each: OpenGL, the bars' 230,400 pixels went from (5, 5, 10) to (0, 0, 0) and nothing else changed;
+  Vulkan at 75 % render scale, the same, plus the picture's two edge columns a side, where the upscale blends in the
+  clear colour, darker by 9 at most.
 
 ## 0.1.15 (2026-12-22)
 
