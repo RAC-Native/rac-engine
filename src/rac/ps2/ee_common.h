@@ -44,9 +44,12 @@ inline void ee_stack_free(uint32_t n) {
 // orig: (helper) sp written from a register (a generated function's alloca, `subu sp,sp,v0`, and its end, `move sp,s8`): the
 // stack's top follows it, so that a callee's frame is not taken from the block the function made for itself (a callee's frame
 // there, cleared at its end, left the block zero: a laser's beam drawn to the world's origin, RAC3's level 33); a block given
-// back is cleared, as a frame is
+// back is cleared, as a frame is. A generated function that writes sp from a register puts the top back where its frame left it
+// before it returns (its end may give the block back by another instruction, or not at all)
 inline void ee_stack_set(uint32_t sp) {
     uint32_t& top = ee_stack_ptr();
+    // (an sp elsewhere, the scratchpad's stack some routines run on (0x70003ff0) or a register's other use, is not this stack's)
+    if (sp > 0x02000000u - 0x1000u || sp + 0x200000u < top || sp > top + 0x200000u) return;
     while (top < sp) {
         const uint32_t k = std::min(sp - top, 0x1000u - (top & 0xfffu));
         std::memset(ee_ram_ptr_write(top, k), 0, k);
