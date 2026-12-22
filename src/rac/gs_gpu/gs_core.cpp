@@ -229,6 +229,7 @@ struct TexEntry {
 class GsCore final : public GsRenderer {
 public:
     explicit GsCore(std::unique_ptr<GsDevice> dev) : dev_(std::move(dev)) {}
+    GsCore(std::unique_ptr<GsDevice> dev, GsDeviceExtras* ex) : dev_(std::move(dev)), ex_(ex) {}
     ~GsCore() override;
     bool init(std::string& error);
 
@@ -580,6 +581,7 @@ private:
     void publish(Present* p, std::uint32_t w, std::uint32_t h);
 
     std::unique_ptr<GsDevice> dev_;
+    GsDeviceExtras* ex_ = nullptr;  // (the device's extras, gs_device_extras.h: null, none -- every path that uses them asks)
     GsCaps caps_;
     const char* tag_ = "gs";
     int scale_ = 1;
@@ -4647,6 +4649,12 @@ bool GsCore::picture(GpuPicture& out) {
 
 std::unique_ptr<GsRenderer> create_gs_core(std::unique_ptr<GsDevice> device, std::string& error) {
     auto gs = std::make_unique<GsCore>(std::move(device));
+    if (!gs->init(error)) return nullptr;
+    return gs;
+}
+
+std::unique_ptr<GsRenderer> create_gs_core(std::unique_ptr<GsDevice> device, GsDeviceExtras* extras, std::string& error) {
+    auto gs = std::make_unique<GsCore>(std::move(device), extras);
     if (!gs->init(error)) return nullptr;
     return gs;
 }
