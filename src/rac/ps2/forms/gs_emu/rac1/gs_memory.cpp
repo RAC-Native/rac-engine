@@ -756,6 +756,19 @@ void LocalMemory::undo_restore() {
     vundo_.clear();
 }
 
+bool LocalMemory::exchange_bytes(Snapshot& other) {
+    wr_open_ = false;
+    return other.exchange(vram_, [this](size_t a, size_t n) {
+        note_change(static_cast<uint32_t>(a), static_cast<uint32_t>(n));
+    }, [this](TransferState& transfer) {
+        wr_open_ = false;
+        std::swap(xfer_, transfer.on);
+        std::swap(xx_, transfer.xx);
+        std::swap(xy_, transfer.xy);
+        xpend_.swap(transfer.pend);
+    });
+}
+
 void LocalMemory::set_bytes(const std::vector<uint8_t>& b) {
     constexpr size_t kPiece = 256;
     for (size_t a = 0; a + kPiece <= vram_.size() && a + kPiece <= b.size(); a += kPiece) {

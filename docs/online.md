@@ -1156,3 +1156,23 @@ tick counter's readings vary on that console. What it means:
 - **The rule for the games**: a game on the Wii U hosts only LAN and local games. An internet game, through the directory or
   a relay, is hosted by a PC; the Wii U joins it. Adding a real source later (an IOSU call opened to the PPC, if one is found)
   changes only `random_bytes`.
+
+### Opt-in stream incarnations and staged transfers
+
+Games negotiating a matching application capability can set
+`LockstepConfig::generations`. Bind a distinct nonzero value on both ends
+of each leader/member link before sending state or admitting that member.
+Joining a running session then requires explicit `admit`. The normal room
+envelope gains a 64-bit link generation, including for room zero. Unbound
+traffic and delayed records from previous bindings are discarded. Applications
+must fence their own reliable messages with the same identity and revoke the
+binding on cancellation. Existing games use the previous admission and wire
+formats by default.
+
+`TransferWindow` and `TransferBuffer` in `rac/net/transfer.h` are optional.
+Send the offset and total with each ordered slice and acknowledge the next
+offset at the final receiver. Limit each recipient to four 48 KiB slices
+outstanding. Send decisions independently from this queue.
+`StateJournal::stage` validates every block before installation. At the
+game fence swap once to install, retain through the decision, then discard
+on commit or swap again on abort. The game owns validation of non-page state.

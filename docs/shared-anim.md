@@ -54,3 +54,7 @@ cmake -S tests/anim -B <build> && cmake --build <build> && ctest --test-dir <bui
 
 RAC3 runs on it since 2026-12-17 (its `src/perf/pose.h`): on 11 levels 543,382 poses of the running game with the same matrices, the behaviour
 traces and the pictures as before; 0.4 to 0.7 microseconds a pose (13 to 22 joints) against 3 to 5.3 of its hand port.
+
+RAC2 runs on it since 2026-12-22 (its `src/game/ovl/moby_joints.cpp`, `moby_pose`, out = the scratchpad): 587,607 poses of four tours side by
+side with its hand port, every matrix the same; with its skinning on, the chains the skinning writes as before (no read of the pose's
+leftovers: only VU0's working quadwords differ), the behaviour traces and the pictures the same.

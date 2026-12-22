@@ -187,7 +187,7 @@ void init_memory() {
             file.seekg(ph[1], std::ios::beg);
             const u32 segment_vaddr = ph[2];
             const u32 segment_size = ph[4];
-            if (segment_vaddr + segment_size <= RAM_SIZE) {
+            if (segment_vaddr <= RAM_SIZE && segment_size <= RAM_SIZE - segment_vaddr) {  // (no sum that wraps: a damaged file)
 #if defined(RAC_PS2_EE_WORDS_BE) && RAC_PS2_EE_WORDS_BE
                 std::vector<char> seg(segment_size);
                 file.read(seg.data(), segment_size);
@@ -724,7 +724,7 @@ void init_memory() {
             file.seekg(ph[1], std::ios::beg);
             const u32 segment_vaddr = ph[2];
             const u32 segment_size = ph[4];
-            if (segment_vaddr + segment_size <= RAM_SIZE) {
+            if (segment_vaddr <= RAM_SIZE && segment_size <= RAM_SIZE - segment_vaddr) {  // (no sum that wraps: a damaged file)
 #if defined(RAC_PS2_EE_WORDS_BE) && RAC_PS2_EE_WORDS_BE
                 std::vector<char> seg(segment_size);
                 file.read(seg.data(), segment_size);

@@ -2590,7 +2590,7 @@ void scaled_scene_begin(int /*win_w*/, int /*win_h*/, int bw, int bh) {
     rt.height = g_ctx.scaled_color.height;
 
     g_ctx.scaled_active = true;
-    const float clear_col[4] = {0.02f, 0.02f, 0.04f, 1.0f};
+    const float clear_col[4] = {0.0f, 0.0f, 0.0f, 1.0f};  // (true black: the frame's edges and gaps nothing draws)
     set_viewport(0, 0, bw, bh);
     push_target(rt, true, clear_col, true, 1.0f, true, 0);
 }
@@ -2930,11 +2930,19 @@ RingAlloc alloc_ring(VkDeviceSize size, VkDeviceSize alignment) {
     }
     // Overflow allocation queued for deferred deletion
     GpuBuffer overflow{};
-    create_buffer(size,
-                  VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
-                      VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                      VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, overflow, true);
+    if (!create_buffer(size,
+                       VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                           VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                           VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, overflow, true) ||
+        overflow.mapped == nullptr) {
+        // (the video memory used up: a null range, which the callers skip, said once)
+        static bool said = false;
+        if (!said) std::fprintf(stderr, "[vk] no memory for %llu bytes of frame data: some of the frame is not drawn\n", static_cast<unsigned long long>(size));
+        said = true;
+        if (overflow.buffer != VK_NULL_HANDLE) f.deferred_buffers.push_back(overflow);
+        return RingAlloc{};
+    }
     RingAlloc res{overflow.buffer, 0, overflow.mapped};
     f.deferred_buffers.push_back(overflow);
     return res;
@@ -3200,6 +3208,10 @@ void upload_image_2d(GpuImage& img, const void* data, size_t byte_size, int x, i
         const int dz = prof::detail_on() ? prof::begin(prof::kGpuUpload) : -1;
         end_rendering();
         RingAlloc stage = alloc_ring(byte_size, 16);
+        if (stage.ptr == nullptr) {  // (no memory left for it: the image keeps what it had)
+            prof::end(dz);
+            return;
+        }
         std::memcpy(stage.ptr, data, byte_size);
         transition_image(g_ctx.cmd, img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkBufferImageCopy copy{};
