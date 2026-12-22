@@ -16,6 +16,19 @@ rises when a game has to change to follow (a header, a knob, a module's contract
   (`TexImage::absent`), drawn by the core from its own pixels (docs/gs.md 6.1). rac2's drawing as before; the replica's
   objects change (a field and a branch).
 
+## 0.1.19 (2026-12-22)
+
+Codex's networking for RAC1's online play (branch feat/net-player-protection), all opt-in: no other game changes.
+
+- **net**: explicit admission with link generations, bounded transfers and reversible strict page imports; a session leader
+  may dismiss one peer without closing room zero; per-recipient reports of a failed reliable broadcast; unanimous decisions
+  keyed by stream sequence and tick (travel, destination); tick-based invitations with a fixed set of eligible players;
+  scene authority apart from its audience, one actor and audience across a multi-object interaction; player contacts
+  sampled before shared trigger effects, in player order; a trail of settled poses for a safe respawn.
+- **ps2**: private GS snapshots shared across forms (a private menu over live play), RAC1's GS pages and pending transfer
+  exchanged between them; local playback mode on the listening mirror.
+- Tests: tests/net (consent, pad latency, lockstep pacing at three RTTs, 1,000 recycled room streams), gs_snapshot_test.
+
 ## 0.1.18 (2026-12-22)
 
 The enhanced graphics into the engine: the plan, and its first step.

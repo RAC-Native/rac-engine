@@ -58,6 +58,9 @@ struct LockstepConfig {
     // advance() sends what was submitted before it at once (online.md 9.31), for a game that submits and then advances in its
     // frame; false: at the next updates, as before (rollback's, which advances inside its update)
     bool send_at_once = false;
+    // Opt in on both machines. The game negotiates a fresh nonzero link
+    // generation before admission, even for a recycled slot in the same room.
+    bool generations = false;
 };
 
 // a member's slots joined the stream at `tick` (drop-in): its records are zeros before it, its own from it, on every machine
@@ -127,6 +130,10 @@ public:
     // from its first missing tick, as a member leaving the session). The moving member makes a new Lockstep for the room it
     // enters (room_join) and drops the old one. false: not the room's host, or nothing to do
     bool admit(uint8_t member);
+    void bind_generation(uint8_t member, uint64_t generation);
+    uint64_t generation(uint8_t member) const;
+    // Generation-bound streams can also evict from room zero without
+    // ending the session. The caller decides when to release the hold.
     bool dismiss(uint8_t member);
     uint8_t room() const { return config_.room; }
 
@@ -142,6 +149,7 @@ public:
     const LockstepStats& stats() const { return stats_; }
 
 private:
+    std::map<uint8_t, uint64_t> generations_;
     static constexpr uint32_t kNoHold = 0xffffffffu;
     struct Remote {         // the host's view of a guest
         uint8_t member;

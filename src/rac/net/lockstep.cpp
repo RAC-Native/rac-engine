@@ -34,18 +34,33 @@ constexpr uint32_t kAhead = 4096;  // ticks accepted ahead of the first one miss
 
 }  // namespace
 
+void Lockstep::bind_generation(uint8_t member, uint64_t value) {
+    if (!config_.generations) return;
+    if (value) generations_[member] = value;
+    else generations_.erase(member);
+}
+uint64_t Lockstep::generation(uint8_t member) const {
+    const auto it = generations_.find(member);
+    return it == generations_.end() ? 0 : it->second;
+}
+
 bool Lockstep::send_(uint8_t to, Channel channel, uint32_t type, const void* data, size_t size) {
-    if (config_.room == 0) return session_.send(to, channel, type, data, size);
+    if (!config_.generations && config_.room == 0) return session_.send(to, channel, type, data, size);
     std::vector<uint8_t> body;
     Writer w(body);
     w.u8(config_.room);
     w.u8(static_cast<uint8_t>(type));
+    if (config_.generations) {
+        const auto id = generation(to);
+        if (!id) return false;
+        w.u64(id);
+    }
     w.bytes(data, size);
     return session_.send(to, channel, kRoom, body.data(), body.size());
 }
 
 bool Lockstep::send_all(Channel channel, uint32_t type, const void* data, size_t size) {
-    if (config_.room == 0) return session_.send(kAllMembers, channel, type, data, size);
+    if (!config_.generations && config_.room == 0) return session_.send(kAllMembers, channel, type, data, size);
     bool any = false;  // (a room's host: to each member of the room, not the session's others)
     for (const Remote& rm : remotes_)
         if (!rm.gone && rm.member != kNoMember) any = send_(rm.member, channel, type, data, size) || any;
@@ -66,7 +81,7 @@ Lockstep::Lockstep(Session& session, LockstepConfig config)
     slots_ = std::max(slots_, config_.capacity);
     if (slots_ > kMaxPlayers) error_ = "more than 64 slots";  // (a tick's slots are the bits of a u64)
     if (session_.joined_running() && config_.capacity == 0) error_ = "drop-in needs LockstepConfig::capacity";
-    if (slots_ * config_.input_size + 16 > kMaxMessageSize) error_ = "a tick's inputs do not fit one message";
+    if (slots_ * config_.input_size + 16 + (config_.generations ? 10 : 0) > kMaxMessageSize) error_ = "a tick's inputs do not fit one message";
     for (const SessionPlayer* p : r.of_member(session_.member())) local_slots_.push_back(p->slot);
     if (local_slots_.empty() && !host_) error_ = "this machine has no player in the table";
     if (config_.lead < config_.delay) config_.lead = config_.delay;
@@ -195,7 +210,7 @@ void Lockstep::send_early() {
                 std::memcpy(rec.data() + size, r, n);
                 size += n;
             }
-        if (body.size() + 8 + size > kMaxMessageSize) break;
+        if (body.size() + 8 + size + (config_.generations ? 10 : 0) > kMaxMessageSize) break;
         w.u64(mask);
         w.bytes(rec.data(), size);
         ++count;
@@ -404,7 +419,8 @@ void Lockstep::member_joined(uint8_t member) {
 }
 
 bool Lockstep::admit(uint8_t member) {
-    if (!host_ || !valid() || config_.room == 0 || member == session_.member() || session_.roster().of_member(member).empty())
+    if (config_.generations && (!generation(member) || !config_.capacity)) return false;
+    if (!host_ || !valid() || (!config_.generations && config_.room == 0) || member == session_.member() || session_.roster().of_member(member).empty())
         return false;
     for (const Remote& rm : remotes_)
         if (rm.member == member && !rm.gone) return false;  // (already in)
@@ -413,7 +429,7 @@ bool Lockstep::admit(uint8_t member) {
 }
 
 bool Lockstep::dismiss(uint8_t member) {
-    if (!host_ || !valid() || config_.room == 0) return false;
+    if (!host_ || !valid() || (config_.room == 0 && !config_.generations)) return false;
     bool any = false;
     for (Remote& rm : remotes_)
         if (rm.member == member && !rm.gone) {
@@ -421,7 +437,10 @@ bool Lockstep::dismiss(uint8_t member) {
             rm.gone_from = rm.next_needed;  // (as a member that left the session: zeros from its first missing tick)
             any = true;
         }
-    if (any) host_complete();
+    if (any) {
+        bind_generation(member, 0);
+        host_complete();
+    }
     return any;
 }
 
@@ -455,7 +474,15 @@ void Lockstep::update(uint64_t now) {
         if (e.kind == SessionEvent::Kind::kMessage && e.type >= kFirstServiceMessageType &&
             e.type <= kLastLockstepMessageType) {  // (24 .. 27, Progress's, go on to the game: progress.h)
             if (!valid()) continue;
-            if (config_.room == 0) {
+            if (config_.generations) {
+                if (e.type != kRoom || e.data.size() < 10 || e.data[0] != config_.room) continue;
+                Reader header(e.data.data() + 2, 8);
+                const auto id = header.u64();
+                if (!id || id != generation(e.member)) continue;
+                e.type = e.data[1];
+                e.data.erase(e.data.begin(), e.data.begin() + 10);
+                if (e.type >= kFirstServiceMessageType && e.type < kRoom) on_message(e);
+            } else if (config_.room == 0) {
                 if (e.type != kRoom) on_message(e);  // (another machine's room: not this stream)
             } else if (e.type == kRoom && e.data.size() >= 2 && e.data[0] == config_.room) {
                 SessionEvent inner = e;  // (the room's own: unwrapped; any other room's, or the session's stream, dropped)
@@ -465,7 +492,8 @@ void Lockstep::update(uint64_t now) {
             }
             continue;
         }
-        if (e.kind == SessionEvent::Kind::kMemberJoined && host_ && valid() && config_.room == 0) member_joined(e.member);
+        if (e.kind == SessionEvent::Kind::kMemberJoined && host_ && valid() && config_.room == 0 && !config_.generations) member_joined(e.member);
+        if (e.kind == SessionEvent::Kind::kMemberLeft) bind_generation(e.member, 0);
         if (e.kind == SessionEvent::Kind::kMemberLeft && host_) {
             for (Remote& rm : remotes_)
                 if (rm.member == e.member && !rm.gone) {
@@ -690,7 +718,7 @@ void Lockstep::send_inputs() {
         if (!due) return;
         // this machine's records from the first the host lacks, as many as fit
         const size_t each = local_slots_.size() * n;
-        const uint32_t room = static_cast<uint32_t>((kMaxMessageSize - 10) / each);
+        const uint32_t room = static_cast<uint32_t>((kMaxMessageSize - 10 - (config_.generations ? 10 : 0)) / each);
         const uint32_t first = host_acked_;
         const uint32_t count = std::min(input_tick_ - first, room);
         Writer w(body);
@@ -705,7 +733,7 @@ void Lockstep::send_inputs() {
         return;
     }
     const size_t each = slots_ * n;
-    const uint32_t room = static_cast<uint32_t>((kMaxMessageSize - 10) / each);
+    const uint32_t room = static_cast<uint32_t>((kMaxMessageSize - 10 - (config_.generations ? 10 : 0)) / each);
     for (const Remote& rm : remotes_) {
         if (rm.gone || !due) continue;
         body.clear();

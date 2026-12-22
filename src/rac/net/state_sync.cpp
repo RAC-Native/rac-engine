@@ -107,6 +107,40 @@ std::vector<uint8_t> state_pages_block_packed(const StateSource& s, const std::v
     return body;
 }
 
+bool StateJournal::stage(uint32_t count, const std::vector<std::vector<uint8_t>>& blocks, uint32_t expected) {
+    if (!pages.empty() || expected > count) return false;
+    StateJournal next;
+    for (const auto& block : blocks) {
+        Reader r(block.data(), block.size());
+        const uint32_t flags = r.u32(), n = flags & ~kStatePackedBlock;
+        if (!r.ok() || !n || n > kStatePagesPerBlock || n > expected - next.pages.size()) return false;
+        for (uint32_t i = 0; i < n; ++i) {
+            const uint32_t p = r.u32();
+            const size_t size = (flags & kStatePackedBlock) ? r.u32() : kStatePage;
+            if (!r.ok() || !size || size > kStatePage || size > r.left() || p >= count) return false;
+            auto [it, fresh] = next.pages.try_emplace(p);
+            if (!fresh) return false;
+            auto& dst = it->second;
+            const auto* src = r.take(size);
+            if (size == kStatePage) std::memcpy(dst.data(), src, size);
+            else if (!state_unpack(src, size, dst.data(), dst.size())) return false;
+#if defined(__WIIU__)
+            const auto raw = dst;
+            swap_words(dst.data(), raw.data());
+#endif
+        }
+        if (r.left()) return false;
+    }
+    if (next.pages.size() != expected) return false;
+    pages.swap(next.pages);
+    return true;
+}
+
+void StateJournal::swap(const StateSource& source) {
+    for (auto& [p, page] : pages) std::swap_ranges(page.begin(), page.end(), source.page(p));
+    if (source.import) source.import();
+}
+
 uint32_t state_pages_apply(const StateSource& s, const uint8_t* block, size_t size) {
     if (size < 4) return 0;
     Reader r(block, size);
