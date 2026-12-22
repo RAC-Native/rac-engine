@@ -9,8 +9,11 @@ meant to be barely there: a fringe on the outline and fine strokes along the hai
   the dots where a hair passes (`shells.h`). On the outline the shells are seen from the side and make the fringe, so no
   separate fins are drawn: `shell_count` keeps the shells about a pixel apart and gives none when the hair is under
   0.75 pixels long.
-- **Hairs in the bind pose.** The hairs are random cells in the bind pose's space, each a line along the normal. They stay
-  where they are on the skin in every pose, do not depend on the UV map's scale and cross its seams.
+- **Hairs in the bind pose.** The hairs are random points in a small volume texture (`hair_volume`) repeated over the bind
+  pose's space, not over the UV map: they stay where they are on the skin in every pose and cross the map's seams.
+- **Short hair, few shells.** The triangles are sorted by their longest hair into `kLengthClasses` classes, each drawn with
+  the shells its own hair needs. A face's short hair would else pay for the ears' tufts: on RAC1's hero, close up at
+  5120x1440 on a Radeon 890M, this and the volume took the head's fur from 7.3 ms to about 1.
 - **Locks.** Noise smeared along the hair gathers the hairs into locks of the same height and brightness: fine strokes on
   the skin, small points on the outline.
 - **Colour.** Each hair takes the colour the game's own shader gives that point (texture and light), a little darker at the
@@ -26,11 +29,12 @@ game's pictures.
 ## What a game does
 
 1. Reads a groom and, for each furred class, packs `Groom::at` of every vertex into an attribute of four signed bytes.
-2. Lists the triangles with some hair a second time.
+2. Lists the triangles with some hair a second time, by `length_class`, and makes the hairs' texture from `hair_volume`.
 3. Builds a variant of its model shader with `kVertexGlsl` and `kFragmentGlsl`: the vertex moves by `fur_offset`; the
    fragment is dropped where `fur_coverage` is about zero, before the lighting, and shaded by `fur_tint`.
-4. After all the model's opaque parts, draws the second list `shell_count` times from the skin out, blended, with the depth
-   written. Not after each part: the next part's edge would be hidden behind the see-through edge of its neighbour's shells.
+4. After all the model's opaque parts, draws the second list blended, with the depth written: each class `shell_count` times,
+   all the classes' shells together in the order of their height. Not part by part, nor class by class: the see-through edge
+   of a higher shell would hide a lower one of its neighbour's at the seam.
 
 With the fur off a game builds and draws none of this.
 
