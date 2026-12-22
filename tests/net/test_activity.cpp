@@ -1,7 +1,25 @@
+#include <rac/core/respawn.h>
 #include <rac/core/player_activity.h>
 #include "check.h"
 
 int main() {
+    rac::RespawnTrail<int, 3> trail;
+    auto d = [](int x, int y) { return (x-y)*(x-y); };
+    auto step = [&](int x) { trail.sample(true, x, 2, 2, d); };
+    step(1);
+    trail.sample(false, 40, 2, 2, d);
+    step(2);
+    CHECK(!trail.count);
+    step(3);
+    step(4);
+    CHECK(trail.count == 1 && trail.ground[0] == 3);
+    step(8);
+    step(12);
+    step(16);
+    CHECK(trail.count == 3 && trail.ground[2] == 8);
+    CHECK(trail.nearest(10, d, [](int) { return true; }) == 12);
+    CHECK(trail.nearest(10, d, [](int x) { return x != 12; }) == 8);
+    CHECK(!trail.nearest(10, d, [](int) { return false; }));
     rac::PlayerActivities<unsigned, 4> activities;
     const rac::PlayerId a{0}, b{1};
     const rac::ViewId left{0}, right{1};
