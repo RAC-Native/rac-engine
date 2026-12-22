@@ -122,6 +122,8 @@ std::FILE* open_file(const std::filesystem::path& path, const char* mode) {
     return _wfopen(path.c_str(), widen(mode).c_str());
 }
 
+bool sync_file(std::FILE* f) { return std::fflush(f) == 0 && _commit(_fileno(f)) == 0; }
+
 std::int64_t read_at(std::FILE* f, std::uint64_t offset, void* dst, std::size_t n) {
     const HANDLE h = reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(f)));
     if (h == INVALID_HANDLE_VALUE) return -1;

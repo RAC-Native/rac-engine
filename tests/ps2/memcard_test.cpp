@@ -18,6 +18,7 @@ std::string disc_boot_elf_path() { return "/nonexistent"; }
 namespace rac::platform {  // what memcard.cpp calls of the platform
 fs::path data_dir() { return {}; }
 std::FILE* open_file(const fs::path& p, const char* mode) { return std::fopen(p.c_str(), mode); }
+bool sync_file(std::FILE* f) { return std::fflush(f) == 0; }
 bool local_time(std::time_t t, std::tm* out) { return localtime_r(&t, out) != nullptr; }
 }  // namespace rac::platform
 using namespace RAC_PS2_NS;

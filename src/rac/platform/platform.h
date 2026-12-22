@@ -58,14 +58,17 @@ void fiber_switch(Fiber* from, Fiber* to);
 
 // std::fopen on a path (on Windows a wide path, so any name works).
 std::FILE* open_file(const std::filesystem::path& path, const char* mode);
-// The file written whole: `n` bytes into `path`.tmp, then renamed over `path` (a crash, a full disk or a failed write
-// never leaves half a file: the old one stays). False on any failure. (Standard C++ on both systems: here.)
+// A file's written bytes put on the disk itself (fflush, then fsync / F_FULLFSYNC / _commit): a power cut after it keeps
+// them. False on a failure.
+bool sync_file(std::FILE* f);
+// The file written whole: `n` bytes into `path`.tmp, on the disk (sync_file), then renamed over `path` (a crash, a power cut,
+// a full disk or a failed write never leaves half a file: the old one stays). False on any failure.
 inline bool write_file_replace(const std::filesystem::path& path, const void* data, std::size_t n) {
     std::filesystem::path tmp = path;
     tmp += ".tmp";
     std::FILE* f = open_file(tmp, "wb");
     if (f == nullptr) return false;
-    const bool wrote = n == 0 || std::fwrite(data, 1, n, f) == n;
+    const bool wrote = (n == 0 || std::fwrite(data, 1, n, f) == n) && sync_file(f);
     std::error_code ec;
     if (std::fclose(f) != 0 || !wrote) {
         std::filesystem::remove(tmp, ec);
