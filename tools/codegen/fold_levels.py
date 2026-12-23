@@ -42,6 +42,7 @@ class Function:
 class Unit:
     def __init__(self, level, path):
         self.level = level
+        self.path = path
         with open(path, 'rb') as f:
             self.data = f.read().replace(b'\r\n', b'\n')  # (a unit written on Windows has CRLF lines)
         self.functions, self.others, self.lines = [], [], []
@@ -143,10 +144,32 @@ class Table:
 _G = {}
 
 
-def _pool(jobs):
-    if jobs <= 1 or 'fork' not in multiprocessing.get_all_start_methods():
+def _pool(jobs, groups=None, **state):
+    """n processes for _map, or None for one. Forked where the system forks (they see _G as it is); else (Windows) spawned,
+    each reading the units again from their files (_spawned): `groups` (the shared groups, as `shared` holds them) and
+    `state` are what they need besides. FOLD_START=spawn: spawned anyway (testing)."""
+    if jobs <= 1:
         return None
-    return multiprocessing.get_context('fork').Pool(jobs)
+    method = os.environ.get('FOLD_START') or ('fork' if 'fork' in multiprocessing.get_all_start_methods() else 'spawn')
+    if method == 'fork':
+        return multiprocessing.get_context('fork').Pool(jobs)
+    units = _G['units']
+    where = {id(f): (l, i) for l, u in units.items() for i, f in enumerate(u.functions)}
+    places = [[where[id(f)] for f in g] for g in groups] if groups is not None else None
+    return multiprocessing.get_context('spawn').Pool(jobs, _spawned, ({l: u.path for l, u in units.items()}, places, state))
+
+
+def _spawned(paths, places, state):
+    """A spawned process's _G: the units read again, the groups rebuilt from their places, the rest as given."""
+    units = {l: Unit(l, p) for l, p in paths.items()}
+    _G['units'] = units
+    if places is not None:
+        _G['shared'] = [[units[l].functions[i] for l, i in g] for g in places]
+        for g in _G['shared']:
+            n = state.get('name', {}).get(g[0].name)
+            for f in g:
+                f.group = n
+    _G.update(state)
 
 
 def _map(pool, fn, items, chunk=1):
@@ -289,7 +312,7 @@ def main():
     # (neighbours together: what calls what is mostly near)
     ordered = sorted(shared, key=lambda g: (g[0].level, g[0].address))
     _G['shared'] = ordered
-    pool = _pool(a.jobs)
+    pool = _pool(a.jobs, ordered)
     for g, (sk, members) in zip(ordered, _map(pool, _members, range(len(ordered)), 16)):
         rows = list(zip(*members)) if members[0] else []
         uses = {'K': False, 'F': False}
@@ -434,7 +457,7 @@ void fold_select(int level) {
     bad = checked = 0
     back_f = [{l: r[i] for i, l in enumerate(levels)} for r in F.list]
     _G.update(shared=shared, levels=levels, written=written, name=name, K=K, back_f=back_f)
-    pool = _pool(a.jobs)
+    pool = _pool(a.jobs, shared, levels=levels, written=written, name=name, K=K, back_f=back_f)
     for c, b, msgs in _map(pool, _check, range(len(shared)), 16):
         for m in msgs:
             if bad < 4:
