@@ -5,12 +5,17 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
-## Unreleased
+## 0.1.23 (2026-12-23)
+
+A fix for Deadlocked's debug prints.
 
 - **ps2**: a byte or halfword load or store at a hardware register's address no longer ends the program ("Pointer
   resolution out of bounds"): a store to the EE's SIO transmit register 0x1000f180 (the kernel's kputchar, a game's debug
   print) goes to stderr, any other is said (the first 16) and dropped; a load reads its part of the register's word.
   Deadlocked's level 2 ended this way on 22/12 (a print through 0x128310). Only accesses that used to throw change.
+- Reviewed: only the out-of-line path changes (`rd_slow` / `wr_slow`, the byte and halfword accesses past the RAM's inline
+  path), so the common store costs the same; there, after the scratchpad, `is_hw` is tested before the throwing lookup.
+  Checked: tests/ps2. docs/skins.md: Pseudo-Rivet's recipe.
 
 ## 0.1.22 (2026-12-23)
 
