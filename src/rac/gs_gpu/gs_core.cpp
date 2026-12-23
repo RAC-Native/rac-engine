@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <bitset>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -82,6 +83,7 @@ constexpr int kSlots = kGsSlots;
 constexpr std::size_t kPresent = 3;             // the published pictures' ring
 constexpr std::size_t kPresentMost = 8;         // (its most, its images in use by the window)
 constexpr std::uint32_t kRtRows = 1024;  // a render target's rows (GS pixels)
+constexpr std::uint32_t kVram = 4u << 20;  // the local memory's bytes (512 pages of 8 KB)
 constexpr std::uint32_t kMrpRows = 512;   // an MRP target's (mrp_target)
 constexpr int kMaxScale = 5;            // the resolution's largest multiple (5: 3200 x 2240, 4K's rows covered)
 constexpr std::uint64_t kChunk = 4u << 20;
@@ -207,6 +209,24 @@ struct Rt {
     bool gpu_dirty = false;   // drawn since the local memory last got its pixels
     std::uint32_t gd_lo = 0, gd_hi = 0;  // the rows drawn since then (gpu_dirty: gd_hi > gd_lo)
     std::uint32_t pend_lo = 0, pend_hi = 0;  // rows whose pixels the local memory holds newer (an upload)
+    // the local memory's pages (8 KB, by address / 8192) whose bytes are current only in the image: a draw sets its pages, a reload of
+    // rows from the memory (apply_pending) or a download clears theirs (extras: what a ghost keeps, GsCore::Ghost)
+    std::bitset<512> gpu_pages;
+    void pages_drawn(int x0, int y0, int x1, int y1) {  // (GS pixels, exclusive ends)
+        const std::uint32_t w = std::max(1u, fbw), pr = page_rows();
+        x0 = std::max(x0, 0), y0 = std::max(y0, 0);
+        x1 = std::min(x1, static_cast<int>(w * 64)), y1 = std::min(y1, static_cast<int>(rows));
+        if (x1 <= x0 || y1 <= y0) return;
+        for (std::uint32_t r = static_cast<std::uint32_t>(y0) / pr; r <= static_cast<std::uint32_t>(y1 - 1) / pr; ++r)
+            for (std::uint32_t c = static_cast<std::uint32_t>(x0) / 64; c <= static_cast<std::uint32_t>(x1 - 1) / 64; ++c)
+                if (const std::uint32_t a = (lo() + (r * w + c) * 8192) / 8192; a < 512) gpu_pages.set(a);
+    }
+    void pages_current(std::uint32_t y0, std::uint32_t y1) {  // (rows the memory holds as the image does)
+        const std::uint32_t w = std::max(1u, fbw), pr = page_rows();
+        for (std::uint32_t r = y0 / pr; r < (y1 + pr - 1) / pr; ++r)
+            for (std::uint32_t c = 0; c < w; ++c)
+                if (const std::uint32_t a = (lo() + (r * w + c) * 8192) / 8192; a < 512) gpu_pages.reset(a);
+    }
     // (the destination alpha's top bit, for DATE: a rectangle every pixel of which a sprite wrote an alpha below 128 -- the game's
     // full-screen pass that writes its 3D's alpha --, and the box of the alpha written since that may not be; GS pixels, exclusive ends,
     // empty when x1 <= x0; and inside it the rectangles of the alpha written since that may not be. A DATE draw passing on the top bit
@@ -240,6 +260,7 @@ public:
                 std::uint32_t h) override;
     void store(gs::Gs& gs, std::uint32_t bp, std::uint32_t bw, std::uint32_t psm) override;
     void sync_all(gs::Gs& gs) override {
+        settle(gs, 0, kVram);
         for (auto& rt : rts_)
             if (rt->gpu_dirty) download(gs, *rt);
     }
@@ -333,7 +354,25 @@ private:
     bool t8_inside(const Rt& rt, std::uint32_t tbp, std::uint32_t tbw, int tw, int th) const;
     bool tex_drawn(gs::Gs& gs, Rt& rt, std::uint32_t tbp, std::uint32_t tbw, std::uint32_t tpsm, int tw, int th);
     Rt* target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32_t psm, std::uint32_t rows);
-    void drop_rt(gs::Gs& gs, std::size_t i);
+    void drop_rt(gs::Gs& gs, std::size_t i, bool ghost = false);
+    // (extras, docs/gs.md 6.1) a CT32 target another one took the memory of, its pixels kept on the GPU: `pages`, those of its pages
+    // whose bytes are current only in its image (Rt::gpu_pages). The blur's and the distortion's buffers take each other's memory
+    // twice a frame, each drawn whole before it is read: the next target over them takes their pages image to image (take_ghosts),
+    // an upload over a whole page makes it the memory's, and a read of the memory itself waits for them (settle).
+    // RAC_ENV("GPU_GHOSTS")=0: downloaded when replaced, as without extras.
+    struct Ghost {
+        std::unique_ptr<Rt> rt;
+        std::bitset<512> pages;
+    };
+    std::vector<Ghost> ghosts_;
+    const char* settle_why_ = "";  // (RAC_ENV("GHOST_TRACE")=n: the first n read-backs said, with this)
+    bool ghosts_on() const;
+    void take_ghosts(gs::Gs& gs, Rt& rt, std::uint32_t lo, std::uint32_t hi);
+    bool settle(gs::Gs& gs, std::uint32_t lo, std::uint32_t hi);
+    void settle_pages(gs::Gs& gs, Ghost& g);
+    void drop_ghosts_empty();
+    void upload_ghosts(gs::Gs& gs, std::uint32_t bp, std::uint32_t bw, std::uint32_t psm, std::uint32_t x, std::uint32_t y, std::uint32_t w,
+                       std::uint32_t h);
     Rt* rewiden(gs::Gs& gs, std::size_t i, std::uint32_t fbw);
     GsImage* depth_for(std::uint32_t zbp, std::uint32_t w, std::uint32_t h);
     void apply_pending(gs::Gs& gs, Rt& rt);
@@ -715,6 +754,7 @@ private:
     std::uint64_t st_fence_us_ = 0, st_lock_us_ = 0;  // (stats) the game thread's waits on the GPU
     std::uint64_t st_frame_decodes_ = 0;  // the textures left to a frame (p.tex_frame) decoded at the draw all the same
     std::uint64_t st_break_[9] = {};
+    std::uint64_t st_ghosts_ = 0, st_ghost_takes_ = 0, st_ghost_settles_ = 0;
     std::uint64_t st_prims_ = 0, st_draws_ = 0, st_tex_up_ = 0, st_copies_ = 0, st_fetches_ = 0, st_t8_ = 0, st_downloads_ = 0, st_rows_up_ = 0;
     std::uint64_t vsyncs_ = 0;
     bool warned_ad_ = false, warned_date_ = false;
@@ -760,6 +800,10 @@ GsCore::~GsCore() {
             destroy_image(t.rt->snap);
         }
         destroy_image(t.depth);
+    }
+    for (Ghost& g : ghosts_) {
+        destroy_image(g.rt->color);
+        destroy_image(g.rt->copy);
     }
     for (auto& [k, t] : texs_) destroy_image(t.img);
     for (auto& [k, v] : tex_pool_)
@@ -994,8 +1038,28 @@ Rt* GsCore::rt_at(std::uint32_t addr) {
     return nullptr;
 }
 
-void GsCore::drop_rt(gs::Gs& gs, std::size_t i) {
+void GsCore::drop_rt(gs::Gs& gs, std::size_t i, bool ghost) {
     Rt& rt = *rts_[i];
+    // (extras: a CT32 target another takes the memory of -- `ghost` -- kept aside on the GPU, Ghost)
+    if (ghost && ghosts_on() && rt.gpu_dirty && rt.psm == CT32 && rt.fbw != 0 && rt.fbp % 32 == 0 && rt.snap == nullptr && !rt.ui_source) {
+        if (pp_rt_ == &rt) pp_end();
+        flush_batch();
+        end_rendering();
+        apply_pending(gs, rt);
+        if (cur_rt_ == &rt) cur_rt_ = nullptr;
+        Ghost g;
+        for (std::uint32_t a = rt.lo() / 8192; a < std::min(rt.hi() / 8192, 512u); ++a)
+            if (rt.gpu_pages.test(a)) g.pages.set(a);
+        if (g.pages.any()) {
+            settle_why_ = "too many ghosts";
+            if (ghosts_.size() >= 8) settle(gs, 0, kVram);
+            g.rt = std::move(rts_[i]);
+            rts_.erase(rts_.begin() + static_cast<long>(i));
+            ghosts_.push_back(std::move(g));
+            ++st_ghosts_;
+            return;
+        }
+    }
     if (rt.gpu_dirty) download(gs, rt);
     if (cur_rt_ == &rt) {
         flush_batch();
@@ -1006,6 +1070,142 @@ void GsCore::drop_rt(gs::Gs& gs, std::size_t i) {
     trash(rt.copy);
     trash(rt.snap);
     rts_.erase(rts_.begin() + static_cast<long>(i));
+}
+
+bool GsCore::ghosts_on() const {
+    static const bool env_off = std::getenv(RAC_ENV("GPU_GHOSTS")) != nullptr && std::atoi(std::getenv(RAC_ENV("GPU_GHOSTS"))) == 0;
+    return ex_ != nullptr && !mrp_ && !env_off;
+}
+
+void GsCore::drop_ghosts_empty() {
+    std::erase_if(ghosts_, [this](Ghost& g) {
+        if (g.pages.any()) return false;
+        trash(g.rt->color);
+        trash(g.rt->copy);
+        return true;
+    });
+}
+
+// The ghosts' pages in [lo, hi) of the memory, new rows of the target `rt` (their bytes the memory's already, pending): into its
+// image, over those rows, image to image; another format's target, or one off a page's start: through the memory
+void GsCore::take_ghosts(gs::Gs& gs, Rt& rt, std::uint32_t lo, std::uint32_t hi) {
+    if (ghosts_.empty() || lo >= hi) return;
+    if (rt.psm != CT32 || rt.fbw == 0 || rt.fbp % 32 != 0 || ex_ == nullptr) {
+        settle_why_ = "another format's target";
+        if (settle(gs, lo, hi)) mem_from_local(gs, lo, hi);
+        return;
+    }
+    const std::uint32_t a0 = std::max(lo, rt.lo()) / 8192, a1 = std::min({(hi + 8191) / 8192, rt.hi() / 8192, 512u});
+    bool hit = false;
+    for (const Ghost& g : ghosts_)
+        for (std::uint32_t a = a0; a < a1 && !hit; ++a) hit = g.pages.test(a);
+    if (!hit) return;
+    if (pp_rt_ == &rt) pp_end();
+    flush_batch();
+    end_rendering();
+    apply_pending(gs, rt);  // (the rows as the memory holds them first, the ghosts' pages over them)
+    const std::uint32_t s = static_cast<std::uint32_t>(scale_);
+    for (Ghost& g : ghosts_) {
+        std::vector<GsRect> from, at;
+        std::uint32_t r0 = 0xffffffffu, r1 = 0;
+        for (std::uint32_t a = a0; a < a1; ++a) {
+            if (!g.pages.test(a)) continue;
+            g.pages.reset(a);
+            const std::uint32_t p = a - g.rt->fbp / 32, q = a - rt.fbp / 32, ow = g.rt->fbw, nw = rt.fbw;
+            // (a page at the frame's edge in both, of one width: its margin with it)
+            const bool same = ow == nw && p % ow == q % nw && g.rt->mx == rt.mx;
+            const std::uint32_t ml = same && p % ow == 0 ? rt.mx : 0, mr = same && p % ow == ow - 1 ? rt.mx : 0;
+            from.push_back({static_cast<std::int32_t>((g.rt->mx + p % ow * 64 - ml) * s), static_cast<std::int32_t>(p / ow * 32 * s), (64 + ml + mr) * s, 32 * s});
+            at.push_back({static_cast<std::int32_t>((rt.mx + q % nw * 64 - ml) * s), static_cast<std::int32_t>(q / nw * 32 * s), (64 + ml + mr) * s, 32 * s});
+            rt.gpu_pages.set(a);
+            r0 = std::min(r0, q / nw * 32), r1 = std::max(r1, q / nw * 32 + 32);
+        }
+        if (from.empty()) continue;
+        ex_->move_regions(g.rt->color, rt.color, from, at);
+        if (!rt.gpu_dirty) rt.gd_lo = r0, rt.gd_hi = r1;
+        rt.gpu_dirty = true;
+        rt.gd_lo = std::min(rt.gd_lo, r0), rt.gd_hi = std::max(rt.gd_hi, r1);
+        ++st_ghost_takes_;
+    }
+    rt.copy_valid = false;
+    rt.a_forget();
+    drop_ghosts_empty();
+}
+
+// The ghosts' pages in [lo, hi) of the memory into it (a wait for the GPU): each ghost hit, all its pages. True: some were
+bool GsCore::settle(gs::Gs& gs, std::uint32_t lo, std::uint32_t hi) {
+    if (ghosts_.empty() || lo >= hi) return false;
+    bool any = false;
+    for (Ghost& g : ghosts_) {
+        bool hit = false;
+        for (std::uint32_t a = lo / 8192; a < std::min((hi + 8191) / 8192, 512u) && !hit; ++a) hit = g.pages.test(a);
+        if (!hit) continue;
+        static const int trace = std::getenv(RAC_ENV("GHOST_TRACE")) != nullptr ? std::atoi(std::getenv(RAC_ENV("GHOST_TRACE"))) : 0;
+        static int traced = 0;
+        if (trace > 0 && traced++ < trace)
+            std::fprintf(stderr, "[%s] ghost of block %x (%u wide) read back for [%x, %x) at vsync %llu, %s\n", tag_, g.rt->fbp, g.rt->fbw * 64, lo, hi,
+                         static_cast<unsigned long long>(vsyncs_), settle_why_);
+        settle_pages(gs, g);
+        any = true;
+    }
+    if (any) drop_ghosts_empty();
+    return any;
+}
+
+// A ghost's pages into the memory, only those: the rows they are in read back, each page written as a 64 x 32 frame of its own
+// (a page holds the same pixels whatever the frame's width); the memory's other bytes left as they are
+void GsCore::settle_pages(gs::Gs& gs, Ghost& g) {
+    Rt& rt = *g.rt;
+    const std::uint32_t p0 = rt.fbp / 32, w = rt.fbw * 64, iw = w + 2 * rt.mx;
+    std::uint32_t r0 = 0xffffffffu, r1 = 0;
+    for (std::uint32_t a = p0; a < std::min(p0 + rt.rows / 32 * rt.fbw, 512u); ++a)
+        if (g.pages.test(a)) r0 = std::min(r0, (a - p0) / rt.fbw), r1 = std::max(r1, (a - p0) / rt.fbw + 1);
+    if (r1 > r0) {
+        pp_end();
+        flush_batch();
+        end_rendering();
+        const std::uint32_t y0 = r0 * 32, y1 = r1 * 32;
+        dev_->read_rows(rt.color, rt.copy, iw, y0, y1, rt_sx(rt), rt_sy(rt), readback_);
+        flush_wait();
+        const auto* px = reinterpret_cast<const std::uint32_t*>(readback_->ptr);
+        MemLock lock(mem_mu_);
+        mem_writes_.fetch_add(1, std::memory_order_acq_rel);
+        std::vector<std::uint32_t> page(64 * 32);
+        for (std::uint32_t a = p0; a < std::min(p0 + rt.rows / 32 * rt.fbw, 512u); ++a) {
+            if (!g.pages.test(a)) continue;
+            const std::uint32_t q = a - p0, r = q / rt.fbw, c = q % rt.fbw;
+            for (std::uint32_t y = 0; y < 32; ++y)
+                std::copy_n(px + static_cast<std::size_t>((r - r0) * 32 + y) * iw + rt.mx + c * 64, 64, page.data() + static_cast<std::size_t>(y) * 64);
+            gs.write_ct32_rect(a * 32, 1, 64, 32, page.data());
+            mem_from_local(gs, a * 8192, a * 8192 + 8192);
+        }
+        ++st_downloads_;
+        ++st_ghost_settles_;
+    }
+    g.pages.reset();
+}
+
+// (extras) an upload over the ghosts' pages: a page it writes whole the memory's from here on; one it writes in part, the ghost's
+// pages into the memory first (settle), the transfer's bytes then over them (the call comes before they are written)
+void GsCore::upload_ghosts(gs::Gs& gs, std::uint32_t bp, std::uint32_t bw, std::uint32_t psm, std::uint32_t x, std::uint32_t y, std::uint32_t w,
+                           std::uint32_t h) {
+    const auto [lo, hi] = gs::transfer_bytes(bp, bw, psm, x, y, w, h);
+    if (hi <= lo) return;
+    bool part = false;
+    for (Ghost& g : ghosts_)
+        for (std::uint32_t a = lo / 8192; a < std::min((hi + 8191) / 8192, 512u); ++a) {
+            if (!g.pages.test(a)) continue;
+            bool whole = false;
+            if (psm == CT32 && bw != 0 && a * 32 >= bp && (a * 32 - bp) % 32 == 0) {
+                const std::uint32_t pg = (a * 32 - bp) / 32, px0 = pg % bw * 64, py0 = pg / bw * 32;
+                whole = x <= px0 && x + w >= px0 + 64 && y <= py0 && y + h >= py0 + 32;
+            }
+            if (whole) g.pages.reset(a);
+            else part = true;
+        }
+    settle_why_ = "an upload over part of a page";
+    if (part) settle(gs, lo, hi);
+    drop_ghosts_empty();
 }
 
 // (extras: GsDeviceExtras::move_regions) the target i taken over by one of another width over the same memory (a blur's steps:
@@ -1048,8 +1248,12 @@ Rt* GsCore::rewiden(gs::Gs& gs, std::size_t i, std::uint32_t fbw) {
     apply_pending(gs, o);
     n->rows = rows;
     // (the rows as the memory holds them first -- the margins black --, the old target's pages moved over them)
-    if (hi > lo) mem_from_local(gs, lo, hi);
-    n->pend_lo = 0, n->pend_hi = rows;
+    // (only the new last row's pages need the memory: the moved pages go over the rest -- unless the margins are black, the whole then)
+    if (hi > lo) {
+        mem_from_local(gs, lo, hi);
+        n->pend_lo = rows - ph, n->pend_hi = rows;
+    }
+    if (n->mx != 0) n->pend_lo = 0, n->pend_hi = rows;
     apply_pending(gs, *n);
     if (!ex_->move_regions(o.color, n->color, from, at)) {
         destroy_image(n->color);
@@ -1060,11 +1264,14 @@ Rt* GsCore::rewiden(gs::Gs& gs, std::size_t i, std::uint32_t fbw) {
     n->gpu_dirty = true;
     n->gd_lo = o.gd_lo / ph * ow / nw * ph;
     n->gd_hi = std::min(rows, (((o.gd_hi + ph - 1) / ph * ow - 1) / nw + 1) * ph);
+    n->gpu_pages = o.gpu_pages;  // (by the memory's address: the same pages)
     if (cur_rt_ == &o) cur_rt_ = nullptr;
     trash(o.color);
     trash(o.copy);
     rts_[i] = std::move(n);
-    return rts_[i].get();
+    Rt* r = rts_[i].get();
+    if (hi > lo) take_ghosts(gs, *r, lo, hi);
+    return r;
 }
 
 Rt* GsCore::target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32_t psm, std::uint32_t rows) {
@@ -1076,7 +1283,7 @@ Rt* GsCore::target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32
             rt = &r;
         } else {  // the same memory as another frame: its pixels to the local memory, the new target takes them from there
             if (r.psm == psm) rt = rewiden(gs, i, fbw);  // (extras: its pages moved on the GPU instead)
-            if (rt == nullptr) drop_rt(gs, i);
+            if (rt == nullptr) drop_rt(gs, i, true);
         }
         break;
     }
@@ -1109,7 +1316,7 @@ Rt* GsCore::target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32
         for (std::size_t i = 0; i < rts_.size();) {
             Rt& o = *rts_[i];
             if (&o != rt && o.rows != 0 && o.lo() < hi && o.hi() > lo) {
-                drop_rt(gs, i);
+                drop_rt(gs, i, true);
                 continue;
             }
             ++i;
@@ -1122,6 +1329,7 @@ Rt* GsCore::target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32
         rt->pend_lo = rt->pend_hi > rt->pend_lo ? std::min(rt->pend_lo, old) : old;
         rt->pend_hi = rows;
         mem_from_local(gs, lo, hi);
+        take_ghosts(gs, *rt, lo, hi);
     }
     return rt;
 }
@@ -1304,6 +1512,7 @@ void GsCore::apply_pending(gs::Gs&, Rt& rt) {
     rt.pend_lo = rt.pend_hi = 0;
     if (y1 <= y0) return;
     // (those rows the memory's from here on, on the GPU too: no longer drawn rows the memory lacks)
+    rt.pages_current(y0, y1);
     if (rt.gpu_dirty && y0 < rt.gd_hi && y1 > rt.gd_lo) {
         if (y0 <= rt.gd_lo && y1 >= rt.gd_hi) rt.gpu_dirty = false;
         else if (y0 <= rt.gd_lo) rt.gd_lo = y1;
@@ -1434,6 +1643,7 @@ void GsCore::download(gs::Gs& gs, Rt& rt, std::uint32_t y0, std::uint32_t y1) {
         const std::uint32_t row_bytes = std::max(1u, rt.fbw) * 8192, pr = rt.page_rows();
         mem_from_local(gs, rt.lo() + y0 / pr * row_bytes, rt.lo() + (y1 + pr - 1) / pr * row_bytes);
     }
+    rt.pages_current(y0, y1);
     if (whole) rt.gpu_dirty = false;
     else if (y0 <= rt.gd_lo) rt.gd_lo = y1;  // (the drawn rows left: still one range)
     else if (y1 >= rt.gd_hi) rt.gd_hi = y0;
@@ -2804,6 +3014,7 @@ void GsCore::draw_scene(gs::Gs& gs, const gs::Primitive& p) {
     if (!rt->gpu_dirty) rt->gd_lo = y0, rt->gd_hi = y1;
     rt->gpu_dirty = true;
     rt->gd_lo = std::min(rt->gd_lo, y0), rt->gd_hi = std::max(rt->gd_hi, y1);
+    rt->pages_drawn(0, static_cast<int>(y0), static_cast<int>(std::max(1u, rt->fbw) * 64), static_cast<int>(y1));
 }
 
 void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
@@ -3020,6 +3231,36 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         if (src != nullptr && !tex_drawn(gs, *src, tbp, tbw, tpsm, tw, th) && !p.tex_frame) src = nullptr;
         const gs::TexImage* img = p.tex.get();
         bool from_rt = false;
+        // (extras: a texture, or its CLUT, over a ghost's pages -- Ghost --: those into the memory first; a decode from it, below)
+        bool ghost_read = false;
+        // (a texture a target holds, sampled from its image -- src, below --: no read; only a decode from the memory settles)
+        auto ghost_texture = [&] {
+            if (ghosts_.empty() || ztex_ != nullptr) return;
+            const bool t32 = tpsm == CT32 || tpsm == CT24 || tpsm == 0x1b || tpsm == 0x24 || tpsm == 0x2c;
+            const bool t16 = tpsm == CT16 || tpsm == 0xa || tpsm == 0x30 || tpsm == 0x31 || tpsm == 0x32 || tpsm == 0x3a;
+            const std::uint32_t pw = t32 || t16 ? 64 : 128, ph = t32 ? 32 : t16 ? 64 : tpsm == 0x14 ? 128 : 64;
+            const std::uint32_t ppr = std::max(1u, tbw * 64 / pw);
+            const std::uint32_t lo = tbp * 256;
+            const std::uint32_t hi = lo + ((static_cast<std::uint32_t>(th) + ph - 1) / ph - 1) * ppr * 8192 +
+                                     std::max(ppr, (static_cast<std::uint32_t>(tw) + pw - 1) / pw) * 8192;
+            settle_why_ = "a texture";
+            if (!absent && settle(gs, lo, hi)) ghost_read = true;
+            if (tpsm == 0x13 || tpsm == 0x14 || tpsm == 0x1b || tpsm == 0x24 || tpsm == 0x2c) {
+                const std::uint32_t cb = bits(tex0, 37, 14) * 256;
+                settle_why_ = "a CLUT";
+                if (settle(gs, cb, cb + 1024)) {
+                    ghost_read = true;
+                    t8_pal_key_ = {};
+                }
+            }
+            if (ghost_read && !absent) {
+                MemLock lock(mem_mu_);
+                redecoded = gs.texture_at_kick(tex0, s.texa);
+                img = redecoded.get();
+            }
+        };
+        const bool ghost_later = src != nullptr;
+        if (!ghost_later) ghost_texture();
         if (ztex_ != nullptr) {  // (extras: depth_to_alpha's draw, the depth's copy its texture: GsPush flags bit 31, the device's)
             from_rt = true;
             k.tex = zcopy_;
@@ -3334,6 +3575,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                 img = redecoded.get();
             }
         }
+        if (ghost_later && !from_rt) ghost_texture();  // (a target there, not sampled as such: the memory's decode)
         if (p.tex_frame && !from_rt && redecoded == nullptr) {
             // (left to a frame this side does not hold as such -- a target its GS stage knew of and this one never made, or made in
             // another format: decoded here, a read of the memory the GS stage did not keep for it)
@@ -3344,7 +3586,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             redecoded = gs.texture_at_kick(tex0, s.texa);
             img = redecoded.get();
         }
-        if (!from_rt && redecoded == nullptr && !absent) {
+        if (!from_rt && (redecoded == nullptr || ghost_read) && !absent) {
             // a texture that starts outside the targets but runs into one the GPU drew (a T8 texture over a 16-bit render:
             // its pixels as indices): those rows downloaded first, then decoded again
             const bool t32 = tpsm == CT32 || tpsm == CT24 || tpsm == 0x1b || tpsm == 0x24 || tpsm == 0x2c;
@@ -4101,6 +4343,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     rt->gd_lo = std::min(rt->gd_lo, static_cast<std::uint32_t>(by0));
     rt->gd_hi = std::max(rt->gd_hi, static_cast<std::uint32_t>(by1) + 1);
     rt->add_dirty(bx0, by0, bx1 + 1, by1 + 1);
+    rt->pages_drawn(bx0, by0, bx1 + 1, by1 + 1);
 
     // the vertices
     const bool flat = bits(s.prim, 3, 1) == 0;
@@ -4524,7 +4767,7 @@ void GsCore::draw_split(gs::Gs& gs, const gs::Primitive& p) {
 
 void GsCore::upload(gs::Gs& gs, std::uint32_t bp, std::uint32_t bw, std::uint32_t psm, std::uint32_t x, std::uint32_t y, std::uint32_t w,
                   std::uint32_t h) {
-    (void)gs;
+    if (!ghosts_.empty() && h != 0) upload_ghosts(gs, bp, bw, psm, x, y, w, h);
     if ((rts_.empty() && mrp_targets_.empty()) || h == 0) return;
     // the transfer's blocks: [lo, hi) of the local memory
     const auto [lo, hi] = gs::transfer_bytes(bp, bw, psm, x, y, w, h);
@@ -4553,7 +4796,14 @@ void GsCore::upload(gs::Gs& gs, std::uint32_t bp, std::uint32_t bw, std::uint32_
             if (mt.rt != nullptr) mark(*mt.rt);
 }
 
-void GsCore::store(gs::Gs& gs, std::uint32_t bp, std::uint32_t, std::uint32_t) {
+void GsCore::store(gs::Gs& gs, std::uint32_t bp, std::uint32_t bw, std::uint32_t psm) {
+    if (!ghosts_.empty()) {  // (the transfer's bytes: the ghosts' pages there into the memory)
+        const std::uint64_t pos = gs.reg(0x51), rg = gs.reg(0x52);
+        const auto [lo, hi] = gs::transfer_bytes(bp, bw, psm, bits(pos, 0, 11), bits(pos, 16, 11), bits(rg, 0, 12), bits(rg, 32, 12));
+        settle_why_ = "a store";
+        if (hi > lo) settle(gs, lo, hi);
+        else settle(gs, 0, kVram);
+    }
     Rt* rt = mrp_source(rt_at(bp * 256));
     if (rt == nullptr || !rt->gpu_dirty) return;
     MrpTarget* mt = nullptr;
@@ -4683,6 +4933,7 @@ void GsCore::publish(Present* p, std::uint32_t w, std::uint32_t h) {
 void GsCore::rescale(gs::Gs& gs, int n) {
     flush_batch();
     end_rendering();
+    settle(gs, 0, kVram);
     while (!rts_.empty()) drop_rt(gs, rts_.size() - 1);
     cur_depth_ = nullptr;
     for (auto& [k, d] : depths_) trash(d);
@@ -4919,6 +5170,8 @@ void GsCore::vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* capt
                 }
             } else {  // a frame the GPU never drew: the local memory's
                 mrp_last_ = nullptr;
+                settle_why_ = "a frame shown from the memory";
+                settle(gs, 0, kVram);
                 std::vector<std::uint32_t> rgba;
                 int rw = 0, rh = 0;
                 if (gs::read_display(gs, crtc, rgba, rw, rh)) {
@@ -4970,6 +5223,7 @@ void GsCore::vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* capt
         // (the widened view: another shape from the next frame on, the targets made again, their pixels through the local memory)
         const float wn = std::clamp(ex_->widen(), 1.0f, 3.0f);
         if (wn != widen_) {
+            settle(gs, 0, kVram);
             while (!rts_.empty()) drop_rt(gs, rts_.size() - 1);
             widen_ = wn;
         }
@@ -5022,6 +5276,11 @@ void GsCore::vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* capt
     }
     if (stats_ && vsyncs_ % 60 == 0) {
         std::fprintf(stderr, "[%s] waits over 60 vsyncs: fence %.1f ms, queue lock %.1f ms\n", tag_, st_fence_us_ / 1000.0, st_lock_us_ / 1000.0);
+        if (st_ghosts_ + st_ghost_takes_ + st_ghost_settles_ != 0 || !ghosts_.empty())
+            std::fprintf(stderr, "[%s] ghosts over 60 vsyncs: %llu kept aside, %llu taken by the next target, %llu read back into the memory; %zu held\n", tag_,
+                         static_cast<unsigned long long>(st_ghosts_), static_cast<unsigned long long>(st_ghost_takes_),
+                         static_cast<unsigned long long>(st_ghost_settles_), ghosts_.size());
+        st_ghosts_ = st_ghost_takes_ = st_ghost_settles_ = 0;
         st_fence_us_ = st_lock_us_ = 0;
         std::fprintf(stderr, "[%s] vsync %llu: %llu prims, %llu draws, %llu texture uploads, %llu copies, %llu in-place reads, %llu T8-in-frame, %llu downloads, %llu rows up; %zu textures, %zu targets\n", tag_,
                      static_cast<unsigned long long>(vsyncs_), static_cast<unsigned long long>(st_prims_), static_cast<unsigned long long>(st_draws_),

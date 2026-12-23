@@ -133,6 +133,8 @@ it, and an entry that answers false sends the core the way it goes without extra
 | `copy_depth()` | the depth read as colour: a game's sprites that write Z >> 8 into a frame's alpha drawn once from the GPU's depth (`depth_to_alpha`; `GsPush::flags` bit 31 for the device's fragment shader) | Orxon's fog |
 | (GS behaviour, behind the extras for now) | T8H textures read from a CT32 frame's copy (its upper bytes the indices, the margins with them: `GsPush::flags` bit 29); FBMSK bits inside a channel kept by the shader from the target's pixel (bit 28, the mask in `GsPush`'s last word; a 16-bit frame's channels its top five bits). Gated on the extras so rac2's drawing stays as it is; a later release can take the gate away once rac2's tours show they change nothing there | the glow, level 2's frame halves |
 | (GS behaviour, behind the extras for now) | a mipmapped primitive with its levels reads its base from the memory, not from a target's copy over it (the target's drawn rows downloaded, decoded again, the levels beside it in the atlas, `mip_atlas`'s `base`); a T8H texture's CLUT inside a target looked up like a T8's | tfrags whose base lies in a frame |
+| (GS behaviour, behind the extras for now) | **ghosts**: a CT32 target another one replaces over its memory stays on the GPU (`Ghost`: its image and the exact pages it drew, `Rt::gpu_pages`, a bitset by 8 KB page set at each draw, cleared when an upload or the memory's rows go over them) instead of being downloaded. The next target over those pages takes them image to image (`take_ghosts`); an upload that covers a whole page drops that page, one over part of a page reads the page back first; a read of the memory itself (a store, a texture or CLUT decoded from the memory, a frame shown from it, `sync_all`, a rescale) reads back only the pages it needs (`settle`). A texture a live target holds is sampled from that target and settles nothing. At most 8 ghosts. `RAC_ENV("GPU_GHOSTS")=0`: downloaded as before; `RAC_ENV("GHOST_TRACE")=n`: the first n read-backs said, with their cause | the glow's and the blur's frames: Deadlocked's level 8 from 120 downloads every 60 vsyncs to none |
+| `move_regions()`, again | the new target's rows the moved pages do not cover: only its new last row's pages uploaded from the memory (all of its rows when it has margins) | level 4 and 8: 157k uploaded rows every 60 vsyncs to 32k |
 | (with a scale above 1) | `edge`: a sprite from pixel 0 begins half a pixel earlier, so the pixel's first columns and rows are drawn | the glow's coloured edge |
 
 **The replica's absent levels** (not an extra: a knob of `rac::gs::Gs`, off by default). `set_absent_levels(true)`: a mip
@@ -141,6 +143,12 @@ by the next level's texels repeated (`TexImage::absent`), and a base so marked b
 such a texture from its own pixels, never from a target over block 0 nor through a download (`absent` in `draw_inner`,
 `stretch`). Off, nothing changes; the GS reads the memory. `RAC_ENV("GS_ABSENT")=0` turns it off again (gs_emu's rac3 form
 has the same knob, which Deadlocked's own replica uses).
+
+**gs_emu's state-only mode** (rac3 form, off by default): `Gs::set_state_only(true)` makes every packet from then on update the
+registers and the local memory only, as `gif_state_only` does: no primitive made, no texture decoded. For a game whose
+pictures another replica and core draw while gs_emu keeps the state its code reads (Deadlocked with `DL_GS_CORE=engine`): the
+same GS stream was otherwise parsed into primitives twice. Behaviour checked equal with it on and off (Deadlocked's gate, levels
+2, 4 and 8: the same RAM).
 
 Not with the MRP's frame (`mrp_`): its targets have their own scale and no margins. No per-axis scale entry: the core's
 `upload_rows` / `read_rows` already take one per axis and Deadlocked draws at one scale.

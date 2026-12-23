@@ -5,6 +5,16 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## Unreleased
+
+- **gs_gpu** (behind the extras, `ex_ != nullptr && !mrp_`): ghosts (docs/gs.md 6.1): a replaced CT32 target stays on the
+  GPU and only the pages a read of the memory needs come back (`RAC_ENV("GPU_GHOSTS")=0`: as before); a texture a live
+  target holds no longer reads a ghost back; `rewiden` uploads only the rows the moved pages do not cover. Without extras
+  nothing changes (RAC2's core).
+- **gs_emu** (rac3 form): `Gs::set_state_only(bool)`, off by default; `gif_state_only` now puts back the mode it found.
+- Checked: Deadlocked's gate on the engine core (boot, 11 levels, the VU self-check: as its own core; level 8 within the
+  accepted rounding), and the same RAM with gs_emu's state-only mode on and off.
+
 ## 0.1.24 (2026-12-23)
 
 The light of a model per pixel.
