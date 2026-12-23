@@ -5,7 +5,9 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
-## Unreleased
+## 0.1.25 (2026-12-23)
+
+The occlusion's bodies shared with RAC2, ghosts on the GPU, and the fold on several processes.
 
 - **look**: the occlusion's bodies (MXAO, and SSAO, SSAO+, HBAO, GTAO) take a game's view through hooks (docs/graphics.md,
   G1b-1): its own rays and distance, its sky, its depth's taps, the reach on the screen, the output. Without them nothing
@@ -22,7 +24,11 @@ rises when a game has to change to follow (a header, a knob, a module's contract
   target holds no longer reads a ghost back; `rewiden` uploads only the rows the moved pages do not cover. Without extras
   nothing changes (RAC2's core).
 - **gs_emu** (rac3 form): `Gs::set_state_only(bool)`, off by default; `gif_state_only` now puts back the mode it found.
-- Checked: Deadlocked's gate on the engine core (boot, 11 levels, the VU self-check: as its own core; level 8 within the
+- **tools/codegen**: `fold_levels.py --jobs`: the fold on several processes (forked on Linux, spawned on Windows): 7.5 minutes to
+  2.5, the same 60 fold files byte for byte. The codegen's fingerprint changes: a game regenerates once when it moves to this tag.
+- Checked: RAC2 with and without the ghosts (tours boot, 1, 4, 22 at AO 1 and 0: 34 pictures the same, the traces the same);
+  RAC1's 48 Vulkan shaders the same SPIR-V; tests/gs (G2), tests/facade, tests/ps2, tests/scene, model_light, the facade's
+  shaders from RAC2's dev and from its feat/look-ao. Deadlocked's gate on the engine core (boot, 11 levels, the VU self-check: as its own core; level 8 within the
   accepted rounding), and the same RAM with gs_emu's state-only mode on and off.
 
 ## 0.1.24 (2026-12-23)
