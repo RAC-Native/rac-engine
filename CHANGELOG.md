@@ -7,9 +7,10 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 
 ## Unreleased
 
-- **look**: the MXAO bodies take a game's view through hooks (docs/graphics.md, G1b-1): its own rays and distance, its sky,
-  its depth's taps, the reach on the screen, the output. Without them nothing changes: RAC1's 48 Vulkan shaders and its OpenGL
-  MXAO compile to the same SPIR-V. `rac_engine_look_glsl(<var>)` writes the bodies as files for a game's glslc (`-I`).
+- **look**: the occlusion's bodies (MXAO, and SSAO, SSAO+, HBAO, GTAO) take a game's view through hooks (docs/graphics.md,
+  G1b-1): its own rays and distance, its sky, its depth's taps, the reach on the screen, the output. Without them nothing
+  changes: RAC1's 48 Vulkan shaders and its OpenGL occlusion compile to the same SPIR-V. `rac_engine_look_glsl(<var>)`
+  writes the bodies as files for a game's glslc (`-I`).
 
 ## 0.1.23 (2026-12-23)
 

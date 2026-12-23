@@ -74,6 +74,11 @@ for it. A step is released (a tag) when RAC1 is on it; the other games move thei
     | `RAC_LOOK_PYR_LAST` | the pyramid's last level | `uParam2.y` |
     | `RAC_LOOK_REACH_PX(P, dir0, R, dist, tx)` | the reach on the screen, in pixels of level 0 | projected through `uVP` |
     | `RAC_LOOK_AO_OUT(ao, dist)` | the occlusion's output | `FragAo = ao` |
+    | `RAC_LOOK_OWN_WORLD` | (`kAoBody`: SSAO, SSAO+, HBAO, GTAO) the head brings its own `world(uv, d)` | through `uInvVP` |
+    | `RAC_LOOK_CLIP(P)`, `RAC_LOOK_CLIP_DEPTH(c)`, `RAC_LOOK_IN_FRONT(sd, zs)` | (`kAoBody`) a point's clip position, the depth it would have, a depth in front of it | `uVP`, the 0..1 depth, `sd < zs - 0.00002` |
+    | `RAC_LOOK_EYE`, `RAC_LOOK_OCC_OUT(ao)` | (`kAoBody`) the camera's position, the output | `uCam`, `FragAo = ao` |
+
+    `kAoBody` takes `RAC_LOOK_SKY`, `RAC_LOOK_NEAR`, `RAC_LOOK_KEY`, `RAC_LOOK_DTEX` and `RAC_LOOK_DSIZE` as well.
 
     A game whose shaders are files compiled by glslc (RAC2) calls `rac_engine_look_glsl(<var>)` (cmake/RacEngine.cmake) and
     passes `-I ${<var>}`: every body is then `rac_look/<name>.glsl`, written at configure time from glsl.h. RAC2's MXAO through
