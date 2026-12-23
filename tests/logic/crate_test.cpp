@@ -1,11 +1,12 @@
 // crate_test game-number raw-image base-hex [case-count]
-// Inputs and the callees' replies are synthetic. The EE runs the actual settlement body.
+// Inputs and the callees' replies are synthetic. The EE runs the actual
+// settlement body.
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <map>
-#include <rac/logic/crate.h>
+#include <rac/logic/crate_fields.h>
 #include <rac/ps2/ee_interpreter.h>
 #include <rac/ps2/ee_journal.h>
 #include <rac/ps2/ps2_fpu.h>
@@ -28,12 +29,12 @@ struct Entry {
     uint32_t settle, end, frame, gp, slots, paths, hit;
     uint32_t random, angle, retire, ray, crate, platform, attach, first, next, add, trap, distance;
 };
-constexpr Entry games[] = {{0x2cfcb8, 0x2d0538, 0xf0, 0x166c00, 0x14ee90, 0x1b04b0, 0x173e40, 0x257b50, 0x2000e8, 0x24eb68,
-                            0x1efc70, 0x25e3b8, 0x2603d0, 0x260668, 0x2591d0, 0x2592b8, 0x1ff278, 0x1ff008, 0x1ff450},
-                           {0x3918d0, 0x392154, 0xa0, 0x1aeff0, 0x1a73e0, 0x1fe180, 0x1bf900, 0x3104e8, 0x2e4460, 0x306250,
-                            0x2d3c80, 0x315368, 0x316d00, 0x317248, 0x311658, 0x311740, 0x2e3470, 0x2e31c0, 0x2e3618},
-                           {0x33b0d0, 0x33b940, 0x90, 0x1dc8b0, 0x1d4ca8, 0x21f740, 0x1eaa80, 0x440848, 0x40cec8, 0x33ca98,
-                            0x3f8448, 0x447ca0, 0x449388, 0x4498a0, 0x442b10, 0x442bf8, 0, 0, 0x40bfb0}};
+constexpr Entry games[] = {{0x2cfcb8, 0x2d0538, 0xf0, 0x166c00, 0x14ee90, 0x1b04b0, 0x173e40, 0x257b50, 0x2000e8, 0x24eb68, 0x1efc70,
+                            0x25e3b8, 0x2603d0, 0x260668, 0x2591d0, 0x2592b8, 0x1ff278, 0x1ff008, 0x1ff450},
+                           {0x3918d0, 0x392154, 0xa0, 0x1aeff0, 0x1a73e0, 0x1fe180, 0x1bf900, 0x3104e8, 0x2e4460, 0x306250, 0x2d3c80,
+                            0x315368, 0x316d00, 0x317248, 0x311658, 0x311740, 0x2e3470, 0x2e31c0, 0x2e3618},
+                           {0x33b0d0, 0x33b940, 0x90, 0x1dc8b0, 0x1d4ca8, 0x21f740, 0x1eaa80, 0x440848, 0x40cec8, 0x33ca98, 0x3f8448,
+                            0x447ca0, 0x449388, 0x4498a0, 0x442b10, 0x442bf8, 0, 0, 0x40bfb0}};
 
 struct Path {
     uint32_t ptr;
@@ -67,11 +68,11 @@ struct Services {
     void record(std::initializer_list<uint32_t> args) { events.insert(events.end(), args); }
 
     void begin_settle(auto m) {
-        // A zero-initialized frame, saved registers zero except the interpreter return sentinel.
+        // A zero-initialized frame, saved registers zero except the interpreter
+        // return sentinel.
         ee_write<uint64_t>(kStack + e.frame - 16, -16);
         stack_cursor(m.address());
-        if (e.frame == 0x90)
-            record({0x438468, 0x19e1, 0x6c});
+        if (e.frame == 0x90) record({0x438468, 0x19e1, 0x6c});
     }
     void stack_cursor(uint32_t m) { ee_write(kStack + 0x40, m); }
     uint32_t rand_mod(uint32_t n) {
@@ -93,12 +94,9 @@ struct Services {
         record({e.ray, from, to, mask, ignore, last});
         const unsigned n = (seed >> (4 * rays++ % 28)) & 7;
         uint32_t target = 0;
-        if (n == 2 || n == 3)
-            target = object(4);
-        if (n == 4)
-            target = object(5);
-        if (n >= 5 && from == kStack &&
-            (ee_read<uint32_t>(kStack + 0x40) == object(1) || ee_read<uint8_t>(object(0) + 0x21) == 255))
+        if (n == 2 || n == 3) target = object(4);
+        if (n == 4) target = object(5);
+        if (n >= 5 && from == kStack && (ee_read<uint32_t>(kStack + 0x40) == object(1) || ee_read<uint8_t>(object(0) + 0x21) == 255))
             target = object(0);
         ee_write(e.hit + 0x18, target);
         ee_write(e.hit + 0x28, float(n) - 3.5f);
@@ -113,7 +111,7 @@ struct Services {
         ee_write(from + 16, b);
         return ray(from, from + 16, 2, 0, 0);
     }
-    bool is_crate(uint32_t a) {
+    bool is_crate(uint32_t a, logic::CrateCheck = logic::CrateCheck::Member) {
         record({e.crate, a});
         // Sometimes the upper object ceases to be a crate before linking back.
         const bool invalid =
@@ -142,86 +140,97 @@ struct Services {
     uint32_t first(int i, int g) { return walk(true, kStack + 0x40 + 4 * i, g, 0, 0); }
     uint32_t next(int i, uint32_t m) { return walk(false, kStack + 0x40 + 4 * i, m, 0, 0); }
     void add(uint32_t dst, uint32_t a, uint32_t b) {
-        if (e.add)
-            record({e.add, dst, a, b});
+        if (e.add) record({e.add, dst, a, b});
         auto v = ee_read<Quad>(a);
         const auto w = ee_read<Quad>(b);
-        for (int i = 0; i < 3; ++i)
-            v[i] += w[i];
+        for (int i = 0; i < 3; ++i) v[i] += w[i];
         ee_write(dst, v);
     }
     void add_up(auto m, auto below) { add(m.position(), m.position(), below.up()); }
     void invalid_link() {
-        if (e.trap)
-            record({e.trap});
+        if (e.trap) record({e.trap});
     }
     void distance(auto a, auto b) { record({e.distance, a.position(), b.position()}); }
 };
 
-void install(EeInterpreter &ee, Services &s) {
+void install(EeInterpreter& ee, Services& s) {
     const auto e = s.e;
-    ee.set_hook(e.random, [&](EeCpu &c) { c.set32(2, s.rand_mod(c.r32(4))); });
-    ee.set_hook(e.angle, [&](EeCpu &c) { c.fpr[0] = s.angle_add(c.fpr[12], c.fpr[13]); });
-    ee.set_hook(e.retire, [&](EeCpu &c) { s.retire_at(c.r32(4), s.e.frame == 0x90 ? c.r32(5) : 0); });
-    ee.set_hook(e.ray, [&](EeCpu &c) { c.set32(2, s.ray(c.r32(4), c.r32(5), c.r32(6), c.r32(7), c.r32(8))); });
-    ee.set_hook(e.crate, [&](EeCpu &c) { c.set32(2, s.is_crate(c.r32(4))); });
-    ee.set_hook(e.platform, [&](EeCpu &c) { c.set32(2, s.platform_data(c.r32(4))); });
-    ee.set_hook(e.attach, [&](EeCpu &c) { s.attach_at(c.r32(4), c.r32(5), c.r32(6), c.r32(7), c.r32(8), c.r32(9)); });
+    ee.set_hook(e.random, [&](EeCpu& c) { c.set32(2, s.rand_mod(c.r32(4))); });
+    ee.set_hook(e.angle, [&](EeCpu& c) { c.fpr[0] = s.angle_add(c.fpr[12], c.fpr[13]); });
+    ee.set_hook(e.retire, [&](EeCpu& c) { s.retire_at(c.r32(4), s.e.frame == 0x90 ? c.r32(5) : 0); });
+    ee.set_hook(e.ray, [&](EeCpu& c) { c.set32(2, s.ray(c.r32(4), c.r32(5), c.r32(6), c.r32(7), c.r32(8))); });
+    ee.set_hook(e.crate, [&](EeCpu& c) { c.set32(2, s.is_crate(c.r32(4))); });
+    ee.set_hook(e.platform, [&](EeCpu& c) { c.set32(2, s.platform_data(c.r32(4))); });
+    ee.set_hook(e.attach, [&](EeCpu& c) { s.attach_at(c.r32(4), c.r32(5), c.r32(6), c.r32(7), c.r32(8), c.r32(9)); });
     for (bool first : {true, false})
-        ee.set_hook(first ? e.first : e.next, [&, first](EeCpu &c) { s.walk(first, c.r32(4), c.r32(5), c.r32(6), c.r32(7)); });
-    if (e.add)
-        ee.set_hook(e.add, [&](EeCpu &c) { s.add(c.r32(4), c.r32(5), c.r32(6)); });
-    if (e.trap)
-        ee.set_hook(e.trap, [&](EeCpu &) { s.invalid_link(); });
-    ee.set_hook(e.distance, [&](EeCpu &c) { s.record({s.e.distance, c.r32(4), c.r32(5)}); });
-    if (e.frame == 0x90)
-        ee.set_hook(0x438468, [&](EeCpu &c) { s.record({0x438468, c.r32(4), c.r32(5)}); });
+        ee.set_hook(first ? e.first : e.next, [&, first](EeCpu& c) { s.walk(first, c.r32(4), c.r32(5), c.r32(6), c.r32(7)); });
+    if (e.add) ee.set_hook(e.add, [&](EeCpu& c) { s.add(c.r32(4), c.r32(5), c.r32(6)); });
+    if (e.trap) ee.set_hook(e.trap, [&](EeCpu&) { s.invalid_link(); });
+    ee.set_hook(e.distance, [&](EeCpu& c) { s.record({s.e.distance, c.r32(4), c.r32(5)}); });
+    if (e.frame == 0x90) ee.set_hook(0x438468, [&](EeCpu& c) { s.record({0x438468, c.r32(4), c.r32(5)}); });
 }
 
-// Observe the next instruction after each conditional branch, including branch-likely.
-// The interpreter executes the delay slot in the branch's step.
+// Observe the next instruction after each conditional branch, including
+// branch-likely. The interpreter executes the delay slot in the branch's step.
 struct Coverage {
     struct Branch {
         uint32_t target, seen;
     };
     std::map<uint32_t, Branch> branches;
-    Branch *previous = nullptr;
-    void install(EeInterpreter &ee, Entry e) {
+    Branch* previous = nullptr;
+    void install(EeInterpreter& ee, Entry e) {
         for (auto pc = e.settle; pc < e.end; pc += 4) {
             uint32_t word = ee_read<uint32_t>(pc), op = word >> 26;
             bool conditional = (op >= 4 && op <= 7) || (op >= 20 && op <= 23) || op == 1 || (word >> 21) == 0x228;
-            if ((op == 4 || op == 20) && ((word >> 21) & 31) == ((word >> 16) & 31))
-                conditional = false;
-            if (conditional)
-                branches[pc] = {pc + 4 + 4u * static_cast<int16_t>(word), 0};
-            ee.set_probe(pc, [this, pc, conditional](EeCpu &) {
-                if (previous)
-                    previous->seen |= previous->target == pc ? 1u : 2u;
-                previous = conditional ? &branches.at(pc) : nullptr;
+            if ((op == 4 || op == 20) && ((word >> 21) & 31) == ((word >> 16) & 31)) conditional = false;
+            if (conditional) branches[pc] = {pc + 4 + 4u * static_cast<int16_t>(word), 0};
+            ee.set_probe(pc, [this, pc, conditional, op, word](EeCpu& cpu) {
+                if (previous) previous->seen |= previous->target == pc ? 1u : 2u;
+                previous = conditional && branches.contains(pc) ? &branches.at(pc) : nullptr;
+                // The age resets and division traps use branch-likely with target pc+8.
+                // Only the predicate tells whether the delay slot would execute.
+                if (previous && (op == 20 || op == 21) && previous->target == pc + 8) {
+                    const auto a = (word >> 21) & 31, b = (word >> 16) & 31;
+                    const bool equal = cpu.gpr[a].lo == cpu.gpr[b].lo;
+                    previous->seen |= (op == 20 ? equal : !equal) ? 1u : 2u;
+                    previous = nullptr;
+                }
             });
         }
     }
     bool report(const Entry& e) const {
-        // With valid group iterators the first cursor has run to zero and the second
-        // is the current bottom. Neither the ray nor the attachment writes either cursor.
+        // With valid group iterators the first cursor has run to zero and the
+        // second is the current bottom. Neither the ray nor the attachment writes
+        // either cursor.
         const uint32_t exhausted = e.frame == 0xf0 ? 0x2d024c : e.frame == 0xa0 ? 0x391e74 : 0x33b668;
         const uint32_t bottom = e.frame == 0xf0 ? 0x2d0290 : e.frame == 0xa0 ? 0x391eb8 : 0x33b6ac;
         int missing = 0, unreachable = 0;
         for (auto [pc, b] : branches) {
             if (b.seen == 3) continue;
-            const bool impossible = (pc == exhausted && b.seen == 1) || (pc == bottom && b.seen == 2);
-            std::printf("  %08x %s %s\n", pc, b.seen == 1 ? "fallthrough" : b.seen == 2 ? "taken" : "both",
-                        impossible ? "unreachable by cursor invariant" : "missing");
-            if (impossible) ++unreachable;
-            else ++missing;
+            const bool cursor = (pc == exhausted && b.seen == 1) || (pc == bottom && b.seen == 2);
+            const bool divisor = (pc == 0x2cfb70 || pc == 0x2cfbc0 || pc == 0x3917a8 || pc == 0x3917e4) && b.seen == 2;
+            const bool impossible = cursor || divisor;
+            std::printf("  %08x %s %s\n", pc,
+                        b.seen == 1   ? "fallthrough"
+                        : b.seen == 2 ? "taken"
+                                      : "both",
+                        cursor    ? "unreachable by cursor invariant"
+                        : divisor ? "unreachable with a nonzero frame rate"
+                                  : "missing");
+            if (impossible)
+                ++unreachable;
+            else
+                ++missing;
         }
         std::printf("%zu conditional branches, %d unreachable edges, %d missing\n", branches.size(), unreachable, missing);
         return !missing;
     }
 };
 
-template <class G> void prepare(std::mt19937 &rng, unsigned i) {
-    auto *ram = ee_get_ram_base();
+#include "update_cases.h"
+
+template <class G> void prepare(std::mt19937& rng, unsigned i) {
+    auto* ram = ee_get_ram_base();
     std::fill(ram + kArea, ram + kEnd, 0);
     constexpr int kinds[] = {500, 500, 501, 512, 505, 511};
     for (int j = 0; j < 6; ++j) {
@@ -239,17 +248,14 @@ template <class G> void prepare(std::mt19937 &rng, unsigned i) {
         ee_write<int16_t>(f + 0x26, rng() % 2);
         ee_write<uint32_t>(f + 0x2c, rng());
         ee_write<int32_t>(f + 0x58, rng() % 3);
-        if (!j && rng() % 3 == 0)
-            ee_write(f, object(2));
-        if (j == 2 && rng() % 2)
-            ee_write(f + 4, object(0));
+        if (!j && rng() % 3 == 0) ee_write(f, object(2));
+        if (j == 2 && rng() % 2) ee_write(f + 4, object(0));
     }
     ee_write<int32_t>(G::e.slots + 8, 1);
     ee_write(G::e.paths, kPath);
     ee_write<int32_t>(kPath, int(rng() % 7) - 1);
     constexpr uint32_t states[] = {1, 3, 0x111, 0x11, 0x12, 0, 9, 0x110};
-    for (int k = 0; k < 6; ++k)
-        ee_write(kPath + 0x1c + k * 16, states[rng() % 8]);
+    for (int k = 0; k < 6; ++k) ee_write(kPath + 0x1c + k * 16, states[rng() % 8]);
     ee_write(G::e.hit + 0x18, 0u);
     ee_write(G::e.hit + 0x28, 0u);
 }
@@ -265,7 +271,7 @@ template <class G> bool run(int cases) {
     std::mt19937 rng(173);
     std::vector<std::pair<uint32_t, uint32_t>> writes;
     ee.set_write_log(&writes);
-    auto *ram = ee_get_ram_base();
+    auto* ram = ee_get_ram_base();
     std::vector<uint8_t> initial(kEnd - kArea), expected(initial.size());
     for (int i = 0; i < cases; ++i) {
         prepare<G>(rng, i);
@@ -304,7 +310,7 @@ template <class G> bool run(int cases) {
         logic::Crate<G>::crate_settle(moby::Moby<G>(entry), native);
         std::vector<EeByteRun> runs;
         ee_journal_commit(runs);
-        for (const auto &r : runs)
+        for (const auto& r : runs)
             if ((r.addr < kArea || r.addr + r.after.size() > kEnd) &&
                 (r.addr < e.hit + 0x18 || r.addr + r.after.size() > e.hit + 0x2c)) {
                 std::fprintf(stderr, "unexpected native write %08x\n", r.addr);
@@ -332,22 +338,21 @@ template <class G> bool run(int cases) {
 }
 } // namespace
 
-int main(int argc, char **argv) {
-    if (argc < 4)
-        return 2;
+int main(int argc, char** argv) {
+    if (argc < 4) return 2;
     const auto game = std::atoi(argv[1]), cases = argc > 4 ? std::atoi(argv[4]) : 12000;
     const auto base = std::strtoul(argv[3], nullptr, 16);
     std::ifstream input(argv[2], std::ios::binary | std::ios::ate);
-    if (game < 1 || game > 3 || !input || base >= 0x2000000 || cases <= 0)
-        return 2;
+    if (game < 1 || game > 3 || !input || base >= 0x2000000 || cases <= 0) return 2;
     const auto size = static_cast<size_t>(input.tellg());
-    if (size > 0x2000000 - base || size + base < games[game - 1].end || base > games[game - 1].settle)
-        return 2;
+    if (size > 0x2000000 - base || size + base < games[game - 1].end || base > games[game - 1].settle) return 2;
     init_memory();
     ps2fpu::enter_ee_rounding();
-    if (!input.seekg(0).read(reinterpret_cast<char *>(ee_get_ram_base() + base), size))
-        return 2;
+    if (!input.seekg(0).read(reinterpret_cast<char*>(ee_get_ram_base() + base), size)) return 2;
     const bool ok = game == 1 ? run<Game<1>>(cases) : game == 2 ? run<Game<2>>(cases) : run<Game<3>>(cases);
+    const bool updates_ok = ok && (game == 1   ? update_cases<1>(cases)
+                                   : game == 2 ? update_cases<2>(cases)
+                                               : update_cases<3>(cases) && update_cases<3, true>(cases));
     shutdown_memory();
-    return ok ? 0 : 1;
+    return updates_ok ? 0 : 1;
 }

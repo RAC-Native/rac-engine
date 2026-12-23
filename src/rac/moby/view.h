@@ -8,11 +8,11 @@ namespace RAC_PS2_NS::moby {
 template <class T> class Ref {
     uint32_t ea_;
 
-public:
+  public:
     explicit Ref(uint32_t ea) : ea_(ea) {}
     operator T() const { return ee_read<T>(ea_); }
     void operator=(T value) const { ee_write<T>(ea_, value); }
-    void operator=(const Ref &other) const { *this = static_cast<T>(other); }
+    void operator=(const Ref& other) const { *this = static_cast<T>(other); }
 };
 
 template <class T> struct Field {
@@ -32,7 +32,7 @@ struct ObjectFields {
 template <class G> class Moby {
     uint32_t ea_;
 
-public:
+  public:
     explicit Moby(uint32_t ea) : ea_(ea) {}
     uint32_t address() const { return ea_; }
     uint32_t position() const { return ea_ + 0x10; }
@@ -49,6 +49,21 @@ public:
     auto unknown_0x36() const { return G::unknown_0x36.at(ea_); }
     auto slot() const { return G::slot.at(ea_); }
     auto kind() const { return G::kind.at(ea_); }
+    // Crate updates, in the same 0x100-byte record. Damage index and collision
+    // pointer move between layouts, unlike the colour, delay and class header.
+    auto colour() const { return Ref<uint64_t>(ea_ + 0x38); }
+    auto hit_index() const { return G::hit_index.at(ea_); }
+    auto collision() const { return Ref<uint32_t>(ea_ + G::kCollision); }
+    auto draw() const { return Ref<uint8_t>(ea_ + 0x31); }
+    auto radius() const { return Ref<int16_t>(ea_ + 0x32); }
+    auto unknown_0x7f() const { return Ref<uint8_t>(ea_ + 0x7f); }
+    auto count() const { return Ref<int16_t>(ea_ + 0xb4); }
+    uint32_t timer_address() const { return ea_ + 0xbc; }
+    auto timer() const { return Ref<uint8_t>(timer_address()); }
+    uint32_t basis() const { return ea_ + 0xc0; }
+    uint32_t class_record() const { return ee_read<uint32_t>(ea_ + 0x24); }
+    uint32_t class_collision() const { return ee_read<uint32_t>(class_record() + 0x10); }
+    uint16_t class_flags() const { return ee_read<uint16_t>(class_record() + 0x44); }
     auto pose_count() const { return G::pose_count(ea_); }
     template <class Vars> Vars vars() const { return Vars(G::vars.at(ea_)); }
 };

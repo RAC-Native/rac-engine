@@ -16,8 +16,10 @@ same const behaviours that today's update tables reach through an adapter. No sh
 second class registry, per-object allocation or saved host pointer is needed now.
 
 **Should new layouts join the named layouts in `moby/layout.h` or live in each game?**
-I recommend each game's `src/game/ovl/`. Derive the description from its existing layout,
-reuse the fields already there and put new constants next to the code that confirms them.
+I recommend each game's `src/game/ovl/`. Reuse the existing list layout when
+working on lists. For fields those layouts do not yet describe, start with
+`moby::ObjectFields` or its extension `logic::CrateFields`. Add a field to the shared
+part only when its offset and meaning agree. Put other constants beside the game code.
 One description is bound when compiling a game. The engine names the operations it needs.
 The game supplies its level translation, field locations, policies and any calls still made
 to local code. A test can supply those same operations on synthetic data.
@@ -36,9 +38,9 @@ public:
     template<class Vars> Vars vars() const { return Vars(G::vars.at(ea_)); }
 };
 
-struct Game : ExistingLayout {
-    static constexpr Field<uint8_t> state{0x20};
-    static constexpr Field<uint32_t> vars{0x68};
+struct Game : moby::ObjectFields {
+    static constexpr moby::Field<uint32_t> vars{0x78};
+    static constexpr moby::Field<int16_t> kind{0xa6};
     static uint16_t pose_count(uint32_t m);
     static uint32_t at(uint32_t reference);
     struct Calls;
@@ -65,6 +67,9 @@ template<class G> struct CrateBehaviour {
     using Calls = typename G::Calls;
     virtual void update(Object m, Calls& calls) const = 0;
 protected:
+    static void initialize(Object m, Calls& calls);
+    static void active(Object m, Calls& calls);
+    static bool timed_state(Object m, uint32_t hit, Calls& calls);
     static void validate_links(Object m, Calls& calls);
     static void settle_if_needed(Object m, Calls& calls);
 };
@@ -93,23 +98,27 @@ turn (one bit different in RAC2), the extra slot class 512 in the later tests, a
 RAC1-only propagation of the word at +0xcc. The later variables start this group of
 fields at +0xa0 or +0xd0. Keep the two forms of retirement behind a hook.
 
-**Open discrepancy in RAC1.** For class 501 both paths in the disc routine index a
-table at `0x14ee90`. The current native `crate_settle_start` uses `0x15ee90`. A slot with
-different values there can change whether the crate is retired. Treat the slot base as
-part of the description. Changing it would be a gameplay fix and needs a separate decision.
+**Slot lookup.** Both paths in RAC1 on disc index `0x14ee90`. Use the separate
+correction of the old `0x15ee90` lookup as the baseline for adoption. These are core
+addresses. The regression case compares slot 2 against a threshold of 2 with counts
+1 and 3. It detects a surviving class 501 crate where the disc retires one.
 
 ## Choosing what to share
 
 | Entry (NTSC-U) | RAC1 L0 | RAC2 L1 | RAC3 L1 | Boundary |
 |---|---|---|---|---|
 | `crate_update` | 2cf218 | 391080 | 33a5c0 | Behaviour and ordered steps |
-| Initialization within the update | inline | inline | 33ae40 | Local ordering |
+| `initialize` | separate | 391148 | 33ae40 | Common initial state, local entry and placement |
+| `active` | separate | 391080 | 33a648 | Stack, hit and state dispatch |
+| `arm` | 2cf504¹ | 39132c | 33a828 | Fuse and saved colour |
+| `timed_state` (2, 4, 5) | 2cf6a4, 2cfc6c, 2cfaec | 3913a0, 391880, 39174c | 33a8fc, 33adf0, 33accc | Shared timers |
+| `respawn_stack` | 2cfa08¹ | 391668 | 33abe4 | Group walk and floor fallback |
 | `crate_settle` | 2cfcb8 | 3918d0 | 33b0d0 | Shared service |
 | `crate_stack_update` | 2d1428 | 3927e8 | 33c4d0 | Existing calls at this boundary |
 | `crate_break_drops` | 2d0538 | 392158 ? | 33b940 ? | Game hook |
 | `crate_shatter` | 2d09b8 | 3922b0 ? | 33be30 ? | Game hook |
 
-Question marks mean a proposed name. The stack motion is a separate decision from
+¹ Call site within the step. Question marks mean a proposed name. The stack motion is a separate decision from
 settling. The first two share much of their falling and riding code. The third also
 checks motion independently of the stack flags and changes the ground and hero tests.
 Do not grow the first example into a port of everything reachable from an update.
@@ -128,7 +137,10 @@ without the third. Compare callers and data before using a similarity score.
 | RAC2 | 500, 501, 505, 511, 512 | Register the port by image and address. Keep `rc::generated` for the original. |
 | RAC3 | 500, 501–506, 511 | Register after the translations with the same address, overlay and exchange mask. Retain the original for the check hook. |
 
-RAC2 installs the override when selecting an image. RAC3 replaces an entry at the same
+RAC2 uses `register_update_copies` with the addresses in each image. The extra columns
+in the game are the independently moving targets of the calls in the two crate routines.
+RAC3 saves the prior translation with `dispatch_replace_tr` and uses `dispatch_hook` on
+the pointer entry. Both adapters preserve the EE frame addresses for helpers. RAC3 replaces an entry at the same
 key. A pointer call in RAC3 goes straight to the registered function, so installing a
 hook alone misses it. Pass the original to the checker from the adapter. The extra entry
 at +0x150 in 33 overlays is inside a switch. Counting up to the next entry splits the
@@ -144,3 +156,28 @@ on at least three levels each. Count comparisons by level. A missing call proves
 Compare complete behaviour traces against clean builds and RAM hashes in the first
 and third games. Investigate every difference, including unused stack bytes, and
 record evidence of unread scratch before allowing any exception.
+
+Build `tests/logic` as a standalone CMake project. Set `CRATE_IMAGE_1`, `CRATE_IMAGE_2`
+and `CRATE_IMAGE_3` to local reference-level images starting at 0x100000. Each run of
+`crate_test` compares settlement and update cases with synthetic helper replies. The
+first layout exercises the shared timer states in the update. The other two exercise
+the state machine. Run the separate initializer at 33ae40 independently, including
+the alternate callback and both placement outcomes. Destruction, stack motion and
+queries use synthetic replies here. The game checks exercise the actual callees.
+
+Each settlement has two infeasible branch outcomes. At 2d024c / 391e74 / 33b668
+the first iterator at sp+40 has already reached zero. Each completed vertical walk
+also leaves it zero. At 2d0290 / 391eb8 / 33b6ac the second iterator at sp+44 is the
+current non-null bottom. Neither the ray nor attachment updates these iterators.
+The test requires the opposite outcome at each site and reports any missing edge.
+The division guards at 2cfb70, 2cfbc0, 3917a8 and 3917e4 can only trap for zero.
+The divisor is the scaled length of one second in the first game and 60 in the
+second. Both are positive. At 391238 and 33a718 the two age-reset paths resume
+at the same PC. Check the branch predicate before the delay slot there.
+
+For RAC2 use `RAC2_PORT_CHECK=crate_update RAC2_PORT_CHECK_VU=1` with the native
+collision services on both sides. For a second comparison against the interpreter
+use `RAC2_ORACLE=crate_update RAC2_GENERATED=segment_collide_v,mobys_in_sphere`.
+The original queries use scratchpad and upper register halves that the native
+queries leave alone. Mixing the two in that check produces differences even though
+the native queries return the same contacts.
