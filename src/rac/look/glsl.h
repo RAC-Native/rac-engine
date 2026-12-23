@@ -219,15 +219,39 @@ void main() {
 )glsl";
 
 inline constexpr const char* kMxaoCommon = R"glsl(
+// (the hooks a game's head may define before this, docs/graphics.md G1b; the defaults are rac1's: its depth a projection's 0..1,
+// the sky at 1, the rays from the inverted view-projection)
+#ifndef RAC_LOOK_SKY
+#define RAC_LOOK_SKY(d) ((d) >= 1.0)
+#endif
+#ifndef RAC_LOOK_NEAR
+#define RAC_LOOK_NEAR(d) ((d) < 1.0)
+#endif
+#ifndef RAC_LOOK_KEY
+#define RAC_LOOK_KEY(d) (d)
+#endif
+// the depth's taps (a game whose view sits in a bigger image maps uv to it here)
+#ifndef RAC_LOOK_DTEX
+#define RAC_LOOK_DTEX(uv) texture(uDepth, uv).r
+#endif
+#ifndef RAC_LOOK_DGATHER
+#define RAC_LOOK_DGATHER(uv) textureGather(uDepth, uv)
+#endif
+#ifndef RAC_LOOK_OWN_RAYS
 // the camera's rays: the ray through a point of the view affine on the screen, scaled so that the view's centre has length 1 - a
 // point is the eye + ray * t, t its depth along the view's axis in those units (mxao_rays: from the inverted view-projection)
 vec3 ray(vec2 uv) { return uR0.xyz + uv.x * uRx.xyz + uv.y * uRy.xyz; }
 // t from the depth: its inverse is affine in the depth (a perspective), taken from the far plane's (no cancellation near it)
 float ray_t(float d) { return 1.0 / max(uLin.y + uLin.x * (d - 1.0), 1e-7); }
+#endif
 // the depth's view in texels (Vulkan: its place in a bigger image, uDMap), its texel, and its texels per pixel of level 0
 vec2 g_dsz, g_dtx, g_dpp;
 void depth_init() {
+#ifdef RAC_LOOK_DSIZE
+    g_dsz = RAC_LOOK_DSIZE;
+#else
     g_dsz = vec2(textureSize(uDepth, 0));
+#endif
     g_dtx = 1.0 / g_dsz;
     g_dpp = g_dsz / uLin.zw;
 }
@@ -239,7 +263,7 @@ struct L0 { vec2 uv; float d, dr, dl, du, dd; vec3 P; };
 L0 l0_read(vec2 p) {
     L0 s;
     vec2 c = floor((p + 0.5) * g_dpp - 0.25);
-    vec4 g1 = textureGather(uDepth, (c + 1.0) * g_dtx), g0 = textureGather(uDepth, c * g_dtx);
+    vec4 g1 = RAC_LOOK_DGATHER((c + 1.0) * g_dtx), g0 = RAC_LOOK_DGATHER(c * g_dtx);
     s.d = g1.w;
     s.dr = g1.z;
     s.du = g1.x;
@@ -256,14 +280,15 @@ float q16(float x) { return unpackHalf2x16(packHalf2x16(vec2(x, 0.0))).x; }
 // false ridges at silhouettes; fdx / fdy the step to the pixel beside when both neighbours are sky), toward the camera. The sky and
 // a degenerate face: no normal, far away
 vec4 face(L0 s, vec3 fdx, vec3 fdy) {
-    if (s.d >= 1.0) return vec4(0.0, 0.0, 0.0, 60000.0);
+    if (RAC_LOOK_SKY(s.d)) return vec4(0.0, 0.0, 0.0, 60000.0);
     vec2 tx = g_dtx, uv = s.uv;
     float d = s.d;
     // (per axis the side taken first, then its one point: the step toward it, turned to point along the axis)
-    bool r = abs(s.dr - d) < abs(d - s.dl) && s.dr < 1.0, u = abs(s.du - d) < abs(d - s.dd) && s.du < 1.0;
+    bool r = abs(RAC_LOOK_KEY(s.dr) - RAC_LOOK_KEY(d)) < abs(RAC_LOOK_KEY(d) - RAC_LOOK_KEY(s.dl)) && RAC_LOOK_NEAR(s.dr),
+         u = abs(RAC_LOOK_KEY(s.du) - RAC_LOOK_KEY(d)) < abs(RAC_LOOK_KEY(d) - RAC_LOOK_KEY(s.dd)) && RAC_LOOK_NEAR(s.du);
     float sx = r ? 1.0 : -1.0, sy = u ? 1.0 : -1.0, nx = r ? s.dr : s.dl, ny = u ? s.du : s.dd;
-    vec3 dPx = nx < 1.0 ? (ray(uv + vec2(sx * tx.x, 0.0)) * ray_t(nx) - s.P) * sx : fdx;
-    vec3 dPy = ny < 1.0 ? (ray(uv + vec2(0.0, sy * tx.y)) * ray_t(ny) - s.P) * sy : fdy;
+    vec3 dPx = RAC_LOOK_NEAR(nx) ? (ray(uv + vec2(sx * tx.x, 0.0)) * ray_t(nx) - s.P) * sx : fdx;
+    vec3 dPy = RAC_LOOK_NEAR(ny) ? (ray(uv + vec2(0.0, sy * tx.y)) * ray_t(ny) - s.P) * sy : fdy;
     vec3 N = cross(dPx, dPy);
     if (dot(N, N) < 1e-12) return vec4(0.0, 0.0, 0.0, 60000.0);
     N = normalize(N);
@@ -285,19 +310,25 @@ void main() {
 )glsl";
 
 inline constexpr const char* kMxaoBody = R"glsl(
+#ifndef RAC_LOOK_PYR_LAST
+#define RAC_LOOK_PYR_LAST (uParam2.y)
+#endif
+#ifndef RAC_LOOK_AO_OUT
+#define RAC_LOOK_AO_OUT(ao, dist) FragAo = (ao)
+#endif
 // level 0's distance from a depth (as its texture held it), and bilinear at uv (as a texture's tap): at full resolution the four
 // depths one gather, at half resolution four texels apart
-float l0_dist(float d) { return d >= 1.0 ? 60000.0 : q16(ray_t(d)); }
+float l0_dist(float d) { return RAC_LOOK_SKY(d) ? 60000.0 : q16(ray_t(d)); }
 float l0_dist_at(vec2 uv) {
     vec2 f = uv * uLin.zw - 0.5, i0 = floor(f), fr = f - i0;
     vec4 g;
     if (g_dpp.x == 1.0 && g_dpp.y == 1.0) {
-        g = textureGather(uDepth, (i0 + 1.0) * g_dtx);
+        g = RAC_LOOK_DGATHER((i0 + 1.0) * g_dtx);
     } else {
         vec2 hi = uLin.zw - 1.0, a = clamp(i0, vec2(0.0), hi), b = clamp(i0 + 1.0, vec2(0.0), hi);
         a = (floor((a + 0.5) * g_dpp - 0.25) + 0.5) * g_dtx;
         b = (floor((b + 0.5) * g_dpp - 0.25) + 0.5) * g_dtx;
-        g = vec4(texture(uDepth, vec2(a.x, b.y)).r, texture(uDepth, b).r, texture(uDepth, vec2(b.x, a.y)).r, texture(uDepth, a).r);
+        g = vec4(RAC_LOOK_DTEX(vec2(a.x, b.y)), RAC_LOOK_DTEX(b), RAC_LOOK_DTEX(vec2(b.x, a.y)), RAC_LOOK_DTEX(a));
     }
     return mix(mix(l0_dist(g.w), l0_dist(g.z), fr.x), mix(l0_dist(g.x), l0_dist(g.y), fr.x), fr.y);
 }
@@ -309,7 +340,7 @@ void main() {
     vec3 fdx = dFdx(s0.P), fdy = dFdy(s0.P);  // (before any return: derivatives in non-uniform control flow are undefined)
     vec4 c0 = q16(face(s0, fdx, fdy));
     float dist = c0.a;
-    if (dist > 50000.0 || dot(c0.rgb, c0.rgb) < 0.25) { FragAo = 1.0; return; }
+    if (dist > 50000.0 || dot(c0.rgb, c0.rgb) < 0.25) { RAC_LOOK_AO_OUT(1.0, dist); return; }
     vec3 Nf = normalize(c0.rgb);  // (the face's own normal)
     vec3 dir0 = ray(vUv);
     vec3 P = dir0 * dist;  // (from the eye)
@@ -318,19 +349,23 @@ void main() {
     vec2 tx = uParam2.zw;  // (one texel of level 0)
 
     // the reach on the screen, in pixels of level 0 (capped: 12 % of the view's height)
+#ifdef RAC_LOOK_REACH_PX
+    float rpx = RAC_LOOK_REACH_PX(P, dir0, R, dist, tx);
+#else
     vec3 side = normalize(cross(dir0, abs(dir0.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
     vec3 Pw = uEye.xyz + P;
     vec4 a0 = uVP * vec4(Pw, 1.0), a1 = a0 + uVP * vec4(side * R, 0.0);
     float rpx = a1.w > 0.0 ? length((a1.xy / a1.w - a0.xy / a0.w) * 0.5 / tx) : 0.0;
+#endif
     rpx = min(rpx, 0.12 / tx.y);
-    if (rpx < 1.5) { FragAo = 1.0; return; }
+    if (rpx < 1.5) { RAC_LOOK_AO_OUT(1.0, dist); return; }
     // The smooth normal: the face's normal averaged with the pyramid's coarser levels around the point (4 diagonal taps at a
     // quarter of the reach on the screen, 4 straight ones at half of it, each from a level whose texel is about half that distance:
     // a wider footprint up close, where a low-poly surface's facets are large), each weighted by how well it continues this
     // surface - its normal within about 60 degrees of the face's, its point near the face's plane and within the reach - so a
     // low-poly shrub's or terrain's facets blend into one curved surface while a box's corner or an object in front stays apart.
     float s1 = clamp(rpx * 0.25, 4.0, 64.0);
-    float lod1 = clamp(floor(log2(s1)) - 1.0, 1.0, max(uParam2.y - 1.0, 1.0));  // (level 1 at least: s1 is 4 pixels or more)
+    float lod1 = clamp(floor(log2(s1)) - 1.0, 1.0, max(RAC_LOOK_PYR_LAST - 1.0, 1.0));  // (level 1 at least: s1 is 4 pixels or more)
     vec3 Ns = Nf;
     float R2 = R * R;
     for (int i = 0; i < 8; ++i) {
@@ -371,7 +406,7 @@ void main() {
         if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) continue;
         // the pyramid's level by the tap's distance on the screen: one level per doubling past 4 pixels (far taps read averages),
         // the nearest level as a texture's nearest mip would take it (level 0 from the depth)
-        float lod = clamp(log2(r) - 2.0, 0.0, uParam2.y);
+        float lod = clamp(log2(r) - 2.0, 0.0, RAC_LOOK_PYR_LAST);
         float sd = lod <= 0.5 ? l0_dist_at(uv) : textureLod(uPyr, uv, ceil(lod + 0.5) - 2.0).a;
         wsum += 1.0;
         if (sd > 50000.0) continue;
@@ -385,7 +420,7 @@ void main() {
     float vis = clamp(1.0 - uParam.y * occ / max(wsum, 1.0), 0.0, 1.0);
     // the optional bounce: the light the surroundings send back (a grey approximation, as GTAO's), off unless RAC1_AO_BOUNCE
     vis = mix(vis, vis / (vis * 0.6 + 0.4), uParam2.x);
-    FragAo = vis;
+    RAC_LOOK_AO_OUT(vis, dist);
 }
 )glsl";
 

@@ -5,6 +5,12 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## Unreleased
+
+- **look**: the MXAO bodies take a game's view through hooks (docs/graphics.md, G1b-1): its own rays and distance, its sky,
+  its depth's taps, the reach on the screen, the output. Without them nothing changes: RAC1's 48 Vulkan shaders and its OpenGL
+  MXAO compile to the same SPIR-V. `rac_engine_look_glsl(<var>)` writes the bodies as files for a game's glslc (`-I`).
+
 ## 0.1.23 (2026-12-23)
 
 A fix for Deadlocked's debug prints.
