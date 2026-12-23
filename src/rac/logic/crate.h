@@ -45,9 +45,11 @@ private:
             c.retire(m);
             return false;
         }
-        p.flags() = p.flags() | 1u;
+        // A variable block can straddle two journal pages. Touch the pose first.
+        const auto flags = p.flags() | 1u;
         p.pose() = m.pose_count();
         p.height() = 1.0f;
+        p.flags() = flags;
         return true;
     }
 
