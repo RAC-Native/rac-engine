@@ -80,9 +80,11 @@ for it. A step is released (a tag) when RAC1 is on it; the other games move thei
 
     `kAoBody` takes `RAC_LOOK_SKY`, `RAC_LOOK_NEAR`, `RAC_LOOK_KEY`, `RAC_LOOK_DTEX` and `RAC_LOOK_DSIZE` as well.
 
-    A game whose shaders are files compiled by glslc (RAC2) calls `rac_engine_look_glsl(<var>)` (cmake/RacEngine.cmake) and
+    A game whose shaders are files compiled by glslc (RAC2) calls `rac_engine_look_glsl(<var>)` (src/rac/look/LookGlsl.cmake, in cmake/RacEngine.cmake) and
     passes `-I ${<var>}`: every body is then `rac_look/<name>.glsl`, written at configure time from glsl.h. RAC2's MXAO through
     these hooks is the same source as its copy, expression for expression (checked by preprocessing both).
+    The GS module's facade (`rac_gs_gpu_facade_shaders`) takes either: rac2's own MXAO head (`mrp_mxao_head.glsl`) or, when its
+    shaders have `mrp_look_hooks.glsl`, the engine's bodies through it.
 - **G2, the light data.** The light file's format (`sun`, `sun_rays`, `emit`, `emissive`, `material`, placed lights,
   `classes.txt`, sections), its reader and writer, the picking under the crosshair, the Lights tab in `rac::ui`. RAC1's
   files read the same; RAC3's too.

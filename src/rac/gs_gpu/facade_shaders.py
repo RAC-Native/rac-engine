@@ -57,5 +57,8 @@ if (src / "mrp_ao_common.glsl").exists():
             sys.exit(f"facade_shaders: {a!r} found {n} times in mrp_ao_common.glsl")
         text = text.replace(a, b)
     (out / "mrp_ao_common.glsl").write_text(text)
-    for f in ["mrp_ao.vert", "mrp_mxao_pyr.frag", "mrp_mxao.frag", "mrp_ao_blur.frag", "mrp_mxao_head.glsl"]:
+    # (its MXAO's head: rac2's own copy, or from 2026-12-23 the engine's bodies through rac2's hooks -- rac/look/glsl.h, the
+    # bodies' files on glslc's include path, FacadeShaders.cmake)
+    head = "mrp_look_hooks.glsl" if (src / "mrp_look_hooks.glsl").exists() else "mrp_mxao_head.glsl"
+    for f in ["mrp_ao.vert", "mrp_mxao_pyr.frag", "mrp_mxao.frag", "mrp_ao_blur.frag", head]:
         shutil.copy(src / f, out / f)
