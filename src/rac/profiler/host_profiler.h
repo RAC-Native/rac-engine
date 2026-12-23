@@ -19,6 +19,55 @@
 #include <string>
 #include <vector>
 
+// the game's options (rac/profiler/zones.def says what each is)
+#include <rac/profiler/zones.def>
+#ifndef RAC_PROF_EVENTS
+#define RAC_PROF_EVENTS 1
+#endif
+#ifndef RAC_PROF_QUERIES
+#define RAC_PROF_QUERIES 2048
+#endif
+#ifndef RAC_PROF_PARTS
+#define RAC_PROF_PARTS 0
+#endif
+#ifndef RAC_PROF_FRAME_ACCOUNT
+#define RAC_PROF_FRAME_ACCOUNT 0
+#endif
+#ifndef RAC_PROF_JOB_TRACKS
+#define RAC_PROF_JOB_TRACKS 0
+#endif
+#ifndef RAC_PROF_BOUND_LARGEST
+#define RAC_PROF_BOUND_LARGEST 0
+#endif
+#ifndef RAC_PROF_HEAPS_FIRST
+#define RAC_PROF_HEAPS_FIRST 0
+#endif
+#ifndef RAC_PROF_VSYNC
+#define RAC_PROF_VSYNC 0
+#endif
+#ifndef RAC_PROF_GPU_LANES
+#define RAC_PROF_GPU_LANES 0
+#endif
+#ifndef RAC_PROF_LANES
+#define RAC_PROF_LANES 0
+#endif
+#ifndef RAC_PROF_ACQUIRE
+#define RAC_PROF_ACQUIRE 0
+#endif
+#ifndef RAC_PROF_GPU_INFO
+#define RAC_PROF_GPU_INFO 0
+#endif
+#ifndef RAC_PROF_RENAME
+#define RAC_PROF_RENAME 0
+#endif
+#if RAC_PROF_GPU_INFO && !RAC_PROF_GPU_LANES
+#error "rac-engine: RAC_PROF_GPU_INFO needs RAC_PROF_GPU_LANES (the GPU note is gpu_unavailable's)"
+#endif
+
+// (the API level of the lane work, docs/profiler-lanes.md: 1 end() without a token and Phases; 2 the lanes, RAC_PROF_LANES; 3 the
+// GPU's lanes, RAC_PROF_GPU_LANES, and vsync_mark)
+#define RAC_PROF_LANES_STEP 3
+
 namespace rac::prof {
 
 // The stages of a host frame, in the order they usually run (the game's: rac/profiler/zones.def). A zone inside another counts
@@ -46,13 +95,78 @@ enum Worker : int {
 };
 const char* worker_name(int w);
 
+#if RAC_PROF_PARTS
+// Parts of the workers' jobs (their wall time inside the job, any thread; the CSV's "part:" columns and the dump): where a
+// worker's time goes, per kind. A part inside another counts in both.
+enum Part : int {
+#define RAC_PROF_PART(id, name) id,
+#include <rac/profiler/zones.def>
+    kPartCount
+};
+const char* part_name(int p);
+#endif
+
+#if RAC_PROF_LANES
+// (RAC_PROF_LANES) the host's threads with stages: kLaneMain (the main thread's, the game thread's and every stage not placed
+// elsewhere) and the game's (RAC_PROF_LANE)
+enum Lane : int {
+    kLaneMain,
+#define RAC_PROF_LANE(id, name) id,
+#include <rac/profiler/zones.def>
+    kLaneCount
+};
+const char* lane_name(int l);
+int stage_lane(int s);  // (RAC_PROF_STAGE_LANE; kLaneMain when not listed)
+// The calling thread records its zones on lane `l`'s own stack (not the main thread, not the game thread): their self time
+// in their stages, any frame they end in (a zone open across a frame_mark is that frame's where it ends, never cut)
+void lane_attach(Lane l);
+#if RAC_PROF_RENAME
+// (RAC_PROF_RENAME) a lane named otherwise at run time, before the threads start (rac2's name_gs_lane: in the MRP's frame its
+// GS replica's lane is the MRP's reader). `name` must outlive the profiler
+void rename_lane(Lane l, const char* name);
+#endif
+#endif
+#if RAC_PROF_RENAME
+// (RAC_PROF_RENAME) a stage named otherwise at run time, before the threads start; `name` must outlive the profiler
+void rename_stage(Stage s, const char* name);
+#endif
+
+#if RAC_PROF_GPU_LANES
+// (RAC_PROF_GPU_LANES) what the GPU runs, timed per command buffer by the game
+enum GpuLane : int {
+#define RAC_PROF_GPU_LANE(id, name) id,
+#include <rac/profiler/zones.def>
+    kGpuLaneCount
+};
+const char* gpu_lane_name(int g);
+// One command buffer's GPU time, read back after its fence (never waited for): its first and last timestamps (ms, the GPU's
+// clock) and when the CPU submitted it (ms, the steady clock: the trace's calibration). Any thread; the frame it is read in.
+void gpu_time(GpuLane g, double begin_ms, double end_ms, double submit_ms);
+// The GPU's timestamps are not available (no timestamp support on the queue): shown so.
+void gpu_unavailable(const char* why);
+#endif
+#if RAC_PROF_VSYNC
+// (L3, RAC_PROF_VSYNC) The game's frame done (rac2's vsync; any thread): counted in the host frame it ends in, beside
+// frame_steps (a game uses one of them: FrameRec::steps is their sum). vsyncs_total: every one since the start.
+void vsync_mark();
+uint64_t vsyncs_total();
+#endif
+
 namespace detail {
 extern std::atomic<bool> g_on;
 extern uint32_t g_zone_gen;  // (the frame's zones' generation: a zone left open across frames, the EE coroutine suspended in it, is not closed twice)
 int zone_begin(Stage s);
 void zone_end(int z);
+#if RAC_PROF_LANES
+void zone_end_top();  // (L1) the calling thread's innermost open zone closed
+constexpr int kLaneZone0 = 1 << 22;  // (a lane thread's zone's token: kLaneZone0 + its depth)
+#endif
 void job_begin(int w, double* t0, double* c0);
 void job_end(int w, double t0, double c0, int lane);
+#if RAC_PROF_PARTS
+double part_now();
+void part_add(int p, double ms);
+#endif
 }  // namespace detail
 
 // Whether the profiler records this frame.
@@ -62,9 +176,18 @@ inline bool on() { return detail::g_on.load(std::memory_order_relaxed); }
 struct Zone {
     int z;
     uint32_t gen;
+#if RAC_PROF_LANES
+    // (a lane's zone: ended across a frame_mark too, and g_zone_gen, the main thread's, never read on a lane's thread)
+    explicit Zone(Stage s) : z(on() ? detail::zone_begin(s) : -1), gen(z >= detail::kLaneZone0 ? 0 : detail::g_zone_gen) {}
+#else
     explicit Zone(Stage s) : z(on() ? detail::zone_begin(s) : -1), gen(detail::g_zone_gen) {}
+#endif
     ~Zone() {
+#if RAC_PROF_LANES
+        if (z >= detail::kLaneZone0 || (z >= 0 && gen == detail::g_zone_gen)) detail::zone_end(z);
+#else
         if (z >= 0 && gen == detail::g_zone_gen) detail::zone_end(z);
+#endif
     }
     Zone(const Zone&) = delete;
     Zone& operator=(const Zone&) = delete;
@@ -83,16 +206,67 @@ struct Job {
     Job& operator=(const Job&) = delete;
 };
 
+#if RAC_PROF_PARTS
+// A part of a worker's job (RAII, any thread): its wall time added to the frame's part `p`.
+struct PartTimer {
+    int p;
+    double t0 = 0;
+    explicit PartTimer(Part k) : p(on() ? static_cast<int>(k) : -1) {
+        if (p >= 0) t0 = detail::part_now();
+    }
+    ~PartTimer() {
+        if (p >= 0) detail::part_add(p, detail::part_now() - t0);
+    }
+    PartTimer(const PartTimer&) = delete;
+    PartTimer& operator=(const PartTimer&) = delete;
+};
+#endif
+
 // A zone opened and closed by hand (-1: none), where a scope does not fit.
 inline int begin(Stage s) { return on() ? detail::zone_begin(s) : -1; }
 inline void end(int z) {
     if (z >= 0) detail::zone_end(z);
 }
+#if RAC_PROF_LANES
+// (L1, RAC_PROF_LANES) the calling thread's innermost zone closed, without its token (rac2's form): a zone opened by begin()
+// on the main thread, the game thread or a lane's
+inline void end() {
+    if (on()) detail::zone_end_top();
+}
+#endif
+// (L1, rac2's) zones one after the other on the calling thread (a loop's phases): to() closes the one open and opens the
+// next; the last one closes at the end of the scope (a `continue` too). A frame_mark in between leaves it closed.
+struct Phases {
+    int z = -1;
+    uint32_t gen = 0;
+    void to(Stage s) {
+        stop();
+        z = on() ? detail::zone_begin(s) : -1;
+#if RAC_PROF_LANES
+        gen = z >= detail::kLaneZone0 ? 0 : detail::g_zone_gen;
+#else
+        gen = detail::g_zone_gen;
+#endif
+    }
+    void stop() {
+#if RAC_PROF_LANES
+        if (z >= detail::kLaneZone0 || (z >= 0 && gen == detail::g_zone_gen)) detail::zone_end(z);
+#else
+        if (z >= 0 && gen == detail::g_zone_gen) detail::zone_end(z);
+#endif
+        z = -1;
+    }
+    Phases() = default;
+    ~Phases() { stop(); }
+    Phases(const Phases&) = delete;
+    Phases& operator=(const Phases&) = delete;
+};
 
 #define RAC_PROF_CAT2(a, b) a##b
 #define RAC_PROF_CAT(a, b) RAC_PROF_CAT2(a, b)
 #define RAC_PROF_ZONE(stage) ::rac::prof::Zone RAC_PROF_CAT(rac_prof_zone_, __LINE__)(::rac::prof::stage)
 
+#if RAC_PROF_EVENTS
 // (M41) the frame's Vulkan / GL events counted, by the GPU stage open on the main thread when they happen (none: the frame's
 // first segment); summed between two <PREFIX>PROFILER_DUMP summaries, printed per frame there. Main thread only, recorded frames only.
 enum Counter : int {
@@ -106,6 +280,14 @@ void count(Counter c, uint64_t n = 1);
 void split_gap(bool before);
 // (M41) <PREFIX>PROF_DETAIL=1: the finer GPU stages (uploads, copies) timed
 bool detail_on();
+#else
+// (the engine's own events, of which this game's profiler keeps none)
+enum Counter : int { kCntBarrier, kCntRenderBegin, kCntCopy, kCntCopyKpx, kCntUpload, kCntUploadKB, kCntSplit };
+inline void count(Counter, uint64_t = 1) {}
+inline void split_gap(bool) {}
+constexpr bool detail_on() { return false; }
+inline constexpr Stage kGpuUpload = kStageCount;  // (never timed: detail_on)
+#endif
 
 // The calling thread's name in the Threads list (the main thread, the workers, the audio's): once per thread, any time.
 void thread_name(const char* name);
@@ -118,6 +300,14 @@ void game_thread_attach();
 void frame_mark();
 // The game frames this host frame runs (its first zone's context).
 void frame_steps(int steps);
+#if RAC_PROF_FRAME_ACCOUNT
+// This turn of the main loop is not a frame: it ran no game frame and drew nothing (it came before the next game frame was
+// due, and waits for it). Its time goes on in the frame being recorded - the next frame_mark does not end it -, so the
+// frames counted are the frames shown, whether or not the view asked for the profiler in between.
+void frame_hold();
+// A picture presented by this host frame beyond the frame's own (a frame extrapolation's: k pictures a step).
+void frame_picture();
+#endif
 
 // The view asks for the profiler this frame (the Profiler tab drawn); `pinned`: the overlay kept on screen.
 void request();
@@ -142,7 +332,20 @@ struct FrameRec {
     bool gpu_ok = false;         // the GPU's results came back
     double main_cpu = 0;         // the main thread's CPU time (the system's account: its waits left out)
     double worker_busy[kWorkerCount] = {}, worker_cpu[kWorkerCount] = {};
+#if RAC_PROF_PARTS
+    double part[kPartCount] = {};// the workers' parts (Part)
+#endif
+#if RAC_PROF_LANES
+    double lane_busy[kLaneCount] = {}, lane_wait[kLaneCount] = {};  // each lane's stages' self time: its work, its waits
+#endif
+#if RAC_PROF_GPU_LANES
+    double gpu_lane[kGpuLaneCount] = {};  // the GPU's time of the command buffers read back in this frame
+    int gpu_lane_n[kGpuLaneCount] = {};
+#endif
     int steps = 0;               // the game frames it ran
+#if RAC_PROF_FRAME_ACCOUNT
+    int pictures = 0;            // the pictures it presented (0: one, the frame's own; a frame extrapolation's: k)
+#endif
 };
 // The frames recorded, the oldest first (up to history_capacity()).
 int history_size();
@@ -170,8 +373,25 @@ struct Summary {
     double waits = 0;       // the main thread's waits (the stages marked wait)
     double game_code = 0, host_work = 0;
     double main_cpu = 0;
+#if RAC_PROF_FRAME_ACCOUNT
+    double prepare_total = 0;  // the preparation's stages (RAC_PROF_PREPARE) summed
+    int steps_hist[4] = {};    // the host frames that ran 0, 1, 2 and 3 or more game frames
+#endif
     double worker_busy[kWorkerCount] = {}, worker_cpu[kWorkerCount] = {};
+#if RAC_PROF_PARTS
+    double part[kPartCount] = {};
+#endif
     double steps = 0;
+#if RAC_PROF_FRAME_ACCOUNT
+    double pictures_fps = 0;  // the pictures presented a second (above fps with a frame extrapolation)
+#endif
+#if RAC_PROF_GPU_LANES
+    double gpu_lane[kGpuLaneCount] = {}, gpu_lane_n[kGpuLaneCount] = {};
+#endif
+#if RAC_PROF_LANES
+    double lane_busy[kLaneCount] = {}, lane_wait[kLaneCount] = {};
+    int lane_bound = -1;  // the lane with the most work a frame (RAC_PROF_LANE_PIPELINE's; kLaneCount: the GPU's lanes; -1: none)
+#endif
     Bound bound = Bound::None;
     std::string bound_text;
 };
@@ -204,8 +424,22 @@ struct Resources {
     // (M23) Vulkan (VK_EXT_memory_budget): the device-local heaps' size, the driver's budget for this process and its use of them
     bool vk_budget = false;
     uint64_t vk_heap_size = 0, vk_heap_budget = 0, vk_heap_usage = 0;
+#if RAC_PROF_GPU_INFO
+    // (RAC_PROF_GPU_INFO) the renderer's own (set_gpu_info): its device and driver; Metal's allocation for this process and the
+    // device's recommended working set; why there are no GPU timings (gpu_unavailable)
+    std::string gpu_name, gpu_driver;
+    bool mtl_mem = false;
+    uint64_t mtl_allocated = 0, mtl_working_set = 0;
+    std::string gpu_note;
+#endif
 };
 const Resources& resources();
+#if RAC_PROF_GPU_INFO
+// (RAC_PROF_GPU_INFO) the renderer's side of the resources (rac2's GpuInfo): called on the thread that samples them (the
+// window's, at frame_mark and dump), after the GpuApi's, to fill the device's names and memory
+using GpuInfoFn = void (*)(Resources* r, void* user);
+void set_gpu_info(GpuInfoFn fn, void* user);
+#endif
 
 // The GL objects counted (a scan of the texture, buffer and renderbuffer names: main thread, a few ms), per owner.
 struct GlOwnerRow {

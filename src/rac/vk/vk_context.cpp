@@ -4,13 +4,41 @@
 #include <rac/core/env.h>
 #include <rac/profiler/host_profiler.h>
 #include <rac/platform/platform.h>
+// The knobs (src/rac/vk/CMakeLists.txt), each rac3's value when unset:
+//   RAC_KNOB_VK_GPU_CHOICE  0 Automatic only (rac3); 1 rac1's GPU row (list_gpus, set_gpu_choice, device_name, <PREFIX>GPU, [gpu] lines);
+//                           2 as 1, and a kind (integrated, discrete) also chooses: its first device
+//   RAC_KNOB_VK_PERF        1 rac3's M34 .. M58 as rac3 has them (the extra device features turned on where the device has them, each
+//                           switch on unless =0); 0 rac1's device and frame: those features never turned on nor logged, each switch off
+//                           unless =1 (<PREFIX>VK_BEGIN_BARRIER, PERF_VK_STATE_CACHE, PERF_COPY_BARRIERS, PERF_READ_STAGE, PERF_WORLD_DYN)
+#if !defined(RAC_KNOB_VK_GPU_CHOICE)
+#define RAC_KNOB_VK_GPU_CHOICE 0
+#endif
+#if !defined(RAC_KNOB_VK_PERF)
+#define RAC_KNOB_VK_PERF 1
+#endif
 
+// RAC_KNOB_VK_GLFW (unset: 1): the window's instance extensions, surface, size and Wayland check through GLFW; 0 through the
+// game's WindowSystem (set_window_system: SDL3's, rac2 / Deadlocked). RAC_KNOB_VK_IMGUI (unset: 1): render_imgui with Dear
+// ImGui's Vulkan backend; 0 none (render_imgui not defined; imgui_descriptor_pool still made)
+#if !defined(RAC_KNOB_VK_GLFW)
+#define RAC_KNOB_VK_GLFW 1
+#endif
+#if !defined(RAC_KNOB_VK_IMGUI)
+#define RAC_KNOB_VK_IMGUI 1
+#endif
+#if RAC_KNOB_VK_GLFW
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#endif
+#if RAC_KNOB_VK_IMGUI
 #include <imgui.h>
 #include <backends/imgui_impl_vulkan.h>
+#endif
 
 #include <algorithm>
+#if RAC_KNOB_VK_GPU_CHOICE
+#include <cctype>
+#endif
 #include <chrono>
 #include <cstdio>
 #include <map>
@@ -28,6 +56,9 @@
 #endif
 
 namespace rac::vk {
+#if defined(RAC_VK_BACKEND_NS)  // (Windows with Direct3D 12 beside it, RAC_KNOB_VK_D3D12 1: this backend's API in rac::vk::native, vk_dispatch.cpp)
+namespace RAC_VK_BACKEND_NS {
+#endif
 
 namespace {
 
@@ -109,6 +140,9 @@ struct Context {
 
     GpuImage main_color{};
     GpuImage main_depth{};
+    // (begin_view_frame: the other set, a view's while the window's is in the two above and the other way round)
+    GpuImage other_color{}, other_depth{};
+    bool view_targets = false;  // the two above are a view's now
     GpuImage scaled_color{};
     GpuImage imgui_color{};  // (render_imgui's flipped copy of the frame: its own, not the render scale's scaled_color)
     GpuImage scaled_depth{};
@@ -215,6 +249,9 @@ struct Context {
     VkPhysicalDeviceAccelerationStructurePropertiesKHR as_props{};
     VkQueryPool timed_pool = VK_NULL_HANDLE;  // (timed_submit's two timestamps)
 } g_ctx;
+#if !RAC_KNOB_VK_GLFW
+WindowSystem g_ws{};  // (the game's window system, RAC_KNOB_VK_GLFW 0: GLFW's calls in its place; set_window_system)
+#endif
 
 // the upload batch (Context::batch_open), defined below with the uploads
 constexpr VkDeviceSize kBatchChunk = 8ull * 1024ull * 1024ull;       // (a staging chunk; a larger upload gets one of its own size)
@@ -343,7 +380,11 @@ bool recreate_swapchain(int w, int h) {
     if (pm_count > 0) vkGetPhysicalDeviceSurfacePresentModesKHR(g_ctx.phys_dev, g_ctx.surface, &pm_count, pms.data());
 
     // On Wayland, FIFO blocks when the window is occluded; host_swap_interval in rac1-native-game's orig_main.cpp usesHostPacer on Wayland
+#if RAC_KNOB_VK_GLFW
     const bool wayland = glfwGetPlatform() == GLFW_PLATFORM_WAYLAND;
+#else
+    const bool wayland = g_ws.is_wayland != nullptr && g_ws.is_wayland();
+#endif
     const bool want_vsync = (g_ctx.vsync && !wayland) || g_ctx.force_fifo;
     VkPresentModeKHR chosen_pm = VK_PRESENT_MODE_FIFO_KHR;
     if (!want_vsync) {
@@ -627,7 +668,7 @@ struct StoredView {
 bool begin_barrier_on() {
     static const bool on = [] {
         const char* e = std::getenv(RAC_ENV("VK_BEGIN_BARRIER"));
-        return e == nullptr || std::atoi(e) != 0;
+        return e == nullptr ? RAC_KNOB_VK_PERF != 0 : std::atoi(e) != 0;
     }();
     return on;
 }
@@ -1016,6 +1057,7 @@ bool check_device(VkPhysicalDevice pd, const HasExt& has_ext, bool fake_missing)
     // optional: turned off when missing
     g_ctx.has_float64 = f.shaderFloat64 == VK_TRUE;
     if (!g_ctx.has_float64) off += "shaderFloat64 (the tfrags made on the CPU); ";
+#if RAC_KNOB_VK_PERF
     g_ctx.has_vertex_stores = f.vertexPipelineStoresAndAtomics == VK_TRUE;
     if (!g_ctx.has_vertex_stores) off += "vertexPipelineStoresAndAtomics (every caster pass in full); ";
     g_ctx.has_post_storage = fmt_ok(VK_FORMAT_R8G8B8A8_UNORM, colour | VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) &&
@@ -1035,6 +1077,7 @@ bool check_device(VkPhysicalDevice pd, const HasExt& has_ext, bool fake_missing)
         g_ctx.has_local_read = lr.dynamicRenderingLocalRead == VK_TRUE;
     }
     if (!g_ctx.has_local_read) off += "VK_KHR_dynamic_rendering_local_read (replica DATE copies); ";
+#endif
     g_ctx.has_anisotropy = f.samplerAnisotropy == VK_TRUE;
     if (!g_ctx.has_anisotropy) off += "samplerAnisotropy (no anisotropic filtering); ";
     if (!has_ext(VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME)) off += "VK_EXT_provoking_vertex; ";
@@ -1102,6 +1145,7 @@ bool has_vertex_stores() { return g_ctx.has_vertex_stores; }
 bool has_color_write_enable() { return g_ctx.has_color_write_enable; }
 bool has_post_storage() { return g_ctx.has_post_storage; }
 bool has_draw_indirect_count() { return g_ctx.has_draw_indirect_count; }
+bool has_anisotropy() { return g_ctx.has_anisotropy; }
 bool has_local_read() { return g_ctx.has_local_read; }
 bool has_compression_control() { return g_ctx.has_compression_control; }
 uint32_t vendor_id() { return g_ctx.dev_props.vendorID; }
@@ -1196,10 +1240,96 @@ void pipeline_cache_close() {
     g_ctx.pipe_cache = VK_NULL_HANDLE;
 }
 
+#if RAC_KNOB_VK_GPU_CHOICE
+// (RAC_KNOB_VK_GPU_CHOICE 1: rac1-native-game's GPU row, its Options > Display > GPU; with 0 none of this exists and init takes the
+// Automatic choice without the [gpu] lines)
+namespace {
+std::string g_gpu_name, g_gpu_uuid;  // (set_gpu_choice: the Options row's choice)
+
+// orig: (host) a device's UUID as text
+std::string gpu_uuid_text(const uint8_t* u) {
+    char b[40];
+    std::snprintf(b, sizeof b, "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x", u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7],
+                  u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15]);
+    return b;
+}
+// orig: (host) a device's kind as a word
+const char* gpu_type_text(VkPhysicalDeviceType t) {
+    switch (t) {
+        case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: return "discrete";
+        case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return "integrated";
+        case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: return "virtual";
+        case VK_PHYSICAL_DEVICE_TYPE_CPU: return "cpu";
+        default: return "other";
+    }
+}
+// orig: (host) a device's name, kind and UUID (Vulkan 1.1's properties 2; `get` is vkGetPhysicalDeviceProperties2 of the instance)
+GpuInfo gpu_info(PFN_vkGetPhysicalDeviceProperties2 get, VkPhysicalDevice pd) {
+    VkPhysicalDeviceIDProperties idp{};
+    idp.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
+    VkPhysicalDeviceProperties2 p2{};
+    p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    p2.pNext = &idp;
+    get(pd, &p2);
+    return {p2.properties.deviceName, gpu_uuid_text(idp.deviceUUID), gpu_type_text(p2.properties.deviceType)};
+}
+// orig: (host) `hay` holds `needle`, any case
+bool gpu_contains(const std::string& hay, const std::string& needle) {
+    auto low = [](std::string x) {
+        for (char& c : x) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return x;
+    };
+    return low(hay).find(low(needle)) != std::string::npos;
+}
+}  // namespace
+
+std::string device_name() { return g_ctx.active ? std::string(g_ctx.dev_props.deviceName) : std::string(); }
+
+void set_gpu_choice(const std::string& name, const std::string& uuid) {
+    g_gpu_name = name;
+    g_gpu_uuid = uuid;
+}
+
+const std::vector<GpuInfo>& list_gpus() {
+    static std::vector<GpuInfo> list;
+    static bool done = false;
+    if (done) return list;
+    done = true;
+    if (vkGetInstanceProcAddr == nullptr && volkInitialize() != VK_SUCCESS) return list;  // (no loader: no list, the row shows Automatic only)
+    VkApplicationInfo app{};
+    app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    app.pApplicationName = RAC_GAME_APP_NAME;
+    app.pEngineName = RAC_GAME_APP_NAME;
+    app.apiVersion = VK_API_VERSION_1_1;
+    VkInstanceCreateInfo ici{};
+    ici.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    ici.pApplicationInfo = &app;
+    VkInstance inst = VK_NULL_HANDLE;
+    if (vkCreateInstance(&ici, nullptr, &inst) != VK_SUCCESS || inst == VK_NULL_HANDLE) return list;
+    // (the instance's own entry points: the global ones volk loads belong to the renderer's instance)
+    auto enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(vkGetInstanceProcAddr(inst, "vkEnumeratePhysicalDevices"));
+    auto props2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(vkGetInstanceProcAddr(inst, "vkGetPhysicalDeviceProperties2"));
+    auto destroy = reinterpret_cast<PFN_vkDestroyInstance>(vkGetInstanceProcAddr(inst, "vkDestroyInstance"));
+    if (enumerate != nullptr && props2 != nullptr) {
+        uint32_t n = 0;
+        enumerate(inst, &n, nullptr);
+        std::vector<VkPhysicalDevice> devs(n);
+        if (n > 0 && enumerate(inst, &n, devs.data()) >= VK_SUCCESS)
+            for (uint32_t i = 0; i < n; ++i) list.push_back(gpu_info(props2, devs[i]));
+    }
+    if (destroy != nullptr) destroy(inst, nullptr);
+    return list;
+}
+#endif
+
 bool init_no_shaders() {
     std::fprintf(stderr, "[vk] this build has no Vulkan shaders (no glslc / glslangValidator when it was built)\n");
     return fail(InitFailure::kNoShaders, "this build has no Vulkan shaders (glslc was missing when it was built: run the setup again)");
 }
+
+#if !RAC_KNOB_VK_GLFW
+void set_window_system(const WindowSystem& ws) { g_ws = ws; }
+#endif
 
 bool init(GLFWwindow* window, bool vsync, bool headless) {
     if (g_ctx.active) return true;
@@ -1230,7 +1360,11 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
     std::vector<const char*> inst_exts;
     if (!headless && window != nullptr) {
         uint32_t glfw_ext_count = 0;
+#if RAC_KNOB_VK_GLFW
         const char** glfw_exts = glfwGetRequiredInstanceExtensions(&glfw_ext_count);
+#else
+        const char* const* glfw_exts = g_ws.instance_extensions != nullptr ? g_ws.instance_extensions(&glfw_ext_count) : nullptr;
+#endif
         if (glfw_exts == nullptr || glfw_ext_count == 0) {
             std::fprintf(stderr, "[vk] glfwGetRequiredInstanceExtensions failed\n");
             return fail(InitFailure::kNoDriver, "no Vulkan driver for the window (glfwGetRequiredInstanceExtensions)");
@@ -1269,7 +1403,11 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
     validation_start();  // (M58, testing)
 
     if (!headless && window != nullptr) {
+#if RAC_KNOB_VK_GLFW
         if (glfwCreateWindowSurface(g_ctx.instance, window, nullptr, &g_ctx.surface) != VK_SUCCESS) {
+#else
+        if (g_ws.create_surface == nullptr || !g_ws.create_surface(g_ctx.instance, window, &g_ctx.surface)) {
+#endif
             std::fprintf(stderr, "[vk] glfwCreateWindowSurface failed\n");
             shutdown();
             return fail(InitFailure::kOther, "no Vulkan surface for the window (glfwCreateWindowSurface failed)");
@@ -1332,6 +1470,59 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
         cands.push_back({pd, found_qf, props, score});
     }
     std::stable_sort(cands.begin(), cands.end(), [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
+#if RAC_KNOB_VK_GPU_CHOICE
+
+    // the GPU chosen (<PREFIX>GPU, else the Options row's choice): the device found among `devs` (-1: none, or Automatic asked), tried first
+    std::vector<GpuInfo> infos;
+    for (VkPhysicalDevice pd : devs) infos.push_back(gpu_info(vkGetPhysicalDeviceProperties2, pd));
+    std::string want_text;  // (what was asked, for the log)
+    int want = -1;
+    bool want_absent = false;
+    {
+        const char* env = std::getenv(RAC_ENV("GPU"));
+        if (env != nullptr && *env != '\0') {
+            want_text = std::string(RAC_ENV("GPU") "=") + env;
+            if (std::strcmp(env, "auto") != 0) {
+                char* end = nullptr;
+                const long idx = std::strtol(env, &end, 10);
+                if (*end == '\0' && idx >= 0 && static_cast<size_t>(idx) < infos.size()) want = static_cast<int>(idx);
+#if RAC_KNOB_VK_GPU_CHOICE >= 2
+                else if (std::strcmp(env, "integrated") == 0 || std::strcmp(env, "discrete") == 0)  // (a kind: its first device)
+                    for (size_t i = 0; i < infos.size() && want < 0; ++i) {
+                        if (std::strcmp(infos[i].type, env) == 0) want = static_cast<int>(i);
+                    }
+#endif
+                else  // (not a number of the list - "4070" - a part of a name)
+                    for (size_t i = 0; i < infos.size() && want < 0; ++i)
+                        if (gpu_contains(infos[i].name, env) || gpu_contains(infos[i].uuid, env)) want = static_cast<int>(i);
+                want_absent = want < 0;
+            } else {
+                want_text += " (Automatic)";
+            }
+        } else if (!g_gpu_name.empty() || !g_gpu_uuid.empty()) {
+            want_text = "the GPU row's choice '" + g_gpu_name + "'";
+#if RAC_KNOB_VK_GPU_CHOICE >= 2
+            if (g_gpu_uuid.empty() && (g_gpu_name == "integrated" || g_gpu_name == "discrete"))  // (a kind: its first device)
+                for (size_t i = 0; i < infos.size() && want < 0; ++i) {
+                    if (g_gpu_name == infos[i].type) want = static_cast<int>(i);
+                }
+#endif
+            for (size_t i = 0; i < infos.size() && want < 0; ++i)  // (the UUID first: it stays when an eGPU moves; then the name)
+                if (!g_gpu_uuid.empty() && infos[i].uuid == g_gpu_uuid) want = static_cast<int>(i);
+            for (size_t i = 0; i < infos.size() && want < 0; ++i)
+                if (!g_gpu_name.empty() && infos[i].name == g_gpu_name) want = static_cast<int>(i);
+            want_absent = want < 0;
+        }
+    }
+    int want_cand = -1;  // (its place among the candidates: 1.3 and a queue that can present)
+    for (size_t c = 0; c < cands.size() && want >= 0; ++c)
+        if (cands[c].pd == devs[static_cast<size_t>(want)]) want_cand = static_cast<int>(c);
+    if (want_cand > 0) std::rotate(cands.begin(), cands.begin() + want_cand, cands.begin() + want_cand + 1);
+    std::string want_why;  // (why the device asked for is not the one running)
+    if (want_absent) want_why = "not connected";
+    else if (want >= 0 && want_cand < 0) want_why = "it has no Vulkan 1.3 or no queue that can show the window";
+
+#endif
 
     if (cands.empty()) {
         std::fprintf(stderr, "[vk] no suitable Vulkan 1.3 physical device found\n");
@@ -1371,6 +1562,9 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
         } else {
             chosen = check_device(g_ctx.phys_dev, has_ext, fake_failure("check") || (c == 0 && fake_failure("first")));
         }
+#if RAC_KNOB_VK_GPU_CHOICE
+        if (!chosen && c == 0 && want_cand == 0) want_why = g_fail_text;
+#endif
         if (!chosen && c + 1 < cands.size())
             std::fprintf(stderr, "[vk] %s cannot run the Vulkan renderer: trying %s\n", cands[c].props.deviceName, cands[c + 1].props.deviceName);
     }
@@ -1380,6 +1574,22 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
         return fail(InitFailure::kMissing, cands.size() > 1 ? g_fail_text + " (and so does every other one)" : g_fail_text);
     }
     if (cands.size() > 1) std::fprintf(stderr, "[vk] the device: %s (of %zu)\n", g_ctx.dev_props.deviceName, cands.size());
+#if RAC_KNOB_VK_GPU_CHOICE
+    {  // the log: every device, the one running, and why (the Automatic choice: the best scored that passes)
+        std::string line;
+        for (size_t i = 0; i < infos.size(); ++i)
+            line += (i > 0 ? " " : "") + std::to_string(i) + " " + infos[i].name + " (" + infos[i].type + ", " + infos[i].uuid + ")" +
+                    (devs[i] == g_ctx.phys_dev ? " [chosen]" : "");
+        std::fprintf(stderr, "[gpu] Vulkan devices: %s\n", line.c_str());
+        const bool got_want = want >= 0 && devs[static_cast<size_t>(want)] == g_ctx.phys_dev;
+        if (got_want) std::fprintf(stderr, "[gpu] %s: %s\n", want_text.c_str(), g_ctx.dev_props.deviceName);
+        else if (!want_text.empty() && want >= 0 && want_why.empty()) std::fprintf(stderr, "[gpu] %s: %s cannot run the Vulkan renderer, Automatic instead: %s\n", want_text.c_str(), infos[static_cast<size_t>(want)].name.c_str(), g_ctx.dev_props.deviceName);
+        else if (!want_text.empty() && !want_why.empty())
+            std::fprintf(stderr, "[gpu] %s: %s%s%s, Automatic instead: %s\n", want_text.c_str(), want_absent ? "not found (not connected)" : infos[static_cast<size_t>(want)].name.c_str(),
+                         want_absent ? "" : ": ", want_absent ? "" : want_why.c_str(), g_ctx.dev_props.deviceName);
+        else std::fprintf(stderr, "[gpu] Automatic (the best of the devices that can run the renderer: discrete before integrated): %s\n", g_ctx.dev_props.deviceName);
+    }
+#endif
     vkGetPhysicalDeviceMemoryProperties(g_ctx.phys_dev, &g_ctx.mem_props);
 
     std::vector<const char*> enabled_dexts;
@@ -1513,7 +1723,7 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
     // draw_batch draws a batch's Z and colour passes with one pipeline, the colour writes and the depth's write and test set per draw
     VkPhysicalDeviceColorWriteEnableFeaturesEXT cwe_feat{};
     cwe_feat.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COLOR_WRITE_ENABLE_FEATURES_EXT;
-    if (has_ext(VK_EXT_COLOR_WRITE_ENABLE_EXTENSION_NAME) && (std::getenv(RAC_ENV("PERF_WORLD_DYN")) == nullptr || std::atoi(std::getenv(RAC_ENV("PERF_WORLD_DYN"))) != 0)) {
+    if (has_ext(VK_EXT_COLOR_WRITE_ENABLE_EXTENSION_NAME) && (std::getenv(RAC_ENV("PERF_WORLD_DYN")) == nullptr ? RAC_KNOB_VK_PERF != 0 : std::atoi(std::getenv(RAC_ENV("PERF_WORLD_DYN"))) != 0)) {
         VkPhysicalDeviceColorWriteEnableFeaturesEXT q{};
         q.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COLOR_WRITE_ENABLE_FEATURES_EXT;
         VkPhysicalDeviceFeatures2 q2{};
@@ -1531,7 +1741,7 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
     // (M57) VK_EXT_image_compression_control when the device has it: create_image_uncompressed (an image is as before unless asked so)
     VkPhysicalDeviceImageCompressionControlFeaturesEXT icc_feat{};
     icc_feat.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_COMPRESSION_CONTROL_FEATURES_EXT;
-    if (has_ext(VK_EXT_IMAGE_COMPRESSION_CONTROL_EXTENSION_NAME)) {
+    if (RAC_KNOB_VK_PERF && has_ext(VK_EXT_IMAGE_COMPRESSION_CONTROL_EXTENSION_NAME)) {
         VkPhysicalDeviceImageCompressionControlFeaturesEXT q{};
         q.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_COMPRESSION_CONTROL_FEATURES_EXT;
         VkPhysicalDeviceFeatures2 q2{};
@@ -1643,7 +1853,11 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
     }
 
     int init_w = 960, init_h = 720;
+#if RAC_KNOB_VK_GLFW
     if (window != nullptr) glfwGetFramebufferSize(window, &init_w, &init_h);
+#else
+    if (window != nullptr && g_ws.framebuffer_size != nullptr) g_ws.framebuffer_size(window, &init_w, &init_h);
+#endif
     init_w = std::max(1, init_w);
     init_h = std::max(1, init_h);
 
@@ -1697,6 +1911,8 @@ void shutdown() {
         destroy_image_now(g_ctx.dummy_dcube);
         destroy_image_now(g_ctx.main_color);
         destroy_image_now(g_ctx.main_depth);
+        destroy_image_now(g_ctx.other_color);
+        destroy_image_now(g_ctx.other_depth);
         destroy_image_now(g_ctx.scaled_color);
         destroy_image_now(g_ctx.imgui_color);
         destroy_image_now(g_ctx.scaled_depth);
@@ -1806,9 +2022,14 @@ void set_vsync(bool vsync) {
     }
 }
 
-void begin_frame(int win_w, int win_h, float clear_r, float clear_g, float clear_b, float clear_a) {
+static void begin_frame_on(bool view, int win_w, int win_h, float clear_r, float clear_g, float clear_b, float clear_a) {
     if (!g_ctx.active) return;
     if (g_ctx.in_frame) end_frame();
+    if (g_ctx.view_targets != view) {
+        std::swap(g_ctx.main_color, g_ctx.other_color);
+        std::swap(g_ctx.main_depth, g_ctx.other_depth);
+        g_ctx.view_targets = view;
+    }
 
     win_w = std::max(1, win_w);
     win_h = std::max(1, win_h);
@@ -1845,11 +2066,14 @@ void begin_frame(int win_w, int win_h, float clear_r, float clear_g, float clear
     f.active_pool_idx = 0;
 
     g_ctx.swap_image_acquired = false;
-    if (!g_ctx.headless && g_ctx.surface != VK_NULL_HANDLE) {
+    if (!view && !g_ctx.headless && g_ctx.surface != VK_NULL_HANDLE) {
         if (g_ctx.swapchain == VK_NULL_HANDLE || g_ctx.swapchain_dirty || win_w != g_ctx.swap_w || win_h != g_ctx.swap_h) {
             recreate_swapchain(win_w, win_h);
         }
         if (g_ctx.swapchain != VK_NULL_HANDLE) {
+#if RAC_PROF_ACQUIRE
+            RAC_PROF_ZONE(kAcquire);  // (the wait for the swapchain's image: with FIFO and a full queue, a refresh or more)
+#endif
             VkResult res = vkAcquireNextImageKHR(g_ctx.device, g_ctx.swapchain, UINT64_MAX, f.image_available,
                                                  VK_NULL_HANDLE, &g_ctx.swap_img_idx);
             if (res == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -1926,6 +2150,14 @@ void begin_frame(int win_w, int win_h, float clear_r, float clear_g, float clear
     begin_rendering_internal(main_rt, true, rgba, true, 1.0f, true, 0);
 }
 
+void begin_frame(int win_w, int win_h, float clear_r, float clear_g, float clear_b, float clear_a) {
+    begin_frame_on(false, win_w, win_h, clear_r, clear_g, clear_b, clear_a);
+}
+void begin_view_frame(int w, int h, float clear_r, float clear_g, float clear_b, float clear_a) {
+    begin_frame_on(true, w, h, clear_r, clear_g, clear_b, clear_a);
+}
+
+#if RAC_KNOB_VK_IMGUI
 void render_imgui(ImDrawData* draw_data) {
     if (!g_ctx.active || !g_ctx.in_frame || draw_data == nullptr) return;
     const int w = static_cast<int>(g_ctx.main_color.width);
@@ -1968,6 +2200,7 @@ void render_imgui(ImDrawData* draw_data) {
     blit_image(g_ctx.imgui_color, 0, h, w, 0, g_ctx.main_color, 0, 0, w, h, VK_FILTER_NEAREST,
                VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 }
+#endif
 
 void end_frame() {
     if (!g_ctx.active || !g_ctx.in_frame) return;
@@ -2357,7 +2590,7 @@ void scaled_scene_begin(int /*win_w*/, int /*win_h*/, int bw, int bh) {
     rt.height = g_ctx.scaled_color.height;
 
     g_ctx.scaled_active = true;
-    const float clear_col[4] = {0.02f, 0.02f, 0.04f, 1.0f};
+    const float clear_col[4] = {0.0f, 0.0f, 0.0f, 1.0f};  // (true black: the frame's edges and gaps nothing draws)
     set_viewport(0, 0, bw, bh);
     push_target(rt, true, clear_col, true, 1.0f, true, 0);
 }
@@ -2459,7 +2692,7 @@ void local_read_barrier() {
 bool state_cache_enabled() {
     static const bool on = [] {
         const char* e = std::getenv(RAC_ENV("PERF_VK_STATE_CACHE"));
-        return e == nullptr || std::atoi(e) != 0;
+        return e == nullptr ? RAC_KNOB_VK_PERF != 0 : std::atoi(e) != 0;
     }();
     return on;
 }
@@ -2697,11 +2930,19 @@ RingAlloc alloc_ring(VkDeviceSize size, VkDeviceSize alignment) {
     }
     // Overflow allocation queued for deferred deletion
     GpuBuffer overflow{};
-    create_buffer(size,
-                  VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
-                      VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                      VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, overflow, true);
+    if (!create_buffer(size,
+                       VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                           VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                           VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, overflow, true) ||
+        overflow.mapped == nullptr) {
+        // (the video memory used up: a null range, which the callers skip, said once)
+        static bool said = false;
+        if (!said) std::fprintf(stderr, "[vk] no memory for %llu bytes of frame data: some of the frame is not drawn\n", static_cast<unsigned long long>(size));
+        said = true;
+        if (overflow.buffer != VK_NULL_HANDLE) f.deferred_buffers.push_back(overflow);
+        return RingAlloc{};
+    }
     RingAlloc res{overflow.buffer, 0, overflow.mapped};
     f.deferred_buffers.push_back(overflow);
     return res;
@@ -2917,7 +3158,7 @@ void transition_image(VkCommandBuffer cb, GpuImage& img, VkImageLayout new_layou
 int perf_copy_barriers() {
     static const int m = [] {
         const char* e = std::getenv(RAC_ENV("PERF_COPY_BARRIERS"));
-        return e == nullptr ? 1 : std::atoi(e);
+        return e == nullptr ? RAC_KNOB_VK_PERF : std::atoi(e);
     }();
     return m;
 }
@@ -2967,6 +3208,10 @@ void upload_image_2d(GpuImage& img, const void* data, size_t byte_size, int x, i
         const int dz = prof::detail_on() ? prof::begin(prof::kGpuUpload) : -1;
         end_rendering();
         RingAlloc stage = alloc_ring(byte_size, 16);
+        if (stage.ptr == nullptr) {  // (no memory left for it: the image keeps what it had)
+            prof::end(dz);
+            return;
+        }
         std::memcpy(stage.ptr, data, byte_size);
         transition_image(g_ctx.cmd, img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkBufferImageCopy copy{};
@@ -3062,7 +3307,7 @@ void copy_image(GpuImage& src, int sx, int sy, GpuImage& dst, int dx, int dy, in
 bool read_stage_on() {
     static const bool on = [] {
         const char* e = std::getenv(RAC_ENV("PERF_READ_STAGE"));
-        return e == nullptr || std::atoi(e) != 0;
+        return e == nullptr ? RAC_KNOB_VK_PERF != 0 : std::atoi(e) != 0;
     }();
     return on;
 }
@@ -3464,4 +3709,7 @@ void register_shutdown_callback(void (*fn)()) {
     g_ctx.shutdown_callbacks.push_back(fn);
 }
 
+#if defined(RAC_VK_BACKEND_NS)
+}  // namespace RAC_VK_BACKEND_NS
+#endif
 }  // namespace rac::vk

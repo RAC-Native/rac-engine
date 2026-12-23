@@ -10,13 +10,18 @@
 #   set(RAC_GAME_NAMESPACE rac3)
 #   set(RAC_GAME_ENGINE_API 0)         # the engine API level the game is written against
 #   set(RAC_GAME_TRACE_ID 3)           # (optional) R1BT's game word; default RAC_GAME_ID (rac1 keeps 0)
-#   set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (optional) checked below
+#   set(RAC_GAME_MAX_VIEWS 4)          # (optional) the views the sim keeps (view v player v's: split screen); default 1
+#   set(RAC_GAME_MAX_PLAYERS 4)        # (optional) the players in the game here, at least the views; default the views
+#   set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (optional) checked below; these three always, with ps2, gs, gs_gpu or engine
+#   include(engine/cmake/RacArch.cmake) and rac_engine_arch()  # (optional, with the options above) -march from a cache variable
 #   set(RAC_GAME_RENDERER_ROW "Options > Graphics > Renderer")   # where its options choose the renderer (vk)
 #   set(RAC_GAME_PROFILER_ZONES <path>/rac_game/profiler_zones.def)  # its profiler's stages (src/rac/profiler/zones.def)
 #   set(RAC_KNOB_COROUTINE 0)          # knobs, integers: each divergence between the games, set to the game's current
 #   set(RAC_KNOB_WIN32_THREAD_LIST 0)  # behaviour (DESIGN.md section 3; a module lists the knobs it needs, and refuses to
 #   set(RAC_KNOB_JOBS_ONE_CALLER 0)    # configure without them: src/rac/<module>/CMakeLists.txt)
 #   set(RAC_KNOB_VK_RAY_TRACING 0)
+#   set(RAC_GAME_MODULES pad platform) # (optional) the modules it uses, the ones they need added; unset: all of them
+#   set(RAC_GAME_OPT_IN content)       # (optional, with RAC_GAME_MODULES unset) the opt-in modules it takes besides them
 #   add_subdirectory(engine)           # the submodule; -DRAC_ENGINE_DIR=<checkout> for local engine work
 #
 # Then link the modules it uses, PRIVATE, by the program and tools only (never by the game's generated units):
@@ -27,7 +32,13 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     message(FATAL_ERROR "rac-engine is added by a game (add_subdirectory(engine)), not configured on its own: see docs/DESIGN.md section 4.")
 endif()
 
-project(rac-engine VERSION 0.0.0 LANGUAGES CXX)
+project(rac-engine VERSION 0.1.25 LANGUAGES CXX)
+
+# The engine's release (CHANGELOG.md; the git tag v<version> on dev). A game pins the submodule to such a tag and may set
+# RAC_GAME_ENGINE_VERSION to the version it was pinned to: rac_engine_check_game() stops the configure when they differ, so a
+# submodule moved by hand cannot go unnoticed. RAC_ENGINE_VERSION reaches the game's scope (its title bar, its logs).
+set(RAC_ENGINE_VERSION ${PROJECT_VERSION})
+set(RAC_ENGINE_VERSION ${PROJECT_VERSION} PARENT_SCOPE)
 
 # Raised on any breaking change to a public header (a removal, a rename, a changed signature); a game declares the level it
 # was written against in RAC_GAME_ENGINE_API, and this level and the one before are accepted (DESIGN.md section 5).
@@ -38,9 +49,9 @@ rac_engine_check_game()
 rac_engine_write_config()
 
 # One directory per module, include as <rac/<module>/...>, target rac::<module>. Dependencies point downwards only.
-# core (env.h) and pad have code since stage A0 (DESIGN.md section 8); audio, platform, io and vk (vk_safety) since A1;
-# profiler, jobs and vk's device context since A2; verify since A3; the others are still empty. The game's own targets
-# used: glad, glfw (profiler), volk, glfw, imgui (vk).
+# core (env.h) and pad have code since stage A0 (DESIGN.md section 8); audio, platform, io and vk_safety since A1;
+# profiler, jobs and vk since A2; verify since A3; the others are still empty. The game's own targets used: glad, glfw
+# (profiler), volk, glfw, imgui (vk), m3 (script).
 set(RAC_ENGINE_MODULES
     core      # env lookup with the game's prefix, the description: the one module every other may use
     platform  # stage A1 (the OS: coroutine, files, folders, processes, threads)
@@ -48,15 +59,91 @@ set(RAC_ENGINE_MODULES
     audio     # stage A1 (the limiter)
     pad       # stage A0 (dualsense + rumble)
     profiler  # stage A2
+    profiler_view  # (opt-in: the Profiler tab with Dear ImGui)
+    look      # the passes on the finished picture: the ambient occlusion, the sun's rays (docs/graphics.md, G1; opt-in, below)
     jobs      # stage A2
-    vk        # stage A1 (vk_safety), A2 (the device context)
+    vk_safety # stage A1 (the Vulkan safety net; in src/rac/vk)
+    vk        # stage A2 (the device context)
+    vk_gpu_device # rac::gpu::Device on Vulkan on the game's own device (in src/rac/vk/gpu_device; opt-in, below)
+    mtl       # the GPU device on Metal (rac::gpu::Device, docs/gpu-device.md; macOS, RAC_KNOB_MTL_GPU_DEVICE)
     verify    # stage A3 (the behaviour trace's file, the bridge guard's core)
+    gs        # the PS2 GS replica shared by rac2 and Deadlocked (docs/gs.md; opt-in, below)
+    gs_gpu    # the GS drawn on rac::gpu::Device: rac2's GPU core (docs/gs.md section 10; opt-in, below)
+    sound     # the sound player, one copy for the games (docs/native-engine.md, N7; opt-in, below)
+    movie     # the games' movies, from a file to pictures and sound (docs/native-engine.md, N8; opt-in, below)
+    net       # online / LAN play (docs/online.md section 9); opt-in, below
+    world     # the games' shared world: facts (a level's flags) kept and merged across levels and players (docs/world.md; opt-in, below)
+    input     # the host's controls: keyboard, mouse and gamepads to the PS2 pad's packet, the bindings (opt-in, below)
+    ui        # the mouse in the games' own menus: the pointer, the items under it, the cursor (docs/menu-pointer.md; opt-in, below)
+    content   # the content file system: mods' mounts and overrides (docs/modding.md; opt-in, below)
+    formats   # the files' decoders two games or more share (WAD LZ, the level core, the MRP's assets; opt-in, below)
+    skin      # skins for every game's characters, per player (docs/skins.md; opt-in, below)
+    fur       # short fur over a skinned model: grooms and shells (docs/fur.md; opt-in, below)
+    control   # movement and aiming styles, per player (docs/control-styles.md; opt-in, below)
+    script    # mod code as WebAssembly, on the game's wasm3 (docs/modding.md, section 5; opt-in, below)
+    edit      # the editor's link: the game in edit mode (docs/editor.md; opt-in, below)
     ps2       # stage A4 / A5 (the PS2 runtime)
+    scene     # the native renderers' scene: what a view draws (docs/native-engine.md; opt-in, below)
+    level     # a game's level as that scene: its files and tables read into meshes, colours and views (docs/native-level.md; opt-in, below)
+    math      # the games' vector maths, one copy (docs/shared-math.md; opt-in, below)
+    anim      # the games' joints' poses, one copy (docs/shared-anim.md; opt-in, below)
+    collision # the games' collision queries, one copy (docs/shared-collision.md; opt-in, below)
+    moby      # the games' mobys in their lists: the grid, the groups, the places, one copy (docs/shared-moby.md; opt-in, below)
     facade    # stage B (contracts the games implement)
     engine    # stage D (shared game code on the description)
 )
-foreach(_rac_m IN LISTS RAC_ENGINE_MODULES)
-    add_subdirectory(src/rac/${_rac_m})
+# The modules a game gets only by naming them in RAC_GAME_MODULES: with RAC_GAME_MODULES unset ("all of them") these are
+# left out, so a game's build stays what it was when one is added (docs/modding.md, section 11, M0).
+set(RAC_ENGINE_OPT_IN_MODULES gs gs_gpu vk_gpu_device net world content skin fur control script edit scene sound formats level movie input math anim collision moby ui profiler_view look)  # (net: online / LAN play, docs/online.md section 9)
+# What a module needs of the others (core: every one's), for a game that chooses its modules. The same as the DEPS and
+# PRIVATE_DEPS of src/rac/<module>/CMakeLists.txt.
+set(RAC_ENGINE_NEEDS_io platform)
+set(RAC_ENGINE_NEEDS_profiler platform)
+set(RAC_ENGINE_NEEDS_jobs profiler)
+set(RAC_ENGINE_NEEDS_profiler_view profiler platform)  # (and the game's imgui target)
+set(RAC_ENGINE_NEEDS_vk_safety platform)
+set(RAC_ENGINE_NEEDS_vk profiler vk_safety)
+set(RAC_ENGINE_NEEDS_verify platform)
+set(RAC_ENGINE_NEEDS_ps2 platform)
+if(RAC_KNOB_EE_SESSION)  # (rac1's ee_memory: rac::verify's guard)
+    list(APPEND RAC_ENGINE_NEEDS_ps2 verify)
+endif()
+if(RAC_GAME_PS2_GROUPS MATCHES "(^|[; \t\n])world($|[; \t\n])")  # (the world asset's types)
+    list(APPEND RAC_ENGINE_NEEDS_ps2 formats)
+endif()
+set(RAC_ENGINE_NEEDS_level scene formats)
+set(RAC_ENGINE_NEEDS_math ps2)
+set(RAC_ENGINE_NEEDS_anim ps2 math)
+set(RAC_ENGINE_NEEDS_collision ps2 math)
+set(RAC_ENGINE_NEEDS_moby ps2 math)
+set(RAC_ENGINE_NEEDS_gs_gpu gs look)  # (look: the occlusion's modes and tuning, rac/look/params.h)
+if(RAC_KNOB_GS_GPU_PROFILER)  # (src/rac/gs_gpu/CMakeLists.txt)
+    list(APPEND RAC_ENGINE_NEEDS_gs_gpu profiler)
+endif()
+# (a ps2 group's form may need other modules: the names in its forms/<group>/<form>/needs.txt, src/rac/ps2/CMakeLists.txt)
+string(REGEX MATCHALL "[a-z0-9_]+=[a-z0-9_]+" _rac_ps2_forms "${RAC_GAME_PS2_GROUPS}")
+foreach(_rac_e IN LISTS _rac_ps2_forms)
+    string(REPLACE "=" "/" _rac_e "${_rac_e}")
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/rac/ps2/forms/${_rac_e}/needs.txt)
+        file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/src/rac/ps2/forms/${_rac_e}/needs.txt _rac_n REGEX "^[a-z0-9_]+$")
+        list(APPEND RAC_ENGINE_NEEDS_ps2 ${_rac_n})
+    endif()
+endforeach()
+set(RAC_ENGINE_NEEDS_input platform)
+set(RAC_ENGINE_NEEDS_control pad)
+set(RAC_ENGINE_NEEDS_content platform)  # (cook_tools: run_quiet, python_program)
+rac_engine_choose_modules(RAC_ENGINE_CHOSEN)
+rac_engine_check_float_options(${RAC_ENGINE_CHOSEN})
+foreach(_rac_m IN LISTS RAC_ENGINE_CHOSEN)
+    if(_rac_m STREQUAL "vk_safety")
+        add_subdirectory(src/rac/vk/safety)
+    elseif(_rac_m STREQUAL "profiler_view")
+        add_subdirectory(src/rac/profiler/view)
+    elseif(_rac_m STREQUAL "vk_gpu_device")
+        add_subdirectory(src/rac/vk/gpu_device)
+    else()
+        add_subdirectory(src/rac/${_rac_m})
+    endif()
 endforeach()
 
-message(STATUS "rac-engine ${PROJECT_VERSION} (API ${RAC_ENGINE_API}) for ${RAC_GAME_NAME} (game ${RAC_GAME_ID}, env ${RAC_GAME_ENV_PREFIX}*)")
+message(STATUS "rac-engine ${PROJECT_VERSION} (API ${RAC_ENGINE_API}) for ${RAC_GAME_NAME} (game ${RAC_GAME_ID}, env ${RAC_GAME_ENV_PREFIX}*): ${RAC_ENGINE_CHOSEN}")

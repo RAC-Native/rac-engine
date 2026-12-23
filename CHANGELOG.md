@@ -1,0 +1,360 @@
+# Changelog
+
+rac-engine's releases. Each is an annotated tag `v<version>` on `dev`; the games pin their `engine/` submodule to a tag,
+never to a commit between two of them, and move to a newer one on purpose (a game's own commit "engine: v<version>").
+The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
+rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
+
+## 0.1.25 (2026-12-23)
+
+The occlusion's bodies shared with RAC2, ghosts on the GPU, and the fold on several processes.
+
+- **look**: the occlusion's bodies (MXAO, and SSAO, SSAO+, HBAO, GTAO) take a game's view through hooks (docs/graphics.md,
+  G1b-1): its own rays and distance, its sky, its depth's taps, the reach on the screen, the output. Without them nothing
+  changes: RAC1's 48 Vulkan shaders and its OpenGL occlusion compile to the same SPIR-V. `rac_engine_look_glsl(<var>)`
+  writes the bodies as files for a game's glslc (`-I`).
+- **look**: `rac/look/params.h`, the occlusion shaders' numbers (`AoShader`, `ao_tuning`: each mode's reach, strength, bias), one
+  place for every game.
+- **gs_gpu**: the MRP's occlusion takes the other modes (`GsAo::shader`, `RAC_ENV(AO)` 3..6: SSAO, SSAO+, HBAO, GTAO, tuned by
+  `ao_tuning`) and the mobys' share (`kGsPipeMoby` on a moby's draws, `GsAo::moby` from `RAC_ENV(AO_MOBY)`, both only on a device
+  whose `caps().ao_marks` is set). Unset, nothing changes: RAC2's MXAO pictures the same, byte for byte. The engine's own GS device
+  (the facade) draws MXAO only.
+- **gs_gpu** (behind the extras, `ex_ != nullptr && !mrp_`): ghosts (docs/gs.md 6.1): a replaced CT32 target stays on the
+  GPU and only the pages a read of the memory needs come back (`RAC_ENV("GPU_GHOSTS")=0`: as before); a texture a live
+  target holds no longer reads a ghost back; `rewiden` uploads only the rows the moved pages do not cover. Without extras
+  nothing changes (RAC2's core).
+- **gs_emu** (rac3 form): `Gs::set_state_only(bool)`, off by default; `gif_state_only` now puts back the mode it found.
+- **tools/codegen**: `fold_levels.py --jobs`: the fold on several processes (forked on Linux, spawned on Windows): 7.5 minutes to
+  2.5, the same 60 fold files byte for byte. The codegen's fingerprint changes: a game regenerates once when it moves to this tag.
+- Checked: RAC2 with and without the ghosts (tours boot, 1, 4, 22 at AO 1 and 0: 34 pictures the same, the traces the same);
+  RAC1's 48 Vulkan shaders the same SPIR-V; tests/gs (G2), tests/facade, tests/ps2, tests/scene, model_light, the facade's
+  shaders from RAC2's dev and from its feat/look-ao. Deadlocked's gate on the engine core (boot, 11 levels, the VU self-check: as its own core; level 8 within the
+  accepted rounding), and the same RAM with gs_emu's state-only mode on and off.
+
+## 0.1.24 (2026-12-23)
+
+The light of a model per pixel.
+
+- **scene** (new, opt-in): `scene/shaders/model_light.glsl`, a model's lights (up to three directional ones, their wrap, the
+  ambient; with and without the key light) on one normal, and the choice of the smooth normal over the face's: the text a game puts in
+  its own shaders (docs/pixel-light.md). RAC1's Per-Pixel Lighting uses it; a game that does not read it changes in nothing.
+- Checked: tests/scene (the new model_light_test beside the others), tests/ps2.
+
+## 0.1.23 (2026-12-23)
+
+A fix for Deadlocked's debug prints.
+
+- **ps2**: a byte or halfword load or store at a hardware register's address no longer ends the program ("Pointer
+  resolution out of bounds"): a store to the EE's SIO transmit register 0x1000f180 (the kernel's kputchar, a game's debug
+  print) goes to stderr, any other is said (the first 16) and dropped; a load reads its part of the register's word.
+  Deadlocked's level 2 ended this way on 22/12 (a print through 0x128310). Only accesses that used to throw change.
+- Reviewed: only the out-of-line path changes (`rd_slow` / `wr_slow`, the byte and halfword accesses past the RAM's inline
+  path), so the common store costs the same; there, after the scratchpad, `is_hw` is tested before the throwing lookup.
+  Checked: tests/ps2. docs/skins.md: Pseudo-Rivet's recipe.
+
+## 0.1.22 (2026-12-23)
+
+Skins: a colour matrix per region.
+
+- **skin**: a recolour may give `matrix`, 12 numbers from -16 to 16 (three rows: the red, green and blue factors and a
+  constant), in place of hue, sat, value and colour (refused beside them, as a NaN is); files without one read as before.
+  `tools/skin/make_recipe.py --mask` fits it per region from an edited texture; docs/skins.md: diff recipes are never published.
+- Checked: tests/skin with gcc and clang, test_make_recipe.py, the engine's other standalone suites.
+
+## 0.1.21 (2026-12-23)
+
+The GS device's extras for Deadlocked (its own core stays its default until the engine core is as fast).
+
+- **gs_gpu**: `GsDeviceExtras` (gs_device_extras.h), a game device's additions handed to the core beside it
+  (`create_gs_core(device, extras, error)`): the widened view's margins, a target retaken at another width kept on the GPU and
+  the depth read as colour; behind the same gate for now, T8H textures in a frame and FBMSK inside a channel (docs/gs.md 6.1). Null, the other overload: the core as before (rac2's objects: only gs_core's
+  changes; its tours on the release's tip). Behind the same gate, a mipmapped primitive's base read from the memory and a T8H
+  texture's CLUT in a target found as a T8's.
+- **gs**: `Gs::set_absent_levels` (off by default): a mip level not streamed in, its base 0, stood in for by the next level
+  (`TexImage::absent`), drawn by the core from its own pixels (docs/gs.md 6.1). rac2's drawing as before; the replica's
+  objects change (a field and a branch).
+- Checked: RAC2 dev 4f7c358 on 0.1.20 and on this: tours boot, 1, 2, 4, 22, the same traces and the same 21 pictures; the
+  Deadlocked thread's gate.
+
+## 0.1.20 (2026-12-22)
+
+Fur for RAC1's Ratchet.
+
+- **fur** (new, opt-in): short fur over a skinned model, shells with the hairs from a repeated volume (docs/fur.md). RAC1's Ratchet uses it.
+  Plain C++ and GLSL strings (no graphics API, no game header); a game without `fur` in RAC_GAME_MODULES builds none of it.
+- Checked: tests/fur (clang and gcc), the engine's other standalone suites (18 of them).
+
+## 0.1.19 (2026-12-22)
+
+Codex's networking for RAC1's online play (branch feat/net-player-protection), all opt-in: no other game changes.
+
+- **net**: explicit admission with link generations, bounded transfers and reversible strict page imports; a session leader
+  may dismiss one peer without closing room zero; per-recipient reports of a failed reliable broadcast; unanimous decisions
+  keyed by stream sequence and tick (travel, destination); tick-based invitations with a fixed set of eligible players;
+  scene authority apart from its audience, one actor and audience across a multi-object interaction; player contacts
+  sampled before shared trigger effects, in player order; a trail of settled poses for a safe respawn.
+- **ps2**: private GS snapshots shared across forms (a private menu over live play), RAC1's GS pages and pending transfer
+  exchanged between them; local playback mode on the listening mirror.
+- Tests: tests/net (consent, pad latency, lockstep pacing at three RTTs, 1,000 recycled room streams), gs_snapshot_test.
+
+## 0.1.18 (2026-12-22)
+
+The enhanced graphics into the engine: the plan, and its first step.
+
+- **look** (new, opt-in, header-only): `rac/look/glsl.h`, the GLSL bodies of the ambient occlusion's modes, its blurs and the
+  sun's rays, once (docs/graphics.md, G1a), from rac1's two copies; `look_glsl.py` for a game's Python shader generator.
+  docs/graphics.md: the plan for the enhanced graphics in the engine (G1 to G7).
+- Checked in RAC1 (branch feat/look): its 44 Vulkan shaders compile to the same SPIR-V; 18 pictures on level 1 (OpenGL and
+  Vulkan, SSAO, GTAO and MXAO, Sun Rays High) the same pixels as before. No other game names the module.
+
+## 0.1.17 (2026-12-22)
+
+RAC2's menus at the window's resolution over a frozen scene (Codex's work on RAC2's HD menus, fonts and icons).
+
+- **gs_gpu** (`Hooks::starts_ui_pass`, new, false by default): a game can mark a 2D pass drawn over a complete uploaded
+  background (a paused or frozen picture); that frame buffer's MRP target is then made at the window's resolution, not
+  the Render Resolution, until 3D is drawn into it again, and the frozen picture is scaled into the new target once
+  (docs/gs-paused-frames.md). `RAC2_MRP_RT_SCALE` (the game's `MRP_RT_SCALE`) set keeps the old intermediate.
+- A game whose hook never answers true draws exactly as before: every new path waits on a UI pass having started
+  (`ui_source`, `ui_seen_`). RAC3 and Deadlocked do not set the hook.
+- Checked: RAC2 dev with the hook (unit tests, the HD menu tours, its memory card tours).
+
+## 0.1.16 (2026-12-22)
+
+True black for OLED screens.
+
+- **vk**, **d3d12** (`scaled_scene_begin`): the render-scale target cleared to black (0, 0, 0), not a dark navy (0.02, 0.02,
+  0.04): RAC1's in-game black was lit on an OLED. Only RAC1 calls it today (RAC3 builds the file and never calls it).
+- Checked in RAC1 (with its own clear made black, rac1 fix/true-black), a 4:3 picture in a 1280x720 window, before and
+  after, 4 shots each: OpenGL, the bars' 230,400 pixels went from (5, 5, 10) to (0, 0, 0) and nothing else changed;
+  Vulkan at 75 % render scale, the same, plus the picture's two edge columns a side, where the upscale blends in the
+  clear colour, darker by 9 at most.
+
+## 0.1.15 (2026-12-22)
+
+A time limit for the mods' WebAssembly (docs/modding.md, section 5).
+
+- **script** (new): `rac/script/wasm_meter.h` puts a step counter into a module when it loads (wasm3 has none): every function
+  and every loop takes its cost from an exported i64 global and traps below zero. `WasmPlugin::load` takes `Limits` (the
+  mod's name, the stack, `steps_per_call` 2,000,000, `steps_at_load` 20,000,000); a call that runs out fails, the plugin is
+  then off (`off()`, every call refused, the error naming the mod); `steps_used()`. The count is the same on every machine:
+  online, every peer turns the mod off at the same call. A module that names the counter, or one the host cannot read whole,
+  is refused. The old `load(wasm, services, stack_bytes)` takes the default limits.
+- Its cost in wasm3: about +80 % in a 6-instruction loop, less in longer ones.
+- Checked: tests/script with ASan and UBSan on the host (`-DSANITIZE=ON`): malformed and hostile modules built by hand, the
+  test mod cut at every length and changed at random 3000 times (1204 of those still loaded and ran within their steps),
+  the test mod's callbacks at 210 steps at most (0.01 % of the limit), an endless loop stopped at the same step on every run,
+  endless recursion an ordinary trap. No game builds `script`, so no game object changes; no game's pin moves.
+
+## 0.1.14 (2026-12-22)
+
+The debug menu's Profiler tab moves into the engine: one copy instead of three.
+
+- **profiler_view** (new module, opt-in): `rac/profiler/view/profiler_view.h`, namespace `rac::prof::view`: `tab()`,
+  `overlay()`, `overlay_wanted()`, drawn with the game's Dear ImGui (its target `imgui`, linked by name). It was each game's
+  `src/_devtools/dev_profiler.cpp` (rac1's, rac3's copy of it, rac2's version with its lanes): built with the game's zones, it
+  draws rac2's lanes with `RAC_PROF_LANES` and rac1's and rac3's main thread and workers without. What else differed is in
+  `Options` (the window's first size, the pacing's name, the short bottleneck lines, the GL object count, the GPU lanes' names,
+  the lane drawn in the graph). `<prefix>PROFILER_OVERLAY=1` and the export names (`rac2_profile_<date>.csv`) stay each game's.
+- RAC2 takes it first. RAC3 and RAC1 keep their own copy for now and move when their open work is in.
+- Checked: the view compiles with rac1's (Linux, Windows), rac3's and rac2's descriptions without a warning; rac2-native builds
+  with it; every other engine object of the five builds (rac1 Linux and Windows, rac2, rac3, Deadlocked) is the same as 0.1.13's.
+
+## 0.1.13 (2026-12-22)
+
+The engine's findings of the code audit of 2026-12-22. Nothing changes while all goes well; what changes is what a failure does.
+
+- **memcard** (fix): a save the host cannot write (a full disk, a folder it may not write) is answered to the game as a failed
+  write (sceMcWrite -5), not as saved; the card keeps what the file still holds, and a file or directory the host cannot make is
+  not made. A name with `\` or `:` (a path of the host's own on Windows) is refused. RAC3 and Deadlocked.
+- **platform** (fix): `write_file_replace` puts the bytes on the disk (`sync_file`: fsync, F_FULLFSYNC on macOS, _commit on
+  Windows) before the rename, so a power cut soon after a save keeps it. Saves and the input bindings of every game.
+- **gpu_vk** (fix): a refused vkQueueSubmit is not waited on (its fence never signalled: the game froze); a failed wait ends the
+  slot. RAC2.
+- **vk** (fix): frame data with no video memory left is a null range (said once) and the image upload skips it, instead of a copy
+  into a null pointer.
+- **content, skin** (fix): `ContentFs::mounts()` returns a copy taken under the lock; a skin scan makes a new list beside the old
+  ones, so a reader on another thread never sees it change under it. `mounts()` now returns by value.
+- **ee_memory** (fix): the boot ELF's segment is checked against the RAM with no sum that can wrap (a damaged file).
+- **net/chat_archive** (fix): a server that opens chat logs and refuses every line is asked again after the usual wait, not every
+  frame.
+- **cook** (fix): a build word whose value holds its key no longer loops; `tools/cook/models.py` refuses a glTF buffer or image
+  outside the model's folder.
+- Not yet: a time limit for the WASM plugins (wasm3 has none to give; it needs a design of its own).
+- Checked: tests/ps2 (the card's failures), tests/net, tests/content, tests/skin, tests/cook, the Vulkan device's self-test; the
+  engine objects of all four games build (Linux clang, RAC1 on Windows too), and only the files above differ from 0.1.12's.
+
+## 0.1.12 (2026-12-22)
+
+A game's compiled engine is the same; what changes is the code `tools/codegen/mips2cpp.py` generates, when a game generates it again.
+
+- **codegen** (fix): a generated function that writes sp from a register (an alloca, `subu sp,sp,v0`, and its end, `move sp,s8`)
+  moves the EE stack's top with it (`ee_stack_set`, rac/ps2/ee_common.h), so a callee's frame no longer lands in, and clears, the
+  block the function made; the top is put back at each return. An sp far from this stack (the scratchpad's, 0x70003ff0) is left
+  alone. RAC3: about 600 such writes in every level and the front end (Vid-Comic 2's laser beams drawn to the world's origin);
+  it takes the fix when it generates its code again.
+- Deadlocked: one function of its generated boot code has it (0x123b40, `subu sp,sp,v1` .. `move sp,s8`); it changes when its code
+  is generated again, nothing needs it now. RAC1 and RAC2 do not generate their code with this tool.
+- Checked: the engine objects of all four games' descriptions (Linux clang, RAC1 on Windows too) are the same bytes as 0.1.11's.
+
+## 0.1.11 (2026-12-22)
+
+No game must change but its pin.
+
+- **math**: RAC1's and RAC2's overlay helpers: `mat_to_quat`, `quat_from_axis_sin`, `quat_rotate_product`,
+  `Trig<P>::quat_axis_angle`, `Trig<P>::vec_rotate_axis` (docs/shared-math.md); RAC2's against its disc's code, none differs.
+- Checked against 0.1.10: on Linux (clang) the engine objects of all four games' descriptions and on Windows (clang and
+  MinGW-w64) RAC1's are the same bytes, but trig.cpp's in the games with the math module (RAC2, RAC3, Deadlocked): its old
+  functions the same instructions, only the new ones added. tests/math: the four games' hashes, RAC2's new one recorded
+  against its disc.
+
+## 0.1.10 (2026-12-21)
+
+No game must change but its pin; the option shows once the game has a row for it.
+
+- **ui**, **input**: the option Mouse in Menus (On by default): `Pointer::set_enabled` and `Bindings::menu_mouse`, a line of
+  controls.txt (a file without it: On). Off, `Pointer::active()` stays false and a game that follows it leaves its menus to
+  the pad and the keyboard, the mouse as before `rac::ui`. The row is each game's. tests/ui.
+- **net** (`udp.cpp`), the Wii U only: the socket's buffers the largest the console takes (it refuses a size past its limit and
+  kept its small default). Every PC object of the file is the same bytes (gcc, clang, MinGW-w64).
+
+## 0.1.9 (2026-12-21)
+
+No game must change but its pin; the new calls are there for a game that uses them.
+
+- **gs_gpu**: a paused frame kept at the render resolution ([docs/gs-paused-frames.md](docs/gs-paused-frames.md)).
+  `Backend::vsync_capture` gives the game the picture shown, at its own size, for a menu drawn over it. The full-resolution
+  copy of a target the game reads back is the target's own now, and `Hooks::preserve_scaled_store` (off by default) keeps
+  one on the scaled replica too. RAC2 uses both.
+- **content**: `files_under` names a mod's files lexically below its folder (`fs::relative` went through
+  `weakly_canonical`, which fails on the Wii U's SD card: the names came out empty, and no mod stamped on a PC matched
+  there). The names, and so the stamps, are the same on the PC.
+- **ps2** (group memcard): `mc_card_show_folder`, a folder of another place shown on the inserted card, never written back and
+  taking none of its room: a game's look for another game's saves (RAC3 for RAC1's). A game that does not call it sees no
+  change; memcard.cpp's is the only PC object that differs. tests/ps2.
+- **net** (`https.cpp`), rac1's Wii U only: with `RAC_NET_WIIU_CURL` the HTTPS client runs over the libcurl the game links,
+  the certificates from `RAC_NET_CA_FILE` (default `cacert.pem`). Every PC object of the file is the same bytes (gcc, clang,
+  MinGW-w64).
+
+## 0.1.8 (2026-12-20)
+
+No game must change but its pin; the new header is there for a game that uses it.
+
+- **ui**: `rac/ui/focus.h`, `FocusHold`: Pause on Focus Loss, held only once the window has had the focus (on Wayland a game
+  held before its first focus never showed: RAC3, 2026-12-20). The option is each game's, Off by default. tests/ui.
+
+## 0.1.7 (2026-12-20)
+
+No game must change but its pin; the new module is opt-in.
+
+- **world** (new, opt-in): the games' shared world, phase 1 ([docs/world.md](docs/world.md)): `rac::world::Facts`, the
+  game's save rows harvested each frame and written back (the save row and the loaded level's working copy, then the
+  game's `on_fact_live`), and `world_net.h`, the store over a session.
+- **net**: Progress's rules `kLast` (the last write, in the host's order) and `kBits` (bits set and cleared by mask), for
+  state that goes back; `kOr` and `kMax` unchanged.
+- **iop (rac1), the Wii U**: the network's sound table goes over as the PS2's bytes on every host (`rac/io/le_bytes.h`:
+  `kHostBigEndian`, `swap_words32`), and a net reset's streams take their bytes from the stream cache.
+- Checked against 0.1.6, on Linux (clang) the engine objects of all four games' descriptions and on Windows (clang and
+  MinGW-w64) RAC1's: every object the same bytes but progress.cpp's (the new rules; RAC1 and RAC3, the games with the net
+  module). The sound branch alone changes no PC object. tests/net 30 of 30 under ASan and UBSan.
+
+## 0.1.6 (2026-12-20)
+
+No game must change but its pin; the new parts are there for a game that uses them.
+
+- **core**: `rac/core/players.h`, the players this frame (count, present, down, team, hero poses, cameras), `LocalPlayers`
+  and a sound's two ears, `nearest_present` (the session's, the same on every machine) and `nearest_local` (this
+  machine's); `rac::game::Players`; net/coop.h converts its 1-based players to `PlayerId` (docs/online-n0.md 3a).
+- **net**: `ChatArchive`, the host's optional copy of the chat on a RAC Native Network server that keeps chat logs
+  (docs/net-game.md); the [multiplayer pages' models](docs/mp-ui.md), `rac/ui/mp.h`, built with the net module: game
+  lists, rooms, chat pane, pad keyboard, toasts.
+- **net, the Wii U**: a join's pages between the Wii U and a PC: EE memory there is host-native 32-bit words, the wire the
+  PS2's bytes; each page's words swapped going out and coming in, and its hash reads the doubleword's halves as a PC does
+  (0.1.5's byte swap read them in the wrong order).
+- Checked against 0.1.5, on Linux (clang) the engine objects of all four games' descriptions and on Windows (clang and
+  MinGW-w64) RAC1's: every object the same bytes; new only chat_archive and mp (games with the net module). tests/net
+  29 of 29 under ASan and UBSan.
+
+## 0.1.5 (2026-12-20)
+
+No game must change but its pin. Only the Wii U's code changes (under `__WIIU__`): on the PC the objects are the same bytes
+as 0.1.4's (lobby, game_lobby and state_sync compiled for Linux and Windows).
+
+- **net, the Wii U**: it hosts on the LAN and by address only: `LobbyModel::host` drops `relay`, `GameLobby` never publishes
+  on the online list (docs/online.md 9.32). Joining a PC's game through the list or a relay is still allowed.
+- **net, the Wii U**: a state page's hash reads its words little-endian, as a PC does: the same page gives the same hash on
+  both, so no false desync between them.
+
+## 0.1.4 (2026-12-20)
+
+No game must change but its pin; RAC1's join uses the new call.
+
+- **net**: packed state pages at a join (`engine.state_pack`, rac/net/state_pack.h, `state_pages_block_packed`,
+  `Session::state_pack_with`; docs/online.md 9.23): the engine's own small LZ codec (no dependency), each page framed alone
+  and raw where packing does not shrink it, negotiated in the Hello, raw pages to a peer without it. A game that does not
+  call it is unchanged but for one more capability in its Hello. Novalis's pages: 1916 KB to 834 KB.
+- Checked: tests/net's 27 under ASan and UBSan; the unpacker under 200,000 mutated and random inputs (ASan, UBSan), never
+  outside its buffers. Only the net module's files change.
+
+## 0.1.3 (2026-12-20)
+
+No game must change but its pin.
+
+- **ps2, platform**: where a bad EE address was met is kept (return addresses only, at the four places that throw for it) and
+  printed when that error leaves the EE thread, with the error's text: the host's own trace starts at the rethrow and had lost
+  it. New `rac::platform::capture_backtrace` / `print_backtrace_frames` (POSIX, Windows; nothing on the Wii U). No change to
+  the simulation.
+- **The Wii U** (RAC1's port; under `__WIIU__` / CafeOS, nothing elsewhere): load_prof's memory in use; a mod's inputs stamp
+  with each file's size little-endian; 0.1.2's Wii U parts compile (rumble, disc header words, the stream's env and reverb,
+  edit_link); the network: IPv4 sockets, no libdl, and random bytes from a jitter-seeded BLAKE2b pool, as there is no system
+  source (docs/online.md 9.32: a Wii U hosts only LAN and local games).
+- Checked against 0.1.2, on Linux (clang) the engine objects of all four games' descriptions and on Windows (clang and
+  MinGW-w64) RAC1's: the same bytes except ee_memory, ee_thread and the platform file, the backtrace's; the Wii U commits
+  alone change no PC object.
+
+## 0.1.2 (2026-12-20)
+
+The Wii U (RAC1's port), from the branch port/wiiu: nothing changes on the other hosts. The games on Linux, Windows and macOS
+need no change but their pin.
+
+- **Platform**: the Wii U (Cafe OS through wut, `CMAKE_SYSTEM_NAME CafeOS`): platform_wiiu.cpp, the coroutine's switch on
+  32-bit PowerPC (coroutine_ppc.S), the slow storage's helpers (keep_in_memory, read_kept, read_packed: inline no-ops
+  elsewhere), the GamePad's motor (rumble), the profiler's thread flags without thread-local storage, the jobs' FPSCR.
+- **PS2 runtime** (ps2, RAC1's forms disc, iop, vu1 and movie): the Wii U's disc reads, its stream audio and VU1 parts, the FPU
+  mode and SIMD shim; movie: a built-in MPEG-2 decoder (mpeg2_dec.h) behind `RAC_KNOB_MOVIE_DECODER 2`.
+- Checked: on Linux the four games' engine objects byte-identical to 0.1.1's (the Wii U port's check); on Windows (clang and
+  MinGW-w64, RAC1's toolchain and modules) the 74 engine objects byte-identical to 0.1.1's.
+
+## 0.1.1 (2026-12-19)
+
+A fix alone (no game has to change but its pin).
+
+- **Sound** (ps2 iop forms rac1 and rac3, so also RAC2's and Deadlocked's): a stream held while the mirror plays alone (the
+  catch-up, `<PREFIX>MIRROR_CATCHUP`) has its voices' volume at 0 too, sliding there over the voices' smoothing (1/120 s), and
+  back from 0 when it plays again. At pitch 0 alone a voice played its last sample on: a stall was a level in the output (RAC3's
+  Florana stall up to 2940, RAC1's co-op guest RMS 1636). Now RAC3 is back at its no-hold baseline (music loop gap still closed)
+  and RAC1's guest stall is at RMS 168 with no level. RAC1's catch-up stays off by default. Test: tests/sound/hold.sh.
+
+## 0.1.0 (2026-12-19)
+
+The first release: the engine as the four ports use it on this day, with every fix made until now. Not complete (1.0 is
+the goal); what follows is what it holds.
+
+Pinned by: RAC1 `dev`, RAC2 `native/1.0`, RAC3 `wip/shared-code`, Deadlocked `native/engine` (until this day they pinned
+four different commits: RAC1 2ef0dff, RAC2 eb4d00c, RAC3 477194c, Deadlocked 86a670a, all contained here).
+
+- **Base**: core (the game's description, env prefix, views and players), platform, io, jobs, profiler with lanes, verify,
+  audio, pad (DualSense, rumble, Bluetooth on Windows), input.
+- **GPU**: vk (device context, safety net, GPU choice integrated/discrete), the `rac::gpu::Device` facade on Vulkan and on
+  Metal (mtl), gs and gs_gpu (the GS replica, the MRP renderer, ties, tfrags, AO).
+- **PS2 runtime** (ps2): the A4/A5 chain, EE memory, FPU, interpreter, VU0/VU1 forms, SIF, IOP, movie, disc, the shared
+  sound driver mirror (989snd) with its streams held while a player plays alone (the catch-up variant is off by default).
+- **Game parts**: level (incl. the ties' own cutout for RAC2), scene, moby, anim, collision, content, formats, math, sound,
+  movie, skin, script.
+- **Controls** (control): the movement and aiming styles (Modern), remap, Lock-Strafe Mode with mouse angles, Aim Height.
+- **Menus** (ui): `rac::ui`, the mouse pointer in menus (RAC1, RAC2, Deadlocked).
+- **Online** (net): sessions, join, chat, the Directory client of rac-native-network, the pacing fix.
+- **Edit and mods** (edit): the edit mode's engine side.
+
+Left out on purpose (still on their own branches): design/modding's later steps, agy/* (Detail Layers and materials, under
+review), tools/smoke, the Wii U platform branches.

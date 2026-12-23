@@ -1,0 +1,446 @@
+diff --git a/.gitignore b/.gitignore
+index b007688..2fd0242 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -42,3 +42,6 @@ venv/
+ .DS_Store
+ Thumbs.db
+ /.claude/
++
++# the player's mods (docs/mods.md): their sources; the setup cooks them into assets/generated/mods/
++/mods/
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index accb6c9..e428d60 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -81,6 +81,7 @@ if(RAC3_MOVIES)
+     endif()
+ endif()
+ set(RAC_GAME_PS2_GROUPS xgkick ee_memory ee_interp vu_interp vu0 sif gs_state=rac3 ee_hw=rac3 ee_kernel=rac3 vu1=rac3 iop=rac3 movie=rac3 gs_emu=rac3 disc=rac3)  # (A5: the engine's PS2 definitions RAC3 takes, engine docs/a5.md "Groups")
++set(RAC_GAME_OPT_IN content)       # (the mods: the engine's rac::content, opt-in; runtime/kernel/mods.cpp, M8 of its docs/modding.md)
+ # (local engine work: -DRAC_ENGINE_DIR=<a rac-engine checkout> instead of the submodule; tools/native/gate.sh refuses it)
+ set(RAC_ENGINE_DIR "" CACHE PATH "a rac-engine checkout to build instead of the submodule engine/ (local engine work only)")
+ if(RAC_ENGINE_DIR)
+@@ -148,12 +149,14 @@ add_dependencies(rac3_vk rac3_vk_shaders)
+ 
+ # ---- runtime/ : the PS2 hardware layer only (EE / VU / GS), no game logic ----
+ add_library(rac3_runtime STATIC
++    runtime/kernel/mods.cpp  # (M8 of the engine's docs/modding.md: the mods' builds through rac::content)
+     runtime/gs/gs_draw.cpp
+ )
+ target_include_directories(rac3_runtime PUBLIC ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src)
+ target_link_libraries(rac3_runtime PUBLIC rac3_platform glad glfw glm_headers OpenGL::GL opengoal_989snd)
+ target_link_libraries(rac3_runtime PUBLIC rac::ps2)  # (A4: the PS2 runtime, rac/ps2: its headers for runtime/ and every unit that reaches them - the game, the levels, the tools - and its EE thread and timer)
+ target_link_libraries(rac3_runtime PRIVATE rac::platform)  # (A1: the engine's include path for runtime/'s own .cpp files, never its users')
++target_link_libraries(rac3_runtime PRIVATE rac::content)  # (the mods: runtime/kernel/mods.cpp)
+ # (M23: the GS replica's drawing with Vulkan, gs_draw.cpp; PRIVATE: nothing of it reaches the game's units' flags. A2: the device
+ # context and the profiler are the engine's)
+ target_link_libraries(rac3_runtime PRIVATE rac3_vk rac::vk rac::profiler)
+@@ -278,6 +281,13 @@ if(WIN32)
+     target_link_options(rac3-unpack PRIVATE -static)
+ endif()
+ 
++# ---- the setup's mod cooker: each mod in mods/ cooked by the engine's cookers into assets/generated/mods/ (src/setup/mod_cook.cpp) ----
++add_executable(rac3-modcook src/setup/mod_cook.cpp)
++target_link_libraries(rac3-modcook PRIVATE rac::content)
++if(WIN32)
++    target_link_options(rac3-modcook PRIVATE -static)
++endif()
++
+ # ---- the setup's level exporter and the core's inspection (src/setup/level_core_tool.cpp; docs/formats/level-core.md) ----
+ add_executable(rac3-levelcore src/setup/level_core_tool.cpp)
+ target_link_libraries(rac3-levelcore PRIVATE rac3_formats)
+diff --git a/docs/mods.md b/docs/mods.md
+new file mode 100644
+index 0000000..a983c59
+--- /dev/null
++++ b/docs/mods.md
+@@ -0,0 +1,51 @@
++# Mods
++
++A mod changes what the game reads from your disc, without changing the disc. You keep the mod's sources in `mods/`; the
++setup cooks them into the files the game reads; the game reads them in place of the disc's. With no mod cooked, or with
++`RAC3_MODS=0`, the game reads exactly what it read before.
++
++What a mod can change today: a level's gameplay file (where its mobys, ties and shrubs are: an edited level) and the
++texture tables of the worlds and the mobys. The engine does the work (`engine/docs/modding.md`, step M8): its
++`rac::content` cooks the sources and looks the files up; this game says where they are.
++
++## A mod's folder
++
++```
++mods/<mod>/
++  gameplay/<level>.json        a level's gameplay file as a document (engine/tools/cook/rac3_gameplay.py), edited
++  textures/<path>/             a texture table exported by engine/tools/cook/textures.py, its PNGs edited
++                               (<path> as the game looks it up: mrp/world/level1/textures_tie)
++```
++
++Make a level's document from your disc, edit it (by hand, or with the engine's editor, `engine/tools/editor`), and put it
++in `gameplay/`:
++
++```
++python3 engine/tools/cook/rac3_gameplay.py to-json assets/iso/rac3-ntsc-u.iso <level> mods/<mod>/gameplay/<level>.json
++```
++
++## Cooking
++
++```
++./setup.sh --mods
++```
++
++builds `rac3-modcook` and cooks each folder of `mods/` into `assets/generated/mods/<mod>/` (a full `./setup.sh` does it
++last). A mod whose sources have not changed since its last cook is not cooked again; a mod whose folder you removed has
++its build removed. What a mod cooked to:
++
++```
++assets/generated/mods/<mod>/
++  sectors/<first sector>.bin   the disc's sectors the edited level takes (packed as the disc's), with its .orig: the stamp
++                               of the sectors it replaces, so a mod cooked from another disc (another region's) is refused
++  textures/<path>.mrpt         the texture table
++  rac3-gameplay.json, textures.json, *.log   the cook's records (what was cooked from which sources) and logs
++```
++
++## Playing
++
++`./build/rac3-native` reads every mod in `assets/generated/mods/`, in the order of the folders' names; the log names each
++(`[mods] ...`). `RAC3_MODS=0` plays without them, `RAC3_MODS_DIR=<folder>` reads the builds from another folder.
++
++An edited level must stay the size the disc gives it: a level larger, packed, than the disc's is refused at the cook (the
++log says by how much). Two mods that change the same level: the first one, by name, is taken, and the log names the other.
+diff --git a/runtime/kernel/mods.cpp b/runtime/kernel/mods.cpp
+new file mode 100644
+index 0000000..ad600fa
+--- /dev/null
++++ b/runtime/kernel/mods.cpp
+@@ -0,0 +1,79 @@
++// See mods.h.
++#include "mods.h"
++
++#include "disc.h"
++
++#include <rac/content/content_fs.h>
++#include <rac/content/sector_overlay.h>
++
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <filesystem>
++#include <mutex>
++#include <vector>
++
++namespace rac3 {
++
++namespace {
++namespace fs = std::filesystem;
++
++struct Mods {
++    rac::content::SectorOverlay sectors;
++    rac::content::ContentFs files;
++    bool any = false;
++};
++
++// orig: (none) — enhancement: the mods' builds, found once (immutable after: the disc's reads may come from any thread)
++const Mods& mods() {
++    static Mods m;
++    static std::once_flag once;
++    std::call_once(once, [] {
++        const char* off = std::getenv("RAC3_MODS");
++        if (off != nullptr && std::string(off) == "0") return;
++        const char* d = std::getenv("RAC3_MODS_DIR");
++        const fs::path dir = d != nullptr ? d : "assets/generated/mods";
++        std::error_code ec;
++        if (!fs::is_directory(dir, ec)) return;
++        std::vector<fs::path> builds;
++        for (const auto& e : fs::directory_iterator(dir, ec))
++            if (e.is_directory()) builds.push_back(e.path());
++        std::sort(builds.begin(), builds.end());
++        const auto disc_bytes = fs::file_size(disc_path(), ec);
++        if (!ec) m.sectors.set_disc_sectors(disc_bytes / 2048);
++        m.sectors.set_log([](const std::string& s) { std::fprintf(stderr, "[mods] %s\n", s.c_str()); });
++        // (each patch taken only when the sectors it replaces are this disc's as it was made from: another region's are not)
++        m.sectors.set_disc_reader([](std::uint64_t lba, std::uint64_t n, void* dst) {
++            return lba + n <= 0xffffffffu && disc_read_image(static_cast<uint32_t>(lba), static_cast<uint32_t>(n), dst);
++        });
++        m.files.set_base("assets/generated");
++        m.files.set_log([](rac::content::LogLevel, const std::string& s) { std::fprintf(stderr, "%s\n", s.c_str()); });
++        int priority = static_cast<int>(builds.size());
++        for (const fs::path& b : builds) {
++            const std::string name = b.filename().string();
++            m.sectors.add_build(b, name);
++            m.files.add_mount(rac::content::Mount{name, b, priority--});
++            std::fprintf(stderr, "[mods] %s\n", name.c_str());
++        }
++        m.any = !builds.empty();
++    });
++    return m;
++}
++
++// The disc's read of `sectors` sectors from `lba` into `dst` (what the image gave), the mods' sectors copied over it
++void mods_disc_sectors(uint32_t lba, uint32_t sectors, void* dst) {
++    const Mods& m = mods();
++    if (!m.sectors.empty()) m.sectors.apply(lba, sectors, dst);
++}
++}  // namespace
++
++void mods_install() { disc_set_sectors_hook(mods_disc_sectors); }
++
++std::string mods_file(const std::string& sub, const std::string& rel, const std::string& fallback) {
++    const Mods& m = mods();
++    if (!m.any) return fallback;
++    const rac::content::Resolved r = m.files.resolve(sub, rel);
++    return r.from != nullptr ? r.path.string() : fallback;
++}
++
++}  // namespace rac3
+diff --git a/runtime/kernel/mods.h b/runtime/kernel/mods.h
+new file mode 100644
+index 0000000..b0d5dc6
+--- /dev/null
++++ b/runtime/kernel/mods.h
+@@ -0,0 +1,24 @@
++// The mods (docs/mods.md): the builds the setup cooked from them, read by the game where it reads the disc and its texture
++// tables. The engine's rac::content does the lookups (its docs/modding.md, step M8): SectorOverlay for the disc's sectors,
++// ContentFs for the files. With no mod built, or RAC3_MODS=0, nothing is looked up and every read is what it was.
++//
++// A mod's build: assets/generated/mods/<mod>/ (RAC3_MODS_DIR for another folder), in the order of the folders' names:
++//   sectors/<first sector, 8 hex digits>.bin   the disc's sectors it replaces (an edited level: tools/cook/rac3_gameplay.py),
++//                                              with its .orig: taken only when this disc's sectors are the ones it replaces
++//   textures/<path under assets/generated>     a texture table in place of the setup's (mrp/world/level1/textures_tie.mrpt)
++#pragma once
++
++#include <cstdint>
++#include <string>
++
++namespace rac3 {
++
++// The mods' sectors put over the image's in every read of the disc (disc_read, disc_read_ee: the engine's disc form calls
++// the hook this sets, disc_set_sectors_hook). Called once by the host, before the first read; the setup's tools do not
++// call it, so they read the player's disc as it is. The mods are found at the first read (any thread).
++void mods_install();
++// The file to read for `rel` under the subtree `sub` ("textures", "mrp/world/level1/textures_tie.mrpt"): a mod's when one
++// has it, else `fallback` (the game's own path).
++std::string mods_file(const std::string& sub, const std::string& rel, const std::string& fallback);
++
++}  // namespace rac3
+diff --git a/src/host/main.cpp b/src/host/main.cpp
+index 10c1234..0bf7bd0 100644
+--- a/src/host/main.cpp
++++ b/src/host/main.cpp
+@@ -130,6 +130,7 @@
+ #include <runtime/gs/gs_draw.h>
+ #include <runtime/gs/gs_draw_vk.h>
+ #include <runtime/kernel/ee_memory.h>
++#include <runtime/kernel/mods.h>
+ #include <runtime/vk/vk_context.h>
+ #include <runtime/vk/vk_shaders.h>
+ #include <rac/vk/vk_safety.h>  // (A1: the Vulkan safety net, in the engine)
+@@ -804,6 +805,7 @@ int main(int /*argc*/, char** /*argv*/) {
+                                : "your disc image was not found (assets/iso/rac3-ntsc-u.iso or rac3-pal.iso, or $RAC3_ISO).");
+         return 1;
+     }
++    mods_install();  // (the mods' sectors over the disc's, runtime/kernel/mods.h: before the first read; none built, or RAC3_MODS=0: the disc as it is)
+     const bool headless = std::getenv("RAC3_HEADLESS") != nullptr;
+ #if !defined(_WIN32)
+     if (const char* al = std::getenv("RAC3_ALARM")) alarm(static_cast<unsigned>(std::atoi(al)));
+diff --git a/src/render/mrp_moby_renderer.cpp b/src/render/mrp_moby_renderer.cpp
+index ba8bf51..214324a 100644
+--- a/src/render/mrp_moby_renderer.cpp
++++ b/src/render/mrp_moby_renderer.cpp
+@@ -8,6 +8,7 @@
+ #include <formats/mrp_textures.h>
+ #include <mrp/moby_assets.h>
+ #include <mrp/moby_trace.h>
++#include <runtime/kernel/mods.h>
+ 
+ #include <algorithm>
+ #include <chrono>
+@@ -234,7 +235,8 @@ const MobyAssets* moby_assets_for(int level) {
+             ok[i] = t.width != 0 && t.height != 0 && !t.mips.empty() && t.mips[0].size() >= static_cast<size_t>(t.width) * t.height ? 1 : 0;
+         }
+     };
+-    add_table(kTableMoby, root / mrp::moby_level_dir(level) / "textures.mrpt");
++    add_table(kTableMoby, mods_file("textures", "mrp/moby/" + mrp::moby_level_dir(level) + "/textures.mrpt",  // (a mod's first)
++                                    (root / mrp::moby_level_dir(level) / "textures.mrpt").string()));
+     auto load_dir = [&](int dir_level, int table_of_file) {
+         const fs::path d = root / mrp::moby_level_dir(dir_level);
+         for (const auto& [num, path] : numbered(d, ".mrpm")) {
+diff --git a/src/render/mrp_world_renderer.cpp b/src/render/mrp_world_renderer.cpp
+index 83b1d10..d0f8620 100644
+--- a/src/render/mrp_world_renderer.cpp
++++ b/src/render/mrp_world_renderer.cpp
+@@ -22,6 +22,7 @@
+ #include <runtime/vk/vk_shaders.h>
+ #include <runtime/gs/gs_emu.h>
+ #include <runtime/vu/vu_native.h>
++#include <runtime/kernel/mods.h>
+ 
+ #include <glad/glad.h>
+ #define GLFW_INCLUDE_NONE
+@@ -91,7 +92,10 @@ Level g_level;
+ std::vector<std::pair<int, std::string>> level_texture_files(int level) {
+     static const char* names[3] = {"tfrag", "tie", "shrub"};
+     std::vector<std::pair<int, std::string>> out;
+-    for (int k = 0; k < 3; ++k) out.emplace_back(k, world_asset_dir() + "/" + level_dir_name(level) + "/textures_" + names[k] + ".mrpt");
++    for (int k = 0; k < 3; ++k) {
++        const std::string file = level_dir_name(level) + "/textures_" + names[k] + ".mrpt";
++        out.emplace_back(k, mods_file("textures", "mrp/world/" + file, world_asset_dir() + "/" + file));  // (a mod's table first)
++    }
+     if (const mrpm::MobyAssets* MA = mrpm::moby_assets_for(level))
+         for (const auto& t : MA->textures) out.push_back(t);
+     return out;
+diff --git a/src/setup/mod_cook.cpp b/src/setup/mod_cook.cpp
+new file mode 100644
+index 0000000..ff2b9d6
+--- /dev/null
++++ b/src/setup/mod_cook.cpp
+@@ -0,0 +1,102 @@
++// rac3-modcook <mods> <builds> <data root> <engine tools>: the setup's last step (tools/setup.py; docs/mods.md). Each mod's
++// folder under <mods> (the game's mods/, by name) cooked into <builds>/<mod>/ (assets/generated/mods/<mod>/, where
++// runtime/kernel/mods.cpp reads it) by the engine's cookers (rac::content's ToolCooker, the engine's docs/modding.md, M8):
++//   textures        <mod>/textures/<path>/ (a folder the engine's tools/cook/textures.py exported) -> textures/<path>.mrpt
++//   rac3-gameplay   <mod>/gameplay/<level>.json (tools/cook/rac3_gameplay.py's documents) -> sectors/<lba>.bin and .orig
++// A step whose build is usable (its record names this step's version and the mod's inputs as they are) is not run again. A
++// build whose mod folder is gone is removed, so the game never reads a mod that is no longer there.
++//
++// A step that runs empties its part of the build first (textures/, sectors/), and a step whose inputs are gone has its part
++// removed: the game reads every file there, so none may be left from an earlier cook.
++//
++// Exit code 0 when every step of every mod cooked (or was up to date); 1 when one failed (the others still cooked; the
++// failed step's part of the build stays empty).
++#include <rac/content/cook_tools.h>
++
++#include <algorithm>
++#include <cstdio>
++#include <filesystem>
++#include <string>
++#include <system_error>
++#include <vector>
++
++namespace fs = std::filesystem;
++using namespace rac::content;
++
++namespace {
++
++// (the steps RAC3 takes: models are rac1's OBJ, which RAC3 does not read)
++const rac::content::ToolStep kGameplay{"rac3-gameplay", "gameplay", 1};
++
++std::vector<ToolStep> steps() { return {tool_step("textures"), kGameplay}; }
++
++// (the part of the build a step writes, which the game reads whole)
++const char* part_of(const ToolStep& s) { return s.name == "textures" ? "textures" : "sectors"; }
++
++bool has_inputs(const fs::path& mod, const ToolStep& s) {
++    std::error_code ec;
++    return fs::is_directory(mod / s.inputs, ec);
++}
++
++}  // namespace
++
++int main(int argc, char** argv) {
++    if (argc != 5) {
++        std::fprintf(stderr, "usage: rac3-modcook <mods> <builds> <data root> <engine tools>\n");
++        return 2;
++    }
++    const fs::path mods = argv[1], builds = argv[2], data = argv[3], tools = argv[4];
++    std::error_code ec;
++    std::vector<std::string> names;
++    if (fs::is_directory(mods, ec))
++        for (const fs::directory_entry& e : fs::directory_iterator(mods, ec))
++            if (e.is_directory() && e.path().filename().string()[0] != '.') names.push_back(e.path().filename().string());
++    std::sort(names.begin(), names.end());
++    // (a build whose mod is gone: removed)
++    if (fs::is_directory(builds, ec))
++        for (const fs::directory_entry& e : fs::directory_iterator(builds, ec)) {
++            const std::string n = e.path().filename().string();
++            if (e.is_directory() && std::find(names.begin(), names.end(), n) == names.end()) {
++                fs::remove_all(e.path(), ec);
++                std::printf("[mods] %s: its folder is gone: its build removed\n", n.c_str());
++            }
++        }
++    int bad = 0;
++    for (const std::string& n : names) {
++        const fs::path mod = mods / n, build = builds / n;
++        int cooked = 0, kept = 0;
++        for (const ToolStep& s : steps()) {
++            ToolCooker c(s, tools);
++            if (!has_inputs(mod, s)) {  // (nothing for this step: an earlier cook's files of it removed)
++                fs::remove(build / (s.name + ".json"), ec);
++                fs::remove_all(build / part_of(s), ec);
++                continue;
++            }
++            const std::string why = c.check(mod, build);
++            if (why.empty()) {
++                ++kept;
++                continue;
++            }
++            fs::create_directories(build, ec);
++            fs::remove(build / (s.name + ".json"), ec);
++            fs::remove_all(build / part_of(s), ec);
++            const CookResult r = c.cook(CookRequest{mod, build, data});
++            std::printf("[mods] %s: %s: %s\n", n.c_str(), s.name.c_str(), r.ok ? "cooked" : "FAILED");
++            if (!r.log.empty()) {
++                std::string log = r.log;
++                for (size_t at = 0; (at = log.find('\n', at)) != std::string::npos && at + 1 < log.size(); at += 2) log.insert(at + 1, "  ");
++                std::printf("  %s%s", log.c_str(), log.back() == '\n' ? "" : "\n");
++            }
++            if (!r.ok || !c.check(mod, build).empty()) {
++                ++bad;
++                fs::remove(build / (s.name + ".json"), ec);
++                fs::remove_all(build / part_of(s), ec);
++                continue;
++            }
++            ++cooked;
++        }
++        std::printf("[mods] %s: %d step(s) cooked, %d up to date\n", n.c_str(), cooked, kept);
++    }
++    if (names.empty()) std::printf("[mods] no mods in %s\n", mods.string().c_str());
++    return bad == 0 ? 0 : 1;
++}
+diff --git a/tools/setup.py b/tools/setup.py
+index de63ae5..96f27fc 100644
+--- a/tools/setup.py
++++ b/tools/setup.py
+@@ -137,6 +137,16 @@ def engine_update():
+         sys.exit(1)
+ 
+ 
++def cook_mods(jobs):
++    """The mods (docs/mods.md): each folder of mods/ cooked by the engine's cookers into assets/generated/mods/<mod>/, which
++    the game reads (runtime/kernel/mods.cpp); a mod whose build is up to date is not cooked again. 0 when all cooked."""
++    subprocess.run(["cmake", "--build", "build", "-j", str(jobs), "--target", "rac3-modcook"], check=True)
++    exe = os.path.join("build", "rac3-modcook" + (".exe" if os.name == "nt" else ""))
++    print("[setup] cooking the mods")
++    return subprocess.run([exe, os.path.join(ROOT, "mods"), os.path.join(ASSETS, "generated", "mods"), ASSETS,
++                           os.path.join(ROOT, "engine", "tools")]).returncode
++
++
+ def main():
+     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+     ap.add_argument("--iso", help="your disc image (the code disc)")
+@@ -146,6 +156,8 @@ def main():
+     ap.add_argument("--update", action="store_true",
+                     help="after a git pull (the launcher's name for it): the same as a plain run, engine/ brought to its pin first")
+     ap.add_argument("--check", action="store_true", help="only report the engine (engine/): exit 1 when it is not as pinned")
++    ap.add_argument("--mods", action="store_true",
++                    help="only cook the mods (mods/<mod>/ into assets/generated/mods/<mod>/: docs/mods.md), the game built")
+     a = ap.parse_args()
+ 
+     os.chdir(ROOT)
+@@ -154,6 +166,8 @@ def main():
+         print(f"[setup] {line}")
+         sys.exit(0 if ok else 1)
+     engine_update()
++    if a.mods:
++        sys.exit(cook_mods(a.j))
+     os.makedirs(os.path.join(ASSETS, "iso"), exist_ok=True)
+     os.makedirs(os.path.join(ASSETS, "dumps"), exist_ok=True)
+     state = json.load(open(STATE)) if os.path.exists(STATE) else {}
+@@ -258,6 +272,8 @@ def main():
+     # fourth header as rac1's <class>.mrpm, each packet traced on the generated moby program
+     print("[setup] exporting the mobys")
+     subprocess.run([exe("rac3-mobyexport"), iso, os.path.join(ASSETS, "generated", "mrp")], check=True)
++    if cook_mods(a.j) != 0:
++        sys.exit(1)
+     print("[setup] done: play with ./build/rac3-native (from the repository's root)")
+ 
+ 

@@ -1,0 +1,32 @@
+#!/bin/bash
+# tests/scene/run_gpu.sh <engine tree> <volk-src> <Vulkan headers include> [<GPU index> [bench]]: the world's and the objects' pixels
+# on a made-up level, on one GPU (as VK_DRIVER_FILES lists them; 0 the first). Needs glslc (Vulkan 1.2's SPIR-V: 1.3's
+# discard asks for a device feature). With the validation layer on
+# (VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation) an error of the layer fails the run.
+set -euo pipefail
+E=$(realpath "$1")/src; V=$(realpath "$2"); H=$(realpath "$3"); here=$(dirname "$(realpath "$0")")
+W=$(mktemp -d "${TMPDIR:-/tmp}/scene_gpu.XXXXXX"); trap 'rm -rf "${W:?}"' EXIT
+for s in world.vert world.frag object.vert shadow.vert shadow.frag sky.vert sky.frag effect.vert effect.frag surface.vert surface.frag surface_layers.vert surface_layers.frag ui.vert ui.frag; do glslc --target-env=vulkan1.2 -O "$E/rac/scene/shaders/$s" -o "$W/$s.spv"; done
+glslc --target-env=vulkan1.2 -O -DCUTOUT "$E/rac/scene/shaders/world.frag" -o "$W/world_cutout.frag.spv"
+glslc --target-env=vulkan1.2 -O -DFRINGE "$E/rac/scene/shaders/world.frag" -o "$W/world_fringe.frag.spv"
+glslc --target-env=vulkan1.2 -O -DTERRAIN "$E/rac/scene/shaders/world.vert" -o "$W/terrain.vert.spv"
+for s in vert frag; do glslc --target-env=vulkan1.2 -O -DSPRITE "$E/rac/scene/shaders/sky.$s" -o "$W/sky_sprite.$s.spv"; done
+glslc --target-env=vulkan1.2 -O -DCOVER "$E/rac/scene/shaders/shadow.vert" -o "$W/shadow_cover.vert.spv"
+glslc --target-env=vulkan1.2 -O -DSTAND_IN "$E/rac/scene/shaders/world.vert" -o "$W/stand_in.vert.spv"
+cut() { glslc --target-env=vulkan1.2 -O -DCUT "${@:3}" "$E/rac/scene/shaders/$1" -o "$W/$2.spv"; }
+cut world.vert cut_world.vert; cut world.vert cut_terrain.vert -DTERRAIN; cut world.vert cut_stand_in.vert -DSTAND_IN; cut object.vert cut_object.vert
+lit() { glslc --target-env=vulkan1.2 -O -DLIT "${@:3}" "$E/rac/scene/shaders/$1" -o "$W/$2.spv"; }
+lit world.vert lit_world.vert; lit world.vert lit_terrain.vert -DTERRAIN; lit world.vert lit_stand_in.vert -DSTAND_IN
+lit world.frag lit_world.frag; lit world.frag lit_cutout.frag -DCUTOUT; lit world.frag lit_fringe.frag -DFRINGE
+lit object.vert lit_object.vert; lit world.frag lit_object.frag -DOBJECT; lit world.frag lit_object_cutout.frag -DOBJECT -DCUTOUT; lit world.frag lit_object_fringe.frag -DOBJECT -DFRINGE
+glslc --target-env=vulkan1.2 -O -DTERRAIN -DCAST "$E/rac/scene/shaders/world.vert" -o "$W/cast_terrain.vert.spv"
+glslc --target-env=vulkan1.2 -O "$E/rac/scene/shaders/cast.frag" -o "$W/cast.frag.spv"
+glslc --target-env=vulkan1.2 -O -DCUTOUT "$E/rac/scene/shaders/cast.frag" -o "$W/cast_cutout.frag.spv"
+C="${CXX:-g++} -std=c++20 -O2 -Wall -Wextra -Werror -I$E -I$V -I$H -DVK_NO_PROTOTYPES -DRAC_GPU_VK_STANDALONE"
+${CC:-cc} -O1 -I"$H" -DVK_NO_PROTOTYPES -c "$V/volk.c" -o "$W/volk.o"
+$C "$here/world_render_test.cpp" "$E"/rac/scene/{world_cull,world_renderer,object_renderer,shadow_renderer,sky_renderer,effect_renderer,surface_renderer,ui_renderer}.cpp "$E/rac/vk/gpu_vk_device.cpp" "$W/volk.o" -o "$W/t" -ldl
+rc=0
+"$W/t" "$W" "${4:-0}" ${5:+"$5"} > "$W/out" 2>&1 || rc=$?
+cat "$W/out"
+! grep -q 'Validation Error' "$W/out" || rc=1
+exit $rc

@@ -5,6 +5,7 @@
 
 #include <rac/core/env.h>  // (RAC_ENV; the description: RAC_GAME_NAME, RAC_GAME_APP_NAME, the knobs)
 
+#include <cerrno>
 #include <fcntl.h>
 #include <spawn.h>
 #include <sys/mman.h>
@@ -232,6 +233,15 @@ void coroutine_yield() {
 
 std::FILE* open_file(const std::filesystem::path& path, const char* mode) { return std::fopen(path.c_str(), mode); }
 
+bool sync_file(std::FILE* f) {
+    if (std::fflush(f) != 0) return false;
+#if defined(__APPLE__)
+    if (fcntl(fileno(f), F_FULLFSYNC) == 0) return true;  // (fsync on macOS leaves the bytes in the drive's cache)
+#endif
+    // (a file system that cannot sync, EINVAL / ENOTSUP, is taken as it is: the save still goes through the rename)
+    return fsync(fileno(f)) == 0 || errno == EINVAL || errno == ENOTSUP;
+}
+
 std::int64_t read_at(std::FILE* f, std::uint64_t offset, void* dst, std::size_t n) {
     return static_cast<std::int64_t>(pread(fileno(f), dst, n, static_cast<off_t>(offset)));
 }
@@ -370,9 +380,20 @@ std::uint64_t thread_id() {
 #endif
 }
 
+// RAC_KNOB_THREAD_NAMES (unset: 0, rac1's and rac3's): 1 rac2's: set_thread_name cuts a name to Linux's 15 characters (a
+// longer one is refused, ERANGE, and RAC2_SAMPLE_THREAD finds threads by name), and process_threads lists macOS's threads
+// (Mach's task_threads) where 0 reads /proc only
+#if !defined(RAC_KNOB_THREAD_NAMES)
+#define RAC_KNOB_THREAD_NAMES 0
+#endif
+
 void set_thread_name(const char* name) {
 #if defined(__APPLE__)
     pthread_setname_np(name);  // (macOS: the calling thread's only)
+#elif RAC_KNOB_THREAD_NAMES
+    char n[16];
+    std::snprintf(n, sizeof n, "%s", name);  // (Linux keeps 15 characters)
+    pthread_setname_np(pthread_self(), n);
 #else
     pthread_setname_np(pthread_self(), name);
 #endif
@@ -451,6 +472,34 @@ int cpu_count() {
     return n > 0 ? static_cast<int>(n) : 1;
 }
 
+#if RAC_KNOB_THREAD_NAMES && defined(__APPLE__)
+bool process_threads(std::vector<ThreadTime>* out) {
+    out->clear();
+    thread_act_array_t threads = nullptr;
+    mach_msg_type_number_t count = 0;
+    if (task_threads(mach_task_self(), &threads, &count) != KERN_SUCCESS) return false;
+    for (mach_msg_type_number_t i = 0; i < count; ++i) {
+        ThreadTime t;
+        thread_identifier_info_data_t id{};
+        mach_msg_type_number_t n = THREAD_IDENTIFIER_INFO_COUNT;
+        if (thread_info(threads[i], THREAD_IDENTIFIER_INFO, reinterpret_cast<thread_info_t>(&id), &n) == KERN_SUCCESS)
+            t.tid = id.thread_id;  // (pthread_threadid_np's: thread_id())
+        thread_basic_info_data_t basic{};
+        n = THREAD_BASIC_INFO_COUNT;
+        if (thread_info(threads[i], THREAD_BASIC_INFO, reinterpret_cast<thread_info_t>(&basic), &n) == KERN_SUCCESS)
+            t.cpu_ms = (basic.user_time.seconds + basic.system_time.seconds) * 1e3 +
+                       (basic.user_time.microseconds + basic.system_time.microseconds) * 1e-3;
+        if (pthread_t p = pthread_from_mach_thread_np(threads[i]); p != nullptr) {
+            char name[64] = {};
+            if (pthread_getname_np(p, name, sizeof name) == 0) t.name = name;
+        }
+        mach_port_deallocate(mach_task_self(), threads[i]);
+        out->push_back(std::move(t));
+    }
+    vm_deallocate(mach_task_self(), reinterpret_cast<vm_address_t>(threads), count * sizeof(thread_act_t));
+    return true;
+}
+#else
 bool process_threads(std::vector<ThreadTime>* out) {
     out->clear();
     DIR* d = opendir("/proc/self/task");
@@ -489,7 +538,9 @@ bool process_threads(std::vector<ThreadTime>* out) {
     closedir(d);
     return true;
 }
+#endif
 
+// (macOS: /proc/self/fdinfo is not there, so false and an empty account, as rac2's own stub)
 bool gpu_client_info(GpuClientInfo* out) {
     *out = GpuClientInfo{};
     DIR* d = opendir("/proc/self/fdinfo");
@@ -589,11 +640,20 @@ struct StartCpus {
     }
 } g_start_cpus_reader;
 
+// RAC_KNOB_AFFINITY_SPARE (unset: 0, rac1's and rac3's: none of this compiled): 1 the sets Fs and F1s, the fast cores but one
+// (the last fast core, all its logical CPUs, left to the rest of the system: a game thread pinned to every fast core competes with
+// the desktop and the GPU's driver threads there), and <PREFIX>PERF_AFFINITY=2: =1's map with Fs in place of F (F1s of F1).
+#if !defined(RAC_KNOB_AFFINITY_SPARE)
+#define RAC_KNOB_AFFINITY_SPARE 0
+#endif
 struct Topology {
     bool ok = false;
     std::string why;                                       // (not ok: why nothing is placed)
     std::vector<int> all, fast, fast1, dense, dense1;     // (the logical CPUs of each set, within the start's)
     unsigned fast_mhz = 0, dense_mhz = 0;
+#if RAC_KNOB_AFFINITY_SPARE
+    std::vector<int> fast_spare, fast1_spare;  // (Fs, F1s: fast and fast1 without the last fast core's logical CPUs)
+#endif
 };
 // the cores' kinds, by their top clock (cpufreq/cpuinfo_max_freq): the fast set the logical CPUs within 15 % of the highest clock
 // (one class: Intel's favoured cores or a per-core boost ranking are not a kind of their own), the dense set the others; F1 / D1 a
@@ -647,6 +707,20 @@ Topology read_topology() {
         t.why = "the fast cores are fewer than four (" + std::to_string(t.fast1.size()) + ")";
         return t;
     }
+#if RAC_KNOB_AFFINITY_SPARE
+    {
+        // (the core left free: the last of fast1's, every logical CPU whose first sibling it is)
+        const int spare = t.fast1.back();
+        int spare_first = spare;
+        for (const Cpu& c : cpus)
+            if (c.id == spare) spare_first = c.first_sibling;
+        for (const Cpu& c : cpus) {
+            if (!fast_class(c.khz) || c.first_sibling == spare_first || c.id == spare) continue;
+            t.fast_spare.push_back(c.id);
+            if (std::find(t.fast1.begin(), t.fast1.end(), c.id) != t.fast1.end()) t.fast1_spare.push_back(c.id);
+        }
+    }
+#endif
     t.ok = true;
     return t;
 }
@@ -674,6 +748,10 @@ void report_start();
 const std::vector<int>& set_cpus(const Topology& t, const std::string& name) {
     if (name == "F") return t.fast;
     if (name == "F1") return t.fast1;
+#if RAC_KNOB_AFFINITY_SPARE
+    if (name == "Fs") return t.fast_spare;
+    if (name == "F1s") return t.fast1_spare;
+#endif
     if (name == "D") return t.dense;
     if (name == "D1") return t.dense1;
     return t.all;
@@ -687,6 +765,10 @@ Placement& placement() {
         const char* map = std::getenv(RAC_ENV("PERF_AFFINITY_MAP"));
         p.mode = e != nullptr && *e != '\0' ? std::atoi(e) : (map != nullptr ? 1 : kDefaultMode);
         p.map = map != nullptr ? map : kDefaultMap;
+#if RAC_KNOB_AFFINITY_SPARE
+        if (map == nullptr && p.mode == 2)  // (=2: =1's map, the fast sets without the spare core)
+            p.map = "main=Fs,game=Fs,sink=Fs,skin=Fs,helper=Fs,scene=Fs,jobs=D,release=D,iop=D,other=A";
+#endif
         for (std::string& s : p.sets) s = "A";
         for (std::size_t i = 0; i < p.map.size();) {  // (kind=set,kind=set...)
             std::size_t j = p.map.find(',', i);
@@ -704,6 +786,10 @@ Placement& placement() {
         else
             std::fprintf(stderr, "[affinity] (M39) fast cores %s (%zu cores, %u MHz), dense %s (%zu cores, %u MHz); map %s\n", cpulist_text(p.topo.fast).c_str(),
                          p.topo.fast1.size(), p.topo.fast_mhz, cpulist_text(p.topo.dense).c_str(), p.topo.dense1.size(), p.topo.dense_mhz, p.map.c_str());
+#if RAC_KNOB_AFFINITY_SPARE
+        if (p.mode != 0 && p.topo.ok)
+            std::fprintf(stderr, "[affinity] the spare fast core's set Fs: %s\n", cpulist_text(p.topo.fast_spare).c_str());
+#endif
         report_start();
     });
     return p;
@@ -852,6 +938,25 @@ void print_backtrace(int frames) {
     backtrace_symbols_fd(f, backtrace(f, n), 2);
 #else
     (void)frames;
+#endif
+}
+
+int capture_backtrace(void** frames, int max) {
+#if defined(__GLIBC__) || defined(__APPLE__)
+    return max > 0 ? backtrace(frames, max) : 0;
+#else
+    (void)frames;
+    (void)max;
+    return 0;
+#endif
+}
+
+void print_backtrace_frames(void* const* frames, int count) {
+#if defined(__GLIBC__) || defined(__APPLE__)
+    if (count > 0) backtrace_symbols_fd(frames, count, 2);
+#else
+    (void)frames;
+    (void)count;
 #endif
 }
 

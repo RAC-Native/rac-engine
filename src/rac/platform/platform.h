@@ -1,7 +1,7 @@
 #pragma once
 // rac/platform/platform.h — the host's operating system, behind one small interface: the only place with POSIX (Linux,
-// macOS) or Windows calls. Each function has a POSIX implementation (platform_posix.cpp) and a Windows one
-// (platform_win32.cpp); CMake compiles one set. The rest of a game's code calls these and stays standard C++.
+// macOS) or Windows calls. Each function has a POSIX implementation (platform_posix.cpp), a Windows one
+// (platform_win32.cpp) and a Wii U one (platform_wiiu.cpp: Cafe OS through wut, CMAKE_SYSTEM_NAME CafeOS); CMake compiles one set. The rest of a game's code calls these and stays standard C++.
 //
 // Host code: no game decision here. The game's description gives the folders' name (RAC_GAME_APP_NAME), the environment
 // variables' prefix (RAC_ENV) and the coroutine's form (RAC_KNOB_COROUTINE; docs/DESIGN.md section 3).
@@ -39,23 +39,45 @@ void coroutine_resume();
 // On the coroutine: back to coroutine_resume's caller; the next resume continues from here.
 void coroutine_yield();
 
+// ---- Fibers: any number of stacks on the calling thread (RAC_KNOB_FIBERS 1 only: rac2's kernel's EE threads) ----
+// The thread that calls fiber_switch first is the host fiber (fiber_host()). A fiber's `entry(arg)` must not return.
+// POSIX: the hand-written switch on x86-64 and AArch64 (ctx_switch.h), ucontext elsewhere; each fiber starts with the FPU
+// modes of the thread that switches to it first (the creating thread's on Windows), and keeps its own across switches.
+// Windows: Win32 fibers. From rac2-native-game polish 9883cd7's src/platform/{platform.h, fiber_posix.cpp,
+// platform_win32.cpp} (MIT, Copyright (c) 2026 rac2-native contributors: THIRD_PARTY_NOTICES.md).
+struct Fiber;
+Fiber* fiber_host();
+// A fiber of `bytes` of stack (a guard below it) that will run entry(arg) from its start, with the calling thread's
+// FPU modes, when first switched to. nullptr when the stack cannot be had.
+Fiber* fiber_create(std::size_t bytes, void (*entry)(void*), void* arg);
+void fiber_destroy(Fiber* f);  // (not the running one)
+// Suspends the running fiber `from` and runs `to` (from its start, or where it was suspended).
+void fiber_switch(Fiber* from, Fiber* to);
+
 // ---- Files ----
 
 // std::fopen on a path (on Windows a wide path, so any name works).
 std::FILE* open_file(const std::filesystem::path& path, const char* mode);
-// The file written whole: `n` bytes into `path`.tmp, then renamed over `path` (a crash, a full disk or a failed write
-// never leaves half a file: the old one stays). False on any failure. (Standard C++ on both systems: here.)
+// A file's written bytes put on the disk itself (fflush, then fsync / F_FULLFSYNC / _commit): a power cut after it keeps
+// them. False on a failure.
+bool sync_file(std::FILE* f);
+// The file written whole: `n` bytes into `path`.tmp, on the disk (sync_file), then renamed over `path` (a crash, a power cut,
+// a full disk or a failed write never leaves half a file: the old one stays). False on any failure.
 inline bool write_file_replace(const std::filesystem::path& path, const void* data, std::size_t n) {
     std::filesystem::path tmp = path;
     tmp += ".tmp";
     std::FILE* f = open_file(tmp, "wb");
     if (f == nullptr) return false;
-    const bool wrote = n == 0 || std::fwrite(data, 1, n, f) == n;
+    const bool wrote = (n == 0 || std::fwrite(data, 1, n, f) == n) && sync_file(f);
     std::error_code ec;
     if (std::fclose(f) != 0 || !wrote) {
         std::filesystem::remove(tmp, ec);
         return false;
     }
+#if defined(__WIIU__)  // (the Wii U's file system does not rename over an existing file)
+    std::filesystem::remove(path, ec);
+    ec.clear();
+#endif
     std::filesystem::rename(tmp, path, ec);
     if (ec) {
         std::error_code ec2;
@@ -68,6 +90,26 @@ inline bool write_file_replace(const std::filesystem::path& path, const std::str
 // Reads up to `n` bytes at `offset` without moving a shared position (several threads read the same
 // file at once). Returns the bytes read, 0 at the end, -1 on an error.
 std::int64_t read_at(std::FILE* f, std::uint64_t offset, void* dst, std::size_t n);
+// Slow storage (the Wii U's SD card: platform_wiiu.cpp; nothing elsewhere, inline so no other system's object changes):
+// keep_in_memory: files read again and again (a level's sound banks) read whole into memory now, where there is room, their
+// reads served from there; `group` (0..3) a set of them, its earlier files dropped. read_kept: `n` bytes at `offset` of such a
+// file from memory (false: not kept, read it from the file). close_file: a file open_file opened, closed with the handles
+// read_at opened beside it (std::fclose elsewhere). read_packed: a file of a folder packed whole (<folder>/files.pack and its
+// index files.pack.txt), from the pack read once into memory (false: not packed, read the file). memory_left: the bytes the
+// program may still allocate (0: not known).
+#if defined(__WIIU__)
+void keep_in_memory(int group, const std::vector<std::filesystem::path>& paths);
+bool read_kept(const std::filesystem::path& path, std::uint64_t offset, void* dst, std::size_t n);
+void close_file(std::FILE* f);
+bool read_packed(const std::string& path, std::vector<std::uint8_t>& out);
+std::uint64_t memory_left();
+#else
+inline void keep_in_memory(int, const std::vector<std::filesystem::path>&) {}
+inline bool read_kept(const std::filesystem::path&, std::uint64_t, void*, std::size_t) { return false; }
+inline void close_file(std::FILE* f) { std::fclose(f); }
+inline bool read_packed(const std::string&, std::vector<std::uint8_t>&) { return false; }
+inline std::uint64_t memory_left() { return 0; }
+#endif
 // A hint that these bytes are read soon (nothing where the system has no such hint).
 void will_need(std::FILE* f, std::uint64_t offset, std::uint64_t bytes);
 // The whole file mapped read-only into memory. False when it cannot be opened, is empty, or cannot be mapped.
@@ -132,12 +174,21 @@ void set_environment(const char* name, const std::string& value);
 
 // The system's id of the calling thread (Linux: gettid; Windows: GetCurrentThreadId).
 std::uint64_t thread_id();
-// The calling thread's name (at most 15 characters; for the debuggers and the sampling profiler)
+// The calling thread's name (at most 15 characters; for the debuggers and the sampling profiler). RAC_KNOB_THREAD_NAMES 1
+// (rac2's): a longer name cut to 15 on Linux (not refused), the thread's description on Windows (none with 0)
 void set_thread_name(const char* name);
 // The calling thread's CPU time, in milliseconds.
 double thread_cpu_ms();
 // `t` as the local time (localtime_r). False on an error.
 bool local_time(std::time_t t, std::tm* out);
+// `t` as UTC (gmtime_r; rac2's). False on an error. (Inline: no game's object changes until it calls it.)
+inline bool utc_time(std::time_t t, std::tm* out) {
+#if defined(_WIN32)
+    return gmtime_s(out, &t) == 0;
+#else
+    return gmtime_r(&t, out) != nullptr;
+#endif
+}
 
 // ---- The host's threads on the CPU's cores (rac3's M39) ----
 // What a thread of the host does, for its place on the cores.
@@ -146,7 +197,7 @@ enum class ThreadKind { Main, Game, Sink, Skin, Scene, Helper, Jobs, Release, Io
 // cores, every other core's top clock more than 15 % under it: a "dense" set): <PREFIX>PERF_AFFINITY=0 none (the system's scheduler places every thread, as
 // before); =1 the default map; <PREFIX>PERF_AFFINITY_MAP (testing) a map of its own, `kind=set,...` (kinds main game sink skin scene
 // helper jobs release iop other; sets F the fast cores, F1 one logical CPU of each fast core, D / D1 the same of the dense cores,
-// A all). Each set within the CPUs the process was started on. Nothing pinned where the cores are of one kind (the same clocks on
+// A all; with RAC_KNOB_AFFINITY_SPARE 1 also Fs / F1s, the fast cores but the last, and =2 the default map on Fs). Each set within the CPUs the process was started on. Nothing pinned where the cores are of one kind (the same clocks on
 // two L3s too), the fast cores fewer than four or the system does not say (the clocks missing): a line on stderr says which. Every thread of the host calls it as it starts (a thread
 // inherits its creator's CPUs; each kind's own set is put explicitly, the "all" set too). Windows, macOS: nothing.
 void place_thread(ThreadKind kind);
@@ -201,5 +252,9 @@ void process_end();
 // The calling thread's call stack (up to `frames` return addresses) printed on stderr; nothing where
 // it is not supported.
 void print_backtrace(int frames);
+// The calling thread's call stack kept (up to `max` return addresses, the count returned) to print later with
+// print_backtrace_frames, as print_backtrace prints its own; 0 where it is not supported.
+int capture_backtrace(void** frames, int max);
+void print_backtrace_frames(void* const* frames, int count);
 
 }  // namespace rac::platform

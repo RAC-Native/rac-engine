@@ -3,7 +3,8 @@
 This is a shared engine for the native Ratchet & Clank ports: rac1-native-game, rac2-native-game, rac3-native-game, and later
 Deadlocked. The repository starts empty of code. Each game keeps its own repo and attaches to a pinned engine commit.
 
-**Status (2026-12-08): stages A0 to A3 done in rac3** (the stage-A plan approved by the user on 2026-12-05). `rac::core`
+**Status (2026-12-10): `engine-1.0`, the branch both games pin until the final merge into `main`, holds stages A0 to A3 and rac1's
+attachment as options ([compat.md](compat.md)). Stages A0 to A3 were done in rac3 first** (the stage-A plan approved by the user on 2026-12-05). `rac::core`
 (`RAC_ENV`) and `rac::pad` (the DualSense report and the rumble) came in A0 (section 8, "Done"); `rac::audio` (the limiter),
 `rac::platform`, `rac::io` and `rac::vk` (the Vulkan safety net) in A1; `rac::profiler`, `rac::jobs` and `rac::vk`'s device
 context in A2; `rac::verify` (the behaviour trace's file, the bridge guard's core) and its tools in A3 (section 7, "A1 done" to
@@ -46,6 +47,10 @@ rac-engine/
     core/                    env lookup with the game's prefix, the description header (the only module all others may use)
     platform/ io/ jobs/ profiler/ vk/ pad/ audio/      stage A: leaf host libraries
     verify/                  stage A: trace format and reader, bridge guard core
+    content/                 the content file system: mods' mounts and overrides (docs/modding.md; opt-in)
+    input/                   the host's controls: keyboard, mouse and gamepads to the pad's packet, the bindings (docs/a5.md; opt-in)
+    ui/                      the mouse in the games' own menus: the pointer, the items under it, the cursor (docs/menu-pointer.md; opt-in)
+    script/                  mod code as WebAssembly on the game's wasm3 (docs/modding.md, section 5; opt-in)
     ps2/{ee,vu,sif,iop,gs,kernel}/                     stage A, last: the PS2 runtime
     facade/                  stage B: contracts (declarations, concepts, docs) the games implement
     engine/                  stage D: shared game code driven by the description
@@ -76,17 +81,39 @@ What the description contains, by stage:
     keeps its own value, `RAC_GAME_TRACE_ID` (0 in rac1, 3 in rac3).
   - `RAC_GAME_NAME` (`rac3`), `RAC_GAME_APP_NAME` (`rac3-native`: the config and data directory names in `platform`),
     `RAC_GAME_ENV_PREFIX` (`RAC3_`), `RAC_GAME_NAMESPACE` (`rac3`).
+  - `RAC_GAME_MODULES` (optional): the modules the game uses; the engine adds the ones they need and configures no other, so a
+    game sets the knobs and targets of its own modules only. Unset: all of them but the opt-in ones (`net`: online.md
+    section 9). `vk_safety` is a module of its own
+    (`src/rac/vk/safety`), so a game can take it without the device context.
   - `RAC_GAME_ENGINE_API`: the engine API level the game was written against (section 5).
   - **Knobs**: one per divergence the inventory found. Each is an integer, because a bare word evaluates to 0 in `#if`; CMake
     refuses anything else. Each defaults to the game's current behaviour:
     - `RAC_KNOB_COROUTINE`: 0 rac3's coroutine (ucontext; on Windows the fiber resumed from the thread that started it),
       1 rac1's (the asm switch on x86-64 / AArch64 with ucontext elsewhere and `<PREFIX>COROUTINE=ucontext` to compare,
       ThreadSanitizer's fiber notes, the Windows fiber resumed from any thread). Since A1, in `platform`;
+    - `RAC_KNOB_COROUTINE_WIN32` (optional, unset: `RAC_KNOB_COROUTINE`'s): Windows' form apart from POSIX's, 0 the fiber
+      resumed from the thread that started it, 1 from any thread (rac2: the asm switch on POSIX, 0 on Windows);
     - `RAC_KNOB_WIN32_THREAD_LIST`: 0 a system snapshot at each sample of `process_threads` (rac3), 1 rac1's snapshot kept
       and taken again on a thread of its own at most every 5 s (Windows only). Since A1, in `platform`;
     - `RAC_KNOB_VK_RAY_TRACING`: 0 off (rac3), 1 read from `RT` (rac1). Since A2, in `vk`;
+    - `RAC_KNOB_VK_GPU_CHOICE`: 0 the Automatic choice only (rac3, and the default when unset), 1 rac1's GPU row (`list_gpus`,
+      `set_gpu_choice`, `device_name`, `<PREFIX>GPU`, the `[gpu]` lines), 2 as 1 and a kind too (`<PREFIX>GPU=integrated` or
+      `=discrete`, `set_gpu_choice("integrated", "")`: the first device of that kind; for a machine whose integrated GPU is the
+      performance target while a discrete eGPU is kept for other work). Unpicked, every value keeps the Automatic choice
+      (discrete 100, integrated 50). In `vk`;
+    - `RAC_KNOB_VK_PERF`: 1 rac3's M34 .. M58 as rac3 has them (the default when unset), 0 rac1's device and frames: the extra
+      features never turned on and each of those switches off unless set to 1. In `vk`;
+    - `RAC_GAME_VK_APPLE_SOURCES` (optional): on macOS the game's own implementation of `rac/vk/vk_context.h` (rac1's Metal renderer)
+      in place of `vk_context.cpp`;
+    - `RAC_KNOB_PROFILER_GL`, `RAC_KNOB_VK_GLFW`, `RAC_KNOB_VK_IMGUI` (optional, unset: 1, rac1's and rac3's): 0 a game with no
+      OpenGL, GLFW or Dear ImGui (rac2's and Deadlocked's SDL3 with Vulkan / Metal): the profiler's GPU side only through
+      `set_gpu_api`, the window through the game's `rac::vk::WindowSystem` (`set_window_system`, `init_window`), no
+      `render_imgui`; the targets glad, glfw and imgui then not needed. In `profiler` and `vk`;
     - `RAC_KNOB_SIF_END_CALLBACK`: 0 printed and skipped (rac1), 1 run (rac3);
     - `RAC_KNOB_JOBS_ONE_CALLER`: 0 none (rac3), 1 rac1's mutex. Since A2, in `jobs`;
+    - `RAC_KNOB_JOBS_PLACED`: 1 the job workers placed on cores (rac3, and the default when unset), 0 never (rac1). In `jobs`;
+    - `RAC_KNOB_GUARD_FULL`: 0 the bridge guard's core (rac3, and the default when unset), 1 with rac1's additions. In `verify`;
+    - `RAC_KNOB_TRACE_FLUSH`: 1 the behaviour trace flushed at each frame (rac3, and the default when unset), 0 not (rac1). In `verify`;
     - `RAC_GAME_PROFILER_ZONES` (since A2): the path of the game's `rac_game/profiler_zones.def`, X-macro lists of its
       profiler's stages, workers, counters, trace tracks and own bottlenecks (`rac/profiler/zones.def` gives the format and the
       ids the engine's code needs). The public header needs the enums, so the file reaches both sides without a definition or
@@ -156,6 +183,12 @@ What the choice requires:
   - The engine adds no compile options and no `CMAKE_CXX_FLAGS`. It inherits the game's directory options, because the game
     adds it after its `add_compile_options`. rac3 has `-frounding-math -ffp-contract=off -fno-strict-aliasing`; rac1 has its
     own set.
+  - The CPU switch is the same for every game (2026-12-10, from RAC3's `RAC3_ARCH`): `cmake/RacArch.cmake`'s `rac_engine_arch()`,
+    called by the game next to its `add_compile_options`, adds `-march=<value>` from a cache variable (`RAC_ARCH`, or the game's
+    own name: `rac_engine_arch(CACHE_VAR RAC3_ARCH)`). Empty, the default, adds nothing (every object as before; `tests/build`'s
+    flags identical). The float options hold at any `-march`, so the game's state is the same (RAC3, x86-64-v3: ~10 % faster,
+    exact on its RAM and shot checks; rac3 docs/perf.md). `rac_engine_check_game()` fails when the `-march` is not among the
+    inherited options. `tests/build` takes `-DRAC_ARCH=x86-64-v3` (rac3's modules built so: 2026-12-10).
   - No engine target has PUBLIC compile definitions or adds directory-scope include paths.
   - Engine targets are linked PRIVATE by the program and the tools, never by rac3's `rac3_game` or level units. rac3 already
     does the same for Vulkan (`rac3_vk` PRIVATE) so the generated units' flags never change.
@@ -208,7 +241,7 @@ Forward compatibility comes from the rules below:
   module's instructions stay the same (the first extraction's proof depends on this). It works during static
   initialisation. Because callers name only the suffix, a run-time prefix could replace the macro's body later without
   changing them. `RAC_ENV` is used only in the engine's `.cpp` files, which see `rac_game_config.h`.
-- **The prefix is the description's `RAC_GAME_ENV_PREFIX`**: `RAC1_`, `RAC2_`, `RAC3_`, and `RAC4_` proposed for Deadlocked.
+- **The prefix is the description's `RAC_GAME_ENV_PREFIX`**: `RAC1_`, `RAC2_`, `RAC3_`, and `DL_` for Deadlocked (section 11.4).
 - **No unprefixed and no shared `RAC_` environment variables.** Two games started from the same shell or launcher never read
   each other's settings.
 - **A new engine variable** is named `<MODULE>_<WHAT>` after the prefix. It is listed in the engine's docs, and each game's env
@@ -232,8 +265,8 @@ Every step is done in rac3 first. rac1 is only read, from pinned commits.
 | A1 (done 2026-12-07, rac3) | `audio` (limiter), `platform` + `io` together. `platform` needs the coroutine knob and the union of the two APIs: rac1's `memory_reserve`, `write_file_replace`, `set_environment`; rac3's `set_thread_name`. `byte_reader.h` takes rac1's wrap-safe check, with no rac3 user. Then `vk_safety` | gate; `mapped_file` users: the setup's exporters re-run with their outputs compared byte for byte (the gate does not run the setup) |
 | A2 (done 2026-12-07, rac3) | `profiler` (zones from the game's `.def`), `jobs`, `vk` (knobs for ray tracing; rac3's `get_scissor` / `read_image_region` added) | gate, plus a Vulkan headless tour, since the gate's tours use OpenGL |
 | A3 (done 2026-12-08, rac3) | `verify`: the R1BT / R1BD format, `verify_trace.py` (rac3's, a superset of rac1's), `guard_report.py`, the guard core with per-game range sets | gate, plus both games' traces read by the engine's tool |
-| A4 | the runtime headers the generated units reach (`ee_types.h`, `vu_native*.h`, `vu_xgkick.h`, `vu_interpreter.h`), then `ee_thread`, `ee_timer` | one gated wave with a full rebuild of the 41 units, one heavy process at a time |
-| A5 | the interpreters and replicas (`ee_interpreter`, `vu_interpreter` (rac1's is 3x rac3's), `sif`, `iop`, `gs`, `ee_memory`) | not stage-A-identical: each one changes what a game runs. Oracle batches, `RAC3_VU_SELFCHECK`, gate |
+| A4 | the runtime headers the generated units reach (`ee_types.h`, `vu_native.h`, `vu_xgkick.h`, `vu_interpreter.h` first, in the game's namespace: 12.7; then `vu_native_fast.h`, the union of rac1's NEON twins and rac3's `fin_m`), then `ee_thread`, `ee_timer` | the same objects (debug information aside) for units compiled with the old and the moved headers; the game's gate with its full rebuild of the 41 units, one heavy process at a time |
+| A5 ([a5.md](a5.md)) | the interpreters and replicas (`ee_interpreter`, `vu_interpreter` (rac1's is 3x rac3's), `sif`, `iop`, `gs`, `ee_memory`) | not stage-A-identical: each one changes what a game runs. Oracle batches, `RAC3_VU_SELFCHECK`, gate |
 
 **A1 done (2026-12-07, rac3).**
 
@@ -243,7 +276,9 @@ Every step is done in rac3 first. rac1 is only read, from pinned commits.
   wrap-safe check, 4 lines; `mapped_file.h`: renames). `platform` moved on both sides since the inventory: rac1 added
   `can_relaunch_self`, `relaunch_self` and `set_environment(const char*, const char*)` (86c042a6, 2026-11-20, beside its
   older `set_environment(const char*, const std::string&)`) and `gpu_select.h` (its GPU row: game code, it stays in rac1);
-  rac3 added M39's `place_thread` / `placement_report` (`ThreadKind`, `RAC3_PERF_AFFINITY*`). The Windows file differs in
+  rac3 added M39's `place_thread` / `placement_report` (`ThreadKind`, `RAC3_PERF_AFFINITY*`). A mode that leaves the last fast core to the system
+  (`PERF_AFFINITY=2`, sets `Fs` / `F1s`) came later behind `RAC_KNOB_AFFINITY_SPARE` (unset 0: not compiled, rac1's and rac3's
+  objects unchanged). The Windows file differs in
   two behaviours (the fiber resumed from any thread; the thread list's cached snapshot): both became knobs. rac1's `io/
   asset_paths.*` is rac1's assets lookup (`RAC1_ASSETS`): it stays there for now.
 - **The engine** (`a1`): `rac/audio/limiter.h` (`rac::audio::AudioLimiter`, header-only); `rac/platform/` (`rac::platform`,
@@ -337,6 +372,8 @@ above the facades is game-neutral by construction.
 - Each port records `from rac1 <commit> <file>:<function>` in a port table in the game repo. A later rac1 fix is then found
   with `git log <pin>..<new> -- <file>`.
 - Code stays in the game repos in this stage. The facades make a later move into the engine mechanical.
+
+The camera's way there, the first such piece, is planned in [camera.md](camera.md).
 
 **Stage D: the real engine, after rac1 closes native stages 7 and 8** (native `MobyPool`, `ClassRegistry`, `RenderSnapshot`).
 
@@ -467,10 +504,65 @@ zero run-time effect. It proves nothing about the env rule or a moved consumer, 
    It stays private until a published game needs it. rac1-native-game is public, and a public repository cannot use a
    private submodule, so the engine becomes public when rac1 adds the submodule.
 2. **The licence.** MIT, "Copyright (c) 2026 Daino Selvatico" (the LICENSE here).
+   2026-12-21: "RAC-Native contributors" added as the first holder in every RAC-Native repository (CREDITS.md);
+   the earlier lines stay.
 3. **The name.** `rac-engine`, namespace `rac::`, macro prefix `RAC_`.
-4. **Deadlocked's prefix.** `RAC4_`, reserved.
+4. **Deadlocked's prefix.** `RAC4_` was reserved; since 2026-12-10 `DL_` instead (a naming choice, easily undone). Deadlocked's port
+   already reads `DL_*` everywhere (`DL_LEVEL` ...), and section 6 renames no existing variable; `DL_` is as distinct from
+   the others as `RAC4_`, so two games from one shell still never read each other's settings.
 5. **Per-game binaries or one binary.** Still open; this design builds one engine source once per game (section 3).
 6. **rac2 in stage A: yes.** rac2 consumes the stage-A leaves (io, pad, jobs, ee_thread, ee_timer, then the unified
    interpreters) like rac1 and rac3. Each stage-A step is checked on rac2 too, by rac2's own tests and R2BT traces; the
    verify step (A3) reads R1BT and leaves R2BT to rac2 until the formats are merged. rac2's prefix stays `RAC2_`.
 7. **The order relative to rac3's M27-M29.** The first extraction (A0) comes after rac3's performance work.
+
+## 12. Decisions for rac2 and Deadlocked (2026-12-10)
+
+Read from Deadlocked's port at `8fb60ae` (2026-11-10, paused; not attached) and rac2 at polish `9883cd7`. None needs their code
+in the engine now; each is cheaper now than as an API break later.
+
+1. **No GLFW, OpenGL or Dear ImGui required.** rac2 and Deadlocked are SDL3 with Vulkan (Metal through MoltenVK). Since branch
+   `no-glfw`: `RAC_KNOB_PROFILER_GL`, `RAC_KNOB_VK_GLFW`, `RAC_KNOB_VK_IMGUI` (section 3; unset 1). The pad needs no target: it
+   takes the pad's GUID as a string, and GLFW's GUIDs are SDL's format (bus, vendor, product), which an SDL3 game passes as
+   it is; to confirm on the first SDL3 game. A new module adds no GLFW dependency that a knob cannot take away.
+2. **The renderer contract: a thin device interface, with `rac::vk` beneath it.** rac2's and Deadlocked's renderers draw
+   through a small device (`gs_device`: images, upload, copy, read back, passes, draws, present); rac1's and rac3's record into
+   `rac::vk`'s context directly. The engine's shared renderers (stage D) are written against the thin interface, a facade
+   `src/rac/facade/gpu_device.h` drawn from rac2's `gs_device` at a pin; `rac::vk` is its Vulkan implementation (and rac1's
+   Metal renderer, through `RAC_GAME_VK_APPLE_SOURCES`, its Metal one). rac1 and rac3 keep calling `rac::vk` until their
+   renderers move, so nothing they run changes. The interface keeps to what MoltenVK runs: no 64-bit floats in shaders, the
+   provoking vertex stated. Written as a facade before any rendering facade of stage B or D.
+   Sketch: [gpu-device.md](gpu-device.md) (branch `design/gpu-device`, `src/rac/facade/gpu_device.h`, `rac::gpu`).
+3. **N players and N views in the contracts.** Split-screen (Deadlocked's co-op and local multiplayer) needs a view per
+   player. Every contract that names "the camera", "the hero" or "the pad" takes a view or player index from its first
+   version: the camera's C2 (camera.md), the hero's view, the pad's input. A game's description gives `kMaxViews` (1 for rac1
+   and rac2; 4 for RAC3, whose multiplayer program is split screen for two to four players: [online.md](online.md) section 1,
+   corrected 2026-12-10). One view stays the only case run until a game draws two. Players, views and pad slots are separate
+   indices ([online.md](online.md) section 4). Since 2026-12-10 (branch `design/deadlocked`) the description has
+   `RAC_GAME_MAX_VIEWS` and `RAC_GAME_MAX_PLAYERS` (unset: 1, and as many players as views). `rac/core/views.h` has the
+   distinct types `PlayerId`, `ViewId`, `PadSlot` and `PerView<T, N>`, with no count, so a game's units may include it.
+   `rac/core/game.h` gives `kMaxViews` and `kMaxPlayers` to the engine's `.cpp` files.
+4. **The prefix**: `DL_` (11.4 above).
+5. **Online play stays out**: Deadlocked's port stubs it offline at the SCE-RT boundary; the engine has no network module.
+   The design of a future one, `rac::net`, and what the contracts must allow for it now: [online.md](online.md) (2026-12-10,
+   design only).
+6. **A4 / A5 read every copy.** The PS2 runtime's inventory reads Deadlocked's `runtime/` too (read only): three or four
+   copies to reconcile, not two.
+7. **The PS2 runtime keeps each game's namespace for now (A4, 2026-12-10).** The headers the generated units reach open
+   `RAC_PS2_NS`, the game's `RAC_GAME_NAMESPACE`, which the target `rac::ps2` passes as its one definition
+   (`rac/ps2/ns.h`, the seam). A real `rac::ps2` would change every mangled name of the generated units (`rac3::f(VUState&)`
+   becoming `rac3::f(rac::ps2::VUState&)`), so rac3's objects could not stay the same, and its declared functions whose
+   definitions stay in the game until A5 would have to move with them. With the seam, a game's objects are the same as
+   before (debug information aside), proved per unit. **Planned:** the move to a real `rac::ps2` namespace (each header's
+   `namespace RAC_PS2_NS` replaced, `ns.h` and the definition removed), proved by each game's full gate with the rebuild of
+   its units. It is scheduled before any collection or cross-game build (Daino's goals: one binary with every game,
+   content loaded across games), ideally in the audit after the ports. Nothing else may use `RAC_PS2_NS`.
+8. **One profiler with lanes (planned after A5).** rac2's profiler is a third design (lanes per thread with self time
+   and phases, zones without a token, GPU times pushed by the game, vsync marks, a sampler and a stall dump); rac2 keeps it
+   until `rac::profiler` grows a lane model that both rac1 / rac3's frames and rac2's lanes come out of, unchanged. That
+   profiler serves Deadlocked and the performance work after the ports. Its design, steps L1 .. L5 and the replay that proves
+   rac1 / rac3 / rac2 unchanged: [profiler-lanes.md](profiler-lanes.md) (2026-12-10).
+9. **The order after the ports' stage A (2026-12-10).** The lane profiler (8), then `rac::net` as [online.md](online.md)
+   proposes (a shared session layer, the games' own protocols on it), after the contracts that take a player or view index
+   (3). Until then every per-view state (the camera's included) is kept per view, so RAC3's split screen (up to four
+   views) and Deadlocked's need no change of contract.
