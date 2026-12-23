@@ -5,6 +5,15 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.24 (2026-12-23)
+
+The light of a model per pixel.
+
+- **scene** (new, opt-in): `scene/shaders/model_light.glsl`, a model's lights (up to three directional ones, their wrap, the
+  ambient; with and without the key light) on one normal, and the choice of the smooth normal over the face's: the text a game puts in
+  its own shaders (docs/pixel-light.md). RAC1's Per-Pixel Lighting uses it; a game that does not read it changes in nothing.
+- Checked: tests/scene (the new model_light_test beside the others), tests/ps2.
+
 ## 0.1.23 (2026-12-23)
 
 A fix for Deadlocked's debug prints.
