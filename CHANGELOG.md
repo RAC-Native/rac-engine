@@ -11,6 +11,12 @@ rises when a game has to change to follow (a header, a knob, a module's contract
   G1b-1): its own rays and distance, its sky, its depth's taps, the reach on the screen, the output. Without them nothing
   changes: RAC1's 48 Vulkan shaders and its OpenGL occlusion compile to the same SPIR-V. `rac_engine_look_glsl(<var>)`
   writes the bodies as files for a game's glslc (`-I`).
+- **look**: `rac/look/params.h`, the occlusion shaders' numbers (`AoShader`, `ao_tuning`: each mode's reach, strength, bias), one
+  place for every game.
+- **gs_gpu**: the MRP's occlusion takes the other modes (`GsAo::shader`, `RAC_ENV(AO)` 3..6: SSAO, SSAO+, HBAO, GTAO, tuned by
+  `ao_tuning`) and the mobys' share (`kGsPipeMoby` on a moby's draws, `GsAo::moby` from `RAC_ENV(AO_MOBY)`, both only on a device
+  whose `caps().ao_marks` is set). Unset, nothing changes: RAC2's MXAO pictures the same, byte for byte. The engine's own GS device
+  (the facade) draws MXAO only.
 
 ## 0.1.24 (2026-12-23)
 
