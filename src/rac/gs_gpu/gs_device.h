@@ -75,6 +75,7 @@ enum GsCompare : std::uint32_t { kGsNever = 0, kGsGreater = 4, kGsGreaterOrEqual
 // (the MRP's ambient occlusion, docs/mrp-ao.md) ambient_occlusion's: the region (the target's and its depth's pixels from their
 // top-left), the projection there (a point at tangents (x, y) of the view's axis is at (cx + x fx, cy + y fy)), MXAO's terms
 struct GsAo {
+    int shader = 5;     // the mode's shader: rac/look/params.h AoShader (5 MXAO; 1 .. 4 SSAO, SSAO+, HBAO, GTAO: kAoBody, full size)
     bool half = false;  // the occlusion at half the region's width and height (MXAO 1/2)
     std::uint32_t w = 0, h = 0;
     float cx = 0, cy = 0, fx = 1, fy = 1;
