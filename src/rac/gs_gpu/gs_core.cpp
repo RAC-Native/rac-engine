@@ -3867,7 +3867,9 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         pu.target[2] = static_cast<float>(mrp_za_);
         pu.target[3] = static_cast<float>(kMrpDepth / mrp_zb_);
     }
-    if (caps_.ao_marks && mrp_3d && mrp_moby) pkey |= kGsPipeMoby;  // (its pixels marked for the occlusion)
+    // (its pixels marked for the occlusion: a moby's solid draw only -- one that writes and tests the depth; not its effects, glows or
+    // shadows, nor a draw over everything)
+    if (caps_.ao_marks && mrp_3d && mrp_moby && k.dwrite != 0u && k.cmp != kGsAlways) pkey |= kGsPipeMoby;
     if (fetch) pkey |= kGsPipeFetch;
     else if (dstread) {
         pkey |= kGsPipeDst;
