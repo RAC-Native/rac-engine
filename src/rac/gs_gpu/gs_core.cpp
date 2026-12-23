@@ -1161,6 +1161,10 @@ void GsCore::mrp_ao(MrpTarget& t) {
     if (a.shader != rac::look::kAoMxao) a.radius = tune.radius, a.bias = tune.bias;
     if (env_radius > 0) a.radius = static_cast<float>(env_radius) / 100.0f;
     a.strength = tune.strength * static_cast<float>(env_int >= 0 ? env_int : ao_intensity_.load(std::memory_order_relaxed)) / 100.0f;
+    // (the mobys' share, RAC_ENV("AO_MOBY") percent: rac1's RAC1_AO_MOBY, 40 there; here 100 -- all of it, as before -- until it is
+    // chosen, and only where the device marks them)
+    static const int env_moby = std::getenv(RAC_ENV("AO_MOBY")) != nullptr ? std::atoi(std::getenv(RAC_ENV("AO_MOBY"))) : 100;
+    if (caps_.ao_marks) a.moby = static_cast<float>(std::clamp(env_moby, 0, 100)) / 100.0f;
     pass_outside(3, &r);
     if (dev_->ambient_occlusion(r.color, t.depth, a)) r.copy_valid = false;
     pass_outside(0, nullptr);
@@ -3863,6 +3867,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         pu.target[2] = static_cast<float>(mrp_za_);
         pu.target[3] = static_cast<float>(kMrpDepth / mrp_zb_);
     }
+    if (caps_.ao_marks && mrp_3d && mrp_moby) pkey |= kGsPipeMoby;  // (its pixels marked for the occlusion)
     if (fetch) pkey |= kGsPipeFetch;
     else if (dstread) {
         pkey |= kGsPipeDst;
