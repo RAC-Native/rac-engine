@@ -7,6 +7,16 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 
 ## Unreleased
 
+- **look**: the occlusion's bodies (MXAO, and SSAO, SSAO+, HBAO, GTAO) take a game's view through hooks (docs/graphics.md,
+  G1b-1): its own rays and distance, its sky, its depth's taps, the reach on the screen, the output. Without them nothing
+  changes: RAC1's 48 Vulkan shaders and its OpenGL occlusion compile to the same SPIR-V. `rac_engine_look_glsl(<var>)`
+  writes the bodies as files for a game's glslc (`-I`).
+- **look**: `rac/look/params.h`, the occlusion shaders' numbers (`AoShader`, `ao_tuning`: each mode's reach, strength, bias), one
+  place for every game.
+- **gs_gpu**: the MRP's occlusion takes the other modes (`GsAo::shader`, `RAC_ENV(AO)` 3..6: SSAO, SSAO+, HBAO, GTAO, tuned by
+  `ao_tuning`) and the mobys' share (`kGsPipeMoby` on a moby's draws, `GsAo::moby` from `RAC_ENV(AO_MOBY)`, both only on a device
+  whose `caps().ao_marks` is set). Unset, nothing changes: RAC2's MXAO pictures the same, byte for byte. The engine's own GS device
+  (the facade) draws MXAO only.
 - **gs_gpu** (behind the extras, `ex_ != nullptr && !mrp_`): ghosts (docs/gs.md 6.1): a replaced CT32 target stays on the
   GPU and only the pages a read of the memory needs come back (`RAC_ENV("GPU_GHOSTS")=0`: as before); a texture a live
   target holds no longer reads a ghost back; `rewiden` uploads only the rows the moved pages do not cover. Without extras

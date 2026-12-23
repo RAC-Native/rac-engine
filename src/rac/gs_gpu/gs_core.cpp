@@ -18,6 +18,7 @@
 #include <rac/core/env.h>
 #include <rac/facade/gpu_device.h>
 #include <rac/gs_gpu/gs_hooks.h>
+#include <rac/look/params.h>
 
 #include <rac/gs/gs_raster.h>
 
@@ -273,7 +274,7 @@ public:
     }
     void set_full_textures(bool on) override { mrp_full_tex_.store(on, std::memory_order_relaxed); }
     void set_ambient_occlusion(int mode, int intensity) override {
-        ao_mode_.store(std::clamp(mode, 0, 2), std::memory_order_relaxed);
+        ao_mode_.store(std::clamp(mode, 0, 6), std::memory_order_relaxed);
         ao_intensity_.store(std::clamp(intensity, 0, 200), std::memory_order_relaxed);
     }
     void set_output_size(int w, int h) override {
@@ -1338,7 +1339,7 @@ Rt* GsCore::target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32
 void GsCore::mrp_ao(MrpTarget& t) {
     t.ao_due = false;
     t.ao_done = true;
-    static const int env_mode = std::getenv(RAC_ENV("AO")) != nullptr ? std::atoi(std::getenv(RAC_ENV("AO"))) : -1;  // (wins: 0, 1, 2)
+    static const int env_mode = std::getenv(RAC_ENV("AO")) != nullptr ? std::atoi(std::getenv(RAC_ENV("AO"))) : -1;  // (wins: 0 .. 6)
     static const int env_int = std::getenv(RAC_ENV("AO_INTENSITY")) != nullptr ? std::atoi(std::getenv(RAC_ENV("AO_INTENSITY"))) : -1;  // (percent)
     const int mode = env_mode >= 0 ? env_mode : ao_mode_.load(std::memory_order_relaxed);
     if (mode <= 0 || t.rt == nullptr || t.depth == nullptr || !caps_.ao) return;
@@ -1348,6 +1349,9 @@ void GsCore::mrp_ao(MrpTarget& t) {
     flush_batch();
     end_rendering();
     GsAo a;
+    // (1 MXAO, 2 MXAO 1/2; 3 .. 6 SSAO, SSAO+, HBAO, GTAO: the engine's other modes, rac/look/glsl.h kAoBody -- a device that
+    // has no shader for them draws none)
+    a.shader = mode >= 3 ? mode - 2 : rac::look::kAoMxao;
     a.half = mode == 2;
     a.w = r.color->w;
     a.h = std::min(r.color->h, static_cast<std::uint32_t>(std::ceil(static_cast<float>(r.rows) * r.sy)));
@@ -1361,8 +1365,14 @@ void GsCore::mrp_ao(MrpTarget& t) {
     a.depth = kMrpDepth / 16.0f;
     a.show = std::getenv(RAC_ENV("AO_SHOW")) != nullptr;  // (testing: the occlusion itself, grey)
     static const int env_radius = std::getenv(RAC_ENV("AO_RADIUS")) != nullptr ? std::atoi(std::getenv(RAC_ENV("AO_RADIUS"))) : -1;  // (testing: percent of a unit)
+    const rac::look::AoTuning tune = rac::look::ao_tuning(a.shader);
+    if (a.shader != rac::look::kAoMxao) a.radius = tune.radius, a.bias = tune.bias;
     if (env_radius > 0) a.radius = static_cast<float>(env_radius) / 100.0f;
-    a.strength = 2.8f * static_cast<float>(env_int >= 0 ? env_int : ao_intensity_.load(std::memory_order_relaxed)) / 100.0f;
+    a.strength = tune.strength * static_cast<float>(env_int >= 0 ? env_int : ao_intensity_.load(std::memory_order_relaxed)) / 100.0f;
+    // (the mobys' share, RAC_ENV("AO_MOBY") percent: rac1's RAC1_AO_MOBY, 40 there; here 100 -- all of it, as before -- until it is
+    // chosen, and only where the device marks them)
+    static const int env_moby = std::getenv(RAC_ENV("AO_MOBY")) != nullptr ? std::atoi(std::getenv(RAC_ENV("AO_MOBY"))) : 100;
+    if (caps_.ao_marks) a.moby = static_cast<float>(std::clamp(env_moby, 0, 100)) / 100.0f;
     pass_outside(3, &r);
     if (dev_->ambient_occlusion(r.color, t.depth, a)) r.copy_valid = false;
     pass_outside(0, nullptr);
@@ -4099,6 +4109,9 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         pu.target[2] = static_cast<float>(mrp_za_);
         pu.target[3] = static_cast<float>(kMrpDepth / mrp_zb_);
     }
+    // (its pixels marked for the occlusion: a moby's solid draw only -- one that writes and tests the depth; not its effects, glows or
+    // shadows, nor a draw over everything)
+    if (caps_.ao_marks && mrp_3d && mrp_moby && k.dwrite != 0u && k.cmp != kGsAlways) pkey |= kGsPipeMoby;
     if (fetch) pkey |= kGsPipeFetch;
     else if (dstread) {
         pkey |= kGsPipeDst;

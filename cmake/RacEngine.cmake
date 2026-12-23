@@ -182,6 +182,8 @@ function(rac_engine_add_module name)
     add_library(rac::${name} ALIAS rac_${name})
 endfunction()
 
+include(${CMAKE_CURRENT_LIST_DIR}/../src/rac/look/LookGlsl.cmake)  # rac_engine_look_glsl
+
 # rac_engine_scene_shaders(<glslc>): the native renderers' shaders (module scene) as the target rac::scene_shaders, for the game's Vulkan
 # device (rac/scene/shaders.h). Called by the game after the engine's add_subdirectory. glslc alone, not glslangValidator; Vulkan 1.2's SPIR-V:
 # 1.3's turns discard into a demotion, a device feature more
