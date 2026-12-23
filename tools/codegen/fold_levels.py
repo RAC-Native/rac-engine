@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# usage: fold_levels.py --ns <namespace> --out <folder> [--parts <n>] [--math <table>] <level>=<unit.cpp> ...
+# usage: fold_levels.py --ns <namespace> --out <folder> [--parts <n>] [--math <table>] [--jobs <n>] <level>=<unit.cpp> ...
 #
 # The levels of these games each have their own copy of the whole engine, linked at their own addresses, and the generated units
 # (a game's tools/codegen, one C++ file a level) repeat it: RAC3's 34 units hold 178,546 functions, 10,457 of them different.
@@ -15,9 +15,13 @@
 # What a unit is made of (the generators of RAC3 and Deadlocked): definitions from a line at column 0 ending in `{` to a `}` at
 # column 0, functions named lv<n>_<address>_tr (the uniform ABI) folded, the others (the few with a signature of their own) left
 # in their level's file; only hexadecimal numbers stand for what a relink moves.
+#
+# --jobs n: the reading of the functions (their skeletons, most of the time) and the check run on n processes, forked from this
+# one where the system forks (not on Windows: there, one); the files written are the same whatever n is.
 import argparse
 import collections
 import hashlib
+import multiprocessing
 import os
 import re
 import sys
@@ -135,12 +139,112 @@ class Table:
         return self.rows[k]
 
 
+# (--jobs: the forked processes read the units and the tables from this module's globals, set before each pool is made)
+_G = {}
+
+
+def _pool(jobs):
+    if jobs <= 1 or 'fork' not in multiprocessing.get_all_start_methods():
+        return None
+    return multiprocessing.get_context('fork').Pool(jobs)
+
+
+def _map(pool, fn, items, chunk=1):
+    """fn over items in their order: on the pool's processes, or here."""
+    return pool.imap(fn, items, chunk) if pool is not None else map(fn, items)
+
+
+def _keys(level):
+    """A level's functions' keys (the same functions: the same key), in their order."""
+    u = _G['units'][level]
+    out = []
+    for f in u.functions:
+        sk, values = skeleton(u, f)
+        cases = tuple(v for k, v in values if k == 'c')
+        out.append(hashlib.blake2b((sk + repr(cases)).encode(), digest_size=16).digest())
+    return out
+
+
+def _members(gi):
+    """A shared group's skeleton (its first function's) and every member's values."""
+    g = _G['shared'][gi]
+    units = _G['units']
+    members, sk = [], None
+    for f in g:
+        s, values = skeleton(units[f.level], f)
+        if sk is None:
+            sk = s
+        members.append(values)
+    return sk, members
+
+
+def _check(gi):
+    """A shared group's functions written again from the shared body and the tables and compared with their own: (checked,
+    bad, the messages of the first differences)."""
+    g = _G['shared'][gi]
+    units, levels, written, name, K, back_f = (_G[k] for k in ('units', 'levels', 'written', 'name', 'K', 'back_f'))
+    bad = checked = 0
+    msgs = []
+    body = written[g[0].group]
+    for f in g:
+        i = levels.index(f.level)
+        t = body.replace('&*F[', '&F[')
+        b = re.search(r'switch \([^\n{]* - (K\[\d+\]|0x[0-9a-f]+u)\) \{', t)
+        sk, values = skeleton(units[f.level], f)
+        want = []
+        for k, v in values:
+            want.append(v & 0xffffffff if k == 'n' else name.get(v, v) if k == 'f' else v)
+        got = []
+
+        def take(m):
+            if m[1] is not None:
+                got.append(int(m[1], 16))
+                return '\x01C%s;' % m[2]
+            if m[3] is not None:
+                got.append(K.list[int(m[3])][i] + int(m[4], 16))
+                return '\x01Nu'
+            if m[5] is not None:
+                got.append(K.list[int(m[5])][i])
+                return '\x01N'
+            if m[6] is not None:
+                got.append(K.list[int(m[6])][i])
+                return '\x01Nu'
+            if m[7] is not None:
+                w = re.search(r'&(\w+)', back_f[int(m[8])][f.level])[1]
+                got.append(w)
+                return '\x01O' + units[f.level].own[w] + ';'
+            if m[9] is not None:
+                got.append(back_f[int(m[9])][f.level][1:])
+                return '\x01F'
+            if m[10] is not None:
+                got.append(m[10])
+                return '\x01F'
+            v = int(m[12], 16)
+            if len(m[12]) > 8:
+                return m[0]
+            got.append(-v & 0xffffffff if m[11] else v)
+            return '\x01N' + m[13]
+
+        t = re.sub(r'(switch \([^\n{]*) - (?:K\[\d+\]|0x[0-9a-f]+u)\) \{(?=\s*case )', r'\1) {', t)
+        t = re.sub(r'(?<!<)(?:\bcase (0x[0-9a-f]+)u: goto L(\d+);|\(K\[(\d+)\] \+ 0x([0-9a-f]+)u\)|static_cast<int32_t>\(K\[(\d+)\]\)|\bK\[(\d+)\]|reinterpret_cast<decltype\(&(\w+)\)>\(F\[(\d+)\]\)|\bF\[(\d+)\]|\b(fn_\d+_[0-9a-f]+_tr|lv\d+_[0-9a-f]+_tr)\b|(-?)\b0x([0-9a-f]+)(u?)\b)', take, t)
+        checked += 1
+        if t != sk or got != want:
+            bad += 1
+            if bad < 4:
+                msgs.append('not the same: level %d 0x%x %r %r' % (f.level, f.address, [(x, y) for x, y in zip(got, want) if x != y][:3], t == sk))
+                if t != sk:
+                    j = next((n for n, (x, y) in enumerate(zip(t, sk)) if x != y), 0)
+                    msgs.append('%r %r' % (t[j - 60:j + 80], sk[j - 60:j + 80]))
+    return checked, bad, msgs
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--ns', required=True)
     p.add_argument('--out', required=True)
     p.add_argument('--parts', type=int, default=16)
     p.add_argument('--math')
+    p.add_argument('--jobs', type=int, default=1)
     p.add_argument('units', nargs='+')
     a = p.parse_args()
     units = {}
@@ -154,14 +258,15 @@ def main():
         math_includes, helpers, maths = fold_math.read(a.math)
     # the same functions
     groups = {}
-    for l in levels:
+    _G['units'] = units
+    pool = _pool(a.jobs)
+    for l, keys in zip(levels, _map(pool, _keys, levels)):
         seen = collections.Counter()
-        for f in units[l].functions:
-            sk, values = skeleton(units[l], f)
-            cases = tuple(v for k, v in values if k == 'c')
-            key = hashlib.blake2b((sk + repr(cases)).encode(), digest_size=16).digest()
+        for f, key in zip(units[l].functions, keys):
             seen[key] += 1
             groups.setdefault((key, seen[key]), []).append(f)
+    if pool is not None:
+        pool.close()
     shared = [g for g in groups.values() if len(g) > 1]
     name = {}  # a level's function -> the name its code has here
     for g in shared:
@@ -182,12 +287,10 @@ def main():
     sharedp = {}  # level -> set of the own functions reached through the table
     written = {}
     # (neighbours together: what calls what is mostly near)
-    for g in sorted(shared, key=lambda g: (g[0].level, g[0].address)):
-        members = []
-        for f in g:
-            sk, values = skeleton(units[f.level], f)
-            members.append(values)
-        sk = skeleton(units[g[0].level], g[0])[0]
+    ordered = sorted(shared, key=lambda g: (g[0].level, g[0].address))
+    _G['shared'] = ordered
+    pool = _pool(a.jobs)
+    for g, (sk, members) in zip(ordered, _map(pool, _members, range(len(ordered)), 16)):
         rows = list(zip(*members)) if members[0] else []
         uses = {'K': False, 'F': False}
         base = [None]
@@ -301,6 +404,8 @@ void fold_select(int level) {
 
 }  // namespace %s
 ''' % a.ns)
+    if pool is not None:
+        pool.close()
     for i, l in enumerate(levels):
         u = units[l]
         local = []
@@ -328,57 +433,16 @@ void fold_select(int level) {
     # back: every level's function from the shared body and the tables
     bad = checked = 0
     back_f = [{l: r[i] for i, l in enumerate(levels)} for r in F.list]
-    for g in shared:
-        body = written[g[0].group]
-        for f in g:
-            i = levels.index(f.level)
-            t = body.replace('&*F[', '&F[')
-            b = re.search(r'switch \([^\n{]* - (K\[\d+\]|0x[0-9a-f]+u)\) \{', t)
-            sk, values = skeleton(units[f.level], f)
-            want = []
-            for k, v in values:
-                want.append(v & 0xffffffff if k == 'n' else name.get(v, v) if k == 'f' else v)
-            got = []
-
-            def take(m):
-                if m[1] is not None:
-                    got.append(int(m[1], 16))
-                    return '\x01C%s;' % m[2]
-                if m[3] is not None:
-                    got.append(K.list[int(m[3])][i] + int(m[4], 16))
-                    return '\x01Nu'
-                if m[5] is not None:
-                    got.append(K.list[int(m[5])][i])
-                    return '\x01N'
-                if m[6] is not None:
-                    got.append(K.list[int(m[6])][i])
-                    return '\x01Nu'
-                if m[7] is not None:
-                    w = re.search(r'&(\w+)', back_f[int(m[8])][f.level])[1]
-                    got.append(w)
-                    return '\x01O' + units[f.level].own[w] + ';'
-                if m[9] is not None:
-                    got.append(back_f[int(m[9])][f.level][1:])
-                    return '\x01F'
-                if m[10] is not None:
-                    got.append(m[10])
-                    return '\x01F'
-                v = int(m[12], 16)
-                if len(m[12]) > 8:
-                    return m[0]
-                got.append(-v & 0xffffffff if m[11] else v)
-                return '\x01N' + m[13]
-
-            t = re.sub(r'(switch \([^\n{]*) - (?:K\[\d+\]|0x[0-9a-f]+u)\) \{(?=\s*case )', r'\1) {', t)
-            t = re.sub(r'(?<!<)(?:\bcase (0x[0-9a-f]+)u: goto L(\d+);|\(K\[(\d+)\] \+ 0x([0-9a-f]+)u\)|static_cast<int32_t>\(K\[(\d+)\]\)|\bK\[(\d+)\]|reinterpret_cast<decltype\(&(\w+)\)>\(F\[(\d+)\]\)|\bF\[(\d+)\]|\b(fn_\d+_[0-9a-f]+_tr|lv\d+_[0-9a-f]+_tr)\b|(-?)\b0x([0-9a-f]+)(u?)\b)', take, t)
-            checked += 1
-            if t != sk or got != want:
-                bad += 1
-                if bad < 4:
-                    print('not the same: level %d 0x%x' % (f.level, f.address), [(x, y) for x, y in zip(got, want) if x != y][:3], t == sk, file=sys.stderr)
-                    if t != sk:
-                        j = next((n for n, (x, y) in enumerate(zip(t, sk)) if x != y), 0)
-                        print(repr(t[j - 60:j + 80]), repr(sk[j - 60:j + 80]), file=sys.stderr)
+    _G.update(shared=shared, levels=levels, written=written, name=name, K=K, back_f=back_f)
+    pool = _pool(a.jobs)
+    for c, b, msgs in _map(pool, _check, range(len(shared)), 16):
+        for m in msgs:
+            if bad < 4:
+                print(m, file=sys.stderr)
+        checked += c
+        bad += b
+    if pool is not None:
+        pool.close()
     print('written again %d functions, %d not the same' % (checked, bad))
     if bad:
         return 1
