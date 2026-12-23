@@ -81,16 +81,29 @@ inline bool ram_wr(uint32_t a, const T& v) {
 inline uint8_t* spr_at(uint32_t a) {
     return a - SPR_BASE < static_cast<uint32_t>(SPR_SIZE) && ee_detail::g_spr != nullptr ? ee_detail::g_spr + (a - SPR_BASE) : nullptr;
 }
+// orig: (helper) a byte or halfword store to a hardware register: the EE's SIO transmit register (0x1000f180, where the
+// kernel's kputchar puts a debug print's characters) to stderr; any other said (the first 16) and dropped -- before, both
+// ended the program ("Pointer resolution out of bounds")
+EE_ACC_SLOW inline void hw_write_narrow(uint32_t a, uint32_t v, unsigned size) {
+    if ((a & 0x1fffffffu) == 0x1000f180u) {
+        std::fputc(static_cast<int>(v & 0xffu), stderr);
+        return;
+    }
+    static int n = 0;
+    if (n++ < 16) std::fprintf(stderr, "[ee] TODO_PORT: a %u-byte store to the hardware register 0x%08x dropped\n", size, a);
+}
 template <class T>
 EE_ACC_SLOW inline T rd_slow(uint32_t a) {
     T v;
     if (const uint8_t* p = spr_at(a)) std::memcpy(&v, p, sizeof(T));
+    else if (is_hw(a)) v = static_cast<T>(hw_read32(a & ~3u) >> ((a & 3u) * 8));  // (a byte or halfword of the register's word)
     else v = ee_read<T>(a);
     return v;
 }
 template <class T>
 EE_ACC_SLOW inline void wr_slow(uint32_t a, T v) {
     if (uint8_t* p = spr_at(a)) std::memcpy(p, &v, sizeof(T));
+    else if (is_hw(a)) hw_write_narrow(a, static_cast<uint32_t>(v), sizeof(T));
     else ee_write<T>(a, v);
 }
 EE_ACC_SLOW inline uint32_t lw_slow(uint32_t a) {

@@ -169,11 +169,12 @@ player extracted from their own disc (`rac::skin` reads the original through the
   "sat": 1.1`). Regions are a mask: a small PNG of flat region numbers (0 none, 1 suit, 2 fur, ...) drawn on the UV layout
   by us. A mask is shapes, not the game's painting: it is ours and can be versioned.
 - `overlay`: our own hand-painted marks (stripes, a number, a logo of ours) on transparent, placed over the original.
-- `diff` (only for skins we did not make): per texel the difference from the original, which is noise without it. Used to
-  turn a painter's full PNG into something shareable without shipping the picture.
+- `diff`: per texel the difference from the original. **For your own machine only: never publish or commit one.** It is not
+  noise: measured on Anya's three (2026-12-22) the difference follows the original (correlation -0.30, -0.63 and -0.94), and
+  looked at as a picture it shows the original's drawing.
 
-The cooker gets `tools/skin/make_recipe.py <original.png> <painted.png>`: it fits a recolour per region if a mask is given,
-else writes a `diff`, and checks that applying the recipe to the original gives back the painted PNG (a tolerance of 1/255).
+`tools/skin/make_recipe.py` makes them: with `--mask` a colour matrix per region ("Recipes by region", below), else a
+`diff`, checked to give back the painted PNG exactly.
 Fully hand-painted textures of our own (no original pixels in them) may still be plain PNGs.
 
 A player's own skins (their PNGs, in their `mods/` folder) are their business: loaded as PNGs, never in our repositories.
@@ -216,6 +217,24 @@ step S2b, after the split-screen test of the skins (S2); upscaling by AI stays a
 player's machine.
 
 ## Built
+
+### Recipes by region, 2026-12-22
+
+A recolour's `matrix` (instead of `hue`, `sat`, `value` and `colour`; giving both is refused) is 12 numbers, three rows of
+four: each new channel is `r*m0 + g*m1 + b*m2 + m3` of the original's texel, channels in 0..1, the result clamped, the alpha
+kept. Each number must be within -16..16. It holds what a painter does to a whole part (another colour, less contrast, one
+channel turned into another), which hue, saturation and value cannot when a part has more than one colour.
+
+```sh
+python3 tools/skin/make_recipe.py --texture 0123456789abcdef --original dumped.png --painted painted.png \
+  --mask regions.png --out mymod/skins/p3 --name "Player 3" --author "..." --game rac1 --slot 3
+```
+
+The mask is a picture of flat region numbers of the painted texture's size. The tool fits each region's matrix by least
+squares, prints how far each region is from the painted one, and writes the mask and `skin.json`. What it writes holds no
+pixel of either picture: flat shapes and 12 numbers per region. `--paint 1,2` keeps the painter's own pixels of those
+regions as an overlay, for parts painted anew: only for pixels that are the painter's own work, with their OK. Draw the
+mask from plain shapes: one traced from the original's shading would carry its drawing.
 
 ### S2b in the engine
 
@@ -276,6 +295,9 @@ that waits for S2b's region masks.
 - Tests: `tests/net/test_session.cpp` `test_looks`.
 - RAC1's side: `src/game/render/skins.cpp` (`skins::session_frame`).
 
-## Open
+## Pseudo-Rivet, settled 2026-12-22
 
-- Anya's OK to turn her three into recipes and ship them (asked on rac1 #202).
+Its white fur is Anya's variation of the original's tint, so her drawing carries the original's detail and is not shipped.
+The recipe has flat zones of the fur, its light, dark and deep stripes and the nose, a matrix for each and strokes made from
+noise. It is close, not identical: about 14 of 255 off on the fur, 7 on the dark parts, 10 on the light stripes (Toasty and
+Faded: 2 to 3). The three recipes are in rac1's `data/skins/`.

@@ -15,6 +15,7 @@ Graphics: Original, and RAC1's picture does not change with any move.
 | What glows (`emissive`), materials (metal, wet, puddle, lava, water, mud, quicksand) | yes (`mrp_materials_glsl.inc`) | no (study only, its `docs/materials.md`) | no | no | glow and metal, wet, lava, mud (`material.glsl`, N4b) |
 | Ambient occlusion (10 modes), sun's rays | yes | yes, a copy | MXAO only, a copy | no | no |
 | Water held still, reflections, grass, ambient particles, ray tracing | yes | no | no | no | no (the cut views water needs: yes) |
+| The sky; bloom and tone mapping | the game's own sky (`sky_render.cpp`), drawn by the MRP as the PS2 did: no enhancement of it; no bloom, no tone mapping | the game's own | the game's own | the GS replica's | no (to design: G6, with what glows) |
 | Texture packs by hash (`mods/<m>/textures/`) | yes (`texture_mods.cpp`) | no | no | no | no |
 | Skins, detail layers | detail layers (Codex) | no | no | no | `rac::skin` S1; detail layers S2b (Codex, `skins.md`) |
 | The Graphics page's rows, presets, `graphics_options.txt` | yes | RAC1's keys, its own code | its own | no | no |
@@ -77,7 +78,8 @@ for it. A step is released (a tag) when RAC1 is on it; the other games move thei
   length and direction map per model) and a per-pixel lit variant of the object shaders (interpolated normals, the same
   lights and colours). Later, as its own row: the silhouette smoothed by tessellation (PN triangles), on the GPUs that
   have it. Their interfaces are agreed before the object renderer moves (section 4).
-- **G6, materials, water, grass, reflections, texture packs, ambient particles.** RAC1's, into the engine after G4 (they
+- **G6, materials, water, grass, reflections, texture packs, ambient particles; bloom and tone mapping, the sky** (new
+  in all four games: none has them yet). RAC1's, into the engine after G4 (they
   run inside the lit shaders). RAC3 then needs the slot in its draws and its own tags; texture packs by hash need only
   the place a game decodes its textures.
 - **G7, RAC2's MRP.** After G1 (the occlusion) it needs a pixel's world point and normal, then G4 and G6 as RAC3 did.
