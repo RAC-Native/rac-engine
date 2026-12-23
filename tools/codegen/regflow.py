@@ -271,6 +271,21 @@ def analyse(fns, helpers, extra=None):
     xin = {f: set(extra[f]) if extra else set() for f in fns}
     wr = {f: set() for f in fns}
     saved = {f: prologue_saved(fns[f]) for f in fns}
+    # (what does not change between the rounds, once: a function's own writes and whether it calls outside the helpers; the
+    # helpers it calls, whose sets its liveness reads)
+    own_w, deps = {}, {}
+    for f, fn in fns.items():
+        w_all, d = set(), []
+        for a, w in fn.ws:
+            w_all |= fn.own(a, w, saved[f])[1]
+            c = fn.calls.get(a)
+            if c and c[0] in helpers:
+                d.append(c[0])
+            elif c:
+                w_all |= {V0, V1}
+        own_w[f], deps[f] = w_all, list(dict.fromkeys(d))
+    ver = dict.fromkeys(fns, 0)  # (a function's sets changed: its liveness read again by its callers, the same otherwise)
+    seen = {}
     changed = True
     rounds = 0
     while changed and rounds < 50:
@@ -278,23 +293,24 @@ def analyse(fns, helpers, extra=None):
         rounds += 1
         for f, fn in fns.items():
             # writes: own and the callees'
-            w_all = set()
-            for a, w in fn.ws:
-                w_all |= fn.own(a, w, saved[f])[1]
-                c = fn.calls.get(a)
-                if c and c[0] in helpers:
-                    w_all |= wr[c[0]]
-                elif c:
-                    w_all |= {V0, V1}
+            w_all = set(own_w[f])
+            for t in deps[f]:
+                w_all |= wr[t]
             w_new = w_all - saved[f] - NEVER
             if fn.spdata and SP in w_all:  # (sp as data, moved: handed back like any register)
                 w_new.add(SP)
-            # reads before writes: backward liveness to the entry
-            live_in = liveness(fn, saved[f], xin, wr, helpers)
-            x_new = (live_in.get(fn.entry, set()) - ARGS - NEVER) | ({SP} & live_in.get(fn.entry, set()) if fn.spdata else set())
+            # reads before writes: backward liveness to the entry (again only when a callee's sets changed)
+            key = tuple(ver.get(t, 0) for t in deps[f])
+            if seen.get(f) != key:
+                seen[f] = key
+                live_in = liveness(fn, saved[f], xin, wr, helpers)
+                x_new = (live_in.get(fn.entry, set()) - ARGS - NEVER) | ({SP} & live_in.get(fn.entry, set()) if fn.spdata else set())
+            else:
+                x_new = set()
             if w_new != wr[f] or not x_new <= xin[f]:
                 wr[f] = w_new
                 xin[f] |= x_new
+                ver[f] += 1
                 changed = True
     return xin, wr
 

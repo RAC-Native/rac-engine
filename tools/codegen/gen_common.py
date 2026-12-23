@@ -52,6 +52,11 @@ def is_insn_comment(c):
 
 def _split_comment(line):
     """(code, comment text or None): the first `//` outside a string literal."""
+    i = line.find('//')
+    if i < 0:
+        return line, None
+    if '"' not in line:  # (no string literal: the first one)
+        return line[:i], line[i + 2:]
     q = False
     i = 0
     while i < len(line) - 1:
