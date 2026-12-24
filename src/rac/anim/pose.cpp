@@ -147,25 +147,36 @@ struct Pose {
     }
 
     // between the two; what neither keyframe names stays as it was, to the bit
-    void two_keys(uint32_t job, int32_t count) {
+    void two_keys(uint32_t job, int32_t count, uint32_t work) {
+        // A shorter skeleton can use keys from a longer one. Only the first
+        // count joints have rest data. Keep the order of the own-scale chain
+        // (including links past count), but never blend uninitialised joints.
+        const auto limit = static_cast<uint32_t>(count);
         Set scaled, moved;
         read_key(job, 0, [&](uint32_t j, V4 v) { scaled.add(j), joint[j].scale = v, other[j] = kOne3; },
                  [&](uint32_t j, V4 v) { owns.add(j), named[j] = true, own[0][j] = v, own[1][j] = kOne3; }, [](uint32_t, V4) {});
         read_key(job, 1, [&](uint32_t j, V4 v) { scaled.add(j), other[j] = v; },
                  [&](uint32_t j, V4 v) {
                      if (!named[j]) own[0][j] = kOne3;
-                     owns.add(j), own[1][j] = v;
+                     // The first count records had their +0x1c cleared.
+                     // Beyond them a stale link can keep this key from
+                     // re-appending an entry and cutting off its successors.
+                     if (j < limit || !work || ee_read<uint32_t>(work + 0x10 + j * 0x20 + 0x1c) == 0) owns.add(j);
+                     own[1][j] = v;
                  },
                  [](uint32_t, V4) {});
         for (int32_t i = 0; i < scaled.n; ++i) {
+            if (scaled.member[i] >= limit) continue;
             Joint& j = joint[scaled.member[i]];
             j.scale = lerp(j.scale, other[scaled.member[i]]), j.scaled = true;
         }
         owns.each([&](uint32_t j) { own[0][j] = lerp(own[0][j], own[1][j]); });
 
         const auto skip = [](uint32_t, V4) {};
-        read_key(job, 0, skip, skip, [&](uint32_t j, V4 v) { moved.add(j), other[j] = joint[j].move, joint[j].move = v; });
-        read_key(job, 1, skip, skip, [&](uint32_t j, V4 v) { moved.add(j), other[j] = v; });
+        read_key(job, 0, skip, skip, [&](uint32_t j, V4 v) {
+            if (j < limit) moved.add(j), other[j] = joint[j].move, joint[j].move = v;
+        });
+        read_key(job, 1, skip, skip, [&](uint32_t j, V4 v) { if (j < limit) moved.add(j), other[j] = v; });
         for (int32_t i = 0; i < moved.n; ++i) joint[moved.member[i]].move = lerp(joint[moved.member[i]].move, other[moved.member[i]]);
 
         const bool plain = (ee_read<int16_t>(job + job::kFlags) & 0x400) != 0;
@@ -182,11 +193,13 @@ struct Pose {
     }
 
     // a channel: another animation's joints, some of them, over these by its weight
-    void channel(uint32_t c) {
+    void channel(uint32_t c, uint32_t count) {
         const float w = math::vu::clamp(ee_read<float>(c + 8)), keep = 1.0f - w;
         uint32_t r = ee_read<uint32_t>(c + 0x10);
         for (int32_t n = ee_read<uint16_t>(c + 2); n > 0; --n, r += 0x30) {
-            Joint& j = joint[index(ee_read<uint32_t>(r + 0x2c))];
+            const uint32_t id = index(ee_read<uint32_t>(r + 0x2c));
+            if (id >= count) continue;
+            Joint& j = joint[id];
             j.rotation = blend(j.rotation * keep, load(r) * w);
             j.scale = j.scale * keep + load(r + 0x10) * w;
             j.move = j.move * keep + load(r + 0x20) * w;
@@ -195,8 +208,10 @@ struct Pose {
     }
 
     // a layer: one joint turned, scaled and moved further, or (its kind not 0) brought to the layer's by its weight
-    void layer(uint32_t l) {
-        Joint& j = joint[index(ee_read<uint32_t>(l + 4))];
+    void layer(uint32_t l, uint32_t count) {
+        const uint32_t id = index(ee_read<uint32_t>(l + 4));
+        if (id >= count) return;
+        Joint& j = joint[id];
         const V4 q = load(l + 0x10), s = load(l + 0x20), m = load(l + 0x30), p = j.rotation;
         if (ee_read<uint8_t>(l + 3) == 0) {
             const V4 cross = V4{p[1], p[2], p[0], 0.0f} * V4{q[2], q[0], q[1], 0.0f} - V4{q[1], q[2], q[0], 0.0f} * V4{p[2], p[0], p[1], 0.0f};
@@ -222,6 +237,10 @@ int32_t identity(Mat4* out) {
 }  // namespace
 
 int32_t pose_joints(uint32_t job, Mat4* out) {
+    return pose_joints(job, out, 0);
+}
+
+int32_t pose_joints(uint32_t job, Mat4* out, uint32_t work) {
     const int32_t count = std::min<int32_t>(ee_read<int16_t>(job + job::kCount), kMaxJoints);
     if (count <= 0) return identity(out);
     Pose p;
@@ -232,12 +251,12 @@ int32_t pose_joints(uint32_t job, Mat4* out) {
     }
     if (ee_read<uint32_t>(job + job::kBlend) != 0) {
         p.t = math::vu::clamp(ee_read<float>(job + job::kBlend)), p.rest = 1.0f - p.t;
-        p.two_keys(job, count);
+        p.two_keys(job, count, work);
     } else {
         p.one_key(job, count);
     }
-    for (uint32_t c = ee_read<uint32_t>(job + job::kChannels); c != 0; c = ee_read<uint32_t>(c + 0x1c)) p.channel(c);
-    for (uint32_t l = ee_read<uint32_t>(job + job::kLayers); l != 0; l = ee_read<uint32_t>(l + 8)) p.layer(l);
+    for (uint32_t c = ee_read<uint32_t>(job + job::kChannels); c != 0; c = ee_read<uint32_t>(c + 0x1c)) p.channel(c, static_cast<uint32_t>(count));
+    for (uint32_t l = ee_read<uint32_t>(job + job::kLayers); l != 0; l = ee_read<uint32_t>(l + 8)) p.layer(l, static_cast<uint32_t>(count));
 
     // each joint under its parent, which comes before it
     Rows m[256];
@@ -249,6 +268,7 @@ int32_t pose_joints(uint32_t job, Mat4* out) {
         m[i].r[3] = transform(over, own.r[3]);
     }
     p.owns.each([&](uint32_t j) {
+        if (j >= static_cast<uint32_t>(count)) return;
         for (int k = 0; k < 3; ++k) m[j].r[k] = xyz(m[j].r[k] * p.own[0][j][k], m[j].r[k]);
     });
     uint32_t bind = ee_read<uint32_t>(job + job::kBind);
