@@ -19,6 +19,21 @@ void vec3_cubic_interp(Vec4& d, const Vec4& p1, const Vec4& p2, const Vec4& p0, 
 // v towards `target` by at most `step`: what is left to go
 float approach_f(float& v, float target, float step);
 float approach_i(int32_t& v, int32_t target, int32_t step);
+// The host can keep vertices in a level view. Read x only for edges
+// straddling the query, as in the original loop.
+template <class X, class Y>
+inline int32_t point_in_polygon_xy(const Vec4& p, int32_t n, const X& x, const Y& y) {
+    int32_t in = 0;
+    for (int32_t i = 0; i < n; ++i) {
+        const int32_t j = i + 1 == n ? 0 : i + 1;
+        const float ay = y(i), by = y(j);
+        if (!((ay < p.y && p.y <= by) || (by < p.y && p.y <= ay))) continue;
+        const float t = fpu::div(fpu::sub(p.y, ay), fpu::sub(by, ay));
+        const float ax = x(i);
+        if (fpu::add(ax, fpu::mul(t, fpu::sub(x(j), ax))) < p.x) in ^= 1;
+    }
+    return in;
+}
 int32_t point_in_polygon(const Vec4& p, const Vec4* points, int32_t count);  // in x and y
 // the point of the segment a b nearest to c, and where it is on the line: 0 at a, 1 at b, not held to the segment
 float closest_on_segment(Vec4& d, const Vec4& a, const Vec4& b, const Vec4& c);

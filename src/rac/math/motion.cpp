@@ -69,13 +69,7 @@ float approach_i(int32_t& v, int32_t target, int32_t step) {
 }
 
 int32_t point_in_polygon(const Vec4& p, const Vec4* v, int32_t n) {
-    int32_t in = 0;
-    for (int32_t i = 0; i < n; ++i) {
-        const Vec4 &a = v[i], &b = v[i + 1 == n ? 0 : i + 1];
-        if (!((a.y < p.y && p.y <= b.y) || (b.y < p.y && p.y <= a.y))) continue;
-        if (add(a.x, mul(div(sub(p.y, a.y), sub(b.y, a.y)), sub(b.x, a.x))) < p.x) in ^= 1;
-    }
-    return in;
+    return point_in_polygon_xy(p, n, [v](int32_t i) { return v[i].x; }, [v](int32_t i) { return v[i].y; });
 }
 
 float closest_on_segment(Vec4& d, const Vec4& a, const Vec4& b, const Vec4& c) {
