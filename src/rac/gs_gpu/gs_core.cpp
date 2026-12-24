@@ -684,7 +684,14 @@ private:
     // (mip_atlas) an atlas by its levels' decodes -> its key in texs_, by its content: decodes made again with the same texels share it
     std::unordered_map<std::uint64_t, std::uint64_t> atlas_alias_;
     std::uint64_t st_atlas_made_ = 0, st_atlas_shared_ = 0;
-    std::unordered_map<std::uint32_t, std::vector<GsImage*>> tex_pool_;  // freed texture images by size, for reuse
+    // freed texture images by size, for reuse, each size's in the order they were freed (`at` the serial then): those no texture took
+    // for kPoolAge serials destroyed (pool_trim), or the sizes of the levels before kept the pool's places, and their memory, for good
+    struct Pooled {
+        GsImage* img;
+        std::uint64_t at;
+    };
+    std::unordered_map<std::uint32_t, std::vector<Pooled>> tex_pool_;
+    void pool_trim();
     std::size_t tex_pooled_ = 0;
     void reclaim_textures(bool all_old);
     void free_texture(GsImage*& im);
@@ -742,7 +749,7 @@ private:
     std::array<std::uint64_t, 3> t8_pal_key_ = {~0ull, 0, 0};  // the local memory's generation, CBP / CPSM, TEXA
     bool pal_ok_ = false;  // a CLUT can be pushed
 
-    std::vector<std::unique_ptr<Present>> present_;  // the ring (and older sizes' images, never freed: few)
+    std::vector<std::unique_ptr<Present>> present_;  // the rings' holders (kPresentMost a ring; another size's images: old_pictures_)
     std::vector<Present*> ring_;
     std::size_t ring_next_ = 0;
     std::vector<OldPicture> old_pictures_;
@@ -808,7 +815,7 @@ GsCore::~GsCore() {
     }
     for (auto& [k, t] : texs_) destroy_image(t.img);
     for (auto& [k, v] : tex_pool_)
-        for (GsImage*& im : v) destroy_image(im);
+        for (Pooled& p : v) destroy_image(p.img);
     for (auto& p : present_) destroy_image(p->img);
     for (OldPicture& o : old_pictures_) destroy_image(o.img);
     destroy_image(dummy_);
@@ -821,11 +828,29 @@ GsCore::~GsCore() {
 // A texture image the GPU is done with: kept for the next texture of its size (up to a limit), or destroyed.
 void GsCore::free_texture(GsImage*& im) {
     if (tex_pooled_ < 512 && im != nullptr) {
-        tex_pool_[im->w << 16 | im->h].push_back(im);
+        tex_pool_[im->w << 16 | im->h].push_back({im, serial_});
         ++tex_pooled_;
         im = nullptr;
     } else {
         destroy_image(im);
+    }
+}
+
+// The pooled images unused for a while destroyed. The GPU is done with them: an image comes to the pool only so (reclaim_textures: its
+// last submission completed; new_texture: never used). A texture takes the last freed of its size, so the first ones are the oldest.
+void GsCore::pool_trim() {
+    static const std::uint64_t age = [] {  // (testing: RAC_ENV("TEX_POOL_AGE"), in serials)
+        const char* e = std::getenv(RAC_ENV("TEX_POOL_AGE"));
+        return e != nullptr && std::atoi(e) > 0 ? static_cast<std::uint64_t>(std::atoi(e)) : std::uint64_t{3600};
+    }();
+    for (auto it = tex_pool_.begin(); it != tex_pool_.end();) {
+        std::vector<Pooled>& v = it->second;
+        std::size_t n = 0;
+        while (n < v.size() && v[n].at + age < serial_) destroy_image(v[n++].img);
+        v.erase(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(n));
+        tex_pooled_ -= n;
+        if (v.empty()) it = tex_pool_.erase(it);
+        else ++it;
     }
 }
 
@@ -1691,7 +1716,7 @@ GsImage* GsCore::new_texture(std::uint64_t key, std::uint32_t w, std::uint32_t h
     const std::uint32_t size_key = w << 16 | h;
     auto pooled = tex_pool_.find(size_key);
     if (pooled != tex_pool_.end() && !pooled->second.empty()) {
-        e.img = pooled->second.back();
+        e.img = pooled->second.back().img;
         pooled->second.pop_back();
         --tex_pooled_;
     } else {
@@ -5277,6 +5302,7 @@ void GsCore::vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* capt
     free_old_pictures();
     // textures unused for a while (and done on the GPU) freed
     reclaim_textures(vsyncs_ % 120 == 0);
+    if (vsyncs_ % 120 == 0) pool_trim();
     if (vsyncs_ % 60 == 0) {  // (published for the debug tools; printed with RAC2_GPU_STATS)
         GsStats& g = g_gs_stats;
         g.prims = st_prims_, g.draws = st_draws_, g.tex_up = st_tex_up_, g.copies = st_copies_, g.fetches = st_fetches_;
@@ -5294,6 +5320,17 @@ void GsCore::vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* capt
                          static_cast<unsigned long long>(st_ghosts_), static_cast<unsigned long long>(st_ghost_takes_),
                          static_cast<unsigned long long>(st_ghost_settles_), ghosts_.size());
         st_ghosts_ = st_ghost_takes_ = st_ghost_settles_ = 0;
+        std::uint64_t held = 0, pooled = 0, staged = 0;
+        for (const auto& [k, t] : texs_) held += t.img != nullptr ? std::uint64_t{t.img->w} * t.img->h * 4 : 0;
+        for (const auto& [k, v] : tex_pool_)
+            for (const Pooled& p : v) pooled += std::uint64_t{p.img->w} * p.img->h * 4;
+        for (const Slot& s : slots_) {
+            for (const GsBuffer* b : s.stage) staged += b->size;
+            for (const GsBuffer* b : s.verts) staged += b->size;
+        }
+        std::fprintf(stderr, "[%s] memory: textures %zu (%llu KB), pooled %zu (%llu KB), pictures %zu + %zu old, slots' buffers %llu KB\n", tag_, texs_.size(),
+                     static_cast<unsigned long long>(held >> 10), tex_pooled_, static_cast<unsigned long long>(pooled >> 10), present_.size(), old_pictures_.size(),
+                     static_cast<unsigned long long>(staged >> 10));
         st_fence_us_ = st_lock_us_ = 0;
         std::fprintf(stderr, "[%s] vsync %llu: %llu prims, %llu draws, %llu texture uploads, %llu copies, %llu in-place reads, %llu T8-in-frame, %llu downloads, %llu rows up; %zu textures, %zu targets\n", tag_,
                      static_cast<unsigned long long>(vsyncs_), static_cast<unsigned long long>(st_prims_), static_cast<unsigned long long>(st_draws_),

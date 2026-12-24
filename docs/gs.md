@@ -620,3 +620,23 @@ depth. What is drawn before and after hides it and is hidden by it. Off unless a
   their depth: under 64 samples in a frame the last fit stays. To be looked at when a game's world is drawn this way.
 
 `tests/gs/run_scene_marker.sh`: a square of WorldRenderer's among the GS's triangles, at the GS's size and at twice that.
+
+## 16. What the caches hold (2026-12-24)
+
+Every cache of the replica and of the core has a bound; none grows with the time played or the levels visited. What may be freed is
+free by construction: the replica's images are shared (`std::shared_ptr`), so a primitive keeps the one it sampled whatever the cache
+forgets; the core destroys a GPU image only once the last submission that used it has completed (its serial).
+
+| Cache | Bound |
+|---|---|
+| replica, decodes by content (`tex_content_`) and by TEX0 (`tex_snaps_`) | 32 M texels each; the TEX0s themselves 65536 (`RAC_ENV("TEX_SNAPS")`), then the least recently used half forgotten |
+| replica, levels stood in for (`absent_`, `set_absent_levels`) | 16 M texels (`RAC_ENV("TEX_ABSENT_PX")`) or 4096 images, then the least recently used half |
+| core, textures (`texs_`) | unused for 240 serials: to the pool, or destroyed |
+| core, the pool of freed textures (`tex_pool_`) | 512 images; one no texture took for 3600 serials destroyed (`RAC_ENV("TEX_POOL_AGE")`) |
+| core, pictures (`present_`, `old_pictures_`) | 8 a ring; another size's destroyed when no one holds them and the GPU is done |
+| core, ties' templates (`tie_tpl_`, rac2's MRP) | 64 MB, emptied when full (the device idle); `tie_refs_`, a few bytes for each template of the game's, stays |
+| core, a slot's staging and vertex buffers | the most one frame needed: kept, not growing |
+
+`RAC_ENV("GPU_STATS")` prints the core's ("memory:"), `RAC_ENV("TEX_STATS")` the replica's. The three switches are for testing: a
+small value makes the caches forget all the time, and the picture must not change. `tests/gs/run_caches.sh` does that on a headless
+device.
