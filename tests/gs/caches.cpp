@@ -93,6 +93,13 @@ void replica() {
     check(most_px <= 32768 + 1024 && px == g.absent_px_, "the levels stood in for bounded (TEX_ABSENT_PX=32768)");
     for (std::size_t i = 0; i < held.size(); ++i) right = right && held[i]->px.front() == static_cast<std::uint32_t>(i * 40) * 0x01010101u;
     check(right, "each the next level's texels, held or asked for again");
+    // (forgotten and made again: the same texture for the drawing, which else keeps one more each time)
+    auto next = std::make_shared<gs::TexImage>();
+    next->id = g.new_tex_id(), next->w = next->h = 16;
+    next->px.assign(256, 0x80402010u);
+    const std::uint64_t a = g.absent_level(next, tex0_of(0), 0x80)->id;
+    g.absent_.clear(), g.absent_px_ = 0;
+    check(g.absent_level(next, tex0_of(0), 0x80)->id == a && a != next->id, "one forgotten and made again: the same id");
 }
 
 constexpr int kW = 512, kH = 448;
@@ -104,7 +111,7 @@ gs::Primitive sprite(int i, int size_w, int size_h, std::uint64_t id) {
     gs::Primitive p;
     p.type = 6;
     p.st.prim = 6 | 1 << 4 | 1 << 8;  // (textured, UV)
-    p.st.tex0 = tex0_of(0x2000) | std::uint64_t{1} << 35;  // (decal; clear of the frame, which the core would read it from)
+    p.st.tex0 = tex0_of(0x3000) | std::uint64_t{1} << 35;  // (decal; clear of the frame, which the core would read it from)
     p.st.frame = std::uint64_t{kW / 64} << 16;
     p.st.zbuf = 0x1c0 | std::uint64_t{1} << 32;
     p.st.scissor = std::uint64_t{kW - 1} << 16 | std::uint64_t{kH - 1} << 48;
@@ -120,12 +127,34 @@ gs::Primitive sprite(int i, int size_w, int size_h, std::uint64_t id) {
     return p;
 }
 
-int pool(const std::string& dir, int index, const std::string& out) {
-    setenv("RAC2_DUMP_PICTURE", out.c_str(), 1), setenv("RAC2_DUMP_EVERY", "20", 1);
+// (room) the device memory a run may hold, counted at Vulkan's own calls
+std::uint64_t g_cap = 0, g_held = 0, g_most = 0, g_refused = 0;
+std::unordered_map<VkDeviceMemory, std::uint64_t> g_sizes;
+PFN_vkAllocateMemory g_alloc = nullptr;
+PFN_vkFreeMemory g_free = nullptr;
+VKAPI_ATTR VkResult VKAPI_CALL capped_alloc(VkDevice d, const VkMemoryAllocateInfo* ai, const VkAllocationCallbacks* cb, VkDeviceMemory* m) {
+    if (g_held + ai->allocationSize > g_cap) return ++g_refused, VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    const VkResult r = g_alloc(d, ai, cb, m);
+    if (r == VK_SUCCESS) g_sizes[*m] = ai->allocationSize, g_most = std::max(g_most, g_held += ai->allocationSize);
+    return r;
+}
+VKAPI_ATTR void VKAPI_CALL counted_free(VkDevice d, VkDeviceMemory m, const VkAllocationCallbacks* cb) {
+    if (const auto it = g_sizes.find(m); it != g_sizes.end()) g_held -= it->second, g_sizes.erase(it);
+    g_free(d, m, cb);
+}
+
+// `cap_mb` 0: the pool's frames; else what is drawn for `room` in that much device memory
+int pool(const std::string& dir, int index, const std::string& out, std::uint64_t cap_mb = 0) {
+    setenv("RAC2_DUMP_PICTURE", out.c_str(), 1), setenv("RAC2_DUMP_EVERY", cap_mb != 0 ? "5" : "20", 1);
     gpu_test::Headless vk;
     std::string error;
     if (!vk.init(index, error)) return std::printf("[caches] no Vulkan device: %s\n", error.c_str()), 2;
     std::printf("[caches] on %s\n", vk.name.c_str());
+    if (cap_mb != 0) {
+        g_cap = cap_mb << 20;
+        g_alloc = vkAllocateMemory, g_free = vkFreeMemory;
+        vkAllocateMemory = capped_alloc, vkFreeMemory = counted_free;
+    }
     namespace F = core::facade;
     const std::pair<gpu::ShaderId, const char*> shaders[] = {{F::kVert, "gs.vert"}, {F::kFrag, "gs.frag"}, {F::kEarly, "gs_early.frag"}, {F::kFetch, "gs_fetch.frag"}, {F::kDst, "gs_dst.frag"}};
     std::vector<std::vector<char>> spv;
@@ -144,6 +173,31 @@ int pool(const std::string& dir, int index, const std::string& out) {
     crtc.dispfb1 = std::uint64_t{kW / 64} << 9;
     crtc.display1 = std::uint64_t{kW - 1} << 32 | std::uint64_t{kH - 1} << 44;
     std::uint64_t id = 0;
+    if (cap_mb != 0) {
+        // new textures at every frame, none said to replace another (as a decode's whose TEX0 was forgotten): 60 frames of them. The frame
+        // drawn into is another at every fourth: a target made while they fill the memory. Then 40 frames that change their targets'
+        // width 300 times each, a target made and let go each time
+        for (int f = 0; f < 100; ++f) {
+            crtc.dispfb1 = std::uint64_t{kW / 64} << 9 | static_cast<std::uint64_t>(f < 60 ? f / 4 % 2 * 0x70 : 0);
+            for (int i = 0; i < 56 && f < 60; ++i) {
+                gs::Primitive p = sprite(i, 256, 256, ++id);
+                p.st.frame |= crtc.dispfb1 & 0x1ff;
+                gsr->draw(replica, p);
+            }
+            for (int i = 0; i < 300 && f >= 60 && f % 10 == 0; ++i) {
+                gs::Primitive p = sprite(0, 8, 8, id + 1);
+                p.st.frame = std::uint64_t{0x100} | std::uint64_t{static_cast<unsigned>(10 + i % 2)} << 16;
+                gsr->draw(replica, p);
+            }
+            if (f >= 60) gsr->draw(replica, sprite(f % 56, 8, 8, id + 2));
+            gsr->vsync(replica, crtc);
+        }
+        dev->wait_idle();
+        std::printf("[caches] %llu MB of device memory at most, %llu allocations refused\n", static_cast<unsigned long long>(g_most >> 20), static_cast<unsigned long long>(g_refused));
+        gsr.reset(), dev.reset();
+        check(g_held == 0, "all of it given back at the end");
+        return g_bad != 0;
+    }
     // new textures at every frame, of 40 sizes; then of one, the others' images left in the pool; then of the 40 again
     for (int f = 0; f < 1080; ++f) {
         const bool many = f < 240 || f >= 960;
@@ -160,6 +214,7 @@ int pool(const std::string& dir, int index, const std::string& out) {
 
 int main(int argc, char** argv) {
     if (argc < 4) return 2;
+    if (argc > 4) return pool(argv[1], std::atoi(argv[2]), argv[3], static_cast<std::uint64_t>(std::atoi(argv[4])));
     setenv("RAC2_TEX_SNAPS", "64", 1), setenv("RAC2_TEX_ABSENT_PX", "32768", 1);
     replica();
     const int r = pool(argv[1], std::atoi(argv[2]), argv[3]);

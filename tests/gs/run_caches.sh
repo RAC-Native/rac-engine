@@ -27,5 +27,14 @@ echo "[caches] pooled after the sizes no longer drawn: $s KB given back, $n KB n
 [ "$((4 * ${s:-99999}))" -lt "${n:-0}" ] || { echo "[caches] the pool: FAILED"; rc=1; }
 k=$(ls "$W/short" | wc -l)
 [ "$k" -gt 10 ] && diff -rq "$W/short" "$W/never" && echo "[caches] $k pictures the same" || { echo "[caches] the pictures: FAILED"; rc=1; }
+# (room: the same frames in memory enough for all of them and in a sixth of it: the same pictures, every target made)
+mkdir "$W/room" "$W/tight"
+RAC2_TEX_MB=100000 "$W/t" "$W" "${5:-0}" "$W/room" 8000 > "$W/out.room" 2>&1 || rc=$?
+"$W/t" "$W" "${5:-0}" "$W/tight" "${ROOM_MB:-160}" > "$W/out.tight" 2>&1 || rc=$?
+grep -h '^\[caches\]' "$W/out.room" "$W/out.tight"
+grep -ho 'Validation Error: \[ [^]]*\]' "$W"/out.{room,tight} | sort | uniq -c | grep . && rc=1
+grep -h 'could not be made' "$W"/out.{room,tight} | sort | uniq -c | grep . && { echo "[caches] room: FAILED"; rc=1; }
+k=$(ls "$W/tight" | wc -l)
+[ "$k" -gt 3 ] && diff -rq "$W/room" "$W/tight" && echo "[caches] $k pictures the same in little memory" || { echo "[caches] room, the pictures: FAILED"; rc=1; }
 [ -z "${KEEP:-}" ] || cp -r "$W/short" "$W"/out.* "$KEEP"
 exit $rc

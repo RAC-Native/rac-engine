@@ -631,12 +631,22 @@ forgets; the core destroys a GPU image only once the last submission that used i
 |---|---|
 | replica, decodes by content (`tex_content_`) and by TEX0 (`tex_snaps_`) | 32 M texels each; the TEX0s themselves 65536 (`RAC_ENV("TEX_SNAPS")`), then the least recently used half forgotten |
 | replica, levels stood in for (`absent_`, `set_absent_levels`) | 16 M texels (`RAC_ENV("TEX_ABSENT_PX")`) or 4096 images, then the least recently used half |
-| core, textures (`texs_`) | unused for 240 serials: to the pool, or destroyed |
+| core, textures (`texs_`) | unused for 240 serials: to the pool, or destroyed; past 1 GB of them and the pool (`RAC_ENV("TEX_MB")`) the oldest unused for 8 go too |
 | core, the pool of freed textures (`tex_pool_`) | 512 images; one no texture took for 3600 serials destroyed (`RAC_ENV("TEX_POOL_AGE")`) |
 | core, pictures (`present_`, `old_pictures_`) | 8 a ring; another size's destroyed when no one holds them and the GPU is done |
 | core, ties' templates (`tie_tpl_`, rac2's MRP) | 64 MB, emptied when full (the device idle); `tie_refs_`, a few bytes for each template of the game's, stays |
 | core, a slot's staging and vertex buffers | the most one frame needed: kept, not growing |
 
-`RAC_ENV("GPU_STATS")` prints the core's ("memory:"), `RAC_ENV("TEX_STATS")` the replica's. The three switches are for testing: a
+`RAC_ENV("GPU_STATS")` prints the core's ("memory:"), `RAC_ENV("TEX_STATS")` the replica's. The switches are for testing: a
 small value makes the caches forget all the time, and the picture must not change. `tests/gs/run_caches.sh` does that on a headless
 device.
+
+**A limit costs time, never the picture.** When the device refuses a target, a depth buffer, a texture or a slot's buffer, the core gives
+back what the GPU is done with and asks again (`make_room`): the other slots' submissions waited for, their discarded images, the pool,
+the textures no draw still to come holds. A target, asked for before its primitive's textures, may also have the current slot
+submitted and the staging buffers dropped. `rac::gpu`'s Vulkan device returns the texture blocks with nothing in them before it says
+no. If that is not enough, it is not tried again until the next vsync, and said once in a thousand times. Targets themselves are never
+given up for room: a scale whose targets alone do not fit is still a picture with holes.
+
+A level stood in for has an id made of what it is made from: forgotten and made again it is the same texture to the core. With a count
+of its own it was a new one each time, and 240 serials of them filled the device's memory or its descriptors.

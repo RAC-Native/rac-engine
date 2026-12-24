@@ -868,7 +868,9 @@ std::shared_ptr<const TexImage> Gs::absent_level(const std::shared_ptr<const Tex
     }
     absent_trim();
     auto img = std::make_shared<TexImage>();
-    img->id = ++tex_ids_;
+    // (its id by what it is made of, not a new one: forgotten and made again it is the texture the drawing already has. A count of its own
+    // gave the drawing a new texture each time, faster than it frees those no longer drawn. Bit 61: apart from the decodes' counts)
+    img->id = (hash_bytes(reinterpret_cast<const uint8_t*>(&key), sizeof key, 0x9e3779b97f4a7c15ull) >> 3) | 1ull << 61;
     img->w = w;
     img->h = h;
     img->absent = true;
