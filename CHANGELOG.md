@@ -5,6 +5,18 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.26 (2026-12-24)
+
+The game's own check of the other side, with the reason of a refusal.
+
+- **net**: `EndpointConfig::vet` and `LobbyConfig::vet` (passed through `session_config`): the game's check of the other
+  side's Hello on both sides of a connection that negotiated: a host's before it accepts a guest (refused with
+  `Reason::kRejected` and the vet's text as the detail), a guest's when the host's ACCEPT arrives (the connection dropped
+  the same way). Empty: nothing changes. RAC1 uses it to keep PAL 1.00 and PAL 2.00 apart outside Separate (both are
+  "other" to the handshake). tests/net/test_endpoint.cpp: both sides.
+- The five descriptions' objects against 0.1.25: RAC2's and Deadlocked's the same, byte for byte; RAC1's (Linux and
+  Windows) and RAC3's differ only in the net module and ui/mp.cpp (the configs' layout).
+
 ## 0.1.25 (2026-12-23)
 
 The occlusion's bodies shared with RAC2, ghosts on the GPU, and the fold on several processes.
