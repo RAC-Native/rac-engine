@@ -667,7 +667,11 @@ private:
         std::transform(h.begin(), h.end(), h.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; });
         if (h.find("\r\ntransfer-encoding:") != std::string::npos) return in.size() >= 5 && in.compare(in.size() - 5, 5, "0\r\n\r\n") == 0;
         const size_t at = h.find("\r\ncontent-length:");
-        return at != std::string::npos && in.size() - head - 4 >= std::strtoul(h.c_str() + at + 17, nullptr, 10);
+        if (at == std::string::npos) return false;
+        const char* const number = h.c_str() + at + 17;
+        char* end = nullptr;
+        const unsigned long length = std::strtoul(number, &end, 10);
+        return end != number && in.size() - head - 4 >= length;  // (unreadable: until the router closes)
     }
 
     static std::string host_header(const Url& u) { return "Host: " + u.host.to_string() + "\r\n"; }
