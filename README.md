@@ -63,6 +63,10 @@ tools/inventory/inventory.sh ~/progetti/rac1-native-game <rac1 commit> ~/progett
 tools/inventory/inventory.sh ~/progetti/rac2-native-game <rac2 commit> ~/progetti/rac3-native-game <rac3 commit> tools/inventory/modules_rac2.txt
 ```
 
+## How we use AI
+
+RAC Native is a fan project led by people and built with heavy use of AI coding tools, mainly Claude. AI writes much of the code. We decide what to build, set the direction and playtest the games. The code is public, so you can judge it for yourself.
+
 ## Licence
 
 MIT, as every RAC-Native game ([LICENSE](LICENSE)). Holder: RAC-Native contributors ([CREDITS.md](CREDITS.md)), next to
