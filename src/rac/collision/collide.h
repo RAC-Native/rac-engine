@@ -14,6 +14,7 @@
 #include <rac/collision/layout.h>
 #include <rac/math/vu.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -126,6 +127,28 @@ inline void fetch_cell(ChunkBufs& bufs, uint32_t b, uint32_t tree, uint32_t cell
     if (cell != 0) bufs.fetch(b, (cell >> 8) + tree, cell & 0xff);
 }
 
+// A query may read an immutable copy of the level tree. The cell word
+// still names the original bytes, including in the contact record.
+struct EeTree {
+    uint32_t tree;
+    uint32_t cell(int32_t x, int32_t y, int32_t z) const { return tree_cell(tree, x, y, z); }
+};
+template <class G>
+auto query_tree(uint32_t tree, bool used) {
+    if constexpr (requires { G::tree(tree, used); }) return G::tree(tree, used);
+    else return EeTree{tree};
+}
+template <class Cell>
+void fetch_cell(ChunkBufs& bufs, uint32_t b, uint32_t tree, const Cell& cell) {
+    if (!cell.words) return fetch_cell(bufs, b, tree, cell.word);
+    bufs.clear_head(b);
+    const uint32_t n = (cell.word & 0xffu) * 4;
+    std::copy_n(cell.words, n, bufs.w[b]);
+    bufs.used[b] = std::max(bufs.used[b], n);
+}
+inline bool present(uint32_t cell) { return cell != 0; }
+template <class Cell> bool present(const Cell& cell) { return cell.word != 0; }
+
 // a chunk's packed vertices (x, y 10 bits, z 12 bits, from the cell's centre) unpacked in pairs, with their outcodes; their count
 inline uint32_t chunk_vertices(const ChunkBufs& bufs, uint32_t b, const int16_t lo[3], const int16_t hi[3], Verts& verts) {
     const uint32_t nv = bufs.byte(b, 2);
@@ -159,8 +182,9 @@ inline uint32_t tri_word_ee(uint32_t t) { return rb(t) | rb(t + 1) << 8 | rb(t +
 
 // The level's cells whose box reaches the sphere (p, nr2 = -r * r), c0 .. c1, x fastest: fn(centre, buffer) with each one's chunk.
 // `axis` (RAC3's and Deadlocked's capsule): a box above p is as near as its side.
-template <class Fn>
+template <class G = Hooks, class Fn>
 void tree_chunks(uint32_t tree, const L3& p, float nr2, const int32_t c0[3], const int32_t c1[3], bool axis, ChunkBufs& bufs, Fn&& fn) {
+    auto source = query_tree<G>(tree, true);
     const L3 base{static_cast<float>(c0[0] << 12), static_cast<float>(c0[1] << 12), static_cast<float>(c0[2] << 12)};
     L3 corner = base;
     uint32_t k = 0;
@@ -176,7 +200,7 @@ void tree_chunks(uint32_t tree, const L3& p, float nr2, const int32_t c0[3], con
                 const L3 d = sub3(cl, axis ? L3{p.x, p.y, vmax(p.z, cl.z)} : p);
                 const L3 dq = mul3(d, d);
                 if (neg(qmadd(qmadd(qadd(nr2, dq.x), 1.0f, dq.y), 1.0f, dq.z))) {
-                    if (const uint32_t cell = tree_cell(tree, cx, cy, cz); cell != 0) {
+                    if (const auto cell = source.cell(cx, cy, cz); present(cell)) {
                         const uint32_t b = k++ & 1;
                         fetch_cell(bufs, b, tree, cell);
                         fn(centre, b);
@@ -244,8 +268,13 @@ public:
     // their count returned. RAC1 0x1f3170, RAC2 0x2d71e0, RAC3 0x3fbaf8, Deadlocked 0x542280
     static int32_t sphere_mesh(const float pos[3], float radius, uint32_t list_end = 0);
 
+    // A cached copy has the same chunk order, including paired vertex reads.
+    template <class Mesh>
+    static int32_t sphere_mesh_from(const Mesh& mesh, const float pos[3], float radius, uint32_t list_end = 0);
+
     // the contact registers (the oracle clears them; a run put back with the memory puts them back too)
     static detail::Contact& contact_registers() {
+        if constexpr (requires { G::contact_registers(); }) return G::contact_registers();
         static detail::Contact c;
         return c;
     }
@@ -355,14 +384,22 @@ private:
         L3 world(const L3& v) const { return vu::madds(rotate(v), at, 1.0f); }
     };
     // The collision data's vertices (s16 x 4 each) turned and scaled into `verts` (from the moby's position), in pairs
-    static void moby_vertices(uint32_t base, uint32_t bytes, const Place& pl, const L3& lo, const L3& hi, detail::Verts& verts, uint32_t* a3) {
+    static void moby_vertices(uint32_t base, uint32_t bytes, const Place& pl, const L3& lo, const L3& hi, detail::Verts& verts,
+                              uint32_t* a3, uint32_t segment_moby = 0) {
         using namespace vu;
         const L3 s0 = muls(pl.r0, pl.scale), s1 = muls(pl.r1, pl.scale), s2 = muls(pl.r2, pl.scale);
+        const auto transform = [&](uint32_t i) {
+            const L3 v = detail::rs3(base + i * 8);
+            return madds(madds(muls(s0, v.x), s1, v.y), s2, v.z);
+        };
+        const L3* cached = nullptr;
+        if constexpr (requires { G::segment_vertices(segment_moby, base, bytes, pl, transform); }) {
+            if (segment_moby) cached = G::segment_vertices(segment_moby, base, bytes, pl, transform);
+        }
         uint32_t i = 0;
         for (int32_t left = static_cast<int32_t>(bytes); left > 0; left -= 0x10) {
             for (uint32_t h = 0; h < 2; ++h, ++i) {
-                const L3 v = detail::rs3(base + i * 8);
-                const L3 w = madds(madds(muls(s0, v.x), s1, v.y), s2, v.z);
+                const L3 w = cached ? cached[i] : transform(i);
                 const L3 below = sub3(w, lo), above = sub3(hi, w);
                 const uint32_t oc = (neg(below.x) ? 1u : 0u) | (neg(above.x) ? 2u : 0u) | (neg(below.y) ? 0x100u : 0u) |
                                     (neg(above.y) ? 0x200u : 0u) | (neg(below.z) ? 0x10000u : 0u) | (neg(above.z) ? 0x20000u : 0u);
@@ -376,14 +413,19 @@ private:
     // the last), +4 a joint, two s16 joints or a height, +0xc a radius, +0x10 a point, +0x1c its radius.
     // fn(record's end, type) for each one on and in the set asked for; false stops
     template <class Fn>
-    static bool each_primitive(uint32_t m, uint32_t col, uint32_t flags, Fn&& fn) {
+    static bool each_primitive(Query query, const Joints& joints, uint32_t m, uint32_t col, uint32_t flags, Fn&& fn) {
         const int32_t want = (flags & 4) == 0 ? 2 : 1;
         uint32_t off = detail::rw(m + G::kPrimsOff);
         int32_t sets = 0;
         for (uint32_t r = col + 0x10; sets >= 0; r += 0x20, off >>= 1) {
             sets = detail::rsh(r + 2);
             if ((off & 1) != 0 || (want & sets) == 0) continue;
-            if (!fn(r, detail::rsb(r))) return false;
+            const int32_t type = detail::rsb(r);
+            if constexpr (requires { G::jointless(query, m, col, type, sets, flags); }) {
+                if (joints.from == detail::kSpr && !joints.posed && type != 1 && type != 3)
+                    G::jointless(query, m, col, type, sets, flags);
+            }
+            if (!fn(r, type)) return false;
         }
         return true;
     }

@@ -172,7 +172,8 @@ int32_t Collide<G>::segment(const float start[3], const float end[3], uint32_t f
     if (long_segment) lists.load();
     lists.set(kMerged, 0);
     lists.set(kMerged + 4, packed);
-    if ((flags & 1) == 0) fetch_cell(bufs, 0, tree, tree_cell(tree, static_cast<int32_t>(c0[0] & 0xffff), static_cast<int32_t>(c0[1]), static_cast<int32_t>(c0[2])));
+    auto source = query_tree<G>(tree, (flags & 1) == 0);
+    if ((flags & 1) == 0) fetch_cell(bufs, 0, tree, source.cell(static_cast<int32_t>(c0[0] & 0xffff), static_cast<int32_t>(c0[1]), static_cast<int32_t>(c0[2])));
     uint32_t list = kMerged;
     if (c0[0] != c1[0] || c0[1] != c1[1] || c0[2] != c1[2]) {
         int32_t total = 0;
@@ -263,7 +264,7 @@ int32_t Collide<G>::segment(const float start[3], const float end[3], uint32_t f
             if (found != 0 && static_cast<int32_t>(bits(best)) <= static_cast<int32_t>(t)) break;
             buf ^= 1;
             if (tnext != kEnd)
-                fetch_cell(bufs, buf ^ 1, tree, tree_cell(tree, static_cast<int32_t>(ncw & 0xff), static_cast<int32_t>((ncw >> 8) & 0xff), static_cast<int32_t>(ncw >> 16)));
+                fetch_cell(bufs, buf ^ 1, tree, source.cell(static_cast<int32_t>(ncw & 0xff), static_cast<int32_t>((ncw >> 8) & 0xff), static_cast<int32_t>(ncw >> 16)));
             const uint32_t nv = bufs.byte(buf, 2);
             if (nv == 0) continue;
             const L3 pin = madds(muls(seg, flt(t)), ps, 1.0f), pout = madds(muls(seg, flt(tnext)), ps, 1.0f);
@@ -342,11 +343,11 @@ int32_t Collide<G>::segment(const float start[3], const float end[3], uint32_t f
                 const L3 a = sub3(ps, pl.at), b = sub3(pe, pl.at);
                 const L3 lo{vmin(a.x, b.x), vmin(a.y, b.y), vmin(a.z, b.z)}, hi{vmax(a.x, b.x), vmax(a.y, b.y), vmax(a.z, b.z)};
                 const uint32_t base = col + rw(col + 4) + 0x10, t0 = base + vbytes;
-                moby_vertices(base, vbytes, pl, lo, hi, verts, nullptr);
+                moby_vertices(base, vbytes, pl, lo, hi, verts, nullptr, m);
                 triangles(t0, t0 + rw(col + 8), tri_word_ee, a, b, pl.at, m);
             }
             if ((flags & 2) != 0 || rw(col + 4) == 0) continue;
-            each_primitive(m, col, flags, [&](uint32_t r, int32_t type) {
+            each_primitive(Query::Segment, joints, m, col, flags, [&](uint32_t r, int32_t type) {
                 const float sc = pl.scale;
                 L3 pc;
                 float pw;
@@ -550,7 +551,7 @@ int32_t Collide<G>::sphere(const float pos[3], float radius, uint32_t flags, uin
     if ((flags & 1) == 0) {
         const auto quarter = [](int32_t v) { return static_cast<int32_t>(static_cast<uint32_t>(v) >> 2); };
         const int32_t c0[3] = {quarter(ilo[0]), quarter(ilo[1]), quarter(ilo[2])}, c1[3] = {quarter(ihi[0]), quarter(ihi[1]), quarter(ihi[2])};
-        tree_chunks(tree, p, qsub(0.0f, rsq), c0, c1, false, bufs, [&](const L3& org, uint32_t b) {
+        tree_chunks<G>(tree, p, qsub(0.0f, rsq), c0, c1, false, bufs, [&](const L3& org, uint32_t b) {
             if (bufs.byte(b, 2) == 0 || out.full) return;
             const L3 rel = sub3(p, org), rlo = sub3(lo, org), rhi = sub3(hi, org);
             const int16_t blo[3] = {s16(ftoi0(rlo.x)), s16(ftoi0(rlo.y)), s16(ftoi0(rlo.z))}, bhi[3] = {s16(ftoi0(rhi.x)), s16(ftoi0(rhi.y)), s16(ftoi0(rhi.z))};
@@ -592,7 +593,7 @@ int32_t Collide<G>::sphere(const float pos[3], float radius, uint32_t flags, uin
             if (out.full) return false;
         }
         if ((flags & 2) != 0 || rw(col + 4) == 0) return true;
-        return each_primitive(m, col, flags, [&](uint32_t rc, int32_t type) {
+        return each_primitive(Query::Sphere, joints, m, col, flags, [&](uint32_t rc, int32_t type) {
             const float sc = pl.scale;
             L3 pc, a{}, b{};
             float pw;
@@ -780,7 +781,7 @@ int32_t Collide<G>::capsule(const float pos[3], float radius, float height, uint
     if ((flags & 1) == 0) {
         const auto quarter = [](int32_t v) { return static_cast<int32_t>(static_cast<uint32_t>(v) >> 2); };
         const int32_t c0[3] = {quarter(ilo[0]), quarter(ilo[1]), quarter(ilo[2])}, c1[3] = {quarter(ihi[0]), quarter(ihi[1]), quarter(ihi[2])};
-        tree_chunks(tree, p, qsub(0.0f, rsq), c0, c1, kGame >= 3, bufs, [&](const L3& org, uint32_t b) {
+        tree_chunks<G>(tree, p, qsub(0.0f, rsq), c0, c1, kGame >= 3, bufs, [&](const L3& org, uint32_t b) {
             if (bufs.byte(b, 2) == 0) return;
             const L3 rel = sub3(p, org), rlo = sub3(lo, org), rhi = sub3(hi, org);
             const int16_t blo[3] = {s16(ftoi0(rlo.x)), s16(ftoi0(rlo.y)), s16(ftoi0(rlo.z))}, bhi[3] = {s16(ftoi0(rhi.x)), s16(ftoi0(rhi.y)), s16(ftoi0(rhi.z))};
@@ -826,7 +827,7 @@ int32_t Collide<G>::capsule(const float pos[3], float radius, float height, uint
             triangles(t0, t0 + rw(col + 8), tri_word_ee, rel, pl.at, m);
         }
         if ((flags & 2) != 0 || rw(col + 4) == 0) return true;
-        return each_primitive(m, col, flags, [&](uint32_t rc, int32_t type) {
+        return each_primitive(Query::Capsule, joints, m, col, flags, [&](uint32_t rc, int32_t type) {
             const float sc = pl.scale;
             L3 pc;
             float pw;
@@ -1016,7 +1017,7 @@ int32_t Collide<G>::mobys_in_sphere(const float pos[3], float radius, uint32_t f
             moby_vertices(base, vbytes, pl, L3{qsub(rel.x, r), qsub(rel.y, r), qsub(rel.z, r)}, L3{qadd(rel.x, r), qadd(rel.y, r), qadd(rel.z, r)}, verts, &a3);
             for (uint32_t t = t0; t != tend && !touched; t += 4) touched = triangle_hit(t);
         }
-        if (!touched && rw(col + 4) != 0) touched = !each_primitive(m, col, flags, [&](uint32_t rc, int32_t type) { return !primitive_hit(rc, type); });
+        if (!touched && rw(col + 4) != 0) touched = !each_primitive(Query::MobysInSphere, joints, m, col, flags, [&](uint32_t rc, int32_t type) { return !primitive_hit(rc, type); });
         if (touched) G::list_put(mobys, count++, m);
         return true;
     });
@@ -1044,6 +1045,28 @@ int32_t Collide<G>::sphere_mesh(const float pos[3], float radius, uint32_t list_
     using namespace detail;
     const uint32_t list = rw(G::at(G::kHeroMeshPtr));
     if (list == 0) return 0;
+    struct EeMesh {
+        uint32_t list;
+        uint32_t entry(uint32_t i) const { return list + 0x10 + i * 0x10; }
+        int32_t count() const { return static_cast<int32_t>(rw(list)); }
+        uint32_t centre(uint32_t i, uint32_t axis) const { return rh(entry(i) + axis * 2); }
+        uint32_t radius(uint32_t i) const { return rh(entry(i) + 6); }
+        uint32_t ntri(uint32_t i) const { return rb(entry(i) + 8); }
+        uint32_t nv(uint32_t i) const { return rh(entry(i) + 0xa); }
+        uint32_t vert(uint32_t i, uint32_t v, uint32_t axis) const {
+            return rh(rw(entry(i) + 0xc) + v * 8 + axis * 2);
+        }
+        uint32_t tri(uint32_t i, uint32_t t, uint32_t lane) const {
+            return rb(rw(entry(i) + 0xc) + nv(i) * 8 + t * 4 + lane);
+        }
+    };
+    return sphere_mesh_from(EeMesh{list}, pos, radius, list_end);
+}
+
+template <class G>
+template <class Mesh>
+int32_t Collide<G>::sphere_mesh_from(const Mesh& mesh, const float pos[3], float radius, uint32_t list_end) {
+    using namespace detail;
     const float r = qmul(radius, 64.0f), rsq = qmul(r, r);
     const L3 p = muls(L3{pos[0], pos[1], pos[2]}, 64.0f);
     const L3 lo3{qsub(p.x, r), qsub(p.y, r), qsub(p.z, r)}, hi3{qadd(p.x, r), qadd(p.y, r), qadd(p.z, r)};
@@ -1053,7 +1076,7 @@ int32_t Collide<G>::sphere_mesh(const float pos[3], float radius, uint32_t list_
     uint32_t n_chunks = 0;
     const auto near = [&](uint32_t e) {
         if constexpr (kGame >= 3) {
-            const int32_t size = static_cast<int32_t>(rh(e + 6) - static_cast<uint32_t>(ftoi0(qmul(qmsub(0.0f, 1.0f, radius), 64.0f))));
+            const int32_t size = static_cast<int32_t>(mesh.radius(e) - static_cast<uint32_t>(ftoi0(qmul(qmsub(0.0f, 1.0f, radius), 64.0f))));
             int32_t left = 0;
             const int32_t at[3] = {ftoi0(p.x), ftoi0(p.y), ftoi0(p.z)};
             const auto half2 = [](int32_t v) {
@@ -1062,22 +1085,22 @@ int32_t Collide<G>::sphere_mesh(const float pos[3], float radius, uint32_t list_
             };
             uint32_t sum = half2(size);
             for (uint32_t i = 0; i < 3; ++i) {
-                const uint32_t d = rh(e + i * 2) - static_cast<uint32_t>(at[i]);
+                const uint32_t d = mesh.centre(e, i) - static_cast<uint32_t>(at[i]);
                 const uint32_t far = static_cast<int32_t>(d) < 0 ? 0u - d : d;
                 left |= static_cast<int32_t>(static_cast<uint32_t>(size) - far);
                 sum -= half2(static_cast<int32_t>(d));
             }
             return left >= 0 && static_cast<int32_t>(sum) >= 0;
         } else {
-            const L3 c{static_cast<float>(rh(e)), static_cast<float>(rh(e + 2)), static_cast<float>(rh(e + 4))};
-            const float s = qadd(r, static_cast<float>(rh(e + 6)));
+            const L3 c{static_cast<float>(mesh.centre(e, 0)), static_cast<float>(mesh.centre(e, 1)), static_cast<float>(mesh.centre(e, 2))};
+            const float s = qadd(r, static_cast<float>(mesh.radius(e)));
             const L3 d0 = sub3(c, p), d = mul3(d0, d0);
             const float y = qmadd(qmadd(qsub(d.y, qmul(s, s)), 1.0f, d.x), 1.0f, d.z);
             return static_cast<int64_t>((static_cast<uint64_t>(bits(y)) << 32) | bits(d.x)) <= 0;
         }
     };
-    for (int32_t i = 0, count = static_cast<int32_t>(rw(list)); i < count; ++i) {
-        const uint32_t e = list + 0x10 + static_cast<uint32_t>(i) * 0x10;
+    for (int32_t i = 0, count = mesh.count(); i < count; ++i) {
+        const uint32_t e = static_cast<uint32_t>(i);
         if (!near(e)) continue;
         if (n_chunks < kCap) chunks[n_chunks] = e;
         ++n_chunks;
@@ -1088,27 +1111,25 @@ int32_t Collide<G>::sphere_mesh(const float pos[3], float radius, uint32_t list_
     Contact c = contact_registers();
     uint32_t found = 0, w2 = 0, to = list_end;
     for (uint32_t i = 0; i < (n_chunks & (kCap - 1)); ++i) {
-        const uint32_t e = chunks[i], base = rw(e + 0xc);
-        int32_t left = static_cast<int32_t>(rh(e + 0xa));
+        const uint32_t e = chunks[i];
+        int32_t left = static_cast<int32_t>(mesh.nv(e));
         uint32_t vi = 0;
         do {
             for (uint32_t k = 0; k < 2; ++k, ++vi) {
-                const uint32_t v = base + vi * 8;
                 uint32_t oc = 0;
                 uint16_t c3[3];
                 for (uint32_t a = 0; a < 3; ++a) {
-                    c3[a] = static_cast<uint16_t>(rh(v + a * 2));
+                    c3[a] = static_cast<uint16_t>(mesh.vert(e, vi, a));
                     if ((static_cast<uint16_t>(c3[a] - lo[a]) & 0x8000u) != 0) oc |= 1u << (a * 8);
                     if ((static_cast<uint16_t>(hi[a] - c3[a]) & 0x8000u) != 0) oc |= 2u << (a * 8);
                 }
                 verts.put(vi, L3{static_cast<float>(c3[0]), static_cast<float>(c3[1]), static_cast<float>(c3[2])}, oc);
-                if (k == 1) w2 = rh(v + 6);
+                if (k == 1) w2 = mesh.vert(e, vi, 3);
             }
             left -= 2;
         } while (left > 0);
-        const uint32_t t0 = base + rh(e + 0xa) * 8, tend = t0 + rb(e + 8) * 4;
-        for (uint32_t t = t0; t != tend; t += 4) {
-            const Verts::Vert &k0 = verts[rb(t)], &k1 = verts[rb(t + 1)], &k2 = verts[rb(t + 2)];
+        for (uint32_t t = 0, end = mesh.ntri(e); t < end; ++t) {
+            const Verts::Vert &k0 = verts[mesh.tri(e, t, 0)], &k1 = verts[mesh.tri(e, t, 1)], &k2 = verts[mesh.tri(e, t, 2)];
             if ((k0.oc & k1.oc & k2.oc) != 0) continue;
             w2 = k1.oc;
             const L3 v1 = k0.p, e2 = sub3(k1.p, v1), e3 = sub3(k2.p, v1), from = sub3(p, v1);
@@ -1126,7 +1147,7 @@ int32_t Collide<G>::sphere_mesh(const float pos[3], float radius, uint32_t list_
                 d2 = hsum(mul3(d, d));
                 if (neg(qsub(r2, d2))) continue;
             }
-            found = kGame == 4 ? 0x100cu : rb(t + 3) + 0x1000;
+            found = kGame == 4 ? 0x100cu : mesh.tri(e, t, 3) + 0x1000;
             r2 = qmul(d2, kShrink);
             c = Contact{add3(rp, v1), add3(n, kZero), add3(kZero, v1), add3(e2, v1), add3(e3, v1)};
             if (kGame >= 3 && list_end != 0 && to != list_end - 0x1000) {

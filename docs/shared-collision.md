@@ -83,3 +83,14 @@ A layout may supply `query_stamp(m)`, `set_query_stamp(m, value)` and
 reads the whole key through the third. The default paths still read and
 write EE words at `kStamp` and read `kPoseKey`. The accessor test hides
 both offsets from the algorithms and checks the same query hash.
+
+### Optional sources for an existing scene
+
+A description can supply a `tree(address, used)` whose `cell(x, y, z)` returns the EE word and a pointer to a copy of
+the chunk (`nullptr` to read the EE bytes). The word still determines length and order. The game owns validation and
+invalidation. For a segment, `segment_vertices` can cache the transformed vertices using the query's transform, before
+the bounds tests. `sphere_mesh_from` accepts a similar source for the hero mesh. The default paths read the EE data.
+
+`contact_registers()` can refer to an existing set of persistent contact registers. `jointless` observes a primitive
+without a pose for the game's diagnostic. Neither hook is required. The collision test also runs a layout with
+the alternate sources and checks its results against the direct path.

@@ -82,6 +82,35 @@ struct WithAccessors : G {
     static void set_query_stamp(uint32_t m, uint32_t v) { ee_write<uint32_t>(m + G::kStamp, v); }
     static uint32_t pose_key(uint32_t m) { return ee_read<uint32_t>(m + G::kPoseKey); }
 
+    // A view whose cell may supply the already fetched words.
+    struct Tree {
+        uint32_t base;
+        uint32_t data[col::detail::ChunkBufs::kWords];
+        struct Cell {
+            uint32_t word;
+            const uint32_t* words;
+        };
+        Cell cell(int32_t x, int32_t y, int32_t z) {
+            const uint32_t w = col::detail::tree_cell(base, x, y, z);
+            if (!w || (x & 1)) return {w, nullptr};
+            const uint32_t src = (base + (w >> 8)) & ~15u;
+            for (uint32_t i = 0; i < (w & 255) * 4; ++i) data[i] = ee_read<uint32_t>(src + i * 4);
+            return {w, data};
+        }
+    };
+    static Tree tree(uint32_t address, bool used) { return Tree{used ? address : 0, {}}; }
+    static col::detail::Contact& contact_registers() {
+        static col::detail::Contact c;
+        return c;
+    }
+    template <class Place, class Transform>
+    static const col::vu::L3* segment_vertices(uint32_t, uint32_t, uint32_t bytes, const Place&, Transform transform) {
+        static col::vu::L3 cache[256];
+        if (bytes > sizeof(cache) / sizeof(*cache) * 8) return nullptr;
+        for (uint32_t i = 0; i < ((bytes + 15) & ~15u) / 8; ++i) cache[i] = transform(i);
+        return cache;
+    }
+
 private:
     using G::kStamp;
     using G::kPoseKey;
