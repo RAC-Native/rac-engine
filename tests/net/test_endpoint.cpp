@@ -173,6 +173,32 @@ void test_refusals() {
         ev = drain(b);
         CHECK(ev.size() == 1 && ev[0].reason == Reason::kFull);
     }
+    {  // the vet hook: a host refuses with the game's detail; a guest drops a host its own check refuses, with its detail
+        World w;
+        EndpointConfig sc = server_config();
+        sc.vet = [](const Hello& h) { return h.build == "pal-1" ? std::string("disc:pal-1") : std::string(); };
+        Endpoint server(w.net.create(), sc);
+        EndpointConfig pc = client_config(5);
+        pc.hello.build = "pal-1";
+        Endpoint pal(w.net.create(), pc);
+        EndpointConfig fc = client_config(6);
+        fc.vet = [](const Hello& h) { return h.build == server_config().hello.build ? std::string("host:no") : std::string(); };
+        Endpoint fussy(w.net.create(), fc);
+        Endpoint fine(w.net.create(), client_config(7));
+        w.eps = {&server, &pal, &fussy, &fine};
+        pal.connect(server.transport().local_address(), w.now);
+        w.step(20);
+        auto ev = drain(pal);
+        CHECK(ev.size() == 1 && ev[0].reason == Reason::kRejected && ev[0].detail == "disc:pal-1");
+        fussy.connect(server.transport().local_address(), w.now);
+        w.step(20);
+        ev = drain(fussy);
+        CHECK(!ev.empty() && ev.back().reason == Reason::kRejected && ev.back().detail == "host:no");
+        CHECK(fussy.peers().empty());
+        PeerId sp;
+        connect_pair(w, server, fine, sp);
+        CHECK(sp != kNoPeer);
+    }
     {  // a client of protocol 2: refused by version, read from the frozen prefix
         World w;
         Endpoint server(w.net.create(), server_config());

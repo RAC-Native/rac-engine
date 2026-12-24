@@ -60,6 +60,11 @@ struct EndpointConfig {
     uint64_t seed = 0;  // 0: secrets and keys from the OS's random source. Else from this seed: tests only (predictable keys)
     // optional: a last say on a connection that negotiated (bans, passwords in a capability, a full team ...)
     std::function<bool(const Address&, const Hello&)> accept;
+    // optional: the game's own check of the other side's Hello, on both sides of a connection that negotiated: on a host
+    // before it accepts a guest, on a guest when the host's ACCEPT arrives. Empty: fine. Else the refusal's detail (at most
+    // kMaxDetailSize bytes): the host refuses with Reason::kRejected and it, a guest drops the connection the same way, so
+    // the game names the reason on either side (RAC1: another region's disc with a build that cannot play across discs)
+    std::function<std::string(const Hello& theirs)> vet;
 };
 
 struct PeerStats {

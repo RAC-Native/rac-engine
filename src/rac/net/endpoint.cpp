@@ -580,6 +580,12 @@ void Endpoint::on_connect(const Address& from, Reader& r, bool confirm, uint64_t
         send_refuse(from, nonce, Reason::kRejected, {});
         return;
     }
+    if (config_.vet) {
+        if (std::string why = config_.vet(hello); !why.empty()) {
+            send_refuse(from, nonce, Reason::kRejected, why);
+            return;
+        }
+    }
     auto p = std::make_unique<Peer>();
     p->id = next_peer_++;
     p->state = Peer::State::kConnected;
@@ -660,6 +666,12 @@ void Endpoint::on_accept(const Address& from, Reader& r, uint64_t now) {
     if (!n.ok()) {  // (the server agreed and we do not: the same function on both sides, so a bug or a lie)
         drop(p->id, n.reason, n.detail);
         return;
+    }
+    if (config_.vet) {
+        if (std::string why = config_.vet(hello); !why.empty()) {
+            drop(p->id, Reason::kRejected, why);
+            return;
+        }
     }
     if (!crypto::derive_keys(p->keys.secret, server_pub, p->keys.pub, server_pub, nonce, p->tx_key, p->rx_key)) {
         ++rejected_;
