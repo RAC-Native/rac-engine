@@ -45,6 +45,12 @@ public:
     // message when it is none of them
     static Address resolve(const std::string& text, uint16_t default_port, std::string* error = nullptr);
 
+    // whether `from` is on this machine's home network: private and link-local addresses, a VPN's this machine is on
+    // (100.64.0.0/10), this machine's own IPv6 network (/64). A public IPv4 address never is
+    static bool at_home(const Address& from);
+    // the same, `own` being this machine's address on the way there (an empty one: not known)
+    static bool same_home(const Address& from, const Address& own);
+
 private:
     UdpTransport() = default;
     intptr_t socket_ = -1;
