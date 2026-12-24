@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#include "ask_limit.h"
 #include "session.h"
 
 namespace rac::net {
@@ -84,6 +85,8 @@ private:
     bool asked_ = false;        // a guest's: the table asked for once (its first update with a member number)
     uint32_t version_ = 0;
     std::vector<PresenceEntry> table_;
+    AskLimit asks_;             // the host's
+    uint64_t now_ = 0;
     PresenceStats stats_;
 };
 

@@ -113,7 +113,7 @@ public:
     bool start_now(uint64_t seed);
     // the guests whose readiness a start still waits for, one row per player
     std::vector<LobbyRow> not_ready() const;
-    bool kick(uint8_t member);                                     // host
+    bool kick(uint8_t member);                                     // host; the player does not come back at once (Session::kick)
     void leave(uint64_t now_us);
     // the relay to host with from now on ("host[:port]", empty: the default): a network directory's (directory.h)
     void set_relay(std::string relay) { config_.relay = std::move(relay); }
