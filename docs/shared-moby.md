@@ -75,3 +75,12 @@ originals trap), huge or broken floats in a place.
 RAC3 runs on it since 2026-12-17: on 11 levels the same behaviour traces and pictures as before, and with the original and this run one after
 the other at each call, 1.45 million `place` and `place_kept`, 750 `grid_move` from outside `place`, 30,000 walks of a group and 592
 `node_unlink` with the same memory after. `set_add`, `set_remove` and `blocks_take` / `blocks_free` on their own were not called there.
+
+### Transform counter
+
+A layout with native moby storage supplies `pose_count(m)` and
+`set_pose_count(m, value)` for the low half of the pose key. All three
+placement paths go through these functions. The default still accesses
+the EE halfword at `kMoves`. The signed saturating increment and the
+wrapping increment keep their own rules. The two accessor tests hide
+the offset from the placement code and check the same hashes.
