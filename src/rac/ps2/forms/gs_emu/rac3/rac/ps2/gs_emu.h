@@ -404,8 +404,13 @@ public:
     }
     // (host: another GS draws -- Deadlocked's DL_GS_CORE=engine, the engine's replica and core --) from now on every packet taken
     // for its register writes and transfers only, as gif_state_only: the local memory and the registers kept, no primitive made,
-    // no texture decoded. Off by default (nothing changes for a game that does not call it)
-    void set_state_only(bool on) { no_prims_ = on; }
+    // no texture decoded, and no vertex queued (nothing reads the queue then: gif_state_only's callers keep theirs). Off by default
+    // (nothing changes for a game that does not call it)
+    void set_state_only(bool on) {
+        no_prims_ = on;
+        no_queue_ = on;
+        queue_.clear();
+    }
     const uint64_t* regs() const { return regs_; }
     // (host, Deadlocked's state replica: a Gs of its own) the registers set as `r` holds them
     void set_regs(const uint64_t* r) { std::copy(r, r + 0x80, regs_); }
@@ -510,6 +515,7 @@ private:
     // VIF state
     uint32_t vif_cl_ = 1, vif_wl_ = 1;
     bool no_prims_ = false;   // (gif_state_only) the registers written, no primitive made
+    bool no_queue_ = false;   // (set_state_only) the vertex kicks skipped: no queue kept
     bool twin_kicks_ = false;  // (set_twin_kicks)
     void (*gif_out_)(const uint8_t*, uint32_t, bool, uint32_t) = nullptr;  // (set_gif_out)
     bool vu_kick_ = false;    // the GIF data being read comes from the VU1 (path 1)
