@@ -117,8 +117,8 @@ struct Router {
     std::thread thread;
 
     Router(Pmp p, Upnp u) : pmp(p), upnp(u) {
-        pmp_socket = UdpTransport::open(0, false);
-        ssdp_socket = UdpTransport::open(0, false);
+        pmp_socket = UdpTransport::open_local(0);
+        ssdp_socket = UdpTransport::open_local(0);
         CHECK(pmp_socket && ssdp_socket);
         http = socket(AF_INET, SOCK_STREAM, 0);
         sockaddr_in a;

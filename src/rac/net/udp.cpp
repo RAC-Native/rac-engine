@@ -132,7 +132,10 @@ Address from_sockaddr(const sockaddr_storage& ss) {
 
 }  // namespace
 
-std::unique_ptr<UdpTransport> UdpTransport::open(uint16_t port, bool ipv6, std::string* error) {
+std::unique_ptr<UdpTransport> UdpTransport::open(uint16_t port, bool ipv6, std::string* error) { return open_at(port, ipv6, false, error); }
+std::unique_ptr<UdpTransport> UdpTransport::open_local(uint16_t port, std::string* error) { return open_at(port, false, true, error); }
+
+std::unique_ptr<UdpTransport> UdpTransport::open_at(uint16_t port, bool ipv6, bool local, std::string* error) {
     auto fail = [&](const char* what) -> std::unique_ptr<UdpTransport> {
         if (error) *error = std::string(what) + ": " + last_error();
         return nullptr;
@@ -181,7 +184,7 @@ std::unique_ptr<UdpTransport> UdpTransport::open(uint16_t port, bool ipv6, std::
     } else {
         auto* s4 = reinterpret_cast<sockaddr_in*>(&ss);
         s4->sin_family = AF_INET;
-        s4->sin_addr.s_addr = htonl(INADDR_ANY);
+        s4->sin_addr.s_addr = htonl(local ? INADDR_LOOPBACK : INADDR_ANY);
         s4->sin_port = htons(port);
         len = sizeof(sockaddr_in);
     }
