@@ -38,7 +38,7 @@ src/rac/<module>/           one module per directory, <rac/<module>/...>, target
                               gs, gs_gpu                                                  GS replica's GPU core (rac2, Deadlocked)
                               content, script, edit                                       mods, scripts, the level editor's core
                               math, collision, anim, moby, level, scene, sound, movie     shared game code and native systems
-                              control, input, ui, skin, world, formats                    styles, menus, skins, the shared world, file formats
+                              control, settings, input, ui, skin, world, formats          styles, settings, menus, skins, the shared world, file formats
                               net                                                         online and LAN play (opt-in)
                               engine                                                      shared game code (stage D; a placeholder)
 tools/checks/game_names.py  no game names in the engine's code (comments left out; a game's gate runs it)
