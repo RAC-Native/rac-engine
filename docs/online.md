@@ -1208,7 +1208,7 @@ relayed without it and direct with it on either side; the port gone afterwards; 
 
 | | |
 |---|---|
-| Who can send to the port | anyone on the internet, while it is open. **`RelayTransport` drops them unanswered**: only the session's players (through the relay, or by an address proven with the pair's token) and the home network get through, from the moment a port is asked for until the session ends. Before this review they reached the Endpoint: a stranger who found the port got the game's name from a LAN query and could join with no code (reproduced with miniupnpd, now a test) |
+| Who can send to the port | anyone on the internet, while it is open. **`RelayTransport` drops them unanswered**: only the session's players (through the relay, or by an address proven with the pair's token) and the home network get through, from the moment a port is asked for until the session ends. Before this review they reached the Endpoint: a stranger who found the port got the game's name from a LAN query and could join with no code (reproduced with miniupnpd, now a test). IPv4 only, as the port is: public IPv6 is not filtered, so where a home's router lets IPv6 in, a stranger can still join by address, with this option on or off |
 | The code a stranger reaches | the first lines of `RelayTransport::receive`: size, magic, the peer and its token. At most 2,000 such datagrams a frame |
 | A flood at the port | costs the player bandwidth, as at any address known to someone; the code cannot prevent it. The router is asked for one port, not for the machine |
 | A crash, a power cut | ten minutes at most, then the router closes it; meanwhile nobody listens there. A normal exit removes it, waiting a second at most, also when the program ends with a game open |
