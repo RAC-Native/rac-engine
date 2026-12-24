@@ -331,6 +331,11 @@ private:
                 if (x == x1) break;
             }
             if (y == y1) break;
+            // A pose that spills the cell-list pointer needs the last pair
+            // of each row too. Other pose callbacks keep their existing argument.
+            if constexpr (requires { G::kPoseSavesCursor; }) {
+                if constexpr (G::kPoseSavesCursor) cursor += 8;
+            }
         }
         return true;
     }

@@ -71,7 +71,12 @@ uint32_t pose_stand_in(uint32_t key, int32_t count, uint32_t to) {
 
 template <class Base>
 struct Layout : Base {
-    static uint32_t pose(uint32_t m, int32_t count, uint32_t to, uint32_t) { return pose_stand_in(ee_read<uint32_t>(m + Base::kPoseKey), count, to); }
+    static constexpr bool kPoseSavesCursor = Base::kGame == 1;
+    inline static std::vector<uint32_t> cursors;
+    static uint32_t pose(uint32_t m, int32_t count, uint32_t to, uint32_t cursor) {
+        if constexpr (kPoseSavesCursor) cursors.push_back(cursor);
+        return pose_stand_in(ee_read<uint32_t>(m + Base::kPoseKey), count, to);
+    }
 };
 
 // Hide both offsets from the query code while keeping the same fixture,
@@ -358,10 +363,11 @@ int run(const char* image, uint32_t image_at, uint32_t cases, uint64_t seed) {
                                          {"triangles", tri_list, tri_size}, {"mesh list", kMeshList - 0x1000, 0x1000}, {"spr", 0x70000000u, 0x4000}};
     EeInterpreter ee;
     std::vector<std::pair<uint32_t, uint32_t>> log;
-    std::vector<std::array<uint32_t, 3>> poses, poses_mine;
+    std::vector<uint32_t> original_cursors;
     ee.set_write_log(&log);
     if (o.pose != 0)
         ee.set_hook(o.pose, [&](EeCpu& c) {
+            if constexpr (G::kPoseSavesCursor) original_cursors.push_back(c.r32(25));  // $t9 at the call
             pose_stand_in(ee_read<uint32_t>(c.r32(4) + G::kPoseKey), c.s32(5), c.r32(6));
             c.set32(7, 0x1234);
         });
@@ -405,6 +411,8 @@ int run(const char* image, uint32_t image_at, uint32_t cases, uint64_t seed) {
         State before, theirs;
         int32_t theirs_ret = 0;
         const uint32_t rec_at = with_rec ? kRec : 0;
+        original_cursors.clear();
+        G::cursors.clear();
         if (compare) {
             before = save(regions);
             log.clear();
@@ -452,6 +460,7 @@ int run(const char* image, uint32_t image_at, uint32_t cases, uint64_t seed) {
         ++compared;
         std::string why;
         if (ret != theirs_ret) why = " returns " + std::to_string(ret) + ", the original " + std::to_string(theirs_ret);
+        if (original_cursors != G::cursors) why += " different pose cursor ($t9)";
         for (size_t i = 0; i + 1 < regions.size(); ++i) {
             for (uint32_t b = 0; b < regions[i].size; b += 4) {
                 uint32_t x, y;

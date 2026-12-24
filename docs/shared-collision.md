@@ -94,3 +94,8 @@ the bounds tests. `sphere_mesh_from` accepts a similar source for the hero mesh.
 `contact_registers()` can refer to an existing set of persistent contact registers. `jointless` observes a primitive
 without a pose for the game's diagnostic. Neither hook is required. The collision test also runs a layout with
 the alternate sources and checks its results against the direct path.
+
+When the pose routine spills the original cell list cursor, set `kPoseSavesCursor` on the layout.
+The cursor advances by one eight-byte pair even at the last cell of a row. The collision test
+compares every cursor with the interpreter's $t9 at 0x2531e0. The game saves it at scratchpad +0x3710.
+Without this option existing pose callbacks receive their previous argument.
