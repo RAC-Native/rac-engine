@@ -6,7 +6,9 @@
 // generators read).
 //
 // The card: port 0, slot 0 is a virtual 8 MB PS2 card held in memory, optionally backed by a host directory (written through: each
-// write, mkdir and delete reaches the directory at once; its files are the files the game's code wrote, nothing added). No card
+// write, mkdir and delete reaches the directory at once; its files are the files the game's code wrote, nothing added). A file there
+// that cannot be read is shown with its size and reads as empty; it is tried again when opened, and until it is read, writing or
+// deleting it answers -5: the save on the host is never replaced from an empty one. A game's folder may be a link. No card
 // inserted: every call on it answers -10 (sceMcResNoCard). Port 1 never has a card.
 #pragma once
 
