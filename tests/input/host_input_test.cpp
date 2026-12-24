@@ -97,6 +97,39 @@ int main(int argc, char** argv) {
         const int n = frames_until_back(r, b, idle);
         check(n >= hi::Remapper::kTimeoutFrames && n < hi::Remapper::kTimeoutFrames + 10, "nothing pressed: cancelled after kTimeoutFrames");
     }
+    {  // the left stick's keys, one direction after the other: bound together at the end, or not at all
+        int stick = 0;
+        while (hi::remap_row(stick).count != 4 || hi::remap_row(stick).controls[0] != hi::PadControl::kLeftStickUp) ++stick;
+        const hi::Bindings before = hi::default_bindings();
+        const auto give = [&](hi::Remapper& r, hi::Bindings& b, std::initializer_list<int> keys) {
+            for (const int k : keys) {
+                hi::HostState press = idle;
+                press.keys[k] = true;
+                for (int i = 0; i < 3; ++i) r.frame(b, idle);
+                for (int i = 0; i < 3; ++i) r.frame(b, press);
+            }
+        };
+        std::vector<int> swapped;
+        for (const bool leave : {true, false}) {
+            hi::Bindings b = before;
+            hi::Remapper r;
+            r.begin(stick, kbm);
+            give(r, b, {hi::KEY_SPACE, hi::KEY_T});  // (both used by other controls, which would get the stick's keys)
+            check(r.step() == 2, "two of the stick's four keys given");
+            if (leave) r.cancel();
+            frames_until_back(r, b, idle);
+            check(r.take_result(&swapped) == hi::Remapper::Result::kCancelled && b.map == before.map && swapped.empty(),
+                  leave ? "left halfway: every binding as it was" : "the time run out halfway: every binding as it was");
+        }
+        hi::Bindings b = before, one_by_one = before;
+        hi::Remapper r;
+        r.begin(stick, kbm);
+        give(r, b, {hi::KEY_SPACE, hi::KEY_S, hi::KEY_W, hi::KEY_D});  // (its own keys among them, in another order)
+        int k = 0;
+        for (const int c : {hi::KEY_SPACE, hi::KEY_S, hi::KEY_W, hi::KEY_D}) hi::rebind(one_by_one, hi::remap_row(stick).controls[k++], kbm, hi::HostInput{hi::InputKind::kKey, c, 1});
+        check(r.take_result(&swapped) == hi::Remapper::Result::kDone && b.map == one_by_one.map && swapped.size() == 1,
+              "all four given: bound, the control that had Space told");
+    }
     {  // the pad's packet: Cross on the keyboard, the left stick pushed half by the pad
         hi::HostState st = idle;
         st.keys[hi::KEY_SPACE] = true;

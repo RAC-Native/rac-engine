@@ -258,6 +258,7 @@ private:
     float mouse_x_ = 0.0f, mouse_y_ = 0.0f;
     Result result_ = Result::kNone;
     std::vector<int> swapped_;
+    HostInput directions_[4];  // a group on the keyboard: the directions given so far, not bound yet
 };
 
 }  // namespace rac::host_input

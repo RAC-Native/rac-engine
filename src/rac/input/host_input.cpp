@@ -998,9 +998,11 @@ bool Remapper::frame(Bindings& b, const HostState& s) {
         done();
         return true;
     }
-    rebind(b, r.controls[step_], device_, in, &swapped_);  // a group's directions in turn: up, down, left, right
+    // a group's directions in turn: up, down, left, right; bound once all four are there, so that a cancel or the time running
+    // out on the way leaves the bindings as they were
+    directions_[step_] = in;
     if (++step_ == 4) {
-        done();
+        bind_group(directions_);
         return true;
     }
     armed_ = false;
