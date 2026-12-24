@@ -1182,7 +1182,7 @@ without an answer), then UPnP's Internet Gateway Device (multicast search on tha
   way). The two sides may settle on different ways, so a direct datagram is taken from any address the peer proved or told.
   Only public IPv4 addresses are probed, four at most, and a peer can change its list eight times: it cannot turn a player's
   machine on that player's own network, nor on anyone else for long.
-- **Peers from before it** (engine up to 0.1.25; rac1 0.9.0) drop CANDIDATES as a datagram that is not theirs. With one of them the
+- **Peers from before it** (engine up to 0.1.26; rac1 0.9.0) drop CANDIDATES as a datagram that is not theirs. With one of them the
   port still helps when the router keeps the port's number; otherwise the pair is as before.
 - **What a router sends is data from the network**: only an address of the home network that answers for itself is asked, no names,
   no redirects, answers up to 256 KB, and none of its text is sent back but the control path, checked.

@@ -53,6 +53,7 @@ SessionConfig LobbyModel::session_config(std::vector<std::string> names, const s
     c.endpoint.hello = config_.hello;
     c.endpoint.seed = config_.seed;
     c.endpoint.host_key = key;
+    c.endpoint.vet = config_.vet;
     c.local_names = std::move(names);
     c.local_looks = config_.local_looks;
     c.drop_in = config_.drop_in;
