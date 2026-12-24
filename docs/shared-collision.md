@@ -75,3 +75,11 @@ Not compared: the fourth lanes the originals leave with an old register's value 
 where RAC1's port follows it), the second word of a joint cache's key (nothing reads it), and queries so large that the originals run
 off the scratchpad (a segment of 250 level cells, a sphere or a capsule that reaches more than 128 chunks). Joint posing is a stand-in in the
 test: a game's own is its own to check. No game has run on it yet.
+
+### Moby words owned by the host
+
+A layout may supply `query_stamp(m)`, `set_query_stamp(m, value)` and
+`pose_key(m)`. All four grid queries use the first two, and the joint cache
+reads the whole key through the third. The default paths still read and
+write EE words at `kStamp` and read `kPoseKey`. The accessor test hides
+both offsets from the algorithms and checks the same query hash.

@@ -74,6 +74,19 @@ struct Layout : Base {
     static uint32_t pose(uint32_t m, int32_t count, uint32_t to, uint32_t) { return pose_stand_in(ee_read<uint32_t>(m + Base::kPoseKey), count, to); }
 };
 
+// Hide both offsets from the query code while keeping the same fixture,
+// including the joint cache and the hashes of all four kinds of grid query.
+template <class G>
+struct WithAccessors : G {
+    static uint32_t query_stamp(uint32_t m) { return ee_read<uint32_t>(m + G::kStamp); }
+    static void set_query_stamp(uint32_t m, uint32_t v) { ee_write<uint32_t>(m + G::kStamp, v); }
+    static uint32_t pose_key(uint32_t m) { return ee_read<uint32_t>(m + G::kPoseKey); }
+
+private:
+    using G::kStamp;
+    using G::kPoseKey;
+};
+
 struct Originals {
     uint32_t segment, sphere, capsule, mobys, mesh, pose, list_full, gp;
 };
@@ -280,10 +293,10 @@ uint64_t mix(uint64_t h, const void* p, size_t n) {
 constexpr uint64_t kExpected[5] = {0, 0x12a6eecbd7e7aac2ull, 0xbad61d7154337a0dull, 0xeba93a15e1d151daull, 0x144be04d3c3a395bull};
 constexpr uint32_t kCases = 4000;
 
-template <class B>
+template <class B, class Service = Layout<B>>
 int run(const char* image, uint32_t image_at, uint32_t cases, uint64_t seed) {
     using G = Layout<B>;
-    using C = col::Collide<G>;
+    using C = col::Collide<Service>;
     constexpr int kGame = G::kGame;
     constexpr const Originals& o = kOriginals[kGame];
     if (image != nullptr) {
@@ -460,6 +473,8 @@ int main(int argc, char** argv) {
     const uint64_t seed = argc > 5 ? std::strtoull(argv[5], nullptr, 10) : 1;
     init_memory();
     ps2fpu::enter_ee_rounding();  // (as the games run this code)
+    if (game == 1 && argc == 3 && std::strcmp(argv[2], "--accessors") == 0)
+        return run<col::Rac1, WithAccessors<Layout<col::Rac1>>>(nullptr, 0, cases, seed);
     switch (game) {
     case 1: return run<col::Rac1>(image, at, cases, seed);
     case 2: return run<col::Rac2>(image, at, cases, seed);

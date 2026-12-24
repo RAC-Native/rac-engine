@@ -251,6 +251,20 @@ public:
     }
 
 private:
+    // A native pool may own these words while the record in RAM is just its image.
+    static uint32_t query_stamp(uint32_t m) {
+        if constexpr (requires { G::query_stamp(m); }) return G::query_stamp(m);
+        else return detail::rw(m + G::kStamp);
+    }
+    static void set_query_stamp(uint32_t m, uint32_t value) {
+        if constexpr (requires { G::set_query_stamp(m, value); }) G::set_query_stamp(m, value);
+        else detail::ww(m + G::kStamp, value);
+    }
+    static uint32_t pose_key(uint32_t m) {
+        if constexpr (requires { G::pose_key(m); }) return G::pose_key(m);
+        else return detail::rw(m + G::kPoseKey);
+    }
+
     static constexpr int kGame = G::kGame;
     static constexpr bool kLists = kGame >= 2;
     static constexpr bool kJointMatrices = kGame == 4;  // a moby keeps its joints' matrices (+0x58): no posing, no cache
@@ -311,7 +325,7 @@ private:
                 from = detail::rw(m + 0x58);
             } else {
                 if (count == 0) return;
-                const uint32_t hit = G::at(G::kHit), key = detail::rw(m + G::kPoseKey);
+                const uint32_t hit = G::at(G::kHit), key = pose_key(m);
                 const uint32_t keys = detail::rw(hit + 8), positions = detail::rw(hit + 4);
                 for (uint32_t i = 0; i < 8; ++i) {
                     if (detail::rw(keys + i * 8) == key) {

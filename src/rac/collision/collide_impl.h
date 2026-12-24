@@ -326,8 +326,8 @@ int32_t Collide<G>::segment(const float start[3], const float end[3], uint32_t f
             const float t = vmin(vmax(hsum(mul3(sub3(cm, ps), sdir)), 0.0f), best);
             const L3 np = sub3(madds(add3(kZero, ps), seg, t), cm), nq = mul3(np, np);
             if (col == 0 || positive(qmadd(qmadd(qsub(nq.x, rr), 1.0f, nq.y), 1.0f, nq.z))) continue;
-            const uint32_t seen = rw(m + G::kStamp);
-            ww(m + G::kStamp, query);
+            const uint32_t seen = query_stamp(m);
+            set_query_stamp(m, query);
             if (seen == query) continue;
             const uint32_t count = kJointMatrices ? 1 : rh(col + ((flags & 4) == 0 ? 2u : 0u));
             const uint32_t vbytes = rw(col + 0xc);
@@ -570,13 +570,13 @@ int32_t Collide<G>::sphere(const float pos[3], float radius, uint32_t flags, uin
     const auto sixteenth = [](float v) { return static_cast<uint32_t>(ftoi0(v)) >> 14; };
     const bool whole = !out.full && each_moby(sixteenth(lo.x), sixteenth(lo.y), sixteenth(hi.x), sixteenth(hi.y), ignore, [&](uint32_t m, uint32_t cursor) {
         const uint32_t col = rw(m + G::kCollision);
-        if (rw(m + G::kStamp) == query || col == 0) return true;
+        if (query_stamp(m) == query || col == 0) return true;
         const L3 d0 = sub3(rl3(m), p), d = mul3(d0, d0);
         const float sr = qadd(r, rf(m + 0xc));
         if (positive(qmadd(qmadd(qsub(d.x, qmul(sr, sr)), 1.0f, d.y), 1.0f, d.z))) return true;
         const uint32_t count = kJointMatrices ? 1 : rh(col + ((flags & 4) == 0 ? 2u : 0u));
         const uint32_t vbytes = rw(col + 0xc);
-        ww(m + G::kStamp, query);
+        set_query_stamp(m, query);
         if (count != 0) {
             if (((flags & 2) == 0 ? 1u : 0u) == vbytes) return true;
             joints.pose(m, count, cursor);
@@ -801,7 +801,7 @@ int32_t Collide<G>::capsule(const float pos[3], float radius, float height, uint
     const bool whole = each_moby(sixteenth(lo.x), sixteenth(lo.y), sixteenth(hi.x), sixteenth(hi.y), ignore, [&](uint32_t m, uint32_t cursor) {
         // the bounding sphere: its distance in xy, then the heights
         const uint32_t col = rw(m + G::kCollision);
-        if (rw(m + G::kStamp) == query || col == 0) return true;
+        if (query_stamp(m) == query || col == 0) return true;
         const L3 cm = rl3(m);
         const float sr = qadd(r, rf(m + 0xc));
         const float below = qsub(qsub(qsub(cm.z, sr), p.z), h), above = qsub(qadd(cm.z, sr), p.z);
@@ -810,7 +810,7 @@ int32_t Collide<G>::capsule(const float pos[3], float radius, float height, uint
         if (static_cast<int64_t>((static_cast<uint64_t>(bits(above)) << 32) | bits(v5y)) <= 0 || !neg(below)) return true;
         const uint32_t count = kJointMatrices ? 1 : rh(col + ((flags & 4) == 0 ? 2u : 0u));
         const uint32_t vbytes = rw(col + 0xc);
-        ww(m + G::kStamp, query);
+        set_query_stamp(m, query);
         if (count != 0) {
             if (((flags & 2) == 0 ? 1u : 0u) == vbytes) return true;
             joints.pose(m, count, cursor);
@@ -946,11 +946,11 @@ int32_t Collide<G>::mobys_in_sphere(const float pos[3], float radius, uint32_t f
     const auto sixteenth = [](float v) { return static_cast<uint32_t>(ftoi0(v)) >> 4; };
     each_moby(sixteenth(lo.x), sixteenth(lo.y), sixteenth(hi.x), sixteenth(hi.y), ignore, [&](uint32_t m, uint32_t cursor) {
         const uint32_t col = rw(m + G::kCollision);
-        if (rw(m + G::kStamp) == query || col == 0) return true;
+        if (query_stamp(m) == query || col == 0) return true;
         const L3 d0 = sub3(rl3(m), p), d = mul3(d0, d0);
         const float sr = qadd(r, rf(m + 0xc));
         if (positive(qmadd(qmadd(qsub(d.x, qmul(sr, sr)), 1.0f, d.y), 1.0f, d.z))) return true;
-        ww(m + G::kStamp, query);
+        set_query_stamp(m, query);
         joints.pose(m, kJointMatrices ? 1 : rh(col + ((flags & 4) == 0 ? 2u : 0u)), cursor);
         const Place pl(m);
         const auto triangle_hit = [&](uint32_t t) {
