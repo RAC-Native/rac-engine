@@ -58,6 +58,8 @@ struct Motion {
     static float turn_towards(float& angle, int32_t dir, float target, float step);  // by at most `step`: what is left to go
 
     // --- springs: a speed, `to_go` the distance left; k pulls, damp brakes, vmax holds it (0: nothing)
+    // Also return the signed distance bound left in f0 by the first game.
+    static float spring_step_bound(float& speed, float to_go, float k, float damp, float vmax);
     static void spring_step(float& speed, float to_go, float k, float damp, float vmax);
     // v (a point, an angle) brought to the target by one; there once the rest is under a hundredth of vmax. What is left to go
     static float spring_to(float& v, float& speed, float target, float k, float damp, float vmax);

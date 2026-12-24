@@ -415,11 +415,13 @@ int main(int argc, char** argv) {
         ++functions;
         Random r{seed * 1000003 + k.at[g - 1]};
         int bad = 0;
+        const bool bound = original && g == 1 && std::strcmp(k.name, "spring_step") == 0;
         for (int n = 0; n < cases; ++n) {
             Call c;
             make(r, k, c, g);
             std::memcpy(before.data(), ee_ram_ptr(kSlots), before.size());
-            k.run(c, g);
+            if (bound) c.ret(m::Motion<1>::spring_step_bound(c.ref<float>(A), c.f[0], c.f[1], c.f[2], c.f[3]));
+            else k.run(c, g);
             std::memcpy(mine.data(), ee_ram_ptr(kSlots), mine.size());
             hash = mix(mix(hash, mine.data(), mine.size()), &c.result, 8);
             if (!original) continue;
@@ -452,7 +454,7 @@ int main(int argc, char** argv) {
             uint64_t ret = 0;
             if (k.res == 'i') ret = cpu.r32(2);
             else if (k.res == 'l') ret = cpu.gpr[2].lo;
-            else if (k.res == 'f') ret = m::vu::bits(cpu.fpr[0]);
+            else if (k.res == 'f' || bound) ret = m::vu::bits(cpu.fpr[0]);
             if (std::strcmp(k.name, "vec3_cross_ba") == 0) std::memcpy(&theirs[c.at(D) - kSlots + 12], &mine[c.at(D) - kSlots + 12], 4);  // (the register's)
             if (ret == c.result && mine == theirs) continue;
             if (++bad > 2) continue;

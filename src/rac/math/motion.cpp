@@ -253,12 +253,17 @@ float Motion<kGame>::turn_towards(float& angle, int32_t dir, float target, float
 // from RAC2 on the speed is held to the distance before the pull too
 template <int kGame>
 void Motion<kGame>::spring_step(float& speed, float to_go, float k, float damp, float vmax) {
+    spring_step_bound(speed, to_go, k, damp, vmax);
+}
+template <int kGame>
+float Motion<kGame>::spring_step_bound(float& speed, float to_go, float k, float damp, float vmax) {
     float v = speed;
     const float most = fpu::abs(to_go);
     if constexpr (kGame >= 2) v = within(v, most);
     v = add(v, sub(mul(k, to_go), mul(damp, v)));
     if (0.0f < vmax) v = within(v, vmax);
     speed = within(v, most);
+    return most < v ? most : neg(most);
 }
 template <int kGame>
 float Motion<kGame>::spring_to(float& v, float& speed, float target, float k, float damp, float vmax) {
