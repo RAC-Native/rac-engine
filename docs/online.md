@@ -562,8 +562,7 @@ both send first ("hole punching"); the plan adds that on top of the relay withou
    launcher can show "direct" or "relayed" per player.
 5. **STUN** in its standard form (RFC 8489) is not needed: the relay's view of the address is the same information. A game
    that wants to host on an open port can ask a relay "what is my public address and does my port answer" (a *REFLECT*
-   kind) to tell its players the address to type; UPnP / NAT-PMP port mapping on the host's router is a later extra (it is
-   often off).
+   kind) to tell its players the address to type; UPnP / NAT-PMP port mapping on the router: 9.33.
 6. **IPv6**: two players with global IPv6 addresses connect directly with no NAT; the relay offers its IPv6 address as a
    candidate too.
 
@@ -1156,6 +1155,55 @@ tick counter's readings vary on that console. What it means:
 - **The rule for the games**: a game on the Wii U hosts only LAN and local games. An internet game, through the directory or
   a relay, is hosted by a PC; the Wii U joins it. Adding a real source later (an IOSU call opened to the PPC, if one is found)
   changes only `random_bytes`.
+
+### 9.33 The game's port opened on the player's router (2026-12-24)
+
+Hole punching (9.15) leaves three kinds of pairs on the relay: a symmetric NAT with a port-restricted or another symmetric one.
+For players far from the relay that is a long detour. A home router can often be asked to open a port, and one open port, on
+either side, is enough for all three.
+
+| | needs | opens the way when |
+|---|---|---|
+| hole punching (9.15) | nothing | at most one of the two NATs is symmetric, and the other lets any port of a host in |
+| PCP, NAT-PMP, UPnP (this) | one of the two routers has it on, and a public address | always, whatever the other NAT is |
+| neither | | both players behind a provider's NAT (carrier-grade), or routers with all of it off: the relay, as before |
+
+`PortMapper` (`rac/net/portmap.h`) asks for it on a thread of its own: PCP, then NAT-PMP, at the default route's router (1.25 s
+without an answer), then UPnP's Internet Gateway Device (multicast search on that router's interface, 2 s; its description;
+`AddPortMapping`). `RelayTransport::set_port_mapping` uses it:
+
+- **When**: a host asks as soon as it has its code; a guest only when its first probing window (2 s) found nothing.
+- **What**: the game's own UDP port, to this machine, for ten minutes, renewed every five and removed when the session goes. The
+  same number outside when it is free; a port another machine has is left alone and a random high one asked for. A game that
+  crashes leaves it at most ten minutes. A router that opens ports only for good (UPnP error 725) is left as it is.
+- **An external address that is not public** (the provider's NAT, a second router) means the port helps nobody: not used, removed.
+- **Telling the peer**: *CANDIDATES* (14), from client to client inside a FORWARD, with the pair's token: the relay needs no change.
+  Probes then go there too, and 9.15's rules hold (nothing is trusted until the peer's Endpoint acknowledged a datagram sent that
+  way). The two sides may settle on different ways, so a direct datagram is taken from any address the peer proved or told.
+  Only public IPv4 addresses are probed, four at most, and a peer can change its list eight times: it cannot turn a player's
+  machine on that player's own network, nor on anyone else for long.
+- **Peers from before it** (engine up to 0.1.25; rac1 0.9.0) drop CANDIDATES as a datagram that is not theirs. With one of them the
+  port still helps when the router keeps the port's number; otherwise the pair is as before.
+- **What a router sends is data from the network**: only an address of the home network that answers for itself is asked, no names,
+  no redirects, answers up to 256 KB, and none of its text is sent back but the control path, checked.
+
+`LobbyConfig::port_mapping` (on) turns it off; `punching` off turns it off too. The Wii U has none of it. A game's log gets one line
+a player when the way changes (`LobbyModel::poll_log`, by `GameLobby` to the game's log), without addresses:
+
+```
+the way to Clank: direct (to the port open on the other player's router; this router: not asked; the other player's: port open)
+the way to Clank: relayed (no direct way found; this router: port not opened (UPnP: refused (606)); the other player's: nothing said)
+```
+
+Proof: `net_punch`: with a port open on the host's router, the guest's or both, all 16 pairs of NATs go direct and stay so; the
+reports; a peer that sends rubbish, private addresses or a new list all the time. `net_portmap`: a router of the test's own on
+127.0.0.1 for each protocol (opened, renewed, removed), and ones that refuse, have the port in use, open only for good, sit behind
+another NAT, answer rubbish or nothing; damaged answers under the sanitizers. By hand, two LANs behind Linux NATs with miniupnpd 2.3.4 as the
+router (UPnP, PCP), a relay between them, real processes: a symmetric NAT with a port-preserving one, and two symmetric ones,
+relayed without it and direct with it on either side; the port gone afterwards; the same with a peer of engine 0.1.25 on either end.
+
+Left: home routers of flesh and blood; Windows and macOS runs; IPv6 (two players with it need no NAT at all, only both firewalls
+opened by the same probes: CANDIDATES already carries any address, and older builds skip the kinds they do not know).
 
 ### Opt-in stream incarnations and staged transfers
 

@@ -5,6 +5,16 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## Next
+
+More players reach each other directly.
+
+- **net**: the game's UDP port opened on the player's own router (PCP, NAT-PMP, UPnP; docs/online.md 9.33), on a thread of its own,
+  for ten minutes at a time and removed at the end, so that the pairs hole punching cannot open do not stay on the relay. On through
+  a relay unless `LobbyConfig::port_mapping` (new) or `punching` is false; a router without it, or a Wii U: as before. Peers of
+  earlier engines still join. `GameLobby` writes to the game's log how each player is reached, direct or relayed, and why.
+  No game must change but its pin. Windows links iphlpapi (the engine's own CMake does it).
+
 ## 0.1.25 (2026-12-23)
 
 The occlusion's bodies shared with RAC2, ghosts on the GPU, and the fold on several processes.

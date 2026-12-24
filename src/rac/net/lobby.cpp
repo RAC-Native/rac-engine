@@ -65,6 +65,19 @@ std::vector<uint8_t> LobbyModel::envelope(const std::vector<uint8_t>& game, bool
     return s;
 }
 
+void LobbyModel::set_paths(RelayTransport& t, const Address& local) const {
+    t.set_punching(config_.punching);
+    if (!config_.punching || !config_.port_mapping) return;
+    if (config_.open_port)
+        t.set_port_mapping([open = config_.open_port, port = local.port] { return open(port); });
+    else if (local.family == Address::Family::kIpv4 || local.family == Address::Family::kIpv6)
+        t.set_port_mapping([port = local.port] {
+            PortMapConfig c;
+            c.port = port;
+            return open_port_mapper(c);
+        });
+}
+
 bool LobbyModel::host(const HostOptions& o, uint64_t now) {
 #if defined(__WIIU__)
     // (docs/online.md 9.32: the Wii U has no system random source, crypto.cpp: it hosts on the LAN and by address only, never a
@@ -90,8 +103,9 @@ bool LobbyModel::host(const HostOptions& o, uint64_t now) {
         if (at.family == Address::Family::kNone) {
             relay_problem_ = err.empty() ? "cannot resolve " + relay : err;
         } else {
+            const Address local = t->local_address();
             auto r = RelayTransport::host(std::move(t), at, config_.seed);
-            r->set_punching(config_.punching);
+            set_paths(*r, local);
             relay_t_ = r.get();
             t = std::move(r);
             host_relay_ = relay;
@@ -148,8 +162,9 @@ bool LobbyModel::join_code(std::string_view text, std::vector<std::string> names
         finish(LobbyEnd::Why::kCannotOpen);
         return true;
     }
+    const Address local = t->local_address();
     pending_ = RelayTransport::join(std::move(t), at, c.session, config_.seed);
-    pending_->set_punching(config_.punching);
+    set_paths(*pending_, local);
     relay_t_ = pending_.get();
     pending_names_ = std::move(names);
     pending_key_ = c.key;
@@ -286,6 +301,19 @@ bool LobbyModel::poll(SessionEvent& out) {
     if (events_.empty()) return false;
     out = std::move(events_.front());
     events_.pop_front();
+    return true;
+}
+
+bool LobbyModel::poll_log(std::string& line) {
+    RelayTransport::PathReport r;
+    if (!relay_t_ || !session_ || !relay_t_->poll_path(r)) return false;
+    std::string who = "a player";
+    for (const SessionPlayer& p : session_->roster().players)
+        if (p.member != session_->member() && session_->address_of(p.member) == r.peer) {
+            who = p.name;
+            break;
+        }
+    line = who + ": " + (r.direct ? "direct" : "relayed") + " (" + r.why + ")";
     return true;
 }
 

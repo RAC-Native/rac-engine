@@ -90,6 +90,9 @@ public:
     //   kSymmetric       a new mapping (a new port) for each destination, and only that destination gets in
     enum class Nat { kFullCone, kRestricted, kPortRestricted, kSymmetric };
     std::unique_ptr<Transport> create_behind_nat(Nat type);
+    // a port open for good on the router of the endpoint at `inside` (portmap.h's work): whoever sends there gets in, and is
+    // answered from it. Its public address
+    Address open_port(const Address& inside);
     uint64_t nat_dropped() const { return nat_dropped_; }  // datagrams a NAT kept out
     // no datagram between these two hosts (any port, both ways) while cut: a path that breaks
     void cut(const Address& a, const Address& b, bool cut);
@@ -129,6 +132,8 @@ private:
         uint32_t inside, outside;
         uint16_t next_port = 40000;
         std::vector<Mapping> mappings;
+        uint16_t open_port = 0;
+        std::vector<Address> through;   // who came in by it
     };
     std::vector<Router> routers_;
     std::vector<std::pair<uint32_t, uint32_t>> cuts_;

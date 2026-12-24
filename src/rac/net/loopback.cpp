@@ -54,6 +54,15 @@ uint32_t host_number(const Address& a) {
 }
 }  // namespace
 
+Address LoopbackNetwork::open_port(const Address& inside) {
+    for (Router& r : routers_) {
+        if (r.inside != host_number(inside)) continue;
+        r.open_port = 47100;
+        return Address::loopback(r.outside, r.open_port);
+    }
+    return {};
+}
+
 void LoopbackNetwork::cut(const Address& a, const Address& b, bool on) {
     const std::pair<uint32_t, uint32_t> k{std::min(host_number(a), host_number(b)), std::max(host_number(a), host_number(b))};
     cuts_.erase(std::remove(cuts_.begin(), cuts_.end(), k), cuts_.end());
@@ -68,6 +77,10 @@ void LoopbackNetwork::post(const Address& from_in, const Address& to_in, const u
         if (!routed) break;
         if (from.family != Address::Family::kLoopback || host_number(from) != r.inside) continue;
         if (to == broadcast()) return;  // (another network's broadcast does not cross the router)
+        if (std::find(r.through.begin(), r.through.end(), to) != r.through.end()) {
+            from = Address::loopback(r.outside, r.open_port);
+            break;
+        }
         Mapping* m = nullptr;
         for (Mapping& x : r.mappings)
             if (r.type != Nat::kSymmetric || x.dest == to) m = &x;
@@ -95,6 +108,11 @@ void LoopbackNetwork::post(const Address& from_in, const Address& to_in, const u
             return;
         }
         if (host_number(to) != r.outside) continue;
+        if (r.open_port != 0 && to.port == r.open_port) {
+            if (std::find(r.through.begin(), r.through.end(), from) == r.through.end()) r.through.push_back(from);
+            to = Address::loopback(r.inside);
+            break;
+        }
         const Mapping* m = nullptr;
         for (const Mapping& x : r.mappings)
             if (x.port == to.port) m = &x;

@@ -428,6 +428,7 @@ void GameLobby::frame() {
         else join_code_now();
     }
     lobby->update(now_us());
+    for (std::string line; lobby->poll_log(line);) say("the way to " + line);
     directory_frame();
     // (refused by a running game for its level, this machine went there: the same join again. The refusal ends the session
     // inside the game's play, which drives it, so the lobby may still say running with its session ended)

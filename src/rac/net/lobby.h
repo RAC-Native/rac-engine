@@ -38,6 +38,10 @@ struct LobbyConfig {
     std::vector<std::string> local_looks;  // this machine's players' looks (SessionConfig::local_looks)
     bool drop_in = false;  // the sessions offer engine.drop_in (SessionConfig::drop_in: join, or host, a running game)
     bool punching = true;  // through a relay, hole punching for a direct path (relay.h; online.md 9.15). false: relayed only
+    // with punching: this machine's game port opened on the player's router when it can be (portmap.h; online.md 9.33).
+    // false: the router is not asked
+    bool port_mapping = true;
+    std::function<std::unique_ptr<PortMapper>(uint16_t port)> open_port;  // empty: open_port_mapper, over UDP only
 };
 
 struct HostOptions {
@@ -113,6 +117,8 @@ public:
     // until kRunning: the session's update and events (game messages and departures come out of poll); after, rows only
     void update(uint64_t now_us);
     bool poll(SessionEvent& out);
+    // a line each time the way to a player through the relay's session changes: direct or relayed, and why (running too)
+    bool poll_log(std::string& line);
 
     LobbyState state() const { return state_; }
     const LobbyEnd& end() const { return end_; }
@@ -133,6 +139,7 @@ public:
 private:
     void finish(LobbyEnd::Why why, Reason reason = Reason::kNone, std::string detail = {});
     void rebuild_rows();
+    void set_paths(RelayTransport& t, const Address& local) const;
     SessionConfig session_config(std::vector<std::string> names, const std::optional<HostKey>& key = std::nullopt) const;
     std::vector<uint8_t> envelope(const std::vector<uint8_t>& game, bool pause) const;
 

@@ -29,6 +29,9 @@
 //   PROBE    (10)  client -> client: u32 from id, u32 to id, u64 token     (both send: each opens its own NAT)
 //   PROBEACK (11)  client -> client: the same                               (the path works: send direct)
 //   DIRECT   (12)  client -> client: u32 from id, the datagram
+//   CANDIDATES(14) client -> client, inside a FORWARD: u64 token, u8 count, each an address as in PEER: where the sender's
+//                  router takes datagrams for it (its open port: portmap.h). Probed like the address the relay saw; a client
+//                  from before it hands it to its Endpoint, which drops it (not its magic), and a relay sees one more forward
 // The token (SipHash of the relay's secret, the session and the pair) proves a probe comes from the peer the relay
 // introduced, but whoever sees one can send it again from elsewhere. So an answered probe moves only one datagram in four to
 // the direct path; the rest follow once the peer's Endpoint has acknowledged one that went that way, and the relay takes over
@@ -38,12 +41,15 @@
 // codes is not answered for the rest of the minute. Answers are smaller than the padded requests, and a forward is one
 // datagram for one, so the relay amplifies nothing.
 #include <cstdint>
+#include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
+#include "portmap.h"
 #include "transport.h"
 
 namespace rac::net {
@@ -76,6 +82,17 @@ public:
     uint64_t fallbacks() const { return fallbacks_; }
     Address peer_public_address(const Address& peer) const;  // as the relay reported it (tests)
 
+    // this machine's port opened on its router (portmap.h; online.md 9.33): `open` is called once the relay answered (a host),
+    // or once hole punching alone has not found a path (a guest: then its router is asked for nothing it does not need)
+    void set_port_mapping(std::function<std::unique_ptr<PortMapper>()> open) { open_mapper_ = std::move(open); }
+    // how a peer is reached, each time it changes, and why: for the log (no address in it)
+    struct PathReport {
+        Address peer;
+        bool direct = false;
+        std::string why;
+    };
+    bool poll_path(PathReport& out);
+
 private:
     enum class State { kStarting, kReady, kFailed };
     struct Peer {
@@ -90,9 +107,21 @@ private:
         uint64_t rest_until = 0;  // a path broke or proved nothing: no probe is listened to before this
         uint64_t asked = 0, probing_since = 0, last_probe = 0;
         uint64_t last_arrived = 0;  // by the direct path
+        Address reported;           // the relay's report
+        std::vector<Address> candidates;  // the peer's own open ports, as it says
+        std::vector<Address> heard;       // where its probes came from: the two sides may choose different ways
+        int changes = 0;                  // of candidates (each starts a probing window: bounded)
+        uint64_t told = 0;                // ours sent to it
+        bool window_said = false;         // this window's end is reported
+        std::string said;
     };
+    bool knows(const Peer& p, const Address& a) const;
+    void tell(uint32_t id, Peer& p);
+    void on_candidates(Peer& p, const uint8_t* data, size_t size);
+    void update_mapping(uint64_t now);
+    void report(uint32_t id, Peer& p, bool direct);
     void ask(uint32_t peer);
-    void probe(uint32_t peer, Peer& p, uint8_t kind);
+    void probe(uint32_t peer, Peer& p, uint8_t kind, const Address& to);
     void punch(uint64_t now);
     RelayTransport(std::unique_ptr<Transport> inner, const Address& relay, bool host, uint32_t code, uint64_t seed);
     void request();
@@ -110,6 +139,12 @@ private:
     bool refused_ = false;
     std::map<uint32_t, Peer> peers_;
     uint64_t fallbacks_ = 0;
+    std::function<std::unique_ptr<PortMapper>()> open_mapper_;
+    std::unique_ptr<PortMapper> mapper_;
+    bool map_wanted_ = false;
+    Address open_port_;          // on this machine's router, once open
+    std::string mapping_said_;   // the mapper's detail
+    std::deque<PathReport> reports_;
 };
 
 struct RelayConfig {

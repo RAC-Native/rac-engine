@@ -14,7 +14,7 @@ namespace {
 
 enum : uint8_t {
     kRegister = 1, kRegistered = 2, kJoin = 3, kJoined = 4, kNoJoin = 5, kForward = 6, kDeliver = 7,
-    kPeerInfo = 8, kPeer = 9, kProbe = 10, kProbeAck = 11, kDirect = 12, kChallenge = 13,
+    kPeerInfo = 8, kPeer = 9, kProbe = 10, kProbeAck = 11, kDirect = 12, kChallenge = 13, kCandidates = 14,
 };
 constexpr size_t kRequestSize = 256;
 constexpr uint64_t kCookieBucketUs = 10'000'000, kMinuteUs = 60'000'000;
@@ -26,6 +26,9 @@ constexpr uint64_t kRetryUs = 250'000, kKeepaliveUs = 5'000'000, kGiveUpUs = 10'
 constexpr uint64_t kProbeEveryUs = 100'000, kProbeWindowUs = 2'000'000, kProbeAgainUs = 30'000'000;
 constexpr uint32_t kTryEvery = 4;  // until a direct path is proven, one datagram in this many goes there
 constexpr uint64_t kDirectKeepaliveUs = 1'000'000, kDirectSilentUs = 3'000'000, kAskAgainUs = 1'000'000;
+constexpr uint64_t kTellEveryUs = 500'000;  // in a probing window
+constexpr size_t kMaxCandidates = 4, kMaxHeard = 4;
+constexpr int kMaxCandidateChanges = 8;
 
 void write_address(Writer& w, const Address& a) {
     w.u8(static_cast<uint8_t>(a.family));
@@ -142,7 +145,7 @@ void RelayTransport::ask(uint32_t peer) {
     inner_->send(relay_, buf.data(), buf.size());
 }
 
-void RelayTransport::probe(uint32_t peer, Peer& p, uint8_t kind) {
+void RelayTransport::probe(uint32_t peer, Peer& p, uint8_t kind, const Address& to) {
     std::vector<uint8_t> buf;
     Writer w(buf);
     w.u32(kRelayMagic);
@@ -150,11 +153,102 @@ void RelayTransport::probe(uint32_t peer, Peer& p, uint8_t kind) {
     w.u32(id_);
     w.u32(peer);
     w.u64(p.token);
-    inner_->send(p.address, buf.data(), buf.size());
+    inner_->send(to, buf.data(), buf.size());
     if (kind == kProbe) p.last_probe = now_;
 }
 
+bool RelayTransport::knows(const Peer& p, const Address& a) const {
+    return a == p.address || std::find(p.candidates.begin(), p.candidates.end(), a) != p.candidates.end() ||
+           std::find(p.heard.begin(), p.heard.end(), a) != p.heard.end();
+}
+
+void RelayTransport::tell(uint32_t id, Peer& p) {
+    p.told = now_;
+    std::vector<uint8_t> buf;
+    Writer w(buf);
+    w.u32(kRelayMagic);
+    w.u8(kForward);
+    w.u32(id);
+    w.u32(kRelayMagic);
+    w.u8(kCandidates);
+    w.u64(p.token);
+    w.u8(1);
+    write_address(w, open_port_);
+    inner_->send(relay_, buf.data(), buf.size());
+}
+
+void RelayTransport::on_candidates(Peer& p, const uint8_t* data, size_t size) {
+    Reader r(data, size);
+    r.skip(5);  // (magic, kind)
+    if (r.u64() != p.token || !p.info || !r.ok()) return;
+    std::vector<Address> found;
+    for (int n = r.u8(); n > 0 && found.size() < kMaxCandidates; --n) {
+        const Address a = read_address(r);
+        if (!r.ok()) return;
+        // (public addresses only: a peer does not get to choose what is probed inside this player's home. A kind of address
+        // this build does not know is a later build's)
+        const bool simulated = a.family == Address::Family::kLoopback && inner_->local_address().family == a.family;
+        if ((a.is_public() || simulated) && a.port != 0) found.push_back(a);
+    }
+    if (found.empty() || found == p.candidates || p.changes >= kMaxCandidateChanges) return;
+    ++p.changes;
+    p.candidates = std::move(found);
+    if (p.direct) return;
+    p.probing_since = now_;
+    p.last_probe = 0;
+    p.window_said = false;
+}
+
+void RelayTransport::update_mapping(uint64_t now) {
+    if (!mapper_) {
+        if (!open_mapper_ || !(host_ || map_wanted_)) return;
+        mapper_ = open_mapper_();
+        open_mapper_ = nullptr;
+        if (!mapper_) return;
+    }
+    PortMapResult r = mapper_->result();
+    mapping_said_ = std::move(r.detail);
+    const Address at = r.state == PortMapResult::State::kOpen ? r.external : Address{};
+    if (at == open_port_) return;
+    open_port_ = at;
+    if (!at.valid()) return;
+    for (auto& [id, p] : peers_) {
+        if (!p.info || p.direct) continue;
+        p.told = 0;
+        p.probing_since = now;
+        p.last_probe = 0;
+        p.window_said = false;
+    }
+}
+
+void RelayTransport::report(uint32_t id, Peer& p, bool direct) {
+    std::string why;
+    if (direct) {
+        const bool theirs = p.address != p.reported && std::find(p.candidates.begin(), p.candidates.end(), p.address) != p.candidates.end();
+        why = theirs ? "to the port open on the other player's router" : open_port_.valid() ? "hole punching or this router's open port" : "hole punching";
+    } else {
+        why = "no direct way found";
+    }
+    why += "; this router: ";
+    if (open_port_.valid()) why += "port open (" + mapping_said_ + ")";
+    else if (mapper_) why += mapping_said_.empty() ? "still asking it" : "port not opened (" + mapping_said_ + ")";
+    else why += "not asked";
+    why += p.candidates.empty() ? "; the other player's: nothing said" : "; the other player's: port open";
+    std::string all = (direct ? "d" : "r") + why;
+    if (all == p.said) return;
+    p.said = std::move(all);
+    if (reports_.size() < 64) reports_.push_back({Address::relay(id), direct, std::move(why)});
+}
+
+bool RelayTransport::poll_path(PathReport& out) {
+    if (reports_.empty()) return false;
+    out = std::move(reports_.front());
+    reports_.pop_front();
+    return true;
+}
+
 void RelayTransport::punch(uint64_t now) {
+    update_mapping(now);
     for (auto& [id, p] : peers_) {
         if (!p.info) {
             if (p.asked && now - p.asked >= kAskAgainUs) ask(id);
@@ -167,13 +261,30 @@ void RelayTransport::punch(uint64_t now) {
                 p.direct = p.proven = false;
                 p.probing_since = now;
                 p.last_probe = 0;
+                p.window_said = false;
             } else if (now - p.last_probe >= kDirectKeepaliveUs) {
-                probe(id, p, kProbe);
+                probe(id, p, kProbe, p.address);
             }
             continue;
         }
-        if (now - p.probing_since >= kProbeAgainUs) p.probing_since = now;
-        if (now - p.probing_since < kProbeWindowUs && now - p.last_probe >= kProbeEveryUs) probe(id, p, kProbe);
+        if (now - p.probing_since >= kProbeAgainUs) p.probing_since = now, p.window_said = false;
+        if (now - p.probing_since >= kProbeWindowUs) {
+            map_wanted_ = true;
+            // (said once the router's answer is known too)
+            if (!p.window_said && !open_mapper_ && (!mapper_ || mapper_->result().state != PortMapResult::State::kSearching)) {
+                p.window_said = true;
+                report(id, p, false);
+            }
+            continue;
+        }
+        if (open_port_.valid() && (p.told == 0 || now - p.told >= kTellEveryUs)) tell(id, p);
+        if (now - p.last_probe < kProbeEveryUs) continue;
+        probe(id, p, kProbe, p.address);
+        if (p.candidates.empty()) continue;
+        for (const Address& a : p.candidates)
+            if (a != p.address) probe(id, p, kProbe, a);
+        // (the peer's probes from its open port do not hide where the relay saw it)
+        if (p.reported != p.address) probe(id, p, kProbe, p.reported);
     }
 }
 
@@ -192,8 +303,10 @@ void RelayTransport::arrived(const Address& to, uint32_t path) {
     if (path == 0 || to.family != Address::Family::kRelay || it == peers_.end()) return;
     Peer& p = it->second;
     if (!p.direct || path != p.path) return;  // (an earlier try's)
-    p.proven = true;
     p.last_arrived = now_;
+    if (p.proven) return;
+    p.proven = true;
+    report(relay_id(to), p, true);
 }
 
 size_t RelayTransport::direct_peers() const {
@@ -256,7 +369,7 @@ int RelayTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
             if (!r.ok() || it == peers_.end() || !it->second.info) continue;
             Peer& p = it->second;
             if (kind == kDirect) {
-                if (src != p.address) continue;
+                if (!knows(p, src)) continue;
                 from = Address::relay(peer);
                 const size_t size = std::min(r.left(), capacity);
                 if (size) std::memcpy(buf, r.cursor(), size);
@@ -266,10 +379,14 @@ int RelayTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
             const uint64_t token = r.u64();
             if ((kind != kProbe && kind != kProbeAck) || !r.ok() || to != id_ || token != p.token) continue;
             if (p.direct) {  // (a keepalive; a path in use stays where it is)
-                if (kind == kProbe && src == p.address) probe(peer, p, kProbeAck);
+                if (kind == kProbe && knows(p, src)) probe(peer, p, kProbeAck, src);
                 continue;
             }
             if (now_ < p.rest_until) continue;
+            if (std::find(p.heard.begin(), p.heard.end(), src) == p.heard.end()) {
+                if (p.heard.size() >= kMaxHeard) p.heard.erase(p.heard.begin());
+                p.heard.push_back(src);
+            }
             p.address = src;  // (where it really comes from: right even when its NAT gave us another port to send to)
             if (kind == kProbeAck) {
                 p.direct = true;
@@ -278,8 +395,8 @@ int RelayTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
                 p.last_arrived = now_;  // (from here it has 3 s to prove itself)
                 continue;
             }
-            probe(peer, p, kProbeAck);
-            if (now_ - p.probing_since >= kProbeWindowUs) p.probing_since = now_;  // (it tries now: so does this side)
+            probe(peer, p, kProbeAck, src);
+            if (now_ - p.probing_since >= kProbeWindowUs) p.probing_since = now_, p.window_said = false;  // (it tries now: so does this side)
             continue;
         }
         if (kind == kDeliver) {
@@ -289,6 +406,11 @@ int RelayTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
             if (punching_) {
                 Peer& p = peers_[id];
                 if (!p.info && !p.asked) ask(id);
+                Reader inside(r.cursor(), r.left());
+                if (inside.u32() == kRelayMagic && inside.u8() == kCandidates && inside.ok()) {
+                    on_candidates(p, r.cursor(), r.left());
+                    continue;
+                }
             }
             from = Address::relay(id);
             const size_t size = std::min(r.left(), capacity);
@@ -303,7 +425,7 @@ int RelayTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
             Peer& p = peers_[id];
             if (p.info && p.direct) continue;  // (a path already works)
             p.info = true;
-            p.address = at;
+            p.address = p.reported = at;
             p.token = token;
             p.probing_since = now_;
             p.last_probe = 0;
