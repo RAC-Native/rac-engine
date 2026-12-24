@@ -1175,7 +1175,9 @@ without an answer), then UPnP's Internet Gateway Device (multicast search on tha
 - **When**: a host asks as soon as it has its code; a guest only when its first probing window (2 s) found nothing.
 - **What**: the game's own UDP port, to this machine, for ten minutes, renewed every five and removed when the session goes. The
   same number outside when it is free; a port another machine has is left alone and a random high one asked for. A game that
-  crashes leaves it at most ten minutes. A router that opens ports only for good (UPnP error 725) is left as it is.
+  crashes leaves it at most ten minutes. A router that opens ports only for good (UPnP error 725), ignores the time, or gives more
+  than asked is not used.
+- **Only when the player turns it on**: `LobbyConfig::port_mapping` is off, and each game has a switch for it ("The setting" below).
 - **An external address that is not public** (the provider's NAT, a second router) means the port helps nobody: not used, removed.
 - **Telling the peer**: *CANDIDATES* (14), from client to client inside a FORWARD, with the pair's token: the relay needs no change.
   Probes then go there too, and 9.15's rules hold (nothing is trusted until the peer's Endpoint acknowledged a datagram sent that
@@ -1184,10 +1186,10 @@ without an answer), then UPnP's Internet Gateway Device (multicast search on tha
   machine on that player's own network, nor on anyone else for long.
 - **Peers from before it** (engine up to 0.1.26; rac1 0.9.0) drop CANDIDATES as a datagram that is not theirs. With one of them the
   port still helps when the router keeps the port's number; otherwise the pair is as before.
-- **What a router sends is data from the network**: only an address of the home network that answers for itself is asked, no names,
-  no redirects, answers up to 256 KB, and none of its text is sent back but the control path, checked.
+- **What a router sends is data from the network**: only the default route's router is asked, no names, no redirects, answers up to
+  256 KB, and none of its text is sent back but the control path, checked.
 
-`LobbyConfig::port_mapping` (on) turns it off; `punching` off turns it off too. The Wii U has none of it. A game's log gets one line
+`punching` off turns it off too. The Wii U has none of it. A game's log gets one line
 a player when the way changes (`LobbyModel::poll_log`, by `GameLobby` to the game's log), without addresses:
 
 ```
@@ -1201,6 +1203,34 @@ reports; a peer that sends rubbish, private addresses or a new list all the time
 another NAT, answer rubbish or nothing; damaged answers under the sanitizers. By hand, two LANs behind Linux NATs with miniupnpd 2.3.4 as the
 router (UPnP, PCP), a relay between them, real processes: a symmetric NAT with a port-preserving one, and two symmetric ones,
 relayed without it and direct with it on either side; the port gone afterwards; the same with a peer of engine 0.1.25 on either end.
+
+**Security (reviewed 2026-12-24).** What the open port adds, and what stands in front of it:
+
+| | |
+|---|---|
+| Who can send to the port | anyone on the internet, while it is open. **`RelayTransport` drops them unanswered**: only the session's players (through the relay, or by an address proven with the pair's token) and the home network get through, from the moment a port is asked for until the session ends. Before this review they reached the Endpoint: a stranger who found the port got the game's name from a LAN query and could join with no code (reproduced with miniupnpd, now a test) |
+| The code a stranger reaches | the first lines of `RelayTransport::receive`: size, magic, the peer and its token. At most 2,000 such datagrams a frame |
+| A flood at the port | costs the player bandwidth, as at any address known to someone; the code cannot prevent it. The router is asked for one port, not for the machine |
+| A crash, a power cut | ten minutes at most, then the router closes it; meanwhile nobody listens there. A normal exit removes it, waiting a second at most, also when the program ends with a game open |
+| This machine's address changes, a VPN is turned on | not renewed: gone within ten minutes. With a VPN on from the start the home's router is never asked, which would tell the players the address the VPN hides; where the VPN has a gateway of its own (OpenVPN), that one is asked, as the way out |
+| Ports the player or another program opened | never replaced or removed: another number is asked for |
+| A hostile device at home | it is not listened to unless it is the default route's router. One that takes the router's place (ARP) sees all of the home's traffic anyway: here it can lie about the port, which leaves the game on the relay, or have a player's machine send a few 21-byte probes to an address it names |
+| A hostile router answer | bounded and checked (`net_portmap`: 40,000 damaged ones under the sanitizers); an error in the thread ends the mapping, not the game |
+| The other players | learn the public address, as they do from the relay since 9.15 |
+
+What it cannot do: tell a game's port from another's for whoever scans the internet. It answers nothing, so they see a filtered port.
+A player who opened a port by hand to be joined by address leaves the setting off: with it on, those joins are dropped.
+
+**The setting.** Each game shows it in its online settings, off until chosen, kept with the other online choices, applied at once
+(`LobbyModel::set_port_mapping`) and never turned on by an update or by a host for its guests:
+
+- EN: *Open Router Port (UPnP)*: "While you play online, asks your router to open one port for the game, so you can connect directly to more
+  players. Closes it when you stop. Off: some games go through the relay server and may lag."
+- IT: *Apri porta sul router (UPnP)*: "Mentre giochi online chiede al router di aprire una porta per il gioco, per collegarti direttamente
+  a più giocatori. La chiude quando smetti. Disattivata: alcune partite passano dal server e possono avere più ritardo."
+
+One of the two players having it on is enough. Off is the default because a player's router is not the game's to change unasked,
+and because without it the game works as before.
 
 Left: home routers of flesh and blood; Windows and macOS runs; IPv6 (two players with it need no NAT at all, only both firewalls
 opened by the same probes: CANDIDATES already carries any address, and older builds skip the kinds they do not know).

@@ -386,7 +386,7 @@ Address default_gateway() {
     }
     return {};
 #else
-    // (Linux; Android keeps the file from apps: no gateway then, UPnP still asks by multicast)
+    // (Linux; Android keeps the file from apps: no gateway then, and no port)
     std::FILE* f = std::fopen("/proc/net/route", "r");
     if (f == nullptr) return {};
     char line[256];
@@ -432,10 +432,6 @@ struct Closing {
     }
     static Closing& all() {
         static Closing* const c = new Closing;  // (never destroyed: a thread may outlive the statics)
-        struct AtExit {
-            ~AtExit() { all().wait(milliseconds(1'000)); }
-        };
-        static const AtExit at_exit;
         return *c;
     }
 };
@@ -482,7 +478,7 @@ private:
     void say(PortMapResult::State s) {
         PortMapResult r;
         r.state = s;
-        if (s == PortMapResult::State::kOpen) r.external = external_, r.detail = how_;
+        if (s == PortMapResult::State::kOpen) r.external = external_, r.router = router_, r.detail = how_;
         else r.detail = why_;
         const std::lock_guard lock(mutex_);
         result_ = std::move(r);
@@ -504,9 +500,22 @@ private:
     void search() {
         why_.clear();
         const Address route = config_.gateway.valid() ? config_.gateway : default_gateway();
+        if (!config_.gateway.valid() && !config_.ssdp.valid() && !(route.valid() && on_the_way(route))) {
+            // (no router of its own on the way out: a VPN, whose user would be given away by the home's address, or no network)
+            because("the internet is not reached through a home router");
+            say(PortMapResult::State::kNone);
+            return;
+        }
         open_ = (route.valid() && try_pcp(route)) || (!closing_ && try_upnp(route));
         if (why_.empty()) because("no router answered");
         say(open_ ? PortMapResult::State::kOpen : PortMapResult::State::kNone);
+    }
+
+    // whether this machine reaches the internet from the address it has on the router's side
+    static bool on_the_way(Address router) {
+        router.port = 9;
+        const Address inside = local_towards(router), out = local_towards(Address::ipv4(8, 8, 8, 8, 9));  // (nothing is sent)
+        return inside.valid() && same_host(inside, out);
     }
 
     // --- PCP and NAT-PMP: one datagram each way, to the router's port 5351 ---
@@ -536,6 +545,14 @@ private:
         std::memcpy(p + 12, a.bytes, 4);
     }
 
+    // the router opened it (or closed it, lease 0); for longer than asked is not what a crash may leave behind
+    bool granted(uint32_t seconds, uint32_t lease) {
+        granted_ = lease != 0;
+        too_long_ = seconds > lease;
+        lease_ = std::max(std::min(seconds, lease), std::min(kMinLease, config_.lease_s));
+        return !too_long_;
+    }
+
     Pcp pcp(const Address& router, uint32_t lease) {
         Socket s(SOCK_DGRAM);
         if (!s || s.connect_to(router) != 0) return Pcp::kSilent;
@@ -557,9 +574,8 @@ private:
             if (n < 60 || std::memcmp(a + 24, nonce_, sizeof nonce_) != 0 || a[36] != 17 || get16(a + 40) != config_.port) return false;
             static const uint8_t v4[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
             const bool ok = std::memcmp(a + 44, v4, 12) == 0 && take(get16(a + 42), a + 56);
-            lease_ = std::min(std::max(get32(a + 4), kMinLease), config_.lease_s);
             if (!ok) private_outside_ = true;
-            return r = ok ? Pcp::kOpen : Pcp::kRefused, true;
+            return r = granted(get32(a + 4), lease) && ok ? Pcp::kOpen : Pcp::kRefused, true;
         });
         return r;
     }
@@ -594,8 +610,7 @@ private:
             if (n < 4 || a[0] != 0 || a[1] != 129) return false;
             if (get16(a + 2) != 0) return r = Pcp::kRefused, true;
             if (n < 16 || get16(a + 8) != config_.port) return false;
-            if (lease != 0) lease_ = std::min(std::max(get32(a + 12), kMinLease), config_.lease_s);
-            return r = lease == 0 || take(get16(a + 10), ip) ? Pcp::kOpen : Pcp::kRefused, true;
+            return r = lease == 0 || (granted(get32(a + 12), lease) && take(get16(a + 10), ip)) ? Pcp::kOpen : Pcp::kRefused, true;
         });
         return r;
     }
@@ -605,6 +620,7 @@ private:
         if (!crypto::random_bytes(nonce_, sizeof nonce_)) return false;
         private_outside_ = false;
         const auto use = [&](const char* name, Pcp (Mapping::*request)(const Address&, uint32_t)) {
+            granted_ = too_long_ = false;
             remove_ = [this, router, request] {  // (set before asking: an answer that got lost may have opened it)
                 removing_ = true;
                 (this->*request)(router, 0);
@@ -613,11 +629,15 @@ private:
             const Pcp r = (this->*request)(router, config_.lease_s);
             if (r == Pcp::kOpen) {
                 how_ = name;
-                renew_ = [this, router, request] { return open_ = (this->*request)(router, config_.lease_s) == Pcp::kOpen; };
+                router_ = router;
+                renew_ = [this, router, request] {
+                    if (!config_.gateway.valid() && !on_the_way(router)) return false;  // (a VPN since then)
+                    return open_ = (this->*request)(router, config_.lease_s) == Pcp::kOpen;
+                };
                 return r;
             }
-            if (r == Pcp::kRefused) because(std::string(name) + (private_outside_ ? ": " + std::string(kBehindAnother) : ": refused"));
-            if (r == Pcp::kRefused && private_outside_ && request == &Mapping::pcp) remove_();
+            if (r == Pcp::kRefused) because(std::string(name) + (private_outside_ ? ": " + std::string(kBehindAnother) : too_long_ ? ": opens ports for longer than asked" : ": refused"));
+            if (r == Pcp::kRefused && granted_) remove_();
             if (r != Pcp::kSilent || !closing_) remove_ = nullptr;
             return r;
         };
@@ -739,9 +759,9 @@ private:
             const auto n = recvfrom(s.s, buf, sizeof buf, 0, reinterpret_cast<sockaddr*>(&from), &len);
             Url u;
             if (n <= 0 || !portmap::parse_ssdp({buf, static_cast<size_t>(n)}, u)) continue;
-            // only a machine of the home network, and only its own page
+            // only the router (another device could say it is one), and only its own page
             const Address sender = from_sockaddr(from);
-            if (!same_host(sender, u.host) || !(sender.is_private() || (config_.ssdp.valid() && same_host(sender, config_.ssdp)))) continue;
+            if (!same_host(sender, u.host) || !same_host(sender, config_.ssdp.valid() ? config_.ssdp : route)) continue;
             if (std::any_of(found.begin(), found.end(), [&](const Url& f) { return f.host == u.host && f.path == u.path; })) continue;
             found.push_back(std::move(u));
             end = std::min(end, in(250));  // (another router's answer: little later)
@@ -749,7 +769,8 @@ private:
         return found;
     }
 
-    bool upnp_open(const portmap::Service& s, const Address& mine, std::string& why) {
+    // renewing: the port is this mapping's own already
+    bool upnp_open(const portmap::Service& s, const Address& mine, std::string& why, bool renewing) {
         std::string body, text;
         std::string me = mine.to_string();
         me.resize(me.rfind(':'));
@@ -766,9 +787,12 @@ private:
         uint32_t port = external_.valid() ? external_.port : config_.port;
         why = "no free port";
         for (int tries = 0; tries < 4 && !closing_; ++tries) {
-            // (some routers give a port in use to whoever asks last: another machine's is left alone)
-            const int have = soap(s, "GetSpecificPortMappingEntry", which(port), body);
-            const bool others = have == 0 && portmap::xml_text(body, "NewInternalClient", text) && text != me;
+            // (some routers give a port in use to whoever asks last. One that is open is left alone, another machine's or this
+            // one's: another program's, or the player's own, that would go with this mapping. A crashed game's is taken over)
+            const auto entry = [&](const char* name) { return portmap::xml_text(body, name, text) ? text : std::string(); };
+            const int have = renewing ? 714 : soap(s, "GetSpecificPortMappingEntry", which(port), body);
+            const bool others = have == 0 && (entry("NewInternalClient") != me || entry("NewInternalPort") != std::to_string(config_.port) ||
+                                              entry("NewPortMappingDescription") != kName || entry("NewLeaseDuration") == "0");
             int code = 718;  // ConflictInMappingEntry
             if (!others) {
                 remove_ = [this, s, port] {
@@ -779,13 +803,17 @@ private:
                 };
                 code = soap(s, "AddPortMapping",
                             which(port) + argument("NewInternalPort", std::to_string(config_.port)) + argument("NewInternalClient", me) +
-                                argument("NewEnabled", "1") + argument("NewPortMappingDescription", "RAC Native") +
+                                argument("NewEnabled", "1") + argument("NewPortMappingDescription", kName) +
                                 argument("NewLeaseDuration", std::to_string(config_.lease_s)),
                             body);
+                // (some routers take a time and ignore it: open for good is not what was asked)
+                if (code == 0 && !renewing && soap(s, "GetSpecificPortMappingEntry", which(port), body) == 0 && entry("NewLeaseDuration") == "0")
+                    code = 725;
                 if (code == 0 && take(port, outside.bytes)) {
                     lease_ = config_.lease_s;
                     return true;
                 }
+                if (code == 725) remove_();
                 if (code != -1) remove_ = nullptr;
             }
             if (code == 725) {  // OnlyPermanentLeasesSupported
@@ -797,6 +825,7 @@ private:
                 return false;
             }
             if (code == 501) why = "refused (501)";
+            renewing = false;
             uint16_t any = 0;
             if (!crypto::random_bytes(&any, sizeof any)) break;
             port = 49152u + any % 16384u;
@@ -815,11 +844,14 @@ private:
                 why = "not a router";
                 for (const portmap::Service& s : portmap::parse_description(xml, at)) {
                     if (closing_) return false;
-                    if (upnp_open(s, mine, why)) {
+                    if (upnp_open(s, mine, why, false)) {
                         how_ = "UPnP";
-                        renew_ = [this, s, mine] {
+                        router_ = at.host;
+                        renew_ = [this, s, mine, router = at.host] {
+                            // (another address now, or a VPN: the port would lead to whoever has the old one)
+                            if (!same_host(local_towards(router), mine) || (!config_.ssdp.valid() && !on_the_way(router))) return false;
                             std::string no;
-                            return open_ = upnp_open(s, mine, no);
+                            return open_ = upnp_open(s, mine, no, true);
                         };
                         return true;
                     }
@@ -831,15 +863,16 @@ private:
         return false;
     }
 
+    static constexpr const char* kName = "RAC Native";
     static constexpr const char* kBehindAnother = "the router is itself behind another NAT (the provider's)";
 
     const PortMapConfig config_;
     // the worker's alone
-    Address external_;
+    Address external_, router_;
     std::string how_, why_;
     uint8_t nonce_[12] = {};
     uint32_t lease_ = 0;
-    bool open_ = false, private_outside_ = false, removing_ = false;
+    bool open_ = false, private_outside_ = false, granted_ = false, too_long_ = false, removing_ = false;
     std::function<bool()> renew_;
     std::function<void()> remove_;  // set while the router may have the port open
     // shared
@@ -849,37 +882,81 @@ private:
     PortMapResult result_;
 };
 
-class Worker final : public PortMapper {
-public:
-    explicit Worker(const PortMapConfig& config) : mapping_(std::make_shared<Mapping>(config)) {
-        Closing& all = Closing::all();
-        finished_ = std::make_shared<Finished>();
-        std::thread([m = mapping_, f = finished_, &all] {
-            m->work();
-            const std::lock_guard lock(all.mutex);
-            f->done = true;
-            if (f->counted) --all.count;
-            all.changed.notify_all();
-        }).detach();
-    }
-    ~Worker() override {
+// a mapping and its thread
+struct Running {
+    explicit Running(const PortMapConfig& c) : mapping(c) {}
+    Mapping mapping;
+    bool done = false, counted = false;  // under Closing's mutex
+
+    void close() {
         Closing& all = Closing::all();
         {
             const std::lock_guard lock(all.mutex);
-            if (!finished_->done) finished_->counted = true, ++all.count;
+            if (done || counted) return;
+            counted = true;
+            ++all.count;
         }
-        mapping_->close();
+        mapping.close();
         const std::lock_guard lock(all.mutex);  // (one still waiting for another's removal)
         all.changed.notify_all();
     }
-    PortMapResult result() const override { return mapping_->result(); }
+};
+
+// those of this process: a program that ends with a game open closes them, and waits a second at most
+class Live {
+public:
+    static Live& all() {
+        static Live* const live = new Live;  // (never destroyed, as Closing)
+        struct AtExit {
+            ~AtExit() {
+                all().close();
+                Closing::all().wait(milliseconds(1'000));
+            }
+        };
+        static const AtExit at_exit;
+        return *live;
+    }
+    void add(const std::shared_ptr<Running>& r) {
+        const std::lock_guard lock(mutex_);
+        running_.erase(std::remove_if(running_.begin(), running_.end(), [](const auto& w) { return w.expired(); }), running_.end());
+        running_.push_back(r);
+    }
 
 private:
-    struct Finished {  // (under Closing's mutex)
-        bool done = false, counted = false;
-    };
-    std::shared_ptr<Mapping> mapping_;
-    std::shared_ptr<Finished> finished_;
+    void close() {
+        std::vector<std::weak_ptr<Running>> running;
+        {
+            const std::lock_guard lock(mutex_);
+            running = running_;
+        }
+        for (const auto& w : running)
+            if (const auto r = w.lock()) r->close();
+    }
+    std::mutex mutex_;
+    std::vector<std::weak_ptr<Running>> running_;
+};
+
+class Worker final : public PortMapper {
+public:
+    explicit Worker(const PortMapConfig& config) : running_(std::make_shared<Running>(config)) {
+        Live::all().add(running_);
+        std::thread([r = running_] {
+            try {
+                r->mapping.work();
+            } catch (const std::exception&) {  // (no memory: the game goes on, the router's time runs out)
+            }
+            Closing& all = Closing::all();
+            const std::lock_guard lock(all.mutex);
+            r->done = true;
+            if (r->counted) --all.count;
+            all.changed.notify_all();
+        }).detach();
+    }
+    ~Worker() override { running_->close(); }
+    PortMapResult result() const override { return running_->mapping.result(); }
+
+private:
+    std::shared_ptr<Running> running_;
 };
 
 }  // namespace

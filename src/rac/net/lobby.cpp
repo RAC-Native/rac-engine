@@ -66,17 +66,30 @@ std::vector<uint8_t> LobbyModel::envelope(const std::vector<uint8_t>& game, bool
     return s;
 }
 
-void LobbyModel::set_paths(RelayTransport& t, const Address& local) const {
+void LobbyModel::set_paths(RelayTransport& t, const Address& local) {
     t.set_punching(config_.punching);
-    if (!config_.punching || !config_.port_mapping) return;
+    local_ = local;
+    if (config_.port_mapping) map_port(t);
+}
+
+void LobbyModel::map_port(RelayTransport& t) const {
+    if (!config_.punching) return;
     if (config_.open_port)
-        t.set_port_mapping([open = config_.open_port, port = local.port] { return open(port); });
-    else if (local.family == Address::Family::kIpv4 || local.family == Address::Family::kIpv6)
-        t.set_port_mapping([port = local.port] {
+        t.set_port_mapping([open = config_.open_port, port = local_.port] { return open(port); });
+    else if (local_.family == Address::Family::kIpv4 || local_.family == Address::Family::kIpv6)
+        t.set_port_mapping([port = local_.port] {
             PortMapConfig c;
             c.port = port;
             return open_port_mapper(c);
         });
+}
+
+void LobbyModel::set_port_mapping(bool on) {
+    if (on == config_.port_mapping) return;
+    config_.port_mapping = on;
+    if (!relay_t_ || (!session_ && !pending_)) return;
+    if (on) map_port(*relay_t_);
+    else relay_t_->set_port_mapping({});
 }
 
 bool LobbyModel::host(const HostOptions& o, uint64_t now) {

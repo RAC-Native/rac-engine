@@ -215,6 +215,46 @@ void test_open_port(bool host_opens, bool guest_opens) {
     CHECK(direct == 16);
 }
 
+// the open port and the internet: someone with no code asks what is there and tries to join by address. With the port open by the
+// setting nobody answers him, whatever he sends
+void test_stranger() {
+    Pair p(304);
+    p.net.set_conditions({15'000, 0, 0.0, 0.0});
+    p.host_opens = true;
+    Transport* socket = nullptr;
+    p.host_wrap = [&](std::unique_ptr<Transport> t) {
+        socket = t.get();
+        return t;
+    };
+    CHECK(p.setup(kSymmetric, kSymmetric));
+    p.frames(120);
+    const Address open = p.net.open_port(socket->local_address());
+    CHECK(open.valid());
+    auto watch = p.net.create();
+    auto outside = p.net.create();
+    auto stranger = Session::join(std::move(outside), config("Stranger", 9), open, p.now);
+    const uint8_t magics[2][4] = {{'R', 'A', 'C', 'N'}, {'R', 'A', 'C', 'R'}};
+    uint32_t r = 7;
+    size_t answers = 0;
+    for (int i = 0; i < 60 * 12; ++i) {
+        for (int k = 0; k < 4; ++k) {  // (rubbish that looks like each wire, every kind)
+            uint8_t d[300];
+            for (uint8_t& b : d) b = static_cast<uint8_t>((r = r * 1664525u + 1013904223u) >> 16);
+            std::memcpy(d, magics[k & 1], 4);
+            d[4] = static_cast<uint8_t>(i % 16);
+            watch->send(open, d, 5 + r % 290);
+        }
+        stranger->update(p.now);
+        p.frame();
+        Address from;
+        uint8_t buf[1500];
+        while (watch->receive(from, buf, sizeof buf) >= 0) ++answers;
+    }
+    CHECK(answers == 0);
+    CHECK(stranger->member() == kNoMember);
+    CHECK(p.host->roster().players.size() == 2 && !p.host->ended() && !p.guest->ended() && p.talk());
+}
+
 // what the log is told: direct and by which way; relayed and why, once
 void test_reports() {
     const auto last = [](RelayTransport& t, int& n) {
@@ -394,6 +434,7 @@ int main() {
     test_open_port(true, false);
     test_open_port(false, true);
     test_open_port(true, true);
+    test_stranger();
     test_reports();
     test_hostile_candidates();
     test_fallback();

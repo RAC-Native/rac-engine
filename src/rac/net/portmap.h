@@ -6,7 +6,11 @@
 // All of it runs on a thread of its own: open, result() and the destructor never wait. One port, UDP, to this machine only;
 // for ten minutes at a time, renewed while the object lives and removed when it goes (a crash: the router drops it when the
 // time is up; a router that only opens ports for good is left alone). A router's answers are data from the network: sizes,
-// counts and characters are bounded, and a description is only fetched from the address that announced it, a private one.
+// counts and characters are bounded, and only the default route's router is listened to, not any device that says it is one.
+// Not behind a VPN: the way to the internet must be the router's own. A port that is already open, another program's or put
+// there by the player, is never touched.
+//
+// What comes in by the open port comes from anyone: relay.h lets only the session's own players through.
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -21,6 +25,7 @@ struct PortMapResult {
     enum class State { kSearching, kOpen, kNone };
     State state = State::kSearching;
     Address external;    // kOpen: where the router takes datagrams for this machine
+    Address router;      // kOpen: the router, on this side (its own address is not a player's: relay.h)
     std::string detail;  // kOpen: the protocol ("UPnP"); kNone: why not, for a log (never an address)
 };
 

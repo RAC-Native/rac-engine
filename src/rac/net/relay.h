@@ -84,7 +84,10 @@ public:
 
     // this machine's port opened on its router (portmap.h; online.md 9.33): `open` is called once the relay answered (a host),
     // or once hole punching alone has not found a path (a guest: then its router is asked for nothing it does not need)
-    void set_port_mapping(std::function<std::unique_ptr<PortMapper>()> open) { open_mapper_ = std::move(open); }
+    void set_port_mapping(std::function<std::unique_ptr<PortMapper>()> open);
+    // From then on the port may be open to the internet, so only the players of this session (by the relay, or proven by their
+    // token) and the home network get through; anyone else's datagram is dropped unanswered, for as long as this lives. Without
+    // it a stranger who found the port could join with no code. An empty `open` closes the port again
     // how a peer is reached, each time it changes, and why: for the log (no address in it)
     struct PathReport {
         Address peer;
@@ -142,6 +145,10 @@ private:
     std::function<std::unique_ptr<PortMapper>()> open_mapper_;
     std::unique_ptr<PortMapper> mapper_;
     bool map_wanted_ = false;
+    bool guarded_ = false;       // a port was asked for: strangers are dropped
+    Address router_;
+    size_t dropped_ = 0;         // since the last poll
+    bool stranger(const Address& from) const;
     Address open_port_;          // on this machine's router, once open
     std::string mapping_said_;   // the mapper's detail
     std::deque<PathReport> reports_;

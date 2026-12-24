@@ -101,13 +101,14 @@ void test_addresses() {
 
 // a home router with whichever protocols, on 127.0.0.1
 struct Router {
-    enum class Pmp { kNone, kPcp, kNatPmp };
-    enum class Upnp { kNone, kGood, kRefuses, kPermanentOnly, kGarbage, kSilent, kElsewhere };
+    enum class Pmp { kNone, kPcp, kNatPmp, kPcpLong };
+    enum class Upnp { kNone, kGood, kRefuses, kPermanentOnly, kGarbage, kSilent, kElsewhere, kIgnoresTime };
     Pmp pmp;
     Upnp upnp;
     std::string outside = "8.8.4.4";
     std::map<uint32_t, std::string> open;  // external port -> "client:port"
     std::map<uint32_t, uint32_t> lease;
+    std::map<uint32_t, std::string> name;
     int opened = 0;                         // requests that opened or renewed
     mutable std::mutex mutex;
     std::unique_ptr<UdpTransport> pmp_socket, ssdp_socket;
@@ -184,6 +185,7 @@ struct Router {
             std::memset(&a[44], 0, 10);
             a[54] = a[55] = 0xff;
             std::memcpy(&a[56], out.bytes, 4);
+            if (pmp == Pmp::kPcpLong && (q[6] || q[7])) a[5] = 1;  // (a day and more)
             set(static_cast<uint32_t>(q[42] << 8 | q[43]), "127.0.0.1:47100", static_cast<uint32_t>(q[6] << 8 | q[7]));
         } else if (q[0] == 0 && q[1] == 0) {
             a = {0, 128, 0, 0, 0, 0, 0, 9, out.bytes[0], out.bytes[1], out.bytes[2], out.bytes[3]};
@@ -224,7 +226,10 @@ struct Router {
         if (is("GetSpecificPortMappingEntry")) {
             const auto i = open.find(port);
             if (i == open.end()) return error(714);
-            return ok + "<NewInternalClient>" + i->second.substr(0, i->second.find(':')) + "</NewInternalClient>";
+            const size_t colon = i->second.find(':');
+            return ok + "<NewInternalPort>" + i->second.substr(colon + 1) + "</NewInternalPort><NewInternalClient>" + i->second.substr(0, colon) +
+                   "</NewInternalClient><NewPortMappingDescription>" + name[port] + "</NewPortMappingDescription><NewLeaseDuration>" +
+                   std::to_string(lease[port]) + "</NewLeaseDuration>";
         }
         if (is("DeletePortMapping")) {
             open.erase(port);
@@ -236,6 +241,8 @@ struct Router {
             if (upnp == Upnp::kPermanentOnly && seconds != 0) return error(725);
             if (value(body, "NewProtocol") != "UDP") return error(402);
             set(port, value(body, "NewInternalClient") + ":" + value(body, "NewInternalPort"), static_cast<uint32_t>(seconds));
+            name[port] = value(body, "NewPortMappingDescription");
+            if (upnp == Upnp::kIgnoresTime) lease[port] = 0;
             return ok;
         }
         return error(401);
@@ -318,18 +325,37 @@ void test_none(Router::Pmp p, Router::Upnp u, const char* why, const char* outsi
     drop(m);
 }
 
-void test_in_use() {
+// a port that is open already stays as it is, and another is asked for: another machine's; this one's, put there for good by the
+// player, or for a time by another program, or for another port
+void test_in_use(const std::string& client, uint32_t seconds, const std::string& name) {
     Router r(Router::Pmp::kNone, Router::Upnp::kGood);
     {
         const std::lock_guard lock(r.mutex);
-        r.open[47100] = "192.168.1.9:47100";  // (another player's machine behind the same router)
+        r.open[47100] = client;
+        r.lease[47100] = seconds;
+        r.name[47100] = name;
     }
     auto m = open_port_mapper(r.config());
     const PortMapResult got = settle(*m);
     CHECK(got.state == PortMapResult::State::kOpen && got.external.port >= 49152);
-    CHECK(r.at(47100) == "192.168.1.9:47100" && r.at(got.external.port) == "127.0.0.1:47100");
+    CHECK(r.at(47100) == client && r.at(got.external.port) == "127.0.0.1:47100");
     drop(m);
-    CHECK(soon([&] { return r.count() == 1; }) && r.at(47100) == "192.168.1.9:47100");
+    CHECK(soon([&] { return r.count() == 1; }) && r.at(47100) == client);
+}
+
+// what a game that crashed left open is taken over, and then removed
+void test_left_over() {
+    Router r(Router::Pmp::kNone, Router::Upnp::kGood);
+    {
+        const std::lock_guard lock(r.mutex);
+        r.open[47100] = "127.0.0.1:47100";
+        r.lease[47100] = 300;
+        r.name[47100] = "RAC Native";
+    }
+    auto m = open_port_mapper(r.config());
+    CHECK(settle(*m).external.port == 47100);
+    drop(m);
+    CHECK(soon([&] { return r.count() == 0; }));
 }
 
 // a game left and hosted again at once, on the same port: the first one's removal does not take the second's
@@ -379,7 +405,13 @@ int main() {
     test_none(P::kNatPmp, U::kNone, "behind another NAT", "10.1.1.1");
     test_none(P::kNone, U::kGood, "behind another NAT", "192.168.0.2");
     test_none(P::kNone, U::kGood, "not connected", "0.0.0.0");
-    test_in_use();
+    test_none(P::kNone, U::kIgnoresTime, "only opens ports for good");
+    test_none(P::kPcpLong, U::kNone, "longer than asked");
+    test_in_use("192.168.1.9:47100", 600, "RAC Native");
+    test_in_use("127.0.0.1:47100", 0, "my server");
+    test_in_use("127.0.0.1:47100", 600, "another program");
+    test_in_use("127.0.0.1:5000", 600, "RAC Native");
+    test_left_over();
     test_again();
     test_dropped();
     return finish("net_portmap");

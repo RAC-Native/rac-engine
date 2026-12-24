@@ -27,6 +27,7 @@ constexpr uint64_t kProbeEveryUs = 100'000, kProbeWindowUs = 2'000'000, kProbeAg
 constexpr uint32_t kTryEvery = 4;  // until a direct path is proven, one datagram in this many goes there
 constexpr uint64_t kDirectKeepaliveUs = 1'000'000, kDirectSilentUs = 3'000'000, kAskAgainUs = 1'000'000;
 constexpr uint64_t kTellEveryUs = 500'000;  // in a probing window
+constexpr size_t kMaxDropped = 2'000;
 constexpr size_t kMaxCandidates = 4, kMaxHeard = 4;
 constexpr int kMaxCandidateChanges = 8;
 
@@ -97,6 +98,7 @@ void RelayTransport::request() {
 
 void RelayTransport::poll(uint64_t now) {
     now_ = now;
+    dropped_ = 0;
     if (!timed_) {
         timed_ = true;
         started_ = last_answer_ = now;
@@ -199,9 +201,25 @@ void RelayTransport::on_candidates(Peer& p, const uint8_t* data, size_t size) {
     p.window_said = false;
 }
 
+void RelayTransport::set_port_mapping(std::function<std::unique_ptr<PortMapper>()> open) {
+    open_mapper_ = std::move(open);
+    if (open_mapper_) return;
+    mapper_.reset();
+    open_port_ = {};
+    mapping_said_.clear();
+}
+
+bool RelayTransport::stranger(const Address& from) const {
+    if (!guarded_ || from.family == Address::Family::kIpv6) return false;  // (the open port is IPv4's)
+    const bool home = from.is_private() || (from.family == Address::Family::kIpv4 && from.bytes[0] == 127);
+    // (some routers put their own address on what comes in by an open port)
+    return !home || (from.family == router_.family && std::memcmp(from.bytes, router_.bytes, sizeof from.bytes) == 0);
+}
+
 void RelayTransport::update_mapping(uint64_t now) {
     if (!mapper_) {
         if (!open_mapper_ || !(host_ || map_wanted_)) return;
+        guarded_ = true;
         mapper_ = open_mapper_();
         open_mapper_ = nullptr;
         if (!mapper_) return;
@@ -209,6 +227,7 @@ void RelayTransport::update_mapping(uint64_t now) {
     PortMapResult r = mapper_->result();
     mapping_said_ = std::move(r.detail);
     const Address at = r.state == PortMapResult::State::kOpen ? r.external : Address{};
+    if (r.router.valid()) router_ = r.router;
     if (at == open_port_) return;
     open_port_ = at;
     if (!at.valid()) return;
@@ -346,14 +365,15 @@ bool RelayTransport::send(const Address& to, const uint8_t* data, size_t size) {
 
 int RelayTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
     uint8_t in[kMaxRelayed + 64];
-    for (;;) {
+    // (a flood of datagrams nobody here wants: the rest of them at the next poll, not all in one frame)
+    for (; dropped_ < kMaxDropped; ++dropped_) {
         Address src;
         const int n = inner_->receive(src, in, sizeof in);
         if (n < 0) return -1;
         Reader r(in, static_cast<size_t>(n));
         const bool relay_wire = r.u32() == kRelayMagic && r.ok();
         if (!relay_wire) {
-            if (src == relay_) continue;
+            if (src == relay_ || stranger(src)) continue;
             // anyone else's own datagram (a LAN player reaching a relayed host directly, its discovery): as it came. A
             // rac::net packet starts with its own magic, "RACN", never "RACR".
             from = src;
@@ -458,6 +478,7 @@ int RelayTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
         if (state_ == State::kStarting) state_ = State::kReady;
         last_answer_ = last_request_;  // (an answer to the last request: the relay still knows us)
     }
+    return -1;
 }
 
 // --- the server ---
