@@ -480,6 +480,10 @@ void Endpoint::receive_datagram(const Address& from, const uint8_t* data, size_t
         ++rejected_;
         return;
     }
+    if (config_.listen && config_.hear && !find(from) && !config_.hear(from)) {
+        ++rejected_;
+        return;
+    }
     const auto kind = static_cast<PacketKind>(r.u8());
     const uint64_t before = rejected_;
     switch (kind) {
