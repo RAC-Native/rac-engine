@@ -247,8 +247,8 @@ if(DEFINED RAC_KNOB_EE_INTERP)
         target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_EE_INTERP=1)
     endif()
 endif()
-# ee_interpreter.cpp's MMI halfword ops on rac3's side (PCGTH, PADDSH, PSUBSH, PCEQH, PADDUH, PSUBUH, PMFHL.LH; Deadlocked's
-# port has them, docs/deadlocked.md): RAC_KNOB_EE_MMI_HALF 0 / 1, unset 0 (rac1's and rac3's objects unchanged). PRIVATE: the
+# ee_interpreter.cpp's MMI halfword ops on rac3's side (PCGTH, PADDSH, PSUBSH, PCEQH, PADDUH, PSUBUH, PMFHL.LH, PMADDH, PINTEH;
+# Deadlocked's port has them, docs/deadlocked.md): RAC_KNOB_EE_MMI_HALF 0 / 1, unset 0 (rac1's and rac3's objects unchanged). PRIVATE: the
 # .cpp only
 if(DEFINED RAC_KNOB_EE_MMI_HALF)
     if(NOT "${RAC_KNOB_EE_MMI_HALF}" MATCHES "^[01]$")
