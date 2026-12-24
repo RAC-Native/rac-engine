@@ -16,6 +16,10 @@ if(MSVC)
 else()
     add_compile_options(-Wall -Wextra -Wpedantic -frounding-math -ffp-contract=off -fno-strict-aliasing)
 endif()
+option(FUZZ "libFuzzer's coverage in every source and net_libfuzzer (clang only)" OFF)
+if(FUZZ)
+    add_compile_options(-fsanitize=fuzzer-no-link)
+endif()
 if(SANITIZE)
     add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
     add_link_options(-fsanitize=address,undefined)
@@ -38,6 +42,20 @@ foreach(t wire protocol crypto endpoint udp session lockstep relay lan dedicated
     target_include_directories(net_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
     add_test(NAME net_${t} COMMAND net_${t})
 endforeach()
+
+# made-up datagrams, messages, state blocks and texts against every reader (fuzz_readers.cpp). -DFUZZ=ON with clang++: the same
+# source for libFuzzer too, net_libfuzzer <corpus dir>, not a test (it runs until it is stopped)
+add_executable(net_fuzz_readers fuzz_readers.cpp)
+target_link_libraries(net_fuzz_readers PRIVATE rac::net)
+target_include_directories(net_fuzz_readers PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
+add_test(NAME net_fuzz_readers COMMAND net_fuzz_readers)
+if(FUZZ)
+    add_executable(net_libfuzzer fuzz_readers.cpp)
+    target_compile_definitions(net_libfuzzer PRIVATE RAC_LIBFUZZER)
+    target_link_libraries(net_libfuzzer PRIVATE rac::net)
+    target_include_directories(net_libfuzzer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
+    target_link_options(net_libfuzzer PRIVATE -fsanitize=fuzzer)
+endif()
 
 # two real processes over real UDP on 127.0.0.1: rac-net-play (tools/net_play), a host and a guest, the toy game played with
 # Lockstep and with Rollback; their per-tick hashes must be the same (two_process.cmake). The ports differ so the two tests
