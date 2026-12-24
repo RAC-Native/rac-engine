@@ -47,8 +47,7 @@ inline void mem_or128(uint32_t dst, uint32_t a, uint32_t b, int32_t n) {
     } while (n > 0);
 }
 // n bytes by the widest unit the addresses and the end allow: 16, 4 or 1 (RAC1's with n 0 runs away: not called so)
-inline void mem_copy(uint32_t dst, uint32_t src, int32_t n) {
-    if (n == 0) return;
+inline void mem_copy_do_while(uint32_t dst, uint32_t src, int32_t n) {
     const uint32_t end = dst + static_cast<uint32_t>(n), all = dst | src | end;
     if ((all & 15u) == 0) {
         do detail::store_quad(dst, detail::load_quad(src)), dst += 16, src += 16;
@@ -58,6 +57,9 @@ inline void mem_copy(uint32_t dst, uint32_t src, int32_t n) {
     } else {
         detail::copy_each<uint8_t>(dst, src, end);
     }
+}
+inline void mem_copy(uint32_t dst, uint32_t src, int32_t n) {
+    if (n != 0) mem_copy_do_while(dst, src, n);
 }
 // n bytes of zeros; the originals (RAC3's, Deadlocked's) want an even address and write by the widest unit it allows
 inline void mem_zero(uint32_t dst, int32_t n) {
