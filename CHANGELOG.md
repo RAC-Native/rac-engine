@@ -5,7 +5,9 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
-## Next
+## 0.1.27 (2026-12-24)
+
+The net module alone, on top of 0.1.26: who may join by address, the places of a session, removed players.
 
 - **net**: who may join by address. A lobby's host answers an address on the internet only with `LobbyConfig::by_address`
   (new, false; `LobbyModel::set_by_address` while hosting), over IPv4 and IPv6; without it such a datagram gets no answer.
@@ -13,6 +15,17 @@ rises when a game has to change to follow (a header, a knob, a module's contract
   player**: a host who forwarded a port by hand to be joined by address turns it on; a game needs a row for it.
   `LobbyEnd::ask_for_code`: joining an address on the internet, nothing answered. `EndpointConfig::hear`: whom a listening
   endpoint hears (unset: everybody, as before; rac-net-server too). `UdpTransport::at_home`. docs/online.md 9.34.
+- **net**: the places of a session. A connection takes a player's place when it joins, not before
+  (`EndpointConfig::spare_peers`). In a game on the online list (`Session::set_listed`, called by GameLobby) a second machine
+  from one address is told "full" where that address would have more than half of the places. A relay counts a session's
+  guests by address too (`RelayConfig::max_per_source_in_session`, 16 of 64). `Address::network`, `Transport::source`.
+- **net**: a player removed in the lobby (`LobbyModel::kick`, `Session::kick(member, true)`) stays out for ten minutes.
+  **What changes for a player**: others behind the same router cannot come in meanwhile (those already in stay). A machine
+  the game itself drops may come back, as before.
+- **net**: names, and a chat log's title, are cut between characters. Chat and Presence send their whole table to a member at
+  most once a second. A relayed peer silent for a minute is forgotten.
+- Nothing changes on the wire: plays with 0.1.24, 0.1.25 and 0.1.26 (`rac-net-play`, both ways, lockstep and rollback).
+  `net_fuzz_readers`: the readers on made-up bytes.
 
 ## 0.1.26 (2026-12-24)
 
