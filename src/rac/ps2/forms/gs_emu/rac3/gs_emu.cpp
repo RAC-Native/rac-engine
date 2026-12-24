@@ -824,9 +824,50 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
     return img;
 }
 
+// orig: (none)
+// (host) what the snapshot holds now, counted (after each decode or remake)
+void Gs::snap_count(TexSnap& s) {
+    size_t n = s.bytes.capacity() + s.runs.capacity() * sizeof s.runs[0];
+    if (s.img != nullptr) n += s.img->px.size() * 4;
+    for (const TexSnap::Spare& sp : s.spares) n += sp.img->px.size() * 4 + sp.blocks.capacity() * 4;
+    tex_snaps_held_ += n - s.held;
+    s.held = n;
+}
+
+// orig: (none)
+// (host) called before a lookup adds a snapshot: past 512 MB (RAC_ENV("TEX_SNAPS_MB"), testing) or 65536 snapshots (RAC_ENV("TEX_SNAPS")),
+// the least recently used ones forgotten down to half of both. The images are shared: a primitive keeps the one it sampled, and a
+// texture that comes again is decoded again from the memory, as its first time
+void Gs::snaps_trim() {
+    static const auto budget = [](const char* env, size_t def) {
+        const char* e = std::getenv(env);
+        const long long v = e != nullptr ? std::atoll(e) : 0;
+        return v > 0 ? static_cast<size_t>(v) : def;
+    };
+    static const size_t kBytes = budget(RAC_ENV("TEX_SNAPS_MB"), 512) << 20, kMost = budget(RAC_ENV("TEX_SNAPS"), 65536);
+    if (tex_snaps_held_ <= kBytes && tex_snaps_.size() < kMost) return;
+    std::vector<std::pair<uint64_t, std::pair<uint64_t, uint64_t>>> order;  // (last use, key)
+    order.reserve(tex_snaps_.size());
+    for (const auto& [k, s] : tex_snaps_) order.emplace_back(s.last, k);
+    std::sort(order.begin(), order.end());
+    for (const auto& [last, k] : order) {
+        if (tex_snaps_held_ <= kBytes / 2 && tex_snaps_.size() <= kMost / 2) break;
+        const auto it = tex_snaps_.find(k);
+        tex_snaps_held_ -= it->second.held;
+        tex_snaps_.erase(it);
+    }
+}
+
 std::shared_ptr<const TexImage> Gs::texture_find(uint64_t tex0, uint64_t texa) {
     ++tex_stats_.lookups;
-    TexSnap& s = tex_snaps_[{tex0 & 0x1fffffffffffffffull, texa}];  // CLD not part of the image
+    const std::pair<uint64_t, uint64_t> key{tex0 & 0x1fffffffffffffffull, texa};  // CLD not part of the image
+    auto at = tex_snaps_.find(key);
+    if (at == tex_snaps_.end()) {
+        snaps_trim();
+        at = tex_snaps_.try_emplace(key).first;
+    }
+    TexSnap& s = at->second;
+    s.last = ++tex_snaps_use_;
     if (s.img != nullptr) {
         if (s.gen == gen_) {
             find_kept_ = true;  // (testing: RAC3_TEX_VERIFY checks the others)
@@ -850,6 +891,7 @@ std::shared_ptr<const TexImage> Gs::texture_find(uint64_t tex0, uint64_t texa) {
                 s.img = ct32_remake(tex0, s);
                 for (const auto& r : s.runs)  // (rd_blocks_ cleared)
                     for (uint32_t b = r.first; b < r.first + r.second; ++b) rd_blocks_[b >> 6] = 0;
+                snap_count(s);
             }
             s.gen = gen_;
             wr_open_ = false;
@@ -884,6 +926,7 @@ std::shared_ptr<const TexImage> Gs::texture_find(uint64_t tex0, uint64_t texa) {
     s.img = img;
     s.own = img;  // (M37: a decode starts the kept images again)
     s.spares.clear();
+    snap_count(s);
     return img;
 }
 

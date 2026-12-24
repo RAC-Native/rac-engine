@@ -87,6 +87,13 @@ engine's `rac::gs` (rac2's and Deadlocked's replica, module `gs`), which is why 
 | Env: `RAC3_PERF_*`, `*_TRACE`, `TEX_VERIFY`, `HUD_LOG`; `RAC1_PERF_GS_MEM`, `PERF_UPLOAD_MEMO*` | yes | yes | `RAC_ENV`. |
 | `<immintrin.h>` (SSE in texture reads) | rac3 | no | rac3's form only. rac1's form must stay portable for Wii U. |
 
+**The texture snapshots' bound (rac3's form).** The replica keeps every texture it decoded, by TEX0 and TEXA, with the bytes it
+was decoded from (`tex_snaps_`). A texture with an animated CLUT or an address of its own each time added one for good. Past
+512 MB (`RAC_ENV("TEX_SNAPS_MB")`) or 65,536 snapshots (`RAC_ENV("TEX_SNAPS")`), the least recently used are forgotten, down to
+half of both, before a new one is added. A primitive holds the image it sampled, and a forgotten texture is decoded again from
+the memory: the picture does not change. `tests/ps2/run.sh` asks for more textures than small limits keep, while the memory
+changes, and compares each with `texel()`.
+
 Namespaces: `rac3::gs` and `rac1::gs` become `RAC_PS2_NS::gs`, as `vu1` did.
 
 **Wii U.** `wiiu/engine-a5` changes `gs_memory` (329 lines, big-endian local memory) and `gs_emu` (17 lines). As with movie,

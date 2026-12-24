@@ -598,8 +598,14 @@ private:
         };
         std::vector<Spare> spares;
         std::shared_ptr<TexImage> own;  // (the image the snapshot made last, writable: `img`)
+        uint64_t last = 0;              // (tex_snaps_use_ at its last lookup)
+        size_t held = 0;                // (what it was counted for in tex_snaps_held_)
     };
     std::unordered_map<std::pair<uint64_t, uint64_t>, TexSnap, TexKeyHash> tex_snaps_;
+    uint64_t tex_snaps_use_ = 0;  // the lookups
+    size_t tex_snaps_held_ = 0;   // the bytes the snapshots hold: images, earlier images, the memory's bytes
+    void snap_count(TexSnap& s);
+    void snaps_trim();
     // the last kicked primitive's textures (vertex_kick: the next one with the same TEX0 / TEXA / mip bases, the memory not
     // changed since, takes them without the lookups)
     struct TexMemo {
