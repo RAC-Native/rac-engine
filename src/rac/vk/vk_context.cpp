@@ -1030,9 +1030,14 @@ bool check_device(VkPhysicalDevice pd, const HasExt& has_ext, bool fake_missing)
     char buf[160];
     std::snprintf(buf, sizeof buf, "maxPushConstantsSize %u (128 needed)", L.maxPushConstantsSize);
     need(L.maxPushConstantsSize >= 128, buf);
-    std::snprintf(buf, sizeof buf, "maxPerStageDescriptorSamplers %u / SampledImages %u (24 needed)", L.maxPerStageDescriptorSamplers,
-                  L.maxPerStageDescriptorSampledImages);
-    need(L.maxPerStageDescriptorSamplers >= 24 && L.maxPerStageDescriptorSampledImages >= 24, buf);
+#ifdef __APPLE__
+    constexpr uint32_t kSamplers = 16;  // (MoltenVK says Metal's 16 whatever the GPU; its argument buffers take more)
+#else
+    constexpr uint32_t kSamplers = 24;
+#endif
+    std::snprintf(buf, sizeof buf, "maxPerStageDescriptorSamplers %u (%u needed) / SampledImages %u (24 needed)", L.maxPerStageDescriptorSamplers,
+                  kSamplers, L.maxPerStageDescriptorSampledImages);
+    need(L.maxPerStageDescriptorSamplers >= kSamplers && L.maxPerStageDescriptorSampledImages >= 24, buf);
     std::snprintf(buf, sizeof buf, "maxComputeWorkGroupInvocations %u (64 needed)", L.maxComputeWorkGroupInvocations);
     need(L.maxComputeWorkGroupInvocations >= 64 && L.maxComputeWorkGroupSize[0] >= 64, buf);
     need(L.maxDrawIndirectCount > 1, "maxDrawIndirectCount > 1");
@@ -1390,6 +1395,19 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
     VkInstanceCreateInfo ici{};
     ici.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     ici.pApplicationInfo = &app;
+#ifdef __APPLE__
+    // (macOS: Vulkan is MoltenVK, a "portability" driver, which the loader lists only when asked)
+    uint32_t iec = 0;
+    vkEnumerateInstanceExtensionProperties(nullptr, &iec, nullptr);
+    std::vector<VkExtensionProperties> ieps(iec);
+    vkEnumerateInstanceExtensionProperties(nullptr, &iec, ieps.data());
+    for (const auto& ep : ieps) {
+        if (std::strcmp(ep.extensionName, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME) != 0) continue;
+        inst_exts.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+        ici.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+        break;
+    }
+#endif
     ici.enabledExtensionCount = static_cast<uint32_t>(inst_exts.size());
     ici.ppEnabledExtensionNames = inst_exts.data();
     ici.enabledLayerCount = static_cast<uint32_t>(layers.size());
@@ -3677,7 +3695,8 @@ VkPipeline create_graphics_pipeline(const GraphicsPipelineDesc& desc) {
     gpci.layout = desc.layout;
 
     VkPipeline pipe = VK_NULL_HANDLE;
-    vkCreateGraphicsPipelines(g_ctx.device, g_ctx.pipe_cache, 1, &gpci, nullptr, &pipe);
+    const VkResult made = vkCreateGraphicsPipelines(g_ctx.device, g_ctx.pipe_cache, 1, &gpci, nullptr, &pipe);
+    if (made != VK_SUCCESS) std::fprintf(stderr, "[vk] a graphics pipeline could not be made (VkResult %d)\n", static_cast<int>(made));
     return pipe;
 }
 
