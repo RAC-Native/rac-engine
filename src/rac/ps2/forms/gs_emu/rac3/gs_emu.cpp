@@ -834,16 +834,22 @@ void Gs::snap_count(TexSnap& s) {
     s.held = n;
 }
 
+namespace {
+// (testing) a cache's limit: the environment's, else `def`
+size_t budget(const char* env, size_t def) {
+    const char* e = std::getenv(env);
+    const long long v = e != nullptr ? std::atoll(e) : 0;
+    return v > 0 ? static_cast<size_t>(v) : def;
+}
+}  // namespace
+
 // orig: (none)
 // (host) called before a lookup adds a snapshot: past 512 MB (RAC_ENV("TEX_SNAPS_MB"), testing) or 65536 snapshots (RAC_ENV("TEX_SNAPS")),
 // the least recently used ones forgotten down to half of both. The images are shared: a primitive keeps the one it sampled, and a
-// texture that comes again is decoded again from the memory, as its first time
+// texture that comes again is decoded again from the memory, as its first time. A snapshot known already may still grow (its earlier
+// images) past the limit, until the next one is added. The 512 MB are a ceiling chosen by hand, not a measured level's use: they count
+// the earlier images and the memory's bytes too, which rac::gs's 32 M texels (snap_take) do not
 void Gs::snaps_trim() {
-    static const auto budget = [](const char* env, size_t def) {
-        const char* e = std::getenv(env);
-        const long long v = e != nullptr ? std::atoll(e) : 0;
-        return v > 0 ? static_cast<size_t>(v) : def;
-    };
     static const size_t kBytes = budget(RAC_ENV("TEX_SNAPS_MB"), 512) << 20, kMost = budget(RAC_ENV("TEX_SNAPS"), 65536);
     if (tex_snaps_held_ <= kBytes && tex_snaps_.size() < kMost) return;
     std::vector<std::pair<uint64_t, std::pair<uint64_t, uint64_t>>> order;  // (last use, key)
@@ -1033,12 +1039,35 @@ static uint64_t mip_tex0(uint64_t tex0, uint64_t miptbp1, uint32_t lv) {
     return (tex0 & ~((0x3fffull) | (0x3full << 14) | (0xfull << 26) | (0xfull << 30))) | tbp | (tbw << 14) | (ntw << 26) | (nth << 30);
 }
 
+// orig: (none)
+// (host) called before a picture is added: past 16 M texels (64 MB; RAC_ENV("TEX_ABSENT_PX"), testing) or 4096 pictures, the least
+// recently used forgotten down to half of both. One made of an image decoded again since is never asked for again, that image's id
+// gone. The pictures are shared, as the snapshots' images
+void Gs::absent_trim() {
+    static const size_t kPx = budget(RAC_ENV("TEX_ABSENT_PX"), 16u << 20), kMost = 4096;
+    if (absent_px_ <= kPx && absent_.size() < kMost) return;
+    std::vector<std::pair<uint64_t, std::pair<uint64_t, uint64_t>>> order;  // (last use, key)
+    order.reserve(absent_.size());
+    for (const auto& [k, a] : absent_) order.emplace_back(a.last, k);
+    std::sort(order.begin(), order.end());
+    for (const auto& [last, k] : order) {
+        if (absent_px_ <= kPx / 2 && absent_.size() <= kMost / 2) break;
+        const auto it = absent_.find(k);
+        absent_px_ -= it->second.img->px.size();
+        absent_.erase(it);
+    }
+}
+
 // orig: (none) (host, Deadlocked's; see gs_emu.h set_absent_levels)
 std::shared_ptr<const TexImage> Gs::absent_level(const std::shared_ptr<const TexImage>& next, uint64_t tex0) {
     const int w = 1 << std::min(10u, bits(tex0, 26, 4)), h = 1 << std::min(10u, bits(tex0, 30, 4));
-    if (absent_.size() > 4096) absent_.clear();
-    std::shared_ptr<const TexImage>& e = absent_[{next->id, static_cast<uint64_t>(w) << 32 | static_cast<uint64_t>(h)}];
-    if (e != nullptr) return e;
+    const std::pair<uint64_t, uint64_t> key{next->id, static_cast<uint64_t>(w) << 32 | static_cast<uint64_t>(h)};
+    ++absent_uses_;
+    if (const auto it = absent_.find(key); it != absent_.end()) {
+        it->second.last = absent_uses_;
+        return it->second.img;
+    }
+    absent_trim();
     auto img = std::make_shared<TexImage>();
     img->id = ++tex_ids_;
     img->w = w;
@@ -1049,8 +1078,9 @@ std::shared_ptr<const TexImage> Gs::absent_level(const std::shared_ptr<const Tex
         const uint32_t* row = &next->px[static_cast<size_t>(y * next->h / h) * next->w];
         for (int x = 0; x < w; ++x) img->px[static_cast<size_t>(y) * w + x] = row[x * next->w / w];
     }
-    e = img;
-    return e;
+    absent_px_ += img->px.size();
+    absent_.emplace(key, AbsentPic{img, absent_uses_});
+    return img;
 }
 
 void Gs::vertex_kick(const Vertex& vin, bool draw) {

@@ -1,6 +1,7 @@
 // The texture snapshots' bound (the rac3 form's Gs::snaps_trim): with small limits (run.sh sets TEX_SNAPS and TEX_SNAPS_MB) every
 // texture asked for is the memory's, texel by texel, however many snapshots were forgotten since; an image held stays as it was;
-// and what is alive stays under the limits.
+// and what is alive stays under the limits. The levels stood in for (set_absent_levels), under TEX_ABSENT_PX texels, the same way:
+// each the next level's texels repeated.
 #include <rac/core/env.h>
 #include <rac/ps2/gs_emu.h>
 #include <rac/ps2/vu1.h>
@@ -47,6 +48,55 @@ int differ(const gs::Gs& g, uint64_t tex0, uint64_t texa, const gs::TexImage& m)
     for (int y = 0; y < m.h; ++y)
         for (int x = 0; x < m.w; ++x) n += m.px[static_cast<size_t>(y) * static_cast<size_t>(m.w) + static_cast<size_t>(x)] != g.texel(tex0, texa, x, y);
     return n;
+}
+
+// triangles whose texture's first level the game did not load (its base 0): stood in for by the second's texels
+int absent(gs::Gs& g, std::mt19937_64& rnd) {
+    const size_t px = static_cast<size_t>(std::atoll(std::getenv(RAC_ENV("TEX_ABSENT_PX"))));
+    g.set_absent_levels(true);
+    const uint64_t texa = 0x80ull | 0x80ull << 32;
+    int wrong = 0, asked = 0;
+    size_t most = 0;
+    std::vector<std::weak_ptr<const gs::TexImage>> seen;
+    std::vector<std::pair<Image, std::vector<uint32_t>>> held;
+    const auto kick = [&](uint32_t mip) {
+        const uint64_t tex0 = tex0_of(0, 1, 0x00, 6, 6, 0);  // (64 x 64; the second level 32 x 32 at block 64 (1 + mip))
+        g.reset_frame();
+        g.write_reg(0x3b, texa);
+        g.write_reg(0x1a, 1);  // (the mode from PRIM)
+        g.write_reg(0x00, 3 | 1 << 4);
+        g.write_reg(0x06, tex0);
+        g.write_reg(0x14, 1ull << 2 | 2ull << 6);
+        g.write_reg(0x34, 64 * (1 + mip) | 1ull << 14);
+        for (uint64_t i = 0; i < 3; ++i) g.write_reg(0x05, i * 16 | (i & 1) * 16 << 16);
+        const gs::Primitive& p = g.primitives().back();
+        const Image a = p.tex, next = p.mip_tex[0];
+        ++asked;
+        bool ok = a != nullptr && a->absent && a->w == 64 && a->h == 64 && next->w == 32 && next->h == 32;
+        for (size_t i = 0; ok && i < 64 * 64; ++i) ok = a->px[i] == g.texel(p.mip_tex0[0], texa, static_cast<int>(i % 64 / 2), static_cast<int>(i / 64 / 2));
+        wrong += ok ? 0 : 1;
+        bool known = false;
+        for (const auto& w : seen) known = known || w.lock() == a;
+        if (!known) seen.push_back(a);
+        if (ok && asked % 100 == 1) held.emplace_back(a, a->px);
+        g.reset_frame();
+    };
+    for (uint32_t round = 0; round < 4; ++round)
+        for (uint32_t k = 0; k < 100; ++k) {
+            if (k % 3 == 0) upload(g, 64 * (1 + k), 32, rnd);  // (another picture there: a stand-in of its own, the old one never asked for again)
+            kick(k), kick(k / 2);
+            size_t n = 0;
+            std::erase_if(seen, [&](const auto& w) {
+                const Image m = w.lock();
+                n += m != nullptr ? m->px.size() : 0;
+                return m == nullptr;
+            });
+            most = std::max(most, n);
+        }
+    for (const auto& [m, q] : held) wrong += m->px != q ? 1 : 0;
+    const bool ok = wrong == 0 && most <= px + (held.size() + 3) * 64 * 64;
+    std::printf("levels stood in for: %d asked for, %d differ; at most %zu texels alive (%zu allowed, %zu pictures held): %s\n", asked, wrong, most, px, held.size(), ok ? "ok" : "BAD");
+    return ok ? 0 : 1;
 }
 }  // namespace
 
@@ -101,9 +151,10 @@ int main() {
         }
     }
     for (const auto& [m, px] : held) wrong += m->px != px ? 1 : 0;
+    const int bad = absent(g, rnd);
     // (the ones held are alive beside the snapshots; a snapshot made last goes past a limit by itself)
     const bool ok = wrong == 0 && most_alive <= most + held.size() + 12 && most_bytes <= bytes + (3u << 20);
     std::printf("texture snapshots: %zu asked for, %zu differ; at most %zu images alive (%zu snapshots allowed), %zu KB (%zu allowed): %s\n", asked, wrong, most_alive, most,
                 most_bytes >> 10, bytes >> 10, ok ? "ok" : "BAD");
-    return ok ? 0 : 1;
+    return ok && bad == 0 ? 0 : 1;
 }

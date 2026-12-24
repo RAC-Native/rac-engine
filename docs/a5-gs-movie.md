@@ -92,7 +92,8 @@ was decoded from (`tex_snaps_`). A texture with an animated CLUT or an address o
 512 MB (`RAC_ENV("TEX_SNAPS_MB")`) or 65,536 snapshots (`RAC_ENV("TEX_SNAPS")`), the least recently used are forgotten, down to
 half of both, before a new one is added. A primitive holds the image it sampled, and a forgotten texture is decoded again from
 the memory: the picture does not change. `tests/ps2/run.sh` asks for more textures than small limits keep, while the memory
-changes, and compares each with `texel()`.
+changes, and compares each with `texel()`. The levels stood in for (`absent_`, `set_absent_levels`) have a bound of the same kind:
+16 M texels (`RAC_ENV("TEX_ABSENT_PX")`) or 4096 pictures.
 
 Namespaces: `rac3::gs` and `rac1::gs` become `RAC_PS2_NS::gs`, as `vu1` did.
 

@@ -30,7 +30,7 @@ G=$E/rac/ps2/forms
 if $CXX $F -march=x86-64-v3 -I"$W" -I"$G/gs_emu/rac3" -I"$G/vu1/rac3" -I"$G/ee_hw/rac3" -DRAC_PS2_NS=t "$here/gs_tex_snaps_test.cpp" "$G/gs_emu/rac3/gs_emu.cpp" \
     "$E/rac/ps2/ee_memory.cpp" "$here/stubs.cpp" -ldl -lpthread -o "$W/snaps"; then
     for limits in 16:64 1000:1 65536:512; do  # (snapshots:MB; the last the default)
-        RAC9_TEX_SNAPS=${limits%:*} RAC9_TEX_SNAPS_MB=${limits#*:} "$W/snaps" 2>"$W/err" || { bad=1; grep -vE '^\[EE Memory\]' "$W/err" | head -12; }
+        RAC9_TEX_SNAPS=${limits%:*} RAC9_TEX_SNAPS_MB=${limits#*:} RAC9_TEX_ABSENT_PX=32768 "$W/snaps" 2>"$W/err" || { bad=1; grep -vE '^\[EE Memory\]' "$W/err" | head -12; }
     done
 else bad=1; fi
 exit $bad

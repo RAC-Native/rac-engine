@@ -619,7 +619,14 @@ private:
     TexMemo tex_memo_;
     // (set_absent_levels) a level not loaded, stood in for by the next one's texels: (that one's id, its size) -> the picture
     std::shared_ptr<const TexImage> absent_level(const std::shared_ptr<const TexImage>& next, uint64_t tex0);
-    std::unordered_map<std::pair<uint64_t, uint64_t>, std::shared_ptr<const TexImage>, TexKeyHash> absent_;
+    struct AbsentPic {
+        std::shared_ptr<const TexImage> img;
+        uint64_t last = 0;  // (absent_uses_ at its last lookup)
+    };
+    std::unordered_map<std::pair<uint64_t, uint64_t>, AbsentPic, TexKeyHash> absent_;
+    uint64_t absent_uses_ = 0;  // the lookups
+    size_t absent_px_ = 0;      // the texels absent_ holds
+    void absent_trim();
     bool absent_on_ = false;
     bool dry_mips_ = false;  // (set_dry_mip_pictures)
     bool runs_ = false;      // (set_runs)
