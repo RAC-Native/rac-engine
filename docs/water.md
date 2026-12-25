@@ -28,7 +28,11 @@ ripples.
   a little and halving every 0.8 s, after the wave has gone on. `texels()` gives height and foam side by side for the texture.
 - `drop()` pushes the water in a circle and takes the same amount from around it: no water is added, so the sheet never rises.
 - `quiet()` is true when no wave is worth drawing: skip the upload and give the shader a strength of 0.
-- One step takes 0.06 to 0.15 ms on one core of a 2.1 GHz server processor (the most with foam about); the texture is 512 KB to upload a tick.
+- One tick (the grid moved, twelve bodies, the step, the texture's 512 KB made and copied) takes 0.2 ms on one core of a 2.1 GHz server
+  processor, 0.4 ms when the rest of the frame has emptied its caches. The inner loops are written four numbers at a time: the games compile
+  with `-O2 -frounding-math`, where the compilers leave plain loops one number at a time and the same step took 0.6 to 0.95 ms. The result
+  is the plain formula's to the last bit (a test compares them). Rows with nothing in them are skipped; a quiet grid costs nothing.
+- `tests/water/bench.sh` times it on any machine without a game, `tests/water/bench.sh <commit>` also as it was in that commit.
 
 ## What moves in it (`Surface`, `Bodies`)
 
