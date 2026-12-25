@@ -66,6 +66,7 @@ void os_thread_name(char* out, std::size_t cap);
 std::uint64_t os_thread_id();
 std::uint64_t os_memory();          // the process's resident bytes, 0 unknown
 bool os_spawn(const char* report);  // this program again, with CRASH_FILE=<report>; false: not started
+std::string os_driver(const std::string& card);  // (not in a crash) the version of the driver of the graphics card with this name, "" when not known
 void os_stack_here();               // the calling thread's frames (report())
 
 // ---- symbols.cpp ----
