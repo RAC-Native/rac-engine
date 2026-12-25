@@ -1,7 +1,7 @@
 # The setup the games share
 
 `tools/rac_setup`: what a player runs to turn their disc image into a game (`setup.sh`, `setup.cmd`), and to update it. One copy
-for the games; Deadlocked is the first to take it. RAC1, RAC2 and RAC3 still have their own (`tools/setup.py`, `setup_system.py`,
+for the games; Deadlocked and RAC3 take it. RAC1 and RAC2 still have their own (`tools/setup.py`, `setup_system.py`,
 `setup_update.py`, `tools/windows/toolchain.ps1`), which this one was made from ([moving a game over](#moving-a-game-over)).
 Python's standard library alone, 3.8 or newer.
 
@@ -63,12 +63,19 @@ setup runs, by itself. When that fails, the sources, the engine, the program and
 |---|---|
 | `project`, `title`, `repo` | the repository's name for messages, the game's, `owner/name` on GitHub |
 | `exe`, `run_args` | the program in `build/`, without `.exe`; how the setup starts it |
-| `env_prefix`, `codegen_fingerprint` | the prefix of `<prefix>GEN_CACHE` (the generated units' cache, by default `assets/generated-units`); the variable of `generated_sources.cmake` with the generators' fingerprint |
+| `codegen_fingerprint` | the variable of `generated_sources.cmake` with the generators' fingerprint |
+| `generated_cache` | the environment variable that says where the generators keep the units they made (`DL_GEN_CACHE`), for the setup to set it to `assets/generated-units`. Left out: the game's generators have no such cache |
 | `build_type`, `build_inputs` | CMake's, for a new `build/`; the files and folders that make `--check` ask for a build |
 | `gen_gb_per_job`, `build_gb_per_job` | the memory one job takes, for the jobs at once |
 | `discs` | `{boot ELF: {serial, region, link}}`: the discs the game takes, and the link's name in `assets/iso/` |
 | `needs`, `wants` | what the build needs, or does better with, for each system: keys of `system.py`'s `TABLE` |
 | `windows_packages` | MSYS2 CLANG64's packages, without their prefix (`mingw-w64-clang-x86_64-`) |
+| `windows_dxc` | `true`: DXC too, in `.toolchain/dxc`, for a game with the Direct3D 12 renderer ([d3d12.md](d3d12.md)) |
+
+### Options of a game's own
+
+`arguments()` adds them, `update_arguments()` hands them on when `--update` starts the new version's setup, and `work()` is the run itself: a game
+with a run that does something else (RAC3's `--mods`, `--no-build`) answers there and leaves the rest to the shared one.
 
 ## Moving a game over
 
@@ -77,11 +84,12 @@ The setup of a game that has its own already, in one change:
 1. its steps in the new `tools/setup.py`, its numbers in `setup.json`; the shared files copied; `tools/setup_system.py`, `setup_update.py`,
    `win_dlls.py` and `tools/windows/toolchain.ps1` out (and in `tools/removed-files.txt`, where the game has one);
 2. an update **from** the last release tried, with git and with the zip: it is the old version's `update` that fetches the new files, then runs the
-   new `tools/setup.py --no-play`. The state's keys (`iso`, `boot_elf`, `update_channel`, `source_hashes`, `zip_over_git`) are the same;
-3. on Windows, `.toolchain/` is kept: the marks the older scripts left (`.rac3-updated`) are taken for the new ones.
+   new `tools/setup.py --no-play` (its options of that game's own too, `--data-iso`). The state's keys (`iso`, `boot_elf`, `update_channel`, `source_hashes`, `zip_over_git`) are the same;
+3. on Windows, `.toolchain/` is kept: the marks the older scripts left (`.rac3-updated`) are taken for the new ones, and stay for a failed update that goes back to them.
 
 ## Tests
 
 `python3 tests/setup/setup_test.py` (under a minute): a toy game installed, updated and put back, with git and without, GitHub played by
-a local server. With PowerShell there, its scripts too. `RAC_SETUP_GITHUB_API`, `RAC_SETUP_ENGINE_ZIP` (`{}`: the version) and `RAC_SETUP_MEMORY_GB`
+a local server. With PowerShell there, its scripts too. `python3 tests/setup/toolchain_test.py` (a minute, on Linux as root, with PowerShell and
+pacman): `toolchain.ps1` stopped at every point, on a small stand-in for MSYS2. `RAC_SETUP_GITHUB_API`, `RAC_SETUP_ENGINE_ZIP` (`{}`: the version) and `RAC_SETUP_MEMORY_GB`
 are for it.

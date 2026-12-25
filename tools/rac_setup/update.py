@@ -434,6 +434,7 @@ class Updater:
             child += ["-j", str(args.j)]
         if args.force:
             child += ["--force"]
+        child += self.setup.update_arguments()
         if subprocess.run(child, cwd=self.root).returncode != 0:
             warn("The update failed: putting the previous version back...")
             if restore_sources is not None:

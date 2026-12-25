@@ -29,7 +29,8 @@ Everything is written in assets/ (never committed) and build/. The disc image is
 
 
 class Setup:
-    """What a game changes: `steps`, `extra_due`, and setup.json (docs/setup.md, "A game's setup.json")."""
+    """What a game changes: `steps`, `extra_due`, setup.json (docs/setup.md, "A game's setup.json"), and options of its own
+    (`arguments`, `update_arguments`, `work`)."""
 
     def __init__(self, root, engine_fetch):
         tolerate_lost_console()
@@ -117,10 +118,11 @@ class Setup:
             say("the game's code: already generated, up to date (--force makes it again)")
             return
         say("generating the code from the game's own (once for each version: from half an hour to a few hours)")
-        # (the units already generated, kept so that an update makes only those that change: in the game's folder, not the user's)
-        os.environ.setdefault(self.game["env_prefix"] + "GEN_CACHE", os.path.join(self.assets, "generated-units"))
+        cache = self.game.get("generated_cache")
+        if cache:  # (the units already generated, kept so that an update makes only those that change: in the game's folder)
+            os.environ.setdefault(cache, os.path.join(self.assets, "generated-units"))
         self.python("tools/codegen/generate_all.py", "--out", os.path.join(self.assets, "generated"), "--no-insn-comments",
-                    "--jobs", self.gen_jobs, *(["--no-cache"] if self.args.force else []))
+                    "--jobs", self.gen_jobs, *(["--no-cache"] if cache and self.args.force else []))
 
     # ---- what a game says ----
 
@@ -130,6 +132,10 @@ class Setup:
 
     def extra_due(self):
         """More lines for --check: what of the game's own is missing."""
+        return []
+
+    def update_arguments(self):
+        """The options of the game's own that --update hands to the new version's setup."""
         return []
 
     # ---- the state ----
@@ -330,23 +336,42 @@ class Setup:
             return 10 if due else 0
         if a.update:
             return Updater(self).run()
-        steps = self.steps()
-        total = 2 + len(steps)
+        return self.work()
+
+    def engine_step(self, total, builds=True):
+        """The first step. `builds`: the run compiles something, so what a build needs is looked for."""
         step(1, total, "The engine and the tools")
         self.move_removed_files()
         say(self.engine_fetch.check(self.root)[1])  # (tools/setup.py brought it up to date: engine_fetch.before_setup)
+        pin = os.path.join(self.root, "tools", "check_engine_pin.py")
+        if self.engine_fetch.git_problem(self.root) is None and os.path.isfile(pin):  # (for who works on the game: said only)
+            r = subprocess.run([sys.executable, pin], cwd=self.root, capture_output=True, text=True)
+            if r.returncode == 1:
+                warn(r.stderr.strip())
         self.windows_tools()
+        a = self.args
         self.gen_jobs = a.j or system.auto_jobs(self.game.get("gen_gb_per_job", 2.0))
         self.build_jobs = a.j or system.auto_jobs(self.game.get("build_gb_per_job", 3.0))
+        if not builds:
+            return
         system.check_system(self.game, self.root)
         if a.j is None:
             say(f"jobs at once: {self.gen_jobs} for the code's generation, {self.build_jobs} for the build (-j N to choose)")
+
+    def work(self):
+        """A setup, from the engine to the game."""
+        a, steps = self.args, self.steps()
+        total = 2 + len(steps)
+        self.engine_step(total)
         step(2, total, "Your disc image")
         self.disc_step()
         for n, (title, work) in enumerate(steps, 3):
             step(n, total, title)
             work()
-        say(f"done: {'play.cmd' if WINDOWS else './play.sh'} starts the game")
+        play = "play.cmd" if WINDOWS else "play.sh"
+        if not os.path.isfile(os.path.join(self.root, play)):
+            play = os.path.relpath(self.program(self.game["exe"]), self.root)
+        say(f"done: {play if WINDOWS else './' + play} starts the game")
         if a.play or (not a.no_play and ask("Start the game now?", False)):
             return self.play()
         return 0

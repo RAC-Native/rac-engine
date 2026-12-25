@@ -5,6 +5,7 @@ The toy game has the files every game carries, a setup of one step that "builds"
 this checkout's. Each test makes its own folders; a server on this machine answers for GitHub.
 """
 import contextlib
+import hashlib
 import http.server
 import io
 import json
@@ -18,10 +19,11 @@ import tempfile
 import threading
 import unittest
 import zipfile
+from unittest import mock
 
 ENGINE = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ENGINE / "tools"))
-from rac_setup import console, disc, system, update  # noqa: E402
+from rac_setup import console, disc, setup, system, update  # noqa: E402
 
 FILES = ENGINE / "tools" / "rac_setup" / "game_files"
 GIT = shutil.which("git")
@@ -29,7 +31,7 @@ POWERSHELL = shutil.which("pwsh") or shutil.which("powershell")
 BOOT = "SCUS_123.45"
 
 GAME = {
-    "project": "toy-native", "title": "Toy", "repo": "RAC-Native/toy", "exe": "toy", "env_prefix": "TOY_",
+    "project": "toy-native", "title": "Toy", "repo": "RAC-Native/toy", "exe": "toy",
     "codegen_fingerprint": "TOY_CODEGEN", "build_inputs": ["src", "engine/CMakeLists.txt"],
     "discs": {BOOT: {"serial": "SCUS-12345", "region": "NTSC-U", "link": "toy-ntsc-u.iso"},
               "SCES_123.45": {"serial": "SCES-12345", "region": "PAL", "link": "toy-pal.iso"}},
@@ -212,6 +214,97 @@ class SystemTest(unittest.TestCase):
             os.environ["RAC_SETUP_MEMORY_GB"] = total
             self.addCleanup(os.environ.pop, "RAC_SETUP_MEMORY_GB", None)
             self.assertEqual(system.auto_jobs(gb), want)
+
+
+class MovedFolderTest(Folder):
+    """forget_moved_build(), on a small CMake project with a library fetched as the games' are; and a state cut short."""
+
+    def cmake(self, root):
+        return subprocess.run(["cmake", "-S", str(root), "-B", str(root / "build")], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL).returncode
+
+    @unittest.skipUnless(shutil.which("cmake"), "no CMake")
+    def test_build_is_configured_again(self):
+        write(self.tmp / "lib/CMakeLists.txt", "project(lib NONE)\n")
+        old, new = self.tmp / "old", self.tmp / "new"
+        write(old / "tools/setup.json", json.dumps(GAME))
+        write(old / "CMakeLists.txt", "cmake_minimum_required(VERSION 3.24)\nproject(game NONE)\ninclude(FetchContent)\n"
+              f'FetchContent_Declare(lib URL "{(self.tmp / "lib").as_posix()}")\nFetchContent_MakeAvailable(lib)\n')
+        setup.Setup(str(old), None).forget_moved_build()  # (no build yet)
+        self.assertEqual(self.cmake(old), 0)
+        setup.Setup(str(old), None).forget_moved_build()  # (in its place: nothing is deleted)
+        self.assertTrue((old / "build/CMakeCache.txt").exists())
+        old.rename(new)
+        write(new / "build/generated.cpp", "kept")
+        self.assertNotEqual(self.cmake(new), 0)  # (what the player met)
+        with contextlib.redirect_stdout(io.StringIO()):
+            setup.Setup(str(new), None).forget_moved_build()
+        self.assertEqual(self.cmake(new), 0)
+        self.assertEqual((new / "build/generated.cpp").read_text(), "kept")
+
+    def test_state_cut_short(self):
+        write(self.tmp / "tools/setup.json", json.dumps(GAME))
+        s = setup.Setup(str(self.tmp), None)
+        for text in ("", '{"iso": "/ga', "[]", "null"):
+            write(self.tmp / "assets/setup-state.json", text)
+            self.assertEqual(s.load_state(), {})
+        s.save_state({"iso": "/game.iso"})
+        self.assertEqual(s.load_state(), {"iso": "/game.iso"})
+
+
+class WindowsToolsTest(Folder):
+    """After an update the setup runs the new version's toolchain.ps1 itself, then starts again. Windows is made up: no PowerShell."""
+
+    def setUp(self):
+        super().setUp()
+        tools = self.tmp / ".toolchain"
+        self.python = tools / "msys64/clang64/bin/python.exe"
+        self.stamp = tools / "toolchain-done.txt"
+        write(self.python, "")
+        write(self.tmp / "tools/setup.json", json.dumps(GAME))
+        script = (ENGINE / "tools/rac_setup/windows/toolchain.ps1").read_bytes()
+        self.current = hashlib.sha256(script).hexdigest() + "\n" + " ".join(GAME["windows_packages"]) + "\n"
+        self.setup = setup.Setup(str(self.tmp), None)
+
+    def call(self, results, python=None, env=None):
+        """The commands windows_tools ran, and the exit status it ended with (None: it went on)."""
+        ran = []
+
+        def run(cmd, env=None, **_):
+            ran.append((cmd, env))
+            return subprocess.CompletedProcess(cmd, results[len(ran) - 1])
+
+        def leave(code):
+            raise SystemExit(code)
+        with mock.patch.object(setup, "WINDOWS", True), mock.patch.object(setup.subprocess, "run", run), \
+                mock.patch.object(setup.os, "_exit", leave), mock.patch.object(sys, "executable", str(python or self.python)), \
+                mock.patch.object(sys, "argv", ["setup.py", "--no-play", "-j", "4"]), mock.patch.dict(os.environ, env or {}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            try:
+                self.setup.windows_tools()
+            except SystemExit as e:
+                return ran, e.code
+            finally:
+                self.assertNotIn("RAC_SETUP_TOOLS_CHECKED", os.environ)  # (not told to the game)
+        return ran, None
+
+    def test_other_tools(self):
+        old_game = "A" * 64 + "\r\n"  # (the game's own script, before it was shared: the hash alone)
+        for stamp in (None, old_game, self.current.replace("python", "python cmake"), "0" + self.current[1:]):
+            if stamp:
+                write(self.stamp, stamp)
+            (tools, _), (again, env) = self.call([0, 7])[0]
+            self.assertEqual((tools[0], tools[-2:]), ("powershell", ["-Root", str(self.tmp)]))
+            self.assertEqual(again, [str(self.python), str(self.tmp / "tools/setup.py"), "--no-play", "-j", "4"])
+            self.assertEqual(env["RAC_SETUP_TOOLS_CHECKED"], "1")
+            self.assertEqual(self.call([0, 7])[1], 7)  # (the exit status of the setup started again)
+        self.assertIn("could not be brought up to date", self.call([1])[1])
+
+    def test_nothing_to_do(self):
+        self.assertEqual(self.call([], env={"RAC_SETUP_TOOLS_CHECKED": "1"}), ([], None))
+        self.assertEqual(self.call([], python="/usr/bin/python3"), ([], None))  # (the player's own tools)
+        write(self.stamp, self.current)
+        self.assertEqual(self.call([]), ([], None))
 
 
 class SetupTest(Folder):

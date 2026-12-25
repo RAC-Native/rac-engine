@@ -158,6 +158,8 @@ TABLE = {
                  None, None, None, None, "molten-vk"),
     "glslc": ("glslc (the shader compiler: the Vulkan renderer)", program_ok("glslc"),
               "glslc", "glslc", "shaderc", "shaderc", "shaderc"),
+    "glsl": ("glslc (the shader compiler: the Vulkan renderer)", program_ok("glslc", "glslangValidator"),
+             "glslc", "glslc", "shaderc", "shaderc", "shaderc"),
     "avcodec": ("FFmpeg's libavcodec (the game's movies)", lib_ok("libavcodec libavutil", "libavcodec/avcodec.h", "include/libavcodec/avcodec.h"),
                 "libavcodec-dev", "libavcodec-free-devel", "ffmpeg", "ffmpeg", "ffmpeg"),
     "vulkan-driver": ("a Vulkan driver (the game needs one to start; the build does not)", vulkan_driver_ok,
