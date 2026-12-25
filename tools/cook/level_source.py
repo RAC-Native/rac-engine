@@ -19,6 +19,8 @@ Entry shapes:
   {"key": "section", "args": [...], "body": [...], "end": {"indent": ""}}   a block, up to its `end`
   {"raw": "<the line as it is>"}                           a line kept whole
 The document: {"format": "rac-level-source", "version": 1, "eol_at_end": true, "entries": [...]}.
+Line ends: "\\n" unless the document says "eol": "\\r\\n" (most of its lines are Windows'), which a new line gets too; a line that
+ends the other way (a file with both) has its own "eol", a block's `end` in its "end".
 """
 import json
 import sys
@@ -42,16 +44,25 @@ def _line_entry(line):
 def parse(text):
     eol_at_end = text.endswith("\n")
     lines = text.split("\n")
+    crlf = text.count("\r\n")
+    eol = "\r\n" if 2 * crlf > len(lines) - 1 else "\n"
+    last = None if eol_at_end else len(lines) - 1  # (the line with no end)
     if eol_at_end:
         lines.pop()
     root = []
     stack = [root]
     open_blocks = []
-    for line in lines:
+    for k, line in enumerate(lines):
+        own = eol
+        if k != last:
+            own = "\r\n" if line.endswith("\r") else "\n"
+            line = line[: len(line) - len(own) + 1]
         e = _line_entry(line)
+        if own != eol:
+            e["eol"] = own
         if e.get("key") == "end" and not e["args"] and open_blocks:
             block = open_blocks.pop()
-            block["end"] = {"indent": e["indent"]}
+            block["end"] = {k: e[k] for k in ("indent", "eol") if k in e}
             stack.pop()
             continue
         stack[-1].append(e)
@@ -61,34 +72,38 @@ def parse(text):
             stack.append(e["body"])
     for block in open_blocks:  # (a block never closed: kept so, written back without an `end`)
         block["end"] = None
-    return {"format": "rac-level-source", "version": 1, "eol_at_end": eol_at_end, "entries": root}
+    doc = {"format": "rac-level-source", "version": 1, "eol_at_end": eol_at_end, "entries": root}
+    if eol != "\n":
+        doc["eol"] = eol
+    return doc
 
 
-def _write(entries, out):
+def _write(entries, eol, out):
+    """The lines and their ends, in turn."""
     for e in entries:
         if "raw" in e:
-            out.append(e["raw"])
+            line = e["raw"]
         elif e.get("blank"):
-            out.append(e.get("indent", ""))
+            line = e.get("indent", "")
         elif "comment" in e:
-            out.append(e.get("indent", "") + "#" + e["comment"])
+            line = e.get("indent", "") + "#" + e["comment"]
         else:
-            out.append(e.get("indent", "") + " ".join([e["key"]] + list(e["args"])))
-            if "body" in e:
-                _write(e["body"], out)
-                if e.get("end") is not None:
-                    out.append(e["end"].get("indent", "") + "end")
+            line = e.get("indent", "") + " ".join([e["key"]] + list(e["args"]))
+        out += (line, e.get("eol", eol))
+        if "body" in e:
+            _write(e["body"], eol, out)
+            if e.get("end") is not None:
+                out += (e["end"].get("indent", "") + "end", e["end"].get("eol", eol))
 
 
 def write(doc):
     if doc.get("format") != "rac-level-source" or doc.get("version") != 1:
         raise ValueError("not a rac-level-source document of version 1")
     out = []
-    _write(doc["entries"], out)
-    text = "\n".join(out)
-    if doc.get("eol_at_end", True) and out:
-        text += "\n"
-    return text
+    _write(doc["entries"], doc.get("eol", "\n"), out)
+    if not doc.get("eol_at_end", True):
+        out = out[:-1]
+    return "".join(out)
 
 
 def _count_raw(entries):
@@ -120,7 +135,7 @@ def main(argv):
     if len(argv) > 3:
         open(argv[3], "wb").write(result.encode("utf-8"))
     else:
-        sys.stdout.write(result)
+        sys.stdout.buffer.write(result.encode("utf-8"))  # (as bytes: Windows' text output would end each line its own way)
     return 0
 
 
