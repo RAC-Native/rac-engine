@@ -327,38 +327,46 @@ std::uint32_t MeshBuilder::mips_of(std::uint32_t w, std::uint32_t h) {
 void MeshBuilder::texels(std::size_t array, const Textures& all, std::vector<std::uint32_t>& out) const {
     const Array& a = arrays[array];
     const std::uint32_t mips = mips_of(a.w, a.h);
-    out.clear();
+    std::size_t size = 0;  // (a layer's)
+    for (std::uint32_t l = 0; l < mips; ++l) size += std::size_t{a.w >> l} * (a.h >> l);
+    out.resize(size * a.layers.size());
+    std::uint32_t* to = out.data();
     for (const Layer& layer : a.layers) {
         if (layer.kind == kKinds) {
-            for (std::uint32_t l = 0; l < mips; ++l) out.insert(out.end(), std::size_t{a.w >> l} * (a.h >> l), 0xff808080u);
+            to = std::fill_n(to, size, 0xff808080u);
             continue;
         }
         const formats::Texture& t = all[layer.kind][layer.index];
         const auto known = levels_[layer.kind].find(layer.index);
         const std::uint32_t own = known != levels_[layer.kind].end() ? known->second : kMips;  // (what the files have past them is another texture's)
-        std::size_t above = 0;
+        std::array<std::uint32_t, 256> colour;
+        for (std::uint32_t i = 0; i < 256; ++i) {
+            const std::uint32_t p = formats::palette_colour(t, i);
+            colour[i] = (p & 0xffffff) | std::min(255u, (p >> 24) * 2) << 24;
+        }
+        const std::uint32_t* above = to;
         for (std::uint32_t l = 0; l < mips; ++l) {
             const std::uint32_t w = a.w >> l, h = a.h >> l;
-            const std::size_t at = out.size(), count = std::size_t{w} * h;
+            const std::size_t count = std::size_t{w} * h;
             if (l < own && l < t.mips.size() && t.mips[l].size() >= count) {
-                for (std::size_t q = 0; q < count; ++q) {
-                    const std::uint32_t p = formats::palette_colour(t, t.mips[l][q]);
-                    out.push_back((p & 0xffffff) | std::min(255u, (p >> 24) * 2) << 24);
-                }
-            } else {  // (the one above by halves)
+                const std::uint8_t* from = t.mips[l].data();
+                for (std::size_t q = 0; q < count; ++q) to[q] = colour[from[q]];
+            } else {  // (the one above by halves: four texels' mean, two of its bytes at a time)
                 const std::uint32_t row = a.w >> (l - 1);
-                for (std::uint32_t y = 0; y < h; ++y)
+                constexpr std::uint32_t kEven = 0x00ff00ffu, kHalf = 0x00020002u;
+                for (std::uint32_t y = 0; y < h; ++y) {
+                    const std::uint32_t *p = above + std::size_t{2 * y} * row, *q = p + row;
+                    std::uint32_t* line = to + std::size_t{y} * w;
                     for (std::uint32_t x = 0; x < w; ++x) {
-                        std::uint32_t mean = 0;
-                        for (std::uint32_t c = 0; c < 32; c += 8) {
-                            std::uint32_t sum = 2;
-                            for (std::uint32_t q = 0; q < 4; ++q) sum += out[above + (2 * y + (q >> 1)) * row + 2 * x + (q & 1)] >> c & 255;
-                            mean |= sum / 4 << c;
-                        }
-                        out.push_back(mean);
+                        const std::uint32_t i = p[2 * x], j = p[2 * x + 1], k = q[2 * x], m = q[2 * x + 1];
+                        const std::uint32_t rb = (i & kEven) + (j & kEven) + (k & kEven) + (m & kEven) + kHalf;
+                        const std::uint32_t ga = (i >> 8 & kEven) + (j >> 8 & kEven) + (k >> 8 & kEven) + (m >> 8 & kEven) + kHalf;
+                        line[x] = (rb >> 2 & kEven) | (ga >> 2 & kEven) << 8;
                     }
+                }
             }
-            above = at;
+            above = to;
+            to += count;
         }
     }
 }
