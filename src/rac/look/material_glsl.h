@@ -479,7 +479,7 @@ vec3 sm_material(vec3 lit, vec3 orig, vec3 tex, vec3 light, uint s, int ty) {
             wn = wv_near(P.xy, wv);
             Nb = normalize(Nw - vec3(wv, 0.0));
             Nw = normalize(Nw - vec3(wn, 0.0));
-            wv_crest(P, wv, normalize(uShSun.xy + vec2(1e-3, 0.0)), max(sm_env(vec3(0.0, 0.0, 1.0), 0.5), L), t);
+            wv_crest(P, wv, normalize(uShSun.xy + vec2(1e-3, 0.0)), max(sm_env(vec3(0.0, 0.0, 1.0), 0.5), L), lit, t, px);
         }
 #endif
         vec3 Rw = reflect(-V, Nw);

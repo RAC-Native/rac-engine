@@ -9,7 +9,7 @@
 //   bodies.end();
 //   waves.drop(...)                      for an explosion, a shot
 //   waves.step();
-// then, for a frame, heights() into an R32F texture of size() x size() texels, unless quiet(); the shader reads box().
+// then, for a frame, texels() into an R32G32F texture of size() x size() texels, unless quiet(); the shader reads box().
 #pragma once
 
 #include <array>
@@ -25,6 +25,7 @@ struct WaveParams {
     float speed = 4.0f;       // how fast a ring spreads, units a second
     float tick = 1.0f / 60;   // a step, seconds
     float half_life = 0.9f;   // seconds in which a wave loses half its height (besides what spreading takes)
+    float foam_half_life = 0.8f;  // seconds in which the foam a steep crest left loses half of itself
     float max_height = 0.6f;  // no wave is higher or deeper than this
     int border = 24;          // the cells at the edge that swallow the waves, so that none comes back from it
 };
@@ -48,6 +49,10 @@ public:
     float cell() const { return p_.cell; }
     // The heights, row after row along x; texel (i, j) lies at x0() + i cell(), y0() + j cell()
     const float* heights() const { return h_.data(); }
+    // How much foam lies on each cell, 0..1: made where a crest is steep, there for a while after the wave has gone on
+    const float* foam() const { return foam_.data(); }
+    // The two side by side (height, foam), as the shader's uWvMap wants them: 2 size() size() floats
+    void texels(std::vector<float>& out) const;
     float x0() const { return static_cast<float>(ox_) * p_.cell; }
     float y0() const { return static_cast<float>(oy_) * p_.cell; }
     // What the shader's uWvBox wants (water_glsl.h): the corner, cells a unit, how strong the waves are seen (0: off)
@@ -59,13 +64,16 @@ public:
     const WaveParams& params() const { return p_; }
 
 private:
+    void foam_step();
     WaveParams p_;
     int n_;
     int64_t ox_ = 0, oy_ = 0;            // the first cell's place in the world, in cells
     std::vector<float> h_, prev_, tmp_;  // now, a tick ago, the next (or a scroll's)
+    std::vector<float> foam_, foam2_;    // the foam, and the next tick's
     std::vector<float> keep_;            // along one side: how much of its speed a cell keeps a tick, less in the border
     float k_ = 0.0f;                     // (speed tick / cell)^2
     bool quiet_ = true;
+    bool foamy_ = false;                 // there is foam somewhere
 };
 
 // The water's own surface near the grid, from its triangles: how high it stands at a point

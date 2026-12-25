@@ -148,6 +148,31 @@ void scrolling() {
     check(rim == 0.0f, "the rim is flat");
 }
 
+void foam() {
+    Waves w;
+    const auto most = [&] { return *std::max_element(w.foam(), w.foam() + w.size() * w.size()); };
+    w.drop(0, 0, 1.0f, 0.03f), steps(w, 30);
+    check(most() == 0.0f, "a low ring: no foam");
+    w.reset();
+    float before = 0, jump = 0;
+    for (int t = 0; t < 20; ++t) {
+        w.drop(0.02f * static_cast<float>(t), 0, 0.8f, -0.12f), w.step();
+        jump = std::max(jump, most() - before), before = most();
+    }
+    check(before > 0.1f && before <= 1.0f && jump <= 0.081f, "steep crests foam, little by little");
+    std::vector<float> tx;
+    w.texels(tx);
+    check(tx.size() == static_cast<size_t>(2 * w.size() * w.size()) && tx[2 * 33000] == w.heights()[33000] && tx[2 * 33000 + 1] == w.foam()[33000],
+          "side by side for the shader");
+    const float high = highest(w);
+    steps(w, 60);
+    check(most() > 0.2f * before && highest(w) < high, "it stays after the wave");
+    w.centre(3, 0);
+    check(most() > 0.2f * before, "and in its place as the grid moves");
+    steps(w, 1200);
+    check(w.quiet() && most() == 0.0f, "then goes");
+}
+
 void surface() {
     Surface s;
     float z = -1;
@@ -227,7 +252,7 @@ void timing() {
 }  // namespace
 
 int main() {
-    spreading(), dying(), edge(), stable(), scrolling(), surface(), bodies(), timing();
+    spreading(), dying(), edge(), stable(), scrolling(), foam(), surface(), bodies(), timing();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed != 0;
 }
