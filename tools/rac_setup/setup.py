@@ -166,7 +166,7 @@ class Setup:
         built = os.path.isfile(exe)
         if not built:
             out.append("the game is not built yet")
-        iso = self.load_state().get("iso")
+        iso = self.remembered_disc()
         if not iso or not os.path.isfile(iso):
             out.append("the disc image is not set up, or is no longer where it was")
         if engine_ok:
@@ -196,15 +196,18 @@ class Setup:
                         pass
         return newest
 
+    def _build_home(self):
+        """The folder build/ was configured in, "" when it was not."""
+        try:
+            with open(os.path.join(self.build, "CMakeCache.txt"), encoding="utf-8", errors="replace") as f:
+                return next((l.split("=", 1)[1].strip() for l in f if l.startswith("CMAKE_HOME_DIRECTORY:")), "")
+        except OSError:
+            return ""
+
     def forget_moved_build(self):
         """After the game's folder was moved, renamed or copied, build/ still names the old place and CMake refuses it: its
         configuration deleted, the next one makes it again (the libraries' downloads stay)."""
-        cache = os.path.join(self.build, "CMakeCache.txt")
-        try:
-            with open(cache, encoding="utf-8", errors="replace") as f:
-                home = next((l.split("=", 1)[1].strip() for l in f if l.startswith("CMAKE_HOME_DIRECTORY:")), "")
-        except OSError:
-            return
+        cache, home = os.path.join(self.build, "CMakeCache.txt"), self._build_home()
         try:
             if not home or os.path.samefile(home, self.root):
                 return
@@ -274,14 +277,45 @@ class Setup:
 
     # ---- the disc ----
 
+    def moved_here(self, path):
+        """A path remembered from before the game's folder was moved or copied: where that file is now, when it was inside."""
+        home = self._build_home()
+        if not path or not home:
+            return path
+        try:
+            inside = os.path.relpath(os.path.normcase(path), os.path.normcase(home))
+        except ValueError:  # (Windows: another drive)
+            return path
+        if inside.split(os.sep)[0] == os.pardir:
+            return path
+        here = os.path.join(self.root, os.path.relpath(path, home))
+        return here if os.path.isfile(here) and not os.path.islink(here) else path
+
+    def remembered_disc(self):
+        """The disc image of the last setup, or None. One in assets/iso/, where the game looks for it, is taken before the path that
+        was remembered: in a folder that was copied, that path is the first folder's."""
+        state = self.load_state()
+        iso = self.moved_here(state.get("iso"))
+        there = bool(iso) and os.path.isfile(iso)
+        for boot, known in self.game["discs"].items():
+            place = os.path.join(self.assets, "iso", known["link"])
+            if there and boot != state.get("boot_elf"):  # (another region's: not the disc that was set up)
+                continue
+            if os.path.isfile(place) and not os.path.islink(place) and disc.whole(place) == boot:
+                return place
+        return iso
+
     def disc_step(self):
         """The disc image checked and remembered, its link (or its path) where the game looks for it, its boot ELF extracted."""
         for d in (os.path.join(self.assets, "iso"), self.dumps):
             os.makedirs(d, exist_ok=True)
         state = self.load_state()
-        iso = self.args.iso or state.get("iso")
+        iso = self.args.iso or self.remembered_disc()
         if not iso and sys.stdin is not None and sys.stdin.isatty():  # (setup.cmd double-clicked)
-            iso = input("Your disc image (drag the .iso file here, then Enter): ").strip().strip('"\'')
+            try:
+                iso = input("Your disc image (drag the .iso file here, then Enter): ").strip().strip('"\'')
+            except (EOFError, KeyboardInterrupt):  # (no one there after all: Windows takes NUL, the launcher's, for a terminal)
+                print()
         if not iso:
             sys.exit(f"Give your disc image the first time: {system.SETUP_CMD} --iso <path-to-your-iso>")
         iso = os.path.abspath(iso)
@@ -301,8 +335,10 @@ class Setup:
         for other in self.game["discs"].values():  # (the game opens the first link it finds)
             if other is not known and os.path.islink(os.path.join(at, other["link"])):
                 os.remove(os.path.join(at, other["link"]))
-        path_file = os.path.join(at, "disc-path.txt")
-        if disc.link(iso, os.path.join(at, known["link"])):
+        path_file, place = os.path.join(at, "disc-path.txt"), os.path.join(at, known["link"])
+        if disc.link(iso, place):
+            if not os.path.islink(place):  # (an image in the game's folder: that one is remembered)
+                iso = place
             if os.path.exists(path_file):
                 os.remove(path_file)
         else:

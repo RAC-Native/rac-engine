@@ -20,7 +20,9 @@ Python's standard library alone, 3.8 or newer.
 
 What always holds:
 
-- The player's disc image is only read. An image of theirs that is where the link goes is kept, renamed beside when it is another disc.
+- The player's disc image is only read. An image of theirs that is where the link goes is kept: used when it is the same
+  one, renamed beside when it is another.
+- A folder that was moved or copied with its image inside uses that image, not the one at the old place.
 - Sources a player changed are not overwritten without a yes.
 - A console that goes away (the launcher closed, a window shut) does not stop the work.
 - On Windows, a folder whose name the build's tools cannot take (`&`, `^`, `;`, ...) is refused at once, not after the downloads.
