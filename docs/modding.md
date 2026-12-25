@@ -180,6 +180,10 @@ So a cache of models between levels was not made.
 
 The player's choice stays `mods.txt` per game (its config folder is the game's), and the confirmation for code stays.
 
+Built (2026-12-25): `rac::mods` ([mods-menu.md](mods-menu.md)) reads the manifest's common fields and `game`, the choices and the load
+order, and holds the Mods page's rows. `requires` and what a mod borrows from another game (`docs/other-games.md`, PR 79) reach the
+player through its `check`: a sentence, shown as the mod's reason for being off.
+
 ### L2: cooking (the composer, generalised)
 
 rac1's rule, which every game keeps: **a mod ships only its own work; anything made from the disc is made on the player's
@@ -298,7 +302,8 @@ rac-engine/
     profiles/rac1_mod.h     rac1's ABI 19 header, moved, with its raw surface (section 3); rac2_mod.h ... as games join
     wasm/                   the same tables as wasm imports (rac1_mod_wasm.h; section 5)
   src/rac/content/          L0, L1, L3 (module rac::content)
-  src/rac/mods/             L4: plugin loading, the tables, the callbacks' dispatch (module rac::mods, after the facades)
+  src/rac/mods/             L1: the mods folder, the choices, the Mods page's rows (module rac::mods, docs/mods-menu.md);
+                            later L4: plugin loading, the tables, the callbacks' dispatch (after the facades)
   tools/cook/               L2's format-neutral converters (textures.py, models.py, png.py), the level sources
                             (level_source.py, rac3_gameplay.py) and the world readers (rac3_world.py); later rac-cook
   tools/editor/             rac-editor (section 7): level_model.py, gameplay_model.py, viewport.py, rac_editor.py
@@ -362,7 +367,7 @@ Three levels of crossing, in order of cost:
 1. **Assets across games** (meshes, textures, sounds, collision): a level of one game uses a model or a sound of another.
    The cooker converts them into the host-drawn classes rac1's level mods already have (`class <name> <model.obj>`). Needs
    both discs set up on the machine, and the registry's `<game>:` ids. No game code crosses. **Possible in per-game
-   binaries.**
+   binaries.** Its design: [other-games.md](other-games.md).
 2. **Behaviour across games** (an enemy of rac3 in a rac1 level, with its AI): the class's code must run in the host game.
    Today that code is each game's generated or ported code, with its own memory layout. It becomes possible when the class
    runs above the facades (stage D's shared moby system, DESIGN.md section 7): a rac3 class ported against `MobyView` /

@@ -14,8 +14,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -169,6 +171,17 @@ std::vector<std::string> environment_names(const char* prefix);
 void unset_environment(const char* name);
 // Sets a variable in the environment (the child processes started after it see it too).
 void set_environment(const char* name, const std::string& value);
+// A variable that holds a path; none when it is not set or empty. On Windows read as the system keeps it (wide characters), so a
+// folder with an accent is right whatever the program's code page. (Inline: no game's object changes until it calls it.)
+inline std::optional<std::filesystem::path> environment_path(const char* name) {
+#if defined(_WIN32)
+    const wchar_t* v = _wgetenv(std::filesystem::path(name).c_str());
+#else
+    const char* v = std::getenv(name);
+#endif
+    if (v == nullptr || *v == 0) return std::nullopt;
+    return std::filesystem::path(v);
+}
 
 // ---- Threads, time ----
 

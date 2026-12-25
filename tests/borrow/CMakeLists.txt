@@ -1,0 +1,26 @@
+# tests/borrow: rac::borrow on disc images of the four games made here (no game data), with a stand-in description:
+#   cmake -S tests/borrow -B <build dir> && cmake --build <build dir> && ctest --test-dir <build dir>
+cmake_minimum_required(VERSION 3.24)
+project(rac-engine-borrow-test LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_compile_options(-Wall -Wextra -Wpedantic)
+
+# a description of no real game (prefix and names only the test reads)
+set(RAC_GAME_ID 1)
+set(RAC_GAME_NAME borrowtest)
+set(RAC_GAME_APP_NAME borrowtest)
+set(RAC_GAME_ENV_PREFIX RAC9_)
+set(RAC_GAME_NAMESPACE borrowtest)
+set(RAC_GAME_ENGINE_API 0)
+set(RAC_GAME_MODULES borrow)
+set(RAC_KNOB_COROUTINE 0)          # (platform, which borrow needs: a stand-in game, rac3's forms)
+set(RAC_KNOB_WIN32_THREAD_LIST 0)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../.. engine)
+
+enable_testing()
+add_executable(borrow_test borrow_test.cpp)
+target_link_libraries(borrow_test PRIVATE rac::borrow rac::platform)
+add_test(NAME borrow COMMAND borrow_test ${CMAKE_CURRENT_BINARY_DIR}/scratch)
+target_include_directories(borrow_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../games)  # (made_disc.h)
+add_custom_target(tool ALL DEPENDS rac_borrow_tool)  # (built, so that it keeps compiling; it wants the player's discs)

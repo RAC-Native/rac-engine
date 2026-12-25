@@ -5,6 +5,23 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## Next
+
+- **net**: who may join by address. A lobby's host answers an address on the internet only with `LobbyConfig::by_address`
+  (new, false; `LobbyModel::set_by_address` while hosting), over IPv4 and IPv6; without it such a datagram gets no answer.
+  Codes, the online list and the home network work as before, with players of 0.1.25 and 0.1.26 too. **What changes for a
+  player**: a host who forwarded a port by hand to be joined by address turns it on; a game needs a row for it.
+  `LobbyEnd::ask_for_code`: joining an address on the internet, nothing answered. `EndpointConfig::hear`: whom a listening
+  endpoint hears (unset: everybody, as before; rac-net-server too). `UdpTransport::at_home`. docs/online.md 9.34.
+
+The sun's shadows and rays shared: RAC1's, for RAC1 and RAC2.
+
+- **look**: new headers `sun.h`, `cascades.h`, `rays.h`, `shadow_glsl.h`, transcribed from RAC1 (docs/graphics.md, G1b-2 and G4-1). `glsl.h`: the rays'
+  mask takes a game's own test of the sky, `RAC_LOOK_RAYS_NEAR`; without it nothing changes. `LookGlsl.cmake` writes the bodies of
+  every `*glsl.h`.
+- **gs_gpu**: `set_sun_rays`, `set_sun_shadows`, `Hooks::look_view` and the marker `kLookMark`; `GsDevice::sun_rays`, `sun_shadows`,
+  `casters_forget` (defaults: nothing drawn). Off, the default: the same draws as before.
+
 ## 0.1.26 (2026-12-24)
 
 The game's own check of the other side, with the reason of a refusal.

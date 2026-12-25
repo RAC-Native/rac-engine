@@ -85,18 +85,37 @@ for it. A step is released (a tag) when RAC1 is on it; the other games move thei
     these hooks is the same source as its copy, expression for expression (checked by preprocessing both).
     The GS module's facade (`rac_gs_gpu_facade_shaders`) takes either: rac2's own MXAO head (`mrp_mxao_head.glsl`) or, when its
     shaders have `mrp_look_hooks.glsl`, the engine's bodies through it.
+  - **G1b-2, the sun's rays (2026-12-25).** Their numbers for a frame (the sun's place, the tint, the lengths, how much is added) are
+    `rac/look/rays.h`'s `rays_pass`, RAC1's; the bodies take the hooks above and `RAC_LOOK_RAYS_NEAR(d)`, a depth nearer than the
+    sky (the default `d < 0.99999`).
+  - **FXAA (2026-12-25).** `kFxaaBody`: `rac_look_fxaa(uv, texel)`, RAC2's anti-aliasing (its `picture.frag`), the same maths. A game
+    calls it from its own pass, best after the 3D and before the HUD, so that the text stays sharp. RAC1 takes it next; RAC2 can
+    drop its copy (`#include "rac_look/kFxaaBody.glsl"`, `RAC_LOOK_FXAA_TEX` its `in_pic` clamp).
 - **G2, the light data.** The light file's format (`sun`, `sun_rays`, `emit`, `emissive`, `material`, placed lights,
   `classes.txt`, sections), its reader and writer, the picking under the crosshair, the Lights tab in `rac::ui`. RAC1's
   files read the same; RAC3's too.
   Anya tunes RAC3's lighting and materials with the debug menu from 2026-12-22 (rac3 issue 20), as she did RAC1's: every RAC3
   light file she writes loads unchanged after G2 to G4 (or is converted without losing a value, checked by reading it back),
   and her Lights tab keeps working at every step.
+  - **G2a, the reader and writer (2026-12-25)**: `rac/look/look.h`, RAC1's format as of its materials for the weapons
+    (`pixel <roughness> <strength> [coat]`, `glow`), the mods' layers merged by key ([editor.md](editor.md), "The look").
+    tests/look compares it with RAC1's own code on generated files and, with `-DLOOK_DATA=<rac1's data/lights>`, on RAC1's 19
+    levels. No game uses it yet: RAC3 first, then RAC1 in place of its own.
 - **G3, the Graphics page's model.** The rows, their file keys (RAC1's), the presets, Graphics: Original / Enhanced, what
   a row needs from the device (Metal, a GPU too weak). Each game keeps its page's look and only lists which rows it has.
 - **G4, the lighting itself, one copy.** RAC1's lit shader parts (`sh_clip`, `sh_apply`, the points, the tiles, the
   materials) and its CPU side (cascades' boxes, the still maps kept between frames, the points chosen, the cube shadows)
   become the engine's, shared by `rac/scene` (N4b already has most) and by the MRPs through a thin adapter. RAC3 drops its
   2,600 lines. Done when RAC1 dev and RAC3 dev draw from the same sources.
+  - **G4-1, the sun (2026-12-25).** What of it needs no graphics API: `rac/look/sun.h` (the sun from a PS2 level's light sets, whose
+    layout RAC1 and RAC2 share, and its turning from a zone to the next), `cascades.h` (the three boxes, their snapping, which maps are
+    drawn again), `shadow_glsl.h` (a pixel's share of the sun, and the colour it leaves). RAC1's shader text for it is still its own.
+  - **On the GS core (the MRP), 2026-12-25.** `GsRenderer::set_sun_rays` and `set_sun_shadows` (0 off .. 3 high; the variables `<prefix>SUN_RAYS`
+    and `<prefix>SUN_SHADOWS` win). The game writes a marker where the solid 3D is all drawn: a `kScene` primitive whose `group` is `kLookMark` and a
+    number. The core asks `Hooks::look_view` for that number's view, fog and sun, has the device draw the shadows there
+    (`GsDevice::sun_shadows`) and the rays once the 3D is over, after the occlusion (`GsDevice::sun_rays`). What casts is the
+    frame's own solid draws, `kGsPipeCast` in their pipeline's bits. A device without `GsCaps::rays` / `shadows` draws none: today only RAC2's own Vulkan
+    device has them (its docs/mrp-sun.md), not the facade nor Metal. With both off nothing is asked, marked or drawn.
 - **G5, the characters' look** (with the threads "Dare a Ratchet un pelo leggero" and "Provare l'illuminazione per
   pixel"): a hook in the object pass for a model's extra passes (fur's shells and fins after the opaque objects, its
   length and direction map per model) and a per-pixel lit variant of the object shaders (interpolated normals, the same
@@ -106,6 +125,25 @@ for it. A step is released (a tag) when RAC1 is on it; the other games move thei
   in all four games: none has them yet). RAC1's, into the engine after G4 (they
   run inside the lit shaders). RAC3 then needs the slot in its draws and its own tags; texture packs by hash need only
   the place a game decodes its textures.
+  - **G4a and G6a, the shaders' text (2026-12-25)**: `rac/look/light_glsl.h` (the point lights, their aim, what glows, the
+    normal between the vertices) and `rac/look/material_glsl.h` (metal, wet, puddle, lava, water, mud, quicksand, grass), with
+    `rac/look/material_table.h` for the slots' table they read. RAC1's text: with no hook defined it is the same once
+    preprocessed, in RAC1's 14 variants (OpenGL and Vulkan, world and mobys, with and without the light per pixel, ray tracing). A
+    game defines a hook for each thing it does not have:
+
+    | Hook | What is not there | What is drawn |
+    |---|---|---|
+    | `RAC_LOOK_NO_TILES` | the lights by screen tile (`uPtTiles`, `uPtVP`) | every pixel walks the list, at most 32 lights |
+    | `RAC_LOOK_NO_AIM` | aimed lights (`uPtAim`, `uPtDown`) | every light shines all around |
+    | `RAC_LOOK_BAKED` | the opposite: the list's first `uPtGame` lights are in the vertices' colours already (RAC3) | only what their shadows hide is taken off |
+    | `RAC_LOOK_NO_SKY` | the grid of the roofs (`uMatSky`) | the rain's rings everywhere |
+    | `RAC_LOOK_NO_PICTURE` | the last frame's picture and depth (`uSsr*`) | the sky's colour in the reflections, no shimmer over lava |
+
+    `kMatWaterSky` stands for the water's reflection where a game has none of its own. Still RAC1's: that reflection (the cube map,
+    the planar view, ray tracing), the grass's shells (its vertex shader and its stencil pass), the last frame's picture kept, the
+    sun's relighting (`sh_apply`: RAC3's has its own way without a key light), and the mobys' colours made again per pixel
+    (`px_light`, over [the lights of a model](pixel-light.md)). tests/look/glsl_test.py compiles the bodies whole and with
+    each hook.
 - **G7, RAC2's MRP.** After G1 (the occlusion) it needs a pixel's world point and normal, then G4 and G6 as RAC3 did.
 - **Later, on `rac/scene` only:** ray tracing, reflections by ray, what N4b lists as "still the game's".
 

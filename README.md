@@ -36,9 +36,9 @@ src/rac/<module>/           one module per directory, <rac/<module>/...>, target
                               vk, mtl, facade                                            GPU devices and the device facade
                               ps2                                                         PS2 runtime (EE, VU, IOP, GS, disc, movie; forms/)
                               gs, gs_gpu                                                  GS replica's GPU core (rac2, Deadlocked)
-                              content, script, edit                                       mods, scripts, the level editor's core
+                              content, games, mods, script, edit                          mods and their menu, the other installed games, scripts, the level editor's core
                               math, collision, anim, moby, level, scene, sound, movie     shared game code and native systems
-                              control, input, ui, skin, world, formats                    styles, menus, skins, the shared world, file formats
+                              control, settings, input, ui, skin, world, formats          styles, settings, menus, skins, the shared world, file formats
                               net                                                         online and LAN play (opt-in)
                               engine                                                      shared game code (stage D; a placeholder)
 tools/checks/game_names.py  no game names in the engine's code (comments left out; a game's gate runs it)
@@ -48,10 +48,19 @@ tools/bridge/guard_report.py       names and sums up a bridge guard's census (R1
 tools/codegen/              the code generators the games share (docs/codegen.md)
 tools/editor/               rac_editor.py: the level editor (docs/editor.md)
 tools/cook/                 rac_cook.py: turns level sources, models and textures into a game's content
+tools/rac_setup/            the setup and the updates the games share (docs/setup.md)
 tools/net_server/           rac-net-server: relay and LAN helper for online play (docs/online.md 9)
 tools/net_play/             rac-net-play: a toy game over the real network, the online path without a game (online.md 9.18)
-tests/                      engine tests that need no game data
+tests/                      engine tests that need no game data; tests/run_all.py builds and runs them all
 tests/build/                the modules compiled with a game's description, outside the game
+```
+
+## Running the tests
+
+No game, no disc and no GPU needed; Linux, macOS and Windows, with CMake, a C++20 compiler and Python:
+
+```sh
+python3 tests/run_all.py                 # all of them, a few minutes; --help for one directory, the sanitizers, another compiler
 ```
 
 ## Re-running the inventory

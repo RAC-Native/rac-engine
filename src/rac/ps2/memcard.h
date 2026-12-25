@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <rac/ps2/ns.h>
@@ -58,11 +59,20 @@ int32_t mc_sync(int32_t mode, uint32_t cmd, uint32_t result);
 // platform's data_dir() ($XDG_DATA_HOME/<app>, ~/.local/share/<app>).
 void mc_card_insert(const std::string& dir);
 void mc_card_remove();
+// Files shown on the inserted card in a folder `name` of their own, in memory only, as mc_card_show_folder's below: never written to
+// the host, none of the card's room, only when the card has no folder of that name. True when shown.
+bool mc_card_show_files(const std::string& name, const std::vector<std::pair<std::string, std::vector<uint8_t>>>& files);
 // A folder of another place shown on the inserted card as `name` (a folder at the card's root), read from `host_folder` and never
 // written back there: the game's writes in it stay in memory, and it takes none of the card's room. Only when the card has no folder of that name (its own wins). A game
 // that looks for another game's saves (RAC2 and RAC3 look for Ratchet & Clank 1's, its card folder BASCUS-97199RATCHET) finds
 // rac1-native's. True when shown.
 bool mc_card_show_folder(const std::string& host_folder, const std::string& name);
+// The save data made again never replaces a save: with the first file of a game's folder missing, empty or cut short, the game says there
+// is no save data and offers to make it, and a yes wrote the default save over every slot. On, a file with more than 8 bytes on a card
+// backed by a folder that is opened to be made (mode 0x200 with 2) is left as it is: the game's writes are taken and go nowhere, and it
+// finds the save there when it reads it. ONLY for a game that saves into a slot without 0x200 (rac1: 2 to save, 0x203 to make): one that
+// saves with it would never save again. Off by default; <PREFIX>MEMCARD_KEEP=0 / 1 in its place, <PREFIX>MEMCARD_LOG=1 shows the modes.
+void mc_card_keep_saves(bool on);
 bool mc_card_present();
 std::string mc_default_card_dir();
 // testing: the stand-in's state cleared (no card, no command pending), or a command pending set

@@ -37,7 +37,7 @@ void set(const std::string& guid, int nth, int player) {
             dualsense::State s;
             s.motors = false;
             s.lightbar = true;
-            dualsense::lightbar_neutral(s.red, s.green, s.blue);
+            dualsense::device_neutral(l.dev, s.red, s.green, s.blue);
             s.player_leds_on = true;  // (the LEDs off)
             dualsense::device_write(l.dev, s, true);
             dualsense::device_close(l.dev);
