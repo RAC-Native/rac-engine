@@ -68,6 +68,7 @@ modules and who uses them, what is shared and what is not, rendering, sound, mem
 |----------|----------------|
 | [modding.md](modding.md) | How the engine loads content that is not the disc's: mods, levels, the SDK, the editor's design |
 | [`sdk/README.md`](../sdk/README.md) | What a mod's code is written against: the per-game profiles |
+| [other-games.md](other-games.md) | One game's content in another: finding the installed games and their discs, what differs, how something is asked for and kept |
 | [codegen.md](codegen.md) | The code generators the games share (`tools/codegen`): one body for the levels' functions and the rest |
 | [skins.md](skins.md) | Skins for all four games' heroes, per player and online: design, plan, `rac::skin` (S1) |
 | [fur.md](fur.md) | Short fur over a skinned model: how it is drawn, the groom, what a game does (`rac::fur`) |

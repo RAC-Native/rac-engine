@@ -362,7 +362,7 @@ Three levels of crossing, in order of cost:
 1. **Assets across games** (meshes, textures, sounds, collision): a level of one game uses a model or a sound of another.
    The cooker converts them into the host-drawn classes rac1's level mods already have (`class <name> <model.obj>`). Needs
    both discs set up on the machine, and the registry's `<game>:` ids. No game code crosses. **Possible in per-game
-   binaries.**
+   binaries.** Its design: [other-games.md](other-games.md).
 2. **Behaviour across games** (an enemy of rac3 in a rac1 level, with its AI): the class's code must run in the host game.
    Today that code is each game's generated or ported code, with its own memory layout. It becomes possible when the class
    runs above the facades (stage D's shared moby system, DESIGN.md section 7): a rac3 class ported against `MobyView` /

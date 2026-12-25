@@ -1,0 +1,116 @@
+# One game's content in another
+
+A player who has set up two of the four games has both discs' contents on the computer. This page is how one game reads another's: an
+object left out of the first game that survives in the museum of the second, a mod's level with a third game's textures. Nothing of a
+disc is ever in our repositories or releases: what crosses is read from the player's own image, on the player's computer, and kept there.
+
+It is [modding.md](modding.md) section 8's first level (assets, no code). Weapons and enemies of another game are not in it, and
+[what they would need](#what-this-leaves-open) is at the end.
+
+| piece | where | state |
+|---|---|---|
+| where the other games are | `rac/games/installed.h` (module `games`) | built, `tests/games` |
+| reading a texture of another game | module `borrow` | next |
+| sounds, models, animations | the same way, one kind at a time | not started |
+
+**Without the other games nothing changes.** Both modules are opt-in, a game asks for something only when an option or a mod wants it, and
+"not there" is an ordinary answer: what wanted it stays as the original has it.
+
+## 1. Finding a game
+
+`rac::games` answers three questions, and only reads:
+
+- `installed(game)`: its folder. The first of these whose `assets` folder is there (what the setup makes; a bare clone has nothing to give):
+  1. the launcher's list, `games.<id>.dir` in its `launcher.json` (`%APPDATA%\RAC Native Launcher`, `~/.config/RAC Native Launcher`,
+     `~/Library/Application Support/RAC Native Launcher`);
+  2. a folder named after the game (`rac2-native`, `rac2-native-game`) beside this game's: installed by hand, or both moved together;
+  3. `~/RAC-Native/<project>`, where the launcher installs.
+- `discs(game)`: the images its setup was given and that are still there, with each one's boot file, version and region. An image is known by
+  what it boots (`SCUS_972.68` is Going Commando, NTSC-U), never by its name, so a wrong path cannot pass one game's disc for another's.
+  A game may have several (RAC1's and RAC2's data discs); the one it plays from is the first.
+- `card_places(game)`: where its memory card may be, for the bonuses the games give for each other's saves. A card outlives its game, so
+  this answers for a game that is no longer installed.
+
+Each has a variable that is used alone when it is set (`RAC2_GAME_DIR`, `RAC2_ISO`, `RAC2_MEMCARD_DIR`; `none` for "not there"): a test or a
+development build never reaches the player's own files.
+
+| what happens | what is answered |
+|---|---|
+| the game was never installed, or removed | nothing: no content, and the card if there is one |
+| its folder was moved | the launcher's list has the new one once the player locates it there; until then the other places are tried |
+| the disc image was moved or deleted | the game is installed, with no disc: no content until its setup is given the image again |
+| the game was updated | nothing changes: content comes from the disc, not from what that version's setup made of it |
+| the disc is another region's | another boot file: see the wants below |
+
+Content comes from the **disc**, not from `assets/generated`: a setup's files change with each version and each game writes its own.
+
+## 2. What differs between the four games
+
+Read from the engine's readers and the games' format pages.
+
+| | RAC1 | RAC2 | RAC3 | Deadlocked | to cross |
+|---|---|---|---|---|---|
+| finding a level | table at sector 1500 | `G/LEVEL<n>.WAD` | table at sector 1001 | table at 1001, other offsets | a small reader with one entry a game |
+| packing | WAD LZ | the same | the same | the same | nothing |
+| level index, class and texture tables | one layout | the same | the same | the same | `rac/formats/level_core.h` |
+| textures | 8-bit, palette, up to 3 mips | the same | the same | the same, the texels in the GS's block order | nothing: `decode_texture` puts them in rows |
+| sounds | 989snd bank, ADPCM | the same format | newer rules (group curves, duckers) | RAC3's | the samples cross; a cue's program goes by its own game's rules (`rac/sound`) |
+| ground | one layout | the same | the same | `rac/formats/terrain.h` | little |
+| ties | RAC1's own vertices and colours | RAC2's | RAC2's, another head | RAC2's | RAC1's reader into the engine's mesh |
+| moby models | RAC1's own packets | `rac/formats/moby_class.h` | the same | the same | the same: RAC1's reader into `MobyClass` |
+| animations | keyframes, one pose routine | the same | the same | poses made elsewhere | the skeleton comes with its model; Deadlocked's need work |
+| behaviour | code | code | code | code | does not cross |
+
+So textures first (nothing to convert), then sounds' samples, then still models, then animated ones.
+
+## 3. Asking for something
+
+A content's id is modding.md's (L3): `<game>:<level>:<kind>:<name>`. For a texture: `rac2:5:texture:moby.12`, number 12 of level 5's
+moby textures.
+
+A mod names what it borrows in its `mod.json`, an item of ours in the same form in its own table:
+
+```json
+"borrows": {
+  "museum-sign": { "from": ["rac2:5:texture:moby.12", "rac3:3:texture:moby.40"], "is": "6f1d…32 hexadecimal digits" }
+}
+```
+
+- The **name** is what the mod's files and code call it. They never name a disc.
+- **`from`** is one id or several, tried in order: the first that is there is used. This is how an item covers two regions whose numbers
+  differ, or two games that both have the object.
+- **`is`** is the content's own fingerprint, written by the tool that finds it. With it, a number that means something else on the player's
+  disc (another region, a prototype, a changed image) is refused instead of shown. An item of ours always has it.
+
+What is not there is said in words a menu can show: "Needs Going Commando", "Going Commando's disc image is not where it was", "not on this disc".
+The mod still loads. Whether it can do without is the mod's to say (an optional sign) or not (`"required": true` in the entry: the mod is
+off, with that reason).
+
+## 4. The cache
+
+The first use reads the level from the image (tens of milliseconds, on a thread of its own or while a level loads) and writes the
+converted item under the game's data folder:
+
+```
+borrowed/v1/rac2-SCUS_972.68-<disc>/5/texture-moby.12.mrpt
+```
+
+- `<disc>` is a fingerprint of the image: its size, its SYSTEM.CNF and its table of levels. Moving the image keeps the cache, another image
+  has its own. (An image edited in place without touching its tables is not noticed; `is` notices.)
+- `v1` is the converter's version: a new one reads the discs again.
+- Files are written whole or not at all, and one that does not read back is made again.
+- The cache is used only while the disc it came from is found. Without the disc the item is not there, and the files wait for its return.
+- It may be deleted at any time. It is the disc's content: never put it in a mod, a bug report or a release.
+
+## 5. Online
+
+Borrowed content is looks and sounds: it never decides anything in the game, so players with and without the other game can play
+together, as with texture packs. Something that would change the simulation (a model's collision, a placed object) must follow the rule for added
+content: everybody has it, or it is closed.
+
+## What this leaves open
+
+- **Weapons and enemies of another game.** Their models, animations and sounds are assets and will cross as above. Their behaviour is code
+  written against one game's memory; it needs the shared moby system (DESIGN.md section 7) and is a rewrite per weapon. The ids and
+  the wants need no change for it: a weapon would be a mod with code that borrows its parts.
+- **Discs without an installed game.** Only what a setup was given is used, so nobody's folders are searched for images.
