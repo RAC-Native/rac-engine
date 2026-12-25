@@ -1,17 +1,17 @@
 # Trial merge of round four
 
 This branch, `integration/round-4`, is a trial: it is never merged as it is and has no pull request. It stands on
-`integration/round-3`'s code (a241d68; [integration-round-3.md](integration-round-3.md) is there).
+`integration/round-3`'s code, with the last heads of 87 and 82 (bc54749; [integration-round-3.md](integration-round-3.md) is there).
 
-In it: 90 (3807ee8c), 91 (e4409858), 100 (bc392913), 102 (165e4120), 104 (74e04473), 106 (4dcc4bea), 103 (ec842cac).
+In it: 90 (3807ee8c), 91 (e4409858), 100 (bc392913), 102 (165e4120), 104 (74e04473), 106 (4dcc4bea), 103 (ec842cac), 105 (17e75763).
 
 Not in it: 67, 92 and 99, which change generated code or what it is checked against, and go together in a round that generates the games'
 code again.
 
 ## The order
 
-90, 91, 100, 104, 106, then 102 and 103. This branch took 102 before 104: the files come out the same. 104 holds 90 and 91, 106 holds
-104. 102 stands on 76 and is to be pointed at `dev` once 76 is in.
+90, 91, 100, 104, 106, then 102, 103 and 105. This branch took 102 before 104: the files come out the same. 104 holds 90 and 91, 106 holds
+104. 102 stands on 76 and is to be pointed at `dev` once 76 is in. 105 stands on 82 and merges clean.
 
 ## The conflicts
 
@@ -20,19 +20,22 @@ says both things. Solved in 6c1f711: `git checkout 6c1f711 -- tests/run_all.py` 
 
 ## What was built and run
 
-In a cloud container (Ubuntu 24.04, 4 cores), with no game data and no GPU, as an ordinary user. The engine's sources differ from round
-three's in three files (skin.cpp, content_fs.cpp, look.cpp and its header), so the slower builds ran on what those and the new tests touch.
+In a cloud container (Ubuntu 24.04, 4 cores), with no game data and no GPU, as an ordinary user. All of it at ea9622b: what was merged after
+it is a document.
 
 | what | result |
 |---|---|
-| `tests/run_all.py`, g++ 13.3, Release, with 90, 91, 100, 102 | 43 of 43 |
-| codegen, core, verify, cook, editor (new with 104, 106, 103), g++ | 5 of 5 |
-| those five, and skin, content, mods, look, borrow, edit, with clang 18 | 11 of 11 |
-| the same eleven, address and undefined behaviour sanitizers | 11 of 11 |
-| RAC1's description with the changed modules for Windows, MinGW 13, compiled only | compiles |
+| `tests/run_all.py`, g++ 13.3, Release | 48 of 48 |
+| the same with clang 18 | 48 of 48 |
+| the same, address and undefined behaviour sanitizers (g++) | 47 of 48: `script`, below |
+| `script` with the address sanitizer alone | passes |
+| RAC1's description with the changed modules for Windows, MinGW 13, compiled only | compiles (before 105 and the new heads of 87 and 82) |
 
-codegen is the slowest: 92 s with g++, 329 s with the sanitizers, on a machine busy with other builds.
+`script` fails as in rounds two and three, and for the same reason: a store of wasm3's own (m3_compile.c:650) to an address that is not
+aligned, which the undefined behaviour sanitizer stops at. No code of the engine is in it.
+
+codegen is the slowest: 92 s with g++, 345 s with the sanitizers, on a machine busy with other builds.
 
 ## What was not checked
 
-No game was run. Nothing was run on Windows, macOS or ARM: `python tests/run_all.py d3d12` on a real Windows computer is the check 102 asks for.
+No game was run. 105 was read against the four real discs by its own thread, not here. `d3d12` ran its Vulkan half only. Nothing was run on Windows, macOS or ARM: `python tests/run_all.py d3d12` on a real Windows computer is the check 102 asks for.
