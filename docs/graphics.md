@@ -85,6 +85,9 @@ for it. A step is released (a tag) when RAC1 is on it; the other games move thei
     these hooks is the same source as its copy, expression for expression (checked by preprocessing both).
     The GS module's facade (`rac_gs_gpu_facade_shaders`) takes either: rac2's own MXAO head (`mrp_mxao_head.glsl`) or, when its
     shaders have `mrp_look_hooks.glsl`, the engine's bodies through it.
+  - **G1b-2, the sun's rays (2026-12-25).** Their numbers for a frame (the sun's place, the tint, the lengths, how much is added) are
+    `rac/look/rays.h`'s `rays_pass`, RAC1's; the bodies take the hooks above and `RAC_LOOK_RAYS_NEAR(d)`, a depth nearer than the
+    sky (the default `d < 0.99999`).
 - **G2, the light data.** The light file's format (`sun`, `sun_rays`, `emit`, `emissive`, `material`, placed lights,
   `classes.txt`, sections), its reader and writer, the picking under the crosshair, the Lights tab in `rac::ui`. RAC1's
   files read the same; RAC3's too.
@@ -101,6 +104,15 @@ for it. A step is released (a tag) when RAC1 is on it; the other games move thei
   materials) and its CPU side (cascades' boxes, the still maps kept between frames, the points chosen, the cube shadows)
   become the engine's, shared by `rac/scene` (N4b already has most) and by the MRPs through a thin adapter. RAC3 drops its
   2,600 lines. Done when RAC1 dev and RAC3 dev draw from the same sources.
+  - **G4-1, the sun (2026-12-25).** What of it needs no graphics API: `rac/look/sun.h` (the sun from a PS2 level's light sets, whose
+    layout RAC1 and RAC2 share, and its turning from a zone to the next), `cascades.h` (the three boxes, their snapping, which maps are
+    drawn again), `shadow_glsl.h` (a pixel's share of the sun, and the colour it leaves). RAC1's shader text for it is still its own.
+  - **On the GS core (the MRP), 2026-12-25.** `GsRenderer::set_sun_rays` and `set_sun_shadows` (0 off .. 3 high; the variables `<prefix>SUN_RAYS`
+    and `<prefix>SUN_SHADOWS` win). The game writes a marker where the solid 3D is all drawn: a `kScene` primitive whose `group` is `kLookMark` and a
+    number. The core asks `Hooks::look_view` for that number's view, fog and sun, has the device draw the shadows there
+    (`GsDevice::sun_shadows`) and the rays once the 3D is over, after the occlusion (`GsDevice::sun_rays`). What casts is the
+    frame's own solid draws, `kGsPipeCast` in their pipeline's bits. A device without `GsCaps::rays` / `shadows` draws none: today only RAC2's own Vulkan
+    device has them (its docs/mrp-sun.md), not the facade nor Metal. With both off nothing is asked, marked or drawn.
 - **G5, the characters' look** (with the threads "Dare a Ratchet un pelo leggero" and "Provare l'illuminazione per
   pixel"): a hook in the object pass for a model's extra passes (fur's shells and fins after the opaque objects, its
   length and direction map per model) and a per-pixel lit variant of the object shaders (interpolated normals, the same

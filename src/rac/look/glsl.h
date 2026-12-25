@@ -5,7 +5,8 @@
 //
 // What a head must give besides its declarations:
 //   kAoBlurBody, kAoBlurSepBody   RAC_LOOK_STENCIL_UV, where vUv is in the stencil (OpenGL: vUv)
-//   kRaysMaskBody                 RAC_LOOK_SRC_UV, where vUv is in the depth and the colour (OpenGL: vUv)
+//   kRaysMaskBody                 RAC_LOOK_SRC_UV, where vUv is in the depth and the colour (OpenGL: vUv); RAC_LOOK_RAYS_NEAR(d) may say
+//                                 which depths are not the sky (left out: under 1)
 //   kRaysBlurBody                 uTaps (int), a uniform or a macro, and RAC_LOOK_ASPECT, the view's width / height (OpenGL: uAspect)
 //   kMxaoPyrBody                  out vec4 FragPyr, after kMxaoCommon; kMxaoBody: out float FragAo, after kMxaoCommon
 // tools/look_glsl.py reads the same strings for a game's shader generator (Python).
@@ -464,10 +465,13 @@ void main() {
 )glsl";
 
 inline constexpr const char* kRaysMaskBody = R"glsl(
+#ifndef RAC_LOOK_RAYS_NEAR
+#define RAC_LOOK_RAYS_NEAR(d) ((d) < 1.0)  // (a depth that is not the sky)
+#endif
 void main() {
     vec2 suv = RAC_LOOK_SRC_UV;  // (where the view is in the depth and the colour: the whole of them in OpenGL)
     float d = texture(uDepth, suv).r;
-    if (d < 1.0) { FragColor = vec4(0.0); return; }
+    if (RAC_LOOK_RAYS_NEAR(d)) { FragColor = vec4(0.0); return; }
     vec3 c = texture(uColor, suv).rgb;
     vec2 v = (vUv - uSun) * uAspect;
     float k = exp(-dot(v, v) * 6.0);  // (the sky near the sun)
