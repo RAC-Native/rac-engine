@@ -1,6 +1,7 @@
 // See level_core.h. After rac2-native-game's src/formats/level_core.cpp.
 #include <rac/formats/level_core.h>
 
+#include <algorithm>
 #include <cstring>
 
 namespace rac::formats {
@@ -117,8 +118,8 @@ bool decode_texture(const LevelCore& core, const TextureRecord& t, Texture& out,
     }
     std::memcpy(out.palette.data(), core.gs_ram.data() + pal, 1024);
     if (t.levels == 0) return true;  // (its texels elsewhere)
-    if (t.levels > 3) {
-        error = "a texture with more than three mips";
+    if (t.levels > 4) {
+        error = "a texture with more than four mips";
         return false;
     }
     // mips 0 and 1: core_data
@@ -131,14 +132,14 @@ bool decode_texture(const LevelCore& core, const TextureRecord& t, Texture& out,
     const auto* d = core.data.data() + at;
     out.mips.push_back(in_rows(d, w, h, core.texels));
     if (n1 != 0) out.mips.push_back(in_rows(d + n0, w / 2, h / 2, core.texels));
-    // mip 2: the gs_ram entry at its page (T8, a quarter of the size)
-    if (t.levels >= 3) {
-        const std::size_t off = static_cast<std::size_t>(t.mip2) * 256, mw = w / 4, mh = h / 4;
-        for (const GsRamEntry& e : core.gs_ram_table) {
-            if (e.offset != off || e.psm != 0x13 || e.width != mw || e.height != mh || off + mw * mh > core.gs_ram.size()) continue;
-            out.mips.emplace_back(core.gs_ram.data() + off, core.gs_ram.data() + off + mw * mh);
-            break;
-        }
+    // mips 2 and 3: the gs_ram entry at each one's page (T8, a quarter and an eighth of the size)
+    const std::uint16_t pages[] = {t.mip2, t.word3_hi};
+    for (std::uint32_t m = 2; m < t.levels && out.mips.size() == m; ++m) {
+        const std::size_t off = static_cast<std::size_t>(pages[m - 2]) * 256, mw = w >> m, mh = h >> m;
+        if (mw == 0 || mh == 0 || off + mw * mh > core.gs_ram.size()) break;
+        const bool listed = std::any_of(core.gs_ram_table.begin(), core.gs_ram_table.end(),
+                                        [&](const GsRamEntry& e) { return e.offset == off && e.psm == 0x13 && e.width == mw && e.height == mh; });
+        if (listed || (core.mips_by_page && off != 0)) out.mips.emplace_back(core.gs_ram.data() + off, core.gs_ram.data() + off + mw * mh);
     }
     return true;
 }
