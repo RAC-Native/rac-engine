@@ -65,9 +65,20 @@ void send_vu0(uint32_t at, uint32_t n) {
 
 constexpr uint64_t kExpected[5] = {0, 0x9fb8a8ef974d7243, 0xe66aecf2855f4737, 0x507fff7dc9056486, 0x47eefdec3d600782};
 
+// Only the fixture can see the real offset. Any direct access in the service
+// would fail to instantiate, including the two different counting rules.
 template <class G>
+struct WithCounter : G {
+    static uint16_t pose_count(uint32_t m) { return ee_read<uint16_t>(m + G::kMoves); }
+    static void set_pose_count(uint32_t m, uint16_t v) { ee_write<uint16_t>(m + G::kMoves, v); }
+
+private:
+    using G::kMoves;
+};
+
+template <class G, class Service = G>
 struct Test {
-    using M = moby::Mobys<G>;
+    using M = moby::Mobys<Service>;
     Random r{1};
     uint32_t area = 12;
     struct Call {
@@ -336,6 +347,11 @@ int main(int argc, char** argv) {
     }
     const int calls = argc > 4 ? std::atoi(argv[4]) : 4000;
     const uint64_t seed = argc > 5 ? std::strtoull(argv[5], nullptr, 0) : 1;
+    if (argc == 3 && std::strcmp(argv[2], "--accessors") == 0) {
+        if (g == 1) return Test<moby::Rac1, WithCounter<moby::Rac1>>{}.main(false, calls, seed);
+        if (g == 4) return Test<moby::Deadlocked, WithCounter<moby::Deadlocked>>{}.main(false, calls, seed);
+        return 2;
+    }
     switch (g) {
         case 1: return Test<moby::Rac1>{}.main(original, calls, seed);
         case 2: return Test<moby::Rac2>{}.main(original, calls, seed);
