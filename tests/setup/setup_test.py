@@ -528,6 +528,21 @@ class SetupTest(Folder):
         self.assertEqual((self.game / "src/toy.txt").read_text(), "my own\n")
 
     @unittest.skipUnless(GIT, "no git")
+    def test_git_commits_on_a_dev_not_checked_out(self):
+        self.repositories(("1.0.0", "one\n", {}), ("1.1.0", "two\n", {}))
+        self.run_setup("--iso", str(self.iso), "--no-play")
+        write(self.game / "src/toy.txt", "my own\n")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-a", "-m", "mine")
+        mine = self.git("rev-parse", "dev")
+        self.git("checkout", "-q", "--detach", self.commits[0])
+        self.move_dev(1)
+        self.assertIn("local commits", self.run_setup("--update", "--channel", "development", "--no-play", code=1))
+        self.assertEqual((self.git("rev-parse", "dev"), self.git("rev-parse", "HEAD")), (mine, self.commits[0]))
+        self.git("branch", "-f", "dev", self.commits[0])
+        self.run_setup("--update", "--no-play")
+        self.assertEqual(self.program(), "two\nengine 1.1.0\n")
+
+    @unittest.skipUnless(GIT, "no git")
     def test_git_release(self):
         self.repositories(("1.0.0", "one\n", {}), ("1.1.0", "two\n", {}))
         self.git("tag", "v0.2.0", self.commits[1], at=self.origin)
