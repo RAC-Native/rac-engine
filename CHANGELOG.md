@@ -8,6 +8,9 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 ## Next
 
 - **net**: 0.1.27 (below), a release made beside dev, is merged. 0.1.28 was made without it.
+- **net**: the relay (`rac-net-server --relay`) no longer tells a guest where another guest is: it introduces only the host and a
+  guest, the two that talk directly. Nothing changes for players, of older versions too; whoever runs a relay rebuilds it.
+  docs/online.md 9.15.
 
 ## 0.1.28 (2026-12-25)
 
