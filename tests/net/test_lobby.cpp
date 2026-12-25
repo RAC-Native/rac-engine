@@ -328,12 +328,19 @@ void test_old_host() {
 // LobbyConfig::punching: a guest joined by code reaches the host directly once punched (on, the default), or stays relayed
 // (off, on either side: rac1's RAC1_NET_PUNCH=0, a relay-only run)
 void test_punching_choice() {
-    for (int mode = 0; mode < 3; ++mode) {  // (0 both on, 1 the host off, 2 the guest off)
+    for (int mode = 0; mode < 4; ++mode) {  // (0 both on, 1 the host off, 2 the guest off, 3 both on, no port asked for)
         Net w;
         w.add_relay("relay.test", 5);
         LobbyConfig ca = w.config(11), cb = w.config(12);
         ca.punching = mode != 1;
         cb.punching = mode != 2;
+        CHECK(!ca.port_mapping && !cb.port_mapping);  // (off until the player chooses it)
+        ca.port_mapping = mode != 3;
+        int asked = 0;  // (the host's router: LobbyConfig::port_mapping, with punching)
+        ca.open_port = [&asked](uint16_t) {
+            ++asked;
+            return std::unique_ptr<PortMapper>();
+        };
         LobbyModel a(ca), b(cb);
         w.lobbies = {&a, &b};
         HostOptions o;
@@ -351,7 +358,16 @@ void test_punching_choice() {
                 direct = r.direct;
             }
         CHECK(seen);
-        CHECK(direct == (mode == 0));
+        CHECK(direct == (mode == 0 || mode == 3));
+        CHECK(asked == (mode == 0 || mode == 2 ? 1 : 0));
+        std::string line;
+        if (direct) CHECK(a.poll_log(line) && line.find(": direct (hole punching") != std::string::npos && !a.poll_log(line));
+        // changed while playing: on asks (once), off again closes it; with punching off nothing is asked
+        a.set_port_mapping(false);
+        a.set_port_mapping(true);
+        w.frames(5);
+        CHECK(asked == (mode == 1 ? 0 : mode == 3 ? 1 : 2));
+        if (mode == 2) CHECK(a.poll_log(line) && line.rfind("Clank: relayed (", 0) == 0);
     }
 }
 

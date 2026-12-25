@@ -7,6 +7,15 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 
 ## Next
 
+More players reach each other directly.
+
+- **net**: the game's UDP port opened on the player's own router (PCP, NAT-PMP, UPnP; docs/online.md 9.33), on a thread of its own,
+  for ten minutes at a time and removed at the end, so that the pairs hole punching cannot open do not stay on the relay. **Off
+  until the player turns it on**: `LobbyConfig::port_mapping` (new, false), `LobbyModel::set_port_mapping` while playing; a game that
+  offers it adds the switch. While it is on only the session's players and the home network reach the game through the port, unless the host has turned `by_address` on. Off, or
+  with a router without it, or on a Wii U: as before. Peers of
+  earlier engines still join. `GameLobby` writes to the game's log how each player is reached, direct or relayed, and why.
+  No game must change but its pin. Windows links iphlpapi (the engine's own CMake does it).
 - **net**: 0.1.27 (below), a release made beside dev, is merged. 0.1.28 was made without it.
 
 ## 0.1.28 (2026-12-25)

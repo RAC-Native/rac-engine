@@ -44,6 +44,10 @@ struct LobbyConfig {
     bool by_address = false;
     std::function<bool(const Address&)> at_home;  // the platform's: is it on the home network. Default: UdpTransport::at_home
     bool punching = true;  // through a relay, hole punching for a direct path (relay.h; online.md 9.15). false: relayed only
+    // with punching: this machine's game port opened on the player's router when it can be (portmap.h; online.md 9.33).
+    // The player's choice, off until made: the router of a home is not opened without asking
+    bool port_mapping = false;
+    std::function<std::unique_ptr<PortMapper>(uint16_t port)> open_port;  // empty: open_port_mapper, over UDP only
 };
 
 struct HostOptions {
@@ -118,12 +122,16 @@ public:
     // the relay to host with from now on ("host[:port]", empty: the default): a network directory's (directory.h)
     void set_relay(std::string relay) { config_.relay = std::move(relay); }
     // LobbyConfig::by_address from now on, for the game being hosted too (who is in stays in)
-    void set_by_address(bool on) { config_.by_address = on; }
+    void set_by_address(bool on);
     void reset();  // back to kIdle (after kEnded, to the Multiplayer menu)
 
     // until kRunning: the session's update and events (game messages and departures come out of poll); after, rows only
     void update(uint64_t now_us);
     bool poll(SessionEvent& out);
+    // a line each time the way to a player through the relay's session changes: direct or relayed, and why (running too)
+    bool poll_log(std::string& line);
+    // LobbyConfig::port_mapping, changed while playing too: off closes the port at once, on asks for it
+    void set_port_mapping(bool on);
 
     LobbyState state() const { return state_; }
     const LobbyEnd& end() const { return end_; }
@@ -144,6 +152,9 @@ public:
 private:
     void finish(LobbyEnd::Why why, Reason reason = Reason::kNone, std::string detail = {});
     void rebuild_rows();
+    void set_paths(RelayTransport& t, const Address& local);
+    void map_port(RelayTransport& t) const;
+    Address local_;  // the session's socket
     SessionConfig session_config(std::vector<std::string> names, const std::optional<HostKey>& key = std::nullopt) const;
     std::vector<uint8_t> envelope(const std::vector<uint8_t>& game, bool pause) const;
 

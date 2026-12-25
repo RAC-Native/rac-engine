@@ -8,7 +8,7 @@ is still in RAC1's files although it is nobody's in particular. State of 17 Dece
 
 | what | where |
 |---|---|
-| sessions, channels, encryption, relay, hole punching, LAN list, codes | `session.h`, `endpoint.h`, `relay.h`, `lan.h`, `code.h` ([online.md](online.md)) |
+| sessions, channels, encryption, relay, hole punching, the port opened on the router, LAN list, codes | `session.h`, `endpoint.h`, `relay.h`, `portmap.h`, `lan.h`, `code.h` ([online.md](online.md)) |
 | the same inputs on every machine, checksums, joining a running game, rooms | `lockstep.h` |
 | progress shared by events, who is where | `progress.h`, `presence.h` |
 | one player's input for a tick; the state in pages, its hash, its transfer | `pad_record.h`, `state_sync.h` |

@@ -25,6 +25,9 @@ struct Address {
     Address network() const;
 
     bool valid() const { return family != Family::kNone; }
+    // IPv4 only (any other: false): one the internet routes to, and one of a home network (or this machine's link)
+    bool is_public() const;
+    bool is_private() const;
     std::string to_string() const;
     uint64_t hash() const;  // keyed anew in each process, so nobody can choose addresses that collide
 

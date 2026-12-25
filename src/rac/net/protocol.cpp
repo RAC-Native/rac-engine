@@ -320,6 +320,20 @@ std::string Address::to_string() const {
     return "none";
 }
 
+bool Address::is_private() const {
+    const uint8_t a = bytes[0], b = bytes[1];
+    return family == Family::kIpv4 && (a == 10 || (a == 172 && (b & 0xf0) == 16) || (a == 192 && b == 168) || (a == 169 && b == 254));
+}
+
+bool Address::is_public() const {
+    const uint8_t a = bytes[0], b = bytes[1], c = bytes[2];
+    if (family != Family::kIpv4 || is_private()) return false;
+    if (a == 0 || a == 127 || a >= 224) return false;                          // this host, loopback, multicast and beyond
+    if (a == 100 && (b & 0xc0) == 64) return false;                            // carrier-grade NAT (RFC 6598)
+    if ((a == 192 && b == 0 && (c == 0 || c == 2)) || (a == 198 && (b & 0xfe) == 18)) return false;  // protocols, examples, benchmarks
+    return !((a == 198 && b == 51 && c == 100) || (a == 203 && b == 0 && c == 113));                  // examples
+}
+
 Address Address::network() const {
     Address a = *this;
     a.port = 0;

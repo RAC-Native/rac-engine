@@ -80,7 +80,7 @@ too, so a multiplayer build takes it from the same release as the rest.
 **Shared now (one copy, in the engine):** the OS layer, the profiler and job pool, the Vulkan device and its safety net, the
 pad's output, the PS2 runtime for rac1 and rac3 (with their forms), the GS replica on the GPU for rac2, the network layer,
 the mods' file system and the editor's link, and the tools: `tools/editor/` (the level editor), `tools/cook/`,
-`tools/net_server/` (`rac-net-server`), `tools/net_play/`, `tools/behav_trace/`, `tools/bridge/`, `tools/inventory/`,
+`tools/net_server/` (`rac-net-server`), `tools/net_play/`, `tools/net_router/`, `tools/behav_trace/`, `tools/bridge/`, `tools/inventory/`,
 `tools/rac_setup/` (the setup and updates, [setup.md](setup.md): Deadlocked's; the others have their own still).
 
 **Each game's own (in its repository):** the game's code (ported by hand in rac1; recompiled from the player's disc in rac2,
