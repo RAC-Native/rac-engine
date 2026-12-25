@@ -14,7 +14,7 @@ It is [modding.md](modding.md) section 8's first level (assets, no code). Weapon
 | a mod's wants, the cache, reading a texture | `rac/borrow/borrow.h` | the same |
 | a sample of a level's sounds | `rac/formats/sound_bank.h`, the same two files of `borrow` | built, `tests/borrow`; every sound of the four real discs read, a few written out and measured, none listened to |
 | finding what to borrow | `rac-borrow` (target `rac_borrow_tool`): lists a level's textures and sounds with their fingerprints, writes one to look at or listen to | as those |
-| a game or its mods asking for it | each game | designed ([section 6](#6-how-a-game-asks-rac1-first)), not started |
+| a game or its mods asking for it | each game | [section 6](#6-how-a-game-asks-rac1-first); RAC1's textures written (its PR 282), not run in the game yet |
 | models, animations | the same way, one kind at a time | not started |
 
 **Without the other games nothing changes.** Both modules are opt-in, a game asks for something only when an option or a mod wants it, and
@@ -123,7 +123,7 @@ content: everybody has it, or it is closed.
 ## 6. How a game asks: RAC1 first
 
 The engine's side is done: `read_wants` and `Store`. This is what a game adds, the same in each, and the smallest use of it in RAC1.
-None of it is written yet.
+RAC1's part is `runtime/kernel/mods_borrow.cpp` (its PR 282).
 
 **At the start**, once the mods folder is read and before anything is drawn, for each mod the player has on:
 
@@ -155,7 +155,7 @@ manifests, needs one more reason beside `level_wait` and `code_wait`.
 
 The mod is one text file: numbers and names, nothing of either disc, so it can be shared and may be in our repository. In RAC1's code:
 
-- `runtime/kernel/mods.cpp`: the step above, and the reason on the Mods page;
+- `runtime/kernel/mods_borrow.cpp`, called by `mods.cpp`: the step above, and the reason on the Mods page;
 - `src/game/render/texture_mods.cpp`: an index entry is a PNG or a borrowed texture. The latter's first mip through its palette gives the
   pixels a decoded PNG would (both have the GS's alpha); the smaller mips, the memory limit and the drawing stay as they are;
 - `borrow` and what it needs in the game's list of engine modules.
