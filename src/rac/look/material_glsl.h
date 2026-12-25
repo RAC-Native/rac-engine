@@ -548,8 +548,9 @@ vec4 sh_glass(vec4 o, uint s) {
     float F = min(k * (0.06 + 0.94 * pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 4.0)), 1.0), sun = sh_state.w > 0.0 ? sh_state.x : 1.0;
     vec3 above = uSsrSky.rgb * mix(1.45, 0.8, smoothstep(0.0, 0.9, R.z)), below = uSsrSky.rgb * mix(0.14, 0.5, smoothstep(0.05, 0.95, -R.z));
     vec3 refl = mix(below, above, smoothstep(-0.12, 0.12, R.z)) * (F * mix(0.45, 1.0, sun)) + k * sm_spec(N, V, clamp(uMat[s].y, 0.03, 1.0), vec3(0.05));
-    float a2 = a + (1.0 - a) * F;
-    return vec4((o.rgb * a + refl) / a2, a2 * (128.0 / 255.0));  /* (over the blend: the reflection whole, not thinned by the alpha) */
+    vec3 c = o.rgb * a + refl;  /* (what the pane adds to the picture: the reflection whole, not thinned by the alpha) */
+    float a2 = clamp(max(a + (1.0 - a) * F, max(c.r, max(c.g, c.b))), 0.0, 1.0);  /* (a strong glint: opaque enough for its colour to stay within 1) */
+    return vec4(c / a2, a2 * (128.0 / 255.0));
 #else
     return o;
 #endif
