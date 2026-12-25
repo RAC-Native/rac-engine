@@ -1106,6 +1106,7 @@ std::shared_ptr<const TexImage> Gs::absent_level(const std::shared_ptr<const Tex
 }
 
 void Gs::vertex_kick(const Vertex& vin, bool draw) {
+    if (no_queue_) return;  // (set_state_only: no primitive, so no vertex kept for one)
     const uint64_t prim = bits(regs_[0x1a], 0, 1) ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
     const int ctx = bits(prim, 9, 1);
     const uint64_t off = regs_[0x18 + ctx];
