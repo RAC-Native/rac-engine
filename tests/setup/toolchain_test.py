@@ -279,6 +279,14 @@ class Toolchain(unittest.TestCase):
         self.assertEqual((self.installs, self.unpackings()), ([], 1))
         self.assertTrue((self.msys / ".rac3-updated").exists())  # (an update that fails goes back to that script)
 
+    def test_the_keyring_of_an_older_script(self):
+        self.run_script()
+        ring = self.msys / "etc/pacman.d/gnupg/pubring.gpg"
+        self.assertTrue(ring.exists())
+        ring.write_text("keys")
+        self.run_script()
+        self.assertEqual(ring.read_text(), "keys")
+
     def test_dxc(self):
         self.run_script()
         self.assertFalse((self.tools / "dxc").exists())

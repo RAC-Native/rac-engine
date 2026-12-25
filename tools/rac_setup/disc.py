@@ -54,13 +54,41 @@ def boot_elf(path):
     raise ValueError("SYSTEM.CNF names no boot ELF")
 
 
+def whole(path):
+    """The boot ELF's name when the image has every sector its volume says it has, else None."""
+    try:
+        boot, _ = boot_elf(path)
+        with open(path, "rb") as f:
+            f.seek(16 * SECTOR + 80)
+            sectors = struct.unpack("<I", f.read(4))[0]
+        return boot if os.path.getsize(path) >= sectors * SECTOR else None
+    except (OSError, ValueError, struct.error):
+        return None
+
+
+def same_content(a, b):
+    """Whether two images are the same, byte for byte (read whole only when their sizes are the same)."""
+    if os.path.getsize(a) != os.path.getsize(b):
+        return False
+    with open(a, "rb") as fa, open(b, "rb") as fb:
+        while True:
+            x, y = fa.read(1 << 22), fb.read(1 << 22)
+            if x != y:
+                return False
+            if not x:
+                return True
+
+
 def link(src, dst):
     """A symbolic link to the image at dst; False where links cannot be made (Windows without the privilege): its path is then
-    written in a file. An image of the player's own at dst is never deleted: it stays when it is this one, and is renamed
-    beside when it is another."""
+    written in a file. An image of the player's own at dst is never deleted: it stays when it is this one, or the same (True: the game
+    uses that one), and is renamed beside when it is another."""
     target = os.path.realpath(src)  # (the image itself: given the link it replaces, the link must not point at itself)
     if os.path.exists(dst) and not os.path.islink(dst):
         if os.path.samefile(src, dst):
+            return True
+        if same_content(src, dst):
+            print(f"[setup] the same image is in the game's folder already: {dst} is used")
             return True
         n, (stem, ext) = 1, os.path.splitext(dst)
         while os.path.lexists(f"{stem}-{n}{ext}"):

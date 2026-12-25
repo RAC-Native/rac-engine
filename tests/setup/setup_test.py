@@ -91,6 +91,7 @@ def make_disc(path, boot=BOOT, elf=b"\x7fELF the boot"):
         root += bytes(r)
     pvd = bytearray(2048)
     pvd[0:6] = b"\x01CD001"
+    struct.pack_into("<I", pvd, 80, 16 + 5)
     struct.pack_into("<I", pvd, 158, 18)
     struct.pack_into("<I", pvd, 166, 2048)
     sectors = [bytes(pvd), b"", root, cnf, elf]
@@ -191,6 +192,22 @@ class DiscTest(Folder):
             self.assertTrue(disc.link(str(b), str(b)))  # (the link itself given as the image: it must not point at itself)
             self.assertEqual(b.read_bytes(), bytes_a)
 
+    def test_the_same_image_twice(self):
+        a, b = make_disc(self.tmp / "a.iso", elf=b"a"), make_disc(self.tmp / "game" / "toy.iso", elf=b"a")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(disc.link(str(a), str(b)))
+        self.assertFalse(b.is_symlink())
+        self.assertEqual(sorted(p.name for p in b.parent.iterdir()), ["toy.iso"])
+
+    def test_whole(self):
+        iso = make_disc(self.tmp / "a.iso")
+        self.assertEqual(disc.whole(str(iso)), BOOT)
+        data = bytearray(iso.read_bytes())
+        struct.pack_into("<I", data, 16 * 2048 + 80, len(data) // 2048 + 1)
+        write(iso, bytes(data))
+        self.assertIsNone(disc.whole(str(iso)))
+        self.assertIsNone(disc.whole(str(self.tmp / "none.iso")))
+
 
 class ConsoleTest(unittest.TestCase):
     def test_lost(self):
@@ -244,6 +261,58 @@ class MovedFolderTest(Folder):
             setup.Setup(str(new), None).forget_moved_build()
         self.assertEqual(self.cmake(new), 0)
         self.assertEqual((new / "build/generated.cpp").read_text(), "kept")
+
+    def folder(self, name, inside):
+        """A game set up with the image at `inside` in its folder: the setup's step for the disc, and the build's record."""
+        root = self.tmp / name
+        write(root / "tools/setup.json", json.dumps(GAME))
+        write(root / "build/CMakeCache.txt", f"CMAKE_HOME_DIRECTORY:INTERNAL={root.as_posix()}\n")
+        make_disc(root / inside)
+        self.disc_step(root, "--iso", str(root / inside))
+        return root
+
+    def disc_step(self, root, *args):
+        s = setup.Setup(str(root), None)
+        s.args = s.arguments().parse_args(list(args))
+        with contextlib.redirect_stdout(io.StringIO()):
+            s.disc_step()
+        self.assertEqual(s.load_state()["iso"], s.iso)
+        return pathlib.Path(s.iso)
+
+    def images(self, root):
+        return sorted(p.relative_to(root).as_posix() for p in root.rglob("*.iso") if not p.is_symlink())
+
+    def test_the_disc_in_a_folder_moved_or_copied(self):
+        for place in ("assets/iso/toy-ntsc-u.iso", "my discs/toy.iso"):
+            old = self.folder("old", place)
+            copy, moved = self.tmp / "copy", self.tmp / "moved"
+            shutil.copytree(old, copy, symlinks=True)
+            self.assertEqual(self.disc_step(copy), copy / place)
+            old.rename(moved)
+            self.assertEqual(setup.Setup(str(moved), None).remembered_disc(), str(moved / place))  # (--check's)
+            self.assertEqual(self.disc_step(moved), moved / place)
+            for root in (copy, moved):
+                self.assertEqual(self.images(root), [place])
+                self.assertEqual(self.disc_step(root), root / place)
+                shutil.rmtree(root)
+
+    def test_the_disc_elsewhere_or_damaged(self):
+        old = self.folder("old", "assets/iso/toy-ntsc-u.iso")
+        place = old / "assets/iso/toy-ntsc-u.iso"
+        self.assertEqual(self.disc_step(old, "--iso", str(make_disc(self.tmp / "a.iso"))), place)  # (the same image)
+        self.assertEqual(self.images(old), ["assets/iso/toy-ntsc-u.iso"])
+        other = make_disc(self.tmp / "b.iso", elf=b"another")
+        self.assertEqual(self.disc_step(old, "--iso", str(other)), other)
+        self.assertEqual(self.images(old), ["assets/iso/toy-ntsc-u-1.iso"])
+        copy = self.tmp / "copy"
+        shutil.copytree(old, copy, symlinks=True)
+        self.assertEqual(self.disc_step(copy), other)
+        if place.is_symlink():
+            (copy / "assets/iso/toy-ntsc-u.iso").unlink()
+        write(copy / "assets/iso/toy-ntsc-u.iso", other.read_bytes()[:-2048])  # (a copy cut short: not the one to take)
+        self.assertEqual(self.disc_step(copy), other)
+        make_disc(copy / "assets/iso/toy-pal.iso", boot="SCES_123.45")  # (another region's: not the disc that was set up)
+        self.assertEqual(self.disc_step(copy), other)
 
     def test_state_cut_short(self):
         write(self.tmp / "tools/setup.json", json.dumps(GAME))
