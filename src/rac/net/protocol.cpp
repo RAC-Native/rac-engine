@@ -320,6 +320,13 @@ std::string Address::to_string() const {
     return "none";
 }
 
+Address Address::network() const {
+    Address a = *this;
+    a.port = 0;
+    if (a.family == Family::kIpv6) std::memset(a.bytes + 8, 0, 8);
+    return a;
+}
+
 uint64_t Address::hash() const {
     static const std::array<uint8_t, 16> key = [] {
         std::array<uint8_t, 16> k{};
