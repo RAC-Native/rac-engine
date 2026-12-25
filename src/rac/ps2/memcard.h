@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <rac/ps2/ns.h>
@@ -56,6 +57,9 @@ int32_t mc_sync(int32_t mode, uint32_t cmd, uint32_t result);
 // platform's data_dir() ($XDG_DATA_HOME/<app>, ~/.local/share/<app>).
 void mc_card_insert(const std::string& dir);
 void mc_card_remove();
+// Files shown on the inserted card in a folder `name` of their own, in memory only, as mc_card_show_folder's below: never written to
+// the host, none of the card's room, only when the card has no folder of that name. True when shown.
+bool mc_card_show_files(const std::string& name, const std::vector<std::pair<std::string, std::vector<uint8_t>>>& files);
 // A folder of another place shown on the inserted card as `name` (a folder at the card's root), read from `host_folder` and never
 // written back there: the game's writes in it stay in memory, and it takes none of the card's room. Only when the card has no folder of that name (its own wins). A game
 // that looks for another game's saves (RAC2 and RAC3 look for Ratchet & Clank 1's, its card folder BASCUS-97199RATCHET) finds
