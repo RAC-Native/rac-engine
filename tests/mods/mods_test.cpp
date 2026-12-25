@@ -205,6 +205,10 @@ void library(const fs::path& root) {
     test.find(c);
     CHECK(test.list().size() == 10 && test.list()[at(test, "gone")].active && test.list()[at(test, "gone")].dir.empty());
     CHECK(!test.list()[at(test, "b")].dir.empty());
+    LibrarySource found(test);  // (a mod of another game's says so, not that its mod.json is broken)
+    const Menu page(found, 10);
+    CHECK(page.help(static_cast<int>(at(test, "other")), Lang::kEn) == "other: It is for another game.");
+    CHECK(page.help(static_cast<int>(at(test, "broken")), Lang::kEn) == "broken: Its mod.json could not be read.");
     CHECK(notice(2, Lang::kIt) == "Mod attive: 2");
 }
 

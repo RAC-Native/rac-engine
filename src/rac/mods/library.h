@@ -28,6 +28,7 @@ struct Mod {
     bool enabled = true;         // the player's choice (applies at the next start)
     bool active = false;         // on in this run
     std::string error;           // its manifest cannot be read, or it is for another game: never active
+    bool other_game = false;     // that is why: its manifest names another game
     std::string wait;            // why it is not on although chosen ("" when it is): no build, an old one, something missing
     std::string run_error;       // it is on, but a part of it failed to start
 };

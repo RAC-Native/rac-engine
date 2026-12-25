@@ -121,7 +121,10 @@ void Library::find(Config config) {
         net::Json manifest;
         if (!m.dir.empty() && (config_.manifest_needed || fs::exists(m.dir / "mod.json", e))) read_manifest(m, manifest);
         const std::string_view game = manifest["game"].text();
-        if (m.error.empty() && !game.empty() && !config_.game.empty() && game != config_.game) m.error = "it is for another game (" + cut(game, 16) + ")";
+        if (m.error.empty() && !game.empty() && !config_.game.empty() && game != config_.game) {
+            m.other_game = true;
+            m.error = "it is for another game (" + cut(game, 16) + ")";
+        }
         if (m.error.empty()) {
             m.code = !config_.code_subtree.empty() && !m.dir.empty() && fs::is_directory(m.dir / config_.code_subtree, e);
             const auto c = choices.find(m.folder);

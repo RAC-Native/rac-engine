@@ -18,7 +18,7 @@ Lang lang_of_game(int code);
 
 enum class Word {
     kTitle, kOptionsHelp, kOn, kOff, kOnNext, kOffNext, kBroken, kBy, kVersion, kNextStart, kBrokenHelp, kNotice, kSetup, kCode, kConfirm,
-    kConfirmHelp, kCount
+    kConfirmHelp, kOtherGame, kCount
 };
 const char* word(Word w, Lang lang);
 // Without accents, for a font of plain ASCII: a letter with an accent its letter, German's as two (ae, oe, ue, ss), ¿ and ¡ left out
@@ -28,6 +28,7 @@ std::string ascii(std::string_view utf8);
 struct Item {
     std::string_view folder, name, author, version, description, error, wait, run_error;
     bool code = false, enabled = false, active = false;
+    bool other_game = false;  // `error` is that it is another game's
 };
 // The mods the page is over
 class Source {
