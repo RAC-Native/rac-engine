@@ -404,37 +404,41 @@ void execute_cop2_instruction(VUState& state, uint32_t opcode, u128* ee_gprs, bo
             }
             case 16: { // VMAXx
                 if (fd != 0) {
-                    if (dest_x) state.vf[fd].u[0] = fp_max(state.vf[fs].u[0], state.vf[rt].u[0]);
-                    if (dest_y) state.vf[fd].u[1] = fp_max(state.vf[fs].u[1], state.vf[rt].u[0]);
-                    if (dest_z) state.vf[fd].u[2] = fp_max(state.vf[fs].u[2], state.vf[rt].u[0]);
-                    if (dest_w) state.vf[fd].u[3] = fp_max(state.vf[fs].u[3], state.vf[rt].u[0]);
+                    const uint32_t bc = state.vf[rt].u[0];  // (read first: ft may be fd)
+                    if (dest_x) state.vf[fd].u[0] = fp_max(state.vf[fs].u[0], bc);
+                    if (dest_y) state.vf[fd].u[1] = fp_max(state.vf[fs].u[1], bc);
+                    if (dest_z) state.vf[fd].u[2] = fp_max(state.vf[fs].u[2], bc);
+                    if (dest_w) state.vf[fd].u[3] = fp_max(state.vf[fs].u[3], bc);
                 }
                 break;
             }
             case 17: { // VMAXy
                 if (fd != 0) {
-                    if (dest_x) state.vf[fd].u[0] = fp_max(state.vf[fs].u[0], state.vf[rt].u[1]);
-                    if (dest_y) state.vf[fd].u[1] = fp_max(state.vf[fs].u[1], state.vf[rt].u[1]);
-                    if (dest_z) state.vf[fd].u[2] = fp_max(state.vf[fs].u[2], state.vf[rt].u[1]);
-                    if (dest_w) state.vf[fd].u[3] = fp_max(state.vf[fs].u[3], state.vf[rt].u[1]);
+                    const uint32_t bc = state.vf[rt].u[1];
+                    if (dest_x) state.vf[fd].u[0] = fp_max(state.vf[fs].u[0], bc);
+                    if (dest_y) state.vf[fd].u[1] = fp_max(state.vf[fs].u[1], bc);
+                    if (dest_z) state.vf[fd].u[2] = fp_max(state.vf[fs].u[2], bc);
+                    if (dest_w) state.vf[fd].u[3] = fp_max(state.vf[fs].u[3], bc);
                 }
                 break;
             }
             case 18: { // VMAXz
                 if (fd != 0) {
-                    if (dest_x) state.vf[fd].u[0] = fp_max(state.vf[fs].u[0], state.vf[rt].u[2]);
-                    if (dest_y) state.vf[fd].u[1] = fp_max(state.vf[fs].u[1], state.vf[rt].u[2]);
-                    if (dest_z) state.vf[fd].u[2] = fp_max(state.vf[fs].u[2], state.vf[rt].u[2]);
-                    if (dest_w) state.vf[fd].u[3] = fp_max(state.vf[fs].u[3], state.vf[rt].u[2]);
+                    const uint32_t bc = state.vf[rt].u[2];
+                    if (dest_x) state.vf[fd].u[0] = fp_max(state.vf[fs].u[0], bc);
+                    if (dest_y) state.vf[fd].u[1] = fp_max(state.vf[fs].u[1], bc);
+                    if (dest_z) state.vf[fd].u[2] = fp_max(state.vf[fs].u[2], bc);
+                    if (dest_w) state.vf[fd].u[3] = fp_max(state.vf[fs].u[3], bc);
                 }
                 break;
             }
             case 19: { // VMAXw
                 if (fd != 0) {
-                    if (dest_x) state.vf[fd].u[0] = fp_max(state.vf[fs].u[0], state.vf[rt].u[3]);
-                    if (dest_y) state.vf[fd].u[1] = fp_max(state.vf[fs].u[1], state.vf[rt].u[3]);
-                    if (dest_z) state.vf[fd].u[2] = fp_max(state.vf[fs].u[2], state.vf[rt].u[3]);
-                    if (dest_w) state.vf[fd].u[3] = fp_max(state.vf[fs].u[3], state.vf[rt].u[3]);
+                    const uint32_t bc = state.vf[rt].u[3];
+                    if (dest_x) state.vf[fd].u[0] = fp_max(state.vf[fs].u[0], bc);
+                    if (dest_y) state.vf[fd].u[1] = fp_max(state.vf[fs].u[1], bc);
+                    if (dest_z) state.vf[fd].u[2] = fp_max(state.vf[fs].u[2], bc);
+                    if (dest_w) state.vf[fd].u[3] = fp_max(state.vf[fs].u[3], bc);
                 }
                 break;
             }
@@ -460,37 +464,41 @@ void execute_cop2_instruction(VUState& state, uint32_t opcode, u128* ee_gprs, bo
             }
             case 20: { // VMINIx
                 if (fd != 0) {
-                    if (dest_x) state.vf[fd].u[0] = fp_min(state.vf[fs].u[0], state.vf[rt].u[0]);
-                    if (dest_y) state.vf[fd].u[1] = fp_min(state.vf[fs].u[1], state.vf[rt].u[0]);
-                    if (dest_z) state.vf[fd].u[2] = fp_min(state.vf[fs].u[2], state.vf[rt].u[0]);
-                    if (dest_w) state.vf[fd].u[3] = fp_min(state.vf[fs].u[3], state.vf[rt].u[0]);
+                    const uint32_t bc = state.vf[rt].u[0];
+                    if (dest_x) state.vf[fd].u[0] = fp_min(state.vf[fs].u[0], bc);
+                    if (dest_y) state.vf[fd].u[1] = fp_min(state.vf[fs].u[1], bc);
+                    if (dest_z) state.vf[fd].u[2] = fp_min(state.vf[fs].u[2], bc);
+                    if (dest_w) state.vf[fd].u[3] = fp_min(state.vf[fs].u[3], bc);
                 }
                 break;
             }
             case 21: { // VMINIy
                 if (fd != 0) {
-                    if (dest_x) state.vf[fd].u[0] = fp_min(state.vf[fs].u[0], state.vf[rt].u[1]);
-                    if (dest_y) state.vf[fd].u[1] = fp_min(state.vf[fs].u[1], state.vf[rt].u[1]);
-                    if (dest_z) state.vf[fd].u[2] = fp_min(state.vf[fs].u[2], state.vf[rt].u[1]);
-                    if (dest_w) state.vf[fd].u[3] = fp_min(state.vf[fs].u[3], state.vf[rt].u[1]);
+                    const uint32_t bc = state.vf[rt].u[1];
+                    if (dest_x) state.vf[fd].u[0] = fp_min(state.vf[fs].u[0], bc);
+                    if (dest_y) state.vf[fd].u[1] = fp_min(state.vf[fs].u[1], bc);
+                    if (dest_z) state.vf[fd].u[2] = fp_min(state.vf[fs].u[2], bc);
+                    if (dest_w) state.vf[fd].u[3] = fp_min(state.vf[fs].u[3], bc);
                 }
                 break;
             }
             case 22: { // VMINIz
                 if (fd != 0) {
-                    if (dest_x) state.vf[fd].u[0] = fp_min(state.vf[fs].u[0], state.vf[rt].u[2]);
-                    if (dest_y) state.vf[fd].u[1] = fp_min(state.vf[fs].u[1], state.vf[rt].u[2]);
-                    if (dest_z) state.vf[fd].u[2] = fp_min(state.vf[fs].u[2], state.vf[rt].u[2]);
-                    if (dest_w) state.vf[fd].u[3] = fp_min(state.vf[fs].u[3], state.vf[rt].u[2]);
+                    const uint32_t bc = state.vf[rt].u[2];
+                    if (dest_x) state.vf[fd].u[0] = fp_min(state.vf[fs].u[0], bc);
+                    if (dest_y) state.vf[fd].u[1] = fp_min(state.vf[fs].u[1], bc);
+                    if (dest_z) state.vf[fd].u[2] = fp_min(state.vf[fs].u[2], bc);
+                    if (dest_w) state.vf[fd].u[3] = fp_min(state.vf[fs].u[3], bc);
                 }
                 break;
             }
             case 23: { // VMINIw
                 if (fd != 0) {
-                    if (dest_x) state.vf[fd].u[0] = fp_min(state.vf[fs].u[0], state.vf[rt].u[3]);
-                    if (dest_y) state.vf[fd].u[1] = fp_min(state.vf[fs].u[1], state.vf[rt].u[3]);
-                    if (dest_z) state.vf[fd].u[2] = fp_min(state.vf[fs].u[2], state.vf[rt].u[3]);
-                    if (dest_w) state.vf[fd].u[3] = fp_min(state.vf[fs].u[3], state.vf[rt].u[3]);
+                    const uint32_t bc = state.vf[rt].u[3];
+                    if (dest_x) state.vf[fd].u[0] = fp_min(state.vf[fs].u[0], bc);
+                    if (dest_y) state.vf[fd].u[1] = fp_min(state.vf[fs].u[1], bc);
+                    if (dest_z) state.vf[fd].u[2] = fp_min(state.vf[fs].u[2], bc);
+                    if (dest_w) state.vf[fd].u[3] = fp_min(state.vf[fs].u[3], bc);
                 }
                 break;
             }
