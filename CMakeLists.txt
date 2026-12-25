@@ -55,6 +55,7 @@ rac_engine_write_config()
 set(RAC_ENGINE_MODULES
     core      # env lookup with the game's prefix, the description: the one module every other may use
     platform  # stage A1 (the OS: coroutine, files, folders, processes, threads)
+    crash     # what the player is told when the game crashes: a report in a file and a message (docs/crash-reports.md; opt-in, below)
     io        # stage A1 (mapped files, byte reader)
     audio     # stage A1 (the limiter)
     pad       # stage A0 (dualsense + rumble)
@@ -94,9 +95,10 @@ set(RAC_ENGINE_MODULES
 )
 # The modules a game gets only by naming them in RAC_GAME_MODULES: with RAC_GAME_MODULES unset ("all of them") these are
 # left out, so a game's build stays what it was when one is added (docs/modding.md, section 11, M0).
-set(RAC_ENGINE_OPT_IN_MODULES gs gs_gpu vk_gpu_device net world content skin fur control script edit scene sound formats level movie input math anim collision moby ui profiler_view look)  # (net: online / LAN play, docs/online.md section 9)
+set(RAC_ENGINE_OPT_IN_MODULES crash gs gs_gpu vk_gpu_device net world content skin fur control script edit scene sound formats level movie input math anim collision moby ui profiler_view look)  # (net: online / LAN play, docs/online.md section 9)
 # What a module needs of the others (core: every one's), for a game that chooses its modules. The same as the DEPS and
 # PRIVATE_DEPS of src/rac/<module>/CMakeLists.txt.
+set(RAC_ENGINE_NEEDS_crash platform)
 set(RAC_ENGINE_NEEDS_io platform)
 set(RAC_ENGINE_NEEDS_profiler platform)
 set(RAC_ENGINE_NEEDS_jobs profiler)

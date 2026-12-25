@@ -47,6 +47,7 @@ rac-engine/
     core/                    env lookup with the game's prefix, the description header (the only module all others may use)
     platform/ io/ jobs/ profiler/ vk/ pad/ audio/      stage A: leaf host libraries
     verify/                  stage A: trace format and reader, bridge guard core
+    crash/                   what the player is told when the game crashes: a report and a message (docs/crash-reports.md; opt-in)
     content/                 the content file system: mods' mounts and overrides (docs/modding.md; opt-in)
     input/                   the host's controls: keyboard, mouse and gamepads to the pad's packet, the bindings (docs/a5.md; opt-in)
     ui/                      the mouse in the games' own menus: the pointer, the items under it, the cursor (docs/menu-pointer.md; opt-in)
