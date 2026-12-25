@@ -40,6 +40,7 @@ struct State {
     bool triggers_held = false; // its triggers' effects set (given back when the setting goes off or the pad changes)
     bool light_held = false;    // its light bar set
     dualsense::Device* dev = nullptr;  // (set_pads: a device of its own; null: dualsense.h's open / write / close)
+    Clock::time_point retry{};  // the device was lost (unplugged): looked for again from then on
     bool ds4 = false;           // (set_pads: a DualShock 4, its motors the big and the small one)
 #if defined(__linux__)
     int fd = -1;
@@ -52,6 +53,7 @@ std::map<std::pair<std::string, int>, State> g_pads;  // (set_pads')
 constexpr int kSteps = 64;
 constexpr auto kRefresh = std::chrono::milliseconds(500);
 constexpr uint16_t kLengthMs = 1000;
+constexpr auto kLostRetry = std::chrono::seconds(1);
 
 #if defined(__linux__)
 // orig: (host) bit `n` of a bit array
@@ -240,11 +242,31 @@ void release(State& s) {
     }
 }
 
+// orig: (host) the device of `s` closed by a write that found it gone
+bool lost(const State& s) {
+    if (s.hid) return !dualsense::device_open_still(s.dev);
+#if defined(__linux__)
+    return s.fd < 0;
+#else
+    return false;
+#endif
+}
+
+// orig: (host) the device lost, but a pad with the same GUID is still played with (another of the same model): it is looked for
+// again, once, a second later (the system has dropped the old one by then)
+void look_again(State& s) {
+    if (s.dev != nullptr) dualsense::device_close(s.dev);
+    const std::string guid = s.guid;
+    s = State{};
+    s.guid = guid;
+    s.retry = Clock::now() + kLostRetry;
+}
+
 // orig: (host) the pad of `s` driven with `out`: its device looked for when it first vibrates (or shows something)
 void drive(State& s, const Output& out, int nth, bool own) {
     const int l = steps(out.low), h = steps(out.high);
     const bool running = l != 0 || h != 0 || out.left > 0.0f || out.right > 0.0f;
-    if (!s.tried && (running || out.dualsense || out.player > 0)) {
+    if (!s.tried && (running || out.dualsense || out.player > 0) && Clock::now() >= s.retry) {
         s.tried = true;
         if (own) {
             s.ds4 = dualsense::is_dualshock4(s.guid);
@@ -257,12 +279,22 @@ void drive(State& s, const Output& out, int nth, bool own) {
     }
     if (s.hid) {
         hid_write(s, out);
+        if (lost(s)) look_again(s);
         return;
     }
     const Clock::time_point now = Clock::now();
     if (l == s.low && h == s.high && (!(l != 0 || h != 0) || now - s.last < kRefresh)) return;
     if (!s.tried) return;  // (never vibrated: nothing to stop)
+#if defined(__linux__)
+    const bool had = s.fd >= 0;
+#else
+    const bool had = false;
+#endif
     write_motors(s, l, h);
+    if (had && lost(s)) {
+        look_again(s);
+        return;
+    }
     s.low = l;
     s.high = h;
     s.last = now;

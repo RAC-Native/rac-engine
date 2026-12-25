@@ -83,7 +83,6 @@ struct Movie {
 #endif
 };
 
-Movie g_movie;
 bool g_enabled = true;
 bool g_end_silent = false;  // (movie_hw_set_end_silent)
 std::mutex g_audio_lock;
@@ -361,6 +360,7 @@ struct Load {
     bool complete() const { return (got >= bytes && audio.complete(ok)) || !ok; }
 };
 Load g_load;
+Movie g_movie;  // (after g_load and the sound's lock: made last, it goes first, and its loader, which uses them, is stopped before them)
 
 constexpr size_t kChunk = 256 * 1024;  // bytes read at a time
 
