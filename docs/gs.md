@@ -619,4 +619,7 @@ depth. What is drawn before and after hides it and is hidden by it. Off unless a
 - A world no longer sent to the GS no longer feeds the fit of the GS's Z to 1 / w (`mrp_fit_`), by which the mobys' and the EE's 3D find
   their depth: under 64 samples in a frame the last fit stays. To be looked at when a game's world is drawn this way.
 
+A marker whose `group` has `kLookMark` is no scene: it asks for the sun's shadows and rays there (docs/graphics.md, G4), on any device
+that has them.
+
 `tests/gs/run_scene_marker.sh`: a square of WorldRenderer's among the GS's triangles, at the GS's size and at twice that.
