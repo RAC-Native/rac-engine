@@ -621,8 +621,8 @@ def main():
             # (sp from a register: an alloca, `subu sp,sp,v0`, or its end, `move sp,s8`: the EE stack's top follows it, so that the
             # callees' frames go below the block the function took, and its end hands the block back, cleared)
             st += ' ee_stack_set(sp.w());'
-        if saved is not None:
-            cx.consts = saved
+        if saved is not None:  # (a slot that is a branch's target too: what comes next is also reached through it)
+            cx.consts = {k: v for k, v in saved.items() if a not in targets or cx.consts.get(k) == v}
             saved = None
         if br is not None and br[0] == 'likely':
             saved = dict(cx.consts)
