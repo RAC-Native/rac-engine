@@ -64,6 +64,7 @@ modules and who uses them, what is shared and what is not, rendering, sound, mem
 | Document | What it is for |
 |----------|----------------|
 | [modding.md](modding.md) | How the engine loads content that is not the disc's: mods, levels, the SDK, the editor's design |
+| [mods-menu.md](mods-menu.md) | The mods folder, the player's choices and the Mods page (`rac::mods`): what a game does to have them |
 | [`sdk/README.md`](../sdk/README.md) | What a mod's code is written against: the per-game profiles |
 | [codegen.md](codegen.md) | The code generators the games share (`tools/codegen`): one body for the levels' functions and the rest |
 | [skins.md](skins.md) | Skins for all four games' heroes, per player and online: design, plan, `rac::skin` (S1) |
