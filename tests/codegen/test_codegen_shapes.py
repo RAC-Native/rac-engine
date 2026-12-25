@@ -4,6 +4,8 @@ and in an ELF.
 
     python3 tests/codegen/test_codegen_shapes.py
 """
+import contextlib
+import io
 import pathlib
 import random
 import struct
@@ -78,6 +80,25 @@ class Shapes(unittest.TestCase):
         elf = b"\x7fELF\x01\x01\x01".ljust(16, b"\0") + struct.pack("<HHIIIIIHHHHHH", 2, 8, 1, 0, 52, 0, 0, 52, 32, 1, 0, 0, 0)
         elf += struct.pack("<8I", 1, 84, 0x200000, 0x200000, len(code), len(code), 5, 4) + code
         self.assertEqual(self.found(elf), [("minmax ee", "0x%08x" % (0x200000 + 4 * 94))])
+
+    def test_code(self):
+        code = ee(BNE | 3, 0, LUI_S0, BEQL | 4, LI_S0, LW_V0, ADDU, ADDU)
+        packed = b"\1" * 16 + rac3_gameplay.wad_compress(code + bytes(20000)) + vu((DIV, NOP_UP), (FSAND, NOP_UP))
+        with tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(d) / "f"
+            path.write_bytes(packed)
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                shapes.show(str(path), None, ["0x10+0x%x" % (4 * 97), "0x%x" % (len(packed) - 8 * 10)])
+            shapes.g_file.close()
+        lines = said.getvalue().splitlines()
+        at = next(k for k, x in enumerate(lines) if x.startswith(">"))
+        self.assertIn("beql", lines[at])
+        self.assertTrue(lines[at + 1].startswith("  :") and "li " in lines[at + 1])
+        self.assertIn("lw         v0,0x10(s0)", lines[at + 2])
+        self.assertIn("0x300010", lines[at + 3])
+        self.assertIn("s0.w() + 0x10", lines[at + 4])
+        self.assertIn("vdiv", next(x for x in lines[at + 5:] if x.startswith(">")))
 
     def test_unwad(self):
         rnd = random.Random(2)
