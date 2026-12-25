@@ -205,6 +205,7 @@ void install_rt_commands();  // (d3d12_rt.cpp: the acceleration structures)
 bool rt_supported(ID3D12Device5* dev);
 void reset_draw_state();
 void blend_constants_reset();
+const std::vector<ShaderInfo>& shaders();
 const ShaderInfo* shader_of(const void* spirv);
 const ShaderInfo* shader_by_name(const char* name);
 bool shaders_have_flat_inputs();  // (they need the device's barycentrics: gen_shaders.py)
@@ -215,6 +216,12 @@ void blit(ID3D12GraphicsCommandList4* l, Res* src, uint32_t src_mip, uint32_t sr
           int dx1, int dy1, bool linear);
 void begin_target_on(ID3D12GraphicsCommandList4* l);  // (the current target set on the list again, after a blit)
 void destroy_pipe(Pipe* p);
+// a pipeline state (null: refused, its code in `why`), never kept here
+ID3D12PipelineState* make_pso(const Pipe& p, DXGI_FORMAT rtv, DXGI_FORMAT dsv, HRESULT* why);
+ID3D12PipelineState* make_compute_pso(const ShaderInfo& cs, const RootSig& rs, HRESULT* why);
+bool start_shaders_work(std::string& why);  // (d3d12_check.cpp: set_start_shaders')
+std::string hr_text(HRESULT hr);            // (its number and Windows' words for it)
+void report_info_queue();                   // (the debug layer's messages, when it is on, to the log)
 
 void log_once(const char* key, const char* fmt, ...);
 void prof_install(bool on);  // (the profiler's GPU side: d3d12_context.cpp)
