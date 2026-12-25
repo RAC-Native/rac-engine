@@ -629,7 +629,7 @@ forgets; the core destroys a GPU image only once the last submission that used i
 
 | Cache | Bound |
 |---|---|
-| replica, decodes by content (`tex_content_`) and by TEX0 (`tex_snaps_`) | 32 M texels each; the TEX0s themselves 65536 (`RAC_ENV("TEX_SNAPS")`), then the least recently used half forgotten |
+| replica, decodes by content (`tex_content_`) and by TEX0 (`tex_snaps_`) | 32 M texels each; the TEX0s themselves 65536 (`RAC_ENV("TEX_SNAPS")`), then the least recently used half forgotten but for a note of what they read and their image's id (`tex_notes_`, 65536, emptied when full) |
 | replica, levels stood in for (`absent_`, `set_absent_levels`) | 16 M texels (`RAC_ENV("TEX_ABSENT_PX")`) or 4096 images, then the least recently used half |
 | core, textures (`texs_`) | unused for 240 serials: to the pool, or destroyed; past 1 GB of them and the pool (`RAC_ENV("TEX_MB")`) the oldest unused for 8 go too |
 | core, the pool of freed textures (`tex_pool_`) | 512 images; one no texture took for 3600 serials destroyed (`RAC_ENV("TEX_POOL_AGE")`) |
@@ -649,4 +649,8 @@ no. If that is not enough, it is not tried again until the next vsync, and said 
 given up for room: a scale whose targets alone do not fit is still a picture with holes.
 
 A level stood in for has an id made of what it is made from: forgotten and made again it is the same texture to the core. With a count
-of its own it was a new one each time, and 240 serials of them filled the device's memory or its descriptors.
+of its own it was a new one each time, and 240 serials of them filled the device's memory or its descriptors. A TEX0 forgotten and asked
+for again needs the same care: by its note its decode is found again by content, with the id it had, and when the memory has changed the
+new decode names the one it replaces (`TexImage::prev`), which the core then frees at the next vsync. Without the note, a game that uses
+more TEX0s a frame than the replica may hold gave the core a new texture at every lookup, freed only by the sweep (15,000 of them with
+`TEX_SNAPS` 64, where 433 are in use).
