@@ -87,6 +87,17 @@ int main(int, char** argv) {
     CHECK(fs::exists(other / "BIG") && !fs::exists(other / "NEW") && !fs::exists(other / "DIR"));
     CHECK(!fs::exists(card / "OTHER"));
 
+    // the same of files given in place of a folder
+    CHECK(!mc_card_show_files("OWN", {{"F", {1}}}) && !mc_card_show_files("GIVEN", {}) && !mc_card_show_files("A/B", {{"F", {1}}}));
+    CHECK(mc_card_show_files("GIVEN", {{"F", {'f', 'g'}}, {"G", std::vector<uint8_t>(9000)}}));
+    CHECK(room() == 8000 - 3 - 2);
+    fd = open("/GIVEN/F", 3);
+    CHECK((mc_read(fd, kBuf, 64), result()) == 2 && ee_read<uint8_t>(kBuf + 1) == 'g');
+    CHECK((mc_write(fd, kBuf, 1), result()) == 1);
+    mc_close(fd), result();
+    CHECK(erase("/GIVEN/G") == 0 && !fs::exists(card / "GIVEN"));
+    ee_write<uint8_t>(kBuf, 'X');
+
     // the card's own folder still goes to its directory, a longer name that starts the same too
     fd = open("/OWN/A", 2);
     CHECK((mc_write(fd, kBuf, 1), result()) == 1);

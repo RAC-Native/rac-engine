@@ -648,6 +648,23 @@ bool mc_card_show_folder(const std::string& host_folder, const std::string& name
     return true;
 }
 
+// orig: (host) see memcard.h
+bool mc_card_show_files(const std::string& name, const std::vector<std::pair<std::string, std::vector<uint8_t>>>& files) {
+    if (!g_card.present || files.empty() || name.empty() || name.find('/') != std::string::npos || g_card.entries.count(name) != 0) return false;
+    const auto add = [](const std::string& path, bool dir, const std::vector<uint8_t>& data) {
+        Entry e;
+        e.dir = dir;
+        e.data = data;
+        e.order = g_card.next_order++;
+        e.created = e.modified = std::time(nullptr);
+        g_card.entries[path] = std::move(e);
+    };
+    add(name, true, {});
+    for (const auto& [file, data] : files) add(name + "/" + file, false, data);
+    g_card.shown.push_back(name);
+    return true;
+}
+
 // orig: (host)
 void mc_card_remove() { g_card = Card{}; }
 
