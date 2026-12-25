@@ -36,6 +36,7 @@ modules and who uses them, what is shared and what is not, rendering, sound, mem
 | [a5-gs-movie.md](a5-gs-movie.md) | A5's last groups, `gs` and `movie`: a plan |
 | [camera.md](camera.md) | The shared camera: the first game code meant to live once in the engine |
 | [control-styles.md](control-styles.md) | Movement and aiming styles (Original / Modern) in every game: rac1's modern aim, RAC3's and RAC2's own schemes, the `rac::control` plan |
+| [audio-output.md](audio-output.md) | The sound between the mirror and the device: Speakers (5.1, 7.1), the high precision mix, the device's queue; how a game takes them |
 | [options-menu.md](options-menu.md) | One options structure for every game: a Controls section (controller, style tabs, buttons, mouse, feedback) |
 | [menu-pointer.md](menu-pointer.md) | The mouse in the games' own menus (`rac::ui`): items, pointer, capture, cursor; rac1 first |
 | [profiler-lanes.md](profiler-lanes.md) | The profiler with lanes (DESIGN 12.8, 12.9) |
