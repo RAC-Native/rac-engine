@@ -110,7 +110,8 @@ int main(int argc, char** argv) {
     CHECK(count == 3 && p.name(first) == "level1/112.model");
     CHECK(p.under("").second == files.size() && p.under("nothing").second == 0);
 
-    // made again: the same pack; a writer given up leaves nothing
+    // made again: the same pack (let go of first: Windows replaces no file that is open); a writer given up leaves nothing
+    CHECK(!p.open(dir / "no such file", error) && !p.is_open());
     const Bytes kept = whole(file);
     CHECK(pack_folder(in, file, made, error) && whole(file) == kept);
     {

@@ -2,10 +2,12 @@
 #include <rac/edit/edit_link.h>
 #include <rac/edit/edit_overlay.h>
 
+#if !defined(_WIN32)
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 
 #include <chrono>
 #include <cmath>
@@ -59,6 +61,18 @@ static void clock_tests() {
     CHECK(g.frame == 20);
 }
 
+#if defined(_WIN32)
+// (no link there yet: it says so, and a game that asks for one goes on)
+static void link_tests() {
+    rac::edit::Link link;
+    std::string why;
+    CHECK(!link.open(0, why) && !why.empty() && !link.is_open() && link.clients() == 0);
+    link.poll([](int, const std::string&) { return std::string("ok"); });
+    link.broadcast("event");
+    link.close();
+}
+static void client_tests() {}
+#else
 static int connect_to(std::uint16_t port) {
     const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
     sockaddr_in a{};
@@ -208,6 +222,7 @@ static void client_tests() {
     ::close(d);
     CHECK(link.open(0, why) && link.token() != token);
 }
+#endif
 
 // The overlay: a view looking down +x from the origin (GL: the view's -z), 90 degrees across, on a 200 x 100 picture
 static void overlay_tests() {

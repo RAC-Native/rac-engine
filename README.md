@@ -50,8 +50,16 @@ tools/editor/               rac_editor.py: the level editor (docs/editor.md)
 tools/cook/                 rac_cook.py: turns level sources, models and textures into a game's content
 tools/net_server/           rac-net-server: relay and LAN helper for online play (docs/online.md 9)
 tools/net_play/             rac-net-play: a toy game over the real network, the online path without a game (online.md 9.18)
-tests/                      engine tests that need no game data
+tests/                      engine tests that need no game data; tests/run_all.py builds and runs them all
 tests/build/                the modules compiled with a game's description, outside the game
+```
+
+## Running the tests
+
+No game, no disc and no GPU needed; Linux, macOS and Windows, with CMake, a C++20 compiler and Python:
+
+```sh
+python3 tests/run_all.py                 # all of them, a few minutes; --help for one directory, the sanitizers, another compiler
 ```
 
 ## Re-running the inventory
