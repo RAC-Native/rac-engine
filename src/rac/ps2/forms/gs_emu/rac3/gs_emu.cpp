@@ -280,7 +280,11 @@ int upload_t8_mode() {
     static const int m = [] {
         const char* e = std::getenv(RAC_ENV("PERF_UPLOAD_T8"));
         const int v = e == nullptr ? 1 : std::atoi(e);
+#if defined(__PROSPERO__)  // (the PS5: one CPU, with AVX2; its SDK has no compiler-rt for __builtin_cpu_supports to read)
+        return v;
+#else
         return v != 0 && !(__builtin_cpu_supports("ssse3") && __builtin_cpu_supports("sse4.1")) ? 0 : v;
+#endif
     }();
     return m;
 }

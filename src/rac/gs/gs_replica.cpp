@@ -1251,7 +1251,11 @@ __attribute__((target("ssse3"))) void column8_shuffle(const uint8_t* src, uint32
     }
 }
 bool column8_shuffles() {
+#if defined(__PROSPERO__)  // (the PS5: one CPU, with AVX2; its SDK has no compiler-rt for __builtin_cpu_supports to read)
+    static const bool on = true;
+#else
     static const bool on = __builtin_cpu_supports("ssse3");
+#endif
     return on;
 }
 #else

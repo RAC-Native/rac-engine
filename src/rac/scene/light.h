@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -112,7 +113,12 @@ inline void point_data(std::span<const PointLight> lights, const View& v, PointD
 // Those of a view, for its lit draws: in the slot's memory, bound where points.glsl reads them. None, or no memory: none are lit
 inline void bind_points(gpu::Bindings& b, LightData& light, FrameData& memory, std::span<const PointLight> lights, const View& v, bool objects = false) {
     if (lights.empty()) return;
+#if defined(__PROSPERO__)  // (a thread's own variable is aligned to 32 bytes at most there, PointData to 256)
+    static thread_local const std::unique_ptr<PointData> own = std::make_unique<PointData>();
+    PointData& d = *own;
+#else
     static thread_local PointData d;
+#endif
     point_data(lights, v, d, objects);
     const FrameData::Place p = memory.add(std::span<const PointData>(&d, 1));
     if (p.buffer == nullptr) return;

@@ -1,5 +1,7 @@
 # src/rac/platform: the host's operating system behind one interface (stage A1, docs/DESIGN.md section 7; docs/inventory.md
 # "platform"): rac/platform/platform.h, platform_posix.cpp (Linux, macOS) or platform_win32.cpp; namespace rac::platform.
+# The PS5 (homebrew, ps5-payload-sdk's toolchain: __PROSPERO__): platform_posix.cpp and the hand-written switch, so
+# RAC_KNOB_COROUTINE 1; tools/ps5/setup-sdk.sh, tests/ps5.
 # The Wii U (CMAKE_SYSTEM_NAME CafeOS): platform_wiiu.cpp and coroutine_ppc.S, from rac1-native-game port/wiiu.
 # The union of rac1's (native/1.0 c49b96ba) and rac3's (508d412) platform, each divergence a knob the game sets
 # (docs/DESIGN.md section 3; there is no default, a missing knob is an error):
