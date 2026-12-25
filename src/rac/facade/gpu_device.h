@@ -198,11 +198,16 @@ struct Bindings {
     // again (rac2's CLUT, uploaded once a slot); 0 none: copied each draw
     std::uint64_t inline_id = 0;
     float blend_const = 0.0f;           // the blend's constant factor
+    // (PipeKey::reads_target, a device with Caps::dst_read_copies) the target's pixels the draw can touch, at least: what is copied
+    // before it. w 0: the whole scissor
+    Rect reach;
 };
 
 // ---- what a device can do ----
 struct Caps {
     bool dst_read = false;        // a draw reads its target's pixel (PipeKey::reads_target)
+    bool dst_read_copies = false; // (dst_read) from a copy of the target the device makes before each such draw (Direct3D 12): worth a
+                                  // Bindings::reach
     bool indexed = true;          // draw_indexed
     bool instanced = false;       // draw_instanced
     bool indirect = false;        // draw_indirect
@@ -245,7 +250,8 @@ public:
     virtual std::uint64_t submit_slot(int slot) = 0;  // (the microseconds spent waiting for the queue)
     virtual void wait_idle() = 0;
     // Recording into a command buffer the caller owns (the window's frame: rac1 / rac3's rac::vk renderers) instead of a slot's,
-    // until end_external; nothing is submitted. `slot` names the per-slot memory (inline data, descriptors) to use
+    // until end_external; nothing is submitted. `slot` names the per-slot memory (inline data, descriptors) to use, from its
+    // start with `fresh`: the first time in a recording of native_cmd. Without it the same recording goes on
     virtual void begin_external(const void* native_cmd, int slot, bool fresh) = 0;
     virtual void end_external() = 0;
 

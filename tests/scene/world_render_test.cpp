@@ -1658,7 +1658,7 @@ int main(int argc, char** argv) {
     const std::string dir = argv[1];
     gpu_test::Headless vk;
     std::string error;
-    if (!vk.init(std::atoi(argv[2]), error)) return std::printf("[world] no Vulkan device: %s\n", error.c_str()), 2;
+    if (!vk.init(std::atoi(argv[2]), error)) return std::printf("[world] no device: %s\n", error.c_str()), 2;
     std::printf("[world] on %s\n", vk.name.c_str());
     const std::vector<char> vs = file(dir + "/world.vert.spv"), fs = file(dir + "/world.frag.spv"), cs = file(dir + "/world_cutout.frag.spv"),
                             gs = file(dir + "/world_fringe.frag.spv"), ts = file(dir + "/terrain.vert.spv"), is = file(dir + "/stand_in.vert.spv"),
@@ -1714,7 +1714,7 @@ int main(int argc, char** argv) {
                                      {kUiFirst + kUiFrag, gpu::ShaderStage::Fragment, ip.data(), ip.size()}};
     gpu::ShaderTable table;
     table.blobs = blobs, table.count = std::size(blobs);
-    auto dev = rac::vk::create_gpu_device(vk.c);
+    auto dev = gpu_test::make_device(vk);
     if (!dev || !dev->init(table, 2, error)) return std::printf("[world] the device: %s\n", error.c_str()), 1;
     own_cutout(*dev);
     pixels(*dev);

@@ -18,6 +18,10 @@ int g_bad = 0, g_depth_blits = 0;
 bool g_can_blit = true;
 PFN_vkCmdBlitImage g_blit;
 PFN_vkGetPhysicalDeviceFormatProperties g_props;
+PFN_vkCmdSetViewport g_set_viewport;
+PFN_vkCmdSetScissor g_set_scissor;
+VkViewport g_viewport{};  // the last ones recorded
+VkRect2D g_scissor{};
 
 void check(bool ok, const std::string& what) {
     if (!ok) ++g_bad, std::printf("BAD: %s\n", what.c_str());
@@ -29,6 +33,14 @@ VKAPI_ATTR void VKAPI_CALL blit(VkCommandBuffer cb, VkImage s, VkImageLayout sl,
 VKAPI_ATTR void VKAPI_CALL props(VkPhysicalDevice pd, VkFormat f, VkFormatProperties* p) {
     g_props(pd, f, p);
     if (f == VK_FORMAT_D32_SFLOAT_S8_UINT || f == VK_FORMAT_D24_UNORM_S8_UINT || f == VK_FORMAT_D32_SFLOAT) p->optimalTilingFeatures &= ~VK_FORMAT_FEATURE_BLIT_DST_BIT;
+}
+VKAPI_ATTR void VKAPI_CALL viewport(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkViewport* v) {
+    g_viewport = v[0];
+    g_set_viewport(cb, first, n, v);
+}
+VKAPI_ATTR void VKAPI_CALL scissor(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkRect2D* r) {
+    g_scissor = r[0];
+    g_set_scissor(cb, first, n, r);
 }
 void draw_only(bool on) {
 #if defined(_WIN32)
@@ -102,6 +114,8 @@ const Case kCases[] = {
     {"a part to a part", 80, 60, 80, 60, {11, 7, 50, 40}, {20, 10, 77, 31}},
     {"upside down", 50, 40, 80, 60, {0, 40, 50, 0}, {0, 0, 80, 60}},
     {"mirrored, the destination's way", 50, 40, 80, 60, {5, 0, 50, 40}, {80, 0, 0, 60}},
+    {"upside down, the destination's way", 50, 40, 80, 60, {0, 3, 50, 40}, {0, 60, 80, 0}},
+    {"both ways, to a part", 50, 40, 80, 60, {0, 3, 50, 40}, {71, 50, 9, 4}},
 };
 // the texel under the centre of pixel i of `d0` .. `d1`, as the blit defines it; `edge`: the centre is on the edge of that texel and the one
 // before it, and a device's blit takes either (lavapipe's does both, by its floats' rounding)
@@ -172,6 +186,35 @@ void scaled_scene(int bw, int bh) {
     for (const uint32_t d : depths(vk::main_depth_image())) wrong += !same(vk::main_depth_image().format, d, depth_bits(vk::main_depth_image().format, 0.375f));
     check(wrong == 0, "a scene at " + std::to_string(bw) + "x" + std::to_string(bh) + ": its depth on the window (" + std::to_string(wrong) + " wrong)");
 }
+
+// a depth drawn in the middle of a pass: the pass goes on with its own viewport and scissor, not the draw's
+void bound_again() {
+    vk::GpuImage src, dst;
+    make(src, vk::main_depth_image().format, 40, 30);
+    make(dst, vk::main_depth_image().format, 80, 60);
+    fill(src);
+    fill(dst, 0.25f);
+    const auto own = [] {
+        return g_viewport.x == 3.0f && g_viewport.y == 5.0f && g_viewport.width == 41.0f && g_viewport.height == 29.0f && g_scissor.offset.x == 7 && g_scissor.offset.y == 9 &&
+               g_scissor.extent.width == 23 && g_scissor.extent.height == 17;
+    };
+    vk::begin_frame(64, 48, 0, 0, 0);
+    vk::ensure_rendering();
+    vk::set_viewport(3, 5, 41, 29);
+    vk::set_scissor(true, 7, 9, 23, 17);
+    check(own(), "a pass: its viewport and scissor");
+    vk::blit_image(src, 0, 0, 40, 30, dst, 0, 0, 80, 60, VK_FILTER_NEAREST, aspects(src.format), VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+    check(g_viewport.width == 80.0f && g_scissor.extent.width == 80, "a depth drawn in a pass: with the draw's viewport and scissor");
+    vk::ensure_rendering();
+    vk::set_viewport(3, 5, 41, 29);  // (as a drawer does, which finds them set)
+    vk::set_scissor(true, 7, 9, 23, 17);
+    check(own(), "the pass after a depth drawn: its viewport and scissor again");
+    vk::set_scissor(false);
+    vk::end_frame();
+    vk::wait_idle();
+    vk::destroy_image(src);
+    vk::destroy_image(dst);
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -188,6 +231,8 @@ int main(int argc, char** argv) {
     g_blit = vkCmdBlitImage, vkCmdBlitImage = blit;
     g_props = vkGetPhysicalDeviceFormatProperties;
     if (!g_can_blit) vkGetPhysicalDeviceFormatProperties = props;
+    g_set_viewport = vkCmdSetViewport, vkCmdSetViewport = viewport;
+    g_set_scissor = vkCmdSetScissor, vkCmdSetScissor = scissor;
 
     const struct {
         VkFormat f;
@@ -207,6 +252,7 @@ int main(int argc, char** argv) {
     const int blits = g_depth_blits;
     scaled_scene(32, 24);
     scaled_scene(96, 72);
+    bound_again();
     check(g_depth_blits == blits, "the scaled scene's depth drawn, not blitted");
     if (g_can_blit) {
         draw_only(false);

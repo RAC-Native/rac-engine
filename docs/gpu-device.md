@@ -286,7 +286,9 @@ rac2's is 1. The key's size is the same (it takes a byte of `pad`). Self-test 15
 - **(6) The CLUT.** `Bindings::inline_id`: an id the game gives with the same bytes; given again in the same slot (Vulkan) or the same
   rendering (Metal), the device binds the first copy instead of copying again. 0: copied each draw, as before.
 - **(8) `reads_target`.** Documented on `draw`: a by-region barrier (colour attachment writes before input attachment reads) before
-  each such draw, the same for rac2's Fetch and Dst pipelines; primitives of one draw that overlap still race.
+  each such draw, the same for rac2's Fetch and Dst pipelines; primitives of one draw that overlap still race. Direct3D 12 copies the
+  target before each such draw instead (`Caps::dst_read_copies`), inside the scissor and `Bindings::reach`, the pixels the caller says
+  the draw can touch: `rac::gs_gpu`'s facade works it out from the vertices.
 - **(9) A one-layer `Texture` as a 2D image.** Already so for binding 9 (`Bindings::frame`, above); binding 8 stays an array
   (layer 0 of a one-layer texture is the same texels: `texture(tex, vec3(uv, 0))`).
 - **(12) A failed draw.** `draw*` already return false; the reasons are said once on stderr.

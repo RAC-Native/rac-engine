@@ -128,7 +128,7 @@ int main(int argc, char** argv) {
     setenv("RAC2_RENDERER", "mrp", 1), setenv("RAC2_DUMP_PICTURE", out.c_str(), 1), setenv("RAC2_DUMP_EVERY", "1", 1);
     gpu_test::Headless vk;
     std::string error;
-    if (!vk.init(std::atoi(argv[2]), error)) return std::printf("[scene_marker] no Vulkan device: %s\n", error.c_str()), 2;
+    if (!vk.init(std::atoi(argv[2]), error)) return std::printf("[scene_marker] no device: %s\n", error.c_str()), 2;
     std::printf("[scene_marker] on %s\n", vk.name.c_str());
 
     namespace F = core::facade;
@@ -147,7 +147,7 @@ int main(int argc, char** argv) {
         const std::string n = s.name;
         blobs.push_back({s.id, n.ends_with(".vert") ? gpu::ShaderStage::Vertex : gpu::ShaderStage::Fragment, spv.back().data(), spv.back().size()});
     }
-    auto owned = rac::vk::create_gpu_device(vk.c);
+    auto owned = gpu_test::make_device(vk);
     gpu::Device& dev = *owned;
     const Level level;
     Game game(level);
