@@ -147,9 +147,9 @@ manifests, needs one more reason beside `level_wait` and `code_wait`.
 
 ```json
 {
-  "name": "Going Commando crates",
-  "borrows": { "crate": { "from": ["rac2:<level>:texture:moby.<n>"], "is": "<its print>", "required": true } },
-  "textures": { "<hash of RAC1's crate>": "crate" }
+  "name": "Megacorp vendor",
+  "borrows": { "megacorp": { "from": ["rac2:1:texture:moby.58"], "is": "a3c42244df3728be2703aaf57410ce8d", "required": true } },
+  "textures": { "84c99a73cf99b380": "megacorp" }
 }
 ```
 
@@ -162,9 +162,10 @@ The mod is one text file: numbers and names, nothing of either disc, so it can b
 
 Two mods for the same hash follow the load order, as two PNGs do.
 
-It is done when: with the mod, a RAC1 crate wears the other game's texture; with `RAC2_ISO=none` and `RAC2_GAME_DIR=none` the row says "Needs Going
-Commando" and the picture is the original's, pixel for pixel; with no mod on, no file outside the game's own is opened. The crate is a
-proposal: the ids come from `rac-borrow list` on the real discs, and the object from seeing which texture fits RAC1's model.
+It is done when: with the mod, the vendor's Gadgetron sign reads Megacorp; with `RAC2_ISO=none` and `RAC2_GAME_DIR=none` the row says "Needs Going
+Commando" and the picture is the original's, pixel for pixel; with no mod on, no file outside the game's own is opened. A sign and not a
+crate: a texture is laid out for its model, and the two games' signs share one layout, while Going Commando's crates that look different are laid out
+differently (the one laid out as RAC1's looks the same).
 
 **Then**, each on its own: a level mod's `sound` line taking a borrowed name where it takes a file (the setup puts it in the mod's build, on
 the player's computer); RAC3 through `rac::mods`; an option of the game itself, for content the first game lost and a later one kept.
