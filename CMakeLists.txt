@@ -56,6 +56,7 @@ set(RAC_ENGINE_MODULES
     core      # env lookup with the game's prefix, the description: the one module every other may use
     platform  # stage A1 (the OS: coroutine, files, folders, processes, threads)
     io        # stage A1 (mapped files, byte reader)
+    games     # the other games on this computer: their folders, discs, memory cards (docs/other-games.md; opt-in, below)
     audio     # stage A1 (the limiter)
     pad       # stage A0 (dualsense + rumble)
     profiler  # stage A2
@@ -98,6 +99,8 @@ set(RAC_ENGINE_OPT_IN_MODULES gs gs_gpu vk_gpu_device net world content skin fur
 # What a module needs of the others (core: every one's), for a game that chooses its modules. The same as the DEPS and
 # PRIVATE_DEPS of src/rac/<module>/CMakeLists.txt.
 set(RAC_ENGINE_NEEDS_io platform)
+list(APPEND RAC_ENGINE_OPT_IN_MODULES games)
+set(RAC_ENGINE_NEEDS_games platform io)
 set(RAC_ENGINE_NEEDS_profiler platform)
 set(RAC_ENGINE_NEEDS_jobs profiler)
 set(RAC_ENGINE_NEEDS_profiler_view profiler platform)  # (and the game's imgui target)
