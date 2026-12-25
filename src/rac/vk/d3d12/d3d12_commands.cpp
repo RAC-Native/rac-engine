@@ -26,6 +26,11 @@ std::vector<ShaderInfo>& table() {
 
 void set_shaders(std::vector<ShaderInfo> shaders) { table() = std::move(shaders); }
 bool have_shaders() { return !table().empty(); }
+bool shaders_have_flat_inputs() {
+    for (const ShaderInfo& s : table())
+        if (s.flat) return true;
+    return false;
+}
 
 const ShaderInfo* shader_of(const void* spirv) {
     for (const ShaderInfo& s : table())
@@ -774,7 +779,7 @@ VKAPI_ATTR void VKAPI_CALL cmd_draw(VkCommandBuffer cb, uint32_t vc, uint32_t ic
     struct T { double t0 = g_stats.on ? now_us() : 0.0; ~T() { if (g_stats.on) g_stats.t_draw += now_us() - t0; } } timer_;
     ID3D12GraphicsCommandList4* l = L(cb);
     trace_draw("draw", vc, fv);
-    if (!prepare_draw(l, 0, fi)) return;
+    if (!prepare_draw(l, fv, fi)) return;  // (SV_VertexID starts at 0, Vulkan's gl_VertexIndex at the first vertex)
     l->DrawInstanced(vc, ic, fv, fi);
 }
 VKAPI_ATTR void VKAPI_CALL cmd_draw_indexed(VkCommandBuffer cb, uint32_t n, uint32_t ic, uint32_t first, int32_t vo, uint32_t fi) {
@@ -791,30 +796,85 @@ VKAPI_ATTR void VKAPI_CALL cmd_draw_indexed(VkCommandBuffer cb, uint32_t n, uint
 // The indirect draws: the commands are in a buffer the CPU wrote (the frame's ring); each one is copied into the ring as Direct3D 12's
 // ExecuteIndirect arguments with its base vertex and first instance in front, which the command signature writes into the root
 // constants SPIRV-Cross reads (SV_VertexID / SV_InstanceID start at 0 where Vulkan's gl_VertexIndex / gl_InstanceIndex do not).
-// One ExecuteIndirect for the whole call, as Vulkan's one vkCmdDrawIndexedIndirect.
+// One ExecuteIndirect for the whole call, as Vulkan's one vkCmdDrawIndirect or vkCmdDrawIndexedIndirect.
 struct IndirectArgs {
     uint32_t base_vertex, base_instance;
     D3D12_DRAW_INDEXED_ARGUMENTS draw;
 };
 static_assert(sizeof(IndirectArgs) == 28);
+struct IndirectArgsPlain {
+    uint32_t base_vertex, base_instance;
+    D3D12_DRAW_ARGUMENTS draw;
+};
+static_assert(sizeof(IndirectArgsPlain) == 24);
 
-ID3D12CommandSignature* indexed_signature(RootSig* rs) {
-    if (rs->indexed_sig != nullptr) return rs->indexed_sig;
+ID3D12CommandSignature* draw_signature(RootSig* rs, bool indexed) {
+    ID3D12CommandSignature*& sig = indexed ? rs->indexed_sig : rs->draw_sig;
+    if (sig != nullptr) return sig;
     D3D12_INDIRECT_ARGUMENT_DESC a[2]{};
     a[0].Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
     a[0].Constant.RootParameterIndex = 1;
     a[0].Constant.DestOffsetIn32BitValues = 0;
     a[0].Constant.Num32BitValuesToSet = 2;
-    a[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
+    a[1].Type = indexed ? D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED : D3D12_INDIRECT_ARGUMENT_TYPE_DRAW;
     D3D12_COMMAND_SIGNATURE_DESC d{};
-    d.ByteStride = sizeof(IndirectArgs);
+    d.ByteStride = indexed ? sizeof(IndirectArgs) : sizeof(IndirectArgsPlain);
     d.NumArgumentDescs = 2;
     d.pArgumentDescs = a;
-    if (FAILED(device()->CreateCommandSignature(&d, rs->rs, IID_PPV_ARGS(&rs->indexed_sig)))) {
+    if (FAILED(device()->CreateCommandSignature(&d, rs->rs, IID_PPV_ARGS(&sig)))) {
         log_once("cmdsig", "the indirect draws' command signature could not be made: drawn one by one");
-        rs->indexed_sig = nullptr;
+        sig = nullptr;
     }
-    return rs->indexed_sig;
+    return sig;
+}
+bool no_execute_indirect() {
+    static const bool no_ei = std::getenv(RAC_ENV("D3D12_NO_EI")) != nullptr;  // (testing: the commands drawn one by one)
+    return no_ei;
+}
+
+VKAPI_ATTR void VKAPI_CALL cmd_draw_indirect(VkCommandBuffer cb, VkBuffer b, VkDeviceSize off, uint32_t n, uint32_t stride) {
+    struct T { double t0 = g_stats.on ? now_us() : 0.0; ~T() { if (g_stats.on) g_stats.t_draw += now_us() - t0; } } timer_;
+    const Res* r = reinterpret_cast<const Res*>(b);
+    if (r == nullptr || r->mapped == nullptr) {
+        log_once("indirect-gpu", "an indirect draw from a buffer the CPU cannot read: skipped");
+        return;
+    }
+    if (n == 0) return;
+    if (off + static_cast<uint64_t>(n - 1) * stride + sizeof(VkDrawIndirectCommand) > r->size) {
+        log_once("indirect-end", "indirect draws past the end of their buffer: skipped");
+        return;
+    }
+    ID3D12GraphicsCommandList4* l = L(cb);
+    const vk::RingAlloc args = vk::d3d12::alloc_ring(static_cast<VkDeviceSize>(n) * sizeof(IndirectArgsPlain), 16);
+    if (args.ptr == nullptr) return;
+    auto* out = static_cast<IndirectArgsPlain*>(args.ptr);
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < n; ++i) {
+        VkDrawIndirectCommand c{};
+        std::memcpy(&c, static_cast<const uint8_t*>(r->mapped) + off + static_cast<uint64_t>(i) * stride, sizeof c);
+        if (c.vertexCount == 0 || c.instanceCount == 0) continue;
+        out[count++] = IndirectArgsPlain{c.firstVertex, c.firstInstance, {c.vertexCount, c.instanceCount, c.firstVertex, c.firstInstance}};
+    }
+    if (count == 0) return;
+    trace_draw("draws", count, out[0].base_vertex);
+    if (!prepare_draw(l, out[0].base_vertex, out[0].base_instance)) return;
+    if (count == 1) {  // (one: drawn as itself)
+        l->DrawInstanced(out[0].draw.VertexCountPerInstance, out[0].draw.InstanceCount, out[0].draw.StartVertexLocation, out[0].draw.StartInstanceLocation);
+        return;
+    }
+    if (ID3D12CommandSignature* sig = no_execute_indirect() ? nullptr : draw_signature(st.gpipe->rs, false)) {
+        Res* ar = reinterpret_cast<Res*>(args.buffer);
+        use(l, ar, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+        flush_barriers(l);
+        l->ExecuteIndirect(sig, count, ar->r, args.offset, nullptr, 0);
+        st.push_dirty = true;  // (the root constants the signature wrote: set again at the next draw)
+        return;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t vinfo[2] = {out[i].base_vertex, out[i].base_instance};
+        l->SetGraphicsRoot32BitConstants(1, 2, vinfo, 0);
+        l->DrawInstanced(out[i].draw.VertexCountPerInstance, out[i].draw.InstanceCount, out[i].draw.StartVertexLocation, out[i].draw.StartInstanceLocation);
+    }
 }
 
 VKAPI_ATTR void VKAPI_CALL cmd_draw_indexed_indirect(VkCommandBuffer cb, VkBuffer b, VkDeviceSize off, uint32_t n, uint32_t stride) {
@@ -851,8 +911,7 @@ VKAPI_ATTR void VKAPI_CALL cmd_draw_indexed_indirect(VkCommandBuffer cb, VkBuffe
     use(l, ar, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
     flush_barriers(l);
     l->IASetIndexBuffer(&ibv);
-    static const bool no_ei = std::getenv(RAC_ENV("D3D12_NO_EI")) != nullptr;  // (testing: the commands drawn one by one)
-    if (ID3D12CommandSignature* sig = no_ei ? nullptr : indexed_signature(st.gpipe->rs)) {
+    if (ID3D12CommandSignature* sig = no_execute_indirect() ? nullptr : draw_signature(st.gpipe->rs, true)) {
         l->ExecuteIndirect(sig, count, ar->r, args.offset, nullptr, 0);
         st.push_dirty = true;  // (the root constants the signature wrote: set again at the next draw)
         return;
@@ -964,12 +1023,17 @@ VKAPI_ATTR void VKAPI_CALL cmd_copy_image_to_buffer(VkCommandBuffer cb, VkImage 
         }
         const uint32_t w = c.imageExtent.width, h = c.imageExtent.height;
         const uint32_t row_bytes = w * bpp;
-        const uint32_t pitch = (row_bytes + 255) & ~255u;
+        // (Direct3D 12 copies a depth image's subresources whole: a part of one is taken out of the staging buffer)
+        const uint32_t sub_w = std::max(1u, im->w >> c.imageSubresource.mipLevel), sub_h = std::max(1u, im->h >> c.imageSubresource.mipLevel);
+        const bool depth_part = im->depth && (c.imageOffset.x != 0 || c.imageOffset.y != 0 || w != sub_w || h != sub_h);
+        const uint32_t copy_w = depth_part ? sub_w : w, copy_h = depth_part ? sub_h : h;
+        const uint32_t pitch = (copy_w * bpp + 255) & ~255u;
         Res* target = b;
         uint64_t target_off = c.bufferOffset;
         Res* stage = nullptr;
-        if (pitch != row_bytes || (c.bufferOffset & 511) != 0) {
-            stage = create_buffer_res(static_cast<uint64_t>(pitch) * h, true, true, "staging, readbacks");
+        if (depth_part || pitch != row_bytes || (c.bufferOffset & 511) != 0) {
+            stage = create_buffer_res(static_cast<uint64_t>(pitch) * copy_h, true, true, "staging, readbacks");
+            if (stage == nullptr) continue;
             target = stage;
             target_off = 0;
         }
@@ -980,11 +1044,103 @@ VKAPI_ATTR void VKAPI_CALL cmd_copy_image_to_buffer(VkCommandBuffer cb, VkImage 
         s.SubresourceIndex = sub;
         D3D12_TEXTURE_COPY_LOCATION d{target->r, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}};
         d.PlacedFootprint.Offset = target_off;
-        d.PlacedFootprint.Footprint = {ff, w, h, 1, pitch};
+        d.PlacedFootprint.Footprint = {ff, copy_w, copy_h, 1, pitch};
         D3D12_BOX box{static_cast<UINT>(c.imageOffset.x), static_cast<UINT>(c.imageOffset.y), 0, static_cast<UINT>(c.imageOffset.x) + w,
                       static_cast<UINT>(c.imageOffset.y) + h, 1};
-        l->CopyTextureRegion(&d, 0, 0, 0, &s, &box);
-        if (stage != nullptr) add_fixup(stage, 0, pitch, row_bytes, h, b, c.bufferOffset);
+        l->CopyTextureRegion(&d, 0, 0, 0, &s, im->depth ? nullptr : &box);
+        const uint64_t part_off = depth_part ? static_cast<uint64_t>(c.imageOffset.y) * pitch + static_cast<uint64_t>(c.imageOffset.x) * bpp : 0;
+        if (stage != nullptr) add_fixup(stage, part_off, pitch, row_bytes, h, b, c.bufferOffset);
+    }
+    vk::d3d12::end_rendering();
+}
+
+// Buffer rows into an image. Direct3D 12 wants rows 256-byte aligned and each region at a multiple of 512: a region that is so already is
+// copied from where it is, the others go through staging with their rows spread out by the CPU (the source is memory the CPU
+// wrote, the frame's ring: one it cannot read is skipped)
+VKAPI_ATTR void VKAPI_CALL cmd_copy_buffer_to_image(VkCommandBuffer cb, VkBuffer buf, VkImage img, VkImageLayout, uint32_t n, const VkBufferImageCopy* r) {
+    Res* b = reinterpret_cast<Res*>(buf);
+    Res* im = reinterpret_cast<Res*>(img);
+    if (b == nullptr || im == nullptr || n == 0) return;
+    if (im->depth) {
+        log_once("upload-depth", "a buffer copied into a depth image: skipped");
+        return;
+    }
+    const uint32_t bpp = format_bytes(im->vkfmt);
+    struct Part {
+        uint32_t w, h, layers, row_bytes, src_pitch, pitch;
+        uint64_t layer_bytes, staged;  // (a layer's bytes in the source; where its rows are in the staging, ~0 when copied from the source)
+    };
+    std::vector<Part> parts(n);
+    uint64_t total = 0;
+    for (uint32_t i = 0; i < n; ++i) {
+        const VkBufferImageCopy& c = r[i];
+        Part& p = parts[i];
+        p.w = c.imageExtent.width;
+        p.h = c.imageExtent.height;
+        p.layers = std::max(1u, c.imageSubresource.layerCount);
+        p.row_bytes = p.w * bpp;
+        p.src_pitch = (c.bufferRowLength != 0 ? c.bufferRowLength : p.w) * bpp;
+        p.layer_bytes = static_cast<uint64_t>(p.src_pitch) * (c.bufferImageHeight != 0 ? c.bufferImageHeight : p.h);
+        p.pitch = p.src_pitch;
+        p.staged = ~0ull;
+        if (p.w == 0 || p.h == 0) continue;
+        const uint64_t end = c.bufferOffset + p.layer_bytes * (p.layers - 1) + static_cast<uint64_t>(p.src_pitch) * (p.h - 1) + p.row_bytes;
+        if (end > b->size) {
+            log_once("upload-end", "rows for an image past the end of their buffer: skipped");
+            p.w = 0;
+            continue;
+        }
+        const bool as_is = (p.src_pitch & (D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1u)) == 0 && (c.bufferOffset & (D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1u)) == 0 &&
+                           (p.layers == 1 || (p.layer_bytes & (D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1u)) == 0);
+        if (as_is) continue;
+        if (b->mapped == nullptr) {
+            log_once("upload-gpu", "rows for an image, not as Direct3D 12 wants them, in a buffer the CPU cannot read: skipped");
+            p.w = 0;
+            continue;
+        }
+        p.pitch = (p.row_bytes + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1u) & ~(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1u);
+        p.staged = total;
+        const uint64_t layer = (static_cast<uint64_t>(p.pitch) * p.h + D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1) / D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT *
+                               D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
+        total += layer * p.layers;
+    }
+    vk::RingAlloc stage{};
+    if (total != 0) {
+        stage = staging(total);
+        if (stage.ptr == nullptr) return;
+    }
+    ID3D12GraphicsCommandList4* l = L(cb);  // (after the staging: a full ring submits the list and opens another)
+    use(l, b, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    Res* sr = reinterpret_cast<Res*>(stage.buffer);
+    if (sr != nullptr) use(l, sr, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    for (uint32_t i = 0; i < n; ++i)
+        if (parts[i].w != 0 && parts[i].h != 0)
+            for (uint32_t k = 0; k < parts[i].layers; ++k)
+                use(l, im, D3D12_RESOURCE_STATE_COPY_DEST, static_cast<int>(im->sub(r[i].imageSubresource.mipLevel, r[i].imageSubresource.baseArrayLayer + k, 0)));
+    flush_barriers(l);
+    for (uint32_t i = 0; i < n; ++i) {
+        const VkBufferImageCopy& c = r[i];
+        const Part& p = parts[i];
+        if (p.w == 0 || p.h == 0) continue;
+        for (uint32_t k = 0; k < p.layers; ++k) {
+            const uint64_t from = c.bufferOffset + p.layer_bytes * k;
+            D3D12_TEXTURE_COPY_LOCATION s{b->r, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}};
+            s.PlacedFootprint.Offset = from;
+            if (p.staged != ~0ull) {
+                const uint64_t layer = (static_cast<uint64_t>(p.pitch) * p.h + D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1) / D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT *
+                                       D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
+                const uint64_t at = p.staged + layer * k;
+                for (uint32_t row = 0; row < p.h; ++row)
+                    std::memcpy(static_cast<uint8_t*>(stage.ptr) + at + static_cast<uint64_t>(row) * p.pitch,
+                                static_cast<const uint8_t*>(b->mapped) + from + static_cast<uint64_t>(row) * p.src_pitch, p.row_bytes);
+                s.pResource = sr->r;
+                s.PlacedFootprint.Offset = stage.offset + at;
+            }
+            s.PlacedFootprint.Footprint = {dxgi_format(im->vkfmt), p.w, p.h, 1, p.pitch};
+            D3D12_TEXTURE_COPY_LOCATION d{im->r, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}};
+            d.SubresourceIndex = im->sub(c.imageSubresource.mipLevel, c.imageSubresource.baseArrayLayer + k, 0);
+            l->CopyTextureRegion(&d, static_cast<UINT>(c.imageOffset.x), static_cast<UINT>(c.imageOffset.y), 0, &s, nullptr);
+        }
     }
     vk::d3d12::end_rendering();
 }
@@ -1396,6 +1552,7 @@ void install_commands() {
     vkCmdPushConstants = cmd_push_constants;
     vkCmdDraw = cmd_draw;
     vkCmdDrawIndexed = cmd_draw_indexed;
+    vkCmdDrawIndirect = cmd_draw_indirect;
     vkCmdDrawIndexedIndirect = cmd_draw_indexed_indirect;
     vkCmdBindVertexBuffers = cmd_bind_vertex_buffers;
     vkCmdBindIndexBuffer = cmd_bind_index_buffer;
@@ -1405,6 +1562,7 @@ void install_commands() {
     vkCmdPipelineBarrier = cmd_pipeline_barrier;
     vkCmdPipelineBarrier2 = cmd_pipeline_barrier2;
     vkCmdCopyImageToBuffer = cmd_copy_image_to_buffer;
+    vkCmdCopyBufferToImage = cmd_copy_buffer_to_image;
     vkCmdCopyImage = cmd_copy_image;
     vkCmdBlitImage = cmd_blit_image;
     vkCmdFillBuffer = cmd_fill_buffer;

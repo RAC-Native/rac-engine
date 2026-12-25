@@ -454,6 +454,7 @@ void set_window_hwnd(void* (*hwnd)(void* window)) { g_hwnd_of = hwnd; }
 #endif
 
 ID3D12Device5* device() { return g->dev; }
+vk::RingAlloc staging(uint64_t bytes) { return stage_alloc(bytes); }
 bool in_frame() { return g->in_frame; }
 VkCommandBuffer frame_token() { return reinterpret_cast<VkCommandBuffer>(uintptr_t{0x1001}); }
 VkCommandBuffer batch_token() { return reinterpret_cast<VkCommandBuffer>(uintptr_t{0x1002}); }
@@ -1104,7 +1105,7 @@ std::string check_device(ID3D12Device5* dev) {
     need(o1.Int64ShaderOps != FALSE, "64-bit integers in shaders");
     D3D12_FEATURE_DATA_D3D12_OPTIONS3 o3{};
     dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS3, &o3, sizeof o3);
-    need(o3.BarycentricsSupported != FALSE, "barycentrics (the flat inputs from the last vertex)");
+    need(o3.BarycentricsSupported != FALSE || !shaders_have_flat_inputs(), "barycentrics (the flat inputs from the last vertex)");
     return miss;
 }
 
