@@ -101,6 +101,8 @@ for it. A step is released (a tag) when RAC1 is on it; the other games move thei
     (`pixel <roughness> <strength> [coat]`, `glow`), the mods' layers merged by key ([editor.md](editor.md), "The look").
     tests/look compares it with RAC1's own code on generated files and, with `-DLOOK_DATA=<rac1's data/lights>`, on RAC1's 19
     levels. No game uses it yet: RAC3 first, then RAC1 in place of its own.
+  - **G2b, water that reacts (2026-12-25)**: module `water` and `rac/look/water_glsl.h` over the materials' water:
+    [water.md](water.md). RAC1 first, as an option off by default.
 - **G3, the Graphics page's model.** The rows, their file keys (RAC1's), the presets, Graphics: Original / Enhanced, what
   a row needs from the device (Metal, a GPU too weak). Each game keeps its page's look and only lists which rows it has.
 - **G4, the lighting itself, one copy.** RAC1's lit shader parts (`sh_clip`, `sh_apply`, the points, the tiles, the

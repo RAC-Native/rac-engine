@@ -4,6 +4,7 @@
 #include <rac/ps2/memcard.h>
 
 #include <rac/core/env.h>
+#include <rac/platform/host_time.h>
 #include <rac/platform/platform.h>
 #include <rac/ps2/ee_memory.h>
 #if !defined(RAC_KNOB_MEMCARD_DOTS)
@@ -11,7 +12,6 @@
 #endif
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -45,6 +45,8 @@ struct OpenFile {
     uint32_t pos = 0;
     int32_t mode = 0;
     bool kept = false;  // (mc_card_keep_saves) the file is left as it is: its writes are taken and go nowhere
+    uint32_t read_to = 0;  // (the furthest byte read; its writes, one of them refused: for tell_closed)
+    bool wrote = false, failed = false;
 };
 
 struct Card {
@@ -69,6 +71,7 @@ struct Pending {
 
 Card g_card;
 Pending g_mc;
+std::function<void(SaveEvent, const std::string&, const fs::path&)> g_on_save;  // (mc_card_on_save)
 Card g_snap_card;           // testing: a copy of the card, put back before the port's run
 Pending g_snap_mc;
 bool g_keep = false;        // mc_card_keep_saves
@@ -258,8 +261,7 @@ bool load_dir(const fs::path& at, const std::string& prefix, bool top, std::vect
         if (e1) {
             e.created = e.modified = std::time(nullptr);
         } else {
-            const auto sys = std::chrono::time_point_cast<std::chrono::system_clock::duration>(t - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
-            e.created = e.modified = std::chrono::system_clock::to_time_t(sys);
+            e.created = e.modified = rac::platform::seconds_of(t);
         }
         const size_t mine = found.size();
         found.emplace_back(name, std::move(e));
@@ -386,6 +388,28 @@ int32_t do_open(int32_t port, int32_t slot, const std::string& name, int32_t mod
     }
     return TOO_MANY;
 }
+
+// orig: (host) see mc_card_on_save
+bool is_save(const std::string& p) {
+    const size_t at = p.rfind('/') + 1;  // (no folder: 0)
+    const size_t n = p.size() - at;
+    return at != 0 && n > 8 && p.compare(at, 4, "save") == 0 && p.compare(p.size() - 4, 4, ".bin") == 0 &&
+           p.find_first_not_of("0123456789", at + 4) == p.size() - 4;
+}
+void tell_save(SaveEvent what, const std::string& p) {
+    if (g_on_save && !g_card.host.empty() && !shown_path(p) && is_save(p)) g_on_save(what, p, host_path(p));
+}
+void tell_closed(const OpenFile& f) {
+    if (f.wrote || f.failed) {
+        if (!f.failed) tell_save(SaveEvent::kWritten, f.path);
+        return;
+    }
+    const auto it = g_card.entries.find(f.path);
+    if (it == g_card.entries.end() || it->second.data.size() < 8) return;
+    const std::vector<uint8_t>& d = it->second.data;  // (+0 the size of its first block, which starts at +8)
+    const uint64_t first = d[0] | d[1] << 8 | d[2] << 16 | static_cast<uint64_t>(d[3]) << 24;
+    if (f.read_to > 8 + first) tell_save(SaveEvent::kLoaded, f.path);
+}
 }  // namespace
 
 // orig: (host) stands in for sceMcInit (the SIF client bound to mcserv)
@@ -429,6 +453,7 @@ int32_t mc_close(int32_t fd) {
     OpenFile* f = file_of(fd);
     if (f == nullptr) return post(3, g_card.present ? NOT_FOUND : NO_CARD);
     f->used = false;
+    tell_closed(*f);
     return post(3, 0);
 }
 
@@ -457,6 +482,7 @@ int32_t mc_read(int32_t fd, uint32_t buf, int32_t size) {
     const uint32_t n = size <= 0 || f->pos >= d.size() ? 0u : std::min<uint32_t>(static_cast<uint32_t>(size), static_cast<uint32_t>(d.size()) - f->pos);
     for (uint32_t i = 0; i < n; ++i) ee_write<uint8_t>(buf + i, d[f->pos + i]);
     f->pos += n;
+    if (n != 0) f->read_to = std::max(f->read_to, f->pos);
     return post(5, static_cast<int32_t>(n));
 }
 
@@ -479,7 +505,10 @@ int32_t mc_write(int32_t fd, uint32_t buf, int32_t size) {
     const Entry before = g_card.host.empty() ? Entry{} : e;  // (put back when the host cannot write the file)
     if (end > e.data.size()) {
         const int32_t grow = static_cast<int32_t>((end + 1023) / 1024 - (e.data.size() + 1023) / 1024);
-        if (used_clusters() + grow > CLUSTERS) return post(6, NO_ROOM);
+        if (used_clusters() + grow > CLUSTERS) {
+            f->failed = true;
+            return post(6, NO_ROOM);
+        }
         e.data.resize(end);
     }
     for (uint32_t i = 0; i < n; ++i) e.data[f->pos + i] = ee_read<uint8_t>(buf + i);
@@ -492,8 +521,10 @@ int32_t mc_write(int32_t fd, uint32_t buf, int32_t size) {
     if (!host_write(f->path)) {
         // the card keeps what the host's file still holds, and the game hears of a failed write (not "saved")
         e = before;
+        f->failed = true;
         return post(6, DENIED);
     }
+    f->wrote = f->wrote || n != 0;
     f->pos += n;
     return post(6, static_cast<int32_t>(n));
 }
@@ -574,8 +605,10 @@ int32_t mc_format(int32_t port, int32_t slot) {
     trace(0x10, static_cast<uint32_t>(port), static_cast<uint32_t>(slot));
     if (port != 0 || slot != 0 || !g_card.present) return post(0x10, NO_CARD);
     std::map<std::string, Entry> kept;  // (still on the host: still on the card)
-    for (auto it = g_card.entries.rbegin(); it != g_card.entries.rend(); ++it)
+    for (auto it = g_card.entries.rbegin(); it != g_card.entries.rend(); ++it) {
         if (it->second.unread || !host_remove(it->first)) kept.insert(*it);
+        else if (!it->second.dir) tell_save(SaveEvent::kDeleted, it->first);
+    }
     g_card.entries = std::move(kept);
     g_card.cwd.clear();
     g_card.formatted = true;
@@ -601,6 +634,7 @@ int32_t mc_delete(int32_t port, int32_t slot, uint32_t name) {
     if (it->second.unread) return post(0xf, DENIED);
     if (!host_remove(p)) return post(0xf, DENIED);  // (still on the host: still on the card)
     g_card.entries.erase(it);
+    tell_save(SaveEvent::kDeleted, p);
     return post(0xf, 0);
 }
 
@@ -756,6 +790,9 @@ bool mc_card_file_read(const std::string& path, std::vector<uint8_t>& out) {
     out = it->second.data;
     return true;
 }
+
+// orig: (host)
+void mc_card_on_save(std::function<void(SaveEvent, const std::string&, const fs::path&)> told) { g_on_save = std::move(told); }
 
 // orig: (host) testing
 void mc_set_pending(bool on, int32_t cmd, int32_t result) {
