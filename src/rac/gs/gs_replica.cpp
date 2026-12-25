@@ -470,6 +470,21 @@ bool Gs::decode_fast(uint64_t tex0, uint64_t texa, TexImage& img) const {
                 *out++ = value(a);
             }
     };
+    // (T8, T4: a row in runs within one block, the block's place asked for once a run: its 256 bytes are never split by the memory's end.
+    // `pix`: the block's pixels by row, 2^`half` a byte)
+    auto runs = [&]<class Pix, size_t kRun>(const Pix (&pix)[16][kRun], int half, auto addr, auto value) {
+        const uint32_t n = std::min(static_cast<uint32_t>(kRun), static_cast<uint32_t>(w));  // (a texture's sides are powers of two)
+        for (uint32_t y = 0; y < static_cast<uint32_t>(h); ++y) {
+            const Pix* row = pix[y % 16];
+            const auto [first, last] = std::minmax_element(row, row + n);
+            for (uint32_t x = 0; x < static_cast<uint32_t>(w); x += n, out += n) {
+                const uint32_t block = (addr(x, y) - row[0]) >> half;
+                lo = std::min(lo, block + (*first >> half));
+                hi = std::max(hi, block + (*last >> half) + 1);
+                for (uint32_t k = 0; k < n; ++k) out[k] = value(&m[block], row[k]);
+            }
+        }
+    };
     switch (psm) {
     case CT32: loop([&](uint32_t x, uint32_t y) { return addr32(tbp, tbw, x, y); }, 4, [&](uint32_t a) { return r32(&m[a]); }); break;
     case CT24:
@@ -484,18 +499,12 @@ bool Gs::decode_fast(uint64_t tex0, uint64_t texa, TexImage& img) const {
         loop([&](uint32_t x, uint32_t y) { return addr16(tbp, tbw, x, y, s); }, 2, [&](uint32_t a) { return c16(m[a] | (m[a + 1] << 8)); });
         break;
     }
-    case T8: loop([&](uint32_t x, uint32_t y) { return addr8(tbp, tbw, x, y); }, 1, [&](uint32_t a) { return pal[m[a]]; }); break;
+    case T8: runs(PIX8, 0, [&](uint32_t x, uint32_t y) { return addr8(tbp, tbw, x, y); }, [&](const uint8_t* b, uint32_t i) { return pal[b[i]]; }); break;
     case T8H: loop([&](uint32_t x, uint32_t y) { return addr32(tbp, tbw, x, y) + 3; }, 1, [&](uint32_t a) { return pal[m[a]]; }); break;
     case T4HL: loop([&](uint32_t x, uint32_t y) { return addr32(tbp, tbw, x, y) + 3; }, 1, [&](uint32_t a) { return pal[m[a] & 0xf]; }); break;
     case T4HH: loop([&](uint32_t x, uint32_t y) { return addr32(tbp, tbw, x, y) + 3; }, 1, [&](uint32_t a) { return pal[m[a] >> 4]; }); break;
     case T4:
-        for (int y = 0; y < h; ++y)
-            for (int x = 0; x < w; ++x) {
-                const uint32_t a = addr4(tbp, tbw, static_cast<uint32_t>(x), static_cast<uint32_t>(y));
-                lo = std::min(lo, a >> 1);
-                hi = std::max(hi, (a >> 1) + 1);
-                *out++ = pal[(m[a >> 1] >> ((a & 1) * 4)) & 0xf];
-            }
+        runs(PIX4, 1, [&](uint32_t x, uint32_t y) { return addr4(tbp, tbw, x, y); }, [&](const uint8_t* b, uint32_t i) { return pal[(b[i >> 1] >> ((i & 1) * 4)) & 0xf]; });
         break;
     default: return false;
     }

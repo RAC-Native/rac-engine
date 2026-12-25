@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iterator>
+#include <utility>
 
 namespace rac::audio {
 
@@ -38,17 +39,25 @@ public:
             peak_in_ = std::max(peak_in_, peak);
             if (peak > 32767.0f) ++over_frames_;
             const float need = peak > kThreshold ? kThreshold / peak : 1.0f;
-            need_[pos_] = need;
-            float h = 1.0f;
-            for (float n : need_) h = std::min(h, n);
+            // (the window's least: gone through again only when it is the one that leaves)
+            const float gone = std::exchange(need_[pos_], need);
+            if (need <= least_) least_ = need;
+            else if (gone == least_ && gone < 1.0f) least_ = *std::min_element(std::begin(need_), std::end(need_));
+            const float h = least_;
             // held at the window's minimum; released towards it (up) over ~80 ms
             // (within 2e-4 of it, there: from 1.1e-4 on a step is less than half of what a float near 1 can tell, and the gain
             // would stay a hair under it for good)
-            rel_ = h < rel_ || h - rel_ < 2e-4f ? h : rel_ + (h - rel_) * kRelease;
+            // (`next == rel_`: the same on a thread that rounds toward zero, where a step is lost from 2.3e-4 on)
+            const float next = rel_ + (h - rel_) * kRelease;
+            rel_ = h < rel_ || h - rel_ < 2e-4f || next == rel_ ? h : next;
             box_[pos_] = rel_;
-            float sum = 0.0f;
-            for (float b : box_) sum += b;
-            const float g = std::min(sum / static_cast<float>(kLook), 1.0f);  // (48 / 48 exactly 1: untouched below the threshold)
+            ones_ = rel_ == 1.0f ? std::min(ones_ + 1, kLook) : 0;
+            float g = 1.0f;  // (48 / 48 exactly 1: untouched below the threshold)
+            if (ones_ < kLook) {
+                float sum = 0.0f;  // (always in the same order: a running sum would drift)
+                for (float b : box_) sum += b;
+                g = std::min(sum / static_cast<float>(kLook), 1.0f);
+            }
             if (g < 1.0f) ++limited_frames_;
             for (int c = 0; c < channels; ++c) {
                 float& d = delay_[pos_ * kMaxCh + c];
@@ -63,7 +72,8 @@ public:
     void reset(int channels) {
         ch_ = channels;
         pos_ = 0;
-        rel_ = 1.0f;
+        rel_ = least_ = 1.0f;
+        ones_ = kLook;
         std::fill(std::begin(need_), std::end(need_), 1.0f);
         std::fill(std::begin(box_), std::end(box_), 1.0f);
         std::fill(std::begin(delay_), std::end(delay_), 0.0f);
@@ -80,6 +90,8 @@ private:
     int ch_ = 0;
     int pos_ = 0;
     float rel_ = 1.0f;
+    float least_ = 1.0f;  // need_'s
+    int ones_ = kLook;    // the last frames whose box_ is 1, up to kLook
     float need_[kLook] = {};
     float box_[kLook] = {};
     float delay_[kLook * kMaxCh] = {};
