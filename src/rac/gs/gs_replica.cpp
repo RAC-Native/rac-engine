@@ -564,12 +564,67 @@ void Gs::snap_take(TexSnap& s, std::shared_ptr<const TexImage> img) {
         }
 }
 
+namespace {
+// (testing) a cache's budget: the environment's, else `def`
+uint64_t budget(const char* env, uint64_t def) {
+    const char* e = std::getenv(env);
+    const long long v = e != nullptr ? std::atoll(e) : 0;
+    return v > 0 ? static_cast<uint64_t>(v) : def;
+}
+// The last use below which half of a cache's entries lie (`last_of` an entry's)
+template <class Map, class Last>
+uint64_t median_use(const Map& m, Last last_of) {
+    std::vector<uint64_t> lasts;
+    lasts.reserve(m.size());
+    for (const auto& [k, e] : m) lasts.push_back(last_of(e));
+    const auto mid = lasts.begin() + static_cast<std::ptrdiff_t>(lasts.size() / 2);
+    std::nth_element(lasts.begin(), mid, lasts.end());
+    return *mid;
+}
+}  // namespace
+
+// The TEX0s themselves, images given back or not: some 100 bytes each, ever new ones in a game that loads its textures into a ring of
+// slots. Past kMaxSnaps (RAC_ENV("TEX_SNAPS"), testing) the least recently used half forgotten, but for a note of what they read and of
+// their image's id (tex_notes_): one that comes again finds its decode by its content, or its new decode names the one it replaces.
+// Without the note each came back as an image of a new id that replaced none, and the GPU core kept the old ones until they aged out.
+// The images are shared: a primitive that sampled one keeps it. (Called before a lookup adds its own: last_snap_ is set anew after it)
+void Gs::snaps_trim() {
+    static const uint64_t kMaxSnaps = budget(RAC_ENV("TEX_SNAPS"), 65536);
+    constexpr size_t kMaxNotes = 65536;
+    if (tex_snaps_.size() < kMaxSnaps) return;
+    last_snap_ = nullptr;
+    const uint64_t cut = median_use(tex_snaps_, [](const TexSnap& e) { return e.last; });
+    for (auto i = tex_snaps_.begin(); i != tex_snaps_.end();) {
+        if (i->second.last <= cut) {
+            const TexSnap& e = i->second;
+            if (e.img != nullptr) tex_snaps_px_ -= e.img->px.size();
+            if (tex_notes_.size() >= kMaxNotes) tex_notes_.clear();  // (their next use decodes again; their images age out)
+            tex_notes_[i->first] = {{e.rd_lo[0], e.rd_lo[1]}, {e.rd_hi[0], e.rd_hi[1]}, e.id};
+            i = tex_snaps_.erase(i);
+        } else {
+            ++i;
+        }
+    }
+}
+
 std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa) {
     std::lock_guard<std::recursive_mutex> lock(tex_mu_);
     ++tex_uses_;
     const uint64_t tkey = tex0 & 0x1fffffffffffffffull;  // CLD not part of the image
     if (last_snap_ == nullptr || last_snap_tex0_ != tkey || last_snap_texa_ != texa) {
-        last_snap_ = &tex_snaps_[{tkey, texa}];
+        snaps_trim();
+        const auto [e, fresh] = tex_snaps_.try_emplace({tkey, texa});
+        last_snap_ = &e->second;
+        if (fresh && !tex_notes_.empty())
+            if (const auto n = tex_notes_.find(e->first); n != tex_notes_.end()) {  // (forgotten by snaps_trim: as if its image was given back)
+                for (int k = 0; k < 2; ++k) {
+                    last_snap_->rd_lo[k] = n->second.rd_lo[k];
+                    last_snap_->rd_hi[k] = n->second.rd_hi[k];
+                }
+                last_snap_->id = n->second.id;
+                last_snap_->last = tex_uses_;
+                tex_notes_.erase(n);
+            }
         last_snap_tex0_ = tkey;
         last_snap_texa_ = texa;
     }
@@ -601,8 +656,9 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
         }
     }
     if (g_tex_stats && (++g_ts_dec & 0xfff) == 0)
-        std::fprintf(stderr, "[tex] %llu decodes, %llu taken by content; %zu held (%llu M texels), %zu TEX0s (%llu M)\n", (unsigned long long)g_ts_dec,
-                     (unsigned long long)g_ts_hit, tex_content_.size(), (unsigned long long)(tex_content_px_ >> 20), tex_snaps_.size(), (unsigned long long)(tex_snaps_px_ >> 20));
+        std::fprintf(stderr, "[tex] %llu decodes, %llu taken by content; %zu held (%llu M texels), %zu TEX0s (%llu M), %zu levels stood in for (%llu M)\n",
+                     (unsigned long long)g_ts_dec, (unsigned long long)g_ts_hit, tex_content_.size(), (unsigned long long)(tex_content_px_ >> 20), tex_snaps_.size(),
+                     (unsigned long long)(tex_snaps_px_ >> 20), absent_.size(), (unsigned long long)(absent_px_ >> 20));
     auto img = new_tex_image();
     img->id = ++tex_ids_;
     img->prev = s.id;
@@ -803,14 +859,35 @@ std::shared_ptr<const TexImage> Gs::level_texture(const DrawState& s, int level,
     return texture_at_kick(t0, s.texa);
 }
 
+// (its images shared, as snaps_trim's; RAC_ENV("TEX_ABSENT_PX"), testing: the budget in texels)
+void Gs::absent_trim() {
+    static const uint64_t kMaxPx = budget(RAC_ENV("TEX_ABSENT_PX"), 16ull << 20);  // 64 MB of pictures
+    if (absent_px_ <= kMaxPx && absent_.size() <= 4096) return;
+    const uint64_t cut = median_use(absent_, [](const AbsentPic& e) { return e.last; });
+    for (auto i = absent_.begin(); i != absent_.end();) {
+        if (i->second.last <= cut) {
+            absent_px_ -= i->second.img->px.size();
+            i = absent_.erase(i);
+        } else {
+            ++i;
+        }
+    }
+}
+
 std::shared_ptr<const TexImage> Gs::absent_level(const std::shared_ptr<const TexImage>& next, uint64_t tex0, uint64_t texa) {
     const int w = 1 << std::min(10u, bits(tex0, 26, 4)), h = 1 << std::min(10u, bits(tex0, 30, 4));
     if (next == nullptr || next->w <= 0 || next->h <= 0 || next->px.size() < static_cast<size_t>(next->w) * next->h) return texture_at_kick(tex0, texa);
-    if (absent_.size() > 4096) absent_.clear();
-    std::shared_ptr<const TexImage>& e = absent_[{next->id, static_cast<uint64_t>(w) << 32 | static_cast<uint64_t>(h)}];
-    if (e != nullptr) return e;
+    const std::pair<uint64_t, uint64_t> key{next->id, static_cast<uint64_t>(w) << 32 | static_cast<uint64_t>(h)};
+    ++absent_uses_;
+    if (const auto it = absent_.find(key); it != absent_.end()) {
+        it->second.last = absent_uses_;
+        return it->second.img;
+    }
+    absent_trim();
     auto img = std::make_shared<TexImage>();
-    img->id = ++tex_ids_;
+    // (its id by what it is made of, not a new one: forgotten and made again it is the texture the drawing already has. A count of its own
+    // gave the drawing a new texture each time, faster than it frees those no longer drawn. Bit 61: apart from the decodes' counts)
+    img->id = (hash_bytes(reinterpret_cast<const uint8_t*>(&key), sizeof key, 0x9e3779b97f4a7c15ull) >> 3) | 1ull << 61;
     img->w = w;
     img->h = h;
     img->absent = true;
@@ -819,8 +896,9 @@ std::shared_ptr<const TexImage> Gs::absent_level(const std::shared_ptr<const Tex
         const uint32_t* row = &next->px[static_cast<size_t>(y * next->h / h) * next->w];
         for (int x = 0; x < w; ++x) img->px[static_cast<size_t>(y) * w + x] = row[x * next->w / w];
     }
-    e = img;
-    return e;
+    absent_.emplace(key, AbsentPic{img, absent_uses_});
+    absent_px_ += img->px.size();
+    return img;
 }
 
 

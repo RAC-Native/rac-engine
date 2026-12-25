@@ -60,6 +60,9 @@ def run(cmd):
 RES = re.compile(r"^(?:uniform\s+)?(\w+(?:<[^>]*>)?)\s+(\w+)(\[(\d+)\])?\s*:\s*register\(([tsbu])(\d+),\s*space(\d+)\);", re.M)
 CBUF = re.compile(r"^cbuffer\s+(\w+)\s*:\s*register\(b(\d+),\s*space(\d+)\)", re.M)
 
+GLOBAL = re.compile(r"^(?:uniform\s+)?(?:cbuffer|(?:RW|globallycoherent|Rasterizer|Texture|ByteAddress|Structured|Buffer|Sampler|Raytracing)\w*(?:<[^>]*>)?)\s+\w+")
+REGISTER = re.compile(r":\s*register\(([tsbu])(\d+),\s*space(\d+)\)")
+
 KIND = {"t": "kSrv", "u": "kUav", "b": "kCbv", "s": "kSampler"}
 
 
@@ -99,10 +102,18 @@ def remap(hlsl: str):
         if int(m.group(3)) == PUSH_SPACE:
             continue
         res.append((int(m.group(3)), int(m.group(2)), "kCbv", "kOther", int(m.group(2)), int(m.group(3)), 1))
-    uses_push = re.search(r"^cbuffer Push\b", hlsl, re.M) is not None
-    hlsl = re.sub(r"^cbuffer Push\s*$", f"cbuffer Push : register(b0, space{PUSH_SPACE})", hlsl, flags=re.M)
-    if re.search(r"^cbuffer Push\s*$", hlsl, re.M):
-        raise SystemExit("d3d12/gen_shaders: a push constant block left without a register")
+    # (the push constants: the one cbuffer SPIRV-Cross gives no register, whatever the game calls it)
+    hlsl, pushes = re.subn(r"^(cbuffer\s+\w+)\s*$", rf"\1 : register(b0, space{PUSH_SPACE})", hlsl, flags=re.M)
+    uses_push = pushes > 0
+    # A resource whose register the root signature does not have: DXC gives one without a register any free one and says nothing,
+    # Wine's Direct3D takes it, and a real driver refuses the pipeline (rac3's world, 2026-12-25)
+    known = {(k, r, sp) for _, _, k, _, r, sp, _ in res} | {("kCbv", 0, PUSH_SPACE), ("kCbv", 1, PUSH_SPACE)}
+    for line in hlsl.split("\n"):
+        if not GLOBAL.match(line):
+            continue
+        m = REGISTER.search(line)
+        if pushes > 1 or m is None or (KIND[m.group(1)], int(m.group(2)), int(m.group(3))) not in known:
+            raise SystemExit(f"d3d12/gen_shaders: a resource the root signature would not have: {line}")
     return hlsl, res, uses_push
 
 

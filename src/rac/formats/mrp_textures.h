@@ -17,6 +17,8 @@ namespace rac::formats {
 constexpr std::uint32_t kMrptMagic = 0x5450524du;  // "MRPT"
 constexpr std::uint32_t kMrptVersion = 1;          // (rac1's kMobyVersion)
 
+// The file's bytes, to be written elsewhere
+std::vector<std::uint8_t> textures_bytes(const std::vector<Texture>& textures);
 bool write_textures(const std::string& path, const std::vector<Texture>& textures, std::string& error);
 bool read_textures(const std::string& path, std::vector<Texture>& textures, std::string& error);
 // The file's bytes, read elsewhere (an asset pack's); `name` only for the error

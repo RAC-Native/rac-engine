@@ -1416,6 +1416,16 @@ bool EeInterpreter::exec(uint32_t pc, uint32_t in, uint32_t& target, bool& taken
                 set(mkw(p[0], p[2], p[4], p[6]));
                 return true;
             }
+#if defined(RAC_PS2_EE_MMI_HALF) && RAC_PS2_EE_MMI_HALF
+            case 0x10: {                                                                         // PMADDH: the products added to LO / HI, in PMULTH's layout
+                uint32_t a[8] = {w(c.lo,0), w(c.lo,1), w(c.hi,0), w(c.hi,1), w(c.lo,2), w(c.lo,3), w(c.hi,2), w(c.hi,3)};
+                for (int i = 0; i < 8; ++i) a[i] += static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(h(s,i))) * static_cast<int32_t>(static_cast<int16_t>(h(t,i))));
+                c.lo = mkw(a[0], a[1], a[4], a[5]);
+                c.hi = mkw(a[2], a[3], a[6], a[7]);
+                set(mkw(a[0], a[2], a[4], a[6]));
+                return true;
+            }
+#endif
             default: return unsupported("MMI2");
             }
         }
@@ -1460,6 +1470,9 @@ bool EeInterpreter::exec(uint32_t pc, uint32_t in, uint32_t& target, bool& taken
             case 0x1a: { u128 r{}; const int o[8] = {0, 2, 1, 3, 4, 6, 5, 7}; for (int i = 0; i < 8; ++i) (i < 4 ? r.lo : r.hi) |= static_cast<uint64_t>(h(t, o[i])) << ((i & 3) * 16); set(r); return true; }  // PEXCH
             case 0x13: set(u128{~(s.lo | t.lo), ~(s.hi | t.hi)}); return true;                 // PNOR
             case 0x1b: { uint64_t l = t.lo & 0xffff, hh = t.hi & 0xffff; l |= l << 16; l |= l << 32; hh |= hh << 16; hh |= hh << 32; set(u128{l, hh}); return true; }  // PCPYH
+#if defined(RAC_PS2_EE_MMI_HALF) && RAC_PS2_EE_MMI_HALF
+            case 0x0a: { u128 r{}; for (int i = 0; i < 8; ++i) (i < 4 ? r.lo : r.hi) |= static_cast<uint64_t>((i & 1) != 0 ? h(s, i & ~1) : h(t, i)) << ((i & 3) * 16); set(r); return true; }  // PINTEH
+#endif
             default: return unsupported("MMI3");
             }
         }

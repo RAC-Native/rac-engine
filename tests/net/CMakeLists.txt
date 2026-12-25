@@ -16,6 +16,10 @@ if(MSVC)
 else()
     add_compile_options(-Wall -Wextra -Wpedantic -frounding-math -ffp-contract=off -fno-strict-aliasing)
 endif()
+option(FUZZ "libFuzzer's coverage in every source and net_libfuzzer (clang only)" OFF)
+if(FUZZ)
+    add_compile_options(-fsanitize=fuzzer-no-link)
+endif()
 if(SANITIZE)
     add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
     add_link_options(-fsanitize=address,undefined)
@@ -32,12 +36,30 @@ set(RAC_GAME_MODULES net world)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../.. engine)
 
 enable_testing()
-foreach(t wire protocol crypto endpoint udp session lockstep relay lan dedicated rollback punch lobby progress rooms presence pad_record pad_latency state_sync state_pack coop consent activity directory start_gate text_pad game_lobby chat chat_archive mp_ui world)
+foreach(t wire protocol crypto endpoint udp session lockstep relay lan dedicated rollback punch lobby progress rooms presence pad_record pad_latency state_sync state_pack coop consent activity directory start_gate text_pad game_lobby chat chat_archive screen_codec screen_windows screen_share mp_ui world)
     add_executable(net_${t} test_${t}.cpp)
     target_link_libraries(net_${t} PRIVATE rac::net rac::world)
     target_include_directories(net_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
     add_test(NAME net_${t} COMMAND net_${t})
 endforeach()
+
+# made-up datagrams, messages, state blocks and texts against every reader (fuzz_readers.cpp). -DFUZZ=ON with clang++: the same
+# source for libFuzzer too, net_libfuzzer <corpus dir>, not a test (it runs until it is stopped)
+add_executable(net_fuzz_readers fuzz_readers.cpp)
+target_link_libraries(net_fuzz_readers PRIVATE rac::net)
+target_include_directories(net_fuzz_readers PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
+add_test(NAME net_fuzz_readers COMMAND net_fuzz_readers)
+if(FUZZ)
+    add_executable(net_libfuzzer fuzz_readers.cpp)
+    target_compile_definitions(net_libfuzzer PRIVATE RAC_LIBFUZZER)
+    target_link_libraries(net_libfuzzer PRIVATE rac::net)
+    target_include_directories(net_libfuzzer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
+    target_link_options(net_libfuzzer PRIVATE -fsanitize=fuzzer)
+endif()
+# the screen share's codec on real pictures: not a test (screen_bench.cpp)
+add_executable(rac-screen-bench screen_bench.cpp)
+target_link_libraries(rac-screen-bench PRIVATE rac::net)
+target_include_directories(rac-screen-bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
 
 # two real processes over real UDP on 127.0.0.1: rac-net-play (tools/net_play), a host and a guest, the toy game played with
 # Lockstep and with Rollback; their per-tick hashes must be the same (two_process.cmake). The ports differ so the two tests
@@ -45,7 +67,7 @@ endforeach()
 add_executable(rac-net-play ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/net_play/main.cpp)
 target_link_libraries(rac-net-play PRIVATE rac::net)
 target_include_directories(rac-net-play PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
-add_test(NAME net_two_process_lockstep COMMAND ${CMAKE_COMMAND} -DPLAY=$<TARGET_FILE:rac-net-play> -DMODE=lockstep -DPORT=47191
+add_test(NAME net_two_process_lockstep COMMAND ${CMAKE_COMMAND} "-DPLAY=${CMAKE_CROSSCOMPILING_EMULATOR};$<TARGET_FILE:rac-net-play>" -DMODE=lockstep -DPORT=47191
     -DDIR=${CMAKE_CURRENT_BINARY_DIR}/two_process -P ${CMAKE_CURRENT_SOURCE_DIR}/two_process.cmake)
-add_test(NAME net_two_process_rollback COMMAND ${CMAKE_COMMAND} -DPLAY=$<TARGET_FILE:rac-net-play> -DMODE=rollback -DPORT=47192
+add_test(NAME net_two_process_rollback COMMAND ${CMAKE_COMMAND} "-DPLAY=${CMAKE_CROSSCOMPILING_EMULATOR};$<TARGET_FILE:rac-net-play>" -DMODE=rollback -DPORT=47192
     -DDIR=${CMAKE_CURRENT_BINARY_DIR}/two_process -P ${CMAKE_CURRENT_SOURCE_DIR}/two_process.cmake)

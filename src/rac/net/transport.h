@@ -34,6 +34,8 @@ public:
     ~UdpTransport() override;
     // port 0: any free port. ipv6: a dual-stack socket (IPv4 peers appear as IPv4 addresses). Null and a message on failure.
     static std::unique_ptr<UdpTransport> open(uint16_t port, bool ipv6, std::string* error = nullptr);
+    // on 127.0.0.1 alone: only this machine reaches it, and Windows' firewall asks nothing (tests)
+    static std::unique_ptr<UdpTransport> open_local(uint16_t port, std::string* error = nullptr);
 
     bool send(const Address& to, const uint8_t* data, size_t size) override;
     int receive(Address& from, uint8_t* buf, size_t capacity) override;
@@ -45,8 +47,15 @@ public:
     // message when it is none of them
     static Address resolve(const std::string& text, uint16_t default_port, std::string* error = nullptr);
 
+    // whether `from` is on this machine's home network: private and link-local addresses, a VPN's this machine is on
+    // (100.64.0.0/10), this machine's own IPv6 network (/64). A public IPv4 address never is
+    static bool at_home(const Address& from);
+    // the same, `own` being this machine's address on the way there (an empty one: not known)
+    static bool same_home(const Address& from, const Address& own);
+
 private:
     UdpTransport() = default;
+    static std::unique_ptr<UdpTransport> open_at(uint16_t port, bool ipv6, bool local, std::string* error);
     intptr_t socket_ = -1;
     bool ipv6_ = false;
     Address local_;

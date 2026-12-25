@@ -1,6 +1,7 @@
 // rac/vk/vk_context.cpp — the Vulkan device context: see vk_context.h.
 #define VOLK_IMPLEMENTATION
 #include <rac/vk/vk_context.h>
+#include <rac/vk/depth_draw_spv.h>
 #include <rac/core/env.h>
 #include <rac/profiler/host_profiler.h>
 #include <rac/platform/platform.h>
@@ -242,7 +243,12 @@ struct Context {
     uint64_t stat_begins = 0, stat_begin_barriers = 0;
     bool has_compression_control = false;  // (M57, VK_EXT_image_compression_control: create_image_uncompressed)
     bool has_anisotropy = false;    // (samplerAnisotropy: without it every sampler is isotropic)
-    bool device_lost = false;       // (VK_ERROR_DEVICE_LOST seen: said once in the log)
+    std::vector<std::pair<VkFormat, VkFormatFeatureFlags>> format_features;  // (optimal tiling's, asked once a format: format_has)
+    VkDescriptorSetLayout depth_draw_set = VK_NULL_HANDLE;  // (draw_depth's, made at its first use)
+    VkPipelineLayout depth_draw_layout = VK_NULL_HANDLE;
+    std::vector<std::pair<VkFormat, VkPipeline>> depth_draw_pipes;  // (by the format of the depth written)
+    bool device_lost = false;       // (VK_ERROR_DEVICE_LOST seen, or `refused`: said once in the log)
+    bool refused = false;           // (the driver refused a submit twice: nothing submitted, acquired or presented any more; submit_work)
     // (Water Reflections' RT values) the device's acceleration structures and ray queries, turned on when present (with
     // bufferDeviceAddress, deferred host operations, non-uniform sampled-image indexing) unless <PREFIX>RT=0; the pipelines' 2x2 shading rate
     bool rt_asked = false, rt_on = false, has_shading_rate = false;
@@ -277,7 +283,7 @@ bool fail(InitFailure why, std::string text) {
 
 // orig: (host) testing: <PREFIX>VK_FAIL=<word>[,<word>...] holds `word` (fake failures, the games' docs/vulkan.md#when-vulkan-cannot-start):
 // loader (no loader), check (every device fails the check), first (the best-scored device fails it), lost (a lost device at
-// the 120th frame); crash is the safety net's (rac/vk/vk_safety.cpp)
+// the 120th frame), refused (every submit refused from the 120th frame on); crash is the safety net's (rac/vk/vk_safety.cpp)
 bool fake_failure(const char* word) {
     const char* e = std::getenv(RAC_ENV("VK_FAIL"));
     if (e == nullptr) return false;
@@ -1142,6 +1148,34 @@ void check_lost(VkResult r, const char* where) {
     if (g_lost_hook != nullptr) g_lost_hook(where);
 }
 
+// orig: (host) vkQueueSubmit, every submit's. A submit the driver refuses (VK_ERROR_OUT_OF_DEVICE_MEMORY, VK_ERROR_OUT_OF_HOST_MEMORY)
+// signals no fence and no semaphore: a wait for them never ends. So it is tried once more with the queue empty (what the work before it
+// held is the driver's again, and a refused submit has changed nothing); refused again, the drawing ends as with a lost device: said
+// once, the hook called, and from there no submit, no image acquired, no present, no wait for a frame's fence. The queue is empty then,
+// so what the frames held can be freed.
+void submit_work(const VkSubmitInfo& si, VkFence fence, const char* where) {
+    if (g_ctx.refused) return;
+    static const bool fake = fake_failure("refused");
+    const auto submit = [&] { return fake && g_ctx.frame_num >= 120 ? VK_ERROR_OUT_OF_DEVICE_MEMORY : vkQueueSubmit(g_ctx.queue, 1, &si, fence); };
+    VkResult r = submit();
+    if (r != VK_SUCCESS && r != VK_ERROR_DEVICE_LOST) {
+        std::fprintf(stderr, "[vk] the graphics driver refused %s (VkResult %d): tried once more\n", where, static_cast<int>(r));
+        vkQueueWaitIdle(g_ctx.queue);
+        r = submit();
+    }
+    if (r == VK_SUCCESS || r == VK_ERROR_DEVICE_LOST) {
+        check_lost(r, where);
+        return;
+    }
+    g_ctx.refused = true;
+    if (g_ctx.device_lost) return;
+    g_ctx.device_lost = true;
+    std::fprintf(stderr, "[vk] the graphics driver refused %s again (VkResult %d%s): nothing more can be drawn. "
+                         "Restart the game: the next start is on OpenGL (" RAC_GAME_RENDERER_ROW ": Vulkan to try it again)\n", where, static_cast<int>(r),
+                 r == VK_ERROR_OUT_OF_DEVICE_MEMORY ? ", out of video memory" : r == VK_ERROR_OUT_OF_HOST_MEMORY ? ", out of memory" : "");
+    if (g_lost_hook != nullptr) g_lost_hook((std::string("refused: ") + where).c_str());
+}
+
 }  // namespace
 
 // orig: (host)
@@ -1918,6 +1952,12 @@ void shutdown() {
             if (s != VK_NULL_HANDLE) vkDestroySampler(g_ctx.device, s, nullptr);
         }
         g_ctx.samplers.clear();
+        for (auto& [f, p] : g_ctx.depth_draw_pipes) vkDestroyPipeline(g_ctx.device, p, nullptr);
+        g_ctx.depth_draw_pipes.clear();
+        vkDestroyPipelineLayout(g_ctx.device, g_ctx.depth_draw_layout, nullptr);
+        vkDestroyDescriptorSetLayout(g_ctx.device, g_ctx.depth_draw_set, nullptr);
+        g_ctx.depth_draw_layout = VK_NULL_HANDLE;
+        g_ctx.depth_draw_set = VK_NULL_HANDLE;
 
         destroy_image_now(g_plant_image);  // (M58, testing)
         destroy_buffer_now(g_plant_buffer);
@@ -2058,7 +2098,7 @@ static void begin_frame_on(bool view, int win_w, int win_h, float clear_r, float
         // blocks: the profiler's Present stage, a wait)
         RAC_PROF_ZONE(kPresent);
         const auto fw0 = std::chrono::steady_clock::now();
-        check_lost(vkWaitForFences(g_ctx.device, 1, &f.in_flight, VK_TRUE, UINT64_MAX), "the frame's fence");
+        if (!g_ctx.refused) check_lost(vkWaitForFences(g_ctx.device, 1, &f.in_flight, VK_TRUE, UINT64_MAX), "the frame's fence");
         g_ctx.last_fence_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fw0).count();
     }
     if (g_ctx.frame_ts[g_ctx.frame_idx] && g_ctx.frame_pool != VK_NULL_HANDLE) {  // (the slot's last frame: its GPU time)
@@ -2084,7 +2124,7 @@ static void begin_frame_on(bool view, int win_w, int win_h, float clear_r, float
     f.active_pool_idx = 0;
 
     g_ctx.swap_image_acquired = false;
-    if (!view && !g_ctx.headless && g_ctx.surface != VK_NULL_HANDLE) {
+    if (!view && !g_ctx.headless && !g_ctx.refused && g_ctx.surface != VK_NULL_HANDLE) {
         if (g_ctx.swapchain == VK_NULL_HANDLE || g_ctx.swapchain_dirty || win_w != g_ctx.swap_w || win_h != g_ctx.swap_h) {
             recreate_swapchain(win_w, win_h);
         }
@@ -2293,10 +2333,10 @@ void end_frame() {
         si.signalSemaphoreCount = 1;
         si.pSignalSemaphores = &finished;
     }
-    check_lost(vkQueueSubmit(g_ctx.queue, 1, &si, f.in_flight), "the frame's vkQueueSubmit");
+    submit_work(si, f.in_flight, "the frame's vkQueueSubmit");
     if (g_ctx.frame_num == 120 && fake_failure("lost")) check_lost(VK_ERROR_DEVICE_LOST, RAC_ENV("VK_FAIL") "=lost, a test");
 
-    if (g_ctx.swap_image_acquired) {
+    if (g_ctx.swap_image_acquired && !g_ctx.refused) {  // (refused: `finished` is never signalled)
         VkPresentInfoKHR pi{};
         pi.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
         pi.waitSemaphoreCount = 1;
@@ -2336,7 +2376,7 @@ void flush_cmd() {
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     si.commandBufferCount = 1;
     si.pCommandBuffers = &g_ctx.cmd;
-    check_lost(vkQueueSubmit(g_ctx.queue, 1, &si, VK_NULL_HANDLE), "vkQueueSubmit");
+    submit_work(si, VK_NULL_HANDLE, "vkQueueSubmit");
     vkQueueWaitIdle(g_ctx.queue);
 
     vkResetCommandBuffer(g_ctx.cmd, 0);
@@ -2365,7 +2405,7 @@ void submit_split_fenced(VkFence fence) {
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     si.commandBufferCount = 1;
     si.pCommandBuffers = &g_ctx.cmd;
-    check_lost(vkQueueSubmit(g_ctx.queue, 1, &si, fence), "a frame part's vkQueueSubmit");
+    submit_work(si, fence, "a frame part's vkQueueSubmit");
     FrameData& f = g_ctx.frames[g_ctx.frame_idx];
     if (f.split_used == f.split_cmds.size()) {
         VkCommandBufferAllocateInfo cbai{};
@@ -2486,8 +2526,8 @@ void batch_submit(bool wait, FrameData* f) {
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     si.commandBufferCount = 1;
     si.pCommandBuffers = &q.cmd;
-    check_lost(vkQueueSubmit(g_ctx.queue, 1, &si, q.fence), "an upload's vkQueueSubmit");
-    q.busy = true;
+    submit_work(si, q.fence, "an upload's vkQueueSubmit");
+    q.busy = !g_ctx.refused;
     if (wait || f == nullptr) {
         imm_settle();
         for (GpuBuffer& b : g_ctx.batch_stage) destroy_buffer_raw(b);
@@ -3260,12 +3300,129 @@ void upload_image_2d(GpuImage& img, const void* data, size_t byte_size, int x, i
     }
 }
 
+namespace {
+bool format_has(VkFormat format, VkFormatFeatureFlags want) {
+    for (const auto& [f, has] : g_ctx.format_features)
+        if (f == format) return (has & want) == want;
+    VkFormatProperties fp{};
+    vkGetPhysicalDeviceFormatProperties(g_ctx.phys_dev, format, &fp);
+    g_ctx.format_features.emplace_back(format, fp.optimalTilingFeatures);
+    return (fp.optimalTilingFeatures & want) == want;
+}
+
+// A depth blit's formats the device cannot blit: Vulkan asks it of no depth format as the destination, and RADV has it for none with
+// a stencil (every AMD GPU with Mesa: the render scale's depth never reached the window there, and the effects showed through walls).
+// testing: <PREFIX>VK_DEPTH_DRAW=1 never blits a depth
+bool depth_by_draw(const GpuImage& src, const GpuImage& dst) {
+    const char* e = std::getenv(RAC_ENV("VK_DEPTH_DRAW"));
+    return (e != nullptr && std::atoi(e) != 0) || !format_has(src.format, VK_FORMAT_FEATURE_BLIT_SRC_BIT) ||
+           !format_has(dst.format, VK_FORMAT_FEATURE_BLIT_DST_BIT);
+}
+
+VkPipeline depth_draw_pipe(VkFormat format) {
+    for (const auto& [f, p] : g_ctx.depth_draw_pipes)
+        if (f == format) return p;
+    if (g_ctx.depth_draw_layout == VK_NULL_HANDLE) {
+        const VkDescriptorSetLayoutBinding b{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        VkDescriptorSetLayoutCreateInfo sl{};
+        sl.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        sl.bindingCount = 1;
+        sl.pBindings = &b;
+        vkCreateDescriptorSetLayout(g_ctx.device, &sl, nullptr, &g_ctx.depth_draw_set);
+        const VkPushConstantRange pr{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 8 * sizeof(int32_t)};
+        VkPipelineLayoutCreateInfo pl{};
+        pl.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        pl.setLayoutCount = 1;
+        pl.pSetLayouts = &g_ctx.depth_draw_set;
+        pl.pushConstantRangeCount = 1;
+        pl.pPushConstantRanges = &pr;
+        vkCreatePipelineLayout(g_ctx.device, &pl, nullptr, &g_ctx.depth_draw_layout);
+    }
+    GraphicsPipelineDesc d{};
+    d.layout = g_ctx.depth_draw_layout;
+    d.vs = create_shader_module(kDepthDrawVert, sizeof kDepthDrawVert);
+    d.fs = create_shader_module(kDepthDrawFrag, sizeof kDepthDrawFrag);
+    d.depth_compare = VK_COMPARE_OP_ALWAYS;
+    d.color_format = VK_FORMAT_UNDEFINED;
+    d.depth_format = format;
+    d.has_stencil_attachment = false;
+    d.formats_from_desc = true;
+    const VkPipeline p = create_graphics_pipeline(d);
+    vkDestroyShaderModule(g_ctx.device, d.vs, nullptr);
+    vkDestroyShaderModule(g_ctx.device, d.fs, nullptr);
+    g_ctx.depth_draw_pipes.emplace_back(format, p);
+    return p;
+}
+
+// blit_image's of a depth, by a draw. The destination's stencil stays as it was, as with OpenGL (the games blit the depth alone) and
+// Direct3D 12 here: what reads the stencil after a scaled scene clears it first (rac1's drop shadows, grass, ambient occlusion marks)
+void draw_depth(GpuImage& src, int sx0, int sy0, int sx1, int sy1, GpuImage& dst, int dx0, int dy0, int dx1, int dy1, VkImageLayout dst_final_layout) {
+    if (dx0 > dx1) std::swap(dx0, dx1), std::swap(sx0, sx1);
+    if (dy0 > dy1) std::swap(dy0, dy1), std::swap(sy0, sy1);
+    if (dx0 == dx1 || dy0 == dy1) return;
+    const VkImageView from = src.depth_view != VK_NULL_HANDLE ? src.depth_view : src.view;
+    const VkPipeline pipe = depth_draw_pipe(dst.format);
+    if (pipe == VK_NULL_HANDLE) return;
+    auto record = [&](VkCommandBuffer cb) {
+        const VkImageLayout src_old = src.layout;
+        transition_pair(cb, src, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, dst, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+
+        const VkDescriptorSet set = alloc_descriptor_set(g_ctx.depth_draw_set);
+        const VkDescriptorImageInfo ii{get_sampler(VK_FILTER_NEAREST, VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE),
+                                       from, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet w{};
+        w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w.dstSet = set;
+        w.descriptorCount = 1;
+        w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        w.pImageInfo = &ii;
+        vkUpdateDescriptorSets(g_ctx.device, 1, &w, 0, nullptr);
+
+        const VkRect2D rect{{dx0, dy0}, {static_cast<uint32_t>(dx1 - dx0), static_cast<uint32_t>(dy1 - dy0)}};
+        VkRenderingAttachmentInfo att{};
+        att.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        att.imageView = dst.view;
+        att.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingInfo ri{};
+        ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        ri.renderArea = rect;
+        ri.layerCount = 1;
+        ri.pDepthAttachment = &att;
+        const VkViewport vp{static_cast<float>(dx0), static_cast<float>(dy0), static_cast<float>(dx1 - dx0), static_cast<float>(dy1 - dy0), 0.0f, 1.0f};
+        const int32_t push[8] = {dx0, dy0, dx1 - dx0, dy1 - dy0, sx0, sy0, sx1 - sx0, sy1 - sy0};
+        vkCmdBeginRendering(cb, &ri);
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_ctx.depth_draw_layout, 0, 1, &set, 0, nullptr);
+        vkCmdPushConstants(cb, g_ctx.depth_draw_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, push);
+        vkCmdSetViewport(cb, 0, 1, &vp);
+        vkCmdSetScissor(cb, 0, 1, &rect);
+        vkCmdDraw(cb, 3, 1, 0, 0);
+        vkCmdEndRendering(cb);
+
+        transition_pair(cb, src, src_old == VK_IMAGE_LAYOUT_UNDEFINED ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : src_old, dst, dst_final_layout);
+    };
+    if (g_ctx.in_frame && g_ctx.cmd != VK_NULL_HANDLE) {
+        end_rendering();
+        record(g_ctx.cmd);
+        invalidate_dyn_state();  // (its pipeline, sets, viewport and scissor bound: the drawers bind theirs again)
+    } else {
+        submit_immediate(record);  // (waited for: its descriptor set is the frame slot's, freed at the next begin_frame)
+    }
+}
+}  // namespace
+
 void blit_image(GpuImage& src, int sx0, int sy0, int sx1, int sy1, GpuImage& dst, int dx0, int dy0, int dx1, int dy1,
                 VkFilter filter, VkImageAspectFlags aspect, VkImageLayout dst_final_layout) {
     if (src.image == VK_NULL_HANDLE || dst.image == VK_NULL_HANDLE) return;
     if (g_ctx.in_frame && g_ctx.cmd != VK_NULL_HANDLE) {  // (M41)
         prof::count(prof::kCntCopy);
         prof::count(prof::kCntCopyKpx, (static_cast<uint64_t>(std::abs(dx1 - dx0)) * static_cast<uint64_t>(std::abs(dy1 - dy0)) + 999) / 1000);
+    }
+    if ((aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0 && depth_by_draw(src, dst)) {
+        draw_depth(src, sx0, sy0, sx1, sy1, dst, dx0, dy0, dx1, dy1, dst_final_layout);
+        return;
     }
     auto record = [&](VkCommandBuffer cb) {
         const VkImageLayout src_old = src.layout;
@@ -3442,7 +3599,7 @@ bool read_image_region_fenced(GpuImage& src, VkImageAspectFlags aspect, int x, i
     transition_image(cb, src, old_layout == VK_IMAGE_LAYOUT_UNDEFINED ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : old_layout);
     submit_split_fenced(fr.fence);
     fr.bytes = bytes;
-    fr.pending = true;
+    fr.pending = !g_ctx.refused;
     return true;
 }
 void read_fenced_wait(FencedRead& fr) {

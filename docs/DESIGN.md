@@ -47,9 +47,11 @@ rac-engine/
     core/                    env lookup with the game's prefix, the description header (the only module all others may use)
     platform/ io/ jobs/ profiler/ vk/ pad/ audio/      stage A: leaf host libraries
     verify/                  stage A: trace format and reader, bridge guard core
+    crash/                   what the player is told when the game crashes: a report and a message (docs/crash-reports.md; opt-in)
     content/                 the content file system: mods' mounts and overrides (docs/modding.md; opt-in)
     input/                   the host's controls: keyboard, mouse and gamepads to the pad's packet, the bindings (docs/a5.md; opt-in)
     ui/                      the mouse in the games' own menus: the pointer, the items under it, the cursor (docs/menu-pointer.md; opt-in)
+    settings/                the machine's display and graphics settings and their file (docs/options-menu.md, section 6; opt-in)
     script/                  mod code as WebAssembly on the game's wasm3 (docs/modding.md, section 5; opt-in)
     ps2/{ee,vu,sif,iop,gs,kernel}/                     stage A, last: the PS2 runtime
     facade/                  stage B: contracts (declarations, concepts, docs) the games implement
@@ -100,7 +102,7 @@ What the description contains, by stage:
       `set_gpu_choice`, `device_name`, `<PREFIX>GPU`, the `[gpu]` lines), 2 as 1 and a kind too (`<PREFIX>GPU=integrated` or
       `=discrete`, `set_gpu_choice("integrated", "")`: the first device of that kind; for a machine whose integrated GPU is the
       performance target while a discrete eGPU is kept for other work). Unpicked, every value keeps the Automatic choice
-      (discrete 100, integrated 50). In `vk`;
+      (discrete 100, integrated 50). In `vk`. The row's short names are `rac/vk/gpu_name.h`, a header alone (tests/gpu_name);
     - `RAC_KNOB_VK_PERF`: 1 rac3's M34 .. M58 as rac3 has them (the default when unset), 0 rac1's device and frames: the extra
       features never turned on and each of those switches off unless set to 1. In `vk`;
     - `RAC_GAME_VK_APPLE_SOURCES` (optional): on macOS the game's own implementation of `rac/vk/vk_context.h` (rac1's Metal renderer)

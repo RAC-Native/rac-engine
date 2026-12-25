@@ -6,12 +6,17 @@
 // generators read).
 //
 // The card: port 0, slot 0 is a virtual 8 MB PS2 card held in memory, optionally backed by a host directory (written through: each
-// write, mkdir and delete reaches the directory at once; its files are the files the game's code wrote, nothing added). No card
+// write, mkdir and delete reaches the directory at once; its files are the files the game's code wrote, nothing added). A file there
+// that cannot be read is shown with its size and reads as empty; it is tried again when opened, and until it is read, writing or
+// deleting it answers -5: the save on the host is never replaced from an empty one. A game's folder may be a link. No card
 // inserted: every call on it answers -10 (sceMcResNoCard). Port 1 never has a card.
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <rac/ps2/ns.h>
@@ -54,11 +59,20 @@ int32_t mc_sync(int32_t mode, uint32_t cmd, uint32_t result);
 // platform's data_dir() ($XDG_DATA_HOME/<app>, ~/.local/share/<app>).
 void mc_card_insert(const std::string& dir);
 void mc_card_remove();
+// Files shown on the inserted card in a folder `name` of their own, in memory only, as mc_card_show_folder's below: never written to
+// the host, none of the card's room, only when the card has no folder of that name. True when shown.
+bool mc_card_show_files(const std::string& name, const std::vector<std::pair<std::string, std::vector<uint8_t>>>& files);
 // A folder of another place shown on the inserted card as `name` (a folder at the card's root), read from `host_folder` and never
 // written back there: the game's writes in it stay in memory, and it takes none of the card's room. Only when the card has no folder of that name (its own wins). A game
 // that looks for another game's saves (RAC2 and RAC3 look for Ratchet & Clank 1's, its card folder BASCUS-97199RATCHET) finds
 // rac1-native's. True when shown.
 bool mc_card_show_folder(const std::string& host_folder, const std::string& name);
+// The save data made again never replaces a save: with the first file of a game's folder missing, empty or cut short, the game says there
+// is no save data and offers to make it, and a yes wrote the default save over every slot. On, a file with more than 8 bytes on a card
+// backed by a folder that is opened to be made (mode 0x200 with 2) is left as it is: the game's writes are taken and go nowhere, and it
+// finds the save there when it reads it. ONLY for a game that saves into a slot without 0x200 (rac1: 2 to save, 0x203 to make): one that
+// saves with it would never save again. Off by default; <PREFIX>MEMCARD_KEEP=0 / 1 in its place, <PREFIX>MEMCARD_LOG=1 shows the modes.
+void mc_card_keep_saves(bool on);
 bool mc_card_present();
 std::string mc_default_card_dir();
 // testing: the stand-in's state cleared (no card, no command pending), or a command pending set
@@ -74,5 +88,11 @@ std::vector<uint8_t> mc_card_get(const std::string& path);
 // directory) when the card is present and DIR exists, else false; read: false when absent.
 bool mc_card_file_write(const std::string& path, const std::vector<uint8_t>& data);
 bool mc_card_file_read(const std::string& path, std::vector<uint8_t>& out);
+// The saves the game moves on the card, told as each one's file is closed (or deleted), on the game's thread: `path` the save on the
+// card ("DIR/save0.bin"), `host` its file on the host. A save is a file save<N>.bin; `kLoaded` when the game has read past its
+// first block (the pages that list the saves read no further), `kWritten` when every write in it was made. Not told: a folder shown
+// from another place, a card in memory only. For what a game keeps beside its saves (rac/kept/kept.h). Empty: nobody told.
+enum class SaveEvent { kLoaded, kWritten, kDeleted };
+void mc_card_on_save(std::function<void(SaveEvent, const std::string& path, const std::filesystem::path& host)> told);
 
 }  // namespace RAC_PS2_NS

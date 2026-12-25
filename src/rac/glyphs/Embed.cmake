@@ -1,0 +1,21 @@
+# rac_engine_embed(<header> <name> <bytes|strip> <file>...): the files' bytes, one after the other, as an array in <header>, for the
+# source that includes it: `bytes` static constexpr unsigned char <name>[] (a font), `strip` static constexpr std::uint32_t <name>[]
+# (tools/glyphs/pack_svg.py's images). Written when CMake configures, which runs again when a file changes; no tool needed.
+function(rac_engine_embed header name kind)
+    set(_hex "")
+    foreach(_f IN LISTS ARGN)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_f}")
+        file(READ "${_f}" _h HEX)
+        string(APPEND _hex "${_h}")
+    endforeach()
+    if(kind STREQUAL "bytes")
+        string(REGEX REPLACE "(..)" "0x\\1," _hex "${_hex}")
+        set(_type "unsigned char")
+    elseif(kind STREQUAL "strip")
+        string(REGEX REPLACE "(........)" "0x\\1," _hex "${_hex}")
+        set(_type "std::uint32_t")
+    else()
+        message(FATAL_ERROR "rac_engine_embed: bytes or strip, not ${kind}.")
+    endif()
+    file(CONFIGURE OUTPUT "${header}" CONTENT "// written by rac_engine_embed (rac-engine src/rac/glyphs/Embed.cmake)\n#include <cstdint>\nstatic constexpr ${_type} ${name}[] = {@_hex@};\n" @ONLY)
+endfunction()
