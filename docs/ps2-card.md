@@ -33,6 +33,8 @@ exist makes a new card.
 - **The other region** is listed and never imported: `Release::playable` says which discs' saves the port reads.
 - **The files' times** go with them.
 - Files the port keeps beside the game's (`own_endings`, such as `.pc`) stay out of images and folder cards.
+- Files the port keeps for a save beside its card (`beside_endings`, `<folder>-<save>.pc`: the settings kept with a save) are put
+  away by an import, in `memcard-backup` too: they belong to the saves replaced.
 - Standard output is one JSON object a line (`dir`, `serial`, `region`, `files`, `bytes`, `modified`, `card`, then `playable`,
   `imported` or `exported`, `changed`, `backup`). A failure is one line on standard error, status 1, or 2 for a wrong command
   line.

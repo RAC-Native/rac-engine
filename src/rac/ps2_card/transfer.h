@@ -27,7 +27,10 @@ struct TransferGame {
     std::vector<Release> releases;
     std::filesystem::path memcard;  // the port's card folder (`<memcard>/<product directory>/<file>`); need not exist yet
     // the endings of the files the port itself keeps beside the game's (".pc"): never put on another kind of card
-    std::vector<std::string> own_endings;
+    std::vector<std::string> own_endings = {};
+    // the endings of the files the port keeps for a save beside its card, `<memcard>/../<directory>-<save><ending>` (the settings
+    // kept with a save, ".pc"): an import puts them away with the saves replaced, since they are not the new ones'
+    std::vector<std::string> beside_endings = {};
 };
 
 // Whether `arg` is one of the three commands (the program hands its arguments over to transfer_run then)

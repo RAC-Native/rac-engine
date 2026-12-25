@@ -149,6 +149,28 @@ int main(int argc, char** argv) {
     CHECK(entries_in(backups) == 1);
     CHECK(get(fs::directory_iterator(backups)->path()) == b);
 
+    // the port's own files beside its card for the saves replaced: put away with them, nothing else moved
+    {
+        const fs::path home = tmp / "four";
+        pc::TransferGame four = game_at(home / "memcard");
+        four.beside_endings = {".pc"};
+        put(home / "memcard" / kDir, b);
+        put(home, {{kDir + "-save0.pc", "old"}, {kDir + "-save0.txt", "x"}, {"OTHER-save0.pc", "y"}, {"settings.txt", "z"}});
+        CHECK(run(four, {"--save-import", image}).status == 1);
+        CHECK(fs::exists(home / (kDir + "-save0.pc")));
+        CHECK(run(four, {"--save-import", image, "--force"}).status == 0);
+        CHECK(get(home / "memcard" / kDir) == a);
+        CHECK(!fs::exists(home / (kDir + "-save0.pc")));
+        CHECK(fs::exists(home / (kDir + "-save0.txt")));
+        CHECK(fs::exists(home / "OTHER-save0.pc"));
+        CHECK(fs::exists(home / "settings.txt"));
+        CHECK(entries_in(home / "memcard-backup") == 2);
+        int put_away = 0;
+        for (const auto& e : fs::directory_iterator(home / "memcard-backup"))
+            if (fs::exists(e.path() / (kDir + "-save0.pc"))) ++put_away;
+        CHECK(put_away == 1);
+    }
+
     // out over other saves on the image: refused, then forced with the whole old card kept
     fs::remove_all(mem2 / kDir);
     put(mem2 / kDir, b);

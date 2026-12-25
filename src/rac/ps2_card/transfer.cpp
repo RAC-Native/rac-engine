@@ -239,6 +239,21 @@ fs::path backups_of(const fs::path& card) {
     return p;
 }
 
+// The port's own files for the saves of `dir`, beside its card
+std::vector<fs::path> beside_of(const TransferGame& game, const std::string& dir) {
+    std::vector<fs::path> found;
+    std::error_code ec;
+    const fs::path folder = fs::absolute(game.memcard, ec).parent_path();
+    for (fs::directory_iterator it(folder, ec), last; !ec && it != last; it.increment(ec)) {
+        std::error_code e;
+        const std::string name = text_of(it->path().filename());
+        if (it->is_regular_file(e) && name.compare(0, dir.size() + 1, dir + "-") == 0 &&
+            std::any_of(game.beside_endings.begin(), game.beside_endings.end(), [&](const std::string& end) { return ends_with(name, end); }))
+            found.push_back(it->path());
+    }
+    return found;
+}
+
 // ---- the commands ----
 
 struct Args {
@@ -336,6 +351,14 @@ int cmd_import(const TransferGame& game, const Args& a, std::ostream& out) {
             std::error_code back;
             if (there[i]) fs::rename(kept, to, back);
             throw Failure{1, text_of(to) + ": cannot be written"};
+        }
+        if (const std::vector<fs::path> own = beside_of(game, saves[i].dir); !own.empty()) {
+            const fs::path away = backup_place(backups, saves[i].dir + "-beside");
+            fs::create_directories(away, ec);
+            for (const fs::path& f : own) {
+                fs::rename(f, away / f.filename(), ec);
+                check(!ec, f, "belongs to the saves replaced and cannot be moved away: remove it (the saves are imported)");
+            }
         }
         Json j = described(saves[i]);
         j.str("card", from.kind_name()).str("imported", text_of(to));
