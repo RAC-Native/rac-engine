@@ -81,6 +81,16 @@ public:
     static void place_by_matrix(uint32_t moby) requires(G::kGame == 4);
 
 private:
+    // Only the low half of the pose key changes when placing a moby.
+    static uint16_t pose_count(uint32_t m) {
+        if constexpr (requires { G::pose_count(m); }) return static_cast<uint16_t>(G::pose_count(m));
+        else return ee_read<uint16_t>(m + G::kMoves);
+    }
+    static void set_pose_count(uint32_t m, uint16_t value) {
+        if constexpr (requires { G::set_pose_count(m, value); }) G::set_pose_count(m, value);
+        else detail::wh(m + G::kMoves, value);
+    }
+
     static void place_moby(uint32_t moby, bool kept);
     static void place_moby_4(uint32_t moby);
     static uint32_t walk_to(uint32_t entry);
@@ -292,7 +302,7 @@ void Mobys<G>::place_moby(uint32_t moby, bool kept) {
     for (int k = 0; k < 3; ++k)
         (&p.x)[k] = qmadd(qmadd(qmadd(qmul((&m.r[0].x)[k], o.x), (&m.r[1].x)[k], o.y), (&m.r[2].x)[k], o.z), qmul((&at.x)[k], 1024.0f), 1.0f);
     wq(moby, p);
-    detail::wh(moby + G::kMoves, detail::rh(moby + G::kMoves) + 1);
+    set_pose_count(moby, pose_count(moby) + 1);
     if (rw(moby + G::kCollision) == 0) return;
     const uint32_t x = static_cast<uint32_t>(ftoi0(p.x)), y = static_cast<uint32_t>(ftoi0(p.y)), r = static_cast<uint32_t>(ftoi0(p.w));
     const auto cell = [](uint32_t v) { return static_cast<int64_t>((v >> 14) & 0xff); };
@@ -331,7 +341,7 @@ void Mobys<G>::place_moby_4(uint32_t moby) {
     for (int k = 0; k < 3; ++k)
         (&p.x)[k] = qmadd(qmadd(qmadd(qmul((&m.r[0].x)[k], o.x), (&m.r[1].x)[k], o.y), (&m.r[2].x)[k], o.z), (&at.x)[k], 1024.0f);
     wq(moby, p);
-    detail::wh(moby + G::kMoves, static_cast<uint32_t>(std::min(detail::rsh(moby + G::kMoves) + 1, 0x7fff)));
+    set_pose_count(moby, std::min(static_cast<int16_t>(pose_count(moby)) + 1, 0x7fff));
     if (rw(moby + G::kCollision) != 0) {
         const auto cell = [](float v) { return static_cast<int64_t>((static_cast<uint32_t>(ftoi0(v)) >> 14) & 0xff); };
         const int64_t cells = cell(qsub(p.x, p.w)) | cell(qsub(p.y, p.w)) << 8 | cell(qadd(p.x, p.w)) << 16 | cell(qadd(p.y, p.w)) << 24;
@@ -362,7 +372,7 @@ void Mobys<G>::place_by_matrix(uint32_t moby) requires(G::kGame == 4) {
     math::Vec4 p = o;
     for (int k = 0; k < 3; ++k)
         (&p.x)[k] = qadd(qmadd(qmadd(qmul((&r0.x)[k], o.x), (&r1.x)[k], o.y), (&r2.x)[k], o.z), qmul((&at.x)[k], 1024.0f));
-    detail::wh(moby + G::kMoves, detail::rh(moby + G::kMoves) + 1);
+    set_pose_count(moby, pose_count(moby) + 1);
     wq(moby, p);
     if (rw(moby + G::kCollision) == 0) return;
     const uint32_t x = static_cast<uint32_t>(ftoi0(p.x)), y = static_cast<uint32_t>(ftoi0(p.y)), r = static_cast<uint32_t>(ftoi0(p.w));

@@ -1,6 +1,7 @@
 // tests/anim: rac::anim's poses, per game.
 //   pose_test <game>                                    the matrices' hash against the one recorded when the run below passed
 //   pose_test <game> <image> <address> [jobs] [seed]     each job also by the original routine in the image, every matrix compared
+//   append --short after seed to include keys for a longer skeleton and carry the work buffer between calls
 //   pose_test speed [jobs]                               microseconds a pose
 #include <rac/anim/pose.h>
 #include <rac/ps2/ee_interpreter.h>
@@ -210,6 +211,7 @@ int main(int argc, char** argv) {
     const int cases = argc > 4 ? std::atoi(argv[4]) : 500;
     const uint64_t seed = argc > 5 ? std::strtoull(argv[5], nullptr, 0) : 1;
     constexpr uint32_t kAt[5] = {0, 0x250fe0, 0x309128, 0x439e00, 0x589b60}, kGp[5] = {0, 0x166c00, 0x1aeff0, 0x1dc8b0, 0x22597f};
+    const bool shorter = original && argc > 6 && std::strcmp(argv[6], "--short") == 0;
     EeInterpreter ee;
     if (original) {
         std::ifstream f(argv[2], std::ios::binary);
@@ -227,7 +229,17 @@ int main(int argc, char** argv) {
     for (int c = 0; c < cases; ++c) {
         int32_t n = 0;
         if (g == 4) make_bind(r), n = anim::bind_pose(kData, kData + 0x4000, ee_read<int32_t>(kJob), mine.data());
-        else make(r), n = anim::pose_joints(kJob, mine.data());
+        else {
+            // Some jobs use keys for a longer skeleton. Include them only
+            // against the interpreter, keeping the fixed hash corpus intact.
+            if (shorter && c % 10 == 0) {
+                make(r, 53);
+                ee_write<int16_t>(kJob + anim::job::kCount, 41);
+            } else {
+                make(r);
+            }
+            n = shorter ? anim::pose_joints(kJob, mine.data(), kWork) : anim::pose_joints(kJob, mine.data());
+        }
         const size_t bytes = static_cast<size_t>(n) * sizeof(math::Mat4);
         hash = mix(hash, mine.data(), bytes);
         if (!original) continue;

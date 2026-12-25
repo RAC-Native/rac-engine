@@ -75,3 +75,27 @@ Not compared: the fourth lanes the originals leave with an old register's value 
 where RAC1's port follows it), the second word of a joint cache's key (nothing reads it), and queries so large that the originals run
 off the scratchpad (a segment of 250 level cells, a sphere or a capsule that reaches more than 128 chunks). Joint posing is a stand-in in the
 test: a game's own is its own to check. No game has run on it yet.
+
+### Moby words owned by the host
+
+A layout may supply `query_stamp(m)`, `set_query_stamp(m, value)` and
+`pose_key(m)`. All four grid queries use the first two, and the joint cache
+reads the whole key through the third. The default paths still read and
+write EE words at `kStamp` and read `kPoseKey`. The accessor test hides
+both offsets from the algorithms and checks the same query hash.
+
+### Optional sources for an existing scene
+
+A description can supply a `tree(address, used)` whose `cell(x, y, z)` returns the EE word and a pointer to a copy of
+the chunk (`nullptr` to read the EE bytes). The word still determines length and order. The game owns validation and
+invalidation. For a segment, `segment_vertices` can cache the transformed vertices using the query's transform, before
+the bounds tests. `sphere_mesh_from` accepts a similar source for the hero mesh. The default paths read the EE data.
+
+`contact_registers()` can refer to an existing set of persistent contact registers. `jointless` observes a primitive
+without a pose for the game's diagnostic. Neither hook is required. The collision test also runs a layout with
+the alternate sources and checks its results against the direct path.
+
+When the pose routine spills the original cell list cursor, set `kPoseSavesCursor` on the layout.
+The cursor advances by one eight-byte pair even at the last cell of a row. The collision test
+compares every cursor with the interpreter's $t9 at 0x2531e0. The game saves it at scratchpad +0x3710.
+Without this option existing pose callbacks receive their previous argument.
