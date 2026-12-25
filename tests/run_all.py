@@ -25,13 +25,13 @@ import time
 
 TESTS = pathlib.Path(__file__).resolve().parent
 ENGINE = TESTS.parent
-NOT_ALONE = {"build"}  # (a game's description is asked for)
+ASK_MORE = {"build", "vk"}  # (a game's description, the Vulkan headers and volk: named with their --cmake, or left out)
 SCRIPTS = {"facade": [ENGINE], "ps2": [ENGINE], "scene": [ENGINE], "sound": [ENGINE],
            "profiler_replay": ["-", ENGINE, TESTS / "profiler_replay/rac2/rac_game/profiler_zones.def"]}
 
 
 def directories():
-    names = {p.parent.name for p in TESTS.glob("*/CMakeLists.txt")} - NOT_ALONE
+    names = {p.parent.name for p in TESTS.glob("*/CMakeLists.txt")}
     return sorted(names | (SCRIPTS.keys() if os.name != "nt" else set()))
 
 
@@ -83,7 +83,7 @@ def main():
     unknown = [n for n in args.names if n not in known]
     if unknown:
         parser.error(f"no such tests: {' '.join(unknown)} (there are: {' '.join(known)})")
-    names = args.names or known
+    names = args.names or [n for n in known if n not in ASK_MORE]
     if args.sanitize or args.cmake:  # (another build: not over the plain one)
         args.out = args.out / re.sub(r"\W+", "_", " ".join(["sanitize"] * args.sanitize + args.cmake)).strip("_")[-80:]
     args.out = args.out.resolve()
