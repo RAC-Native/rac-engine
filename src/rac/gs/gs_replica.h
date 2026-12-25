@@ -396,6 +396,11 @@ private:
         size_t operator()(const std::pair<uint64_t, uint64_t>& k) const { return static_cast<size_t>((k.first * 0x9e3779b97f4a7c15ull) ^ (k.second + (k.first >> 29))); }
     };
     std::unordered_map<std::pair<uint64_t, uint64_t>, TexSnap, TexKeyHash> tex_snaps_;
+    struct TexNote {  // what is kept of a TexSnap forgotten (snaps_trim)
+        uint32_t rd_lo[2], rd_hi[2];
+        uint64_t id;
+    };
+    std::unordered_map<std::pair<uint64_t, uint64_t>, TexNote, TexKeyHash> tex_notes_;
     TexSnap* last_snap_ = nullptr;  // (the last lookup's; the map's nodes do not move)
     uint64_t last_snap_tex0_ = 0, last_snap_texa_ = 0;
     uint64_t tex_ids_ = 0;

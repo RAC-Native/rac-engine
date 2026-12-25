@@ -1,7 +1,8 @@
 // tests/gs/caches.cpp: the caches that must not grow for as long as a game runs. The replica's (its TEX0s, the levels stood in for) kept
 // small by the testing switches: bounded, the pictures handed out before still whole, those asked for again the same. The core's pool of
 // freed textures on a headless Vulkan device: many sizes for a while, then one; its dumped pictures are compared by run_caches.sh with
-// those of a run whose pool never gives anything back. caches <dir of the .spv> <GPU index> <picture dir>.
+// those of a run whose pool never gives anything back. caches <dir of the .spv> <GPU index> <picture dir>
+// [<MB of device memory> | textures].
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -55,11 +56,13 @@ void replica() {
     std::map<std::uint32_t, std::vector<std::uint32_t>> first;
     std::vector<std::pair<Image, std::uint32_t>> kept;
     std::size_t most = 0;
-    bool same = true;
+    bool same = true, ids = true;
+    std::map<std::uint32_t, std::uint64_t> id;
     for (int round = 0; round < 3; ++round)
         for (std::uint32_t tbp = 0; tbp < 1000; ++tbp) {
             const Image im = g.texture_at_kick(tex0_of(tbp * 8), 0x80);
-            if (round == 0) first[tbp] = im->px;
+            if (round == 0) first[tbp] = im->px, id[tbp] = im->id;
+            ids = ids && im->id == id[tbp];
             same = same && im->px == first[tbp];
             if (tbp % 100 == 0) kept.push_back({im, tbp});
             most = std::max(most, g.tex_snaps_.size());
@@ -71,6 +74,11 @@ void replica() {
     for (const auto& [k, s] : g.tex_snaps_) px += s.img != nullptr ? s.img->px.size() : 0;
     check(px == g.tex_snaps_px_, "their texels' count right");
     check(same, "a texture forgotten and asked for again: the same texels");
+    // (the GPU core keeps a texture for each id: one more at each return would fill the device's memory)
+    check(ids, "the same id too");
+    g.write_pixel(0, 5 * 8, 1, 0, 0, 0x12345678u);  // (PSMCT32, the first texel of the sixth)
+    const Image changed = g.texture_at_kick(tex0_of(5 * 8), 0x80);
+    check(changed->id != id[5] && changed->prev == id[5] && changed->px.front() == 0x12345678u, "forgotten, then its memory changed: a new decode that names the one it replaces");
     bool whole = true;
     for (const auto& [im, tbp] : kept) whole = whole && im->px == first[tbp];
     check(whole, "the images held by a primitive outlive their entries");
@@ -143,8 +151,8 @@ VKAPI_ATTR void VKAPI_CALL counted_free(VkDevice d, VkDeviceMemory m, const VkAl
     g_free(d, m, cb);
 }
 
-// `cap_mb` 0: the pool's frames; else what is drawn for `room` in that much device memory
-int pool(const std::string& dir, int index, const std::string& out, std::uint64_t cap_mb = 0) {
+// `cap_mb` 0: the pool's frames; else what is drawn for `room` in that much device memory. `textures`: the replica's own instead, counted
+int pool(const std::string& dir, int index, const std::string& out, std::uint64_t cap_mb = 0, bool textures = false) {
     setenv("RAC2_DUMP_PICTURE", out.c_str(), 1), setenv("RAC2_DUMP_EVERY", cap_mb != 0 ? "5" : "20", 1);
     gpu_test::Headless vk;
     std::string error;
@@ -173,6 +181,29 @@ int pool(const std::string& dir, int index, const std::string& out, std::uint64_
     crtc.dispfb1 = std::uint64_t{kW / 64} << 9;
     crtc.display1 = std::uint64_t{kW - 1} << 32 | std::uint64_t{kH - 1} << 44;
     std::uint64_t id = 0;
+    if (textures) {
+        // 160 TEX0s at every frame for 5 s, the memory of 20 of them changed before each: what is drawn never needs more than 160
+        // textures; the core may hold those the GPU is not done with as well
+        const auto tbp = [](int i) { return static_cast<std::uint32_t>(0x1000 + i * 32); };
+        for (int i = 0; i < 160 * 32 * 256; ++i) replica.vram()[0x1000 * 256 + i] = static_cast<std::uint8_t>(i * 2654435761u >> 24);
+        std::uint64_t most = 0;
+        for (int f = 0; f < 300; ++f) {
+            for (int i = 0; i < 20; ++i)
+                for (int x = 0; x < 32; ++x) replica.write_pixel(0, tbp(i * 8), 1, x, f % 32, 0x80000000u | static_cast<std::uint32_t>((f * 32 + x + i) * 2654435761u >> 8));
+            for (int i = 0; i < 160; ++i) {
+                gs::Primitive p = sprite(i % 56, 32, 32, 1);
+                p.st.tex0 = tex0_of(tbp(i)) | std::uint64_t{1} << 35;
+                p.tex = replica.texture_at_kick(p.st.tex0, 0x80);
+                gsr->draw(replica, p);
+            }
+            gsr->vsync(replica, crtc);
+            most = std::max(most, core::g_gs_stats.textures.load());  // (counted every 60 vsyncs)
+        }
+        dev->wait_idle();
+        std::printf("[caches] %llu textures at most in the core, %zu TEX0s held\n", static_cast<unsigned long long>(most), replica.tex_snaps_.size());
+        check(most >= 160 && most <= 320, "the core's textures: those drawn");
+        return g_bad != 0;
+    }
     if (cap_mb != 0) {
         // new textures at every frame, none said to replace another (as a decode's whose TEX0 was forgotten): 60 frames of them. The frame
         // drawn into is another at every fourth: a target made while they fill the memory. Then 40 frames that change their targets'
@@ -214,6 +245,7 @@ int pool(const std::string& dir, int index, const std::string& out, std::uint64_
 
 int main(int argc, char** argv) {
     if (argc < 4) return 2;
+    if (argc > 4 && std::string(argv[4]) == "textures") return pool(argv[1], std::atoi(argv[2]), argv[3], 0, true);
     if (argc > 4) return pool(argv[1], std::atoi(argv[2]), argv[3], static_cast<std::uint64_t>(std::atoi(argv[4])));
     setenv("RAC2_TEX_SNAPS", "64", 1), setenv("RAC2_TEX_ABSENT_PX", "32768", 1);
     replica();
