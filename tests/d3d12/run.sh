@@ -19,6 +19,10 @@ $run "$T" d3d12 pipelines || rc=1
 if RAC3_D3D12_FAIL=pipeline WENV=RAC3_D3D12_FAIL=pipeline $run "$T" d3d12 none.rgba >refused.log 2>&1 || ! grep -q 'init: .*pipeline' refused.log; then
     echo "FAIL a refused pipeline does not stop the start"; rc=1
 fi
+# (the GPU chosen, here the first, refused: no other one taken in its place, the game starts Vulkan on it)
+if RAC3_GPU=0 RAC3_D3D12_FAIL=chosen WENV="RAC3_GPU=0 RAC3_D3D12_FAIL=chosen" $run "$T" d3d12 none.rgba >chosen.log 2>&1 || ! grep -q 'init: no device taken' chosen.log; then
+    echo "FAIL a chosen GPU refused does not stop the start"; rc=1
+fi
 for f in d3d12 one_by_one small_rings; do
     if cmp vulkan.rgba $f.rgba; then echo "ok   $f: the same bytes as Vulkan"; else rc=1; fi
 done

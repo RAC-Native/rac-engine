@@ -5,17 +5,20 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## Next
+
+- **vk** (Direct3D 12, `RAC_D3D12`): less work for the CPU at each draw: a descriptor set keeps its table, and root parameters, push
+  constants, vertex and index buffers are set when they change (docs/d3d12.md, section 1). Fixed: with a ring full in a frame's
+  middle the draws after it were lost until the renderer bound everything again. The upload ring full: more memory for that frame,
+  no wait. New testing knob `<PREFIX>D3D12_RINGS`. Vulkan is not touched.
+  A GPU chosen that cannot run Direct3D 12 is kept: the game starts Vulkan on it, where it took another GPU before.
+
 ## 0.1.28 (2026-12-25)
 
 Shared in this release: the shared look (sun, rays, shadows, water, FXAA, lettering and pad icons), the options' modules
 (settings, bug fixes, progress, mods, crash reports, kept settings, PS2 card transfer, the earlier games' saves and discs),
 screen sharing, audio output, Direct3D 12's draws, the GS caches' limits and the shared setup. Every new module is opt-in:
 a game that changes nothing builds and plays as with 0.1.26.
-
-- **vk** (Direct3D 12, `RAC_D3D12`): less work for the CPU at each draw: a descriptor set keeps its table, and root parameters, push
-  constants, vertex and index buffers are set when they change (docs/d3d12.md, section 1). Fixed: with a ring full in a frame's
-  middle the draws after it were lost until the renderer bound everything again. The upload ring full: more memory for that frame,
-  no wait. New testing knob `<PREFIX>D3D12_RINGS`. Vulkan is not touched.
 
 - **tools/cook**: `textures.py` reads and writes RAC2's texture tables. They have the name and the version of the other games' and
   another layout, so `export` stopped with a Python error on every one of them. `textures.json` names the layout (`layout`); a folder

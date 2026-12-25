@@ -1328,8 +1328,11 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
     IDXGIAdapter1* const wanted = want_found ? list.front() : nullptr;
 #endif
     std::string why_not;
+    // (the GPU asked for that cannot run this renderer: no other one is taken in its place. The game starts Vulkan, which has the same
+    // choice and may well run there)
+    bool choice_refused = false;
     for (IDXGIAdapter1* a : list) {
-        if (g->dev != nullptr) {
+        if (g->dev != nullptr || choice_refused) {
             a->Release();
             continue;
         }
@@ -1337,17 +1340,27 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
         a->GetDesc1(&ad);
         const std::string name_text = adapter_text(ad);
         const char* name = name_text.c_str();
+#if RAC_KNOB_VK_GPU_CHOICE
+        const bool asked_for = a == wanted;
+#else
+        const bool asked_for = false;
+#endif
         ID3D12Device5* dev = nullptr;
         if (FAILED(D3D12CreateDevice(a, D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&dev)))) {
             std::printf("[d3d12] %s: no Direct3D 12 at feature level 12_0\n", name);
+            if (asked_for) {
+                why_not = name_text + ", the graphics device chosen, has no Direct3D 12 at feature level 12_0";
+                choice_refused = true;
+            }
             a->Release();
             continue;
         }
         std::string miss = check_device(dev);
-        const bool fake = fake_failure("device");
+        const bool fake = fake_failure("device") || (asked_for && fake_failure("chosen"));
         if (fake || !miss.empty()) {
-            std::printf("[d3d12] %s cannot run the Direct3D 12 renderer: %s%s\n", name, fake ? "" : "missing ", fake ? RAC_ENV("D3D12_FAIL") "=device, a test" : miss.c_str());
-            why_not = fake ? "no device taken (" RAC_ENV("D3D12_FAIL") "=device, a test)" : std::string(name) + " lacks " + miss;
+            std::printf("[d3d12] %s cannot run the Direct3D 12 renderer: %s%s\n", name, fake ? "" : "missing ", fake ? RAC_ENV("D3D12_FAIL") ", a test" : miss.c_str());
+            why_not = fake ? "no device taken (" RAC_ENV("D3D12_FAIL") ", a test)" : name_text + (asked_for ? ", the graphics device chosen, lacks " : " lacks ") + miss;
+            choice_refused = asked_for;
             dev->Release();
             a->Release();
             continue;
@@ -1369,7 +1382,6 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
 #if RAC_KNOB_VK_GPU_CHOICE
     if (want.empty()) std::fprintf(stderr, "[gpu] Automatic (the high-performance one first): %s\n", g->adapter_name.c_str());
     else if (!want_found) std::fprintf(stderr, "[gpu] '%s' not found (not connected), Automatic instead: %s\n", want.c_str(), g->adapter_name.c_str());
-    else if (g->adapter != wanted) std::fprintf(stderr, "[gpu] '%s' cannot run the Direct3D 12 renderer, Automatic instead: %s\n", want.c_str(), g->adapter_name.c_str());
     else std::fprintf(stderr, "[gpu] '%s': %s\n", want.c_str(), g->adapter_name.c_str());
 #endif
     if (dbg > 0 && SUCCEEDED(g->dev->QueryInterface(IID_PPV_ARGS(&g->info)))) {

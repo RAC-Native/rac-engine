@@ -49,6 +49,7 @@ set(RAC_KNOB_VK_RAY_TRACING 0)
 set(RAC_KNOB_VK_GLFW 0)
 set(RAC_KNOB_VK_IMGUI 0)
 set(RAC_KNOB_VK_D3D12 1)
+set(RAC_KNOB_VK_GPU_CHOICE 1)  # (RAC3_GPU=<a part of the name>: the GPU that draws, for both renderers)
 add_subdirectory(../.. engine)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
