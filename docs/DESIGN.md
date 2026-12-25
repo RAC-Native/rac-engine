@@ -100,7 +100,7 @@ What the description contains, by stage:
       `set_gpu_choice`, `device_name`, `<PREFIX>GPU`, the `[gpu]` lines), 2 as 1 and a kind too (`<PREFIX>GPU=integrated` or
       `=discrete`, `set_gpu_choice("integrated", "")`: the first device of that kind; for a machine whose integrated GPU is the
       performance target while a discrete eGPU is kept for other work). Unpicked, every value keeps the Automatic choice
-      (discrete 100, integrated 50). In `vk`;
+      (discrete 100, integrated 50). In `vk`. The row's short names are `rac/vk/gpu_name.h`, a header alone (tests/gpu_name);
     - `RAC_KNOB_VK_PERF`: 1 rac3's M34 .. M58 as rac3 has them (the default when unset), 0 rac1's device and frames: the extra
       features never turned on and each of those switches off unless set to 1. In `vk`;
     - `RAC_GAME_VK_APPLE_SOURCES` (optional): on macOS the game's own implementation of `rac/vk/vk_context.h` (rac1's Metal renderer)
