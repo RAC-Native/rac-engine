@@ -17,7 +17,8 @@ std::string disc_boot_elf_path() { return "/nonexistent"; }
 }  // namespace RAC_PS2_NS
 namespace rac::platform {  // what memcard.cpp calls of the platform
 fs::path data_dir() { return {}; }
-std::FILE* open_file(const fs::path& p, const char* mode) { return std::fopen(p.c_str(), mode); }
+static std::string g_locked;  // a file of this name cannot be opened to be read (another program holds it), whoever runs the test
+std::FILE* open_file(const fs::path& p, const char* mode) { return *mode == 'r' && p.filename() == g_locked ? nullptr : std::fopen(p.c_str(), mode); }
 bool sync_file(std::FILE* f) { return std::fflush(f) == 0; }
 bool local_time(std::time_t t, std::tm* out) { return localtime_r(&t, out) != nullptr; }
 }  // namespace rac::platform
@@ -146,6 +147,52 @@ int main(int, char** argv) {
     // inserted again: only its own
     mc_card_insert(card.string());
     CHECK(mc_card_get("OTHER/SAVE").empty() && mc_card_get("OWN/A").size() == 3000);
+
+    // a save the host cannot read at the insert: shown with its size, never written over, deleted or formatted away
+    fs::create_directories(card / "HELD");
+    std::ofstream(card / "HELD/S") << "a good save";
+    std::ofstream(card / "HELD/T") << "another";
+    rac::platform::g_locked = "S";
+    mc_card_insert(card.string());
+    CHECK((mc_get_dir(0, 0, name("/HELD/S"), 0, 1, kBuf), result()) == 1 && ee_read<uint32_t>(kBuf + 0x10) == 11);
+    fd = open("/HELD/S", 0x203);
+    CHECK(fd >= 0 && (mc_read(fd, kBuf, 64), result()) == 0);
+    CHECK((mc_write(fd, kBuf, 1), result()) == -5);
+    mc_close(fd), result();
+    CHECK(erase("/HELD/S") == -5 && !mc_card_file_write("HELD/S", {'Z'}) && !mc_card_file_read("HELD/S", got));
+    CHECK(mc_card_get("HELD/T").size() == 7);
+    CHECK((mc_format(0, 0), result()) == -5);
+    CHECK(text(card / "HELD/S") == "a good save" && !fs::exists(card / "HELD/T"));
+    // let go: read when it is opened, and a save again
+    rac::platform::g_locked.clear();
+    fd = open("/HELD/S", 3);
+    CHECK((mc_read(fd, kBuf, 64), result()) == 11);
+    CHECK((mc_seek(fd, 0, 0), result()) == 0);
+    ee_write<uint8_t>(kBuf, 'A');
+    CHECK((mc_write(fd, kBuf, 1), result()) == 1);
+    mc_close(fd), result();
+    CHECK(text(card / "HELD/S") == "A good save");
+
+    // a game's folder that is a link: its saves are the card's; one further down is not followed (it could lead back up)
+    fs::create_directories(fs::path(argv[1]) / "cloud/SUB");
+    std::ofstream(fs::path(argv[1]) / "cloud/S") << "kept elsewhere";
+    fs::create_directory_symlink(fs::path(argv[1]) / "cloud", card / "LINK");
+    fs::create_directory_symlink(card, fs::path(argv[1]) / "cloud/UP");
+    fs::create_directory_symlink(card, card / "SELF");
+    mc_card_insert(card.string());
+    CHECK(mc_card_get("LINK/S") == std::vector<uint8_t>({'k', 'e', 'p', 't', ' ', 'e', 'l', 's', 'e', 'w', 'h', 'e', 'r', 'e'}));
+    CHECK((mc_mkdir(0, 0, name("/LINK/SUB")), result()) == -4 && (mc_mkdir(0, 0, name("/LINK/SUB/NEW")), result()) == 0);
+    CHECK(mc_card_get("SELF/HELD/S").size() == 11 && mc_card_get("LINK/UP/HELD/S").empty() && mc_card_get("SELF/LINK/S").empty());
+    fs::remove(card / "SELF"), fs::remove(card / "LINK");
+
+    // a delete the host cannot make: the file stays on the card; a folder with a write that never finished in it goes
+    mc_card_insert(card.string());
+    fs::permissions(card / "HELD", fs::perms::owner_read | fs::perms::owner_exec);
+    CHECK(erase("/HELD/S") == -5 && mc_card_get("HELD/S").size() == 11);
+    fs::permissions(card / "HELD", fs::perms::owner_all);
+    CHECK(erase("/HELD/S") == 0 && !fs::exists(card / "HELD/S"));
+    std::ofstream(card / "HELD/S.tmp") << "half";
+    CHECK(erase("/HELD") == 0 && !fs::exists(card / "HELD"));
     std::printf("memcard: %s\n", g_bad ? "FAILED" : "ok");
     return g_bad != 0;
 }

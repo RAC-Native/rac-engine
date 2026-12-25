@@ -25,4 +25,9 @@ echo "# the memory card"
 mkdir "$W/card" "$W/other"
 $CXX $F -I"$W" -DRAC_PS2_NS=t "$here/memcard_test.cpp" "$E/rac/ps2/memcard.cpp" "$E/rac/ps2/ee_memory.cpp" "$here/stubs.cpp" -ldl -o "$W/mc" &&
     "$W/mc" "$W" 2>"$W/err" || { bad=1; grep -vE '^\[EE Memory\]' "$W/err" | head -12; }
+echo "# the program ending during a movie"
+if av=$(pkg-config --cflags --libs libavcodec libavutil 2>/dev/null); then
+    $CXX $F -I"$W" -DRAC_PS2_NS=t -DRAC_PS2_ENV_PREFIX='"RAC9_"' -DRAC_PS2_MOVIE_AVCODEC=1 "$here/movie_exit_test.cpp" "$E/rac/ps2/movie_hw.cpp" -pthread $av -o "$W/movie" &&
+        "$W/movie" 2>"$W/err" || { bad=1; head -20 "$W/err"; }
+else echo "not checked: no libavcodec here"; fi
 exit $bad
