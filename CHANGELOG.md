@@ -7,6 +7,10 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 
 ## Next
 
+- **look**: a moby's metal line may end with `leather <roughness> <strength>`: with the light per pixel on, the texture's dark
+  texels of little colour (hide, straps, rubber) get a sheen broken up by the painted creases, the rest stays the line's metal. For one texture that holds fur,
+  cloth and leather together. A line without it, or the light per pixel off: the same numbers in the table as before.
+
 - **tools/cook**: `textures.py` reads and writes RAC2's texture tables. They have the name and the version of the other games' and
   another layout, so `export` stopped with a Python error on every one of them. `textures.json` names the layout (`layout`); a folder
   exported before has none and stays what it was. A file that is not a table, or a damaged one, is refused in one line.

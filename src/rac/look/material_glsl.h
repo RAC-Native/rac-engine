@@ -408,6 +408,24 @@ vec3 sm_material(vec3 lit, vec3 orig, vec3 tex, vec3 light, uint s, int ty) {
         float sun = sh_state.w > 0.0 ? sh_state.x : 1.0;
         sun *= mix(1.0, smoothstep(-0.2, 0.2, dot(N, uShSun)), uShKey.w >= 0.0 ? uShSunK : 0.0);  /* (and on the faces turned from the sun) */
 #if defined(SH_MOBY) && defined(SH_PIXEL)
+        /* (c below 0: a line's leather, -c its roughness and d its strength) one texture for fur, cloth, hide and straps: the dark
+           texels of little colour are the hide and the rubber, a sheen of the light's own colour over them, wider toward the edges;
+           the rest is the metal below */
+        if (m.z < 0.0) {
+            vec3 c = lit * (1.0 - m.y * mix(0.25, 0.55, gloss)) +
+                     m.y * (sm_spec(N, V, r, F0) + env * Fv * mix(0.35, 1.5, gloss * gloss) * mix(0.35, 1.0, sun));
+            float ah = max(A.r, max(A.g, A.b)), al = min(A.r, min(A.g, A.b));
+            float hide = (1.0 - smoothstep(0.45, 0.62, (ah - al) / max(ah, 0.04))) * smoothstep(0.1, 0.18, ah) * (1.0 - smoothstep(0.42, 0.6, ah));
+            /* (the painted creases and grain as a relief: they break the sheen up. Not the near black, a pupil or a deep shade, nor a
+               steep edge, where two parts meet in the texture: the pupil's rim glittered) */
+            vec3 sx = dFdx(P), sy = dFdy(P), rx = cross(sy, N), ry = cross(N, sx);
+            float h = dot(A, vec3(0.3, 0.6, 0.1)), det = dot(sx, rx);
+            vec3 slope = (dFdx(h) * rx + dFdy(h) * ry) * (sign(det) / max(abs(det), 1e-12));
+            hide *= 1.0 - smoothstep(5.0, 14.0, length(slope));
+            vec3 Nh = normalize(N - 0.03 * hide * slope);
+            float Fh = 0.06 + 0.6 * pow(1.0 - max(dot(Nh, V), 0.0), 4.0);
+            return mix(c, lit + m.w * (sm_spec(Nh, V, -m.z, vec3(0.08)) + sm_env(reflect(-V, Nh), -m.z) * L * (Fh * mix(0.5, 1.0, sun))), hide);
+        }
         /* (c 1: a line's pixel metal, on the smooth normal) what a polished metal mirrors: the sky, brightest toward the horizon, over
            the ground, darkest right under it - the edge that reads as metal; the brightest part eased, never a flat white */
         if (m.z > 0.0) {
