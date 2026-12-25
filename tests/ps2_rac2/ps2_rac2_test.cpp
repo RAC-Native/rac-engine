@@ -1,6 +1,7 @@
 // The VU's pipeline with the FMAC stalls, the ports' building blocks by the same count, the EE interpreter's run and undo, the SIF's
 // answers for a server the host has none of: random programs, everything they leave in a hash. The expected ones were recorded when
-// rac2's own sources gave the same (CMakeLists.txt, RAC2_SOURCES).
+// rac2's own sources gave the same (CMakeLists.txt, RAC2_SOURCES); but for the VU's programs, recorded again with MAXbc and MINIbc right
+// where fd is ft (tests/ps2/vu_minmax_test.cpp): rac2's own sources read ft again after its first lane was written.
 #if defined(RAC2_SOURCES)
 #include <runtime/ee/ee_interpreter.h>
 #include <runtime/ee/ps2_fpu.h>
@@ -269,7 +270,7 @@ int main(int argc, char** argv) {
     const uint64_t seed = argc > 2 ? std::strtoull(argv[2], nullptr, 0) : 1;
     init_memory();
     ps2fpu::enter_ee_rounding();
-    static const uint64_t kExpected[4] = {0xff3bf2f39ae09ff8ull, 0xccd5b2206d0f2321ull, 0x473aa1ed5d6c8067ull, 0xdaf84e533e88478bull};
+    static const uint64_t kExpected[4] = {0x1bb3acab7f57a6f3ull, 0xccd5b2206d0f2321ull, 0x473aa1ed5d6c8067ull, 0xdaf84e533e88478bull};
     int fail = 0;
     for (int part = 0; part < 4; ++part) {
         static const char* const names[4] = {"the VU's programs", "the ports' pipeline", "the EE's run and undo", "the SIF's answers"};
