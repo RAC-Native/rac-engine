@@ -77,6 +77,7 @@ set(RAC_ENGINE_MODULES
     input     # the host's controls: keyboard, mouse and gamepads to the PS2 pad's packet, the bindings (opt-in, below)
     ui        # the mouse in the games' own menus: the pointer, the items under it, the cursor (docs/menu-pointer.md; opt-in, below)
     content   # the content file system: mods' mounts and overrides (docs/modding.md; opt-in, below)
+    mods      # the player's mods: the folder, the choices, the Mods page's rows (docs/mods-menu.md; opt-in, below)
     formats   # the files' decoders two games or more share (WAD LZ, the level core, the MRP's assets; opt-in, below)
     borrow    # another installed game's content in this one: its disc's levels, a mod's wants, the cache (docs/other-games.md; opt-in, below)
     skin      # skins for every game's characters, per player (docs/skins.md; opt-in, below)
@@ -99,7 +100,7 @@ set(RAC_ENGINE_MODULES
 )
 # The modules a game gets only by naming them in RAC_GAME_MODULES: with RAC_GAME_MODULES unset ("all of them") these are
 # left out, so a game's build stays what it was when one is added (docs/modding.md, section 11, M0).
-set(RAC_ENGINE_OPT_IN_MODULES gs gs_gpu vk_gpu_device net world content skin fur glyphs control settings script edit scene sound formats level movie input math anim collision moby ui profiler_view look progress)  # (net: online / LAN play, docs/online.md section 9)
+set(RAC_ENGINE_OPT_IN_MODULES gs gs_gpu vk_gpu_device net world content mods skin fur glyphs control settings script edit scene sound formats level movie input math anim collision moby ui profiler_view look progress)  # (net: online / LAN play, docs/online.md section 9)
 # What a module needs of the others (core: every one's), for a game that chooses its modules. The same as the DEPS and
 # PRIVATE_DEPS of src/rac/<module>/CMakeLists.txt.
 set(RAC_ENGINE_NEEDS_io platform)
@@ -142,6 +143,7 @@ set(RAC_ENGINE_NEEDS_input platform)
 set(RAC_ENGINE_NEEDS_control pad)
 set(RAC_ENGINE_NEEDS_settings platform)
 set(RAC_ENGINE_NEEDS_progress platform)
+set(RAC_ENGINE_NEEDS_mods platform content)
 set(RAC_ENGINE_NEEDS_content platform)  # (cook_tools: run_quiet, python_program)
 rac_engine_choose_modules(RAC_ENGINE_CHOSEN)
 rac_engine_check_float_options(${RAC_ENGINE_CHOSEN})

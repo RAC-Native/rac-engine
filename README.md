@@ -36,7 +36,7 @@ src/rac/<module>/           one module per directory, <rac/<module>/...>, target
                               vk, mtl, facade                                            GPU devices and the device facade
                               ps2                                                         PS2 runtime (EE, VU, IOP, GS, disc, movie; forms/)
                               gs, gs_gpu                                                  GS replica's GPU core (rac2, Deadlocked)
-                              content, games, script, edit                                mods, the other installed games, scripts, the level editor's core
+                              content, games, mods, script, edit                          mods and their menu, the other installed games, scripts, the level editor's core
                               math, collision, anim, moby, level, scene, sound, movie     shared game code and native systems
                               control, settings, input, ui, skin, world, formats          styles, settings, menus, skins, the shared world, file formats
                               net                                                         online and LAN play (opt-in)

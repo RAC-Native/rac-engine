@@ -68,6 +68,7 @@ modules and who uses them, what is shared and what is not, rendering, sound, mem
 | Document | What it is for |
 |----------|----------------|
 | [modding.md](modding.md) | How the engine loads content that is not the disc's: mods, levels, the SDK, the editor's design |
+| [mods-menu.md](mods-menu.md) | The mods folder, the player's choices and the Mods page (`rac::mods`): what a game does to have them |
 | [`sdk/README.md`](../sdk/README.md) | What a mod's code is written against: the per-game profiles |
 | [other-games.md](other-games.md) | One game's content in another: finding the installed games and their discs, what differs, how something is asked for and kept |
 | [setup.md](setup.md) | The setup and the updates the games share (`tools/rac_setup`): what they do, what a game has, moving a game over |
