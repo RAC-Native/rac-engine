@@ -56,9 +56,10 @@ void ChatArchive::update(const std::deque<ChatLine>& lines, uint64_t now) {
 
     const std::string chats = "/v1/games/" + std::to_string(config_.game_id) + "/chats";
     if (id_.empty()) {
-        // opened at once, before any line: the operator sees the game start
-        std::string body = "{\"title\":" + json_quote(config_.title.substr(0, 48)) + ",\"build\":" + json_quote(config_.build.substr(0, 64)) +
-                           ",\"mode\":" + json_quote(config_.mode.substr(0, 32)) + "}";
+        // opened at once, before any line: the operator sees the game start. (Cut between two characters: half a one becomes
+        // three bytes in the server's reader, over its limit, and a refused title turns the copy off)
+        std::string body = "{\"title\":" + json_quote(chat_text(config_.title, 48)) + ",\"build\":" + json_quote(chat_text(config_.build, 64)) +
+                           ",\"mode\":" + json_quote(chat_text(config_.mode, 32)) + "}";
         asked_ = config_.http->send({"POST", server_.url + chats, server_.pin, config_.key, std::move(body)});
         ask_ = Ask::kOpen;
         return;
