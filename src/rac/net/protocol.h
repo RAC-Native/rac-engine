@@ -67,6 +67,10 @@ inline constexpr const char* kCapabilityStartGate = "engine.start_gate";
 inline constexpr uint32_t kFirstChatMessageType = 32;
 inline constexpr uint32_t kLastChatMessageType = 35;
 inline constexpr const char* kCapabilityChat = "engine.chat";
+// 36 .. 39 ScreenShare's (screen_share.h: engine.screen, a member's screen shown to the others)
+inline constexpr uint32_t kFirstScreenMessageType = 36;
+inline constexpr uint32_t kLastScreenMessageType = 39;
+inline constexpr const char* kCapabilityScreen = "engine.screen";
 // drop-in (docs/online.md 9.20): a host admits a JOIN while the game runs only when the joiner and every member agreed it
 // (Session: the new member's kStart; Lockstep: message 22, a slot added at a tick)
 inline constexpr const char* kCapabilityDropIn = "engine.drop_in";
