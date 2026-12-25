@@ -3,6 +3,7 @@
 # on a made-up level, on one GPU (as VK_DRIVER_FILES lists them; 0 the first). Needs glslc (Vulkan 1.2's SPIR-V: 1.3's
 # discard asks for a device feature). With the validation layer on
 # (VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation) an error of the layer fails the run.
+# With DXC set: on Direct3D 12 (tests/gpu_d3d12/build.sh; <volk-src> and <Vulkan headers include> are then not used).
 set -euo pipefail
 E=$(realpath "$1")/src; V=$(realpath "$2"); H=$(realpath "$3"); here=$(dirname "$(realpath "$0")")
 W=$(mktemp -d "${TMPDIR:-/tmp}/scene_gpu.XXXXXX"); trap 'rm -rf "${W:?}"' EXIT
@@ -22,11 +23,19 @@ lit object.vert lit_object.vert; lit world.frag lit_object.frag -DOBJECT; lit wo
 glslc --target-env=vulkan1.2 -O -DTERRAIN -DCAST "$E/rac/scene/shaders/world.vert" -o "$W/cast_terrain.vert.spv"
 glslc --target-env=vulkan1.2 -O "$E/rac/scene/shaders/cast.frag" -o "$W/cast.frag.spv"
 glslc --target-env=vulkan1.2 -O -DCUTOUT "$E/rac/scene/shaders/cast.frag" -o "$W/cast_cutout.frag.spv"
-C="${CXX:-g++} -std=c++20 -O2 -Wall -Wextra -Werror -I$E -I$V -I$H -DVK_NO_PROTOTYPES -DRAC_GPU_VK_STANDALONE"
-${CC:-cc} -O1 -I"$H" -DVK_NO_PROTOTYPES -c "$V/volk.c" -o "$W/volk.o"
-$C "$here/world_render_test.cpp" "$E"/rac/scene/{world_cull,world_renderer,object_renderer,shadow_renderer,sky_renderer,effect_renderer,surface_renderer,ui_renderer}.cpp "$E/rac/vk/gpu_vk_device.cpp" "$W/volk.o" -o "$W/t" -ldl
+units=("$here/world_render_test.cpp" "$E"/rac/scene/{world_cull,world_renderer,object_renderer,shadow_renderer,sky_renderer,effect_renderer,surface_renderer,ui_renderer}.cpp)
+if [ -n "${DXC:-}" ]; then
+    . "$here/../gpu_d3d12/build.sh"
+    d3d12_program "$E/.." "$W/t.exe" "${units[@]}" -- "$W"/*.spv
+    t=(${RUN:-} "$W/t.exe"); cd "$W"; at=.
+else
+    ${CC:-cc} -O1 -I"$H" -DVK_NO_PROTOTYPES -c "$V/volk.c" -o "$W/volk.o"
+    ${CXX:-$(command -v g++ || command -v clang++)} -std=c++20 -O2 -Wall -Wextra -Werror -I"$E" -I"$V" -I"$H" -DVK_NO_PROTOTYPES -DRAC_GPU_VK_STANDALONE \
+        "${units[@]}" "$E/rac/vk/gpu_vk_device.cpp" "$W/volk.o" -o "$W/t" -ldl
+    t=("$W/t"); at=$W
+fi
 rc=0
-"$W/t" "$W" "${4:-0}" ${5:+"$5"} > "$W/out" 2>&1 || rc=$?
+"${t[@]}" "$at" "${4:-0}" ${5:+"$5"} > "$W/out" 2>&1 || rc=$?
 cat "$W/out"
 ! grep -q 'Validation Error' "$W/out" || rc=1
 exit $rc
