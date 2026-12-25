@@ -97,9 +97,14 @@ def _rw(word, addr):
     return reads, writes
 
 
+def is_cop_branch(w):
+    """bc0f, bc1t, bc2tl ...: a branch on a coprocessor's condition (rs 8; rt 0 f, 1 t, 2 fl, 3 tl)"""
+    return w >> 26 in (0x10, 0x11, 0x12) and (w >> 21) & 31 == 8
+
+
 def is_branch(w):
     op = w >> 26
-    return op in (4, 5, 6, 7, 0x14, 0x15, 0x16, 0x17) or (op == 1 and ((w >> 16) & 31) in (0, 1, 2, 3, 0x10, 0x11, 0x12, 0x13))
+    return is_cop_branch(w) or op in (4, 5, 6, 7, 0x14, 0x15, 0x16, 0x17) or (op == 1 and ((w >> 16) & 31) in (0, 1, 2, 3, 0x10, 0x11, 0x12, 0x13))
 
 
 def branch_target(w, a):
@@ -167,7 +172,8 @@ class Fn:
                     self.maybe.add(a + 4)
             elif is_branch(w):
                 t = branch_target(w, a)
-                likely = op in (0x14, 0x15, 0x16, 0x17) or (op == 1 and ((w >> 16) & 31) in (2, 3, 0x12, 0x13))
+                likely = op in (0x14, 0x15, 0x16, 0x17) or (op == 1 and ((w >> 16) & 31) in (2, 3, 0x12, 0x13)) or \
+                    (is_cop_branch(w) and (w >> 17) & 1)
                 self.succ[a] = [a + 4] + ([a + 8] if likely and a + 8 in self.idx else [])
                 # (a likely branch's delay slot runs only when it is taken)
                 self.succ[a + 4] = ([t] if t in self.idx else []) + ([a + 8] if a + 8 in self.idx and not likely else [])
