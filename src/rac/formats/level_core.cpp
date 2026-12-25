@@ -31,8 +31,9 @@ bool parse_level_core(LevelCore& out, std::uint32_t stored, std::string& error) 
         return false;
     }
     {
-        const std::uint32_t n = read_u32(ix, 0), at = read_u32(ix, 4);
-        for (std::uint32_t i = 0; i < n && at + 16 * (i + 1) <= ix.size(); ++i) {
+        const std::uint32_t n = read_u32(ix, 0);
+        const std::size_t at = read_u32(ix, 4);  // (size_t: a damaged table's place and length do not wrap)
+        for (std::uint32_t i = 0; i < n && at + std::size_t{16} * (i + 1) <= ix.size(); ++i) {
             GsRamEntry e;
             e.psm = read_u32(ix, at + 16 * i);
             const std::uint32_t wh = read_u32(ix, at + 16 * i + 4);
@@ -48,8 +49,9 @@ bool parse_level_core(LevelCore& out, std::uint32_t stored, std::string& error) 
     out.sky = read_u32(ix, 0x10);
     out.collision = read_u32(ix, 0x14);
     auto classes = [&](std::size_t field, std::uint32_t size, std::vector<ClassRecord>& v) {
-        const std::uint32_t n = read_u32(ix, field), at = read_u32(ix, field + 4);
-        for (std::uint32_t i = 0; i < n && at + size * (i + 1) <= ix.size(); ++i) {
+        const std::uint32_t n = read_u32(ix, field);
+        const std::size_t at = read_u32(ix, field + 4);
+        for (std::uint32_t i = 0; i < n && at + std::size_t{size} * (i + 1) <= ix.size(); ++i) {
             const std::size_t r = at + static_cast<std::size_t>(size) * i;
             ClassRecord c;
             c.offset = read_u32(ix, r);
@@ -66,8 +68,9 @@ bool parse_level_core(LevelCore& out, std::uint32_t stored, std::string& error) 
     classes(0x28, 48, out.shrub_classes);
     for (int k = 0; k < static_cast<int>(TextureKind::Count); ++k) {
         const std::size_t field = 0x30 + 8 * static_cast<std::size_t>(k);
-        const std::uint32_t n = read_u32(ix, field), at = read_u32(ix, field + 4);
-        for (std::uint32_t i = 0; i < n && at + 16 * (i + 1) <= ix.size(); ++i) {
+        const std::uint32_t n = read_u32(ix, field);
+        const std::size_t at = read_u32(ix, field + 4);
+        for (std::uint32_t i = 0; i < n && at + std::size_t{16} * (i + 1) <= ix.size(); ++i) {
             TextureRecord t;
             t.texels = read_u32(ix, at + 16 * i);
             const std::uint32_t wh = read_u32(ix, at + 16 * i + 4), p = read_u32(ix, at + 16 * i + 8), m = read_u32(ix, at + 16 * i + 12);
@@ -93,7 +96,7 @@ std::vector<std::uint8_t> in_rows(const std::uint8_t* texels, std::size_t w, std
     for (std::size_t y = 0; y < h; ++y) {
         const std::size_t block = (y & ~std::size_t{15}) * w, column = ((((y & ~std::size_t{3}) >> 1) + (y & 1)) & 7) * w * 2, swap = ((y + 2) >> 2 & 1) * 4;
         for (std::size_t x = 0; x < w; ++x)
-            out[y * w + x] = texels[block + (x & ~std::size_t{15}) * 2 + column + ((x + swap) & 3) * 4 + (y >> 1 & 1) + (x >> 2 & 2)];
+            out[y * w + x] = texels[block + (x & ~std::size_t{15}) * 2 + column + ((x + swap) & 7) * 4 + (y >> 1 & 1) + (x >> 2 & 2)];
     }
     return out;
 }
