@@ -12,9 +12,10 @@ It is [modding.md](modding.md) section 8's first level (assets, no code). Weapon
 | where the other games are | `rac/games/installed.h` (module `games`) | built, `tests/games` |
 | the levels of any of the four games' discs | `rac/borrow/level_disc.h` (module `borrow`) | built, `tests/borrow` on discs made there; every texture of the four real discs read (`rac-borrow check`), RAC1's moby textures equal to its setup's |
 | a mod's wants, the cache, reading a texture | `rac/borrow/borrow.h` | the same |
-| finding what to borrow | `rac-borrow` (target `rac_borrow_tool`): lists a level's textures with their fingerprints | the same |
+| a sample of a level's sounds | `rac/formats/sound_bank.h`, the same two files of `borrow` | built, `tests/borrow`; not yet on real discs. Deadlocked's: not yet (section 2) |
+| finding what to borrow | `rac-borrow` (target `rac_borrow_tool`): lists a level's textures and sounds with their fingerprints, writes one to look at or listen to | as those |
 | a game or its mods asking for it | each game | not started |
-| sounds, models, animations | the same way, one kind at a time | not started |
+| models, animations | the same way, one kind at a time | not started |
 
 **Without the other games nothing changes.** Both modules are opt-in, a game asks for something only when an option or a mod wants it, and
 "not there" is an ordinary answer: what wanted it stays as the original has it.
@@ -66,10 +67,15 @@ Read from the engine's readers and the games' format pages.
 
 So textures first (nothing to convert), then sounds' samples, then still models, then animated ones.
 
+Where a level's bank of sounds is: RAC1, the data file's second pair; RAC2 and RAC3, the header's `+0x18`, and `+0x48`, `+0x50`, `+0x58`
+for its three chunks'. Deadlocked's header has no place known to be one, so `read_bank` refuses it, saying so.
+
 ## 3. Asking for something
 
 A content's id is modding.md's (L3): `<game>:<level>:<kind>:<name>`. For a texture: `rac2:5:texture:moby.12`, number 12 of level 5's
-moby textures.
+moby textures. For a sound: `rac2:5:sound:bank.12`, a **sample** of the level's bank (`chunk0` to `chunk2`: its chunks'), numbered by its
+place in it: a sample played at another note or with another envelope is another number. What crosses is the recording, its rate and its
+envelope; when it plays, how loud and with what else is the borrower's to say.
 
 A mod names what it borrows in its `mod.json`, an item of ours in the same form in its own table:
 
@@ -82,7 +88,7 @@ A mod names what it borrows in its `mod.json`, an item of ours in the same form 
 - The **name** is what the mod's files and code call it. They never name a disc.
 - **`from`** is one id or several, tried in order: the first that is there is used. This is how an item covers two regions whose numbers
   differ, or two games that both have the object.
-- **`is`** is the content's own fingerprint, written by the tool that finds it (`rac-borrow list rac2 5 moby`). With it, a number that means something else on the player's
+- **`is`** is the content's own fingerprint, written by the tool that finds it (`rac-borrow list rac2 5 moby`, or `sound`). With it, a number that means something else on the player's
   disc (another region, a prototype, a changed image) is refused instead of shown. An item of ours always has it.
 
 What is not there is said in words a menu can show: "Needs Going Commando", "Going Commando's disc image is not where it was", "Not on this disc of Going Commando".
@@ -96,11 +102,13 @@ converted item under the game's data folder:
 
 ```
 borrowed/v1/rac2-SCUS_972.68-<disc>/5/texture-moby.12.mrpt
+borrowed/v1/rac2-SCUS_972.68-<disc>/5/sound-bank.12.vag
 ```
 
 - `<disc>` is a fingerprint of the image: its size, its SYSTEM.CNF and its table of levels. Moving the image keeps the cache, another image
   has its own. (An image edited in place without touching its tables is not noticed; `is` notices.)
 - `v1` is the converter's version: a new one reads the discs again.
+- A sound is kept as a VAG file, the console's own format: `rac/sound/streams.h` plays it as it is.
 - Files are written whole or not at all, and one that does not read back is made again.
 - The cache is used only while the disc it came from is found. Without the disc the item is not there, and the files wait for its return.
 - It may be deleted at any time. It is the disc's content: never put it in a mod, a bug report or a release.
