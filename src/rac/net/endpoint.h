@@ -48,6 +48,7 @@ struct EndpointConfig {
     bool discoverable = true;   // when listening: answer LAN discovery
     std::vector<uint8_t> info;  // when listening: what discovery shows (the game's: name, mode, map ...), kMaxInfoSize at most
     size_t max_peers = 32;
+    size_t spare_peers = 0;  // connections taken past max_peers, not told to a LAN list: a Session's, for those that have not joined yet
     uint64_t timeout_us = 5'000'000;            // nothing heard for this long: the connection is gone
     uint64_t handshake_retry_us = 250'000;      // a handshake packet sent again after this
     uint64_t keepalive_us = 100'000;            // an empty packet when nothing else was sent for this long
