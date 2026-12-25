@@ -6,11 +6,14 @@
 Made here (no game data): an MRPT file of four textures (a picture with mips, one with mip 0 only, one with no data, one
 0 x 0 entry that is not a picture) through PNG and back byte for byte; one PNG edited as RGBA: its texture takes the edit,
 its palette from its colours, its mips made from it, the others unchanged; a picture of more than 256 colours and one of
-another size refused. An OBJ (two objects, two materials, a texture, a quad, negative indices) through glTF and back with
+another size refused. The same of RAC2's layout of the file, its bytes made here by hand, not by the tool's writer; a file
+cut short or longer than its textures refused in a line. An OBJ (two objects, two materials, a texture, a quad, negative indices) through glTF and back with
 the same triangles; a glTF made here (a node turned 90 degrees, a mirroring scale, a GLB) to the expected OBJ. Files
 named on the command line are checked too (an MRPT byte for byte, an OBJ's triangles through glTF).
 """
 import base64
+import contextlib
+import io
 import json
 import math
 import os
@@ -96,6 +99,56 @@ def test_textures(extra):
             n = textures.export(p, tmp)
             check(textures.import_dir(tmp) == open(p, "rb").read(), f"{p}: byte-identical")
             print(f"{p}: {n} textures through PNG and back")
+
+
+def rac2_mrpt():
+    """RAC2's layout (rac2-native-game src/formats/mrp_textures.h), written here apart from the tool: a header of 8 bytes, the
+    palette in index order, no sizes. The 128 x 128 with four mips is the first thing in a real file (4f textures, 80 00 80 00)."""
+    rnd = random.Random(6)
+    out, pictures = bytearray(b"MRPT" + bytes((1, 0, 0, 0, 4, 0, 0, 0))), []
+    for w, h, n in ((128, 128, 4), (32, 16, 3), (8, 2, 3), (4, 4, 0)):  # (8 x 2: its mip 2 is 2 x 0, no bytes)
+        pal = [(rnd.randrange(256), rnd.randrange(256), rnd.randrange(256), rnd.randrange(0x81)) for _ in range(256)]
+        mips = [bytes(rnd.randrange(256) for _ in range((w >> m) * (h >> m))) for m in range(n)]
+        out += bytes((w & 255, w >> 8, h & 255, h >> 8, n, 0, 0, 0)) + b"".join(bytes(c) for c in pal) + b"".join(mips)
+        pictures.append((w, h, pal, mips))
+    return bytes(out), pictures
+
+
+def test_rac2_textures():
+    data, pictures = rac2_mrpt()
+    check(textures.read_layout(data)[0] == "rac2" and textures.read_layout(small_mrpt())[0] == "rac1", "each layout known")
+    check(textures.write_mrpt(textures.read_mrpt(data), "rac2") == data, "RAC2's MRPT read and written")
+    with tempfile.TemporaryDirectory() as tmp:
+        src, out = os.path.join(tmp, "t.mrpt"), os.path.join(tmp, "png")
+        with open(src, "wb") as f:
+            f.write(data)
+        check(textures.main(["", "export", src, out]) == 0 and textures.main(["", "check", src]) == 0, "RAC2's file exported, checked")
+        check(textures.import_dir(out) == data, "RAC2's file exported and imported: byte-identical")
+        listing = json.load(open(os.path.join(out, "textures.json")))["textures"]
+        # the PNG shows the colours the game reads: pixel -> the file's palette by the pixel's own index
+        w, h, pal, mips = pictures[1]
+        path = os.path.join(out, listing[1]["png"])
+        seen = b"".join(png.rgba_rows(png.read(open(path, "rb").read())))
+        check(seen == b"".join(bytes((*pal[i][:3], min(255, pal[i][3] * 2))) for i in mips[0]), "the PNG's colours are the game's")
+        # edited: a red picture, and the smallest one (its mip of no bytes stays so)
+        for k in (1, 2):
+            w, h = pictures[k][:2]
+            with open(os.path.join(out, listing[k]["png"]), "wb") as f:
+                f.write(png.write(w, h, [bytes((255, 0, 0, 255)) * w] * h, 6))
+        back = textures.import_dir(out)
+        check(len(back) == len(data), "edited: every texture at the place it had in the file")
+        at = 12 + 8 + 1024 + sum(len(m) for m in pictures[0][3])
+        check(back[:at] == data[:at], "the texture before the edited one unchanged")
+        check(back[at:at + 8] == data[at:at + 8] and back[at + 8:at + 12] == bytes((255, 0, 0, 128)), "the edited one: its header, red in the palette's first place")
+        check(back[at + 8 + 1024:at + 8 + 1024 + 32 * 16 + 16 * 8 + 8 * 4] == bytes(32 * 16 + 16 * 8 + 8 * 4), "every pixel of it red, the mips too")
+        # refused, in a line: cut short, longer, not a table
+        for what, bad in (("cut short", data[:-1]), ("cut in a header", data[:14]), ("longer", data + b"x"), ("not a table", b"PNG?" + data[4:]), ("empty", b"")):
+            with open(src, "wb") as f:
+                f.write(bad)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = textures.main(["", "export", src, os.path.join(tmp, "bad")])
+            check(code == 1 and err.getvalue().startswith(f"textures.py: {src}: ") and err.getvalue().count("\n") == 1, f"{what}: refused in a line")
 
 
 OBJ = """mtllib m.mtl
@@ -186,6 +239,7 @@ def test_models(extra):
 
 def main(argv):
     test_textures([a for a in argv[1:] if a.endswith(".mrpt")])
+    test_rac2_textures()
     test_models([a for a in argv[1:] if a.endswith(".obj")])
     print("all checks passed" if fails == 0 else f"{fails} checks failed")
     return 0 if fails == 0 else 1

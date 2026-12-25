@@ -202,8 +202,9 @@ machine** (the setup composes the level from the player's disc; the asset pool i
 **The converters, first form (2026-12-10)**: the format-neutral part of L2, in `tools/cook/` (Python alone, so the setup,
 the editor and a modder's machine can all run them; a game's `Cooker` (`rac/content/cook.h`) calls them as steps):
 
-- `textures.py`: MRPT (rac1's texture asset, which rac3's setup also writes for its levels) to one indexed PNG per texture
-  and back. The PNG's palette is in index order (the GS's CSM1 order undone) and its alpha 0..255 (the GS's 0..0x80); the
+- `textures.py`: MRPT (the texture tables the games' setups write) to one indexed PNG per texture and back. RAC2's tables have
+  the name and the version of the others' and another layout (the tool's head describes both): the tool knows each by its
+  sizes, which must end where the file ends, and gives back the layout it read. The PNG's palette is in index order (the GS's CSM1 order undone) and its alpha 0..255 (the GS's 0..0x80); the
   palette words as stored and the smaller mips ride in chunks of their own with a checksum of what the picture shows, so
   an unchanged picture gives the file back byte for byte, and an edited one (indexed, or RGB / RGBA of 256 colours at most:
   a paint program's save) gives its pixels, its palette from its colours, its mips made from it by taking every other
