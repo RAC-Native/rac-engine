@@ -74,3 +74,26 @@ Not done: its options are being made again. It uses the same virtual card, so st
   second block;
 - the letters `R4PC`; what to keep: the Modern control style (0x41), and of the rows still to come those RAC1 keeps;
 - where a new game starts, for `fresh`.
+
+## RAC1: could it move here?
+
+Read in its dev at 447ec65, and files made by its own writer (`src/formats/save_r1s.cpp`) passed through `from_bytes` and
+`to_bytes`. **The form is the same and its files need no change, but `Values` must not rewrite them, and `Kept` does not fit as it
+is.** RAC1 keeps its own code for now.
+
+- **Reading**: `from_bytes(d, "R1PC", v)` reads its settings as they are, and RAC1 reads what `to_bytes` writes.
+- **Rewriting loses data**: an id may come more than once in RAC1's files (0x200, one for each level mod; 0x300, one for each
+  plugin), and `Values` holds one value an id. Of two level mods and two plugins, one each was left: a mod's progress lost.
+- **The order changes**: RAC1 writes id 16 second, `to_bytes` by id. Its readers do not mind; the bytes are not the same.
+- **Values of mods that are off** are carried from the file to the next save written. `Kept` leaves out ids it does not know.
+- **The place**: `save<N>.pc` in the save's own folder, not `beside()`; the `.r1s` form and the online sessions' recovery copies
+  hold the same bytes elsewhere. RAC1 writes and reads them through its save system, not through a path.
+- **The card**: RAC1 has its own (`src/game/lib/libmc.cpp`), without `mc_card_on_save`, and does not need it: its card machine is
+  translated, and calls `advanced_save_written` and `advanced_save_loaded` where a save or a load is over.
+- **Another rule**: in RAC1 a loaded save's settings become the general ones too (`advanced_frame` writes the preferences whenever a
+  row differs from the file), and a save without a file keeps those in force. Here a load leaves the general ones alone. Moving
+  RAC1 to `Kept` would change that for its players: a choice to make, not a clean-up.
+
+What could be shared without touching a file: the form alone, over an ordered list of (id, bytes) that keeps repeated ids, with
+`Values` made from it. RAC1's `ItemList::pc_bytes` / `from_pc` and `decode_pc` / `encode_pc` would then be that code. It is about 60
+lines, and RAC1's tests (`save_r1s_test`, `save_system_test`) would have to give the same bytes before and after.
