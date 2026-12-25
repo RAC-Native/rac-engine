@@ -68,6 +68,7 @@ modules and who uses them, what is shared and what is not, rendering, sound, mem
 | [codegen.md](codegen.md) | The code generators the games share (`tools/codegen`): one body for the levels' functions and the rest |
 | [skins.md](skins.md) | Skins for all four games' heroes, per player and online: design, plan, `rac::skin` (S1) |
 | [fur.md](fur.md) | Short fur over a skinned model: how it is drawn, the groom, what a game does (`rac::fur`) |
+| [glyphs.md](glyphs.md) | The games' lettering and pad buttons at the output's resolution, from our own outlines (`rac::glyphs`) |
 
 ## How these documents are kept
 
