@@ -78,6 +78,18 @@ private:
         i_ += w.size();
         return true;
     }
+    bool unit(unsigned& out) {  // the four hexadecimal digits of a \u
+        if (i_ + 4 > s_.size()) return false;
+        for (int k = 0; k < 4; ++k) {
+            const char h = s_[i_++];
+            out <<= 4;
+            if (h >= '0' && h <= '9') out |= h - '0';
+            else if (h >= 'a' && h <= 'f') out |= h - 'a' + 10;
+            else if (h >= 'A' && h <= 'F') out |= h - 'A' + 10;
+            else return false;
+        }
+        return true;
+    }
     bool string(std::string& out) {
         if (!eat('"')) return false;
         while (i_ < s_.size() && s_[i_] != '"') {
@@ -93,21 +105,20 @@ private:
                     case 'r': c = '\r'; break;
                     case 'b': c = '\b'; break;
                     case 'f': c = '\f'; break;
-                    case 'u': {  // the basic plane, as UTF-8
-                        if (i_ + 4 > s_.size()) return false;
-                        unsigned cp = 0;
-                        for (int k = 0; k < 4; ++k) {
-                            const char h = s_[i_++];
-                            cp <<= 4;
-                            if (h >= '0' && h <= '9') cp |= h - '0';
-                            else if (h >= 'a' && h <= 'f') cp |= h - 'a' + 10;
-                            else if (h >= 'A' && h <= 'F') cp |= h - 'A' + 10;
-                            else return false;
+                    case 'u': {  // as UTF-8; past the basic plane two of them, a surrogate pair (Python's json writes an emoji so)
+                        unsigned cp = 0, low = 0;
+                        if (!unit(cp)) return false;
+                        if (cp >= 0xd800 && cp < 0xe000) {
+                            if (cp >= 0xdc00 || !word("\\u") || !unit(low) || low < 0xdc00 || low >= 0xe000) return false;
+                            cp = 0x10000 + ((cp & 0x3ff) << 10 | (low & 0x3ff));
                         }
                         if (cp < 0x80) out += static_cast<char>(cp);
                         else if (cp < 0x800) out += static_cast<char>(0xc0 | (cp >> 6)), out += static_cast<char>(0x80 | (cp & 0x3f));
-                        else out += static_cast<char>(0xe0 | (cp >> 12)), out += static_cast<char>(0x80 | ((cp >> 6) & 0x3f)),
-                             out += static_cast<char>(0x80 | (cp & 0x3f));
+                        else {
+                            if (cp < 0x10000) out += static_cast<char>(0xe0 | (cp >> 12));
+                            else out += static_cast<char>(0xf0 | (cp >> 18)), out += static_cast<char>(0x80 | ((cp >> 12) & 0x3f));
+                            out += static_cast<char>(0x80 | ((cp >> 6) & 0x3f)), out += static_cast<char>(0x80 | (cp & 0x3f));
+                        }
                         continue;
                     }
                     default: return false;
@@ -166,6 +177,8 @@ private:
         char* end = nullptr;
         const double d = std::strtod(num.c_str(), &end);
         if (end != num.c_str() + num.size()) return false;
+        // (nothing in a skin is near it; 1e999 would be infinite, and a hue so large no colour)
+        if (!(std::fabs(d) <= 1e9)) return false;
         out.kind = Value::Kind::Number;
         out.d = d;
         return true;
