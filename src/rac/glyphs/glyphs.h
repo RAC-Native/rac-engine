@@ -49,7 +49,7 @@ private:
     std::unique_ptr<Info> info_;
 };
 
-// Veldin: the wide square letters of the third and the fourth game (art/veldin.py)
+// Veldin: the wide square letters of the third game (art/veldin.py)
 std::span<const uint8_t> veldin();
 
 }  // namespace rac::glyphs

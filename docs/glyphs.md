@@ -5,12 +5,12 @@ from outlines, at the density the picture has. The outlines are drawn for RAC Na
 game's font or icons is in this repository, traced or scaled.
 
 RAC1, RAC2 and RAC3 each made this for themselves (their `icons/` are the same 17 drawings, their area filter the same code).
-The module is RAC3's, moved; Deadlocked, whose lettering is RAC3's, is the first to use it.
+The module is RAC3's, moved; Deadlocked is the first to use it, with a face of its own (its lettering is narrower than Veldin).
 
 | here | what |
 |---|---|
 | `glyphs.h` `Face` | a TrueType face from bytes in the program; `draw` fits a letter's ink into the cell the game's font gives it, so advances, kerning and baseline stay the game's |
-| `veldin()` | Veldin, the wide square letters of the third and fourth game (`art/veldin.py` writes the TTF, with fontTools) |
+| `veldin()` | Veldin, the wide square letters of the third game (`art/veldin.py` writes the TTF, with fontTools) |
 | `button(Button)` | the PlayStation buttons (`art/playstation/*.svg`), 16 pixels tall |
 | `draw_icon` | a packed drawing at any density, filtered by area |
 | `Embed.cmake` `rac_engine_embed` | a font's or a strip's bytes as an array in a header, for a game's own drawings too |
