@@ -5,7 +5,12 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
-## Next
+## 0.1.28 (2026-12-25)
+
+Shared in this release: the shared look (sun, rays, shadows, water, FXAA, lettering and pad icons), the options' modules
+(settings, bug fixes, progress, mods, crash reports, kept settings, PS2 card transfer, the earlier games' saves and discs),
+screen sharing, audio output, Direct3D 12's draws, the GS caches' limits and the shared setup. Every new module is opt-in:
+a game that changes nothing builds and plays as with 0.1.26.
 
 - **tools/cook**: `textures.py` reads and writes RAC2's texture tables. They have the name and the version of the other games' and
   another layout, so `export` stopped with a Python error on every one of them. `textures.json` names the layout (`layout`); a folder
@@ -26,13 +31,11 @@ The sun's shadows and rays shared: RAC1's, for RAC1 and RAC2.
 - **gs_gpu**: `set_sun_rays`, `set_sun_shadows`, `Hooks::look_view` and the marker `kLookMark`; `GsDevice::sun_rays`, `sun_shadows`,
   `casters_forget` (defaults: nothing drawn). Off, the default: the same draws as before.
 
-
 - **screen**, **net**: the players' screens shown to each other (docs/screen-share.md): `rac/screen/codec.h`, a small video codec for
   a network that loses packets; `rac/screen/windows.h`, the windows they are shown in; `rac/screen/grab_vk.h` and `grab_gl.h`, the
   finished picture read without waiting for the GPU; `rac/net/screen_share.h`, who shares and who watches, with limits for the relay
   and the host. Capability `engine.screen`, never required: a build without it joins and plays as before. A game that does not use
   it changes nothing.
-
 
 - **water** (new, opt-in): water that reacts (docs/water.md). `Waves`: a square of heights around the view moved by the wave equation,
   one step a game tick; `Surface`: how high a game's own water stands; `Bodies`: what moves through it, a wake from what walks, a ring
