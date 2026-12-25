@@ -29,6 +29,15 @@ The sun's shadows and rays shared: RAC1's, for RAC1 and RAC2.
   and the host. Capability `engine.screen`, never required: a build without it joins and plays as before. A game that does not use
   it changes nothing.
 
+
+- **water** (new, opt-in): water that reacts (docs/water.md). `Waves`: a square of heights around the view moved by the wave equation,
+  one step a game tick; `Surface`: how high a game's own water stands; `Bodies`: what moves through it, a wake from what walks, a ring
+  from what falls in or shoots through. No graphics, and drawing only: no simulation may read it. tests/water.
+- **look**: `rac/look/water_glsl.h` (`kMatWaves`), the waves on the shared materials' water: their slope in its ripples, what lies
+  under bent through them (index 1.33), the water less clear at a flat angle. Only in a shader that defines `RAC_LOOK_WAVES`; without
+  it the materials' text compiles to what it did (RAC1: 51 of its 55 Vulkan shaders the same, byte for byte; the other four are the
+  seas', which define it).
+
 ## 0.1.26 (2026-12-24)
 
 The game's own check of the other side, with the reason of a refusal.

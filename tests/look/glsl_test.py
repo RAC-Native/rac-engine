@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/look/glsl_test.py: light_glsl.h and material_glsl.h compile, whole and with each hook, for OpenGL and Vulkan, as a game's
+"""tests/look/glsl_test.py: light_glsl.h, material_glsl.h and water_glsl.h compile, whole and with each hook, for OpenGL and Vulkan, as a game's
 fragment shader splices them (glslangValidator; without it: skipped, exit 77)."""
 import itertools
 import pathlib
@@ -22,6 +22,11 @@ layout(set = 0, binding = 2) uniform usampler2D uPtTiles;
 layout(set = 0, binding = 3) uniform sampler2D uSsrCol;
 layout(set = 0, binding = 4) uniform sampler2D uSsrDepth;
 layout(std430, set = 0, binding = 12) readonly buffer RacMatTable { vec4 uEmis[256]; vec4 uMat[256]; vec4 uMat2[256]; };
+#ifdef RAC_LOOK_WAVES
+layout(set = 0, binding = 5) uniform sampler2D uWvMap;
+#define uWvBox uMat2[250]
+#define uWvLook uMat2[249]
+#endif
 layout(location = 0) in vec3 vShWorld;
 layout(location = 1) in vec3 vShNormal;
 layout(location = 2) noperspective in vec3 vShNormalG;
@@ -32,16 +37,21 @@ float sh_vis = 1.0;
 vec4 sh_ptv = vec4(1.0), sh_state = vec4(1.0);
 vec3 sh_n = vec3(0.0, 0.0, 1.0), sh_ng = sh_n, sh_nk = sh_n;
 """
-MATERIAL = ("kMatCommon", "kMatSky", "kMatLight", "kMatPicture", "kMatWaterSky", "kMatShimmer", "kMatRelief", "kMatGrass", "kMatSurface")
+MATERIAL = ("kMatCommon", "kMatSky", "kMatLight", "kMatPicture", "kMatWaterSky", "kMatShimmer", "kMatRelief", "kMatGrass", "kMatWaves", "kMatSurface")
 MAIN = """
 void main() {
     %s
     vec3 c = sh_points(vCol), tex = vec3(0.5) + 0.0 * sh_mat_uv(vCol.xy, vSlot).xyx;
     %s
+    vec4 under = vec4(vCol, 0.5);
     Frag = vec4(sh_material(sh_emissive(c * tex, vCol * tex, tex, vSlot), vCol * tex, tex, c, vSlot), sm_grass(vSlot, 1, 4));
+#ifdef RAC_LOOK_WAVES
+    wv_over(under.rgb, under.a);
+    Frag += under;
+#endif
 }
 """
-HOOKS = ("RAC_LOOK_NO_TILES", "RAC_LOOK_NO_AIM", "RAC_LOOK_BAKED", "RAC_LOOK_NO_SKY", "RAC_LOOK_NO_PICTURE")
+HOOKS = ("RAC_LOOK_NO_TILES", "RAC_LOOK_NO_AIM", "RAC_LOOK_BAKED", "RAC_LOOK_NO_SKY", "RAC_LOOK_NO_PICTURE", "RAC_LOOK_WAVES")
 
 
 def shader(b, moby):
