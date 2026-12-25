@@ -348,6 +348,14 @@ private:
     void begin_slot();
     void submit_slot();
     void flush_wait();
+    // What the GPU is done with given back, for an allocation that failed: a limit reached costs time, not the picture. `flush`: the
+    // current slot's commands done first (only where no texture was looked up for a primitive not drawn yet, nor a CLUT)
+    void make_room(bool flush);
+    // `color` and `copy` for a target of w x h, room made when there is none; false: neither (said once in a while)
+    bool make_pair(gs::Gs& gs, std::uint32_t w, std::uint32_t h, GsImage*& color, GsImage*& copy);
+    GsBuffer* chunk(GsBufferKind kind, std::uint64_t size);  // (a slot's: room made for it once)
+    std::uint64_t room_failed_ = ~0ull;  // the vsync at which making room was not enough: not tried again before the next
+    std::uint64_t room_made_ = 0, targets_failed_ = 0;
     // `bytes` of staging memory in the current slot (its buffer and offset)
     std::uint8_t* stage(std::uint64_t bytes, GsBuffer*& buf, std::uint64_t& off);
 
@@ -684,10 +692,26 @@ private:
     // (mip_atlas) an atlas by its levels' decodes -> its key in texs_, by its content: decodes made again with the same texels share it
     std::unordered_map<std::uint64_t, std::uint64_t> atlas_alias_;
     std::uint64_t st_atlas_made_ = 0, st_atlas_shared_ = 0;
-    std::unordered_map<std::uint32_t, std::vector<GsImage*>> tex_pool_;  // freed texture images by size, for reuse
+    // freed texture images by size, for reuse, each size's in the order they were freed (`at` the serial then): those no texture took
+    // for kPoolAge serials destroyed (pool_trim), or the sizes of the levels before kept the pool's places, and their memory, for good
+    struct Pooled {
+        GsImage* img;
+        std::uint64_t at;
+    };
+    std::unordered_map<std::uint32_t, std::vector<Pooled>> tex_pool_;
+    void pool_trim();
     std::size_t tex_pooled_ = 0;
     void reclaim_textures(bool all_old);
     void free_texture(GsImage*& im);
+    // the images textures hold, texs_' and the pool's, in bytes. Past kTexBudget the least recently used go before 240 serials are over
+    std::uint64_t tex_bytes_ = 0, evicted_at_ = 0;
+    static std::uint64_t bytes_of(const GsImage* im) { return std::uint64_t{im->w} * im->h * 4; }
+    void destroy_texture(GsImage*& im) {
+        if (im != nullptr) tex_bytes_ -= bytes_of(im);
+        destroy_image(im);
+    }
+    void evict_textures(std::uint64_t before, std::uint64_t keep);
+    std::uint64_t draw_serial_ = 0;  // the slot's serial as the primitive being drawn began: the textures looked up for it are not older
     GsBuffer* readback_ = nullptr;
 
     Rt* cur_rt_ = nullptr;
@@ -742,7 +766,7 @@ private:
     std::array<std::uint64_t, 3> t8_pal_key_ = {~0ull, 0, 0};  // the local memory's generation, CBP / CPSM, TEXA
     bool pal_ok_ = false;  // a CLUT can be pushed
 
-    std::vector<std::unique_ptr<Present>> present_;  // the ring (and older sizes' images, never freed: few)
+    std::vector<std::unique_ptr<Present>> present_;  // the rings' holders (kPresentMost a ring; another size's images: old_pictures_)
     std::vector<Present*> ring_;
     std::size_t ring_next_ = 0;
     std::vector<OldPicture> old_pictures_;
@@ -808,7 +832,7 @@ GsCore::~GsCore() {
     }
     for (auto& [k, t] : texs_) destroy_image(t.img);
     for (auto& [k, v] : tex_pool_)
-        for (GsImage*& im : v) destroy_image(im);
+        for (Pooled& p : v) destroy_image(p.img);
     for (auto& p : present_) destroy_image(p->img);
     for (OldPicture& o : old_pictures_) destroy_image(o.img);
     destroy_image(dummy_);
@@ -821,11 +845,50 @@ GsCore::~GsCore() {
 // A texture image the GPU is done with: kept for the next texture of its size (up to a limit), or destroyed.
 void GsCore::free_texture(GsImage*& im) {
     if (tex_pooled_ < 512 && im != nullptr) {
-        tex_pool_[im->w << 16 | im->h].push_back(im);
+        tex_pool_[im->w << 16 | im->h].push_back({im, serial_});
         ++tex_pooled_;
         im = nullptr;
     } else {
-        destroy_image(im);
+        destroy_texture(im);
+    }
+}
+
+// The pool emptied, then the textures last used before the serial `before` destroyed, the oldest first, down to `keep` bytes: only those the
+// GPU is done with. One that is drawn again is uploaded again
+void GsCore::evict_textures(std::uint64_t before, std::uint64_t keep) {
+    for (auto& [k, v] : tex_pool_)
+        for (Pooled& p : v) destroy_texture(p.img);
+    tex_pool_.clear();
+    tex_pooled_ = 0;
+    if (tex_bytes_ <= keep) return;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> old;  // (last use, key)
+    for (const auto& [k, t] : texs_)
+        if (t.last < before && t.last <= completed_) old.emplace_back(t.last, k);
+    std::sort(old.begin(), old.end());
+    tex_last_ = nullptr;
+    for (const auto& [last, k] : old) {
+        if (tex_bytes_ <= keep) break;
+        const auto it = texs_.find(k);
+        destroy_texture(it->second.img);
+        texs_.erase(it);
+    }
+}
+
+// The pooled images unused for a while destroyed. The GPU is done with them: an image comes to the pool only so (reclaim_textures: its
+// last submission completed; new_texture: never used). A texture takes the last freed of its size, so the first ones are the oldest.
+void GsCore::pool_trim() {
+    static const std::uint64_t age = [] {  // (testing: RAC_ENV("TEX_POOL_AGE"), in serials)
+        const char* e = std::getenv(RAC_ENV("TEX_POOL_AGE"));
+        return e != nullptr && std::atoi(e) > 0 ? static_cast<std::uint64_t>(std::atoi(e)) : std::uint64_t{3600};
+    }();
+    for (auto it = tex_pool_.begin(); it != tex_pool_.end();) {
+        std::vector<Pooled>& v = it->second;
+        std::size_t n = 0;
+        while (n < v.size() && v[n].at + age < serial_) destroy_texture(v[n++].img);
+        v.erase(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(n));
+        tex_pooled_ -= n;
+        if (v.empty()) it = tex_pool_.erase(it);
+        else ++it;
     }
 }
 
@@ -984,6 +1047,53 @@ void GsCore::flush_wait() {
     begin_slot();
 }
 
+void GsCore::make_room(bool flush) {
+    if (flush) flush_wait();
+    for (int i = 0; i < kSlots; ++i) {  // (the other slots' commands done: their `submitted` stays, begin_slot's wait then returns at once)
+        Slot& s = slots_[i];
+        if (i == slot_i_) continue;
+        if (s.submitted) {
+            dev_->wait_slot(i);
+            completed_ = std::max(completed_, s.serial);
+        }
+        for (GsImage*& im : s.trash) destroy_image(im);
+        s.trash.clear();
+        if (flush) {
+            for (GsBuffer*& b : s.stage) destroy_buffer(b);
+            s.stage.clear();
+        }
+    }
+    evict_textures(flush ? serial_ : draw_serial_, 0);
+    ++room_made_;
+}
+
+bool GsCore::make_pair(gs::Gs& gs, std::uint32_t w, std::uint32_t h, GsImage*& color, GsImage*& copy) {
+    for (int step = 0;; ++step) {
+        color = dev_->make_image(GsImageKind::Target, w, h);
+        copy = color != nullptr ? dev_->make_image(GsImageKind::Copy, w, h) : nullptr;
+        if (copy != nullptr) return true;
+        destroy_image(color);
+        if (step == 2) room_failed_ = vsyncs_;
+        if (room_failed_ == vsyncs_) break;
+        if (step == 1 && !ghosts_.empty()) settle(gs, 0, kVram);
+        make_room(step == 1);
+    }
+    if (targets_failed_++ % 1000 == 0)
+        std::fprintf(stderr, "[%s] a render target could not be made: %ux%u, %zu targets and %zu textures (%llu MB) held, %llu times so far\n", tag_, w, h, rts_.size(),
+                     texs_.size(), static_cast<unsigned long long>(tex_bytes_ >> 20), static_cast<unsigned long long>(targets_failed_));
+    return false;
+}
+
+GsBuffer* GsCore::chunk(GsBufferKind kind, std::uint64_t size) {
+    GsBuffer* b = dev_->make_buffer(kind, size);
+    if (b == nullptr && room_failed_ != vsyncs_) {
+        make_room(false);
+        b = dev_->make_buffer(kind, size);
+        if (b == nullptr) room_failed_ = vsyncs_;
+    }
+    return b;
+}
+
 std::uint8_t* GsCore::stage(std::uint64_t bytes, GsBuffer*& buf, std::uint64_t& off) {
     Slot& s = slots_[slot_i_];
     bytes = (bytes + 15) & ~std::uint64_t{15};
@@ -992,7 +1102,7 @@ std::uint8_t* GsCore::stage(std::uint64_t bytes, GsBuffer*& buf, std::uint64_t& 
         s.soff = 0;
     }
     if (s.si == s.stage.size()) {
-        GsBuffer* b = dev_->make_buffer(GsBufferKind::Staging, std::max(kChunk * 4, bytes));
+        GsBuffer* b = chunk(GsBufferKind::Staging, std::max(kChunk * 4, bytes));
         if (b == nullptr) return nullptr;
         s.stage.push_back(b);
         s.soff = 0;
@@ -1297,14 +1407,7 @@ Rt* GsCore::target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32
         n->psm = psm;
         n->mx = margin(fbw);
         const std::uint32_t w = (fbw * 64 + 2 * n->mx) * static_cast<std::uint32_t>(scale_), h = kRtRows * static_cast<std::uint32_t>(scale_);
-        n->color = dev_->make_image(GsImageKind::Target, w, h);
-        n->copy = n->color != nullptr ? dev_->make_image(GsImageKind::Copy, w, h) : nullptr;
-        if (n->color == nullptr || n->copy == nullptr) {
-            std::fprintf(stderr, "[%s] a render target could not be made\n", tag_);
-            destroy_image(n->color);
-            destroy_image(n->copy);
-            return nullptr;
-        }
+        if (!make_pair(gs, w, h, n->color, n->copy)) return nullptr;
         std::fprintf(stderr, "[%s] render target: block %x, %u pixels wide, psm %x\n", tag_, fbp, fbw * 64, psm);
         rts_.push_back(std::move(n));
         rt = rts_.back().get();
@@ -1427,11 +1530,18 @@ Rt* GsCore::mrp_target(const Rt& like, bool keep) {
         t.rt->rows = like.rows;
         t.rt->sx = static_cast<float>(w) / static_cast<float>(gw);
         t.rt->sy = static_cast<float>(h_all) / static_cast<float>(kRtRows);
-        t.rt->color = dev_->make_image(GsImageKind::MrpTarget, w, h);
-        // (as large as the target: an MrpTarget image, drawn into by an in-place pass -- pp_rt_)
-        t.rt->copy = dev_->make_image(std::max(w, gw) == w && std::max(h, kRtRows) == h ? GsImageKind::MrpTarget : GsImageKind::Copy, std::max(w, gw),
-                                      std::max(h, kRtRows));
-        t.depth = dev_->make_image(caps_.ao ? GsImageKind::MrpDepth : GsImageKind::Depth, w, h);
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            t.rt->color = dev_->make_image(GsImageKind::MrpTarget, w, h);
+            // (as large as the target: an MrpTarget image, drawn into by an in-place pass -- pp_rt_)
+            t.rt->copy = dev_->make_image(std::max(w, gw) == w && std::max(h, kRtRows) == h ? GsImageKind::MrpTarget : GsImageKind::Copy, std::max(w, gw),
+                                          std::max(h, kRtRows));
+            t.depth = dev_->make_image(caps_.ao ? GsImageKind::MrpDepth : GsImageKind::Depth, w, h);
+            if ((t.rt->color != nullptr && t.rt->copy != nullptr && t.depth != nullptr) || attempt == 1 || room_failed_ == vsyncs_) break;
+            destroy_image(t.rt->color);
+            destroy_image(t.rt->copy);
+            destroy_image(t.depth);
+            make_room(false);
+        }
         if (t.rt->color == nullptr || t.rt->copy == nullptr || t.depth == nullptr) {
             std::fprintf(stderr, "[%s] the MRP's target could not be made\n", tag_);
             destroy_image(t.rt->color);
@@ -1500,6 +1610,10 @@ GsImage* GsCore::depth_for(std::uint32_t zbp, std::uint32_t w, std::uint32_t h) 
         trash(d);
     }
     d = dev_->make_image(GsImageKind::Depth, w, h);
+    if (d == nullptr && room_failed_ != vsyncs_) {
+        make_room(false);
+        d = dev_->make_image(GsImageKind::Depth, w, h);
+    }
     if (d == nullptr) {
         std::fprintf(stderr, "[%s] a depth buffer could not be made\n", tag_);
         depths_.erase(zbp);
@@ -1688,18 +1802,31 @@ GsImage* GsCore::texture(const gs::TexImage& t) {
 // A texture image under `key` in texs_, `w` x `h` RGBA8 pixels uploaded
 GsImage* GsCore::new_texture(std::uint64_t key, std::uint32_t w, std::uint32_t h, const std::uint32_t* px) {
     TexEntry e;
+    static const std::uint64_t kTexBudget = [] {  // (testing: RAC_ENV("TEX_MB"))
+        const char* v = std::getenv(RAC_ENV("TEX_MB"));
+        return (v != nullptr && std::atoi(v) > 0 ? static_cast<std::uint64_t>(std::atoi(v)) : std::uint64_t{1024}) << 20;
+    }();
+    if (tex_bytes_ > kTexBudget && evicted_at_ != serial_) {
+        evicted_at_ = serial_;
+        evict_textures(std::min(draw_serial_, serial_ - std::min<std::uint64_t>(serial_, 8)), kTexBudget / 2);
+    }
     const std::uint32_t size_key = w << 16 | h;
     auto pooled = tex_pool_.find(size_key);
     if (pooled != tex_pool_.end() && !pooled->second.empty()) {
-        e.img = pooled->second.back();
+        e.img = pooled->second.back().img;
         pooled->second.pop_back();
         --tex_pooled_;
     } else {
         for (int attempt = 0; attempt < 2 && e.img == nullptr; ++attempt) {
-            if (attempt == 1) reclaim_textures(true);  // (out of descriptors or memory: free what the GPU is done with)
+            if (attempt == 1 && room_failed_ == vsyncs_) break;
+            if (attempt == 1) make_room(false);  // (out of descriptors or memory)
             e.img = dev_->make_image(GsImageKind::Texture, w, h);
         }
-        if (e.img == nullptr) return nullptr;
+        if (e.img == nullptr) {
+            room_failed_ = vsyncs_;
+            return nullptr;
+        }
+        tex_bytes_ += bytes_of(e.img);
     }
     const std::uint64_t bytes = static_cast<std::uint64_t>(w) * h * 4;
     GsBuffer* buf;
@@ -2091,7 +2218,7 @@ bool GsCore::tie_inst_place(const TiePlanRef& pr) {
         if (s.vi < s.verts.size()) ++s.vi;
         s.voff = start = 0;
         if (s.vi == s.verts.size()) {
-            GsBuffer* b = dev_->make_buffer(GsBufferKind::Vertex, kChunk);
+            GsBuffer* b = chunk(GsBufferKind::Vertex, kChunk);
             if (b == nullptr) return nullptr;
             s.verts.push_back(b);
         }
@@ -2126,7 +2253,7 @@ void GsCore::record_instanced(const GsDrawKey& k, const GsBuffer* inst, std::uin
             if (s.vi < s.verts.size()) ++s.vi;
             s.voff = 0;
             if (s.vi == s.verts.size()) {
-                GsBuffer* b = dev_->make_buffer(GsBufferKind::Vertex, kChunk);
+                GsBuffer* b = chunk(GsBufferKind::Vertex, kChunk);
                 if (b == nullptr) return nullptr;
                 s.verts.push_back(b);
             }
@@ -2135,7 +2262,7 @@ void GsCore::record_instanced(const GsDrawKey& k, const GsBuffer* inst, std::uin
             if (s.ii < s.idx.size()) ++s.ii;
             s.ioff = 0;
             if (s.ii == s.idx.size()) {
-                GsBuffer* b = dev_->make_buffer(GsBufferKind::Index, kChunk);
+                GsBuffer* b = chunk(GsBufferKind::Index, kChunk);
                 if (b == nullptr) return nullptr;
                 s.idx.push_back(b);
             }
@@ -2375,7 +2502,7 @@ void* GsCore::add_units(const GsDrawKey& k1, const GsDrawKey* k2, std::uint32_t 
             if (s.vi < s.verts.size()) ++s.vi;
             s.voff = 0;
             if (s.vi == s.verts.size()) {
-                GsBuffer* b = dev_->make_buffer(GsBufferKind::Vertex, kChunk);
+                GsBuffer* b = chunk(GsBufferKind::Vertex, kChunk);
                 if (b == nullptr) return nullptr;
                 s.verts.push_back(b);
             }
@@ -3028,6 +3155,7 @@ void GsCore::draw_scene(gs::Gs& gs, const gs::Primitive& p) {
 }
 
 void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
+    draw_serial_ = serial_;
     if (pp_rt_ != nullptr && (p.type != 6 || std::memcmp(&p.st, &pp_st_, sizeof p.st) != 0)) pp_end();  // (another state: the pass is over)
     if (!mrp_pass_kept_) mrp_pass_rt_ = nullptr;  // (an in-place pass ends at any other draw)
     mrp_pass_kept_ = false;
@@ -5277,6 +5405,7 @@ void GsCore::vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* capt
     free_old_pictures();
     // textures unused for a while (and done on the GPU) freed
     reclaim_textures(vsyncs_ % 120 == 0);
+    if (vsyncs_ % 120 == 0) pool_trim();
     if (vsyncs_ % 60 == 0) {  // (published for the debug tools; printed with RAC2_GPU_STATS)
         GsStats& g = g_gs_stats;
         g.prims = st_prims_, g.draws = st_draws_, g.tex_up = st_tex_up_, g.copies = st_copies_, g.fetches = st_fetches_;
@@ -5294,6 +5423,17 @@ void GsCore::vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* capt
                          static_cast<unsigned long long>(st_ghosts_), static_cast<unsigned long long>(st_ghost_takes_),
                          static_cast<unsigned long long>(st_ghost_settles_), ghosts_.size());
         st_ghosts_ = st_ghost_takes_ = st_ghost_settles_ = 0;
+        std::uint64_t held = 0, pooled = 0, staged = 0;
+        for (const auto& [k, t] : texs_) held += t.img != nullptr ? std::uint64_t{t.img->w} * t.img->h * 4 : 0;
+        for (const auto& [k, v] : tex_pool_)
+            for (const Pooled& p : v) pooled += std::uint64_t{p.img->w} * p.img->h * 4;
+        for (const Slot& s : slots_) {
+            for (const GsBuffer* b : s.stage) staged += b->size;
+            for (const GsBuffer* b : s.verts) staged += b->size;
+        }
+        std::fprintf(stderr, "[%s] memory: textures %zu (%llu KB), pooled %zu (%llu KB), pictures %zu + %zu old, slots' buffers %llu KB\n", tag_, texs_.size(),
+                     static_cast<unsigned long long>(held >> 10), tex_pooled_, static_cast<unsigned long long>(pooled >> 10), present_.size(), old_pictures_.size(),
+                     static_cast<unsigned long long>(staged >> 10));
         st_fence_us_ = st_lock_us_ = 0;
         std::fprintf(stderr, "[%s] vsync %llu: %llu prims, %llu draws, %llu texture uploads, %llu copies, %llu in-place reads, %llu T8-in-frame, %llu downloads, %llu rows up; %zu textures, %zu targets\n", tag_,
                      static_cast<unsigned long long>(vsyncs_), static_cast<unsigned long long>(st_prims_), static_cast<unsigned long long>(st_draws_),
