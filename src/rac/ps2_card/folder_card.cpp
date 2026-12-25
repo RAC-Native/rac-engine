@@ -1,7 +1,7 @@
 #include <rac/ps2_card/folder_card.h>
 
 #include <rac/ps2_card/card_image.h>
-#include <rac/ps2_card/host_time.h>
+#include <rac/platform/host_time.h>
 #include <rac/platform/platform.h>
 
 #include <algorithm>
@@ -47,7 +47,7 @@ int64_t host_seconds(const fs::path& p) {
     std::error_code ec;
     const auto t = fs::last_write_time(p, ec);
     if (ec) return 0;
-    return static_cast<int64_t>(seconds_of(t));
+    return static_cast<int64_t>(platform::seconds_of(t));
 }
 
 Time time_of_entry(const uint8_t* p) {

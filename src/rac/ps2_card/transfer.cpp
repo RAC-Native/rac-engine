@@ -3,7 +3,7 @@
 #include <rac/ps2_card/card.h>
 #include <rac/ps2_card/card_image.h>
 #include <rac/ps2_card/folder_card.h>
-#include <rac/ps2_card/host_time.h>
+#include <rac/platform/host_time.h>
 #include <rac/ps2_card/product_dir.h>
 
 #include <algorithm>
@@ -209,7 +209,7 @@ void keep_time(const fs::path& file, const Time& t) {
     const std::time_t at = std::mktime(&tm);
     if (at == static_cast<std::time_t>(-1)) return;
     std::error_code ec;
-    fs::last_write_time(file, file_time_of(at), ec);
+    fs::last_write_time(file, platform::file_time_of(at), ec);
 }
 
 // The save's files as a new host folder `to` (which must not exist), each with the time it has on its card
