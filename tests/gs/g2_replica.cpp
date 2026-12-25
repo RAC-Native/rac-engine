@@ -27,6 +27,7 @@
 #include <random>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 FakeVu1& g2_rac2_vu();  // (rac2_stubs.cpp: rac2's VU1)
@@ -67,20 +68,20 @@ bool same_tex(const std::shared_ptr<const A::TexImage>& a, const std::shared_ptr
     ++g_tex;
     return a->w == b->w && a->h == b->h && a->px == b->px;
 }
-// The ids: the engine's replica gives a texture's decode back past a budget (Gs::snap_take) and makes it again under a new id, rac2's
-// keeps every one. So not the same numbers, but each engine id one rac2 image for good (the GPU's caches go by it), never an older
-// id's, and `prev` the id of the decode it replaces: of rac2's `prev`, or of this very image (made again)
+// The ids: the engine's replica gives a texture's decode back past a budget (Gs::snap_take) and makes it again under a new id, and holds a
+// texture loaded at several addresses once; rac2's keeps each one. So not the same numbers, but the texels of an engine id are its for
+// good (the GPU's caches go by it), and `prev` an older id: of one of the images rac2's `prev` or this one stand for -- or none, the image
+// replaced being another TEX0's too
 struct Ids {
-    std::unordered_map<uint64_t, uint64_t> of;  // the engine's id -> rac2's
+    std::unordered_map<uint64_t, std::unordered_set<uint64_t>> of;  // the engine's id -> rac2's
+    std::unordered_map<uint64_t, std::vector<uint32_t>> px;         // its texels
     bool same(const A::TexImage& a, const B::TexImage& b) {
         if (a.id == 0 || a.prev >= a.id) return false;
-        const auto [it, fresh] = of.emplace(a.id, b.id);
-        if (it->second != b.id) return false;
-        if (a.id != b.id && fresh) ++g_again;
-        if (a.prev == b.prev && a.id == b.id) return true;
-        if (a.prev == 0) return b.prev == 0;
+        if (px.try_emplace(a.id, a.px).first->second != a.px) return false;
+        if (of[a.id].insert(b.id).second && a.id != b.id) ++g_again;
+        if (a.prev == 0 || (a.prev == b.prev && a.id == b.id)) return true;
         const auto p = of.find(a.prev);
-        return p == of.end() || p->second == b.prev || p->second == b.id;  // (not found: a decode no primitive was compared with)
+        return p == of.end() || p->second.count(b.prev) != 0 || p->second.count(b.id) != 0 || of[a.id].size() > 1;  // (not found: a decode no primitive was compared with)
     }
 };
 
@@ -448,7 +449,7 @@ int main(int argc, char** argv) {
         run_chains(static_cast<uint64_t>(sd) * 1299709, scenes / 2);
     }
     std::printf("g2: %ld VIF1 chains (%ld tags, %ld skipped) walked\n", g_chains, g_tags, g_skipped);
-    std::printf("g2: %ld transfers (%ld on PATH1 with packed_tris), %ld primitives (%ld textures, %ld mip levels, %ld images under a new id) compared: %s\n", g_checks,
+    std::printf("g2: %ld transfers (%ld on PATH1 with packed_tris), %ld primitives (%ld textures, %ld mip levels, %ld images under another id) compared: %s\n", g_checks,
                 g_packed, g_prims, g_tex, g_mips, g_again,
                 g_fails == 0 ? "the same" : (std::to_string(g_fails) + " differences").c_str());
     return g_fails == 0 ? 0 : 1;

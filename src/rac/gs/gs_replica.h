@@ -12,7 +12,8 @@
 // through Hooks.
 //
 // Env (RAC_ENV): GS_CHECK (testing: 1 the texture decode's fast loops against texel(), 2 the uploads' against write_pixel),
-// NO_TEX_CONTENT (testing: no decode taken by content), TEX_STATS (testing: decode counts on stderr), PACKED_TRIS (testing: 0
+// NO_TEX_CONTENT (testing: no decode taken by content), TEX_CONTENT_AT (testing: 1 by content only at the addresses it was decoded
+// from), TEX_STATS (testing: decode counts on stderr), PACKED_TRIS (testing: 0
 // the VU programs' triangle tags read a quadword at a time, 2 both ways, compared).
 #include <array>
 #include <cstddef>
@@ -204,6 +205,15 @@ public:
     uint32_t path_tag_left(int path) const { return path == tag_path_ ? tag_left_ : path_tags_[path].left; }
     // A new texture image's id (TexImage::id)
     uint64_t new_tex_id() { return ++tex_ids_; }
+    // (measuring; any thread) what the texture caches hold: the decodes, their texels, the TEX0s known, the notes of those forgotten
+    struct TexHeld {
+        size_t images = 0, tex0s = 0, notes = 0;
+        uint64_t texels = 0;
+    };
+    TexHeld textures_held() {
+        std::lock_guard<std::recursive_mutex> lock(tex_mu_);
+        return {tex_content_.size(), tex_snaps_.size(), tex_notes_.size(), tex_content_px_};
+    }
     // (Deadlocked) a mip level whose base is block 0 -- the displayed frame's memory, never a texture's: how that game marks a level
     // it did not stream in -- stood in for by the next level, loaded, its texels repeated (TexImage::absent). Off by default: the
     // memory's, as the GS reads it. RAC_ENV("GS_ABSENT")=0 turns it off again.
@@ -391,6 +401,7 @@ private:
         uint32_t rd_lo[2] = {0, 0}, rd_hi[2] = {0, 0};  // the texture's bytes, and its CLUT's
         uint64_t last = 0;  // (tex_uses_ at its last use: snap_take)
         uint64_t id = 0;    // its image's, kept when the image is given back (TexImage::prev of the next decode)
+        uint64_t key = 0;   // its image's in tex_content_, 0 none
     };
     struct TexKeyHash {
         size_t operator()(const std::pair<uint64_t, uint64_t>& k) const { return static_cast<size_t>((k.first * 0x9e3779b97f4a7c15ull) ^ (k.second + (k.first >> 29))); }
@@ -398,7 +409,7 @@ private:
     std::unordered_map<std::pair<uint64_t, uint64_t>, TexSnap, TexKeyHash> tex_snaps_;
     struct TexNote {  // what is kept of a TexSnap forgotten (snaps_trim)
         uint32_t rd_lo[2], rd_hi[2];
-        uint64_t id;
+        uint64_t id, key;
     };
     std::unordered_map<std::pair<uint64_t, uint64_t>, TexNote, TexKeyHash> tex_notes_;
     TexSnap* last_snap_ = nullptr;  // (the last lookup's; the map's nodes do not move)
@@ -418,10 +429,13 @@ private:
     void absent_trim();
     std::shared_ptr<const TexImage> absent_base_;
     bool absent_on_ = false;
-    // decodes by content: (TEX0 without CLD, TEXA, a hash of the bytes they read) -> image
+    // decodes by content: (TEX0's formats and sizes, TEXA, a hash of the bytes they read) -> image. Not the addresses: a texture loaded
+    // again at another place is the same image, held once
     struct TexByContent {
         std::shared_ptr<const TexImage> img;
         uint64_t last = 0;  // tex_uses_ when last taken
+        uint64_t tex0 = 0;  // the TEX0 it was decoded from
+        bool shared = false;  // another TEX0 took it: a new decode of one of them does not replace it
     };
     std::unordered_map<uint64_t, TexByContent> tex_content_;
     // (texture_at_kick's caches: the replica's thread and the drawing one, a texture decoded again, both decode)
@@ -432,11 +446,12 @@ private:
     };
     TexMutex tex_mu_;
     uint64_t tex_snaps_px_ = 0;  // texels held by tex_snaps_ (an image two of them hold counted twice)
-    void snap_take(TexSnap& s, std::shared_ptr<const TexImage> img);
+    void snap_take(TexSnap& s, std::shared_ptr<const TexImage> img, uint64_t key);
     void snaps_trim();
     uint64_t tex_content_px_ = 0;  // texels held by tex_content_
     uint64_t content_key(uint64_t tex0, uint64_t texa, const uint32_t lo[2], const uint32_t hi[2]) const;  // 0: too wide to hash
-    void content_put(uint64_t key, const std::shared_ptr<const TexImage>& img);
+    std::shared_ptr<const TexImage> content_take(uint64_t key, uint64_t tkey, const TexImage* made);
+    void content_put(uint64_t key, uint64_t tkey, const std::shared_ptr<const TexImage>& img);
     // the writes that changed the local memory's bytes: [lo, hi) per run of changes, numbered
     struct WrRange {
         uint64_t seq;

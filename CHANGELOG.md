@@ -27,6 +27,9 @@ a game that changes nothing builds and plays as with 0.1.26.
 - **look**: a new material, `glass <strength> <roughness>`, for a moby's half-transparent texture: with the light per pixel on it
   reflects the sky and the ground, has the sun's glint and lets less through at grazing angles. The game calls `sh_glass` after
   `sh_material` in its mobys' shader; without the call, or with the light per pixel off, the texture stays as it was.
+- **gs**: a texture that a game loads again at another address of the GS's memory is held once, in the replica and in the GPU's memory
+  (docs/gs.md 16). RAC2 loads its textures into a ring of slots, and each slot kept a copy. `Gs::textures_held`: what the caches hold.
+
 - **tools/cook**: `textures.py` reads and writes RAC2's texture tables. They have the name and the version of the other games' and
   another layout, so `export` stopped with a Python error on every one of them. `textures.json` names the layout (`layout`); a folder
   exported before has none and stays what it was. A file that is not a table, or a damaged one, is refused in one line.
