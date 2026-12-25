@@ -13,7 +13,6 @@ rises when a game has to change to follow (a header, a knob, a module's contract
   player**: a host who forwarded a port by hand to be joined by address turns it on; a game needs a row for it.
   `LobbyEnd::ask_for_code`: joining an address on the internet, nothing answered. `EndpointConfig::hear`: whom a listening
   endpoint hears (unset: everybody, as before; rac-net-server too). `UdpTransport::at_home`. docs/online.md 9.34.
-## Unreleased
 
 The sun's shadows and rays shared: RAC1's, for RAC1 and RAC2.
 
