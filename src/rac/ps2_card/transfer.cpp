@@ -3,10 +3,10 @@
 #include <rac/ps2_card/card.h>
 #include <rac/ps2_card/card_image.h>
 #include <rac/ps2_card/folder_card.h>
+#include <rac/ps2_card/host_time.h>
 #include <rac/ps2_card/product_dir.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <ctime>
 #include <exception>
@@ -194,6 +194,24 @@ void check(bool ok, const fs::path& p, const char* what) {
     if (!ok) throw Failure{1, text_of(p) + ": " + what};
 }
 
+// The time a file has on its card given to its host copy (the card keeps the local time). No date on the card (a blank entry), or
+// one the host refuses: the file keeps its own
+void keep_time(const fs::path& file, const Time& t) {
+    if (t.year < 1970 || t.year > 2200 || t.month < 1 || t.month > 12 || t.day < 1 || t.day > 31) return;
+    std::tm tm{};
+    tm.tm_year = t.year - 1900;
+    tm.tm_mon = t.month - 1;
+    tm.tm_mday = t.day;
+    tm.tm_hour = t.hour;
+    tm.tm_min = t.min;
+    tm.tm_sec = t.sec;
+    tm.tm_isdst = -1;
+    const std::time_t at = std::mktime(&tm);
+    if (at == static_cast<std::time_t>(-1)) return;
+    std::error_code ec;
+    fs::last_write_time(file, file_time_of(at), ec);
+}
+
 // The save's files as a new host folder `to` (which must not exist), each with the time it has on its card
 void write_host(const Save& v, const fs::path& to) {
     std::error_code ec;
@@ -205,19 +223,7 @@ void write_host(const Save& v, const fs::path& to) {
         const fs::path file = to / path_of(v.entries[i].name);
         const Status s = d.write_file(v.entries[i].name, v.data[i]);
         if (s != Status::Ok) throw Failure{1, text_of(file) + ": not written (" + status_name(s) + ")"};
-        const Time& t = v.entries[i].modified;
-        std::tm tm{};
-        tm.tm_year = t.year - 1900;
-        tm.tm_mon = t.month - 1;
-        tm.tm_mday = t.day;
-        tm.tm_hour = t.hour;
-        tm.tm_min = t.min;
-        tm.tm_sec = t.sec;
-        tm.tm_isdst = -1;
-        const std::time_t at = std::mktime(&tm);
-        if (at == static_cast<std::time_t>(-1)) continue;
-        const auto ago = std::chrono::system_clock::now() - std::chrono::system_clock::from_time_t(at);
-        fs::last_write_time(file, fs::file_time_type::clock::now() - std::chrono::duration_cast<fs::file_time_type::duration>(ago), ec);
+        keep_time(file, v.entries[i].modified);
     }
 }
 
@@ -443,6 +449,7 @@ int cmd_export(const TransferGame& game, const Args& a, std::ostream& out) {
         for (std::size_t k = 0; k < v.entries.size(); ++k) {
             to.card->set_clock(v.entries[k].modified);
             must(to.card->write_file(v.dir + "/" + v.entries[k].name, v.data[k]), v.dir + "/" + v.entries[k].name);
+            if (to.kind == OpenCard::Kind::Host) keep_time(to.root / path_of(v.dir) / path_of(v.entries[k].name), v.entries[k].modified);
         }
     }
     if (to.kind == OpenCard::Kind::Image && changed) must(to.image.save(to.root), text_of(to.root));

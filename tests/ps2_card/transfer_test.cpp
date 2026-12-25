@@ -2,6 +2,7 @@
 // same bytes and times everywhere, nothing lost when something is replaced, nothing written when something is refused.
 #include <rac/ps2_card/card_image.h>
 #include <rac/ps2_card/folder_card.h>
+#include <rac/ps2_card/host_time.h>
 #include <rac/ps2_card/product_dir.h>
 #include <rac/ps2_card/transfer.h>
 
@@ -131,6 +132,43 @@ int main(int argc, char** argv) {
     d2.stat(kDir + "/save0.bin", e2);
     CHECK(e1.modified == e2.modified);
     CHECK(entries_in(tmp / "two") == 1);  // (no backup folder left behind)
+
+    // every kind of card, with odd times: whole seconds (a time read a nanosecond early would be the second before), the last
+    // nanoseconds of a second, midnights, a leap day, the hour a clock change repeats
+    {
+        const std::vector<std::time_t> times = {946684800, 951782399, 951782400, 1111111111, 1709164799, 1709164800, 1711846799, 1711846800,
+                                                1729989000, 1729992600, 1729996200, 1735689599, 1735689600, 1767225599, 2147483647};
+        CHECK(pc::seconds_of(pc::file_time_of(0)) == 0);
+        for (std::time_t t = 1700000000; t < 1700020000; ++t) CHECK(pc::seconds_of(pc::file_time_of(t)) == t);
+        const pc::TransferGame from = game_at(tmp / "times" / "memcard"), to = game_at(tmp / "times2" / "memcard");
+        Files names;
+        for (std::size_t i = 0; i < times.size(); ++i) names["save" + std::to_string(i) + ".bin"] = "x";
+        put(from.memcard / kDir, names);
+        const auto nearly = std::chrono::duration_cast<fs::file_time_type::duration>(std::chrono::milliseconds(999));
+        for (std::size_t i = 0; i < times.size(); ++i)
+            fs::last_write_time(from.memcard / kDir / ("save" + std::to_string(i) + ".bin"),
+                                pc::file_time_of(times[i]) + (i % 2 == 0 ? fs::file_time_type::duration::zero() : nearly));
+        const fs::path folder = tmp / "times.ps2", plain = tmp / "times-plain";
+        pc::FolderCard fc;
+        CHECK(fc.format(folder) == pc::Status::Ok);
+        fs::create_directories(plain);
+        for (const std::string& card : {(tmp / "times-image.ps2").string(), folder.string(), plain.string()}) {
+            CHECK(run(from, {"--save-export", card}).status == 0);
+            fs::remove_all(to.memcard);
+            CHECK(run(to, {"--save-import", card}).status == 0);
+            pc::ProductDir p, q;
+            CHECK(p.open(from.memcard) == pc::Status::Ok);
+            CHECK(q.open(to.memcard) == pc::Status::Ok);
+            for (std::size_t i = 0; i < times.size(); ++i) {
+                const std::string name = kDir + "/save" + std::to_string(i) + ".bin";
+                pc::Entry x, y;
+                p.stat(name, x);
+                q.stat(name, y);
+                CHECK(x.modified == pc::time_from_host(times[i]));
+                CHECK(y.modified == x.modified);
+            }
+        }
+    }
 
     // saves there already: refused, untouched; with --force the old ones kept beside the card
     const Files b = {{"icon.sys", "icon"}, {"save0.bin", "newer"}};

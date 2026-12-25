@@ -1,10 +1,10 @@
 #include <rac/ps2_card/folder_card.h>
 
 #include <rac/ps2_card/card_image.h>
+#include <rac/ps2_card/host_time.h>
 #include <rac/platform/platform.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -47,9 +47,7 @@ int64_t host_seconds(const fs::path& p) {
     std::error_code ec;
     const auto t = fs::last_write_time(p, ec);
     if (ec) return 0;
-    const auto sys = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
-        t - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
-    return static_cast<int64_t>(std::chrono::system_clock::to_time_t(sys));
+    return static_cast<int64_t>(seconds_of(t));
 }
 
 Time time_of_entry(const uint8_t* p) {

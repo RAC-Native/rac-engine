@@ -31,7 +31,8 @@ exist makes a new card.
   kept: beside the game's card in `memcard-backup/<folder>-<date>`, beside a folder card in `<card>-backup/`, an image as a
   `.bak` of the whole card. An import is made whole in another folder and then renamed into place.
 - **The other region** is listed and never imported: `Release::playable` says which discs' saves the port reads.
-- **The files' times** go with them.
+- **The files' times** go with them, to the second, into and out of every kind of card (`rac/ps2_card/host_time.h`: a host file's
+  time converted exactly). An entry with no date leaves the file with the time of the copy.
 - Files the port keeps beside the game's (`own_endings`, such as `.pc`) stay out of images and folder cards.
 - Files the port keeps for a save beside its card (`beside_endings`, `<folder>-<save>.pc`: the settings kept with a save) are put
   away by an import, in `memcard-backup` too: they belong to the saves replaced.

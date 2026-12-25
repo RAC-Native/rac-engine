@@ -1,9 +1,9 @@
 #include <rac/ps2_card/product_dir.h>
 
 #include <rac/platform/platform.h>
+#include <rac/ps2_card/host_time.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <exception>
 #include <system_error>
@@ -18,9 +18,7 @@ Time host_file_time(const fs::path& p) {
     std::error_code ec;
     const auto t = fs::last_write_time(p, ec);
     if (ec) return Time();
-    const auto sys = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
-        t - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
-    return time_from_host(std::chrono::system_clock::to_time_t(sys));
+    return time_from_host(seconds_of(t));
 }
 
 // The card names of a host folder's entries (the names a card can hold), sorted.
