@@ -42,8 +42,9 @@ public:
             float h = 1.0f;
             for (float n : need_) h = std::min(h, n);
             // held at the window's minimum; released towards it (up) over ~80 ms
-            // (within 1e-5 of it, there: a float release never quite reaches 1, which would leave the gain a hair under it)
-            rel_ = h < rel_ || h - rel_ < 1e-5f ? h : rel_ + (h - rel_) * kRelease;
+            // (within 2e-4 of it, there: from 1.1e-4 on a step is less than half of what a float near 1 can tell, and the gain
+            // would stay a hair under it for good)
+            rel_ = h < rel_ || h - rel_ < 2e-4f ? h : rel_ + (h - rel_) * kRelease;
             box_[pos_] = rel_;
             float sum = 0.0f;
             for (float b : box_) sum += b;
