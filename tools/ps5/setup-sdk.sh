@@ -3,7 +3,7 @@
 #   tools/ps5/setup-sdk.sh <dir>
 # Release v0.50 (its C++ library included), with the start code and the kernel's part built from the pinned commit: v0.50 stops
 # at firmware 14.22, that commit has 14.23, 14.40 and 14.42. Nothing of the SDK is in this repository.
-# Needs git, make, curl, unzip and LLVM 18's clang and lld (macOS: brew install llvm@18 lld@18; Debian: clang-18 lld-18).
+# Needs git, make, curl, unzip and LLVM 18's clang and lld (macOS: brew install llvm@18, lld included; Debian: clang-18 lld-18).
 set -euo pipefail
 
 version=v0.50
