@@ -82,6 +82,7 @@ set(RAC_ENGINE_MODULES
     glyphs    # the games' lettering and pad buttons at the output's resolution (docs/glyphs.md; opt-in, below)
     control   # movement and aiming styles, per player (docs/control-styles.md; opt-in, below)
     settings  # the machine's display and graphics settings and their file (docs/options-menu.md; opt-in, below)
+    progress  # the launcher's progress.json: the planet played, the ones reached, the time (docs/progress.md; opt-in, below)
     script    # mod code as WebAssembly, on the game's wasm3 (docs/modding.md, section 5; opt-in, below)
     edit      # the editor's link: the game in edit mode (docs/editor.md; opt-in, below)
     ps2       # stage A4 / A5 (the PS2 runtime)
@@ -96,7 +97,7 @@ set(RAC_ENGINE_MODULES
 )
 # The modules a game gets only by naming them in RAC_GAME_MODULES: with RAC_GAME_MODULES unset ("all of them") these are
 # left out, so a game's build stays what it was when one is added (docs/modding.md, section 11, M0).
-set(RAC_ENGINE_OPT_IN_MODULES gs gs_gpu vk_gpu_device net world content skin fur glyphs control settings script edit scene sound formats level movie input math anim collision moby ui profiler_view look)  # (net: online / LAN play, docs/online.md section 9)
+set(RAC_ENGINE_OPT_IN_MODULES gs gs_gpu vk_gpu_device net world content skin fur glyphs control settings script edit scene sound formats level movie input math anim collision moby ui profiler_view look progress)  # (net: online / LAN play, docs/online.md section 9)
 # What a module needs of the others (core: every one's), for a game that chooses its modules. The same as the DEPS and
 # PRIVATE_DEPS of src/rac/<module>/CMakeLists.txt.
 set(RAC_ENGINE_NEEDS_io platform)
@@ -134,6 +135,7 @@ endforeach()
 set(RAC_ENGINE_NEEDS_input platform)
 set(RAC_ENGINE_NEEDS_control pad)
 set(RAC_ENGINE_NEEDS_settings platform)
+set(RAC_ENGINE_NEEDS_progress platform)
 set(RAC_ENGINE_NEEDS_content platform)  # (cook_tools: run_quiet, python_program)
 rac_engine_choose_modules(RAC_ENGINE_CHOSEN)
 rac_engine_check_float_options(${RAC_ENGINE_CHOSEN})
