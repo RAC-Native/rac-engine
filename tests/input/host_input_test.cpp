@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <string>
 
 namespace hi = rac::host_input;
 
@@ -41,6 +43,22 @@ int main(int argc, char** argv) {
     stuck_pad.pad_present = true;
     stuck_pad.pad_buttons[hi::PAD_A] = true;  // (a pad gone silent while Cross was held)
     stuck_mouse.mouse_buttons[hi::MOUSE_5] = true;
+
+    {  // a controls file that is there but cannot be read is not written over; one that is not there is made
+        const std::filesystem::path dir = std::filesystem::path(argv[1]) / "files";
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+        const std::string made = (dir / "made.txt").string(), held = (dir / "held.txt").string();
+        hi::load_or_create(made);
+        std::ofstream(held) << "# mine\n";
+        std::filesystem::permissions(held, std::filesystem::perms::none);
+        if (!std::ifstream(held)) hi::load_or_create(held);  // (root reads it all the same)
+        std::filesystem::permissions(held, std::filesystem::perms::owner_all);
+        std::string line;
+        std::getline(std::ifstream(held) >> std::ws, line);
+        check(std::filesystem::file_size(made) > 100, "no controls file: the defaults written");
+        check(line == "# mine", "a controls file that cannot be read: left as it is");
+    }
 
     for (const int m : {hi::MOUSE_4, hi::MOUSE_5}) {  // pressed and let go, as anyone does
         hi::Bindings b = hi::default_bindings();
