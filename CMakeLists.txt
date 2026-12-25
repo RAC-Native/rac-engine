@@ -60,7 +60,7 @@ set(RAC_ENGINE_MODULES
     pad       # stage A0 (dualsense + rumble)
     profiler  # stage A2
     profiler_view  # (opt-in: the Profiler tab with Dear ImGui)
-    look      # the passes on the finished picture: the ambient occlusion, the sun's rays (docs/graphics.md, G1; opt-in, below)
+    look      # the modern renderer's look: the occlusion, the sun's rays, the light files, the lights and materials (docs/graphics.md; opt-in, below)
     jobs      # stage A2
     vk_safety # stage A1 (the Vulkan safety net; in src/rac/vk)
     vk        # stage A2 (the device context)
