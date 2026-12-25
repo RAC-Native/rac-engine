@@ -41,6 +41,8 @@ struct OpenFile {
     std::string path;
     uint32_t pos = 0;
     int32_t mode = 0;
+    uint32_t read_to = 0;  // (the furthest byte read, and its writes: for on_save)
+    bool wrote = false, failed = false;
 };
 
 struct Card {
@@ -64,6 +66,7 @@ struct Pending {
 
 Card g_card;
 Pending g_mc;
+std::function<void(SaveEvent, const std::string&, const fs::path&)> g_on_save;  // (mc_card_on_save)
 Card g_snap_card;           // testing: a copy of the card, put back before the port's run
 Pending g_snap_mc;
 uint32_t g_trace = 0;       // testing: an EE word holding a hash of the calls made (0: none)
@@ -181,6 +184,28 @@ void host_remove(const std::string& p) {
     if (g_card.host.empty() || shown_path(p)) return;
     std::error_code ec;
     fs::remove(host_path(p), ec);
+}
+
+// orig: (host) see mc_card_on_save
+bool is_save(const std::string& p) {
+    const size_t at = p.rfind('/') + 1;  // (no folder: 0)
+    const size_t n = p.size() - at;
+    return at != 0 && n > 8 && p.compare(at, 4, "save") == 0 && p.compare(p.size() - 4, 4, ".bin") == 0 &&
+           p.find_first_not_of("0123456789", at + 4) == p.size() - 4;
+}
+void tell_save(SaveEvent what, const std::string& p) {
+    if (g_on_save && !g_card.host.empty() && !shown_path(p) && is_save(p)) g_on_save(what, p, host_path(p));
+}
+void tell_closed(const OpenFile& f) {
+    if (f.wrote || f.failed) {
+        if (!f.failed) tell_save(SaveEvent::kWritten, f.path);
+        return;
+    }
+    const auto it = g_card.entries.find(f.path);
+    if (it == g_card.entries.end() || it->second.data.size() < 8) return;
+    const std::vector<uint8_t>& d = it->second.data;  // (+0 the size of its first block, which starts at +8)
+    const uint64_t first = d[0] | d[1] << 8 | d[2] << 16 | static_cast<uint64_t>(d[3]) << 24;
+    if (f.read_to > 8 + first) tell_save(SaveEvent::kLoaded, f.path);
 }
 
 // orig: (host) the card's tree read from the directory
@@ -343,6 +368,7 @@ int32_t mc_close(int32_t fd) {
     OpenFile* f = file_of(fd);
     if (f == nullptr) return post(3, g_card.present ? NOT_FOUND : NO_CARD);
     f->used = false;
+    tell_closed(*f);
     return post(3, 0);
 }
 
@@ -371,6 +397,7 @@ int32_t mc_read(int32_t fd, uint32_t buf, int32_t size) {
     const uint32_t n = size <= 0 || f->pos >= d.size() ? 0u : std::min<uint32_t>(static_cast<uint32_t>(size), static_cast<uint32_t>(d.size()) - f->pos);
     for (uint32_t i = 0; i < n; ++i) ee_write<uint8_t>(buf + i, d[f->pos + i]);
     f->pos += n;
+    if (n != 0) f->read_to = std::max(f->read_to, f->pos);
     return post(5, static_cast<int32_t>(n));
 }
 
@@ -387,7 +414,10 @@ int32_t mc_write(int32_t fd, uint32_t buf, int32_t size) {
     const Entry before = g_card.host.empty() ? Entry{} : e;  // (put back when the host cannot write the file)
     if (end > e.data.size()) {
         const int32_t grow = static_cast<int32_t>((end + 1023) / 1024 - (e.data.size() + 1023) / 1024);
-        if (used_clusters() + grow > CLUSTERS) return post(6, NO_ROOM);
+        if (used_clusters() + grow > CLUSTERS) {
+            f->failed = true;
+            return post(6, NO_ROOM);
+        }
         e.data.resize(end);
     }
     for (uint32_t i = 0; i < n; ++i) e.data[f->pos + i] = ee_read<uint8_t>(buf + i);
@@ -400,8 +430,10 @@ int32_t mc_write(int32_t fd, uint32_t buf, int32_t size) {
     if (!host_write(f->path)) {
         // the card keeps what the host's file still holds, and the game hears of a failed write (not "saved")
         e = before;
+        f->failed = true;
         return post(6, DENIED);
     }
+    f->wrote = f->wrote || n != 0;
     f->pos += n;
     return post(6, static_cast<int32_t>(n));
 }
@@ -481,7 +513,10 @@ int32_t mc_format(int32_t port, int32_t slot) {
     if (g_mc.on) return BUSY;
     trace(0x10, static_cast<uint32_t>(port), static_cast<uint32_t>(slot));
     if (port != 0 || slot != 0 || !g_card.present) return post(0x10, NO_CARD);
-    for (auto it = g_card.entries.rbegin(); it != g_card.entries.rend(); ++it) host_remove(it->first);
+    for (auto it = g_card.entries.rbegin(); it != g_card.entries.rend(); ++it) {
+        host_remove(it->first);
+        if (!it->second.dir) tell_save(SaveEvent::kDeleted, it->first);
+    }
     g_card.entries.clear();
     g_card.cwd.clear();
     g_card.formatted = true;
@@ -506,6 +541,7 @@ int32_t mc_delete(int32_t port, int32_t slot, uint32_t name) {
         if (f.used && f.path == p) return post(0xf, DENIED);
     g_card.entries.erase(it);
     host_remove(p);
+    tell_save(SaveEvent::kDeleted, p);
     return post(0xf, 0);
 }
 
@@ -639,6 +675,9 @@ bool mc_card_file_read(const std::string& path, std::vector<uint8_t>& out) {
     out = it->second.data;
     return true;
 }
+
+// orig: (host)
+void mc_card_on_save(std::function<void(SaveEvent, const std::string&, const fs::path&)> told) { g_on_save = std::move(told); }
 
 // orig: (host) testing
 void mc_set_pending(bool on, int32_t cmd, int32_t result) {

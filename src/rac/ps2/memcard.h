@@ -11,6 +11,8 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -74,5 +76,11 @@ std::vector<uint8_t> mc_card_get(const std::string& path);
 // directory) when the card is present and DIR exists, else false; read: false when absent.
 bool mc_card_file_write(const std::string& path, const std::vector<uint8_t>& data);
 bool mc_card_file_read(const std::string& path, std::vector<uint8_t>& out);
+// The saves the game moves on the card, told as each one's file is closed (or deleted), on the game's thread: `path` the save on the
+// card ("DIR/save0.bin"), `host` its file on the host. A save is a file save<N>.bin; `kLoaded` when the game has read past its
+// first block (the pages that list the saves read no further), `kWritten` when every write in it was made. Not told: a folder shown
+// from another place, a card in memory only. For what a game keeps beside its saves (rac/kept/kept.h). Empty: nobody told.
+enum class SaveEvent { kLoaded, kWritten, kDeleted };
+void mc_card_on_save(std::function<void(SaveEvent, const std::string& path, const std::filesystem::path& host)> told);
 
 }  // namespace RAC_PS2_NS
