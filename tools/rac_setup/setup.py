@@ -281,7 +281,10 @@ class Setup:
         state = self.load_state()
         iso = self.args.iso or state.get("iso")
         if not iso and sys.stdin is not None and sys.stdin.isatty():  # (setup.cmd double-clicked)
-            iso = input("Your disc image (drag the .iso file here, then Enter): ").strip().strip('"\'')
+            try:
+                iso = input("Your disc image (drag the .iso file here, then Enter): ").strip().strip('"\'')
+            except (EOFError, KeyboardInterrupt):  # (no one there after all: Windows takes NUL, the launcher's, for a terminal)
+                print()
         if not iso:
             sys.exit(f"Give your disc image the first time: {system.SETUP_CMD} --iso <path-to-your-iso>")
         iso = os.path.abspath(iso)

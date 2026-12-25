@@ -27,6 +27,9 @@ from rac_setup import console, disc, setup, system, update  # noqa: E402
 
 FILES = ENGINE / "tools" / "rac_setup" / "game_files"
 GIT = shutil.which("git")
+BASH = shutil.which("bash")
+if os.name == "nt" and BASH and "system32" in BASH.lower():  # (WSL's launcher: another system, if any)
+    BASH = GIT and next((str(p) for up in pathlib.Path(GIT).parents for p in [up / "bin" / "bash.exe"] if p.is_file()), None)
 POWERSHELL = shutil.which("pwsh") or shutil.which("powershell")
 BOOT = "SCUS_123.45"
 
@@ -427,6 +430,16 @@ class SetupTest(Folder):
         self.assertTrue(other.is_file())
         self.assertIn("--iso", self.run_setup("--no-play", code=1))
 
+    def test_no_one_to_ask_for_the_disc(self):
+        """Windows takes NUL for a terminal: the question is asked and ends at once."""
+        write(self.tmp / "tools/setup.json", json.dumps(GAME))
+        s = setup.Setup(str(self.tmp), None)
+        s.args = s.arguments().parse_args(["--no-play"])
+        with mock.patch.object(sys, "stdin", mock.Mock(isatty=lambda: True)), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch("builtins.input", side_effect=EOFError), self.assertRaises(SystemExit) as e:
+            s.disc_step()
+        self.assertIn("--iso", e.exception.code)
+
     def test_engine_not_reachable(self):
         self.unpack(game_tree("9.9.9", "one\n"))
         self.assertIn("could not be downloaded", self.run_setup("--iso", str(self.iso), code=1))
@@ -590,10 +603,10 @@ class SetupTest(Folder):
         run("copy")
         self.assertEqual(run("check").returncode, 0)
 
-    @unittest.skipUnless(shutil.which("bash"), "no bash")
+    @unittest.skipUnless(BASH, "no bash")
     def test_setup_sh(self):
         self.unpack(game_tree("1.0.0", "one\n"))
-        r = subprocess.run(["bash", str(self.game / "setup.sh"), "--check"], env=self.env, stdout=subprocess.PIPE)
+        r = subprocess.run([BASH, str(self.game / "setup.sh"), "--check"], env=self.env, stdout=subprocess.PIPE)
         self.assertEqual(r.returncode, 10)
 
     @unittest.skipUnless(POWERSHELL, "no PowerShell")
