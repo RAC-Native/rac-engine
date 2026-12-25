@@ -96,6 +96,7 @@ set(RAC_ENGINE_MODULES
     collision # the games' collision queries, one copy (docs/shared-collision.md; opt-in, below)
     moby      # the games' mobys in their lists: the grid, the groups, the places, one copy (docs/shared-moby.md; opt-in, below)
     facade    # stage B (contracts the games implement)
+    kept      # the settings kept with each saved game (docs/kept-settings.md; opt-in, below)
     engine    # stage D (shared game code on the description)
 )
 # The modules a game gets only by naming them in RAC_GAME_MODULES: with RAC_GAME_MODULES unset ("all of them") these are
@@ -114,6 +115,8 @@ set(RAC_ENGINE_NEEDS_profiler_view profiler platform)  # (and the game's imgui t
 set(RAC_ENGINE_NEEDS_vk_safety platform)
 set(RAC_ENGINE_NEEDS_vk profiler vk_safety)
 set(RAC_ENGINE_NEEDS_verify platform)
+list(APPEND RAC_ENGINE_OPT_IN_MODULES kept)
+set(RAC_ENGINE_NEEDS_kept platform)
 set(RAC_ENGINE_NEEDS_ps2 platform)
 if(RAC_KNOB_EE_SESSION)  # (rac1's ee_memory: rac::verify's guard)
     list(APPEND RAC_ENGINE_NEEDS_ps2 verify)

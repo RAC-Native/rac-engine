@@ -36,6 +36,7 @@ modules and who uses them, what is shared and what is not, rendering, sound, mem
 | [a5-gs-movie.md](a5-gs-movie.md) | A5's last groups, `gs` and `movie`: a plan |
 | [camera.md](camera.md) | The shared camera: the first game code meant to live once in the engine |
 | [control-styles.md](control-styles.md) | Movement and aiming styles (Original / Modern) in every game: rac1's modern aim, RAC3's and RAC2's own schemes, the `rac::control` plan |
+| [kept-settings.md](kept-settings.md) | The settings kept with each saved game (`rac::kept`): what is kept, the file beside the save, how a game takes it |
 | [options-menu.md](options-menu.md) | One options structure for every game: a Controls section (controller, style tabs, buttons, mouse, feedback); the display and graphics settings and their file (`rac::settings`) |
 | [bug-fixes.md](bug-fixes.md) | The Bug Fixes page of every game: what belongs there, the rules, the shared switches (`rac/settings/bug_fixes.h`) |
 | [progress.md](progress.md) | The launcher's `progress.json` (module `progress`): the planet played, the ones reached, the time; how a game takes it |
