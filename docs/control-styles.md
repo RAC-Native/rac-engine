@@ -173,6 +173,12 @@ Game-neutral host code, no EE memory, unit-tested (tests/control), like `rac::pa
   frames). Returns the view to draw and the aim ray; asks the game for a wall test and a ray test through callbacks.
 - `remap.h`: the trigger mapping on a PS2 pad word (L2 kept as the aim and hidden from the game where needed, R2 given as
   the game's fire button), only in gameplay, with rac1's rules (not on the hoverboard, quick-select rings take L/R).
+- `quick_tap.h`: Tap Triangle (rac1's option): a short press of the quick select's button takes the item used before
+  (among the last 2 or 3), a hold opens the quick select. `QuickTap` keeps the last items and tells the press from the hold
+  (9 ticks of 1/60 s), for a game that can wait before it opens the wheel (rac1). `RingTap` is for a game that opens it on
+  the press (RAC2, RAC3): the button and the ring stay the game's, and a ring that opened and closed on a short press with
+  nothing chosen is the tap. So a press that belongs to a vendor or a scene is never one, and the ring shows for those
+  few frames.
 - `shot.h`: a shot's direction from a point toward the aim target, turning a direction or a frame onto it (rac1's
   `aim_shot`, `aim_frame_hand`, `aim_angles`).
 - `feel.h`: the event pulses and the DualSense trigger / light bar choices of rac1's `vibration.cpp` (the device side is

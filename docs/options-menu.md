@@ -79,3 +79,46 @@ Options
 
 The Controller row is the pad thread's (rac1 #203 put it in Controls > Controller): M1 keeps it where it is, as the first
 entry.
+
+## 6. Display and Graphics: the settings and their file (module `settings`)
+
+Status: built 2026-12-24 (`src/rac/settings/graphics.h`, tests/settings; opt-in). Deadlocked is the first game to take it; RAC1,
+RAC2 and RAC3 keep their own readers until each moves. It holds values only: which rows there are, what they can be, their
+defaults, and the preferences file. The rows' words and their drawing stay the games' for now.
+
+The keys and values are those of RAC1's `graphics_options.txt`, which RAC3 shares, one `key value` a line:
+
+| key | values | default |
+|---|---|---|
+| `display` | 0 window, 1 fullscreen | 0 |
+| `monitor` | the monitor's name, empty the primary | empty |
+| `window` | width height, 320x240 .. 16384x16384 | 960 720 |
+| `vsync` | 0, 1 | 1 |
+| `fps_cap` | 30, 60, 120, 144, 240, 0 unlimited | 60 |
+| `focus_pause` | 0, 1 | 0 |
+| `render_scale` | what the game's `Scale` counts: percent of the window's resolution (50 .. 200), the same with 0 for the PS2's own, or 1 .. 4 times the PS2's own | 0 |
+| `aspect` | 0 the game's own 4:3, 1 16:9, 2 the window's shape, 3 21:9 | 0 |
+| `fit` | 0 black bars, 1 stretched | 0 |
+| `hud` | 0 the original's box, 1 16:9, 2 21:9, 3 32:9, 4 the picture's width | 0 |
+| `fov` | percent, 75 .. 150 | 100 |
+| `lod` | 0 Original .. 4 Maximum | 0 |
+| `texture_detail` | 0 full, 1 the PS2's | 0 |
+| `graphics` | 0 Original, 1 Enhanced | 0 |
+| `ambient_occlusion` | 0 Off .. 10 (`kAoNames`) | 0 |
+| `ao_intensity` | percent, 25 .. 125 | 75 |
+
+- **What is in it**: the rows at least three games have. The others (RAC1's grass, the shadows, the languages) stay each game's,
+  in the same file: `Preferences::own` holds every line the engine does not know, in its order, and writes it back. So a row
+  a newer build wrote is not lost either.
+- **A game's part** (`Game`): its defaults, its rows, what its render scale counts, the shapes it has, and `old_line`, which reads
+  the lines of its older files whose words or numbers differ. The engine knows no game's old spelling.
+- **A bad file** never stops a game: a number out of its list moves to the nearest, a line that makes no sense leaves the default.
+  The file is written whole through a temporary one; its comments are not kept, but for the game's first line.
+
+What each game's move takes (tests/settings reads a file of each):
+
+| game | its file today | `old_line` |
+|---|---|---|
+| Deadlocked | `graphics.txt`, key value, words | `display window\|fullscreen`, `widescreen off\|auto\|16:9\|21:9` (now `aspect`) |
+| RAC1, RAC3 | `graphics_options.txt`, the format above | none for these rows; `lighting` without `graphics` (before the switch) is theirs to read. RAC3 keeps `focus_pause` in `advanced_options.txt` |
+| RAC2 | `settings.ini`, `key=value` (read too) | `fullscreen`, `screen`, and four rows with its own numbers: `fps_cap` and `hud` by their place in its lists, `lod` in percent, `ambient_occlusion` in its own order |

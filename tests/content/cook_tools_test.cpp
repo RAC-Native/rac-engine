@@ -67,6 +67,7 @@ int main(int argc, char** argv) {
     }
     put(root / "src.mrpt", mrpt);
     const std::string py = rac::platform::python_program();
+    if (rac::platform::run_quiet({py, "-c", "pass"}) != 0) return std::printf("cook_tools: no Python here\n"), 77;
     CHECK(rac::platform::run_quiet({py, (tools / "cook" / "textures.py").string(), "export", (root / "src.mrpt").string(),
                                     (mod / "textures" / "wall").string()}) == 0);
     // a glTF of one triangle (its buffer a data URI), y up

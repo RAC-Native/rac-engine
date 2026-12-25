@@ -36,7 +36,10 @@ modules and who uses them, what is shared and what is not, rendering, sound, mem
 | [a5-gs-movie.md](a5-gs-movie.md) | A5's last groups, `gs` and `movie`: a plan |
 | [camera.md](camera.md) | The shared camera: the first game code meant to live once in the engine |
 | [control-styles.md](control-styles.md) | Movement and aiming styles (Original / Modern) in every game: rac1's modern aim, RAC3's and RAC2's own schemes, the `rac::control` plan |
-| [options-menu.md](options-menu.md) | One options structure for every game: a Controls section (controller, style tabs, buttons, mouse, feedback) |
+| [options-menu.md](options-menu.md) | One options structure for every game: a Controls section (controller, style tabs, buttons, mouse, feedback); the display and graphics settings and their file (`rac::settings`) |
+| [bug-fixes.md](bug-fixes.md) | The Bug Fixes page of every game: what belongs there, the rules, the shared switches (`rac/settings/bug_fixes.h`) |
+| [progress.md](progress.md) | The launcher's `progress.json` (module `progress`): the planet played, the ones reached, the time; how a game takes it |
+| [audio-output.md](audio-output.md) | The sound between the mirror and the device: Speakers (5.1, 7.1), the high precision mix, the device's queue; how a game takes them |
 | [menu-pointer.md](menu-pointer.md) | The mouse in the games' own menus (`rac::ui`): items, pointer, capture, cursor; rac1 first |
 | [profiler-lanes.md](profiler-lanes.md) | The profiler with lanes (DESIGN 12.8, 12.9) |
 | [gpu-device.md](gpu-device.md) | The GPU device facade (DESIGN 12.2) and its Vulkan device |
@@ -65,10 +68,14 @@ modules and who uses them, what is shared and what is not, rendering, sound, mem
 |----------|----------------|
 | [ps2-card.md](ps2-card.md) | PS2 memory cards as files (module `ps2_card`): images, PCSX2's folder cards, a game's saves imported and exported |
 | [modding.md](modding.md) | How the engine loads content that is not the disc's: mods, levels, the SDK, the editor's design |
+| [mods-menu.md](mods-menu.md) | The mods folder, the player's choices and the Mods page (`rac::mods`): what a game does to have them |
 | [`sdk/README.md`](../sdk/README.md) | What a mod's code is written against: the per-game profiles |
+| [other-games.md](other-games.md) | One game's content in another: finding the installed games and their discs, what differs, how something is asked for and kept |
+| [setup.md](setup.md) | The setup and the updates the games share (`tools/rac_setup`): what they do, what a game has, moving a game over |
 | [codegen.md](codegen.md) | The code generators the games share (`tools/codegen`): one body for the levels' functions and the rest |
 | [skins.md](skins.md) | Skins for all four games' heroes, per player and online: design, plan, `rac::skin` (S1) |
 | [fur.md](fur.md) | Short fur over a skinned model: how it is drawn, the groom, what a game does (`rac::fur`) |
+| [glyphs.md](glyphs.md) | The games' lettering and pad buttons at the output's resolution, from our own outlines (`rac::glyphs`) |
 
 ## How these documents are kept
 

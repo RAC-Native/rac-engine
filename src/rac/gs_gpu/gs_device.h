@@ -7,6 +7,8 @@
 #pragma once
 
 #include <rac/gs_gpu/gs_hooks.h>  // (RAC_GS_GPU_MRP, and with it the game's MRP types)
+#include <rac/look/cascades.h>
+#include <rac/look/rays.h>
 
 #include <cstdint>
 #include <string>
@@ -60,6 +62,9 @@ constexpr std::uint32_t kGsPipeSimple = 1u << 23;  // gs_simple.frag (with kGsPi
 // (caps().ao_marks) a moby's pixels marked in the MRP depth's stencil (bit 0), where it passes the depth test: the occlusion keeps
 // only GsAo::moby of itself there (rac1's mrp_lighting_ao_moby_mark: a character's own arms and body read as creases)
 constexpr std::uint32_t kGsPipeMoby = 1u << 25;
+// (caps().shadows, set_sun_shadows on) a solid draw of the MRP's 3D, one that tests and writes the depth: drawn as ever, and noted by the
+// device, which draws it again into the sun's maps at the next sun_shadows. Not a part of the pipeline: the device takes it off the key
+constexpr std::uint32_t kGsPipeCast = 1u << 26;
 
 // (the numbers Vulkan's: a device maps them to its own)
 enum GsBlendOp : std::uint32_t { kGsAdd = 0, kGsSubtract = 1, kGsReverseSubtract = 2 };
@@ -86,6 +91,26 @@ struct GsAo {
     float radius = 2.5f, strength = 2.1f, bias = 0.3f, bounce = 0.0f;
     bool show = false;  // (testing, RAC2_AO_SHOW: the occlusion itself written over the target, grey)
     float moby = 1.0f;  // (caps().ao_marks) the share of the occlusion the mobys' pixels keep; 1: all, the stencil not read
+};
+
+// (the MRP's sun shadows and rays, docs/graphics.md) the region of a target its 3D fills and that 3D's view: a pixel (x, y) of depth d is
+// at eye + (depth / d) * (right * (x - cx) / fx + down * (y - cy) / fy + ahead), world units; the sky's depth is at most `sky`
+struct GsLookView {
+    std::uint32_t w = 0, h = 0;
+    float cx = 0, cy = 0, fx = 1, fy = 1, depth = 0.0078125f, sky = 0;
+    float right[3] = {}, down[3] = {}, ahead[3] = {}, eye[3] = {};
+};
+struct GsRays {
+    GsLookView view;
+    look::RaysPass pass;  // (uSun: y down the picture)
+};
+struct GsShadows {
+    GsLookView view;
+    look::Cascade at[look::kCascades];
+    int texels = 2048;     // a layer's side
+    scene::Vec3 to;        // toward the sun
+    float weight = 0, strength = 0, key[3] = {}, away = 0;
+    float fog_near = 0, fog_far = 0, clear_near = 1, clear_far = 1;
 };
 
 struct GsRect {
@@ -151,6 +176,8 @@ struct GsCaps {
     bool instanced = false;   // draw_instanced, kGsPipeInst (the MRP's ties and shrubs: RAC2_MRP_TIE_INST)
     bool ao = false;          // ambient_occlusion
     bool ao_marks = false;    // kGsPipeMoby: the MRP depth has a stencil, the mobys' pixels marked in it, GsAo::moby read
+    bool rays = false;         // sun_rays
+    bool shadows = false;      // sun_shadows, kGsPipeCast
     bool cell_vertex = false;  // (the MRP's 2D) a glyph cell in the vertices' fog (gs_main.glsl's v_cell) and the crisp filter: GsPush::filter bits 30, 31
     bool present_view = false;  // an MrpTarget image published as the picture, its top rows (GpuPicture::v1): the window's renderer samples only those
 };
@@ -264,6 +291,12 @@ public:
     // The ambient occlusion (docs/mrp-ao.md: MXAO) over a target's 3D from its depth (an MrpDepth): the target's pixels multiplied;
     // outside a rendering. False: not drawn
     virtual bool ambient_occlusion(GsImage*, GsImage*, const GsAo&) { return false; }
+    // The sun's shadows (caps().shadows; rac/look/shadow_glsl.h): the draws with kGsPipeCast since the last call or casters_forget, drawn
+    // into the maps, then the target's pixels multiplied by what they leave; its rays (caps().rays; rac/look/glsl.h) added. Both over
+    // a target from its depth (an MrpDepth), outside a rendering. False: not drawn
+    virtual bool sun_shadows(GsImage*, GsImage*, const GsShadows&) { return false; }
+    virtual void casters_forget() {}
+    virtual bool sun_rays(GsImage*, GsImage*, const GsRays&) { return false; }
     virtual void present_begin(GsImage*, bool) {}
     virtual void present_end(GsImage*) {}
     // (RAC2_GPU_PASSES: the GPU's time by rendering instance and kind) a segment of work begun (0: ended), inside a rendering

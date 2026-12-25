@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <string>
 
 namespace hi = rac::host_input;
 
@@ -41,6 +43,22 @@ int main(int argc, char** argv) {
     stuck_pad.pad_present = true;
     stuck_pad.pad_buttons[hi::PAD_A] = true;  // (a pad gone silent while Cross was held)
     stuck_mouse.mouse_buttons[hi::MOUSE_5] = true;
+
+    {  // a controls file that is there but cannot be read is not written over; one that is not there is made
+        const std::filesystem::path dir = std::filesystem::path(argv[1]) / "files";
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+        const std::string made = (dir / "made.txt").string(), held = (dir / "held.txt").string();
+        hi::load_or_create(made);
+        std::ofstream(held) << "# mine\n";
+        std::filesystem::permissions(held, std::filesystem::perms::none);
+        if (!std::ifstream(held)) hi::load_or_create(held);  // (root reads it all the same)
+        std::filesystem::permissions(held, std::filesystem::perms::owner_all);
+        std::string line;
+        std::getline(std::ifstream(held) >> std::ws, line);
+        check(std::filesystem::file_size(made) > 100, "no controls file: the defaults written");
+        check(line == "# mine", "a controls file that cannot be read: left as it is");
+    }
 
     for (const int m : {hi::MOUSE_4, hi::MOUSE_5}) {  // pressed and let go, as anyone does
         hi::Bindings b = hi::default_bindings();
@@ -106,6 +124,28 @@ int main(int argc, char** argv) {
         hi::to_packet(hi::compute(hi::default_bindings(), st), p);
         const std::uint8_t want[6] = {0xff, 0xbf, 0x7f, 0x7f, 0xbf, 0x7f};
         check(std::memcmp(p, want, 6) == 0, "the packet");
+    }
+    {  // a stick on the keyboard: its four directions bound together, or none of them when it is cancelled part way
+        int stick = 0;
+        while (hi::remap_row(stick).count != 4) ++stick;
+        const int keys[] = {hi::KEY_Z, hi::KEY_Z, hi::KEY_SPACE, hi::KEY_Z - 1};  // (the same key twice: it changes place)
+        for (const int pressed : {0, 1, 3, 4}) {
+            const hi::Bindings before = hi::default_bindings();
+            hi::Bindings b = before, want = before;
+            for (int k = 0; k < 4 && pressed == 4; ++k) hi::rebind(want, hi::remap_row(stick).controls[k], kbm, {hi::InputKind::kKey, keys[k], 1}, nullptr);
+            hi::Remapper r;
+            r.begin(stick, kbm);
+            r.frame(b, idle);
+            for (int k = 0; k < pressed; ++k) {
+                hi::HostState s;
+                s.keys[static_cast<std::size_t>(keys[k])] = true;
+                r.frame(b, s);
+                r.frame(b, idle);
+            }
+            if (pressed < 4) r.cancel();
+            check(r.take_result(nullptr) == (pressed < 4 ? hi::Remapper::Result::kCancelled : hi::Remapper::Result::kDone) && hi::bindings_to_text(b) == hi::bindings_to_text(want),
+                  pressed < 4 ? "a stick cancelled part way: its keys as they were" : "a stick's four keys bound");
+        }
     }
     {  // a game's own defaults and words, through the file
         const std::string file = (std::filesystem::path(argv[1]) / "controls" / "controls.txt").string();

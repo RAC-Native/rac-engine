@@ -403,7 +403,14 @@ private:
     // mip_textures' base when it is one (the caller's p.tex)
     std::shared_ptr<const TexImage> absent_level(const std::shared_ptr<const TexImage>& next, uint64_t tex0, uint64_t texa);
     std::shared_ptr<const TexImage> level_texture(const DrawState& s, int level, int mxl);
-    std::unordered_map<std::pair<uint64_t, uint64_t>, std::shared_ptr<const TexImage>, TexKeyHash> absent_;
+    // (an entry of an image decoded again is never asked for again, its id gone: past the budget the least recently used half dropped)
+    struct AbsentPic {
+        std::shared_ptr<const TexImage> img;
+        uint64_t last = 0;  // (absent_uses_ at its last use)
+    };
+    std::unordered_map<std::pair<uint64_t, uint64_t>, AbsentPic, TexKeyHash> absent_;
+    uint64_t absent_px_ = 0, absent_uses_ = 0;  // texels held by absent_; its lookups
+    void absent_trim();
     std::shared_ptr<const TexImage> absent_base_;
     bool absent_on_ = false;
     // decodes by content: (TEX0 without CLD, TEXA, a hash of the bytes they read) -> image
@@ -421,6 +428,7 @@ private:
     TexMutex tex_mu_;
     uint64_t tex_snaps_px_ = 0;  // texels held by tex_snaps_ (an image two of them hold counted twice)
     void snap_take(TexSnap& s, std::shared_ptr<const TexImage> img);
+    void snaps_trim();
     uint64_t tex_content_px_ = 0;  // texels held by tex_content_
     uint64_t content_key(uint64_t tex0, uint64_t texa, const uint32_t lo[2], const uint32_t hi[2]) const;  // 0: too wide to hash
     void content_put(uint64_t key, const std::shared_ptr<const TexImage>& img);

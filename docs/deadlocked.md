@@ -144,6 +144,14 @@ of `rdtsc`. The engine's `vu0.cpp` already has the portable clock (`prof_ticks`,
 port's tools. They stay in the game, or join the engine later as `<PREFIX>` options if another game wants them. Nothing to join
 now. The self-check (`DL_VU_SELFCHECK`) is game code in both ports.
 
+**The pieces its port still carried (2026-12-24).** Its `docs/engine-needs.md` listed four more; `tests/ps2/forms/run.sh` checks
+each with no game data, on x86-64 and AArch64 (qemu):
+
+- `RAC_KNOB_MOVIE_CLOSE_FADE` (unset 0): a movie closed in mid-sound fades its next 5 ms to 0 instead of cutting them (a click).
+- The GS replica (`gs_emu/rac3`) builds on AArch64: `t8_run_simd` over the game's sse2neon, scalar on any other CPU. No knob.
+- `RAC_KNOB_VU1_PROGRAM_MEMO` (unset 0): `vu1::program_in` keeps its answer until the micro memory is written (`vu1.h`).
+- PMADDH (MMI2 0x10) and PINTEH (MMI3 0x0a), under `RAC_KNOB_EE_MMI_HALF`.
+
 ## 9. The co-op and more than two players (2026-12-11: what is known, what to measure)
 
 The user's goal (2026-12-11): Deadlocked's story co-op playable online as well as in split screen, and if possible with more

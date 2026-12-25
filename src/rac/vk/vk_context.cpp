@@ -242,7 +242,8 @@ struct Context {
     uint64_t stat_begins = 0, stat_begin_barriers = 0;
     bool has_compression_control = false;  // (M57, VK_EXT_image_compression_control: create_image_uncompressed)
     bool has_anisotropy = false;    // (samplerAnisotropy: without it every sampler is isotropic)
-    bool device_lost = false;       // (VK_ERROR_DEVICE_LOST seen: said once in the log)
+    bool device_lost = false;       // (VK_ERROR_DEVICE_LOST seen, or `refused`: said once in the log)
+    bool refused = false;           // (the driver refused a submit twice: nothing submitted, acquired or presented any more; submit_work)
     // (Water Reflections' RT values) the device's acceleration structures and ray queries, turned on when present (with
     // bufferDeviceAddress, deferred host operations, non-uniform sampled-image indexing) unless <PREFIX>RT=0; the pipelines' 2x2 shading rate
     bool rt_asked = false, rt_on = false, has_shading_rate = false;
@@ -277,7 +278,7 @@ bool fail(InitFailure why, std::string text) {
 
 // orig: (host) testing: <PREFIX>VK_FAIL=<word>[,<word>...] holds `word` (fake failures, the games' docs/vulkan.md#when-vulkan-cannot-start):
 // loader (no loader), check (every device fails the check), first (the best-scored device fails it), lost (a lost device at
-// the 120th frame); crash is the safety net's (rac/vk/vk_safety.cpp)
+// the 120th frame), refused (every submit refused from the 120th frame on); crash is the safety net's (rac/vk/vk_safety.cpp)
 bool fake_failure(const char* word) {
     const char* e = std::getenv(RAC_ENV("VK_FAIL"));
     if (e == nullptr) return false;
@@ -1140,6 +1141,34 @@ void check_lost(VkResult r, const char* where) {
     std::fprintf(stderr, "[vk] the graphics driver stopped the GPU's work (VK_ERROR_DEVICE_LOST, at %s): nothing more can be drawn. "
                          "Restart the game: the next start is on OpenGL (" RAC_GAME_RENDERER_ROW ": Vulkan to try it again)\n", where);
     if (g_lost_hook != nullptr) g_lost_hook(where);
+}
+
+// orig: (host) vkQueueSubmit, every submit's. A submit the driver refuses (VK_ERROR_OUT_OF_DEVICE_MEMORY, VK_ERROR_OUT_OF_HOST_MEMORY)
+// signals no fence and no semaphore: a wait for them never ends. So it is tried once more with the queue empty (what the work before it
+// held is the driver's again, and a refused submit has changed nothing); refused again, the drawing ends as with a lost device: said
+// once, the hook called, and from there no submit, no image acquired, no present, no wait for a frame's fence. The queue is empty then,
+// so what the frames held can be freed.
+void submit_work(const VkSubmitInfo& si, VkFence fence, const char* where) {
+    if (g_ctx.refused) return;
+    static const bool fake = fake_failure("refused");
+    const auto submit = [&] { return fake && g_ctx.frame_num >= 120 ? VK_ERROR_OUT_OF_DEVICE_MEMORY : vkQueueSubmit(g_ctx.queue, 1, &si, fence); };
+    VkResult r = submit();
+    if (r != VK_SUCCESS && r != VK_ERROR_DEVICE_LOST) {
+        std::fprintf(stderr, "[vk] the graphics driver refused %s (VkResult %d): tried once more\n", where, static_cast<int>(r));
+        vkQueueWaitIdle(g_ctx.queue);
+        r = submit();
+    }
+    if (r == VK_SUCCESS || r == VK_ERROR_DEVICE_LOST) {
+        check_lost(r, where);
+        return;
+    }
+    g_ctx.refused = true;
+    if (g_ctx.device_lost) return;
+    g_ctx.device_lost = true;
+    std::fprintf(stderr, "[vk] the graphics driver refused %s again (VkResult %d%s): nothing more can be drawn. "
+                         "Restart the game: the next start is on OpenGL (" RAC_GAME_RENDERER_ROW ": Vulkan to try it again)\n", where, static_cast<int>(r),
+                 r == VK_ERROR_OUT_OF_DEVICE_MEMORY ? ", out of video memory" : r == VK_ERROR_OUT_OF_HOST_MEMORY ? ", out of memory" : "");
+    if (g_lost_hook != nullptr) g_lost_hook((std::string("refused: ") + where).c_str());
 }
 
 }  // namespace
@@ -2058,7 +2087,7 @@ static void begin_frame_on(bool view, int win_w, int win_h, float clear_r, float
         // blocks: the profiler's Present stage, a wait)
         RAC_PROF_ZONE(kPresent);
         const auto fw0 = std::chrono::steady_clock::now();
-        check_lost(vkWaitForFences(g_ctx.device, 1, &f.in_flight, VK_TRUE, UINT64_MAX), "the frame's fence");
+        if (!g_ctx.refused) check_lost(vkWaitForFences(g_ctx.device, 1, &f.in_flight, VK_TRUE, UINT64_MAX), "the frame's fence");
         g_ctx.last_fence_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fw0).count();
     }
     if (g_ctx.frame_ts[g_ctx.frame_idx] && g_ctx.frame_pool != VK_NULL_HANDLE) {  // (the slot's last frame: its GPU time)
@@ -2084,7 +2113,7 @@ static void begin_frame_on(bool view, int win_w, int win_h, float clear_r, float
     f.active_pool_idx = 0;
 
     g_ctx.swap_image_acquired = false;
-    if (!view && !g_ctx.headless && g_ctx.surface != VK_NULL_HANDLE) {
+    if (!view && !g_ctx.headless && !g_ctx.refused && g_ctx.surface != VK_NULL_HANDLE) {
         if (g_ctx.swapchain == VK_NULL_HANDLE || g_ctx.swapchain_dirty || win_w != g_ctx.swap_w || win_h != g_ctx.swap_h) {
             recreate_swapchain(win_w, win_h);
         }
@@ -2293,10 +2322,10 @@ void end_frame() {
         si.signalSemaphoreCount = 1;
         si.pSignalSemaphores = &finished;
     }
-    check_lost(vkQueueSubmit(g_ctx.queue, 1, &si, f.in_flight), "the frame's vkQueueSubmit");
+    submit_work(si, f.in_flight, "the frame's vkQueueSubmit");
     if (g_ctx.frame_num == 120 && fake_failure("lost")) check_lost(VK_ERROR_DEVICE_LOST, RAC_ENV("VK_FAIL") "=lost, a test");
 
-    if (g_ctx.swap_image_acquired) {
+    if (g_ctx.swap_image_acquired && !g_ctx.refused) {  // (refused: `finished` is never signalled)
         VkPresentInfoKHR pi{};
         pi.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
         pi.waitSemaphoreCount = 1;
@@ -2336,7 +2365,7 @@ void flush_cmd() {
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     si.commandBufferCount = 1;
     si.pCommandBuffers = &g_ctx.cmd;
-    check_lost(vkQueueSubmit(g_ctx.queue, 1, &si, VK_NULL_HANDLE), "vkQueueSubmit");
+    submit_work(si, VK_NULL_HANDLE, "vkQueueSubmit");
     vkQueueWaitIdle(g_ctx.queue);
 
     vkResetCommandBuffer(g_ctx.cmd, 0);
@@ -2365,7 +2394,7 @@ void submit_split_fenced(VkFence fence) {
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     si.commandBufferCount = 1;
     si.pCommandBuffers = &g_ctx.cmd;
-    check_lost(vkQueueSubmit(g_ctx.queue, 1, &si, fence), "a frame part's vkQueueSubmit");
+    submit_work(si, fence, "a frame part's vkQueueSubmit");
     FrameData& f = g_ctx.frames[g_ctx.frame_idx];
     if (f.split_used == f.split_cmds.size()) {
         VkCommandBufferAllocateInfo cbai{};
@@ -2486,8 +2515,8 @@ void batch_submit(bool wait, FrameData* f) {
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     si.commandBufferCount = 1;
     si.pCommandBuffers = &q.cmd;
-    check_lost(vkQueueSubmit(g_ctx.queue, 1, &si, q.fence), "an upload's vkQueueSubmit");
-    q.busy = true;
+    submit_work(si, q.fence, "an upload's vkQueueSubmit");
+    q.busy = !g_ctx.refused;
     if (wait || f == nullptr) {
         imm_settle();
         for (GpuBuffer& b : g_ctx.batch_stage) destroy_buffer_raw(b);
@@ -3442,7 +3471,7 @@ bool read_image_region_fenced(GpuImage& src, VkImageAspectFlags aspect, int x, i
     transition_image(cb, src, old_layout == VK_IMAGE_LAYOUT_UNDEFINED ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : old_layout);
     submit_split_fenced(fr.fence);
     fr.bytes = bytes;
-    fr.pending = true;
+    fr.pending = !g_ctx.refused;
     return true;
 }
 void read_fenced_wait(FencedRead& fr) {

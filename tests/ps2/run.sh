@@ -25,4 +25,17 @@ echo "# the memory card"
 mkdir "$W/card" "$W/other"
 $CXX $F -I"$W" -DRAC_PS2_NS=t "$here/memcard_test.cpp" "$E/rac/ps2/memcard.cpp" "$E/rac/ps2/ee_memory.cpp" "$here/stubs.cpp" -ldl -o "$W/mc" &&
     "$W/mc" "$W" 2>"$W/err" || { bad=1; grep -vE '^\[EE Memory\]' "$W/err" | head -12; }
+echo "# the texture snapshots' bound (the form of rac3's GS)"
+G=$E/rac/ps2/forms
+if $CXX $F -march=x86-64-v3 -I"$W" -I"$G/gs_emu/rac3" -I"$G/vu1/rac3" -I"$G/ee_hw/rac3" -DRAC_PS2_NS=t "$here/gs_tex_snaps_test.cpp" "$G/gs_emu/rac3/gs_emu.cpp" \
+    "$E/rac/ps2/ee_memory.cpp" "$here/stubs.cpp" -ldl -lpthread -o "$W/snaps"; then
+    for limits in 16:64 1000:1 65536:512; do  # (snapshots:MB; the last the default)
+        RAC9_TEX_SNAPS=${limits%:*} RAC9_TEX_SNAPS_MB=${limits#*:} RAC9_TEX_ABSENT_PX=32768 "$W/snaps" 2>"$W/err" || { bad=1; grep -vE '^\[EE Memory\]' "$W/err" | head -12; }
+    done
+else bad=1; fi
+echo "# the program ending during a movie"
+if av=$(pkg-config --cflags --libs libavcodec libavutil 2>/dev/null); then
+    $CXX $F -I"$W" -DRAC_PS2_NS=t -DRAC_PS2_ENV_PREFIX='"RAC9_"' -DRAC_PS2_MOVIE_AVCODEC=1 "$here/movie_exit_test.cpp" "$E/rac/ps2/movie_hw.cpp" -pthread $av -o "$W/movie" &&
+        "$W/movie" 2>"$W/err" || { bad=1; head -20 "$W/err"; }
+else echo "not checked: no libavcodec here"; fi
 exit $bad
