@@ -74,6 +74,12 @@ int main() {
         check(line("material moby 12 tex 1 metal 1 0.4  leather 0.42").hide_rough < 0.0f, "both numbers or none");
         const Surface both = line("material moby 12 tex 1 metal 1 0.4  pixel 0.2 1  leather 0.42 0.9");
         check(both.px_rough == 0.2f && both.hide_rough < 0.0f, "\"pixel\" wins");
+        for (Surface s : {L[6], line("material moby 12 tex 1 metal 1 0.4  pixel 0.2 1 0.5")}) {  // (the menu's type turned from metal to puddle)
+            s.type = MAT_PUDDLE, s.p[0] = 0.4f, s.p[1] = 0.3f, s.p[2] = 0.6f;
+            fill_material_table({s}, low, t);
+            check(is(t.mat[1], 0.4f, 0.3f, 0.6f, 0), "another type keeps its own numbers");
+            check(format(s) == "material moby 12 tex 1 puddle 0.4 0.3 0.6", "and is written without the metal's");
+        }
     }
     fill_material_table({L[0]}, low, t);
     check(t.mat[0][0] == 0.0f, "no material: Surface Detail 0 in the shaders");

@@ -268,10 +268,10 @@ std::string line_of(const Surface& s) {
     const MatParam* mp = material_params(s.type);
     for (int i = 0; i < 3; ++i)
         if (mp[i].name != nullptr) out += fmt(" %g", d(s.p[i]));
-    if (s.px_rough >= 0.0f) {
+    if (s.type == MAT_METAL && s.px_rough >= 0.0f) {  // (a line turned into another type keeps its numbers: not written)
         out += fmt("  pixel %g %g", d(s.px_rough), d(s.px_strength));
         if (s.px_coat > 0.0f) out += fmt(" %g", d(s.px_coat));
-    } else if (s.hide_rough >= 0.0f) {
+    } else if (s.type == MAT_METAL && s.hide_rough >= 0.0f) {
         out += fmt("  leather %g %g", d(s.hide_rough), d(s.hide_strength));
     }
     if (s.glow > 0.0f && s.type != MAT_LAVA) out += fmt("  glow %.2f %.2f", d(s.glow), d(s.glow_threshold));

@@ -423,7 +423,7 @@ vec3 sm_material(vec3 lit, vec3 orig, vec3 tex, vec3 light, uint s, int ty) {
             vec3 slope = (dFdx(h) * rx + dFdy(h) * ry) * (sign(det) / max(abs(det), 1e-12));
             hide *= 1.0 - smoothstep(5.0, 14.0, length(slope));
             vec3 Nh = normalize(N - 0.03 * hide * slope);
-            float Fh = 0.06 + 0.6 * pow(1.0 - max(dot(Nh, V), 0.0), 4.0);
+            float Fh = 0.06 + 0.6 * pow(1.0 - clamp(dot(Nh, V), 0.0, 1.0), 4.0);
             return mix(c, lit + m.w * (sm_spec(Nh, V, -m.z, vec3(0.08)) + sm_env(reflect(-V, Nh), -m.z) * L * (Fh * mix(0.5, 1.0, sun))), hide);
         }
         /* (c 1: a line's pixel metal, on the smooth normal) what a polished metal mirrors: the sky, brightest toward the horizon, over
