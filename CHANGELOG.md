@@ -5,7 +5,11 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
-## Next
+## 0.1.29 (2026-12-25)
+
+0.1.27's network fixes brought back into dev, Direct3D 12's faster draws, the look's leather, glass and shared material slots,
+and textures held once in the GS replica. Checked with the engine's tests, RAC1's and RAC3's short runs; RAC2 with the engine's
+tests only.
 
 - **net**: 0.1.27 (below), a release made beside dev, is merged. 0.1.28 was made without it.
 - **vk** (Direct3D 12, `RAC_D3D12`): less work for the CPU at each draw: a descriptor set keeps its table, and root parameters, push
