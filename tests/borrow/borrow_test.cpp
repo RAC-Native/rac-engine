@@ -2,6 +2,7 @@
 // where and how that game keeps it. borrow_test <scratch dir>
 #include <rac/borrow/borrow.h>
 #include <rac/formats/mrp_textures.h>
+#include <rac/formats/sound_bank.h>
 #include <rac/platform/platform.h>
 
 #include "made_disc.h"
@@ -127,8 +128,84 @@ Bytes level_file(std::uint32_t index_pair, std::uint32_t gs_pair, std::uint32_t 
     return file;
 }
 
+// ---- sounds. Blocks of the SPU2's: `n` of them, the last one ending the sample (and going back to the first, `loops`)
+Bytes blocks(std::size_t n, unsigned seed, bool loops) {
+    Bytes b(16 * n);
+    for (std::size_t i = 0; i < n; ++i) {
+        b[16 * i] = static_cast<std::uint8_t>((i % 5) << 4 | 6);
+        for (std::size_t k = 2; k < 16; ++k) b[16 * i + k] = static_cast<std::uint8_t>(i * 31 + k * 17 + seed);
+    }
+    if (loops) b[1] = 4;
+    b[16 * n - 15] = loops ? 3 : 1;
+    return b;
+}
+void put16(Bytes& b, std::size_t at, std::uint32_t v) {
+    b[at] = static_cast<std::uint8_t>(v);
+    b[at + 1] = static_cast<std::uint8_t>(v >> 8);
+}
+// A bank of version 1 (the first two games) or later: samples of 3 blocks at 0 (loops) and of 2 at 0x30. Its sounds: 0 plays the second one
+// after a step that is no tone, 1 the first, 2 both, 3 nothing. The note of the first is 60 (44100 Hz), of the second -72 (24000)
+Bytes bank_file(std::uint32_t version, unsigned seed) {
+    struct Step {
+        int tone;  // -1: none
+    };
+    const std::vector<std::vector<Step>> sounds{{{-1}, {1}}, {{0}}, {{0}, {1}}, {}};
+    const std::size_t step = version == 1 ? 0x28 : 8, first = 0x40 + 12 * sounds.size(), tones = first + 5 * step;
+    Bytes b(tones + (version == 1 ? 0 : 2 * 0x18));
+    std::memcpy(b.data(), "SBlk", 4);
+    put32(b, 4, version);
+    put16(b, 0x16, static_cast<std::uint32_t>(sounds.size()));
+    put16(b, 0x18, 5);
+    put16(b, 0x1a, 2);
+    put32(b, 0x1c, 0x40);
+    put32(b, 0x20, static_cast<std::uint32_t>(first));
+    if (version != 1) put32(b, 0x34, static_cast<std::uint32_t>(tones));
+    const auto tone = [&](std::size_t at, int which) {
+        b[at + 1] = 127;
+        b[at + 2] = static_cast<std::uint8_t>(which == 0 ? 60 : -72);
+        b[at + 7] = 127;
+        put16(b, at + 10, 0x80ff);
+        put16(b, at + 12, which == 0 ? 0x1fc0 : 0x1fc1);
+        put32(b, at + 16, which == 0 ? 0 : 0x30);
+    };
+    if (version != 1) tone(tones, 0), tone(tones + 0x18, 1);
+    std::size_t n = 0;
+    for (std::size_t s = 0; s < sounds.size(); ++s) {
+        const std::size_t row = 0x40 + 12 * s;
+        b[row] = 127;
+        b[row + 4] = static_cast<std::uint8_t>(sounds[s].size());
+        put32(b, row + 8, static_cast<std::uint32_t>(n * step));
+        for (const Step& x : sounds[s]) {
+            const std::size_t at = first + step * n++;
+            const std::uint32_t kind = x.tone < 0 ? 20 : x.tone == 0 ? 1 : 9;
+            if (version == 1) {
+                put32(b, at, kind);
+                if (x.tone >= 0) tone(at + 8, x.tone);
+            } else {
+                put32(b, at, kind << 24 | (x.tone < 0 ? 0 : static_cast<std::uint32_t>(x.tone) * 0x18));
+            }
+        }
+    }
+    Bytes wave = blocks(3, seed, true);
+    const Bytes other = blocks(2, seed + 1, false);
+    wave.insert(wave.end(), other.begin(), other.end());
+    Bytes file(0x18);
+    put32(file, 0, 1);
+    put32(file, 4, 2);
+    put32(file, 8, 0x18);
+    put32(file, 12, static_cast<std::uint32_t>(b.size()));
+    put32(file, 16, static_cast<std::uint32_t>(0x18 + b.size()));
+    put32(file, 20, static_cast<std::uint32_t>(wave.size()));
+    file.insert(file.end(), b.begin(), b.end());
+    file.insert(file.end(), wave.begin(), wave.end());
+    return file;
+}
+bool is_sound(const formats::Vag& v, unsigned seed) {
+    return v.rate == 44100 && v.adsr1 == 0x80ff && v.adsr2 == 0x1fc0 && v.adpcm == blocks(3, seed, true);
+}
+
 constexpr int kLevel = 5;
-constexpr std::size_t kHead = 2000, kData = 2010;  // sectors
+constexpr std::size_t kHead = 2000, kData = 2010, kBank = 1990;  // sectors
 struct Made {
     Game game;
     const char* boot;
@@ -141,7 +218,12 @@ made::Disc disc_of(Game g, unsigned seed, std::size_t row = 0x28c8 + 8 * kLevel,
     made::Disc d(kMade[static_cast<std::size_t>(g) - 1].boot, version);
     Bytes toc(6 * made::kSector), head;
     if (g == Game::kRac1) {
-        const Bytes file = level_file(2, 3, 10, seed, formats::TexelOrder::Rows);
+        Bytes file = level_file(2, 3, 10, seed, formats::TexelOrder::Rows);
+        const Bytes bank = bank_file(1, seed);
+        put32(file, 8, static_cast<std::uint32_t>(file.size()));
+        put32(file, 12, static_cast<std::uint32_t>(bank.size()));
+        file.insert(file.end(), bank.begin(), bank.end());
+        file.resize((file.size() + made::kSector - 1) / made::kSector * made::kSector);
         put32(toc, 0, 1);
         put32(toc, 4, static_cast<std::uint32_t>(toc.size()));
         put32(toc, 0x100, 16);  // (another file's row)
@@ -160,7 +242,17 @@ made::Disc disc_of(Game g, unsigned seed, std::size_t row = 0x28c8 + 8 * kLevel,
         put32(head, 0, 0x60);
         put32(head, 0x10, 1);
         put32(head, 0x14, static_cast<std::uint32_t>(file.size() / made::kSector));
+        const auto sectors = static_cast<std::uint32_t>(file.size() / made::kSector);
         head.insert(head.end(), file.begin(), file.end());
+        put32(head, 0x18, 1 + sectors);  // its sounds, and its second chunk's
+        put32(head, 0x1c, 1);
+        put32(head, 0x50, 2 + sectors);
+        put32(head, 0x54, 1);
+        for (const unsigned more : {0u, 100u}) {
+            Bytes bank = bank_file(1, seed + more);
+            bank.resize(made::kSector);
+            head.insert(head.end(), bank.begin(), bank.end());
+        }
         d.put_file(kHead, head, "LEVEL" + std::to_string(kLevel) + ".WAD");
         d.put_file(kHead - 1, Bytes(4), "LEVELS.TXT");
     } else {
@@ -174,6 +266,25 @@ made::Disc disc_of(Game g, unsigned seed, std::size_t row = 0x28c8 + 8 * kLevel,
         put32(head, 4, kData - 3);
         put32(head, third ? 0x10 : 0x18, 3);
         put32(head, third ? 0x14 : 0x1c, static_cast<std::uint32_t>(file.size() / made::kSector));
+        if (third) {
+            Bytes bank = bank_file(3, seed);
+            bank.resize(made::kSector);
+            put32(head, 4, kBank - 3);  // (its files count from here)
+            put32(head, 0x10, kData - kBank + 3);
+            put32(head, 0x18, 3);
+            put32(head, 0x1c, 1);
+            d.put(kBank, bank);
+        }
+        if (!third) {  // (the level's, and its third mission's)
+            put32(head, 0x20, 100);
+            put32(head, 0x24, 1);
+            put32(head, 0x870, 101);
+            put32(head, 0x874, 1);
+            d.put(kData - 3 + 100, bank_file(3, seed));
+            Bytes bank = bank_file(3, seed + 100);
+            bank.resize(made::kSector);
+            d.put(kData - 3 + 101, bank);
+        }
         d.put(1001, toc);
         d.put(kHead, head);
         d.put(kData, file);
@@ -208,9 +319,11 @@ int main(int argc, char** argv) {
     // ---- ids and wants
     const auto id = borrow::parse_id("rac2:5:texture:moby.12");
     check(id && id->game == Game::kRac2 && id->level == 5 && id->kind == TextureKind::Moby && id->number == 12 && borrow::to_string(*id) == "rac2:5:texture:moby.12", "an id read and written");
+    const auto sound = borrow::parse_id("rac1:3:sound:chunk1.7");
+    check(sound && sound->what == borrow::What::kSound && sound->bank == 2 && sound->number == 7 && borrow::to_string(*sound) == "rac1:3:sound:chunk1.7", "a sound's id");
     bool refused = true;
     for (const char* bad : {"", "rac2", "rac5:5:texture:moby.1", "rac2:x:texture:moby.1", "rac2:-1:texture:moby.1", "rac2:05:texture:moby.1", "rac2:1000:texture:moby.1", "rac2:5:class:moby.1", "rac2:5:texture:moby",
-                            "rac2:5:texture:moby.", "rac2:5:texture:hero.1", "rac2:5:texture:moby.99999999999", "rac2:5:texture:moby.1:2", "rac2:5:texture:../moby.1", "rac2:5:texture:moby.1/.."})
+                            "rac2:5:texture:moby.", "rac2:5:texture:hero.1", "rac2:5:texture:moby.99999999999", "rac2:5:texture:moby.1:2", "rac2:5:texture:../moby.1", "rac2:5:texture:moby.1/..", "rac2:5:sound:moby.1", "rac2:5:sound:chunk3.1", "dl:5:sound:mission128.1", "dl:5:sound:mission02.1", "rac2:5:sound:bank", "rac2:5:texture:bank.1"})
         if (borrow::parse_id(bad)) refused = false, std::printf("  taken: %s\n", bad);
     check(refused, "what is no id refused");
     std::vector<borrow::Want> wants;
@@ -250,6 +363,19 @@ int main(int argc, char** argv) {
         check(read && formats::decode_texture(core, core.textures[1][4], four, error) && four.mips.size() == (m.game == Game::kRac1 ? 4u : 3u) &&
                   (m.game != Game::kRac1 || four.mips[3] == picture(kW / 8, kH / 8, 1)),
               name + ": a mip the table does not list" + (m.game == Game::kRac1 ? ", read at its page" : ", left out"));
+        Bytes sounds;
+        formats::SoundBank bank;
+        {
+            const bool there = disc.read_bank(kLevel, 0, sounds, error) && formats::read_sound_bank(sounds, bank, error);
+            check(there && bank.version == (m.game >= Game::kRac3 ? 3u : 1u) && bank.sounds == 4 && bank.lost == 0 && bank.samples.size() == 2 && is_sound(formats::take(bank, bank.samples[0]), 1) &&
+                      bank.samples[0].sounds == std::vector<std::uint16_t>{1, 2} && bank.samples[1].sounds == std::vector<std::uint16_t>{0, 2} && bank.samples[1].rate == 24000 &&
+                      formats::take(bank, bank.samples[1]).adpcm == blocks(2, 2, false),
+                  name + ": its sounds" + (there ? "" : " (" + error + ")"));
+            check(disc.read_bank(kLevel, 1, sounds, error) && sounds.empty(), name + ": a chunk with none");
+            check(disc.read_bank(kLevel, 2, sounds, error) && sounds.empty() == (m.game != Game::kRac2), name + ": a chunk's");
+            check(disc.read_bank(kLevel, borrow::LevelDisc::kMissionBanks + 2, sounds, error) && sounds.empty() == (m.game != Game::kDeadlocked), name + ": a mission's");
+            check(!disc.read_bank(kLevel + 1, 0, sounds, error) && !disc.read_bank(kLevel, borrow::LevelDisc::kBanks, sounds, error), name + ": sounds it does not have");
+        }
         t.index = 40;
         check(borrow::print(t) == print, name + ": the same print as the other games' copies, whatever its number");
         check(!disc.read_core(kLevel + 1, core, error) && error.find("not on this disc") != std::string::npos, name + ": a level it does not have");
@@ -260,9 +386,12 @@ int main(int argc, char** argv) {
             borrow::LevelDisc x;
             formats::LevelCore c;
             if (!x.open(m.game, std::as_bytes(std::span(b)), error)) return;
-            for (const int l : x.levels())
+            for (const int l : x.levels()) {
                 if (x.read_core(l, c, error))
                     for (const auto& r : c.textures[1]) formats::decode_texture(c, r, t, error);
+                for (int n = 0; n < borrow::LevelDisc::kBanks; ++n)
+                    if (x.read_bank(l, n, sounds, error)) formats::read_sound_bank(sounds, bank, error);
+            }
         };
         for (std::size_t n = 0; n < whole.size(); n += 40 * made::kSector + 77) use(Bytes(whole.begin(), whole.begin() + static_cast<std::ptrdiff_t>(n)));
         const std::size_t file = (m.game == Game::kRac2 ? kHead + 1 : kData) * made::kSector;
@@ -283,6 +412,53 @@ int main(int argc, char** argv) {
         borrow::LevelDisc disc;
         made::Disc d = disc_of(Game::kRac1, 1, 0x1000);
         check(disc.open(Game::kRac1, std::as_bytes(std::span(d.bytes())), error) && disc.levels() == std::vector<int>{kLevel}, "the first game's levels, their table elsewhere");
+    }
+
+    // ---- a bank and a sample
+    for (const std::uint32_t version : {1u, 2u, 3u}) {
+        const Bytes whole = bank_file(version, 3);
+        const std::string name = "a bank of version " + std::to_string(version);
+        formats::SoundBank bank;
+        check(formats::sound_bank_size(whole) == whole.size() && formats::sound_bank_size(Bytes(whole.size())) == 0, name + ": its length");
+        bool fine = true;
+        const auto use = [&](const Bytes& b) {
+            if (!formats::read_sound_bank(b, bank, error)) return void(fine = fine && bank.samples.empty() && bank.blocks.empty());
+            for (const auto& s : bank.samples) fine = fine && formats::take(bank, s).adpcm.size() == s.size && s.size >= 16 && s.rate != 0;
+        };
+        for (std::size_t n = 0; n < whole.size(); ++n) {
+            const Bytes cut(whole.begin(), whole.begin() + static_cast<std::ptrdiff_t>(n));
+            fine = fine && !formats::read_sound_bank(cut, bank, error);
+        }
+        Bytes b = whole;
+        for (std::size_t at = 0; at + 4 <= b.size(); at += 2)
+            for (const std::uint32_t v : {0u, 1u, 0x7fu, 0xffu, 0x7fffffffu, 0x80000000u, 0xfffffff0u, 0xffffffffu}) {
+                std::uint32_t was;
+                std::memcpy(&was, &b[at], 4);
+                put32(b, at, v);
+                use(b);
+                put32(b, at, was);
+            }
+        check(fine && b == whole, name + ": damaged");
+        b[b.size() - 15] = 0;  // (the second sample's last block)
+        check(formats::read_sound_bank(b, bank, error) && bank.samples.size() == 1 && bank.lost == 2, name + ": a sample that never ends is left out, and counted");
+    }
+    {
+        const formats::Vag v{44100, 0x80ff, 0x1fc0, blocks(3, 1, true)};
+        formats::Vag back;
+        Bytes file = formats::vag_bytes(v);
+        check(file.size() == 0x30 + 48 && std::memcmp(file.data(), "VAGp", 4) == 0 && file[0x0f] == 48 && file[0x12] == 0xac && file[0x13] == 0x44 && formats::read_vag(file, back) && is_sound(back, 1),
+              "a sample as a VAG file");
+        file.pop_back();
+        check(!formats::read_vag(file, back) && !formats::read_vag(Bytes(0x30), back) && !formats::read_vag({}, back), "what is no VAG file refused");
+        // a block by hand: shift 8, the first filter (60/64 of the sample before): 1 and -1 at 16 each
+        Bytes one(32);
+        one[0] = 0x18;
+        one[2] = 0xf1;
+        one[17] = 3;
+        std::ptrdiff_t loop = 0;
+        const auto samples = formats::decode_adpcm(one, &loop);
+        check(samples.size() == 56 && samples[0] == 16 && samples[1] == -1 && samples[2] == -1 && loop == 0, "a block decoded");
+        check(formats::decode_adpcm(blocks(2, 1, false), &loop).size() == 56 && loop == -1, "a sample that plays once");
     }
 
     // ---- the store
@@ -326,6 +502,23 @@ int main(int argc, char** argv) {
     check(a[0] && a[0].texture.mips.size() == 4 && store.levels_read() == before, "four mips through the cache");
     a = store.get({want("sign", {"rac2:5:texture:moby.7", "rac3:5:texture:moby.0"}, print)});
     check(a[0] && a[0].id.game == Game::kRac3, "the first that is there");
+
+    // sounds: from three games, the same one; with a texture of the same level; the cache
+    const std::vector<borrow::Want> cues{want("a", {"rac1:5:sound:bank.0"}), want("b", {"rac2:5:sound:bank.0"}), want("c", {"rac3:5:sound:bank.0"}), want("chunk", {"rac2:5:sound:chunk1.0"}),
+                                         want("sign", {"rac2:5:texture:moby.0"}, print), want("d", {"dl:5:sound:bank.0"}), want("mission", {"dl:5:sound:mission2.0"})};
+    before = store.levels_read();
+    a = store.get(cues);
+    check(a[0] && a[1] && a[2] && is_sound(a[0].sound, 1) && is_sound(a[1].sound, 1) && is_sound(a[2].sound, 1) && a[0].texture.mips.empty(), "a sound from three games");
+    check(a[3] && is_sound(a[3].sound, 101) && a[4] && is_picture(a[4].texture, 1) && a[4].sound.adpcm.empty(), "a chunk's, and a texture beside them");
+    check(a[5] && is_sound(a[5].sound, 1) && a[6] && is_sound(a[6].sound, 101), "Deadlocked's, a level's and a mission's");
+    check(store.levels_read() == before + 6, "a bank read once");
+    const std::string heard = borrow::print(a[0].sound);
+    check(heard == borrow::print(a[1].sound) && heard == borrow::print(a[2].sound) && heard != borrow::print(a[3].sound), "the same print from each");
+    before = store.levels_read();
+    a = store.get(cues);
+    check(a[0] && a[3] && is_sound(a[2].sound, 1) && is_sound(a[3].sound, 101) && store.levels_read() == before, "sounds from the cache");
+    a = store.get({want("x", {"rac2:5:sound:bank.2"}), want("y", {"rac2:5:sound:chunk0.0"}), want("z", {"rac2:5:sound:bank.0"}, print), want("w", {"rac2:5:sound:bank.0"}, heard)});
+    check(a[0].why == Why::kNotOnDisc && a[1].why == Why::kNotOnDisc && a[2].why == Why::kAnother && a[2].sound.adpcm.empty() && a[3], "sounds not there, another one, the one meant");
 
     fs::remove_all(cache);
     store.get(four);
