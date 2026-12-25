@@ -44,6 +44,7 @@ struct OpenFile {
     std::string path;
     uint32_t pos = 0;
     int32_t mode = 0;
+    bool kept = false;  // (mc_card_keep_saves) the file is left as it is: its writes are taken and go nowhere
 };
 
 struct Card {
@@ -70,7 +71,20 @@ Card g_card;
 Pending g_mc;
 Card g_snap_card;           // testing: a copy of the card, put back before the port's run
 Pending g_snap_mc;
+bool g_keep = false;        // mc_card_keep_saves
 uint32_t g_trace = 0;       // testing: an EE word holding a hash of the calls made (0: none)
+
+// orig: (host) mc_card_keep_saves's, <PREFIX>MEMCARD_KEEP=0 / 1 in its place
+bool keep_saves() {
+    static const char* const env = std::getenv(RAC_ENV("MEMCARD_KEEP"));
+    return env != nullptr ? std::atoi(env) != 0 : g_keep;
+}
+
+// orig: (host) testing: <PREFIX>MEMCARD_LOG=1 a line in the log for each file opened and each write
+bool log_on() {
+    static const char* const env = std::getenv(RAC_ENV("MEMCARD_LOG"));
+    return env != nullptr && std::atoi(env) != 0;
+}
 
 // orig: (host) testing
 void trace(uint32_t a, uint32_t b = 0, uint32_t c = 0, uint32_t d = 0, uint32_t e = 0) {
@@ -344,6 +358,7 @@ int32_t do_open(int32_t port, int32_t slot, const std::string& name, int32_t mod
         }
         return 0;
     }
+    bool kept = false;
     if (it == g_card.entries.end()) {
         if ((mode & 0x200) == 0) return NOT_FOUND;
         if (!dir_read(parent_of(p))) return DENIED;
@@ -358,11 +373,15 @@ int32_t do_open(int32_t port, int32_t slot, const std::string& name, int32_t mod
     } else if (it->second.dir) {
         return DENIED;
     } else {
-        (void)readable(p, it->second);  // (still not: opened, as an empty file; mc_write refuses it)
+        const bool read = readable(p, it->second);  // (still not: opened, as an empty file; mc_write refuses it)
+        // (the save data made again over a file that holds a save: no more than 8 bytes, its two sizes, is none)
+        kept = read && (mode & 0x202) == 0x202 && !g_card.host.empty() && !shown_path(p) && it->second.data.size() > 8 && keep_saves();
+        if (kept) std::fprintf(stderr, "[memcard] %s holds a save: it is kept, not made again\n", p.c_str());
     }
     for (int32_t fd = 0; fd < MAX_FDS; ++fd) {
         if (g_card.fds[fd].used) continue;
-        g_card.fds[fd] = OpenFile{true, p, 0, mode};
+        g_card.fds[fd] = OpenFile{true, p, 0, mode, kept};
+        if (log_on()) std::fprintf(stderr, "[memcard] open %s mode 0x%x: %zu bytes\n", p.c_str(), static_cast<unsigned>(mode), g_card.entries[p].data.size());
         return fd;
     }
     return TOO_MANY;
@@ -451,6 +470,11 @@ int32_t mc_write(int32_t fd, uint32_t buf, int32_t size) {
     Entry& e = g_card.entries[f->path];
     if (e.unread) return post(6, DENIED);
     const uint32_t n = size <= 0 ? 0u : static_cast<uint32_t>(size);
+    if (log_on()) std::fprintf(stderr, "[memcard] write %s at %u: %u bytes%s\n", f->path.c_str(), f->pos, n, f->kept ? " (kept as it is)" : "");
+    if (f->kept) {
+        f->pos += n;
+        return post(6, static_cast<int32_t>(n));
+    }
     const size_t end = static_cast<size_t>(f->pos) + n;
     const Entry before = g_card.host.empty() ? Entry{} : e;  // (put back when the host cannot write the file)
     if (end > e.data.size()) {
@@ -626,6 +650,9 @@ bool mc_card_show_folder(const std::string& host_folder, const std::string& name
 
 // orig: (host)
 void mc_card_remove() { g_card = Card{}; }
+
+// orig: (host)
+void mc_card_keep_saves(bool on) { g_keep = on; }
 
 // orig: (host)
 bool mc_card_present() { return g_card.present; }

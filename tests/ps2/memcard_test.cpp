@@ -160,6 +160,40 @@ int main(int, char** argv) {
     CHECK(erase("/HELD/S") == 0 && !fs::exists(card / "HELD/S"));
     std::ofstream(card / "HELD/S.tmp") << "half";
     CHECK(erase("/HELD") == 0 && !fs::exists(card / "HELD"));
+
+    // the save data made again (mode 0x203) with the first slot gone, or cut short: the slots that hold a save stay (mc_card_keep_saves),
+    // a save into a slot (mode 2) is a save as ever
+    const auto put = [&](const char* n, int32_t mode, const std::string& what) {
+        const int32_t f = open(n, mode);
+        for (uint32_t i = 0; i < what.size(); ++i) ee_write<uint8_t>(kBuf + i, static_cast<uint8_t>(what[i]));
+        const int32_t first = (mc_write(f, kBuf, 4), result()), rest = (mc_write(f, kBuf + 4, static_cast<int32_t>(what.size()) - 4), result());
+        mc_close(f), result();
+        return f >= 0 && first == 4 && rest == static_cast<int32_t>(what.size()) - 4;
+    };
+    for (const char* const first : {"", "short"}) {
+        for (const bool keep : {false, true}) {
+            fs::remove_all(card / "GAME");
+            fs::create_directories(card / "GAME");
+            for (const char* n : {"save1.bin", "save2.bin"}) std::ofstream(card / "GAME" / n) << "a good save, " << n;
+            if (*first != 0) std::ofstream(card / "GAME/save0.bin") << first;
+            mc_card_insert(card.string());
+            mc_card_keep_saves(keep);
+            for (const char* n : {"/GAME/save0.bin", "/GAME/save1.bin", "/GAME/save2.bin"}) CHECK(put(n, 0x203, "the default save"));
+            CHECK(text(card / "GAME/save0.bin") == "the default save");
+            CHECK(text(card / "GAME/save1.bin") == (keep ? "a good save, save1.bin" : "the default savee1.bin"));
+            CHECK(text(card / "GAME/save2.bin") == (keep ? "a good save, save2.bin" : "the default savee2.bin"));
+            if (!keep) continue;
+            const int32_t f = open("/GAME/save1.bin", 1);  // (the game finds the save there)
+            CHECK((mc_read(f, kBuf, 64), result()) == 22 && ee_read<uint8_t>(kBuf) == 'a');
+            mc_close(f), result();
+            CHECK(put("/GAME/save1.bin", 2, "a newer save by the game"));
+            CHECK(text(card / "GAME/save1.bin") == "a newer save by the game");
+        }
+    }
+    mc_card_insert("");  // (in memory only: made again as on a PS2)
+    CHECK((mc_mkdir(0, 0, name("/GAME")), result()) == 0 && put("/GAME/save1.bin", 0x203, "one save here") && put("/GAME/save1.bin", 0x203, "two save here"));
+    CHECK(mc_card_get("GAME/save1.bin").at(0) == 't');
+    mc_card_keep_saves(false);
     std::printf("memcard: %s\n", g_bad ? "FAILED" : "ok");
     return g_bad != 0;
 }

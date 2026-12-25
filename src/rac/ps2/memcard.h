@@ -61,6 +61,12 @@ void mc_card_remove();
 // that looks for another game's saves (RAC2 and RAC3 look for Ratchet & Clank 1's, its card folder BASCUS-97199RATCHET) finds
 // rac1-native's. True when shown.
 bool mc_card_show_folder(const std::string& host_folder, const std::string& name);
+// The save data made again never replaces a save: with the first file of a game's folder missing, empty or cut short, the game says there
+// is no save data and offers to make it, and a yes wrote the default save over every slot. On, a file with more than 8 bytes on a card
+// backed by a folder that is opened to be made (mode 0x200 with 2) is left as it is: the game's writes are taken and go nowhere, and it
+// finds the save there when it reads it. ONLY for a game that saves into a slot without 0x200 (rac1: 2 to save, 0x203 to make): one that
+// saves with it would never save again. Off by default; <PREFIX>MEMCARD_KEEP=0 / 1 in its place, <PREFIX>MEMCARD_LOG=1 shows the modes.
+void mc_card_keep_saves(bool on);
 bool mc_card_present();
 std::string mc_default_card_dir();
 // testing: the stand-in's state cleared (no card, no command pending), or a command pending set
