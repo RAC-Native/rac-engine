@@ -10,7 +10,7 @@ It is [modding.md](modding.md) section 8's first level (assets, no code). Weapon
 | piece | where | state |
 |---|---|---|
 | where the other games are | `rac/games/installed.h` (module `games`) | built, `tests/games` |
-| the levels of any of the four games' discs | `rac/borrow/level_disc.h` (module `borrow`) | built, `tests/borrow` on discs made there; every texture of the real RAC2, RAC3 and Deadlocked discs read, RAC1's with four mips to be run again |
+| the levels of any of the four games' discs | `rac/borrow/level_disc.h` (module `borrow`) | built, `tests/borrow` on discs made there; every texture of the four real discs read (`rac-borrow check`), RAC1's moby textures equal to its setup's |
 | a mod's wants, the cache, reading a texture | `rac/borrow/borrow.h` | the same |
 | finding what to borrow | `rac-borrow` (target `rac_borrow_tool`): lists a level's textures with their fingerprints | the same |
 | a game or its mods asking for it | each game | not started |
