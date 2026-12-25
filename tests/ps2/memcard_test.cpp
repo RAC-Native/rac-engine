@@ -106,6 +106,39 @@ int main(int, char** argv) {
     CHECK((mc_mkdir(0, 0, name("/OTHER2")), result()) == 0);
     CHECK(fs::exists(card / "OTHER2"));
 
+    // the saves told to whom asked (mc_card_on_save): one loaded, not one listed; written; deleted; only the card's own save<N>.bin
+    std::string told;
+    mc_card_on_save([&told, &card](SaveEvent what, const std::string& p, const fs::path& host) {
+        told += (what == SaveEvent::kLoaded ? "L " : what == SaveEvent::kWritten ? "W " : "D ") + p + (host == card / p ? ";" : " ?;");
+    });
+    for (uint32_t i = 0; i < 0x40; ++i) ee_write<uint8_t>(kBuf + i, i == 0 ? 0x10 : 0);  // (a first block of 0x10 bytes from +8)
+    for (const char* n : {"/OWN/save0.bin", "/OWN/save.bin", "/OWN/save1x.bin", "/OWN/icon.sys", "/OTHER/save0.bin", "/save0.bin"}) {
+        fd = open(n, 0x203);
+        CHECK(told.empty() || std::string(n) != "/OWN/save0.bin");
+        CHECK((mc_write(fd, kBuf, 0x20), result()) == 0x20 && (mc_write(fd, kBuf, 0x20), result()) == 0x20);
+        mc_close(fd), result();
+    }
+    CHECK(told == "W OWN/save0.bin;");
+    told.clear();
+    fd = open("/OWN/save0.bin", 1);  // (listed: its first block; then loaded, in parts)
+    mc_read(fd, kBuf, 0x18), result();
+    mc_close(fd), result();
+    CHECK(told.empty());
+    fd = open("/OWN/save0.bin", 1);
+    mc_read(fd, kBuf, 0x18), result();
+    mc_read(fd, kBuf, 0x28), result();
+    mc_seek(fd, 0, 0), result();
+    CHECK(told.empty());
+    mc_close(fd), result();
+    CHECK(told == "L OWN/save0.bin;");
+    fd = open("/OWN/save0.bin", 1);  // (only opened)
+    mc_close(fd), result();
+    CHECK(erase("/OWN/save0.bin") == 0 && erase("/OWN/save0.bin") != 0 && erase("/OTHER/save0.bin") == 0);
+    CHECK(told == "L OWN/save0.bin;D OWN/save0.bin;");
+    mc_card_on_save({});
+    for (const char* n : {"/OWN/save.bin", "/OWN/save1x.bin", "/OWN/icon.sys", "/save0.bin"}) CHECK(erase(n) == 0);
+    ee_write<uint8_t>(kBuf, 'X');
+
     // a write the host cannot make (the directory read-only): the game hears of it, the card and the file keep the old data
     fd = open("/OWN/A", 2);
     fs::permissions(card / "OWN", fs::perms::owner_read | fs::perms::owner_exec);
