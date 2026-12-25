@@ -52,8 +52,8 @@ The computer's name, the arguments, the environment and the game's memory are ne
      context. A stack overflow leaves no room to do it in place.
 2. Nothing of the game runs after the crash: no destructor, no `atexit`, no other write. A save being written then is as any
    sudden end leaves it, which is why the games write a save beside the old one and rename it.
-3. The game's own program is started again with `<PREFIX>CRASH_FILE` set. `start()` sees it, puts the functions' names in the
-   report, shows the message and returns true: `main` returns before anything of the game starts. The crashed process does not
+3. The game's own program is started again with `<PREFIX>CRASH_FILE` set. `start()` sees it, puts the functions' names (and,
+   on Windows, a driver the game did not name) in the report, shows the message and returns true: `main` returns before anything of the game starts. The crashed process does not
    wait for it.
 4. The process ends as it would have: by the same signal (a core file where the system keeps them), or with exit code 3 on Windows.
 
@@ -89,6 +89,8 @@ int main(int argc, char** argv) {
 - `device_lost(where)` where the renderer sees `VK_ERROR_DEVICE_LOST` and cannot start again: the game ends like a crash instead
   of staying a frozen picture, and the message says to update the driver or lower the graphics options.
 - `set_vulkan_device(physical)` (`<rac/crash/vulkan.h>`, after the game's Vulkan header) names the card and its driver.
+- On Direct3D 12 the game sets `Field::kGpu` alone, to `rac::vk::device_name()`: the process that shows the message finds that
+  card's driver version (DXGI's, the one in the renderer's log) and puts it in the report.
 - `Options::on_crash` runs once, with system calls only: rac1 hides its fullscreen window there, rac3 attaches gdb.
 - A handler of the game's own for the same signal, installed after `start()`, must pass on what is not its own to the handler
   `sigaction` gave it.

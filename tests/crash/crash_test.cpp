@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -22,6 +23,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <dxgi.h>
 #else
 #include <sys/wait.h>
 #endif
@@ -194,6 +196,29 @@ int run(const std::string& how) {
 #endif
 }
 
+#if defined(_WIN32)
+// The first graphics card and its driver's version, both empty when there is none
+std::pair<std::string, std::string> first_card() {
+    IDXGIFactory1* factory = nullptr;
+    IDXGIAdapter1* a = nullptr;
+    DXGI_ADAPTER_DESC1 d{};
+    LARGE_INTEGER v{};
+    std::pair<std::string, std::string> found;
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory)))) return found;
+    if (SUCCEEDED(factory->EnumAdapters1(0, &a))) {
+        char name[128] = {}, version[64];
+        if (SUCCEEDED(a->GetDesc1(&d)) && SUCCEEDED(a->CheckInterfaceSupport(__uuidof(IDXGIDevice), &v))) {
+            WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, name, sizeof name - 1, nullptr, nullptr);
+            std::snprintf(version, sizeof version, "%u.%u.%u.%u", HIWORD(v.HighPart), LOWORD(v.HighPart), HIWORD(v.LowPart), LOWORD(v.LowPart));
+            found = {name, version};
+        }
+        a->Release();
+    }
+    factory->Release();
+    return found;
+}
+#endif
+
 int all(const fs::path& scratch) {
     std::error_code ec;
     fs::remove_all(scratch, ec);
@@ -345,6 +370,24 @@ int all(const fs::path& scratch) {
     check(run("stopped") == 128 + SIGTERM, "stopped", "a request to end is no crash");
 #endif
     check(reports(none).empty(), "nothing", "no report");
+#if defined(_WIN32)
+    {  // (a game on Direct3D 12 names its card alone: the driver's version is found after the crash)
+        const auto [card, driver] = first_card();
+        if (card.empty()) {
+            std::printf("crash: no graphics card with a driver version here: the driver's line not checked\n");
+        } else {
+            const fs::path dir = scratch / "driver";
+            fs::create_directories(dir);
+            env("RAC1_CRASH_DIR", fs::absolute(dir).string());
+            env("RAC1_TEST_GPU", card);
+            run("read");
+            const std::vector<fs::path> files = reports(dir);
+            std::string text;
+            if (files.size() == 1) wait_for([&] { return has(text = read(files[0]), "Driver: " + driver); });
+            check(has(text, "Driver: " + driver), "driver", card.c_str(), text);
+        }
+    }
+#endif
 
     std::printf(g_failed == 0 ? "crash: ok\n" : "crash: %d FAILED\n", g_failed);
     return g_failed == 0 ? 0 : 1;
@@ -360,7 +403,7 @@ int main(int argc, char** argv) {
     o.report_url = "https://example.org/issues";
     if (rac::crash::start(o)) return 0;
     rac::crash::set(rac::crash::Field::kRenderer, "Vulkan");
-    rac::crash::set(rac::crash::Field::kGpu, "Test GPU");
+    rac::crash::set(rac::crash::Field::kGpu, std::getenv("RAC1_TEST_GPU") != nullptr ? std::getenv("RAC1_TEST_GPU") : "Test GPU");
     const char* home = std::getenv("RAC1_TEST_HOME");
     rac::crash::set(rac::crash::Field::kDisc, ("PAL, from " + std::string(home != nullptr ? home : "") + "/disc.iso").c_str());
     rac::crash::set_level(7);

@@ -21,6 +21,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <dxgi.h>
 #include <psapi.h>
 
 namespace rac::crash {
@@ -281,6 +282,30 @@ void os_facts() {
 void os_facts_write() {
     Line().text("System: ").text(g_system).end();
     if (g_cpu[0] != 0) Line().text("Processor: ").text(g_cpu).end();
+}
+
+// (DXGI's: the number the Direct3D 12 renderer writes in the log. dxgi.dll is asked for here alone: a game on OpenGL never loads it)
+std::string os_driver(const std::string& card) {
+    const HMODULE dll = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (dll == nullptr) return {};
+    using Create = HRESULT(WINAPI*)(REFIID, void**);
+    const auto create = reinterpret_cast<Create>(reinterpret_cast<void*>(GetProcAddress(dll, "CreateDXGIFactory1")));
+    IDXGIFactory1* factory = nullptr;
+    if (create == nullptr || FAILED(create(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory)))) return {};
+    std::string version;
+    IDXGIAdapter1* a = nullptr;
+    for (UINT i = 0; version.empty() && SUCCEEDED(factory->EnumAdapters1(i, &a)); ++i) {
+        DXGI_ADAPTER_DESC1 d{};
+        char name[128] = {};  // (cut as Field::kGpu is)
+        LARGE_INTEGER v{};
+        if (SUCCEEDED(a->GetDesc1(&d)) && WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, name, sizeof name - 1, nullptr, nullptr) > 0 && card == name &&
+            SUCCEEDED(a->CheckInterfaceSupport(__uuidof(IDXGIDevice), &v)))
+            version = std::to_string(HIWORD(v.HighPart)) + "." + std::to_string(LOWORD(v.HighPart)) + "." + std::to_string(HIWORD(v.LowPart)) + "." +
+                      std::to_string(LOWORD(v.LowPart));
+        a->Release();
+    }
+    factory->Release();
+    return version;
 }
 
 void os_stack_here() {

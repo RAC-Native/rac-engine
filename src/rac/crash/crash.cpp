@@ -125,12 +125,17 @@ const char* last_part(const char* path) {
 
 // ---- in the process that shows the message ----
 
-// The names of the program's functions put beside its frames
-void name_frames(const std::filesystem::path& file) {
+// What the crashed process left out: the graphics driver, when the game had named the card alone, and the names of the program's
+// functions beside its frames
+void complete(const std::filesystem::path& file) {
     std::ifstream in(file, std::ios::binary);
     std::vector<std::string> lines;
     for (std::string l; std::getline(in, l);) lines.push_back(l);
     in.close();
+    bool any = false;
+    const auto line = [&lines](const char* head) { return std::find_if(lines.begin(), lines.end(), [head](const std::string& l) { return l.rfind(head, 0) == 0; }); };
+    if (const auto driver = line("Driver: not known"), card = line("Graphics card: "); driver != lines.end() && card != lines.end())
+        if (const std::string v = os_driver(card->substr(std::strlen("Graphics card: "))); !v.empty()) *driver = "Driver: " + v, any = true;
     const std::string mark = " " + std::string(g_program) + "+0x";
     std::vector<std::uint64_t> at;
     std::vector<std::size_t> of;
@@ -142,9 +147,7 @@ void name_frames(const std::filesystem::path& file) {
         at.push_back(v - (lines[i].rfind("  #0 ", 0) == 0 || v == 0 ? 0 : 1));
         of.push_back(i);
     }
-    if (at.empty()) return;
-    const std::vector<Symbol> names = symbols(platform::executable_path(), at);
-    bool any = false;
+    const std::vector<Symbol> names = at.empty() ? std::vector<Symbol>() : symbols(platform::executable_path(), at);
     for (std::size_t i = 0; i < at.size() && i < names.size(); ++i) {
         if (names[i].name.empty()) continue;
         std::string n = names[i].name.substr(0, 300);
@@ -365,7 +368,7 @@ bool start(const Options& o) {
 #endif
         platform::unset_environment(RAC_ENV("CRASH_FILE"));  // (not for what this process starts: a file manager, a game from it)
         if (file.extension() == kSuffix && std::filesystem::is_regular_file(file, ec)) {
-            name_frames(file);
+            complete(file);
             prune(file);
             const char* shown = std::getenv(RAC_ENV("CRASH_SHOWN"));  // (the crashed process's own choice: Options::message, closing)
             if (shown != nullptr && *shown != 0 && *shown != '0') {
@@ -442,7 +445,7 @@ std::filesystem::path report(const char* why) {
     const std::filesystem::path file = from_utf8(g.path);
     std::error_code ec;
     if (!std::filesystem::is_regular_file(file, ec)) return {};
-    name_frames(file);
+    complete(file);
     prune(file);
     return file;
 }

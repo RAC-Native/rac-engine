@@ -381,6 +381,8 @@ void os_facts_write() {
     if (g_cpu[0] != 0) Line().text("Processor: ").text(g_cpu).end();
 }
 
+std::string os_driver(const std::string&) { return {}; }  // (Vulkan and OpenGL say it themselves)
+
 void os_stack_here() {
     Line().text("Call stack:").end();
     frames(0, 0);
