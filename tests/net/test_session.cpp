@@ -386,6 +386,43 @@ void test_made_up_table() {
     CHECK(!takes({{0, 0}, {1, kNoMember}}));
 }
 
+// a name is one clean line on every machine, and a long one is cut between two characters: its owner's, and one that an
+// earlier version cut inside a character
+void test_names() {
+    World w;
+    const std::string long_name = std::string(31, 'a') + "\xc3\xa8 di Veldin";
+    auto host = Session::host(w.net.create(), config({long_name}, 1));
+    auto guest = Session::join(w.net.create(), config({"Clank\nand\x1b co"}, 2), host->endpoint().transport().local_address(), w.now);
+    EndpointConfig ec = config({}, 3).endpoint;
+    ec.hello.capabilities = {{kCapabilitySession, 3, true}};
+    Endpoint old(w.net.create(), ec);
+    CHECK(old.connect(host->endpoint().transport().local_address(), w.now) != 0);
+    w.add(host.get());
+    w.add(guest.get());
+    Event e;
+    for (int i = 0; i < 120; ++i) {
+        w.step();
+        old.update(w.now);
+        while (old.poll(e)) {
+            if (e.kind != Event::Kind::kConnected) continue;
+            std::vector<uint8_t> b;
+            Writer j(b);
+            j.u8(1);
+            j.str(std::string(31, 'b') + "\xc3");
+            old.send(e.peer, Channel::kReliable, 2, b.data(), b.size());  // the join
+        }
+    }
+    for (const Session* s : {host.get(), guest.get()}) {
+        CHECK(s->roster().players.size() == 3);
+        for (const SessionPlayer& p : s->roster().players) {
+            if (p.member == kHostMember) CHECK(p.name == std::string(31, 'a'));
+            else CHECK(p.name == "Clank and co" || p.name == std::string(31, 'b'));
+        }
+    }
+    CHECK(host->set_local_players({long_name, "\x01"}));
+    CHECK(host->roster().players.size() == 4 && host->roster().of_member(kHostMember)[1]->name == "?");
+}
+
 int main() {
     test_lobby();
     test_blocks();
@@ -394,5 +431,6 @@ int main() {
     test_looks();
     test_never_joins();
     test_made_up_table();
+    test_names();
     return finish("net_session");
 }

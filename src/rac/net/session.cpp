@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "chat.h"
+
 namespace rac::net {
 
 namespace {
@@ -24,6 +26,13 @@ enum : uint32_t {
     kLooks = 12,         // guest -> host (engine.session 4): u8 count, looks, by local index
 };
 
+// a player's name as every machine shows it: one clean line (chat_text), cut between two characters. A machine of an earlier
+// version may send one cut inside a character
+std::string name_text(std::string_view name) {
+    std::string out = chat_text(name, kMaxNameSize);
+    return out.empty() && !name.empty() ? "?" : out;
+}
+
 std::string look_at(const std::vector<std::string>& looks, size_t i) {
     return i < looks.size() ? looks[i].substr(0, kMaxLookSize) : std::string();
 }
@@ -36,7 +45,7 @@ void write_players(Writer& w, const std::vector<std::string>& names, const std::
 }
 bool read_players(Reader& r, std::vector<std::string>& names, std::vector<std::string>& looks) {
     const uint8_t count = r.u8();
-    for (uint8_t i = 0; i < count && r.ok(); ++i) names.push_back(r.str(kMaxNameSize));
+    for (uint8_t i = 0; i < count && r.ok(); ++i) names.push_back(name_text(r.str(kMaxNameSize)));
     if (r.left() > 0)
         for (uint8_t i = 0; i < count && r.ok(); ++i) looks.push_back(r.str(kMaxLookSize));
     return r.ok() && count != 0;
@@ -76,7 +85,7 @@ bool read_roster(Reader& r, Roster& out) {
         p.member = r.u8();
         p.local_index = r.u8();
         p.ready = r.u8() != 0;
-        p.name = r.str(kMaxNameSize);
+        p.name = name_text(r.str(kMaxNameSize));
         if (p.slot >= kMaxPlayers || (taken >> p.slot & 1) || p.member >= kAllMembers) return false;
         taken |= uint64_t{1} << p.slot;
         x.players.push_back(std::move(p));
@@ -120,8 +129,7 @@ Session::Session(std::unique_ptr<Transport> transport, SessionConfig config, boo
     if (config_.local_names.empty() && !host) error_ = "a guest needs one local player at least";
     if (config_.local_names.size() > config_.max_players && host) error_ = "more local players than max_players";
     if (config_.max_players == 0 || config_.max_players > kMaxPlayers) error_ = "max_players is 1 .. 64";
-    for (std::string& n : config_.local_names)
-        if (n.size() > kMaxNameSize) n.resize(kMaxNameSize);
+    for (std::string& n : config_.local_names) n = name_text(n);
     if (host) {
         member_ = kHostMember;
         roster_.max_players = config_.max_players;
@@ -256,8 +264,7 @@ bool Session::can_change_local_players() const {
 bool Session::set_local_players(std::vector<std::string> names) {
     if (!can_change_local_players() || names.size() > config_.max_players || names.size() > 255) return false;
     if (!host_ && names.empty()) return false;
-    for (std::string& n : names)
-        if (n.size() > kMaxNameSize) n.resize(kMaxNameSize);
+    for (std::string& n : names) n = name_text(n);
     const size_t mine = roster_.of_member(member_).size();
     if (roster_.players.size() - mine + names.size() > roster_.max_players) return false;
     config_.local_names = std::move(names);
