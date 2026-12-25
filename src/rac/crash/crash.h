@@ -36,7 +36,7 @@ struct Options {
 // done: main returns at once. Not under a sanitizer, whose own reports are better.
 bool start(const Options& o);
 
-// At the start of a thread of the game's (never needed on the main one): a stack overflow of that thread is reported too.
+// At the start of a thread of the game's (never needed on the main one, harmless again): a stack overflow of that thread is reported too.
 void thread_start();
 
 // What the report says of the game's state. Any thread, any time; cheap enough for each frame. Cut at 127 bytes.

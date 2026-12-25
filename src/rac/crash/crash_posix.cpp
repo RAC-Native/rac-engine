@@ -479,6 +479,7 @@ void thread_start() {
 #if !defined(RAC_CRASH_SANITIZED)
     static thread_local struct Alt {
         void* p = std::malloc(detail::kAltStack);
+        bool set = false;
         ~Alt() {
             stack_t off{};
             off.ss_flags = SS_DISABLE;
@@ -486,7 +487,8 @@ void thread_start() {
             std::free(p);
         }
     } alt;
-    if (alt.p == nullptr) return;
+    if (alt.p == nullptr || alt.set) return;
+    alt.set = true;
     stack_t ss{};
     ss.ss_sp = alt.p;
     ss.ss_size = detail::kAltStack;
