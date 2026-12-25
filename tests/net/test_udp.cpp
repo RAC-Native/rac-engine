@@ -120,6 +120,22 @@ int main() {
     CHECK(UdpTransport::resolve("127.0.0.1:5", 47110) == Address::ipv4(127, 0, 0, 1, 5));
     CHECK(UdpTransport::resolve("[::1]", 7).family == Address::Family::kIpv6);
     CHECK(UdpTransport::resolve("localhost:47111", 47110) == Address::ipv4(127, 0, 0, 1, 47111));
+    // the home network: by the address alone, and by this machine's own towards it
+    const auto home = [](const char* from, const char* own) {
+        const Address a = Address::parse(from);
+        CHECK(a.valid());
+        return UdpTransport::same_home(a, Address::parse(own));
+    };
+    for (const char* a : {"127.0.0.1:1", "10.1.2.3:1", "172.16.0.1:1", "172.31.9.9:1", "192.168.1.7:1", "169.254.3.3:1", "[::1]:1",
+                          "[fe80::1]:1", "[fd00::5]:1"})
+        CHECK(home(a, "") && UdpTransport::at_home(Address::parse(a)));
+    for (const char* a : {"8.8.8.8:1", "172.32.0.1:1", "192.169.1.1:1", "11.0.0.1:1", "100.63.0.1:1", "100.128.0.1:1"})
+        CHECK(!home(a, a) && !UdpTransport::at_home(Address::parse(a)));
+    CHECK(home("100.70.1.1:1", "100.99.2.2:1") && !home("100.70.1.1:1", "192.168.1.2:1") && !home("100.70.1.1:1", ""));
+    CHECK(home("[2a01:db8:1:2::9]:1", "[2a01:db8:1:2:5::1]:1") && !home("[2a01:db8:1:3::9]:1", "[2a01:db8:1:2::1]:1"));
+    CHECK(!home("[2a01:db8:1:2::9]:1", "") && !home("[2a01:db8:1:2::9]:1", "192.168.1.2:1"));
+    CHECK(!home("[2001:0:1234:5678::1]:1", "[2001:0:1234:5678::2]:1"));  // (Teredo)
+    CHECK(UdpTransport::same_home(Address::relay(3), {}));
     std::string err;
     CHECK(UdpTransport::resolve("localhost:99999", 47110, &err).family == Address::Family::kNone && !err.empty());
     CHECK(session(false, Address::ipv4(127, 0, 0, 1, 0)));

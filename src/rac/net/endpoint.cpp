@@ -17,6 +17,7 @@ namespace {
 constexpr size_t kSentRing = 4096;          // packets remembered for their acknowledgement
 constexpr uint16_t kReceiveWindow = 1024;   // reliable ids buffered ahead of the next expected one
 constexpr uint64_t kCookieBucketUs = 10'000'000;
+constexpr uint64_t kNewSessionEveryUs = 1'000'000;  // from an address that is connected
 constexpr size_t kMaxReliableQueue = 32768;  // (below 65,536: a queued id is its index from the front)
 constexpr int kDisconnectCopies = 3;
 constexpr uint8_t kDataAcks = 1;  // DATA's flags: the ack fields are valid
@@ -346,7 +347,8 @@ void Endpoint::update(uint64_t now) {
     uint8_t buf[kMaxPacketSize + 1];
     Address from;
     int n;
-    while ((n = transport_->receive(from, buf, sizeof buf)) >= 0) {
+    // (what is left waits for the next update)
+    for (size_t taken = 0; taken < kMaxDatagramsAnUpdate && (n = transport_->receive(from, buf, sizeof buf)) >= 0; ++taken) {
         if (static_cast<size_t>(n) > kMaxPacketSize) {  // (larger than any packet of ours)
             ++rejected_;
             continue;
@@ -480,6 +482,10 @@ void Endpoint::receive_datagram(const Address& from, const uint8_t* data, size_t
         ++rejected_;
         return;
     }
+    if (config_.listen && config_.hear && !find(from) && !config_.hear(from)) {
+        ++rejected_;
+        return;
+    }
     const auto kind = static_cast<PacketKind>(r.u8());
     const uint64_t before = rejected_;
     switch (kind) {
@@ -560,6 +566,11 @@ void Endpoint::on_connect(const Address& from, Reader& r, bool confirm, uint64_t
             return;
         }
         if (old->state == Peer::State::kConnected) {
+            // (once a second for an address, whose handshake is sent again until then)
+            if (now - old->started < kNewSessionEveryUs) {
+                ++rejected_;
+                return;
+            }
             drop(old->id, Reason::kRemoteClose);  // (the same address, a new session: the old one is over)
         } else {
             // both sides connecting to each other: the lower nonce's connection wins, the other side's is dropped
@@ -572,7 +583,7 @@ void Endpoint::on_connect(const Address& from, Reader& r, bool confirm, uint64_t
         send_refuse(from, nonce, n.reason, n.detail);
         return;
     }
-    if (peers().size() >= config_.max_peers) {
+    if (peers().size() >= config_.max_peers + config_.spare_peers) {
         send_refuse(from, nonce, Reason::kFull, {});
         return;
     }
@@ -738,7 +749,7 @@ void Endpoint::on_discover(const Address& from, Reader& r) {
     w.u16(kProtocolMinor);
     w.u32(config_.hello.game_id);
     w.str(std::string_view(config_.hello.build).substr(0, kMaxBuildSize));
-    w.u16(static_cast<uint16_t>(std::min<size_t>(peers().size(), 0xffff)));
+    w.u16(static_cast<uint16_t>(std::min<size_t>({peers().size(), config_.max_peers, 0xffff})));
     w.u16(static_cast<uint16_t>(std::min<size_t>(config_.max_peers, 0xffff)));
     w.blob(config_.info.data(), config_.info.size());
     transport_->send(from, buf.data(), buf.size());

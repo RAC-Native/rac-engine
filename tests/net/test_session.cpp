@@ -386,6 +386,163 @@ void test_made_up_table() {
     CHECK(!takes({{0, 0}, {1, kNoMember}}));
 }
 
+// a name is one clean line on every machine, and a long one is cut between two characters: its owner's, and one that an
+// earlier version cut inside a character
+void test_names() {
+    World w;
+    const std::string long_name = std::string(31, 'a') + "\xc3\xa8 di Veldin";
+    auto host = Session::host(w.net.create(), config({long_name}, 1));
+    auto guest = Session::join(w.net.create(), config({"Clank\nand\x1b co"}, 2), host->endpoint().transport().local_address(), w.now);
+    EndpointConfig ec = config({}, 3).endpoint;
+    ec.hello.capabilities = {{kCapabilitySession, 3, true}};
+    Endpoint old(w.net.create(), ec);
+    CHECK(old.connect(host->endpoint().transport().local_address(), w.now) != 0);
+    w.add(host.get());
+    w.add(guest.get());
+    Event e;
+    for (int i = 0; i < 120; ++i) {
+        w.step();
+        old.update(w.now);
+        while (old.poll(e)) {
+            if (e.kind != Event::Kind::kConnected) continue;
+            std::vector<uint8_t> b;
+            Writer j(b);
+            j.u8(1);
+            j.str(std::string(31, 'b') + "\xc3");
+            old.send(e.peer, Channel::kReliable, 2, b.data(), b.size());  // the join
+        }
+    }
+    for (const Session* s : {host.get(), guest.get()}) {
+        CHECK(s->roster().players.size() == 3);
+        for (const SessionPlayer& p : s->roster().players) {
+            if (p.member == kHostMember) CHECK(p.name == std::string(31, 'a'));
+            else CHECK(p.name == "Clank and co" || p.name == std::string(31, 'b'));
+        }
+    }
+    CHECK(host->set_local_players({long_name, "\x01"}));
+    CHECK(host->roster().players.size() == 4 && host->roster().of_member(kHostMember)[1]->name == "?");
+}
+
+namespace {
+
+// a host's transport as it is on the internet: the simulated machines 2, 3, .. are at the addresses of `houses`
+class Street final : public Transport {
+public:
+    Street(std::unique_ptr<Transport> t, const std::vector<int>& houses) : t_(std::move(t)), houses_(houses) {}
+    bool send(const Address& to, const uint8_t* data, size_t size) override { return t_->send(Address::loopback(to.port), data, size); }
+    int receive(Address& from, uint8_t* buf, size_t capacity) override {
+        const int n = t_->receive(from, buf, capacity);
+        uint32_t machine = 0;
+        std::memcpy(&machine, from.bytes, 4);
+        if (n >= 0) from = Address::ipv4(203, 0, 113, static_cast<uint8_t>(houses_.at(machine)), static_cast<uint16_t>(machine));
+        return n;
+    }
+    Address local_address() const override { return t_->local_address(); }
+
+private:
+    std::unique_ptr<Transport> t_;
+    const std::vector<int>& houses_;
+};
+
+struct Town : World {
+    std::vector<int> houses{0, 0};  // by machine (1: the host)
+    std::vector<std::unique_ptr<Session>> guests;
+    std::unique_ptr<Session> host;
+    Address at;
+    explicit Town(uint8_t max_players = 4) {
+        host = Session::host(std::make_unique<Street>(net.create(), houses), config({"Ratchet"}, 1, max_players));
+        at = host->endpoint().transport().local_address();
+        add(host.get());
+    }
+    std::unique_ptr<Transport> machine(int house) {
+        houses.push_back(house);
+        return net.create();
+    }
+    Session& join(int house, std::vector<std::string> names = {"Clank"}) {
+        guests.push_back(Session::join(machine(house), config(std::move(names), 100 + guests.size()), at, now));
+        add(guests.back().get());
+        step(30);
+        return *guests.back();
+    }
+    bool told(Reason r) { return ended_by(take(got.size() - 1), r); }  // the last guest
+};
+
+// connections that never join take no player's place, and one address with any number of them pushes out only its own
+void test_silent_peers() {
+    Town w;
+    std::vector<std::unique_ptr<Endpoint>> silent;
+    EndpointConfig c = config({}, 5).endpoint;
+    c.hello.capabilities = {{kCapabilitySession, 3, true}};
+    auto more = [&](int n, int house) {
+        for (int i = 0; i < n; ++i) {
+            c.seed = 1000 + silent.size();
+            silent.push_back(std::make_unique<Endpoint>(w.machine(house), c));
+            silent.back()->connect(w.at, w.now);
+        }
+    };
+    more(1, 2);  // (a slow one of another house)
+    auto run = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            w.step();
+            for (auto& s : silent) s->update(w.now);
+        }
+    };
+    run(10);
+    more(60, 1);
+    run(30);
+    CHECK(w.host->endpoint().peers().size() == 16);
+    CHECK(silent[0]->peers().size() == 1);
+    CHECK(w.host->roster().players.size() == 1);
+    for (int house : {3, 4, 5}) CHECK(w.join(house).member() != kNoMember);
+    CHECK(w.host->roster().players.size() == 4);
+    w.join(6);
+    CHECK(w.told(Reason::kSessionFull));  // (and it is still a game of four)
+}
+
+// a player the host removed is told so at each try, from any machine at that address, for ten minutes; the others there who
+// play go on, and one the game itself dropped comes back
+void test_kept_out() {
+    Town w(8);
+    Session& a = w.join(1);
+    Session& sibling = w.join(1);
+    CHECK(a.member() != kNoMember && sibling.member() != kNoMember);
+    CHECK(w.host->kick(a.member()));
+    w.step(10);
+    CHECK(a.ended());
+    Session& again = w.join(1);
+    CHECK(again.member() != kNoMember);
+    CHECK(w.host->kick(again.member(), true));
+    w.step(10);
+    CHECK(w.told(Reason::kKicked));
+    for (int i = 0; i < 3; ++i) {
+        CHECK(w.join(1).member() == kNoMember);
+        CHECK(w.told(Reason::kKicked));
+    }
+    CHECK(w.join(2).member() != kNoMember);
+    CHECK(!sibling.ended() && w.host->roster().players.size() == 3);
+    w.step(60 * 60 * 10);
+    CHECK(w.join(1).member() != kNoMember);
+}
+
+// a game on the public list: a second machine from one address has a place, more than half of them it has not. A couch of
+// three is one machine, and a game that is not listed has no such limit
+void test_listed() {
+    Town w;
+    w.host->set_listed(true);
+    CHECK(w.join(1).member() != kNoMember);
+    CHECK(w.join(1).member() != kNoMember);
+    CHECK(w.join(1).member() == kNoMember);
+    CHECK(w.told(Reason::kSessionFull));
+    CHECK(w.join(2).member() != kNoMember);
+    Town couch;
+    couch.host->set_listed(true);
+    CHECK(couch.join(1, {"Clank", "Qwark", "Skidd"}).member() != kNoMember);
+    Town friends;
+    for (int i = 0; i < 3; ++i) CHECK(friends.join(1).member() != kNoMember);
+}
+
+}  // namespace
+
 int main() {
     test_lobby();
     test_blocks();
@@ -394,5 +551,9 @@ int main() {
     test_looks();
     test_never_joins();
     test_made_up_table();
+    test_names();
+    test_silent_peers();
+    test_kept_out();
+    test_listed();
     return finish("net_session");
 }

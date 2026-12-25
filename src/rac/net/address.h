@@ -21,6 +21,9 @@ struct Address {
     // "1.2.3.4:5", "[::1]:5", "loop:3"; an empty Address (family kNone) when it is none of them
     static Address parse(const std::string& text);
 
+    // who this address counts as where a limit is per household: an IPv4 address without its port, an IPv6 /64
+    Address network() const;
+
     bool valid() const { return family != Family::kNone; }
     std::string to_string() const;
     uint64_t hash() const;  // keyed anew in each process, so nobody can choose addresses that collide

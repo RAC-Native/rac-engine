@@ -39,6 +39,10 @@ struct LobbyConfig {
     bool drop_in = false;  // the sessions offer engine.drop_in (SessionConfig::drop_in: join, or host, a running game)
     // the game's check of the other side's Hello, both ways (EndpointConfig::vet): empty fine, else the refusal's detail
     std::function<std::string(const Hello& theirs)> vet;
+    // a host's choice, the player's to make (online.md 9.34): whoever is on the internet may join by its address, without a
+    // code. false: such a datagram gets no answer; codes, the online list and the home network work the same
+    bool by_address = false;
+    std::function<bool(const Address&)> at_home;  // the platform's: is it on the home network. Default: UdpTransport::at_home
     bool punching = true;  // through a relay, hole punching for a direct path (relay.h; online.md 9.15). false: relayed only
 };
 
@@ -69,6 +73,9 @@ struct LobbyEnd {
     Why why = Why::kNone;
     Reason reason = Reason::kNone;
     std::string detail;
+    // joining an address on the internet, and nothing answered (reason kTimeout): the host may take codes only (its
+    // by_address), or not be there. The menu can say "ask the host for the code"
+    bool ask_for_code = false;
 };
 
 struct LobbyRow {
@@ -106,10 +113,12 @@ public:
     bool start_now(uint64_t seed);
     // the guests whose readiness a start still waits for, one row per player
     std::vector<LobbyRow> not_ready() const;
-    bool kick(uint8_t member);                                     // host
+    bool kick(uint8_t member);                                     // host; the player does not come back at once (Session::kick)
     void leave(uint64_t now_us);
     // the relay to host with from now on ("host[:port]", empty: the default): a network directory's (directory.h)
     void set_relay(std::string relay) { config_.relay = std::move(relay); }
+    // LobbyConfig::by_address from now on, for the game being hosted too (who is in stays in)
+    void set_by_address(bool on) { config_.by_address = on; }
     void reset();  // back to kIdle (after kEnded, to the Multiplayer menu)
 
     // until kRunning: the session's update and events (game messages and departures come out of poll); after, rows only
@@ -146,6 +155,7 @@ private:
     std::unique_ptr<RelayTransport> pending_;         // a joiner's, until the relay answers
     std::vector<std::string> pending_names_;
     std::optional<HostKey> pending_key_;
+    bool to_internet_ = false;                        // joining an address that is not on the home network
     std::string host_relay_;                          // the relay a host registered with
     std::string relay_problem_;
     std::unique_ptr<LanBrowser> lan_;
