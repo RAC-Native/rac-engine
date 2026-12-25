@@ -1,5 +1,6 @@
 // The memory card's stand-in (rac/ps2/memcard.h) over a host directory, and a folder of another place shown on it: read by the game's
 // calls, never written back there nor to the card's own directory, and none of the card's room taken (run.sh gives an empty folder).
+#include <rac/platform/host_time.h>
 #include <rac/platform/platform.h>
 #include <rac/ps2/ee_memory.h>
 #include <rac/ps2/memcard.h>
@@ -158,6 +159,20 @@ int main(int, char** argv) {
     // inserted again: only its own
     mc_card_insert(card.string());
     CHECK(mc_card_get("OTHER/SAVE").empty() && mc_card_get("OWN/A").size() == 3000);
+
+    // a save's date is its file's, to the second (a file set to a whole second was shown a second early now and then)
+    for (int i = 0; i < 200; ++i) {
+        const std::time_t at = 1700000000 + i * 86399;
+        fs::last_write_time(card / "OWN/A", rac::platform::file_time_of(at));
+        mc_card_insert(card.string());
+        std::tm tm{};
+        rac::platform::local_time(at, &tm);
+        CHECK((mc_get_dir(0, 0, name("/OWN/A"), 0, 1, kBuf), result()) == 1);
+        const bool same = ee_read<uint8_t>(kBuf + 9) == tm.tm_sec && ee_read<uint8_t>(kBuf + 10) == tm.tm_min && ee_read<uint8_t>(kBuf + 11) == tm.tm_hour &&
+                          ee_read<uint8_t>(kBuf + 12) == tm.tm_mday;
+        CHECK(same);
+        if (!same) break;
+    }
 
     // a save the host cannot read at the insert: shown with its size, never written over, deleted or formatted away
     fs::create_directories(card / "HELD");

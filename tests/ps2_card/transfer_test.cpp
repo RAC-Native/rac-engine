@@ -2,7 +2,7 @@
 // same bytes and times everywhere, nothing lost when something is replaced, nothing written when something is refused.
 #include <rac/ps2_card/card_image.h>
 #include <rac/ps2_card/folder_card.h>
-#include <rac/ps2_card/host_time.h>
+#include <rac/platform/host_time.h>
 #include <rac/ps2_card/product_dir.h>
 #include <rac/ps2_card/transfer.h>
 
@@ -138,8 +138,8 @@ int main(int argc, char** argv) {
     {
         const std::vector<std::time_t> times = {946684800, 951782399, 951782400, 1111111111, 1709164799, 1709164800, 1711846799, 1711846800,
                                                 1729989000, 1729992600, 1729996200, 1735689599, 1735689600, 1767225599, 2147483647};
-        CHECK(pc::seconds_of(pc::file_time_of(0)) == 0);
-        for (std::time_t t = 1700000000; t < 1700020000; ++t) CHECK(pc::seconds_of(pc::file_time_of(t)) == t);
+        CHECK(rac::platform::seconds_of(rac::platform::file_time_of(0)) == 0);
+        for (std::time_t t = 1700000000; t < 1700020000; ++t) CHECK(rac::platform::seconds_of(rac::platform::file_time_of(t)) == t);
         const pc::TransferGame from = game_at(tmp / "times" / "memcard"), to = game_at(tmp / "times2" / "memcard");
         Files names;
         for (std::size_t i = 0; i < times.size(); ++i) names["save" + std::to_string(i) + ".bin"] = "x";
@@ -147,7 +147,7 @@ int main(int argc, char** argv) {
         const auto nearly = std::chrono::duration_cast<fs::file_time_type::duration>(std::chrono::milliseconds(999));
         for (std::size_t i = 0; i < times.size(); ++i)
             fs::last_write_time(from.memcard / kDir / ("save" + std::to_string(i) + ".bin"),
-                                pc::file_time_of(times[i]) + (i % 2 == 0 ? fs::file_time_type::duration::zero() : nearly));
+                                rac::platform::file_time_of(times[i]) + (i % 2 == 0 ? fs::file_time_type::duration::zero() : nearly));
         const fs::path folder = tmp / "times.ps2", plain = tmp / "times-plain";
         pc::FolderCard fc;
         CHECK(fc.format(folder) == pc::Status::Ok);

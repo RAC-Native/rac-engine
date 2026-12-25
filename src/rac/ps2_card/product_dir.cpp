@@ -1,7 +1,7 @@
 #include <rac/ps2_card/product_dir.h>
 
 #include <rac/platform/platform.h>
-#include <rac/ps2_card/host_time.h>
+#include <rac/platform/host_time.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -18,7 +18,7 @@ Time host_file_time(const fs::path& p) {
     std::error_code ec;
     const auto t = fs::last_write_time(p, ec);
     if (ec) return Time();
-    return time_from_host(seconds_of(t));
+    return time_from_host(platform::seconds_of(t));
 }
 
 // The card names of a host folder's entries (the names a card can hold), sorted.

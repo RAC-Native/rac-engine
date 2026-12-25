@@ -4,6 +4,7 @@
 #include <rac/ps2/memcard.h>
 
 #include <rac/core/env.h>
+#include <rac/platform/host_time.h>
 #include <rac/platform/platform.h>
 #include <rac/ps2/ee_memory.h>
 #if !defined(RAC_KNOB_MEMCARD_DOTS)
@@ -11,7 +12,6 @@
 #endif
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -261,8 +261,7 @@ bool load_dir(const fs::path& at, const std::string& prefix, bool top, std::vect
         if (e1) {
             e.created = e.modified = std::time(nullptr);
         } else {
-            const auto sys = std::chrono::time_point_cast<std::chrono::system_clock::duration>(t - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
-            e.created = e.modified = std::chrono::system_clock::to_time_t(sys);
+            e.created = e.modified = rac::platform::seconds_of(t);
         }
         const size_t mine = found.size();
         found.emplace_back(name, std::move(e));

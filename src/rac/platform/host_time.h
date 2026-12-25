@@ -4,15 +4,15 @@
 // system_clock::now()`, reads the two clocks one after the other: the nanoseconds between the readings stay in the result, so a
 // time set to a whole second could come back as the second before. The days differ by a whole number of seconds (Linux, macOS,
 // Windows), so the difference is measured once and rounded to it.
-#ifndef RAC_PS2_CARD_HOST_TIME_H
-#define RAC_PS2_CARD_HOST_TIME_H
+#ifndef RAC_PLATFORM_HOST_TIME_H
+#define RAC_PLATFORM_HOST_TIME_H
 
 #include <chrono>
 #include <cstdint>
 #include <ctime>
 #include <filesystem>
 
-namespace rac::ps2_card {
+namespace rac::platform {
 
 // The system clock's seconds at the files' clock's zero.
 inline int64_t file_clock_zero() {
@@ -41,6 +41,6 @@ inline std::filesystem::file_time_type file_time_of(std::time_t t) {
     return File(std::chrono::duration_cast<File::duration>(std::chrono::seconds(static_cast<int64_t>(t) - file_clock_zero())));
 }
 
-}  // namespace rac::ps2_card
+}  // namespace rac::platform
 
 #endif
