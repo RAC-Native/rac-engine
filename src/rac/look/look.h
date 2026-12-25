@@ -129,7 +129,7 @@ struct Interior {
 };
 
 // the lines of one value
-struct Sun {
+struct SunTurn {
     bool on = false;
     float az = 0.0f, el = 45.0f;  // degrees
 };
@@ -156,7 +156,7 @@ struct Remove {
     Interior box;
 };
 
-using Entry = std::variant<std::monostate, Light, Emit, Surface, Particles, Interior, Sun, Sky, SunRaysOff, SunRaysStrength, Rain, NoAuto,
+using Entry = std::variant<std::monostate, Light, Emit, Surface, Particles, Interior, SunTurn, Sky, SunRaysOff, SunRaysStrength, Rain, NoAuto,
                            InteriorSet, Remove>;
 // A line read (monostate: a comment, a blank line or one not understood). The numbers clamped to their ranges.
 Entry parse_line(const std::string& line);
@@ -179,7 +179,7 @@ public:
     std::vector<Interior> interiors;
     std::vector<int> interior_sets;
     std::vector<int> noauto;
-    Sun sun;
+    SunTurn sun;
     Sky sky;
     bool sun_rays_off = false;
     float sun_rays_strength = 1.0f;

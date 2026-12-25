@@ -286,7 +286,7 @@ std::string line_of(const Particles& p) {
 std::string line_of(const Interior& b) {
     return fmt("interior %.1f %.1f %.1f  %.1f %.1f %.1f", d(b.lo[0]), d(b.lo[1]), d(b.lo[2]), d(b.hi[0]), d(b.hi[1]), d(b.hi[2]));
 }
-std::string line_of(const Sun& s) { return fmt("sun %.1f %.1f", d(s.az), d(s.el)); }
+std::string line_of(const SunTurn& s) { return fmt("sun %.1f %.1f", d(s.az), d(s.el)); }
 std::string line_of(const Sky& s) { return fmt("sky %.2f %.2f %.2f", d(s.rgb[0]), d(s.rgb[1]), d(s.rgb[2])); }
 std::string line_of(const SunRaysOff& s) { return s.off ? "sun_rays off" : "sun_rays on"; }
 std::string line_of(const SunRaysStrength& s) { return fmt("sun_rays_strength %.2f", d(s.k)); }
@@ -337,7 +337,7 @@ bool same_surface(const Surface& a, const Surface& b) { return a.kind == b.kind 
 
 // the entry's line of one value ("sun", ...), else ""
 std::string single_word(const Entry& e) {
-    if (std::holds_alternative<Sun>(e)) return "sun";
+    if (std::holds_alternative<SunTurn>(e)) return "sun";
     if (std::holds_alternative<Sky>(e)) return "sky";
     if (std::holds_alternative<Rain>(e)) return "rain";
     if (std::holds_alternative<SunRaysOff>(e)) return "sun_rays";
@@ -455,7 +455,7 @@ Entry parse_line(const std::string& text) {
         return s;
     }
     if (int n = 0; std::sscanf(line, "interior_set %d", &n) == 1) return InteriorSet{n};
-    if (Sun s; std::sscanf(line, "sun %f %f", &s.az, &s.el) == 2) {
+    if (SunTurn s; std::sscanf(line, "sun %f %f", &s.az, &s.el) == 2) {
         s.on = true;
         s.el = std::clamp(s.el, 5.0f, 90.0f);
         return s;
@@ -612,7 +612,7 @@ void Look::read(std::vector<File> level, std::vector<File> classes) {
         else if (const auto* b = std::get_if<Interior>(&ln.entry)) add(interiors, *b);
         else if (const auto* n = std::get_if<InteriorSet>(&ln.entry)) interior_sets.push_back(n->n);
         else if (const auto* o = std::get_if<NoAuto>(&ln.entry)) noauto.push_back(o->o_class);
-        else if (const auto* u = std::get_if<Sun>(&ln.entry)) sun = *u;
+        else if (const auto* u = std::get_if<SunTurn>(&ln.entry)) sun = *u;
         else if (const auto* k = std::get_if<Sky>(&ln.entry)) sky = *k;
         else if (const auto* w = std::get_if<Rain>(&ln.entry)) rain = w->on;
         else if (const auto* f = std::get_if<SunRaysOff>(&ln.entry)) sun_rays_off = f->off;
@@ -745,7 +745,7 @@ bool Look::save_stack(std::vector<Layer>& stack, bool classes) {
                 number(i, interior_sets, c_set, n->n);
             } else if (const auto* o = std::get_if<NoAuto>(&ln.entry)) {
                 number(i, noauto, c_off, o->o_class);
-            } else if (const auto* u = std::get_if<Sun>(&ln.entry)) {
+            } else if (const auto* u = std::get_if<SunTurn>(&ln.entry)) {
                 const Entry now = sun;
                 put(i, sun.on ? &now : nullptr, sun.az == u->az && sun.el == u->el);
                 d_sun = true;
@@ -819,7 +819,7 @@ bool Look::save_stack(std::vector<Layer>& stack, bool classes) {
         Line ln = fresh(std::move(e));
         size_t at = base.lines.size();
         for (size_t i = 0; i < base.lines.size(); ++i)
-            if (base.lines[i].live && std::holds_alternative<Sun>(base.lines[i].entry)) at = i + 1;
+            if (base.lines[i].live && std::holds_alternative<SunTurn>(base.lines[i].entry)) at = i + 1;
         while (at < base.lines.size() && (std::holds_alternative<SunRaysOff>(base.lines[at].entry) || std::holds_alternative<SunRaysStrength>(base.lines[at].entry))) ++at;
         base.lines.insert(base.lines.begin() + static_cast<ptrdiff_t>(at), std::move(ln));
         auto shift = [&](auto& list) {
