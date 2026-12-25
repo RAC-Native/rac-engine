@@ -22,6 +22,12 @@ The sun's shadows and rays shared: RAC1's, for RAC1 and RAC2.
 - **gs_gpu**: `set_sun_rays`, `set_sun_shadows`, `Hooks::look_view` and the marker `kLookMark`; `GsDevice::sun_rays`, `sun_shadows`,
   `casters_forget` (defaults: nothing drawn). Off, the default: the same draws as before.
 
+- **screen**, **net**: the players' screens shown to each other (docs/screen-share.md): `rac/screen/codec.h`, a small video codec for
+  a network that loses packets; `rac/screen/windows.h`, the windows they are shown in; `rac/screen/grab_vk.h` and `grab_gl.h`, the
+  finished picture read without waiting for the GPU; `rac/net/screen_share.h`, who shares and who watches, with limits for the relay
+  and the host. Capability `engine.screen`, never required: a build without it joins and plays as before. A game that does not use
+  it changes nothing.
+
 ## 0.1.26 (2026-12-24)
 
 The game's own check of the other side, with the reason of a refusal.
