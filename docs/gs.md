@@ -632,7 +632,7 @@ forgets; the core destroys a GPU image only once the last submission that used i
 
 | Cache | Bound |
 |---|---|
-| replica, decodes by content (`tex_content_`) and by TEX0 (`tex_snaps_`) | 32 M texels each; the TEX0s themselves 65536 (`RAC_ENV("TEX_SNAPS")`), then the least recently used half forgotten but for a note of what they read and their image's id (`tex_notes_`, 65536, emptied when full) |
+| replica, decodes by content (`tex_content_`), one for each texture wherever it is loaded, and by TEX0 (`tex_snaps_`) | 32 M texels each; the TEX0s themselves 65536 (`RAC_ENV("TEX_SNAPS")`), then the least recently used half forgotten but for a note of what they read and their image's id (`tex_notes_`, 65536, emptied when full) |
 | replica, levels stood in for (`absent_`, `set_absent_levels`) | 16 M texels (`RAC_ENV("TEX_ABSENT_PX")`) or 4096 images, then the least recently used half |
 | core, textures (`texs_`) | unused for 240 serials: to the pool, or destroyed; past 1 GB of them and the pool (`RAC_ENV("TEX_MB")`) the oldest unused for 8 go too |
 | core, the pool of freed textures (`tex_pool_`) | 512 images; one no texture took for 3600 serials destroyed (`RAC_ENV("TEX_POOL_AGE")`) |
@@ -643,6 +643,15 @@ forgets; the core destroys a GPU image only once the last submission that used i
 `RAC_ENV("GPU_STATS")` prints the core's ("memory:"), `RAC_ENV("TEX_STATS")` the replica's. The switches are for testing: a
 small value makes the caches forget all the time, and the picture must not change. `tests/gs/run_caches.sh` does that on a headless
 device.
+
+**A texture loaded again elsewhere is the same one (2026-12-25).** RC2 loads its textures into a ring of slots: a texture comes back at
+another TBP0, its CLUT at another CBP. The content's key had the TEX0 in it, so each place made a decode and a GPU texture of its own, up to
+the 32 M texels (Endako, the camera turning for 15 minutes: 5,270 decodes held, 164 MB). The key now has TEX0's formats and sizes, TEXA
+and the bytes read, and where each range starts counted from its base: a swizzled address is the base plus an offset that the place does not
+change. A TEX0 never seen is still decoded once, its range not known before; the decode is then compared texel for texel with the one held
+and dropped if it is the same. An image that several TEX0s have is not named as replaced (`TexImage::prev`) when one of them is loaded with
+something else: the core would free a texture still drawn and upload it again. It ages out instead. `RAC_ENV("TEX_CONTENT_AT")=1` (testing):
+by address, as before. `run_caches.sh`'s ring: 40 textures over 200 slots, 40 in the core (200 before), the same pictures.
 
 **A limit costs time, never the picture.** When the device refuses a target, a depth buffer, a texture or a slot's buffer, the core gives
 back what the GPU is done with and asks again (`make_room`): the other slots' submissions waited for, their discarded images, the pool,
