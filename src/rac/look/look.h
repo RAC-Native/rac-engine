@@ -105,6 +105,7 @@ const char* kind_name(int kind);               // "tfrag", ... ("?": none)
 const char* material_name(int type);           // "emissive", "metal", ...
 int material_type(const char* name);           // -1: not a type
 const MatParam* material_params(int type);     // three (name nullptr: unused)
+bool same_look(const Surface& a, const Surface& b);  // the same type and numbers, whatever texture they are for
 
 enum ParticleKind : int { kPartDust, kPartAsh, kPartEmbers, kPartFireflies, kPartMotes, kPartRain, kPartSnow, kPartKinds };
 const char* particle_kind_name(int kind);

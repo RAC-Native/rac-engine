@@ -31,6 +31,10 @@ a game that changes nothing builds and plays as with 0.1.26.
   another layout, so `export` stopped with a Python error on every one of them. `textures.json` names the layout (`layout`); a folder
   exported before has none and stays what it was. A file that is not a table, or a damaged one, is refused in one line.
 
+- **look**: `share_slots` (material_table.h): surfaces with the same type and numbers share one slot of the materials' table, so a
+  level's limit is 254 different looks, no more 254 lines. A game takes it up on its own: its `list` goes to `fill_material_table`,
+  its `slot` to the draws. Nothing changes for one that does not. `same_look` (look.h).
+
 - **net**: who may join by address. A lobby's host answers an address on the internet only with `LobbyConfig::by_address`
   (new, false; `LobbyModel::set_by_address` while hosting), over IPv4 and IPv6; without it such a datagram gets no answer.
   Codes, the online list and the home network work as before, with players of 0.1.25 and 0.1.26 too. **What changes for a

@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 using namespace rac::look;
 
@@ -99,6 +100,41 @@ int main() {
     for (int i = 0; i < 300; ++i) many[static_cast<size_t>(i)].tex = i;
     fill_material_table(many, low, t);
     check(surface_slot(many, 1, 7, 253, low) == 254 && surface_slot(many, 1, 7, 254, low) == 0, "254 slots");
+
+    // the slots shared by what looks the same
+    {
+        const SharedSlots all = share_slots(many);
+        check(all.list.size() == 1 && all.slot.size() == 300 && all.slot[299] == 1 && all.dropped == 0, "300 equal lines, one slot");
+        const SharedSlots one = share_slots(L);
+        check(one.list.size() == L.size() && one.slot.back() == L.size(), "different lines, a slot each, in their order");
+
+        std::vector<Surface> mixed = L;  // (each of L again on other textures, back to front)
+        for (size_t i = L.size(); i-- > 0;) {
+            mixed.push_back(L[i]);
+            mixed.back().kind = 3, mixed.back().o_class = 77, mixed.back().tex = static_cast<int>(i);
+        }
+        const SharedSlots two = share_slots(mixed);
+        check(two.list.size() == L.size(), "the class and the texture are no part of the look");
+        for (const MatOptions& o : {low, off, grass}) {  // (each line's slot holds what its own slot would)
+            static MatTable own, shared;
+            const MatUse a = fill_material_table(mixed, o, own), b = fill_material_table(two.list, o, shared);
+            bool same = a.any == b.any && a.picture == b.picture && a.water == b.water && std::memcmp(own.mat[0], shared.mat[0], 16) == 0;
+            for (size_t i = 0; i < mixed.size(); ++i)
+                same = same && std::memcmp(own.emis[i + 1], shared.emis[two.slot[i]], 16) == 0 && std::memcmp(own.mat[i + 1], shared.mat[two.slot[i]], 16) == 0;
+            check(same, "the shared table reads as the lines' own");
+        }
+        mixed.back().p[0] += 0.125f;
+        const SharedSlots apart = share_slots(mixed);
+        check(apart.list.size() == L.size() + 1 && apart.slot.back() == L.size() + 1 && apart.slot[0] == 1, "a changed line leaves the slot it shared");
+        Surface px = L[2];
+        px.px_coat += 0.25f;
+        check(share_slots({L[2], px}).list.size() == 2, "the light per pixel's numbers count");
+
+        for (int i = 0; i < 300; ++i) many[static_cast<size_t>(i)].p[0] = 0.03f + 0.001f * static_cast<float>(i);
+        many.push_back(many[0]);
+        const SharedSlots full = share_slots(many);
+        check(full.list.size() == 254 && full.slot[253] == 254 && full.slot[254] == 0 && full.dropped == 46 && full.slot[300] == 1, "past 254 looks: none, but for one seen before");
+    }
 
     float sky[3];
     reflection_sky(Sky{}, sky);
