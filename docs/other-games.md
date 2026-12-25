@@ -10,7 +10,7 @@ It is [modding.md](modding.md) section 8's first level (assets, no code). Weapon
 | piece | where | state |
 |---|---|---|
 | where the other games are | `rac/games/installed.h` (module `games`) | built, `tests/games` |
-| the levels of any of the four games' discs | `rac/borrow/level_disc.h` (module `borrow`) | built, `tests/borrow` on discs made there; not yet run on the real ones |
+| the levels of any of the four games' discs | `rac/borrow/level_disc.h` (module `borrow`) | built, `tests/borrow` on discs made there; every texture of the real RAC2, RAC3 and Deadlocked discs read, RAC1's with four mips to be run again |
 | a mod's wants, the cache, reading a texture | `rac/borrow/borrow.h` | the same |
 | finding what to borrow | `rac-borrow` (target `rac_borrow_tool`): lists a level's textures with their fingerprints | the same |
 | a game or its mods asking for it | each game | not started |
@@ -56,7 +56,7 @@ Read from the engine's readers and the games' format pages.
 | finding a level | table at sector 1500 | `G/LEVEL<n>.WAD` | table at sector 1001 | table at 1001, other offsets | `rac/borrow/level_disc.h`, one entry a game |
 | packing | WAD LZ | the same | the same | the same | nothing |
 | level index, class and texture tables | one layout | the same | the same | the same | `rac/formats/level_core.h` |
-| textures | 8-bit, palette, up to 3 mips | the same | the same | the same, the texels in the GS's block order | nothing: `decode_texture` puts them in rows |
+| textures | 8-bit, palette, up to 4 mips | up to 3 | the same | the same, the texels in the GS's block order | nothing: `decode_texture` puts them in rows |
 | sounds | 989snd bank, ADPCM | the same format | newer rules (group curves, duckers) | RAC3's | the samples cross; a cue's program goes by its own game's rules (`rac/sound`) |
 | ground | one layout | the same | the same | `rac/formats/terrain.h` | little |
 | ties | RAC1's own vertices and colours | RAC2's | RAC2's, another head | RAC2's | RAC1's reader into the engine's mesh |

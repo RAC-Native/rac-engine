@@ -22,14 +22,14 @@ struct ClassRecord {
 };
 
 // A texture record (16 bytes): the texels' offset from the texel base, the size, the mip levels, the palette's and the
-// mip 2's 256-byte pages of gs_ram
+// later mips' 256-byte pages of gs_ram
 struct TextureRecord {
     std::uint32_t texels = 0;
     std::uint16_t width = 0, height = 0;
-    std::uint16_t levels = 0;   // 0 none in this level's data, 1 mip 0, 2 mips 0 and 1, 3 and mip 2 in gs_ram
+    std::uint16_t levels = 0;   // 0 none in this level's data, 1 mip 0, 2 mips 0 and 1, 3 and mip 2 in gs_ram, 4 and mip 3 there too
     std::uint16_t palette = 0;  // (256-byte page of gs_ram)
     std::uint16_t mip2 = 0;     // (256-byte page of gs_ram; 0xffff none)
-    std::uint16_t word3_hi = 0; // (0xffff)
+    std::uint16_t word3_hi = 0; // (mip 3's page, as mip2; 0xffff none: only the first game's textures have it)
 };
 
 // What the level puts in VRAM: the format (0 CT32, 0x13 T8), the size, the offset in the gs_ram blob, its destination
@@ -67,7 +67,7 @@ struct LevelCore {
 bool parse_level_core(LevelCore& out, std::uint32_t stored, std::string& error);
 
 // A texture decoded: its palette (256 CT32 colours as stored: CSM1's order, the GS's alpha 0..0x80; rac1's MRPT keeps
-// it so) and its mips (T8 indices, linear: 0 and 1 from core_data, then the one gs_ram holds). No mips: a texture whose
+// it so) and its mips (T8 indices, linear: 0 and 1 from core_data, then those gs_ram holds). No mips: a texture whose
 // texels are not in this level's data.
 struct Texture {
     std::uint32_t index = 0;

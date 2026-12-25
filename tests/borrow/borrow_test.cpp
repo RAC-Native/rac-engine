@@ -68,8 +68,9 @@ Bytes packed(const Bytes& b) {
     return out;
 }
 
-// A level's data file: a head of pairs, then the index, gs_ram (a palette, a third mip) and core_data (the texels), at that game's pairs.
-// Its moby textures: 0 the picture with three mips, 1 one whose texels are in another level, 2 one whose record is wrong
+// A level's data file: a head of pairs, then the index, gs_ram (a palette, the third and fourth mips) and core_data (the texels), at that game's pairs.
+// Its moby textures: 0 the picture with three mips, 1 one whose texels are in another level, 2 one whose record is wrong,
+// 3 the picture with four, as many of the first game's have
 Bytes level_file(std::uint32_t index_pair, std::uint32_t gs_pair, std::uint32_t data_pair, unsigned seed, formats::TexelOrder order) {
     Bytes data;
     for (const auto& [w, h] : {std::pair(kW, kH), std::pair(kW / 2, kH / 2)}) {
@@ -82,21 +83,31 @@ Bytes level_file(std::uint32_t index_pair, std::uint32_t gs_pair, std::uint32_t 
     for (std::uint32_t i = 0; i < 256; ++i) put32(gs, 4 * i, 0x80000000u | i * 0x010203u | seed);
     const Bytes mip2 = picture(kW / 4, kH / 4, seed);
     gs.insert(gs.end(), mip2.begin(), mip2.end());
-    Bytes index(0x100);
-    put32(index, 0x00, 1);  // gs_ram's table: the third mip
+    gs.resize(1024 + 256);
+    const Bytes mip3 = picture(kW / 8, kH / 8, seed);
+    gs.insert(gs.end(), mip3.begin(), mip3.end());
+    Bytes index(0x140);
+    put32(index, 0x00, 2);  // gs_ram's table: the two mips
     put32(index, 0x04, 0xc0);
     put32(index, 0xc0, 0x13);
     put32(index, 0xc4, kW / 4 | (kH / 4) << 16);
     put32(index, 0xc8, 1024);
-    put32(index, 0x38, 3);  // the moby textures
-    put32(index, 0x3c, 0xd0);
-    put32(index, 0xd4, kW | kH << 16);
-    put32(index, 0xd8, 3);
-    put32(index, 0xdc, 4);
-    put32(index, 0xe4, kW | kH << 16);
-    put32(index, 0xf0, 0x7fffff00);
-    put32(index, 0xf4, kW | kH << 16);
-    put32(index, 0xf8, 1);
+    put32(index, 0xd0, 0x13);
+    put32(index, 0xd4, kW / 8 | (kH / 8) << 16);
+    put32(index, 0xd8, 1024 + 256);
+    put32(index, 0x38, 4);  // the moby textures: texels, size, mips (and the palette's page, 0), the later mips' pages
+    put32(index, 0x3c, 0xe0);
+    const auto texture = [&](std::size_t i, std::uint32_t texels, std::uint32_t mips, std::uint32_t pages) {
+        const std::size_t at = 0xe0 + 16 * i;
+        put32(index, at, texels);
+        put32(index, at + 4, kW | kH << 16);
+        put32(index, at + 8, mips);
+        put32(index, at + 12, pages);
+    };
+    texture(0, 0, 3, 0xffff0004);
+    texture(1, 0, 0, 0xffffffff);
+    texture(2, 0x7fffff00, 1, 0xffffffff);
+    texture(3, 0, 4, 0x00050004);
     put32(index, 0x88, static_cast<std::uint32_t>(wad.size()));
     put32(index, 0x8c, static_cast<std::uint32_t>(data.size()));
     Bytes file(0x80);
@@ -227,9 +238,12 @@ int main(int argc, char** argv) {
         const bool open = disc.open(m.game, std::as_bytes(std::span(d.bytes())), error);
         check(open && disc.levels() == std::vector<int>{kLevel}, name + ": its levels" + (open ? "" : " (" + error + ")"));
         const bool read = disc.read_core(kLevel, core, error);
-        check(read && core.textures[1].size() == 3, name + ": a level's core" + (read ? "" : " (" + error + ")"));
+        check(read && core.textures[1].size() == 4, name + ": a level's core" + (read ? "" : " (" + error + ")"));
         check(read && formats::decode_texture(core, core.textures[1][0], t, error) && is_picture(t, 1), name + ": its texture, three mips");
         if (print.empty()) print = borrow::print(t);
+        formats::Texture four;
+        check(read && formats::decode_texture(core, core.textures[1][3], four, error) && four.mips.size() == 4 && four.mips[2] == t.mips[2] && four.mips[3] == picture(kW / 8, kH / 8, 1),
+              name + ": one with four mips");
         t.index = 40;
         check(borrow::print(t) == print, name + ": the same print as the other games' copies, whatever its number");
         check(!disc.read_core(kLevel + 1, core, error) && error.find("not on this disc") != std::string::npos, name + ": a level it does not have");
@@ -247,7 +261,7 @@ int main(int argc, char** argv) {
         for (std::size_t n = 0; n < whole.size(); n += 40 * made::kSector + 77) use(Bytes(whole.begin(), whole.begin() + static_cast<std::ptrdiff_t>(n)));
         const std::size_t file = (m.game == Game::kRac2 ? kHead + 1 : kData) * made::kSector;
         Bytes b = whole;
-        for (const auto& [from, size] : {std::pair(kHead * made::kSector, std::size_t{0x20}), std::pair(file, std::size_t{0x180}), std::pair(1500 * made::kSector + 0x28c8, std::size_t{0x40})})
+        for (const auto& [from, size] : {std::pair(kHead * made::kSector, std::size_t{0x20}), std::pair(file, std::size_t{0x1c0}), std::pair(1500 * made::kSector + 0x28c8, std::size_t{0x40})})
             for (std::size_t at = from; at < from + size && at + 4 <= b.size(); at += 4)
                 for (const std::uint32_t v : {0u, 1u, 0x7fffffffu, 0x80000000u, 0xfffffff0u, 0xffffffffu}) {
                     std::uint32_t was;
@@ -300,16 +314,22 @@ int main(int argc, char** argv) {
     check(a[3].why == Why::kUnread && a[3].said == "Going Commando's disc image could not be read", "a texture that cannot be read");
     a = store.get({want("sign", {"rac2:5:texture:moby.0"}, print32)});
     check(a[0].why == Why::kAnother && a[0].texture.mips.empty() && a[0].said == "Another version of Going Commando's disc is needed", "something else at that place: refused");
+    a = store.get({want("four", {"rac1:5:texture:moby.3"})});
+    std::size_t before = store.levels_read();
+    a = store.get({want("four", {"rac1:5:texture:moby.3"})});
+    check(a[0] && a[0].texture.mips.size() == 4 && store.levels_read() == before, "four mips through the cache");
     a = store.get({want("sign", {"rac2:5:texture:moby.7", "rac3:5:texture:moby.0"}, print)});
     check(a[0] && a[0].id.game == Game::kRac3, "the first that is there");
 
+    fs::remove_all(cache);
+    store.get(four);
     std::size_t damaged = 0;
     for (const auto& e : fs::recursive_directory_iterator(cache))
         if (e.is_regular_file()) {
             if (damaged++ % 2 == 0) fs::resize_file(e.path(), fs::file_size(e.path()) / 2);
             else std::ofstream(e.path(), std::ios::binary | std::ios::trunc) << "MRPT";
         }
-    std::size_t before = store.levels_read();
+    before = store.levels_read();
     a = store.get(four);
     ok = damaged == 4;
     for (const auto& x : a) ok = ok && x && is_picture(x.texture, 1);

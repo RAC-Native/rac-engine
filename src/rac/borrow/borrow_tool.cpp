@@ -114,17 +114,21 @@ int check(const borrow::LevelDisc& disc, const char* folder) {
                 std::printf("  %s", error.c_str());
                 ++bad;
             } else {
-                std::size_t same = 0, compared = 0, fewer = 0;
+                std::size_t same = 0, compared = 0, other = 0, unlike = 0;
+                std::string first;
                 for (const formats::Texture& o : theirs) {
                     formats::Texture t;
                     if (o.index >= table.size() || o.mips.empty() || !decode(core, TextureKind::Moby, o.index, t, error) || t.mips.empty()) continue;
                     ++compared;
                     const std::size_t n = std::min(t.mips.size(), o.mips.size());
                     same += t.width == o.width && t.height == o.height && t.palette == o.palette && std::equal(t.mips.begin(), t.mips.begin() + static_cast<std::ptrdiff_t>(n), o.mips.begin());
-                    fewer += t.mips.size() != o.mips.size();
+                    other += t.mips.size() != o.mips.size();
+                    if (t.mips.size() != table[o.index].levels && unlike++ == 0)
+                        first = std::to_string(o.index) + ": " + std::to_string(t.mips.size()) + " here, " + std::to_string(table[o.index].levels) + " in its record, " + std::to_string(o.mips.size()) + " in the setup's";
                 }
-                std::printf("  against the setup's: %zu of %zu the same, %zu with another number of mips", same, compared, fewer);
-                bad += same != compared || compared == 0;
+                std::printf("  against the setup's: %zu of %zu the same, %zu with another number of mips", same, compared, other);
+                if (unlike != 0) std::printf(", %zu WITHOUT ALL ITS RECORD'S (first %s)", unlike, first.c_str());
+                bad += same != compared || compared == 0 || unlike != 0;
             }
         }
         std::printf("\n");
