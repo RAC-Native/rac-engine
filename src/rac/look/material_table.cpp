@@ -24,6 +24,20 @@ int surface_slot(const std::vector<Surface>& surfaces, int kind, int o_class, in
     return 0;
 }
 
+SharedSlots share_slots(const std::vector<Surface>& surfaces) {
+    SharedSlots out;
+    out.slot.reserve(surfaces.size());
+    for (const Surface& s : surfaces) {
+        size_t i = 0;
+        while (i < out.list.size() && !same_look(out.list[i], s)) ++i;
+        if (i == out.list.size() && i < static_cast<size_t>(kMatSlots)) out.list.push_back(s);
+        const bool has = i < out.list.size();
+        out.slot.push_back(static_cast<std::uint8_t>(has ? i + 1 : 0));
+        out.dropped += !has;
+    }
+    return out;
+}
+
 MatUse fill_material_table(const std::vector<Surface>& surfaces, const MatOptions& o, MatTable& out) {
     std::memset(&out, 0, sizeof out);
     MatUse use;

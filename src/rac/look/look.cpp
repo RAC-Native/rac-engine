@@ -429,6 +429,12 @@ Remove remove_for(const Look::Line& line) {
 bool blank(const std::string& s) { return s.find_first_not_of(" \t") == std::string::npos; }
 }  // namespace
 
+bool same_look(const Surface& a, const Surface& b) {
+    Surface c = b;
+    c.kind = a.kind, c.o_class = a.o_class, c.tex = a.tex;
+    return same(a, c);
+}
+
 const char* kind_name(int kind) { return kind >= 0 && kind < 5 ? kKinds[kind] : "?"; }
 const char* material_name(int type) { return type >= 0 && type < MAT_COUNT ? kMats[type] : "?"; }
 int material_type(const char* name) {

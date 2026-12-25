@@ -141,6 +141,9 @@ for it. A step is released (a tag) when RAC1 is on it; the other games move thei
     | `RAC_LOOK_NO_SKY` | the grid of the roofs (`uMatSky`) | the rain's rings everywhere |
     | `RAC_LOOK_NO_PICTURE` | the last frame's picture and depth (`uSsr*`) | the sky's colour in the reflections, no shimmer over lava |
 
+    A slot is a byte, 254 a level: `share_slots` gives the lines that look the same one between them (RAC1's fullest level: 279 lines
+    with every class's, 122 slots).
+
     `kMatWaterSky` stands for the water's reflection where a game has none of its own. Still RAC1's: that reflection (the cube map,
     the planar view, ray tracing), the grass's shells (its vertex shader and its stencil pass), the last frame's picture kept, the
     sun's relighting (`sh_apply`: RAC3's has its own way without a key light), and the mobys' colours made again per pixel
