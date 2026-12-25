@@ -32,12 +32,17 @@ set(RAC_GAME_MODULES net world)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../.. engine)
 
 enable_testing()
-foreach(t wire protocol crypto endpoint udp session lockstep relay lan dedicated rollback punch lobby progress rooms presence pad_record pad_latency state_sync state_pack coop consent activity directory start_gate text_pad game_lobby chat chat_archive mp_ui world)
+foreach(t wire protocol crypto endpoint udp session lockstep relay lan dedicated rollback punch lobby progress rooms presence pad_record pad_latency state_sync state_pack coop consent activity directory start_gate text_pad game_lobby chat chat_archive screen_codec screen_windows screen_share mp_ui world)
     add_executable(net_${t} test_${t}.cpp)
     target_link_libraries(net_${t} PRIVATE rac::net rac::world)
     target_include_directories(net_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
     add_test(NAME net_${t} COMMAND net_${t})
 endforeach()
+
+# the screen share's codec on real pictures: not a test (screen_bench.cpp)
+add_executable(rac-screen-bench screen_bench.cpp)
+target_link_libraries(rac-screen-bench PRIVATE rac::net)
+target_include_directories(rac-screen-bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
 
 # two real processes over real UDP on 127.0.0.1: rac-net-play (tools/net_play), a host and a guest, the toy game played with
 # Lockstep and with Rollback; their per-tick hashes must be the same (two_process.cmake). The ports differ so the two tests
