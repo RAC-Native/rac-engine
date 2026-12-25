@@ -88,6 +88,9 @@ for it. A step is released (a tag) when RAC1 is on it; the other games move thei
   - **G1b-2, the sun's rays (2026-12-25).** Their numbers for a frame (the sun's place, the tint, the lengths, how much is added) are
     `rac/look/rays.h`'s `rays_pass`, RAC1's; the bodies take the hooks above and `RAC_LOOK_RAYS_NEAR(d)`, a depth nearer than the
     sky (the default `d < 0.99999`).
+  - **FXAA (2026-12-25).** `kFxaaBody`: `rac_look_fxaa(uv, texel)`, RAC2's anti-aliasing (its `picture.frag`), the same maths. A game
+    calls it from its own pass, best after the 3D and before the HUD, so that the text stays sharp. RAC1 takes it next; RAC2 can
+    drop its copy (`#include "rac_look/kFxaaBody.glsl"`, `RAC_LOOK_FXAA_TEX` its `in_pic` clamp).
 - **G2, the light data.** The light file's format (`sun`, `sun_rays`, `emit`, `emissive`, `material`, placed lights,
   `classes.txt`, sections), its reader and writer, the picking under the crosshair, the Lights tab in `rac::ui`. RAC1's
   files read the same; RAC3's too.
