@@ -132,7 +132,10 @@ Address from_sockaddr(const sockaddr_storage& ss) {
 
 }  // namespace
 
-std::unique_ptr<UdpTransport> UdpTransport::open(uint16_t port, bool ipv6, std::string* error) {
+std::unique_ptr<UdpTransport> UdpTransport::open(uint16_t port, bool ipv6, std::string* error) { return open_at(port, ipv6, false, error); }
+std::unique_ptr<UdpTransport> UdpTransport::open_local(uint16_t port, std::string* error) { return open_at(port, false, true, error); }
+
+std::unique_ptr<UdpTransport> UdpTransport::open_at(uint16_t port, bool ipv6, bool local, std::string* error) {
     auto fail = [&](const char* what) -> std::unique_ptr<UdpTransport> {
         if (error) *error = std::string(what) + ": " + last_error();
         return nullptr;
@@ -181,7 +184,7 @@ std::unique_ptr<UdpTransport> UdpTransport::open(uint16_t port, bool ipv6, std::
     } else {
         auto* s4 = reinterpret_cast<sockaddr_in*>(&ss);
         s4->sin_family = AF_INET;
-        s4->sin_addr.s_addr = htonl(INADDR_ANY);
+        s4->sin_addr.s_addr = htonl(local ? INADDR_LOOPBACK : INADDR_ANY);
         s4->sin_port = htons(port);
         len = sizeof(sockaddr_in);
     }
@@ -190,6 +193,50 @@ std::unique_ptr<UdpTransport> UdpTransport::open(uint16_t port, bool ipv6, std::
     if (getsockname(s, reinterpret_cast<sockaddr*>(&ss), &got) != 0) return fail("getsockname");
     t->local_ = from_sockaddr(ss);
     return t;
+}
+
+namespace {
+bool carrier_shared(const Address& a) {  // 100.64.0.0/10: a provider's NAT, or a VPN such as Tailscale
+    return a.family == Address::Family::kIpv4 && a.bytes[0] == 100 && (a.bytes[1] & 0xc0) == 64;
+}
+// the address this machine sends from to reach `to` (nothing is sent)
+Address own_towards(const Address& to) {
+    if (!winsock_up()) return {};
+    const bool ipv6 = to.family == Address::Family::kIpv6;
+    sockaddr_storage ss;
+    const socklen_t len = to_sockaddr(to, ipv6, ss);
+    if (len == 0) return {};
+    const Sock s = socket(ipv6 ? AF_INET6 : AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s == kNoSocket) return {};
+    Address own;
+    socklen_t got = sizeof ss;
+    if (connect(s, reinterpret_cast<sockaddr*>(&ss), len) == 0 && getsockname(s, reinterpret_cast<sockaddr*>(&ss), &got) == 0)
+        own = from_sockaddr(ss);
+    close_socket(s);
+    return own;
+}
+}  // namespace
+
+bool UdpTransport::same_home(const Address& from, const Address& own) {
+    const uint8_t* const b = from.bytes;
+    if (from.family == Address::Family::kIpv4) {
+        if (carrier_shared(from)) return carrier_shared(own);
+        return b[0] == 127 || b[0] == 10 || (b[0] == 172 && (b[1] & 0xf0) == 16) || (b[0] == 192 && b[1] == 168) ||
+               (b[0] == 169 && b[1] == 254);
+    }
+    if (from.family == Address::Family::kIpv6) {
+        static const uint8_t self[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+        if (std::memcmp(b, self, 16) == 0 || (b[0] == 0xfe && (b[1] & 0xc0) == 0x80) || (b[0] & 0xfe) == 0xfc) return true;
+        if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0 && b[3] == 0) return false;  // (Teredo: everyone on a server shares its /64)
+        return own.family == Address::Family::kIpv6 && std::memcmp(b, own.bytes, 8) == 0;
+    }
+    return true;  // (a relay's client, a test's network)
+}
+
+bool UdpTransport::at_home(const Address& from) {
+    if (same_home(from, {})) return true;
+    // (the system is asked only where its answer can change this one's)
+    return (from.family == Address::Family::kIpv6 || carrier_shared(from)) && same_home(from, own_towards(from));
 }
 
 UdpTransport::~UdpTransport() {

@@ -119,6 +119,7 @@ struct PipeLayout {
 struct RootSig {
     ID3D12RootSignature* rs = nullptr;
     ID3D12CommandSignature* indexed_sig = nullptr;  // (the indirect draws': d3d12_commands.cpp)
+    ID3D12CommandSignature* draw_sig = nullptr;     // (the same, without indices)
     struct Slot {
         uint32_t binding;
         Kind kind;
@@ -173,6 +174,8 @@ Res* buffer_at(uint64_t va);  // (the buffer holding a GPU address: the accelera
 Res* create_image_res(uint32_t w, uint32_t h, VkFormat fmt, uint32_t layers, uint32_t mips, bool cube, VkImageUsageFlags usage, const char* use);
 void retire(std::function<void()> fn);  // (run once the GPU is past everything recorded so far)
 void retire_res(Res* r);
+// memory for a copy into an image, from the CPU: the frame's ring inside a frame, the upload batch's between frames; at a multiple of 512
+vk::RingAlloc staging(uint64_t bytes);
 void retire_view(View* v);
 
 // the states, the barriers put in before each use (`sub` -1: every subresource)
@@ -202,8 +205,10 @@ void install_rt_commands();  // (d3d12_rt.cpp: the acceleration structures)
 bool rt_supported(ID3D12Device5* dev);
 void reset_draw_state();
 void blend_constants_reset();
+const std::vector<ShaderInfo>& shaders();
 const ShaderInfo* shader_of(const void* spirv);
 const ShaderInfo* shader_by_name(const char* name);
+bool shaders_have_flat_inputs();  // (they need the device's barycentrics: gen_shaders.py)
 RootSig* root_sig_for(const ShaderInfo* a, const ShaderInfo* b);
 // the blit (vkCmdBlitImage, vk::blit_image, the present): src's level and layer into dst's rectangle
 void blit(ID3D12GraphicsCommandList4* l, Res* src, uint32_t src_mip, uint32_t src_layer, int sx0, int sy0, int sx1, int sy1,
@@ -211,6 +216,12 @@ void blit(ID3D12GraphicsCommandList4* l, Res* src, uint32_t src_mip, uint32_t sr
           int dx1, int dy1, bool linear);
 void begin_target_on(ID3D12GraphicsCommandList4* l);  // (the current target set on the list again, after a blit)
 void destroy_pipe(Pipe* p);
+// a pipeline state (null: refused, its code in `why`), never kept here
+ID3D12PipelineState* make_pso(const Pipe& p, DXGI_FORMAT rtv, DXGI_FORMAT dsv, HRESULT* why);
+ID3D12PipelineState* make_compute_pso(const ShaderInfo& cs, const RootSig& rs, HRESULT* why);
+bool start_shaders_work(std::string& why);  // (d3d12_check.cpp: set_start_shaders')
+std::string hr_text(HRESULT hr);            // (its number and Windows' words for it)
+void report_info_queue();                   // (the debug layer's messages, when it is on, to the log)
 
 void log_once(const char* key, const char* fmt, ...);
 void prof_install(bool on);  // (the profiler's GPU side: d3d12_context.cpp)

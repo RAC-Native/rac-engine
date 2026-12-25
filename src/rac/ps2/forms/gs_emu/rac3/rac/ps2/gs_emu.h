@@ -404,8 +404,13 @@ public:
     }
     // (host: another GS draws -- Deadlocked's DL_GS_CORE=engine, the engine's replica and core --) from now on every packet taken
     // for its register writes and transfers only, as gif_state_only: the local memory and the registers kept, no primitive made,
-    // no texture decoded. Off by default (nothing changes for a game that does not call it)
-    void set_state_only(bool on) { no_prims_ = on; }
+    // no texture decoded, and no vertex queued (nothing reads the queue then: gif_state_only's callers keep theirs). Off by default
+    // (nothing changes for a game that does not call it)
+    void set_state_only(bool on) {
+        no_prims_ = on;
+        no_queue_ = on;
+        queue_.clear();
+    }
     const uint64_t* regs() const { return regs_; }
     // (host, Deadlocked's state replica: a Gs of its own) the registers set as `r` holds them
     void set_regs(const uint64_t* r) { std::copy(r, r + 0x80, regs_); }
@@ -510,6 +515,7 @@ private:
     // VIF state
     uint32_t vif_cl_ = 1, vif_wl_ = 1;
     bool no_prims_ = false;   // (gif_state_only) the registers written, no primitive made
+    bool no_queue_ = false;   // (set_state_only) the vertex kicks skipped: no queue kept
     bool twin_kicks_ = false;  // (set_twin_kicks)
     void (*gif_out_)(const uint8_t*, uint32_t, bool, uint32_t) = nullptr;  // (set_gif_out)
     bool vu_kick_ = false;    // the GIF data being read comes from the VU1 (path 1)
@@ -598,8 +604,14 @@ private:
         };
         std::vector<Spare> spares;
         std::shared_ptr<TexImage> own;  // (the image the snapshot made last, writable: `img`)
+        uint64_t last = 0;              // (tex_snaps_use_ at its last lookup)
+        size_t held = 0;                // (what it was counted for in tex_snaps_held_)
     };
     std::unordered_map<std::pair<uint64_t, uint64_t>, TexSnap, TexKeyHash> tex_snaps_;
+    uint64_t tex_snaps_use_ = 0;  // the lookups
+    size_t tex_snaps_held_ = 0;   // the bytes the snapshots hold: images, earlier images, the memory's bytes
+    void snap_count(TexSnap& s);
+    void snaps_trim();
     // the last kicked primitive's textures (vertex_kick: the next one with the same TEX0 / TEXA / mip bases, the memory not
     // changed since, takes them without the lookups)
     struct TexMemo {
@@ -613,7 +625,14 @@ private:
     TexMemo tex_memo_;
     // (set_absent_levels) a level not loaded, stood in for by the next one's texels: (that one's id, its size) -> the picture
     std::shared_ptr<const TexImage> absent_level(const std::shared_ptr<const TexImage>& next, uint64_t tex0);
-    std::unordered_map<std::pair<uint64_t, uint64_t>, std::shared_ptr<const TexImage>, TexKeyHash> absent_;
+    struct AbsentPic {
+        std::shared_ptr<const TexImage> img;
+        uint64_t last = 0;  // (absent_uses_ at its last lookup)
+    };
+    std::unordered_map<std::pair<uint64_t, uint64_t>, AbsentPic, TexKeyHash> absent_;
+    uint64_t absent_uses_ = 0;  // the lookups
+    size_t absent_px_ = 0;      // the texels absent_ holds
+    void absent_trim();
     bool absent_on_ = false;
     bool dry_mips_ = false;  // (set_dry_mip_pictures)
     bool runs_ = false;      // (set_runs)

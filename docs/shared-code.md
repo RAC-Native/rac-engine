@@ -10,6 +10,7 @@ The same code in two games is one file here, and the games drop theirs. A row is
 | `tools/codegen/` mips2cpp, regflow | `tools/codegen` | - | an older one, for its hand ports only | dropped | dropped |
 | `runtime/` the EE's and the VUs' interpreters, the ports' building blocks, XGKICK, UNPACK, the SIF, the GS's registers | ps2 groups `ee_interp vu_interp xgkick vif_unpack sif gs_state=rac3` | dropped | dropped ([below](#rac2-what-was-left-of-the-ps2s-hardware)) | dropped | dropped |
 | `tools/codegen/` vu_micro, gen_world_vu, gen_mkall | `vu_micro.py`, `vu_sets.py`, `mkall_units.py` | its own | - | dropped | dropped |
+| `tools/setup*.py`, `win_dlls.py`, `tools/windows/toolchain.ps1` | `tools/rac_setup` ([setup.md](setup.md)) | to take | to take | to take | taken |
 | `tools/xmatch/xmatch.py` | `tools/codegen/xmatch.py` | - | dropped | dropped | to take |
 | `src/game/dispatch`, `dispatch_observe.h`, `port_stubs.h`, `lib/orig_regs.h` | ps2 group `dispatch` ([a5.md](a5.md)) | its own | - | dropped | dropped |
 | `src/game/loader/loader.cpp` | ps2 group `boot_loader` | - | - | dropped | dropped |
@@ -23,6 +24,7 @@ The same code in two games is one file here, and the games drop theirs. A row is
 | the poses of the mobys' joints | module `anim` ([shared-anim.md](shared-anim.md)) | `ovl/moby_joints` pose, to drop | dropped (2026-12-22) | taken | the recompiled one to drop |
 | the mobys in the grid, groups and sets; a moby's matrix and place | module `moby` ([shared-moby.md](shared-moby.md)) | in `ovl/ovl_24_25`, `moby_classes`, `weapon_fx`, to drop | dropped (its hand ports, `place`, `place_kept`, `grid_move`, are the engine's; the others were never ported: its generated code) | taken in the levels, but for `retire_children` | the recompiled ones to drop |
 | the vector maths (vectors, matrices, quaternions, angles, copies), random numbers, curves, springs, seeks | module `math` ([shared-math.md](shared-math.md)) | `math/vecmath`, part of `lib/libvu0`, to drop | `math/vecmath.cpp` dropped (2026-12-22: `vecmath.h` gives RAC2's names to the engine's); `vu0_helpers` stays (it keeps the VU0's state) | taken in the levels (`fold_math.py`) and the front end (its `boot_math.py`) | the recompiled ones to drop |
+| the scalable face, the PlayStation buttons and their filter | module `glyphs` ([glyphs.md](glyphs.md)) | `icons/playstation`, the filter, to drop (its face is Oozla) | the same | `fonts/`, `icons/`, `src/host/ui_assets.h`, to drop | taken (pull request open) |
 | repeated files of the levels | `rac::content` asset pack ([modding.md](modding.md)), the setups' tool `rac-pack` | to take | to take | being taken | to take |
 
 How a game takes a row: the engine's file in, its own out, in one commit that changes nothing else; then the game's own check (byte for
