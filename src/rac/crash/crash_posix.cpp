@@ -447,7 +447,7 @@ void os_spawn(const char* report) {
         to[n] = 0;
     };
     put(g_env_file, sizeof g_env_file, RAC_ENV("CRASH_FILE") "=", report);
-    put(g_env_shown, sizeof g_env_shown, RAC_ENV("CRASH_SHOWN") "=", g_message ? "1" : "0");
+    put(g_env_shown, sizeof g_env_shown, RAC_ENV("CRASH_SHOWN") "=", g_shown);
     // (fork's C library part takes locks the crash may hold: the system call alone where there is one)
 #if defined(__linux__) && defined(SYS_fork)
     const long pid = syscall(SYS_fork);

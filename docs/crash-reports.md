@@ -82,6 +82,9 @@ int main(int argc, char** argv) {
 - `reason("no function at 0x00123456")` before the game's own `abort()`: it becomes the report's first line.
 - `report(why)` for an error the game found and explains itself (the driver stopped the graphics card): it writes the same file,
   shows nothing and returns the path, for the game's own message.
+- `device_lost(where)` where the renderer sees `VK_ERROR_DEVICE_LOST` and cannot start again: the game ends like a crash instead
+  of staying a frozen picture, and the message says to update the driver or lower the graphics options.
+- `set_vulkan_device(physical)` (`<rac/crash/vulkan.h>`, after the game's Vulkan header) names the card and its driver.
 - `Options::on_crash` runs once, with system calls only: rac1 hides its fullscreen window there, rac3 attaches gdb.
 - A handler of the game's own for the same signal, installed after `start()`, must pass on what is not its own to the handler
   `sigaction` gave it.
@@ -92,6 +95,7 @@ int main(int argc, char** argv) {
 |------|------|
 | `CRASH_MESSAGE=0` | no window; the report only |
 | `CRASH_DIR=<folder>` | the reports go there |
+| `CRASH_TEST=<seconds>` | testing: a crash on purpose after that time |
 
 `CRASH_FILE` and `CRASH_SHOWN` are the module's own, between the crashed process and the one that shows the message.
 

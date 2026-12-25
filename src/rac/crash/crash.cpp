@@ -22,6 +22,7 @@ namespace rac::crash {
 namespace detail {
 
 bool g_message = false;
+char g_shown[2] = "1";
 const char* g_program = "";
 
 namespace {
@@ -335,6 +336,7 @@ void hand_over() {
     Line l;
     l.text("End of the report.").end();
     os_close_report();
+    if (!g_message) g_shown[0] = '0';
     l.text("[fatal] the report: ").text(g.path).end();  // (stderr alone: the file is closed)
     os_spawn(g.path);
 }
@@ -363,10 +365,11 @@ bool start(const Options& o) {
             name_frames(file);
             prune(file);
             const char* shown = std::getenv(RAC_ENV("CRASH_SHOWN"));  // (the crashed process's own choice: Options::message, closing)
-            if (shown != nullptr && std::strcmp(shown, "1") == 0) {
+            if (shown != nullptr && *shown != 0 && *shown != '0') {
+                const bool lost = *shown == '2';
                 platform::unset_environment(RAC_ENV("CRASH_SHOWN"));
                 const std::string language = platform::system_language();
-                message_show(g.title, message_text(language, g.title, utf8(file), o.report_url), file, language);
+                message_show(g.title, message_text(language, g.title, utf8(file), o.report_url, lost), file, language);
             }
         }
         return true;
@@ -397,6 +400,12 @@ bool start(const Options& o) {
     g.digits = path.size();
     os_facts();
     os_install();
+    if (const char* t = std::getenv(RAC_ENV("CRASH_TEST")); t != nullptr && std::atof(t) > 0)  // (testing: to see the message over the real game)
+        std::thread([s = std::atof(t)] {
+            std::this_thread::sleep_for(std::chrono::duration<double>(s));
+            volatile std::uintptr_t nowhere = 0x10;
+            *reinterpret_cast<volatile int*>(nowhere) = 0;
+        }).detach();
     return false;
 }
 
@@ -406,6 +415,11 @@ void set(Field f, const char* text) {
 }
 void set_level(int level) { g.level.store(level, std::memory_order_relaxed); }
 void reason(const char* text) { copy(g.reason, sizeof g.reason, text); }
+void device_lost(const char* where) {
+    g_shown[0] = '2';
+    reason((std::string("the graphics driver stopped the graphics card, at ") + where).c_str());
+    std::abort();
+}
 
 void closing() {
     g.closing.store(true);

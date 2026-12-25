@@ -332,7 +332,8 @@ void os_spawn(const char* report) {
     static wchar_t w[2048];
     if (g_env.size() < kEnvRoom || MultiByteToWideChar(CP_UTF8, 0, report, -1, w, static_cast<int>(sizeof w / sizeof w[0])) == 0) return;
     const wchar_t* const file = L"" RAC_ENV("CRASH_FILE") L"=";
-    const wchar_t* const shown = g_message ? L"" RAC_ENV("CRASH_SHOWN") L"=1" : L"" RAC_ENV("CRASH_SHOWN") L"=0";
+    static wchar_t shown[] = L"" RAC_ENV("CRASH_SHOWN") L"=0";
+    shown[std::size(shown) - 2] = static_cast<wchar_t>(g_shown[0]);
     const std::size_t nf = std::wcslen(file), nw = std::wcslen(w), ns = std::wcslen(shown);
     if (nf + nw + ns + 2 > kEnvRoom) return;
     wchar_t* const at = g_env.data() + kEnvRoom - (nf + nw + 1 + ns + 1);

@@ -51,6 +51,7 @@ void write_report(const Cause& c, void (*stack)());
 // The process that finishes the report and shows the message started (once).
 void hand_over();
 extern bool g_message;         // Options::message, and no CRASH_MESSAGE=0
+extern char g_shown[2];        // what CRASH_SHOWN is given: "0" no message, "1" a crash's, "2" a lost graphics card's
 extern const char* g_program;  // the program's file name, as frame_line writes it
 
 // ---- crash_posix.cpp / crash_win32.cpp ----
@@ -76,7 +77,7 @@ struct Symbol {
 std::vector<Symbol> symbols(const std::filesystem::path& file, const std::vector<std::uint64_t>& offsets);
 
 // ---- message.cpp ----
-std::string message_text(const std::string& language, const char* title, const std::string& path, const char* url);
+std::string message_text(const std::string& language, const char* title, const std::string& path, const char* url, bool device_lost);
 void message_show(const char* title, const std::string& text, const std::filesystem::path& report, const std::string& language);
 
 }  // namespace rac::crash::detail

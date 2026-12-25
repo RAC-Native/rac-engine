@@ -27,6 +27,7 @@ namespace {
 struct Words {
     const char* language;
     const char* stopped;  // (%: the game's title)
+    const char* driver;   // (what follows it when the graphics driver stopped)
     const char* report;   // (then the path)
     const char* send;     // (then the address)
     const char* folder;   // the question
@@ -36,18 +37,23 @@ struct Words {
 // (UTF-8. The first is every other language's)
 const Words kWords[] = {
     {"en", "% ran into a problem and had to close.\nYour saves are as you last left them.",
+     "The graphics driver stopped working. If it happens again, update the graphics driver or lower the graphics options.",
      "What happened is written in this file:", "Nothing has been sent. If you want to help us fix it, send us the file here:",
      "Open the file's folder?", "Open the folder", "Close"},
     {"it", "% ha avuto un problema e si è dovuto chiudere.\nI tuoi salvataggi sono come li hai lasciati l'ultima volta.",
+     "Il driver della scheda grafica ha smesso di funzionare. Se succede ancora, aggiorna il driver o abbassa le opzioni grafiche.",
      "Quello che è successo è scritto in questo file:", "Non è stato inviato nulla. Se vuoi aiutarci a sistemarlo, mandaci il file qui:",
      "Aprire la cartella del file?", "Apri la cartella", "Chiudi"},
     {"fr", "% a rencontré un problème et a dû se fermer.\nVos sauvegardes sont telles que vous les avez laissées.",
+     "Le pilote de la carte graphique a cessé de fonctionner. Si cela se reproduit, mettez-le à jour ou baissez les options graphiques.",
      "Ce qui s'est passé est écrit dans ce fichier :", "Rien n'a été envoyé. Pour nous aider à corriger le problème, envoyez-nous le fichier ici :",
      "Ouvrir le dossier du fichier ?", "Ouvrir le dossier", "Fermer"},
     {"de", "% hat ein Problem festgestellt und musste beendet werden.\nDeine Spielstände sind so, wie du sie zuletzt gespeichert hast.",
+     "Der Grafiktreiber funktioniert nicht mehr. Wenn es wieder passiert, aktualisiere ihn oder senke die Grafikoptionen.",
      "Was passiert ist, steht in dieser Datei:", "Es wurde nichts gesendet. Wenn du uns bei der Behebung helfen möchtest, schick uns die Datei hier:",
      "Den Ordner der Datei öffnen?", "Ordner öffnen", "Schließen"},
     {"es", "% ha tenido un problema y se ha cerrado.\nTus partidas guardadas están como las dejaste la última vez.",
+     "El controlador de la tarjeta gráfica ha dejado de funcionar. Si vuelve a pasar, actualízalo o baja las opciones gráficas.",
      "Lo que ha pasado está escrito en este archivo:", "No se ha enviado nada. Si quieres ayudarnos a arreglarlo, envíanos el archivo aquí:",
      "¿Abrir la carpeta del archivo?", "Abrir la carpeta", "Cerrar"},
 };
@@ -86,10 +92,11 @@ int run(std::initializer_list<std::string> args) {
 
 }  // namespace
 
-std::string message_text(const std::string& language, const char* title, const std::string& path, const char* url) {
+std::string message_text(const std::string& language, const char* title, const std::string& path, const char* url, bool device_lost) {
     const Words& w = words(language);
     std::string s = w.stopped;
     s.replace(s.find('%'), 1, title);
+    if (device_lost) s += std::string("\n\n") + w.driver;
     s += std::string("\n\n") + w.report + "\n" + path;
     if (url != nullptr && *url != 0) s += std::string("\n\n") + w.send + "\n" + url;
     return s;

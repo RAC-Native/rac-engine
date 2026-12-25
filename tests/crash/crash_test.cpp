@@ -53,6 +53,7 @@ NOINLINE int run_out(int n) {
 NOINLINE void divide() { g_sink = 7 / g_sink; }
 NOINLINE void throw_it() { throw std::runtime_error("no such level: " + std::string(std::getenv("RAC1_TEST_HOME")) + "/levels/99.bin"); }
 NOINLINE void run_out_of_memory() { throw std::bad_alloc(); }
+NOINLINE void lose_the_card() { rac::crash::device_lost("vkQueueSubmit"); }
 NOINLINE void give_up() {
     rac::crash::reason("no function at 0x00123456");
     std::abort();
@@ -91,6 +92,7 @@ int play(const std::string& how) {
     else if (how == "throw") throw_it();
     else if (how == "memory") run_out_of_memory();
     else if (how == "abort") give_up();
+    else if (how == "device") lose_the_card();
     else if (how == "thread") std::thread([] {
         rac::platform::set_thread_name("game");
         read_nothing();
@@ -230,6 +232,7 @@ int all(const fs::path& scratch) {
         {"throw", "game::throw_it", {"an exception nobody caught", "no such level: ~", "levels"}, SIGABRT},
         {"memory", "game::run_out_of_memory", {"bad_alloc"}, SIGABRT},
         {"abort", "game::give_up", {"What: no function at 0x00123456"}, SIGABRT},
+        {"device", "game::lose_the_card", {"What: the graphics driver stopped the graphics card, at vkQueueSubmit"}, SIGABRT},
         {"thread", "game::read_nothing", {"Thread: game|Thread:  ("}, SIGSEGV},
         {"thread-overflow", "game::run_out", {"SIGSEGV|SIGBUS|stack overflow"}, SIGSEGV},
         {"coroutine", "game::read_nothing", {"at address 0x10"}, SIGSEGV},
@@ -290,6 +293,7 @@ int all(const fs::path& scratch) {
             wait_for([&] { return !(shown = read(scratch / "shown.txt")).empty(); });
             check(has(shown, "Crash Test") && has(shown, "salvataggi") && has(shown, files[0].filename().string()) && has(shown, "https://example.org/issues"), how,
                   "the message", shown);
+            check(has(shown, "Il driver") == (how == "device"), how, "the driver's words", shown);
         } else if (messages) {
             std::this_thread::sleep_for(std::chrono::milliseconds(300));
             check(!fs::exists(scratch / "shown.txt"), how, "no message");

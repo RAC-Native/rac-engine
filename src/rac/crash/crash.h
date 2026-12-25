@@ -47,6 +47,10 @@ void set_level(int level);  // (-1: none)
 // Why the game is about to end itself with abort(): the report's first line, instead of the signal's name alone.
 void reason(const char* text);
 
+// The graphics driver stopped the graphics card (VK_ERROR_DEVICE_LOST) and nothing can be drawn any more: the game ends here like
+// a crash, instead of staying a frozen picture, and the message says what to do about the driver. `where`: the call that said so.
+[[noreturn]] void device_lost(const char* where);
+
 // The game ends normally from here.
 void closing();
 
