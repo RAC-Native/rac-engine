@@ -29,6 +29,7 @@ int main() {
         line("material tfrag 0 tex 5 lava 1.3 0.15 0.4  glow 2 0.1"),    // 4
         line("material tie 7 tex 1 wet 0.6 0.4  glow 2 0.1"),            // 5: the same texture as 2, later
         line("material tfrag 0 tex 9 grass 0.05 18 0.6"),                // 6
+        line("material moby 12 tex 1 metal 1 0.4  leather 0.42 0.9"),    // 7
     };
     MatOptions off;
     MatOptions low;
@@ -57,12 +58,29 @@ int main() {
     check(is(t.emis[1], 1.5f, 0.25f, 0, 0) && is(t.mat[1], 0, 0, 0, 0), "an emissive line");
     check(is(t.emis[2], 0, 0, MAT_METAL, 0) && is(t.mat[2], 0.5f, 1.2f, 0, 0), "a metal");
     check(is(t.mat[3], 0.45f, 1, 0, 0), "a metal's own numbers without the light per pixel");
+    check(is(t.mat[7], 1, 0.4f, 0, 0), "leather: a plain metal without the light per pixel");
     check(is(t.emis[4], 0, 0, MAT_LAVA, 0) && is(t.mat[4], 1.3f, 0.15f, 0.4f, 0), "lava glows by itself");
     check(is(t.emis[5], 2, 0.1f, MAT_WET, 0) && is(t.mat[5], 0.6f, 0.4f, 0, 0), "a material's glow");
     check(t.emis[kMatPreviewSlot][3] == 1.0f, "the preview");
     low.pixel_light = true;
     fill_material_table(L, low, t);
     check(is(t.mat[3], 0.2f, 1.1f, 1.5f, 0), "\"pixel\": the smooth normal's metal and its coat");
+    check(is(t.mat[7], 1, 0.4f, -0.42f, 0.9f), "\"leather\": the metal's own numbers, then the hide's below 0");
+    {
+        const std::string text = format(L[6]);
+        check(text == "material moby 12 tex 1 metal 1 0.4  leather 0.42 0.9", "a leather line written as it was read");
+        check(line(text.c_str()).hide_rough == L[6].hide_rough && line(text.c_str()).hide_strength == L[6].hide_strength, "and read again");
+        check(line("material tie 7 tex 1 metal 1 0.4  leather 0.42 0.9").hide_rough < 0.0f, "a moby's only");
+        check(line("material moby 12 tex 1 metal 1 0.4  leather 0.42").hide_rough < 0.0f, "both numbers or none");
+        const Surface both = line("material moby 12 tex 1 metal 1 0.4  pixel 0.2 1  leather 0.42 0.9");
+        check(both.px_rough == 0.2f && both.hide_rough < 0.0f, "\"pixel\" wins");
+        for (Surface s : {L[6], line("material moby 12 tex 1 metal 1 0.4  pixel 0.2 1 0.5")}) {  // (the menu's type turned from metal to puddle)
+            s.type = MAT_PUDDLE, s.p[0] = 0.4f, s.p[1] = 0.3f, s.p[2] = 0.6f;
+            fill_material_table({s}, low, t);
+            check(is(t.mat[1], 0.4f, 0.3f, 0.6f, 0), "another type keeps its own numbers");
+            check(format(s) == "material moby 12 tex 1 puddle 0.4 0.3 0.6", "and is written without the metal's");
+        }
+    }
     fill_material_table({L[0]}, low, t);
     check(t.mat[0][0] == 0.0f, "no material: Surface Detail 0 in the shaders");
     off.glow = false;

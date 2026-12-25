@@ -20,6 +20,9 @@ Shared in this release: the shared look (sun, rays, shadows, water, FXAA, letter
 (settings, bug fixes, progress, mods, crash reports, kept settings, PS2 card transfer, the earlier games' saves and discs),
 screen sharing, audio output, Direct3D 12's draws, the GS caches' limits and the shared setup. Every new module is opt-in:
 a game that changes nothing builds and plays as with 0.1.26.
+- **look**: a moby's metal line may end with `leather <roughness> <strength>`: with the light per pixel on, the texture's dark
+  texels of little colour (hide, straps, rubber) get a sheen broken up by the painted creases, the rest stays the line's metal. For one texture that holds fur,
+  cloth and leather together. A line without it, or the light per pixel off: the same numbers in the table as before.
 
 - **tools/cook**: `textures.py` reads and writes RAC2's texture tables. They have the name and the version of the other games' and
   another layout, so `export` stopped with a Python error on every one of them. `textures.json` names the layout (`layout`); a folder

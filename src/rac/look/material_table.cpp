@@ -37,7 +37,9 @@ MatUse fill_material_table(const std::vector<Surface>& surfaces, const MatOption
         }
         set(out.emis[i + 1], s.type == MAT_LAVA ? 0.0f : s.glow, s.glow_threshold, static_cast<float>(s.type), 0.0f);
         set(out.mat[i + 1], s.p[0], s.p[1], s.p[2], 0.0f);
-        if (s.px_rough >= 0.0f && o.pixel_light) set(out.mat[i + 1], s.px_rough, s.px_strength, 1.0f + s.px_coat, 0.0f);  // (c 1: the smooth normal's metal; above, its coat)
+        const bool px = s.type == MAT_METAL && o.pixel_light;  // (a metal's only: the menu can turn the line into another type)
+        if (px && s.px_rough >= 0.0f) set(out.mat[i + 1], s.px_rough, s.px_strength, 1.0f + s.px_coat, 0.0f);  // (c 1: the smooth normal's metal; above, its coat)
+        else if (px && s.hide_rough >= 0.0f) set(out.mat[i + 1], s.p[0], s.p[1], -s.hide_rough, s.hide_strength);  // (c below 0: leather)
         use.any = true;
         use.picture = use.picture || s.type == MAT_PUDDLE || s.type == MAT_WATER || s.type == MAT_LAVA || (s.type == MAT_METAL && s.p[0] < 0.45f);
         use.water = use.water || s.type == MAT_WATER;
