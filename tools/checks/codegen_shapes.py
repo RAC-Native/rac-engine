@@ -12,13 +12,14 @@ stream in it, and looks for EE code (near a `jr ra`, all of it decodes) and VU m
            an instruction after it is translated otherwise by the fixed rule (else the shape is there and nothing reads such a constant)
   minmax   MAXx .. MINIw with the destination the broadcast register, and a lane written after that one: the interpreter and the EE's macro
            mode (vu_cop2.h) read it again; the VU programs ported by vu2cpp.py do not. `ee` or `vu`: whose code it is
-  divflag  a VU's DIV, SQRT or RSQRT, and FSEQ, FSAND or FSOR among the next 4 instructions: vu_timing.py leaves out that it sets flags too
+  divflag  a VU's DIV, SQRT or RSQRT, and among the next 4 instructions FSEQ, FSOR, or FSAND of a flag it sets: vu_timing.py leaves out that it does
 
 The same code in several levels is one line, with how many times it is there; --all prints every place. An address is the file's offset, or
 <stream's offset>+<offset unpacked>; an ELF's segments and a file read with --base (RAC3's and Deadlocked's assets/dumps/*.bin: 0x100000)
 have the game's own. What it leaves out: a delay slot reached by a `j` or a jump table, a VU program with no NOP in it.
 """
 import argparse
+import bisect
 import mmap
 import multiprocessing
 import os
@@ -177,8 +178,10 @@ def key(words, k, before=6, after=6):
 
 
 def branches(words):
-    """(the branch-likelies' places, where every branch goes)"""
+    """(the branch-likelies' places, where every branch goes). Not one that crosses a function's start, `addiu sp,sp,-N` soon after a
+    `jr ra`: it is a table's word that reads as a branch."""
     likely, targets = [], set()
+    starts = [k for k, w in enumerate(words) if w >> 15 == 0x27bd8000 >> 15 and 0x03e00008 in words[max(0, k - 12):k]]
     for k, w in enumerate(words):
         op = w >> 26
         if op in (0x11, 0x12):
@@ -186,7 +189,10 @@ def branches(words):
                 continue
         elif not regflow.is_branch(w):
             continue
-        targets.add(k + 1 + (w & 0xffff) - ((w & 0x8000) << 1))
+        to = k + 1 + (w & 0xffff) - ((w & 0x8000) << 1)
+        if bisect.bisect_right(starts, k) != bisect.bisect_right(starts, to):
+            continue
+        targets.add(to)
         if op in (0x14, 0x15, 0x16, 0x17) or op == 1 and (w >> 16) & 2 or op in (0x11, 0x12) and (w >> 17) & 1:
             likely.append(k)
     return likely, targets
@@ -241,6 +247,11 @@ def vu_text(up):
     return "%s %s" % (mn[1:], ops)
 
 
+def reads_div(low):
+    """FSEQ, FSOR, or FSAND with one of the bits a division sets (I and D, and their sticky ones)"""
+    return low >> 25 in (0x14, 0x17) or low >> 25 == 0x16 and (low >> 10 & 0x800 | low & 0x7ff) & 0xc30 != 0
+
+
 def scan_vu(b):
     out = []
     for skew, what in ((0, VU_NOPS[0]), (4, VU_NOPS[1])):  # (where the NOP's word is in its pair)
@@ -268,7 +279,7 @@ def scan_vu(b):
                     out.append(("minmax vu", lo + 8 * k, vu_text(up), w[max(0, 2 * k - 8):2 * k + 10]))
                 if not up >> 31 and low >> 25 == 0x40 and low & 63 >= 0x3c and op2(low) in (0x38, 0x39, 0x3a):
                     for d in range(1, 5):
-                        if k + d < n and not w[2 * (k + d) + 1] >> 31 and w[2 * (k + d)] >> 25 in (0x14, 0x16, 0x17):
+                        if k + d < n and not w[2 * (k + d) + 1] >> 31 and reads_div(w[2 * (k + d)]):
                             text = {0x38: "div", 0x39: "sqrt", 0x3a: "rsqrt"}[op2(low)]
                             f = w[2 * (k + d)]
                             text += ", %s 0x%x %d after" % ({0x14: "fseq", 0x16: "fsand", 0x17: "fsor"}[f >> 25], (f >> 10) & 0x800 | f & 0x7ff, d)

@@ -59,6 +59,13 @@ class Shapes(unittest.TestCase):
         self.assertEqual(self.found(ee(BNE | 3, 0, LUI_S0, BEQL | 4, LI_S0, ADDU, ADDU, ADDU), 0x100000), [("likely", at)])
         self.assertEqual(self.found(ee(BNE | 4, 0, LUI_S0, BEQL | 4, LI_S0, LW_V0, ADDU, ADDU)), [])
 
+    def test_table(self):  # (words that read as branches, before the function: they go nowhere)
+        start, table = 0x27bdfff0, BNE | 41  # addiu sp,sp,-0x10
+        body = [LUI_S0, BEQL | 4, LI_S0, LW_V0, ADDU, ADDU]
+        code = ee(table, *[ADDU] * 30, JR_RA, 0, start, *[ADDU] * 6, *body)
+        self.assertEqual(self.found(code), [])
+        self.assertEqual([x[0] for x in self.found(code.replace(struct.pack("<I", start), struct.pack("<I", ADDU)))], ["likely, matters"])
+
     def test_minmax(self):
         at = "0x%x in the file" % (4 * 94)
         self.assertEqual(self.found(ee(vmaxz(3, 12, 20, 12))), [("minmax ee", at)])
@@ -70,6 +77,7 @@ class Shapes(unittest.TestCase):
         nop = (NOP_LOW, NOP_UP)
         self.assertEqual(self.found(vu((DIV, NOP_UP), nop, nop, nop, (FSAND, NOP_UP))), [("divflag vu", "0x40 in the file")])
         self.assertEqual(self.found(vu((DIV, NOP_UP), nop, nop, nop, nop, (FSAND, NOP_UP))), [])
+        self.assertEqual(self.found(vu((DIV, NOP_UP), (FSAND & ~0xc30, NOP_UP))), [])  # (the FMACs' flags alone)
 
     def test_where(self):
         code = ee(vmaxz(3, 12, 20, 12))
