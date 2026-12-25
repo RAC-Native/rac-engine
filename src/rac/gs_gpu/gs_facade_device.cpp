@@ -485,6 +485,7 @@ public:
         G::Bindings b;
         if (!key(k, vb, pal, pk, b)) return false;
         d_.set_scissor({k.sc.x, k.sc.y, k.sc.w, k.sc.h});
+        if (pk.reads_target && d_.caps().dst_read_copies) b.reach = reach(k, vb, first, count);
         return d_.draw(pk, b, first, count);
     }
     bool draw_indexed(const R::GsDrawKey& k, const R::GsBuffer* vb, const R::GsBuffer* ib, std::uint32_t first, std::uint32_t count,
@@ -709,6 +710,28 @@ private:
         d_.set_viewport(0, 0, static_cast<float>(target_->w), static_cast<float>(target_->h), 0, 1);
         rendering_ = true;
         used(target_, false), used(depth_, false);
+    }
+    // The target's pixels a draw of the GS's vertices can touch, a pixel more on each side (gs_vert.glsl's positions; empty: not known)
+    G::Rect reach(const R::GsDrawKey& k, const R::GsBuffer* vb, std::uint32_t first, std::uint32_t count) const {
+        constexpr std::uint32_t kMost = 4096;  // (the vertices are read back from memory the CPU writes: slow for many)
+        const bool clip = (k.pipe & R::kGsPipeMrp) != 0 && (k.push.flags & (1u << 29)) != 0;
+        if (clip || (k.pipe & R::kGsPipeTie) != 0 || vb == nullptr || vb->ptr == nullptr || count == 0 || count > kMost) return {};
+        const std::uint8_t* at = vb->ptr + std::uint64_t{first} * sizeof(R::GsVertex);
+        float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};
+        for (std::uint32_t i = 0; i < count; ++i) {
+            float p[2];
+            std::memcpy(p, at + std::uint64_t{i} * sizeof(R::GsVertex), sizeof p);
+            for (int a = 0; a < 2; ++a) lo[a] = std::min(lo[a], p[a]), hi[a] = std::max(hi[a], p[a]);
+        }
+        const float side[2] = {static_cast<float>(target_->w), static_cast<float>(target_->h)};
+        std::int32_t from[2], to[2];
+        for (int a = 0; a < 2; ++a) {
+            const float scale = k.push.target[a] * 0.5f * side[a];
+            from[a] = static_cast<std::int32_t>(std::clamp((lo[a] + 0.5f) * scale - 2.0f, 0.0f, side[a]));
+            to[a] = static_cast<std::int32_t>(std::clamp((hi[a] + 0.5f) * scale + 2.0f, 0.0f, side[a]));
+            to[a] = std::max(to[a], from[a] + 1);
+        }
+        return {from[0], from[1], static_cast<std::uint32_t>(to[0] - from[0]), static_cast<std::uint32_t>(to[1] - from[1])};
     }
     bool key(const R::GsDrawKey& k, const R::GsBuffer* vb, const std::uint32_t* pal, G::PipeKey& pk, G::Bindings& b) const {
         const std::uint32_t p = k.pipe;

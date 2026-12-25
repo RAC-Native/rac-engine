@@ -1,5 +1,10 @@
-// tests/gpu_vk/headless.h: a headless Vulkan 1.3 device for the tests of what runs on rac::gpu::Device.
+// tests/gpu_vk/headless.h: a headless Vulkan 1.3 device for the tests of what runs on rac::gpu::Device (RAC_TEST_D3D12: a Direct3D 12
+// one, tests/gpu_d3d12/headless.h).
 #pragma once
+
+#ifdef RAC_TEST_D3D12
+#include "../gpu_d3d12/headless.h"
+#else
 
 #include <rac/vk/gpu_vk_device.h>
 
@@ -70,6 +75,7 @@ struct Headless {
         VkPhysicalDeviceFeatures can{}, on{};
         vkGetPhysicalDeviceFeatures(c.physical, &can);
         on.samplerAnisotropy = can.samplerAnisotropy;
+        on.dualSrcBlend = can.dualSrcBlend;  // (the GS core)
         on.shaderClipDistance = can.shaderClipDistance;  // (a view with a cut: rac/scene)
         c.anisotropy = can.samplerAnisotropy == VK_TRUE;
         const float pri = 1.0f;
@@ -94,4 +100,7 @@ struct Headless {
     }
 };
 
+inline auto make_device(Headless& h) { return rac::vk::create_gpu_device(h.c); }
+
 }  // namespace gpu_test
+#endif
