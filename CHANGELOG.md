@@ -7,6 +7,10 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 
 ## Next
 
+- **tools/cook**: `textures.py` reads and writes RAC2's texture tables. They have the name and the version of the other games' and
+  another layout, so `export` stopped with a Python error on every one of them. `textures.json` names the layout (`layout`); a folder
+  exported before has none and stays what it was. A file that is not a table, or a damaged one, is refused in one line.
+
 - **net**: who may join by address. A lobby's host answers an address on the internet only with `LobbyConfig::by_address`
   (new, false; `LobbyModel::set_by_address` while hosting), over IPv4 and IPv6; without it such a datagram gets no answer.
   Codes, the online list and the home network work as before, with players of 0.1.25 and 0.1.26 too. **What changes for a
