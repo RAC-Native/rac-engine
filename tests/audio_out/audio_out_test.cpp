@@ -127,7 +127,8 @@ void queue_threads() {
     std::thread game([&] {
         const std::vector<std::int16_t> pcm = vsync<std::int16_t>(2, 1234);
         for (int i = 0; i < 4000; ++i) {
-            while (q.fill() > 6 * 800) std::this_thread::yield();
+            // (more than the longest target, 8 vsyncs, which a slow machine reaches: under it the reader would wait for more, for good)
+            while (q.fill() > 10 * 800) std::this_thread::yield();
             q.push(pcm.data(), 800, 1.0);
         }
         done = true;
