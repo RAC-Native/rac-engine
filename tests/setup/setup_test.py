@@ -463,19 +463,21 @@ class SetupTest(Folder):
 
     def test_zip_update_fails(self):
         """The new version does not build: the sources, the engine, the program and the state are the previous ones again."""
-        self.unpack(game_tree("1.0.0", "one\n"))
+        self.unpack(game_tree("1.0.0", "one\n", {"tools/older.py": "the old version's own"}))
         self.run_setup("--iso", str(self.iso), "--no-play")
         before = {k: v for k, v in update.zip_source_files(self.game).items()}
         state = self.state()
-        self.publish(game_tree("1.1.0", "broken\n", {"src/new.txt": "new"}), "v2")
+        self.publish(game_tree("1.1.0", "broken\n", {"src/new.txt": "new", "tools/removed-files.txt": "tools/older.py\n"}), "v2")
         out = self.run_setup("--update", "--no-play", code=1)
+        self.assertIn("1 files of an older version moved", out)
         self.assertIn("putting the previous version back", out)
         self.assertEqual(update.zip_source_files(self.game), before)
         self.assertEqual(self.program(), "one\nengine 1.0.0\n")
         self.assertEqual((self.game / "engine/CMakeLists.txt").read_text(), "engine 1.0.0\n")
         self.assertEqual(self.state(), state)
-        self.publish(game_tree("1.1.0", "two\n"), "v3")
+        self.publish(game_tree("1.1.0", "two\n", {"tools/removed-files.txt": "tools/older.py\n"}), "v3")
         self.run_setup("--update", "--no-play")
+        self.assertFalse((self.game / "tools/older.py").exists())
         self.assertEqual(self.program(), "two\nengine 1.1.0\n")
 
     def test_zip_update_keeps_changes(self):
@@ -541,6 +543,9 @@ class SetupTest(Folder):
         git takes over."""
         self.repositories(("1.0.0", "one\n", {"src/gone.txt": "old"}), ("1.1.0", "two\n", {}))
         self.run_setup("--iso", str(self.iso), "--no-play")
+        self.publish(game_tree("1.1.0", "broken\n"), "v2")
+        self.run_setup("--update", "--no-play", env=self.without_git(), code=1)
+        self.assertEqual(self.program(), "one\nengine 1.0.0\n")
         self.publish(game_tree("1.1.0", "two\n"), "v2")
         self.run_setup("--update", "--no-play", env=self.without_git())
         self.assertEqual(self.program(), "two\nengine 1.1.0\n")

@@ -66,6 +66,7 @@ def git_index_paths(root):
         for _ in range(count):
             mtime, size = struct.unpack(">I", data[pos + 8:pos + 12])[0], struct.unpack(">I", data[pos + 36:pos + 40])[0]
             flags = struct.unpack(">H", data[pos + 60:pos + 62])[0]
+            submodule = struct.unpack(">I", data[pos + 24:pos + 28])[0] == 0o160000  # (engine/: no file, and not the zip's to change)
             start = pos + 62 + (2 if version >= 3 and flags & 0x4000 else 0)
             if version == 4:  # (the path: how many bytes of the previous one to drop, then the rest)
                 c = data[start]
@@ -83,7 +84,7 @@ def git_index_paths(root):
                 path = data[start:end]
                 pos += ((end - pos) + 8) & ~7
             prev = path
-            if (flags >> 12) & 3 == 0:
+            if (flags >> 12) & 3 == 0 and not submodule:
                 out[path.decode("utf-8")] = (mtime, size)
         return out
     except (OSError, ValueError, IndexError, struct.error, UnicodeDecodeError):
