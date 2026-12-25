@@ -27,9 +27,28 @@ from rac_setup import console, disc, setup, system, update  # noqa: E402
 
 FILES = ENGINE / "tools" / "rac_setup" / "game_files"
 GIT = shutil.which("git")
-BASH = shutil.which("bash")
-if os.name == "nt" and BASH and "system32" in BASH.lower():  # (WSL's launcher: another system, if any)
-    BASH = GIT and next((str(p) for up in pathlib.Path(GIT).parents for p in [up / "bin" / "bash.exe"] if p.is_file()), None)
+
+
+def find_bash():
+    """A bash of this system, for setup.sh. Windows has WSL's launchers too (System32's, the Store's), often first in PATH: another
+    system, if any. There it is one in PATH that says it is MSYS2's or Git's, or the one beside git."""
+    if os.name != "nt":
+        return shutil.which("bash")
+    places = [pathlib.Path(d) for d in os.environ.get("PATH", "").split(os.pathsep) if d]
+    places += [up / "bin" for up in pathlib.Path(GIT).parents] if GIT else []
+    for bash in (p / "bash.exe" for p in places):
+        if not bash.is_file() or {"system32", "sysnative", "windowsapps"} & {part.lower() for part in bash.parts}:
+            continue
+        try:
+            r = subprocess.run([str(bash), "-c", "echo $OSTYPE"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if r.stdout.strip() in (b"msys", b"cygwin"):
+            return str(bash)
+    return None
+
+
+BASH = find_bash()
 POWERSHELL = shutil.which("pwsh") or shutil.which("powershell")
 BOOT = "SCUS_123.45"
 
@@ -672,11 +691,14 @@ class SetupTest(Folder):
         run("copy")
         self.assertEqual(run("check").returncode, 0)
 
-    @unittest.skipUnless(BASH, "no bash")
+    @unittest.skipUnless(BASH, "no bash of this system (on Windows: Git's or MSYS2's, not WSL's)")
     def test_setup_sh(self):
         self.unpack(game_tree("1.0.0", "one\n"))
-        r = subprocess.run([BASH, str(self.game / "setup.sh"), "--check"], env=self.env, stdout=subprocess.PIPE)
-        self.assertEqual(r.returncode, 10)
+        if subprocess.run([BASH, "-c", "python3 -c ''"], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+            self.skipTest(f"no python3 for {BASH}, which setup.sh needs")  # (Windows' own Python is python.exe: setup.cmd is for it)
+        # (with /: setup.sh finds its folder by it, and a path of Windows' has none)
+        r = subprocess.run([BASH, (self.game / "setup.sh").as_posix(), "--check"], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(r.returncode, 10, r.stdout)
 
     @unittest.skipUnless(POWERSHELL, "no PowerShell")
     def test_powershell(self):

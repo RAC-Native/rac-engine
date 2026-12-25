@@ -23,6 +23,7 @@
 #include <string_view>
 #include <vector>
 
+#include "ask_limit.h"
 #include "session.h"
 
 namespace rac::net {
@@ -61,6 +62,7 @@ private:
     void host_take(uint8_t member, std::string_view text);
     void add(ChatLine line);
     void send_line(uint8_t to, const ChatLine& line);
+    void send_lines(uint8_t to);
 
     struct Rate {
         uint8_t member;
@@ -70,6 +72,7 @@ private:
     Session& session_;
     std::deque<ChatLine> lines_;
     std::vector<Rate> rates_;
+    AskLimit asks_;     // the host's: who asked for the lines kept
     uint64_t now_ = 0;
     bool asked_ = false;
     ChatStats stats_;

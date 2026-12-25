@@ -18,6 +18,7 @@ enum : uint8_t {
 };
 constexpr size_t kRequestSize = 256;
 constexpr uint64_t kCookieBucketUs = 10'000'000, kMinuteUs = 60'000'000;
+constexpr uint64_t kForgetUs = 60'000'000;  // a peer nothing came from
 constexpr uint64_t kReopenAfterUs = 1'000'000;  // a client silent this long may be replaced by a new one at its address
 constexpr size_t kMaxRelayed = 1400;  // a datagram the relay carries (an Endpoint's are 1,200 at most)
 constexpr uint64_t kRetryUs = 250'000, kKeepaliveUs = 5'000'000, kGiveUpUs = 10'000'000, kSilentUs = 30'000'000;
@@ -155,6 +156,11 @@ void RelayTransport::probe(uint32_t peer, Peer& p, uint8_t kind) {
 }
 
 void RelayTransport::punch(uint64_t now) {
+    // (a client that comes back has a new number: the old one is forgotten. One only silent is met anew at its next datagram)
+    for (auto it = peers_.begin(); it != peers_.end();) {
+        if (it->second.heard == 0) it->second.heard = now;
+        it = now - it->second.heard > kForgetUs ? peers_.erase(it) : std::next(it);
+    }
     for (auto& [id, p] : peers_) {
         if (!p.info) {
             if (p.asked && now - p.asked >= kAskAgainUs) ask(id);
@@ -207,6 +213,10 @@ Address RelayTransport::peer_public_address(const Address& peer) const {
     return it == peers_.end() || !it->second.info ? Address{} : it->second.address;
 }
 
+Address RelayTransport::source(const Address& peer) const {
+    return peer.family == Address::Family::kRelay ? peer_public_address(peer) : peer;
+}
+
 bool RelayTransport::send(const Address& to, const uint8_t* data, size_t size) {
     if (to.family != Address::Family::kRelay) return inner_->send(to, data, size);  // (a direct address: past the relay)
     if (!ready() || to.family != Address::Family::kRelay || size > kMaxRelayed) return false;
@@ -257,6 +267,7 @@ int RelayTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
             Peer& p = it->second;
             if (kind == kDirect) {
                 if (src != p.address) continue;
+                p.heard = now_;
                 from = Address::relay(peer);
                 const size_t size = std::min(r.left(), capacity);
                 if (size) std::memcpy(buf, r.cursor(), size);
@@ -265,6 +276,7 @@ int RelayTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
             const uint32_t to = r.u32();
             const uint64_t token = r.u64();
             if ((kind != kProbe && kind != kProbeAck) || !r.ok() || to != id_ || token != p.token) continue;
+            p.heard = now_;
             if (p.direct) {  // (a keepalive; a path in use stays where it is)
                 if (kind == kProbe && src == p.address) probe(peer, p, kProbeAck);
                 continue;
@@ -288,6 +300,7 @@ int RelayTransport::receive(Address& from, uint8_t* buf, size_t capacity) {
             last_answer_ = last_request_ > last_answer_ ? last_request_ : last_answer_;
             if (punching_) {
                 Peer& p = peers_[id];
+                p.heard = now_;
                 if (!p.info && !p.asked) ask(id);
             }
             from = Address::relay(id);
@@ -349,19 +362,10 @@ RelayServer::RelayServer(std::unique_ptr<Transport> transport, RelayConfig confi
     }
 }
 
-namespace {
-// who an address counts as for max_per_source: an IPv4 address, an IPv6 /64
-Address source_of(Address a) {
-    a.port = 0;
-    if (a.family == Address::Family::kIpv6) std::memset(a.bytes + 8, 0, 8);
-    return a;
-}
-}  // namespace
-
 void RelayServer::forget(uint32_t id) {
     const auto at = by_id_.find(id);
     if (at == by_id_.end()) return;
-    const auto source = per_source_.find(source_of(at->second));
+    const auto source = per_source_.find(at->second.network());
     if (source != per_source_.end() && --source->second == 0) per_source_.erase(source);
     clients_.erase(at->second);
     by_id_.erase(at);
@@ -387,7 +391,9 @@ void RelayServer::update(uint64_t now) {
     uint8_t buf[kMaxRelayed + 64];
     Address from;
     int n;
-    while ((n = transport_->receive(from, buf, sizeof buf)) >= 0) on_datagram(from, buf, static_cast<size_t>(n), now);
+    // (what is left waits for the next update)
+    for (size_t taken = 0; taken < kMaxDatagramsAnUpdate && (n = transport_->receive(from, buf, sizeof buf)) >= 0; ++taken)
+        on_datagram(from, buf, static_cast<size_t>(n), now);
     // the silent are forgotten; a host's session with it
     std::vector<Address> gone;
     for (auto& [addr, c] : clients_)
@@ -528,7 +534,7 @@ void RelayServer::on_datagram(const Address& from, const uint8_t* data, size_t s
     }
     remove(from);  // (proven: the old game at this address is no more)
     if (config_.max_per_source) {
-        const auto source = per_source_.find(source_of(from));
+        const auto source = per_source_.find(from.network());
         if (source != per_source_.end() && source->second >= config_.max_per_source) {
             ++rejected_;
             return;
@@ -552,15 +558,20 @@ void RelayServer::on_datagram(const Address& from, const uint8_t* data, size_t s
     } else {
         // (not answered, a right code either: the answers would tell which codes exist)
         if (config_.max_wrong_codes) {
-            const auto wrong = wrong_codes_.find(source_of(from));
+            const auto wrong = wrong_codes_.find(from.network());
             if (wrong != wrong_codes_.end() && wrong->second >= config_.max_wrong_codes) {
                 ++rejected_;
                 return;
             }
         }
         auto s = sessions_.find(code);
-        if (s == sessions_.end()) ++wrong_codes_[source_of(from)];
-        if (s == sessions_.end() || s->second.size() >= config_.max_clients) {
+        if (s == sessions_.end()) ++wrong_codes_[from.network()];
+        const auto same_source = [&] {
+            const Address source = from.network();
+            return static_cast<size_t>(std::count_if(s->second.begin() + 1, s->second.end(), [&](uint32_t id) { return by_id_.at(id).network() == source; }));
+        };
+        if (s == sessions_.end() || s->second.size() >= config_.max_clients ||
+            (config_.max_per_source_in_session && same_source() >= config_.max_per_source_in_session)) {
             reply(kNoJoin, nonce, {});
             return;
         }
@@ -569,7 +580,7 @@ void RelayServer::on_datagram(const Address& from, const uint8_t* data, size_t s
         reply(kJoined, nonce, {c.id, s->second.front()});
     }
     by_id_[c.id] = from;
-    ++per_source_[source_of(from)];
+    ++per_source_[from.network()];
     clients_[from] = c;
 }
 

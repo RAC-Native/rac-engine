@@ -443,6 +443,31 @@ void test_one_source_cannot_fill_it() {
     CHECK(relay.clients() == 3);
 }
 
+// one address has a part of a session's places only
+void test_one_source_in_a_session() {
+    auto owned = std::make_unique<Scripted>();
+    Scripted& wire = *owned;
+    RelayConfig rc;
+    rc.seed = 5;
+    rc.max_clients = 6;
+    rc.max_per_source_in_session = 3;
+    RelayServer relay(std::move(owned), rc);
+    const auto registered = ask(wire, relay, 1'000'000, 1, Address::ipv4(10, 0, 0, 1, 1));
+    CHECK(registered.size() >= 17);
+    uint32_t code = 0;
+    for (int i = 0; i < 4; ++i) code |= static_cast<uint32_t>(registered[13 + i]) << (8 * i);
+    auto joins = [&](const Address& from) {
+        const auto r = ask(wire, relay, 1'000'000, 3, from, code);
+        return r.size() > 4 && r[4] == 4;
+    };
+    int in = 0;
+    for (uint16_t port = 1; port <= 10; ++port) in += joins(Address::ipv4(10, 0, 0, 9, port));
+    CHECK(in == 3);
+    CHECK(joins(Address::ipv4(10, 0, 0, 1, 2)));  // (the host's own house: the host is not counted)
+    CHECK(joins(Address::ipv4(10, 0, 0, 3, 1)));
+    CHECK(!joins(Address::ipv4(10, 0, 0, 4, 1)) && relay.clients() == 6);  // (full)
+}
+
 }  // namespace
 
 int main() {
@@ -450,6 +475,7 @@ int main() {
     test_an_address_is_proven_first();
     test_codes_cannot_be_searched();
     test_one_source_cannot_fill_it();
+    test_one_source_in_a_session();
     test_session_through_relay();
     test_refusals_and_expiry();
     test_passthrough();

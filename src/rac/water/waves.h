@@ -20,7 +20,7 @@
 namespace rac::water {
 
 struct WaveParams {
-    int size = 256;           // cells a side
+    int size = 256;           // cells a side (whole fours)
     float cell = 0.125f;      // a cell in world units
     float speed = 4.0f;       // how fast a ring spreads, units a second
     float tick = 1.0f / 60;   // a step, seconds
@@ -64,14 +64,21 @@ public:
     const WaveParams& params() const { return p_; }
 
 private:
-    void foam_step();
+    using Rows = std::vector<uint8_t>;  // a grid's rows: 0 all of it is 0, 1 perhaps not. Rows of nothing cost nothing
+    float wave_row(int j);
+    bool foam_row(int j);
+    float highest(const std::vector<float>& g, const Rows& on) const;
+    void scroll(std::vector<float>& g, Rows& on, int sx, int sy);
     WaveParams p_;
     int n_;
     int64_t ox_ = 0, oy_ = 0;            // the first cell's place in the world, in cells
-    std::vector<float> h_, prev_, tmp_;  // now, a tick ago, the next (or a scroll's)
+    std::vector<float> h_, prev_, tmp_;  // now, a tick ago, the next
     std::vector<float> foam_, foam2_;    // the foam, and the next tick's
     std::vector<float> keep_;            // along one side: how much of its speed a cell keeps a tick, less in the border
+    Rows h_on_, prev_on_, tmp_on_, foam_on_, foam2_on_;
+    std::vector<float> top_;             // each row's highest, of the tick being made
     float k_ = 0.0f;                     // (speed tick / cell)^2
+    float fade_ = 0.0f;                  // the foam's, a tick
     bool quiet_ = true;
     bool foamy_ = false;                 // there is foam somewhere
 };
@@ -79,7 +86,7 @@ private:
 // The water's own surface near the grid, from its triangles: how high it stands at a point
 class Surface {
 public:
-    void clear() { tris_.clear(); }
+    void clear() { tris_.clear(), boxes_.clear(); }
     // Three corners x, y, z; steep and empty ones are left out
     void triangle(const float* a, const float* b, const float* c);
     // The surface over or under x, y nearest to z, at most `reach` away; false: none
@@ -87,8 +94,10 @@ public:
     size_t size() const { return tris_.size(); }
 
 private:
-    struct Tri { float lo[2], hi[2], a[3], u[2], v[2], du, dv, inv; };  // (its box, a corner, two sides, their rise, 1 / area)
+    struct Tri { float a[3], u[2], v[2], du, dv, inv; };  // (a corner, two sides, their rise, 1 / area)
+    struct Boxes { float x0[4], y0[4], x1[4], y1[4]; };   // (four triangles' boxes, looked at together)
     std::vector<Tri> tris_;
+    std::vector<Boxes> boxes_;
 };
 
 // Something that moves: an upright capsule, from z0 to z1 (its axis' ends; a ball has both the same) with a radius
