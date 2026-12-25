@@ -256,8 +256,69 @@ int main(int argc, char** argv) {
     }
     std::printf("     the picture: %d values off by more than 1, the most %d\n", off, most);
     check(off == 0, "the picture is the one worked out");
+
+    // A frame of 560 draws, each with a set of its own whose rectangle is in the ring by itself; the pipeline, the push constants,
+    // the viewport and the scissor bound once before them all. run.sh draws it with the Direct3D 12 layer's rings made so small
+    // that both are full many times inside the frame, in a draw's middle too: nothing bound may be lost
+    std::vector<uint8_t> many(kW * kH * 4), many_want(kW * kH * 4);
+    for (size_t i = 0; i < many_want.size(); i += 4) many_want[i + 3] = 255;
+    vk::begin_frame(kW, kH, 0, 0, 0);
+    vk::push_target(rt, true, black, true, 1.0f);
+    vk::set_viewport(0, 0, kW, kH);
+    vk::set_scissor(false);
+    vk::ensure_rendering();
+    const VkCommandBuffer cb2 = vk::cmd();
+    const VkViewport shifted{0, 8, static_cast<float>(kW), static_cast<float>(kH), 0, 1};
+    const VkRect2D cut{{0, 0}, {kW - 12, kH}};
+    vkCmdSetViewport(cb2, 0, 1, &shifted);
+    vkCmdSetScissor(cb2, 0, 1, &cut);
+    vkCmdBindPipeline(cb2, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+    const Push once{kW, kH, 0.5f, 0.0f};
+    vkCmdPushConstants(cb2, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof once, &once);
+    for (uint32_t i = 0; i < 560; ++i) {
+        const Rect r{static_cast<float>(i % 40 * 5), static_cast<float>(i / 40 * 8), static_cast<float>(i % 40 * 5 + 5), static_cast<float>(i / 40 * 8 + 8)};
+        const vk::RingAlloc ra = vk::alloc_ring(sizeof r, 256);
+        std::memcpy(ra.ptr, &r, sizeof r);
+        const VkDescriptorSet set = vk::alloc_descriptor_set(set_layout);
+        const VkDescriptorBufferInfo bi{ra.buffer, ra.offset, sizeof r};
+        const VkDescriptorImageInfo ii{vk::get_sampler(VK_FILTER_NEAREST, VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                                       false, VK_COMPARE_OP_LESS_OR_EQUAL, 1.0f, VK_SAMPLER_MIPMAP_MODE_NEAREST, 8.0f),
+                                       tex[i % 2].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet w[2]{};
+        w[0].sType = w[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w[0].dstSet = w[1].dstSet = set;
+        w[0].descriptorCount = w[1].descriptorCount = 1;
+        w[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        w[0].pBufferInfo = &bi;
+        w[1].dstBinding = 1;
+        w[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        w[1].pImageInfo = &ii;
+        vkUpdateDescriptorSets(vk::device(), 2, w, 0, nullptr);
+        vkCmdBindDescriptorSets(cb2, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, nullptr);
+        vkCmdDraw(cb2, 6, 1, 0, i % 16);
+        const uint32_t n = i % 2 == 0 ? 16 : 64;
+        const float col[3] = {1.0f, 1.0f - static_cast<float>(i % 16) / 16.0f, 0.0f};
+        for (uint32_t y = 0; y < 8; ++y)
+            for (uint32_t x = 0; x < 5; ++x) {
+                const uint32_t px = i % 40 * 5 + x, py = i / 40 * 8 + 8 + y;
+                if (px >= kW - 12) continue;
+                const uint32_t t = texel(n, i % 4, 0, static_cast<uint32_t>(((static_cast<float>(x) + 0.5f) / 5.0f + 0.0015f) * static_cast<float>(n)),
+                                         static_cast<uint32_t>(((static_cast<float>(y) + 0.5f) / 8.0f + 0.0015f) * static_cast<float>(n)));
+                for (uint32_t c = 0; c < 3; ++c)
+                    many_want[(static_cast<size_t>(py) * kW + px) * 4 + c] = static_cast<uint8_t>(std::lround(static_cast<float>((t >> (8 * c)) & 0xFF) * col[c]));
+            }
+    }
+    vk::pop_target();
+    vk::read_image_region(color, VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, kW, kH, 4, many.data());
+    vk::end_frame();
+    off = 0;
+    for (size_t i = 0; i < many.size(); ++i)
+        if (std::abs(many_want[i] - many[i]) > 1 && off++ < 5)
+            std::printf("     pixel %zu,%zu channel %zu: %d, should be %d\n", i / 4 % kW, i / 4 / kW, i % 4, many[i], many_want[i]);
+    check(off == 0, "560 draws with a set each: every one drawn");
     if (FILE* f = std::fopen(argv[2], "wb")) {
         std::fwrite(got.data(), 1, got.size(), f);
+        std::fwrite(many.data(), 1, many.size(), f);
         std::fclose(f);
     }
     vk::wait_idle();

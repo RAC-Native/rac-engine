@@ -12,6 +12,11 @@ Shared in this release: the shared look (sun, rays, shadows, water, FXAA, letter
 screen sharing, audio output, Direct3D 12's draws, the GS caches' limits and the shared setup. Every new module is opt-in:
 a game that changes nothing builds and plays as with 0.1.26.
 
+- **vk** (Direct3D 12, `RAC_D3D12`): less work for the CPU at each draw: a descriptor set keeps its table, and root parameters, push
+  constants, vertex and index buffers are set when they change (docs/d3d12.md, section 1). Fixed: with a ring full in a frame's
+  middle the draws after it were lost until the renderer bound everything again. The upload ring full: more memory for that frame,
+  no wait. New testing knob `<PREFIX>D3D12_RINGS`. Vulkan is not touched.
+
 - **tools/cook**: `textures.py` reads and writes RAC2's texture tables. They have the name and the version of the other games' and
   another layout, so `export` stopped with a Python error on every one of them. `textures.json` names the layout (`layout`); a folder
   exported before has none and stays what it was. A file that is not a table, or a damaged one, is refused in one line.
