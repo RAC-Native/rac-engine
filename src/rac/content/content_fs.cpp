@@ -21,7 +21,8 @@ std::vector<std::pair<std::string, fs::path>> files_under(const fs::path& dir) {
     for (auto it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec);
          !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
         if (!it->is_regular_file(ec)) continue;
-        out.emplace_back(fs::relative(it->path(), dir, ec).generic_string(), it->path());
+        // (lexically, as cook.cpp's: fs::relative follows a link, and a linked file came out by its target's place, never found)
+        out.emplace_back(it->path().lexically_relative(dir).generic_string(), it->path());
     }
     std::sort(out.begin(), out.end());
     return out;
