@@ -327,15 +327,15 @@ void os_install() {
 #endif
 }
 
-void os_spawn(const char* report) {
+bool os_spawn(const char* report) {
     // (the two of ours ending exactly where the others begin)
     static wchar_t w[2048];
-    if (g_env.size() < kEnvRoom || MultiByteToWideChar(CP_UTF8, 0, report, -1, w, static_cast<int>(sizeof w / sizeof w[0])) == 0) return;
+    if (g_env.size() < kEnvRoom || MultiByteToWideChar(CP_UTF8, 0, report, -1, w, static_cast<int>(sizeof w / sizeof w[0])) == 0) return false;
     const wchar_t* const file = L"" RAC_ENV("CRASH_FILE") L"=";
     static wchar_t shown[] = L"" RAC_ENV("CRASH_SHOWN") L"=0";
     shown[std::size(shown) - 2] = static_cast<wchar_t>(g_shown[0]);
     const std::size_t nf = std::wcslen(file), nw = std::wcslen(w), ns = std::wcslen(shown);
-    if (nf + nw + ns + 2 > kEnvRoom) return;
+    if (nf + nw + ns + 2 > kEnvRoom) return false;
     wchar_t* const at = g_env.data() + kEnvRoom - (nf + nw + 1 + ns + 1);
     std::memcpy(at, file, nf * sizeof(wchar_t));
     std::memcpy(at + nf, w, (nw + 1) * sizeof(wchar_t));
@@ -345,7 +345,7 @@ void os_spawn(const char* report) {
     static PROCESS_INFORMATION pi;
     AllowSetForegroundWindow(ASFW_ANY);  // (the message may come in front of the other windows, as the game was)
     // (none of the game's handles: a launcher waits for its log to be closed; no console window)
-    CreateProcessW(g_exe, nullptr, nullptr, nullptr, FALSE, CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW, at, nullptr, &si, &pi);
+    return CreateProcessW(g_exe, nullptr, nullptr, nullptr, FALSE, CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW, at, nullptr, &si, &pi) != 0;
 }
 
 }  // namespace detail

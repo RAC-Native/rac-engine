@@ -294,7 +294,9 @@ int all(const fs::path& scratch) {
             check(has(shown, "Crash Test") && has(shown, "salvataggi") && has(shown, files[0].filename().string()) && has(shown, "https://example.org/issues"), how,
                   "the message", shown);
             check(has(shown, "Il driver") == (how == "device"), how, "the driver's words", shown);
+            check(has(read(dir / "stderr.log"), "[fatal] the message: "), how, "a launcher told of the message", read(dir / "stderr.log"));
         } else if (messages) {
+            check(!has(read(dir / "stderr.log"), "[fatal] the message: "), how, "a launcher told of no message");
             std::this_thread::sleep_for(std::chrono::milliseconds(300));
             check(!fs::exists(scratch / "shown.txt"), how, "no message");
         }

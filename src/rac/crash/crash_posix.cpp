@@ -438,8 +438,8 @@ void os_install() {
 #endif
 }
 
-void os_spawn(const char* report) {
-    if (g_env == nullptr || g_exe[0] == 0) return;
+bool os_spawn(const char* report) {
+    if (g_env == nullptr || g_exe[0] == 0) return false;
     const auto put = [](char* to, std::size_t cap, const char* a, const char* b) {
         std::size_t n = 0;
         for (const char* s : {a, b})
@@ -456,7 +456,7 @@ void os_spawn(const char* report) {
 #else
     const long pid = fork();
 #endif
-    if (pid != 0) return;
+    if (pid != 0) return pid > 0;
     setsid();  // (not closed with the game's terminal or its launcher)
     // (none of the game's files: a launcher waits for its log to be closed)
     const int null = open("/dev/null", O_RDWR);

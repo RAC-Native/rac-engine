@@ -44,6 +44,7 @@ struct State {
     std::atomic<int> level{-1};
     char reason[512] = {};
     std::atomic<bool> closing{false};
+    bool opened = false;  // the report is a file
     std::atomic<bool> handed{false};
 } g;
 
@@ -296,7 +297,7 @@ void frame_line(int index, std::uint64_t address, const char* module, std::uint6
 void write_report(const Cause& c, void (*stack)()) {
     const std::int64_t now = os_now();
     path_at(now);
-    os_open_report(g.path);
+    g.opened = os_open_report(g.path);
     Line l;
     l.text("[fatal] ").text(g.title).text(" ").text(g.version).text(g.closing.load() ? ": a crash while closing" : ": the game stopped").end();
     l.text("What: ");
@@ -338,7 +339,9 @@ void hand_over() {
     os_close_report();
     if (!g_message) g_shown[0] = '0';
     l.text("[fatal] the report: ").text(g.path).end();  // (stderr alone: the file is closed)
-    os_spawn(g.path);
+    const bool started = os_spawn(g.path);
+    // (a launcher reads this one: it has nothing to add to the game's own window)
+    if (g_shown[0] != '0' && g.opened && started) l.text("[fatal] the message: in a window of the game's own").end();
 }
 
 }  // namespace detail
@@ -351,7 +354,7 @@ bool start(const Options& o) {
     copy(g.program, sizeof g.program, utf8(platform::executable_path().filename()).c_str());
     g_program = g.program;
     const char* say = std::getenv(RAC_ENV("CRASH_MESSAGE"));
-    g_message = o.message && (say == nullptr || std::strcmp(say, "0") != 0);
+    g_message = o.message && (say == nullptr || std::strcmp(say, "0") != 0) && message_possible();
 
     if (const char* f = std::getenv(RAC_ENV("CRASH_FILE")); f != nullptr && *f != 0) {  // (started by os_spawn)
         std::error_code ec;

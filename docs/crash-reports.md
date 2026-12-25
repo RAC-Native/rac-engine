@@ -23,6 +23,10 @@ It offers to open the folder. Nothing is sent, by the game or by the message.
 The file is in `<data folder>/crash-reports/`, next to the saves and never among them. The newest 20 are kept. The same text goes
 to the standard error output, so the launcher's log has it too.
 
+After it, the standard error output has `[fatal] the report: <file>` and, only when the message is shown, a line that begins with
+`[fatal] the message: `. The launcher looks for that one and leaves its own panel out. No such line: no window (a headless run, a
+crash while closing, no report written, a Linux desktop without zenity, kdialog and xmessage), and the launcher says it.
+
 ## What the report holds
 
 | Part | From |

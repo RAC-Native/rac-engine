@@ -65,7 +65,7 @@ void os_write(const char* s, std::size_t n);  // to the report, if open, and std
 void os_thread_name(char* out, std::size_t cap);
 std::uint64_t os_thread_id();
 std::uint64_t os_memory();          // the process's resident bytes, 0 unknown
-void os_spawn(const char* report);  // this program again, with CRASH_FILE=<report>
+bool os_spawn(const char* report);  // this program again, with CRASH_FILE=<report>; false: not started
 void os_stack_here();               // the calling thread's frames (report())
 
 // ---- symbols.cpp ----
@@ -78,6 +78,7 @@ std::vector<Symbol> symbols(const std::filesystem::path& file, const std::vector
 
 // ---- message.cpp ----
 std::string message_text(const std::string& language, const char* title, const std::string& path, const char* url, bool device_lost);
+bool message_possible();  // there is a screen and a program to show it with
 void message_show(const char* title, const std::string& text, const std::filesystem::path& report, const std::string& language);
 
 }  // namespace rac::crash::detail

@@ -2,6 +2,7 @@
 // dialog program (kdialog, zenity), else xmessage. It offers to open the report's folder: the data folders are hidden ones.
 #include "internal.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
@@ -72,6 +73,13 @@ std::wstring wide(const std::string& s) {
     return w;
 }
 #else
+#if !defined(__APPLE__)
+bool set(const char* name) {
+    const char* v = std::getenv(name);
+    return v != nullptr && *v != 0;
+}
+#endif
+
 // A program of the PATH run to its end: its exit code, -1 when it is not there or was stopped
 int run(std::initializer_list<std::string> args) {
     std::vector<char*> argv;
@@ -102,6 +110,23 @@ std::string message_text(const std::string& language, const char* title, const s
     return s;
 }
 
+bool message_possible() {
+#if defined(_WIN32) || defined(__APPLE__)
+    return true;
+#else
+    if (!set("DISPLAY") && !set("WAYLAND_DISPLAY")) return false;
+    const char* path = std::getenv("PATH");
+    std::string dirs = path != nullptr ? path : "/usr/bin:/bin";
+    for (std::size_t at = 0; at <= dirs.size();) {
+        const std::size_t end = std::min(dirs.find(':', at), dirs.size());
+        for (const char* p : {"/zenity", "/kdialog", "/xmessage"})
+            if (access((dirs.substr(at, end - at) + p).c_str(), X_OK) == 0) return true;
+        at = end + 1;
+    }
+    return false;
+#endif
+}
+
 void message_show(const char* title, const std::string& text, const std::filesystem::path& report, const std::string& language) {
     const Words& w = words(language);
 #if defined(_WIN32)
@@ -116,11 +141,7 @@ void message_show(const char* title, const std::string& text, const std::filesys
                        "-e", "if b is item 3 of a then error number 1", "-e", "end run", title, text, w.no, w.yes});
     if (r == 0) run({"open", "-R", report.string()});
 #else
-    const auto set = [](const char* name) {
-        const char* v = std::getenv(name);
-        return v != nullptr && *v != 0;
-    };
-    if (!set("DISPLAY") && !set("WAYLAND_DISPLAY")) return;
+    if (!message_possible()) return;
     const char* desktop = std::getenv("XDG_CURRENT_DESKTOP");
     const bool kde = desktop != nullptr && std::strstr(desktop, "KDE") != nullptr;
     // (0: yes; 1: no, or the window closed; anything else: the program could not show it)
