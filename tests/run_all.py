@@ -9,7 +9,8 @@
 
 A directory with a CMakeLists.txt is built by itself and run by ctest; one with only a run.sh is named below if it asks for no game,
 no disc and no GPU (those take a shell, so not on Windows). A test skipped (no Python) is said, not failed. Not as root: ps2's
-memory card is refused a folder, and root is never.
+memory card is refused a folder, and root is never. d3d12 on Windows takes the DXC a game's setup fetched (<game>/.toolchain/dxc:
+the game that holds this engine, or one beside it), and is left out, with a line, when there is none.
 The builds and logs stay in --out (default: rac-engine-tests in the temporary directory), so a second run builds only what changed.
 """
 import argparse
@@ -30,6 +31,13 @@ SCRIPTS = {"facade": [ENGINE], "ps2": [ENGINE], "scene": [ENGINE], "sound": [ENG
            "profiler_replay": ["-", ENGINE, TESTS / "profiler_replay/rac2/rac_game/profiler_zones.def"]}
 
 
+def find_dxc():
+    """The folder of the DXC a game's setup fetched (tools/rac_setup/windows/toolchain.ps1), or None."""
+    games = [ENGINE.parent, *sorted(ENGINE.parent.iterdir())]
+    # (os.path's: False for a folder that may not be read, as some of a Windows home are)
+    return next((d for d in (g / ".toolchain/dxc/bin/x64" for g in games) if os.path.isfile(d / "dxc.exe")), None)
+
+
 def directories():
     names = {p.parent.name for p in TESTS.glob("*/CMakeLists.txt")}
     return sorted(names | (SCRIPTS.keys() if os.name != "nt" else set()))
@@ -45,6 +53,8 @@ def commands(name, args):
     if args.sanitize:
         flags = "-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined"
         configure += [f"-DCMAKE_C_FLAGS={flags}", f"-DCMAKE_CXX_FLAGS={flags}"]
+    if name == "d3d12" and args.dxc:
+        configure.append(f"-DDXC_DIR={args.dxc.as_posix()}")
     return [configure + args.cmake,
             ["cmake", "--build", build, "--config", args.config, "--parallel", "2"],
             ["ctest", "--test-dir", build, "-C", args.config, "--output-on-failure", "--timeout", str(args.timeout)]]
@@ -83,7 +93,13 @@ def main():
     unknown = [n for n in args.names if n not in known]
     if unknown:
         parser.error(f"no such tests: {' '.join(unknown)} (there are: {' '.join(known)})")
-    names = args.names or [n for n in known if n not in ASK_MORE]
+    names = list(args.names) or [n for n in known if n not in ASK_MORE]
+    args.dxc = None
+    if os.name == "nt" and "d3d12" in names and not any("DXC" in c for c in args.cmake):
+        args.dxc = find_dxc()
+        if args.dxc is None:
+            names.remove("d3d12")
+            print("skip d3d12: no DXC (a game's setup fetches it; or --cmake=-DRAC_D3D12_DXC=<dxc.exe>)", flush=True)
     if args.sanitize or args.cmake:  # (another build: not over the plain one)
         args.out = args.out / re.sub(r"\W+", "_", " ".join(["sanitize"] * args.sanitize + args.cmake)).strip("_")[-80:]
     args.out = args.out.resolve()
