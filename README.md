@@ -48,6 +48,7 @@ tools/bridge/guard_report.py       names and sums up a bridge guard's census (R1
 tools/codegen/              the code generators the games share (docs/codegen.md)
 tools/editor/               rac_editor.py: the level editor (docs/editor.md)
 tools/cook/                 rac_cook.py: turns level sources, models and textures into a game's content
+tools/rac_setup/            the setup and the updates the games share (docs/setup.md)
 tools/net_server/           rac-net-server: relay and LAN helper for online play (docs/online.md 9)
 tools/net_play/             rac-net-play: a toy game over the real network, the online path without a game (online.md 9.18)
 tests/                      engine tests that need no game data

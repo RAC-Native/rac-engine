@@ -1,0 +1,3 @@
+# The setup's scripts keep their line endings in every checkout (MSYS2's bash stops at a CRLF, cmd wants it)
+tools/rac_setup/** text eol=lf
+tools/rac_setup/**/*.cmd text eol=crlf
