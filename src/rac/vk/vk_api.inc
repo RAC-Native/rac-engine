@@ -12,7 +12,7 @@ void set_window_system(const WindowSystem& ws);
 bool init_no_shaders();
 // Why init returned false: the kind (the Renderer row's words) and the English text (the log's [renderer] line). Init checks every
 // Vulkan 1.3 device that can show the window, best first (discrete, integrated, others), and takes the first that passes.
-// Testing: <PREFIX>VK_FAIL=loader|check|first|lost (the games' docs/vulkan.md#when-vulkan-cannot-start)
+// Testing: <PREFIX>VK_FAIL=loader|check|first|lost|refused (the games' docs/vulkan.md#when-vulkan-cannot-start)
 InitFailure init_failure();
 const std::string& init_failure_text();
 // The GPU row's side (rac1-native-game's Options > Display > GPU, <PREFIX>GPU; RAC_KNOB_VK_GPU_CHOICE 1 only: a game built
@@ -27,7 +27,10 @@ std::string device_name();
 // <PREFIX>GPU=<index|name part|UUID part|auto> overrides it; with RAC_KNOB_VK_GPU_CHOICE 2 also =integrated or =discrete (the
 // first device of that kind in the driver's list), and set_gpu_choice("integrated" or "discrete", "") the same
 void set_gpu_choice(const std::string& name, const std::string& uuid);
-// The host's hook called once when the device is lost (VK_ERROR_DEVICE_LOST), with where it was seen
+// The host's hook called once when nothing more can be drawn, with where it was seen: the device is lost (VK_ERROR_DEVICE_LOST), or
+// the driver refused a submit twice, out of memory ("refused: " before the place; Vulkan only). The calls below stay safe after it and
+// none waits for ever, but the picture stays as it was: the host notes it for the next start (vk_safety::device_lost) or closes the
+// game with a message. It is called from inside the call that failed: set a flag there, and close in the main loop
 void set_device_lost_hook(void (*fn)(const char* where));
 void shutdown();
 bool is_active();
