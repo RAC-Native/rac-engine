@@ -3,7 +3,7 @@
 This branch, `integration/round-4`, is a trial: it is never merged as it is and has no pull request. It stands on
 `integration/round-3`'s code, with the last heads of 87 and 82 (bc54749; [integration-round-3.md](integration-round-3.md) is there).
 
-In it: 90 (3807ee8c), 91 (e4409858), 100 (bc392913), 102 (165e4120), 104 (74e04473), 106 (4dcc4bea), 103 (ec842cac), 105 (17e75763).
+In it: 90 (3807ee8c), 91 (e4409858), 100 (bc392913), 102 (165e4120), 104 (74e04473), 106 (4dcc4bea), 103 (44088c3c), 105 (17e75763).
 
 Not in it: 67, 92 and 99, which change generated code or what it is checked against, and go together in a round that generates the games'
 code again.
@@ -21,7 +21,7 @@ says both things. Solved in 6c1f711: `git checkout 6c1f711 -- tests/run_all.py` 
 ## What was built and run
 
 In a cloud container (Ubuntu 24.04, 4 cores), with no game data and no GPU, as an ordinary user. All of it at ea9622b: what was merged after
-it is a document.
+it is documents and the last head of 103 (a tool that reads code, and its test: `codegen` run again, three times out of three).
 
 | what | result |
 |---|---|
