@@ -11,7 +11,8 @@ rises when a game has to change to follow (a header, a knob, a module's contract
   one step a game tick; `Surface`: how high a game's own water stands; `Bodies`: what moves through it, a wake from what walks, a ring
   from what falls in or shoots through. No graphics, and drawing only: no simulation may read it. tests/water.
 - **look**: `rac/look/water_glsl.h` (`kMatWaves`), the waves on the shared materials' water: their slope in its ripples, what lies
-  under bent through them (index 1.33), the water less clear at a flat angle. Only in a shader that defines `RAC_LOOK_WAVES`; without
+  under bent through them (index 1.33), the water less clear at a flat angle, light on their crests
+  and foam where they are steep, so that dark water shows them too. Only in a shader that defines `RAC_LOOK_WAVES`; without
   it the materials' text compiles to what it did (RAC1: 51 of its 55 Vulkan shaders the same, byte for byte; the other four are the
   seas', which define it).
 

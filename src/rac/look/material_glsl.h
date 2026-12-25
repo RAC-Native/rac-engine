@@ -473,7 +473,14 @@ vec3 sm_material(vec3 lit, vec3 orig, vec3 tex, vec3 light, uint s, int ty) {
         if (rain > 0.0) Nw = sm_rain(Nw, P, t, rain * 0.5 * sm_sky(P));
 #ifdef RAC_LOOK_WAVES  /* (water that reacts, water_glsl.h: the waves of what moves in it, over the water's own) */
         vec2 wv = wv_slope(P.xy, px) * smoothstep(0.3, 0.7, N.z);
-        if (uWvBox.w > 0.0) Nw = normalize(Nw - vec3(wv, 0.0));
+        vec3 Nb = Nw;  /* (what lies under is bent by the waves as they are, the light by steeper ones: wv_near) */
+        vec2 wn = vec2(0.0);
+        if (uWvBox.w > 0.0) {
+            wn = wv_near(P.xy, wv);
+            Nb = normalize(Nw - vec3(wv, 0.0));
+            Nw = normalize(Nw - vec3(wn, 0.0));
+            wv_crest(P, wv, normalize(uShSun.xy + vec2(1e-3, 0.0)), max(sm_env(vec3(0.0, 0.0, 1.0), 0.5), L), t);
+        }
 #endif
         vec3 Rw = reflect(-V, Nw);
         float F = 0.02 + 0.98 * pow(1.0 - max(dot(Nw, V), 0.0), 5.0);
@@ -482,7 +489,7 @@ vec3 sm_material(vec3 lit, vec3 orig, vec3 tex, vec3 light, uint s, int ty) {
            and the rain, the reflected lights of a city glittered from frame to frame as the camera moved) */
 #ifdef RAC_LOOK_WAVES
         vec3 Ng = sm_waves_aa(N, P, m.y, t, px * 4.0 + 0.1).xyz;
-        if (uWvBox.w > 0.0) Ng = normalize(Ng - vec3(wv * 0.6, 0.0));
+        if (uWvBox.w > 0.0) Ng = normalize(Ng - vec3(wn * 0.6, 0.0));
         vec3 refl = sm_water_refl(P, N, Ng, sm_env(Rw, 0.05) * L);
 #else
         vec3 refl = sm_water_refl(P, N, sm_waves_aa(N, P, m.y, t, px * 4.0 + 0.1).xyz, sm_env(Rw, 0.05) * L);
@@ -496,7 +503,7 @@ vec3 sm_material(vec3 lit, vec3 orig, vec3 tex, vec3 light, uint s, int ty) {
         if (uMat[255].w != 0.0 && sm_under(P, uv) > 1e3) sm_w_open = 1.0;
 #ifdef RAC_LOOK_WAVES
         if (uWvLook.x > 0.0 && sm_w_open < 1.0) {
-            wv_under = wv_bent(P, V, N, Nw, px);
+            wv_under = wv_bent(P, V, N, Nb, px);
             wv_under.w *= 1.0 - sm_w_open;
         }
         if (uWvLook.z > 0.0) wv_flat = uWvLook.z * pow(1.0 - max(dot(Nw, V), 0.0), 5.0);

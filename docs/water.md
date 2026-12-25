@@ -50,6 +50,9 @@ and the water are what they were (RAC1's 51 other shaders compile to the same SP
 - `wv_bent`: what lies under, read from the frame's picture along the ray bent into the water (index 1.33). Only the difference from a
   still surface is applied, since that is how the game's picture has the bottom. Less and less towards the picture's edges, and
   not at all where the ray would end on something standing over the water.
+- `wv_crest`, `wv_near` (`uWvLook.w`, 0 for none): dark water has nothing to mirror nor to bend, so the waves show by themselves too: a band
+  of light along the crests, foam where a wave is steep, and a steeper slope near the grid's middle for the glints and reflections
+  (not for what lies under, which it would tear apart). The light keeps the hue of the game's own, but never its darkness.
 - `wv_flat`: at a flat angle the water hides more of what lies under.
 
 With `uWvBox.w` 0 and `uWvLook` 0 every term is 0: the pixels are the same as without.
