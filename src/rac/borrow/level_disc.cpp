@@ -176,6 +176,7 @@ bool LevelDisc::read_core(int level, formats::LevelCore& out, std::string& error
         !part(file, h.data, "core_data", out.data, stored, why))
         return fail(why);
     if (game_ == Game::kDeadlocked) out.texels = formats::TexelOrder::Blocks;
+    out.mips_by_page = game_ == Game::kRac1;
     return formats::parse_level_core(out, stored, error);
 }
 

@@ -51,6 +51,9 @@ std::vector<std::uint8_t> in_rows(const std::uint8_t* texels, std::size_t w, std
 
 struct LevelCore {
     TexelOrder texels = TexelOrder::Rows;  // (the caller's to set, parse_level_core leaves it: Deadlocked's are Blocks)
+    // A later mip whose page no gs_ram_table entry of its size starts at: false, the texture ends there; true (the caller's to set too:
+    // the first game's, which sends gs_ram to the GS as it is and finds a mip by its page alone), its bytes are read at the page
+    bool mips_by_page = false;
     int level = 0;
     std::vector<std::uint8_t> index, gs_ram, data;  // (decompressed)
     std::vector<GsRamEntry> gs_ram_table;
