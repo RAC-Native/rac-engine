@@ -102,7 +102,29 @@ borrowed/v1/rac2-SCUS_972.68-<disc>/5/texture-moby.12.mrpt
 - The cache is used only while the disc it came from is found. Without the disc the item is not there, and the files wait for its return.
 - It may be deleted at any time. It is the disc's content: never put it in a mod, a bug report or a release.
 
-## 5. Online
+## 5. The earlier games' saves
+
+The later games look on the memory card for the earlier ones' saves and reward them. On a PS2 all share a card; here each game keeps its
+own, so `rac/games/earlier_saves.h` finds the other games' save folders and the game shows them on its card, in memory
+(`mc_card_show_files`): the other game's files are only ever read. The rules are the games' own code's (read in the North American discs):
+
+| game | looks for | when | gives |
+|---|---|---|---|
+| Going Commando | RAC1's folders, all three regions | the special vendor's window opens (level 4) | the Bomb Glove, Walloper, Decoy Glove, Visibomb Gun and Tesla Claw at no cost, each one owned in a RAC1 save |
+| Up Your Arsenal | RAC1's (three) and RAC2's (four) | at the start, before a game is loaded; the vendor's "Employee Special Discount"; the special vendor on Aquatos | 10 % off weapons and mods (not ammo) with the Hologuise owned in RAC1; the Miniturret Glove, Lava Gun, Bouncer, Shield Charger and Plasma Coil free, each one owned in RAC2 |
+| Deadlocked | the same as Up Your Arsenal | at the start | nothing that we could find: it keeps the answer in its save, and no code found reads it. So its port shows it no earlier saves |
+
+- **What counts is what the save owns**, not that it exists: a new game's save is found and gives nothing. Every slot and region counts.
+- **Regions**: each game tries every region's folder whatever its own disc is, so a European RAC1 and an American RAC2 work together.
+- Going Commando does not keep the answer in its save (the RAC1 save must still be there next time); Up Your Arsenal does.
+- **A damaged, cut short, missing or unreadable save** is shown as zeros, which the games pass over. As it is, the original leaves the rest of
+  the folder unread, and in one case leaves the file open. A folder without one whole save is not shown.
+- An oddity left as it is: of RAC2's folders, Up Your Arsenal starts from save 0 for the American disc's, 1 for the European, 2 for the
+  Japanese, 3 for the Korean. Our RAC2 plays the American disc.
+- Each game has a setting that turns the search off, and a variable that names a folder for a test. `tests/games/made_saves.py` makes
+  saves with chosen items for one.
+
+## 6. Online
 
 Borrowed content is looks and sounds: it never decides anything in the game, so players with and without the other game can play
 together, as with texture packs. Something that would change the simulation (a model's collision, a placed object) must follow the rule for added
