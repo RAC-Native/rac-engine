@@ -25,6 +25,8 @@ enum : uint8_t { kAll = 1, kSlow = 2 };
 constexpr double kOverhead = 44;             // a message's own bytes, the packet's and UDP's, about
 constexpr double kPace = 1.4;                // how much faster than the rate a picture leaves
 constexpr double kNotesASecond = 220, kNotesAtOnce = 120;  // messages of one screen
+constexpr double kShownASecond = 30, kShownAtOnce = 8;     // pictures of one screen rebuilt (twice what is sent: they come unevenly)
+constexpr int kLargestShown = 200'000;                     // pixels, well over the main layer's
 constexpr int kLeast[2] = {90, 40};          // kbit/s: a rate goes no lower
 constexpr uint64_t kSecond = 1'000'000;
 
@@ -434,11 +436,25 @@ void ScreenShare::take_picture(uint8_t from, uint8_t layer, const uint8_t* packe
         s.layer = layer;
         s.since = s.shown = now_;
         s.lost = s.received = 0;
+        s.newest = -1;
     }
     s.notes = std::min(s.notes + seconds(s.filled, now_) * kNotesASecond, kNotesAtOnce);
+    s.pictures = std::min(s.pictures + seconds(s.filled, now_) * kShownASecond, kShownAtOnce);
     s.filled = now_;
     if (s.notes < 1) return;
     s.notes -= 1;
+    if (screen::PacketHeader h; screen::read_header(packet, size, h)) {
+        if (h.bw * h.bh * screen::kBlock * screen::kBlock > kLargestShown) {
+            ++stats_.refused;
+            return;
+        }
+        const uint16_t ahead = static_cast<uint16_t>(h.frame - s.newest);
+        if (s.newest < 0 || (ahead != 0 && ahead < 0x8000)) {  // a picture begins: each is rebuilt whole, however little it brings
+            if (s.pictures < 1) return;
+            s.pictures -= 1;
+            s.newest = h.frame;
+        }
+    }
     if (!s.decoder.packet(packet, size)) {
         if (now_ - s.shown > 3 * kSecond) s.since = 0;  // (packets and no picture: its numbers began again)
         return;

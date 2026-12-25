@@ -64,7 +64,7 @@ Everything goes through the host, as the rest of the session does. Two layers ar
 | small | 320x180, 6 a second | 110 kbit/s |
 
 **Limits.** A connection through the relay gets the small layer, and all screens together stay under 384 kbit/s of the relay, so a
-small server is never filled with video. A host sends at most 2.5 Mbit/s of screens. One machine watches at most 3. The rate
+small server is never filled with video. A host sends at most 2.5 Mbit/s of screens. One machine watches at most 3, and rebuilds at most 30 pictures a second of each. The rate
 falls when packets are lost (over 10%) or the ping grows, and comes back by itself; the game's own messages go first. The host
 drops what exceeds a member's share, a picture nobody asked for, and one said to be somebody else's.
 

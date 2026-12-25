@@ -158,6 +158,8 @@ private:
         uint64_t lost = 0, received = 0;  // when last counted
         uint8_t loss = 0;           // of 100, the last second
         double notes = 60;          // packets it takes now
+        double pictures = 8;        // and new pictures
+        int newest = -1;            // the last one taken up
         uint64_t filled = 0;
     };
 

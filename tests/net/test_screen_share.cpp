@@ -255,6 +255,45 @@ void test_hostile() {
     for (auto& m : w.m) CHECK(!m->session->ended());
 }
 
+// many small pictures in a row: they are rebuilt a limited number of times a second, large ones not at all, and the screen comes back
+void test_often() {
+    World w;
+    for (const char* n : {"host", "a", "b"}) w.add(n);
+    w.run(60);
+    const uint8_t a = w.m[1]->session->member();
+    w.at(1).offer(true);
+    w.run(20);
+    w.at(2).watch(a, true);
+    w.run(120);
+    w.settle();
+    CHECK(w.error(2, a) < 9);
+    uint16_t number = 20'000;
+    const auto flood = [&](int bw, int bh) {
+        uint64_t shown = 0, last = w.m[2]->feed->picture(a) ? w.m[2]->feed->picture(a)->number : 0;
+        for (int i = 0; i < 240; ++i) {
+            for (int k = 0; k < 4; ++k) {
+                ++number;
+                const uint8_t body[16] = {a, kScreenMain, static_cast<uint8_t>(number), static_cast<uint8_t>(number >> 8), static_cast<uint8_t>(bw),
+                                          static_cast<uint8_t>(bh), 0xf0, 0x06, 20, 0, 0, 0, 1, 0, 0, 0};
+                w.m[1]->session->send(kHostMember, Channel::kUnreliable, 38, body, sizeof body);
+            }
+            w.run(1);
+            const auto p = w.m[2]->feed->picture(a);
+            if (p) CHECK(p->w * p->h <= 200'000);
+            if (p && p->number > last) shown += p->number - last, last = p->number;
+        }
+        return shown;
+    };
+    const uint64_t shown = flood(30, 17);  // four seconds
+    CHECK(shown > 0 && shown <= 4 * 30 + 9);
+    const uint64_t refused = w.at(2).stats().refused;
+    flood(60, 34);
+    CHECK(w.at(2).stats().refused > refused + 100);
+    w.run(60 * 6);
+    w.settle();
+    CHECK(w.error(2, a) < 9);
+}
+
 // a host that knows nothing of it
 void test_old_host() {
     World w;
@@ -275,6 +314,7 @@ int main(int argc, char** argv) {
     if (only.empty() || only == "share") test_share();
     if (only.empty() || only == "relay") test_relay();
     if (only.empty() || only == "hostile") test_hostile();
+    if (only.empty() || only == "often") test_often();
     if (only.empty() || only == "old") test_old_host();
     return finish("net_screen_share");
 }
