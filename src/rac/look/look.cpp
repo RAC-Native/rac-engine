@@ -12,7 +12,7 @@ namespace rac::look {
 
 namespace {
 constexpr const char* kKinds[5] = {"tfrag", "tie", "shrub", "moby", "surface"};
-constexpr const char* kMats[MAT_COUNT] = {"emissive", "metal", "wet", "puddle", "lava", "water", "mud", "quicksand", "grass"};
+constexpr const char* kMats[MAT_COUNT] = {"emissive", "metal", "wet", "puddle", "lava", "water", "mud", "quicksand", "grass", "glass"};
 // per type its parameters a, b, c: name, default, range (lava's c is the emissive threshold: the texels that glow)
 constexpr MatParam kParams[MAT_COUNT][3] = {
     {{"strength", 1.0f, 0.0f, 4.0f}, {"threshold", 0.0f, 0.0f, 1.0f}, {nullptr, 0.0f, 0.0f, 0.0f}},
@@ -24,6 +24,7 @@ constexpr MatParam kParams[MAT_COUNT][3] = {
     {{"wetness", 0.5f, 0.0f, 1.0f}, {"drift", 1.0f, 0.0f, 3.0f}, {nullptr, 0.0f, 0.0f, 0.0f}},
     {{"drift", 1.0f, 0.0f, 3.0f}, {"gloss", 0.3f, 0.0f, 1.0f}, {nullptr, 0.0f, 0.0f, 0.0f}},
     {{"height", 0.05f, 0.01f, 0.3f}, {"density", 18.0f, 2.0f, 40.0f}, {"bend", 0.6f, 0.0f, 2.0f}},
+    {{"strength", 1.0f, 0.0f, 2.0f}, {"roughness", 0.12f, 0.03f, 1.0f}, {nullptr, 0.0f, 0.0f, 0.0f}},
 };
 constexpr const char* kPart[kPartKinds] = {"dust", "ash", "embers", "fireflies", "motes", "rain", "snow"};
 

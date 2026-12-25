@@ -77,7 +77,8 @@ struct Emit {
     Src src{};
 };
 
-enum MatType : int { MAT_EMISSIVE = 0, MAT_METAL, MAT_WET, MAT_PUDDLE, MAT_LAVA, MAT_WATER, MAT_MUD, MAT_QUICKSAND, MAT_GRASS, MAT_COUNT };
+enum MatType : int { MAT_EMISSIVE = 0, MAT_METAL, MAT_WET, MAT_PUDDLE, MAT_LAVA, MAT_WATER, MAT_MUD, MAT_QUICKSAND, MAT_GRASS, MAT_GLASS, MAT_COUNT };
+// (glass: a moby's half-transparent texture, with Per-Pixel Lighting on)
 // "emissive <kind> <class> tex <n> [strength] [threshold]", "material <kind> <class> tex <n> <type> [a b c]
 // [pixel <roughness> <strength> [coat] | leather <roughness> <strength>] [glow s [t]]" (pixel, leather: a moby's metal only, with
 // Per-Pixel Lighting on. pixel: its numbers then; leather: its dark texels of little colour as hide and rubber, the rest as ever)

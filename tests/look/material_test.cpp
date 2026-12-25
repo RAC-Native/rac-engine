@@ -81,6 +81,13 @@ int main() {
             check(format(s) == "material moby 12 tex 1 puddle 0.4 0.3 0.6", "and is written without the metal's");
         }
     }
+    {
+        const Surface g = line("material moby 5 tex 2 glass");
+        check(g.type == MAT_GLASS && g.p[0] == 1.0f && g.p[1] == 0.12f, "glass: its own numbers when the line has none");
+        check(format(g) == "material moby 5 tex 2 glass 1 0.12", "and written");
+        fill_material_table({g}, low, t);
+        check(is(t.emis[1], 0, 0, MAT_GLASS, 0) && is(t.mat[1], 1, 0.12f, 0, 0), "glass in the table");
+    }
     fill_material_table({L[0]}, low, t);
     check(t.mat[0][0] == 0.0f, "no material: Surface Detail 0 in the shaders");
     off.glow = false;

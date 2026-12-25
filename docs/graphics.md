@@ -128,7 +128,7 @@ for it. A step is released (a tag) when RAC1 is on it; the other games move thei
   run inside the lit shaders). RAC3 then needs the slot in its draws and its own tags; texture packs by hash need only
   the place a game decodes its textures.
   - **G4a and G6a, the shaders' text (2026-12-25)**: `rac/look/light_glsl.h` (the point lights, their aim, what glows, the
-    normal between the vertices) and `rac/look/material_glsl.h` (metal, wet, puddle, lava, water, mud, quicksand, grass), with
+    normal between the vertices) and `rac/look/material_glsl.h` (metal, wet, puddle, lava, water, mud, quicksand, grass; glass since), with
     `rac/look/material_table.h` for the slots' table they read. RAC1's text: with no hook defined it is the same once
     preprocessed, in RAC1's 14 variants (OpenGL and Vulkan, world and mobys, with and without the light per pixel, ray tracing). A
     game defines a hook for each thing it does not have:
