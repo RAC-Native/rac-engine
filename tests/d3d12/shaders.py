@@ -31,8 +31,9 @@ void main() {
     vCol = vec4(1.0, 1.0 - float(gl_InstanceIndex) / 16.0, float(gl_VertexIndex / 6) / 32.0, 1.0);
 }
 """
+# (its push constants under another name: a game calls them what it likes, and rac3's got no register, 2026-12-25)
 TEX_FS = """#version 450
-""" + PUSH + """
+""" + PUSH.replace("Push", "TexPush") + """
 layout(set = 0, binding = 1) uniform sampler2DArray uTex;
 layout(location = 0) in vec3 vUv;
 layout(location = 1) in vec4 vCol;

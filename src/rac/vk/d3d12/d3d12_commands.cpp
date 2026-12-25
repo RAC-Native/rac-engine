@@ -32,6 +32,8 @@ bool shaders_have_flat_inputs() {
     return false;
 }
 
+const std::vector<ShaderInfo>& shaders() { return table(); }
+
 const ShaderInfo* shader_of(const void* spirv) {
     for (const ShaderInfo& s : table())
         if (s.spirv == spirv) return &s;
@@ -67,8 +69,8 @@ ID3D12RootSignature* serialize(const D3D12_ROOT_SIGNATURE_DESC& d, const char* w
     ID3D12RootSignature* rs = nullptr;
     if (FAILED(D3D12SerializeRootSignature(&d, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err))) {
         std::fprintf(stderr, "[d3d12] root signature of %s: %s\n", what, err != nullptr ? static_cast<const char*>(err->GetBufferPointer()) : "?");
-    } else if (FAILED(device()->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&rs)))) {
-        std::fprintf(stderr, "[d3d12] root signature of %s could not be made\n", what);
+    } else if (const HRESULT hr = device()->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&rs)); FAILED(hr)) {
+        std::fprintf(stderr, "[d3d12] root signature of %s could not be made: %s\n", what, hr_text(hr).c_str());
     }
     if (blob != nullptr) blob->Release();
     if (err != nullptr) err->Release();
@@ -345,11 +347,10 @@ D3D12_DEPTH_STENCILOP_DESC stencil_face(const VkStencilOpState& s) {
     return {stencil_op(s.failOp), stencil_op(s.depthFailOp), stencil_op(s.passOp), compare_func(s.compareOp)};
 }
 
-// the pipeline state for the current target's formats
-ID3D12PipelineState* pso_for(Pipe* p, DXGI_FORMAT rtv, DXGI_FORMAT dsv) {
-    const uint64_t key = (static_cast<uint64_t>(rtv) << 32) | static_cast<uint64_t>(dsv);
-    for (const auto& [k, s] : p->psos)
-        if (k == key) return s;
+}  // namespace
+
+ID3D12PipelineState* make_pso(const Pipe& pipe, DXGI_FORMAT rtv, DXGI_FORMAT dsv, HRESULT* why) {
+    const Pipe* p = &pipe;
     const vk::GraphicsPipelineDesc& d = p->desc;
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
     pd.pRootSignature = p->rs->rs;
@@ -418,9 +419,33 @@ ID3D12PipelineState* pso_for(Pipe* p, DXGI_FORMAT rtv, DXGI_FORMAT dsv) {
     }
     pd.SampleDesc.Count = 1;
     ID3D12PipelineState* pso = nullptr;
-    if (FAILED(device()->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&pso))))
-        std::fprintf(stderr, "[d3d12] the pipeline of %s / %s (formats %d / %d) could not be made\n", p->vs != nullptr ? p->vs->name : "-",
-                     p->fs != nullptr ? p->fs->name : "-", static_cast<int>(rtv), static_cast<int>(dsv));
+    *why = device()->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&pso));
+    return pso;
+}
+
+ID3D12PipelineState* make_compute_pso(const ShaderInfo& cs, const RootSig& rs, HRESULT* why) {
+    D3D12_COMPUTE_PIPELINE_STATE_DESC d{};
+    d.pRootSignature = rs.rs;
+    d.CS = {cs.dxil, cs.dxil_size};
+    ID3D12PipelineState* pso = nullptr;
+    *why = device()->CreateComputePipelineState(&d, IID_PPV_ARGS(&pso));
+    return pso;
+}
+
+namespace {
+
+// the pipeline state for the current target's formats
+ID3D12PipelineState* pso_for(Pipe* p, DXGI_FORMAT rtv, DXGI_FORMAT dsv) {
+    const uint64_t key = (static_cast<uint64_t>(rtv) << 32) | static_cast<uint64_t>(dsv);
+    for (const auto& [k, s] : p->psos)
+        if (k == key) return s;
+    HRESULT hr = S_OK;
+    ID3D12PipelineState* pso = make_pso(*p, rtv, dsv, &hr);
+    if (FAILED(hr)) {
+        std::fprintf(stderr, "[d3d12] the pipeline of %s / %s (formats %d / %d) could not be made: %s\n", p->vs != nullptr ? p->vs->name : "-",
+                     p->fs != nullptr ? p->fs->name : "-", static_cast<int>(rtv), static_cast<int>(dsv), hr_text(hr).c_str());
+        report_info_queue();
+    }
     p->psos.emplace_back(key, pso);
     return pso;
 }
