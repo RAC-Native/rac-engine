@@ -1184,7 +1184,7 @@ without an answer), then UPnP's Internet Gateway Device (multicast search on tha
   way). The two sides may settle on different ways, so a direct datagram is taken from any address the peer proved or told.
   Only public IPv4 addresses are probed, four at most, and a peer can change its list eight times. They must be the address the
   relay sees that peer by, so it cannot turn a player's machine on that player's own network, nor on anyone else. (A peer the relay
-  sees by IPv6 or by a private address, at home with it, has nothing to compare: the other limits hold.)
+  sees by a private address, at home with it, has nothing to compare: the other limits hold. One it sees by IPv6 gets no such probes.)
 - **Peers from before it** (engine up to 0.1.26; rac1 0.9.0) drop CANDIDATES as a datagram that is not theirs. With one of them the
   port still helps when the router keeps the port's number; otherwise the pair is as before.
 - **What a router sends is data from the network**: only the default route's router is asked, no names, no redirects, answers up to
@@ -1212,8 +1212,8 @@ relayed without it and direct with it on either side; the port gone afterwards; 
 | Who can send to the port | anyone on the internet, while it is open. **`RelayTransport` drops them unanswered**: only the session's players (through the relay, or by an address proven with the pair's token) and the home network get through, from the moment a port is asked for until the session ends. Before this review they reached the Endpoint: a stranger who found the port got the game's name from a LAN query and could join with no code (reproduced with miniupnpd, now a test). A second lock beside 9.34's, which covers IPv6 too; a host who turns `by_address` on opens both |
 | The code a stranger reaches | the first lines of `RelayTransport::receive`: size, magic, the peer and its token. At most 2,000 such datagrams a frame |
 | A flood at the port | costs the player bandwidth, as at any address known to someone; the code cannot prevent it. The router is asked for one port, not for the machine |
-| A crash, a power cut | ten minutes at most, then the router closes it; meanwhile nobody listens there. A normal exit removes it, waiting a second at most, also when the program ends with a game open |
-| This machine's address changes, a VPN is turned on | not renewed: gone within ten minutes. With a VPN on from the start the home's router is never asked, which would tell the players the address the VPN hides; where the VPN has a gateway of its own (OpenVPN), that one is asked, as the way out |
+| A crash, a power cut | ten minutes at most, then the router closes it; meanwhile nobody listens there, unless the game is started again: then what holds is the setting as it is now, and `by_address` (9.34) either way. A normal exit removes it, waiting a second at most, also when the program ends with a game open |
+| This machine's address changes, a VPN is turned on | not renewed: gone within ten minutes; with a VPN on, nobody new is told of the port from two seconds later. With a VPN on from the start the home's router is never asked, which would tell the players the address the VPN hides; where the VPN has a gateway of its own (OpenVPN), that one is asked, as the way out |
 | Ports the player or another program opened | never replaced or removed: another number is asked for |
 | A hostile device at home | it is not listened to unless it is the default route's router. One that takes the router's place (ARP) sees all of the home's traffic anyway: here it can lie about the port, which leaves the game on the relay, or a wrong address, which the other players do not try |
 | A hostile router answer | bounded and checked (`net_portmap`: 40,000 damaged ones under the sanitizers); an error in the thread ends the mapping, not the game |

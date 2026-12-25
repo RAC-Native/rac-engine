@@ -191,9 +191,9 @@ void RelayTransport::on_candidates(Peer& p, const uint8_t* data, size_t size) {
         // (public addresses only: a peer does not get to choose what is probed inside this player's home. A kind of address
         // this build does not know is a later build's)
         const bool simulated = a.family == Address::Family::kLoopback && inner_->local_address().family == a.family;
-        // (and the peer's own: a router's open port has the address the relay sees it by, so nobody else is probed. Seen by
-        // IPv6, or by a private address, at home with the relay, there is nothing to compare)
-        const bool its_own = !(p.reported.is_public() || simulated) || std::memcmp(a.bytes, p.reported.bytes, sizeof a.bytes) == 0;
+        // (and the peer's own: a router's open port has the address the relay sees it by, so nobody else is probed. By a
+        // private address, at home with the relay, there is nothing to compare; by IPv6 it gets none)
+        const bool its_own = p.reported.is_private() || std::memcmp(a.bytes, p.reported.bytes, sizeof a.bytes) == 0;
         if ((a.is_public() || simulated) && its_own && a.port != 0) found.push_back(a);
     }
     if (found.empty() || found == p.candidates || p.changes >= kMaxCandidateChanges) return;

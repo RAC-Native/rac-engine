@@ -446,11 +446,11 @@ public:
         search();
         while (!closing_ && open_) {
             // renewed at half its time; a router that lost it (restarted), or left: all over again
-            if (!sleep(milliseconds(1'000) * std::max(lease_ / 2, 1u))) break;
+            if (!hold(milliseconds(1'000) * std::max(lease_ / 2, 1u))) break;
             const Address before = external_;
             open_ = false;
             if (!renew_()) search();
-            else if (external_ != before) say(PortMapResult::State::kOpen);
+            else if (external_ != before || result().state != PortMapResult::State::kOpen) say(PortMapResult::State::kOpen);
         }
         if (remove_) remove_();
     }
@@ -474,6 +474,22 @@ private:
     bool sleep(milliseconds t) {
         std::unique_lock lock(mutex_);
         return !wake_.wait_for(lock, t, [this] { return closing_.load(); });
+    }
+    static constexpr milliseconds kLookEvery{2'000};
+    // the time until the renewal. A VPN turned on meanwhile hides this home's address: the port is not told to anyone from then
+    // on, until the way out is the router's again. false: closed
+    bool hold(milliseconds t) {
+        const Deadline end = Clock::now() + t;
+        const bool look = !config_.gateway.valid() && !config_.ssdp.valid();
+        bool told = true;
+        for (auto left = t; left.count() > 0; left = std::chrono::duration_cast<milliseconds>(end - Clock::now())) {
+            if (!sleep(std::min(left, kLookEvery))) return false;
+            if (!look || on_the_way(router_) == told) continue;
+            told = !told;
+            why_ = told ? "" : "the internet is not reached through a home router";
+            say(told ? PortMapResult::State::kOpen : PortMapResult::State::kNone);
+        }
+        return true;
     }
     void say(PortMapResult::State s) {
         PortMapResult r;
