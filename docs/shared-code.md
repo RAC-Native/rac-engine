@@ -10,6 +10,7 @@ The same code in two games is one file here, and the games drop theirs. A row is
 | `tools/codegen/` mips2cpp, regflow | `tools/codegen` | - | an older one, for its hand ports only | dropped | dropped |
 | `runtime/` the EE's and the VUs' interpreters, the ports' building blocks, XGKICK, UNPACK, the SIF, the GS's registers | ps2 groups `ee_interp vu_interp xgkick vif_unpack sif gs_state=rac3` | dropped | dropped ([below](#rac2-what-was-left-of-the-ps2s-hardware)) | dropped | dropped |
 | `tools/codegen/` vu_micro, gen_world_vu, gen_mkall | `vu_micro.py`, `vu_sets.py`, `mkall_units.py` | its own | - | dropped | dropped |
+| `tools/setup*.py`, `win_dlls.py`, `tools/windows/toolchain.ps1` | `tools/rac_setup` ([setup.md](setup.md)) | to take | to take | to take | taken |
 | `tools/xmatch/xmatch.py` | `tools/codegen/xmatch.py` | - | dropped | dropped | to take |
 | `src/game/dispatch`, `dispatch_observe.h`, `port_stubs.h`, `lib/orig_regs.h` | ps2 group `dispatch` ([a5.md](a5.md)) | its own | - | dropped | dropped |
 | `src/game/loader/loader.cpp` | ps2 group `boot_loader` | - | - | dropped | dropped |
