@@ -12,9 +12,9 @@ It is [modding.md](modding.md) section 8's first level (assets, no code). Weapon
 | where the other games are | `rac/games/installed.h` (module `games`) | built, `tests/games` |
 | the levels of any of the four games' discs | `rac/borrow/level_disc.h` (module `borrow`) | built, `tests/borrow` on discs made there; every texture of the four real discs read (`rac-borrow check`), RAC1's moby textures equal to its setup's |
 | a mod's wants, the cache, reading a texture | `rac/borrow/borrow.h` | the same |
-| a sample of a level's sounds | `rac/formats/sound_bank.h`, the same two files of `borrow` | built, `tests/borrow`; RAC1's and RAC2's real discs read, RAC3's and Deadlocked's to be run again |
+| a sample of a level's sounds | `rac/formats/sound_bank.h`, the same two files of `borrow` | built, `tests/borrow`; every sound of the four real discs read, a few written out and measured, none listened to |
 | finding what to borrow | `rac-borrow` (target `rac_borrow_tool`): lists a level's textures and sounds with their fingerprints, writes one to look at or listen to | as those |
-| a game or its mods asking for it | each game | not started |
+| a game or its mods asking for it | each game | designed ([section 6](#6-how-a-game-asks-rac1-first)), not started |
 | models, animations | the same way, one kind at a time | not started |
 
 **Without the other games nothing changes.** Both modules are opt-in, a game asks for something only when an option or a mod wants it, and
@@ -119,6 +119,55 @@ borrowed/v1/rac2-SCUS_972.68-<disc>/5/sound-bank.12.vag
 Borrowed content is looks and sounds: it never decides anything in the game, so players with and without the other game can play
 together, as with texture packs. Something that would change the simulation (a model's collision, a placed object) must follow the rule for added
 content: everybody has it, or it is closed.
+
+## 6. How a game asks: RAC1 first
+
+The engine's side is done: `read_wants` and `Store`. This is what a game adds, the same in each, and the smallest use of it in RAC1.
+None of it is written yet.
+
+**At the start**, once the mods folder is read and before anything is drawn, for each mod the player has on:
+
+1. `read_wants` on its `mod.json`. No `"borrows"`: nothing more happens, and with no such mod no other game is even looked for.
+2. One `Store::get` with the wants of all of them, so a disc's level is read once. The first start after a mod is turned on reads the
+   discs, the next ones the cache. It is done before the mods are declared on, because a mod may be off for lack of something.
+3. What came is kept by mod and name; the code that needs it asks for the name.
+
+| what came | what the player sees |
+|---|---|
+| everything | nothing: the mod is on |
+| something missing, not `required` | the mod is on, without that; the original's texture or sound stays. One line in the log says what and why |
+| something `required` missing | the mod is off for this run, and its row on the Mods page says why ("Needs Going Commando") |
+| the other game installed later | found at the next start: nothing to turn on again |
+
+RAC3 and the games on `rac::mods` give the reason from `Config::check` ([mods-menu.md](mods-menu.md)); RAC1, which reads its own
+manifests, needs one more reason beside `level_wait` and `code_wait`.
+
+**The first example: a texture pack with no pictures in it.** RAC1's mods already replace a texture by the hash of its content
+(`textures/<hash>.png`). The same table may name something borrowed:
+
+```json
+{
+  "name": "Going Commando crates",
+  "borrows": { "crate": { "from": ["rac2:<level>:texture:moby.<n>"], "is": "<its print>", "required": true } },
+  "textures": { "<hash of RAC1's crate>": "crate" }
+}
+```
+
+The mod is one text file: numbers and names, nothing of either disc, so it can be shared and may be in our repository. In RAC1's code:
+
+- `runtime/kernel/mods.cpp`: the step above, and the reason on the Mods page;
+- `src/game/render/texture_mods.cpp`: an index entry is a PNG or a borrowed texture. The latter's first mip through its palette gives the
+  pixels a decoded PNG would (both have the GS's alpha); the smaller mips, the memory limit and the drawing stay as they are;
+- `borrow` and what it needs in the game's list of engine modules.
+
+Two mods for the same hash follow the load order, as two PNGs do.
+
+It is done when: with the mod, a RAC1 crate wears the other game's texture; with `RAC2_ISO=none` and `RAC2_GAME_DIR=none` the row says "Needs Going
+Commando" and the picture is the original's, pixel for pixel; with no mod on, no file outside the game's own is opened. The crate is a
+proposal: the ids come from `rac-borrow list` on the real discs, and the object from seeing which texture fits RAC1's model.
+
+**Then**, each on its own: a level mod's `sound` line taking a borrowed name where it takes a file (the setup puts it in the mod's build, on
+the player's computer); RAC3 through `rac::mods`; an option of the game itself, for content the first game lost and a later one kept.
 
 ## What this leaves open
 
