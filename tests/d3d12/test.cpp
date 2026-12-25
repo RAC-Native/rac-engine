@@ -1,9 +1,12 @@
-// tests/d3d12/test.cpp <vulkan|d3d12> <out.rgba>: what the games' renderers record beyond rac1's, drawn headless by one backend of rac::vk and
+// tests/d3d12/test.cpp <vulkan|d3d12> <out.rgba>, or d3d12 pipelines (every pipeline made, nothing drawn): what the games' renderers record beyond rac1's, drawn headless by one backend of rac::vk and
 // checked against pixels worked out here: vkCmdCopyBufferToImage (a texture array's levels, rows tightly packed at any offset),
 // vkCmdDraw with a first vertex and a first instance, vkCmdDrawIndirect of many commands (some empty), and a part of a depth image
 // read back, waited for and fenced. The picture is written too, for run.sh to compare the two backends byte by byte.
 #include <rac/vk/vk_backend.h>
 #include <rac/vk/vk_context.h>
+#if defined(_WIN32)
+#include <rac/vk/d3d12/d3d12_host.h>
+#endif
 #include <test_shaders.h>
 
 #include <cmath>
@@ -79,7 +82,17 @@ int main(int argc, char** argv) {
         return std::fprintf(stderr, "no Direct3D 12 here\n"), 2;
 #endif
     }
+#if defined(_WIN32)
+    rac::d3d12::set_start_shaders({"kPullVs"});
+#endif
     if (!vk::init(nullptr, false, true)) return std::fprintf(stderr, "init: %s\n", vk::init_failure_text().c_str()), 1;
+#if defined(_WIN32)
+    if (std::strcmp(argv[1], "d3d12") == 0 && std::strcmp(argv[2], "pipelines") == 0) {
+        const int failed = rac::d3d12::check_every_pipeline();
+        vk::shutdown();
+        return failed == 0 ? 0 : 1;
+    }
+#endif
 
     const VkDescriptorSetLayoutBinding b[2] = {{0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
                                                {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
