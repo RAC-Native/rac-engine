@@ -317,7 +317,7 @@ bool LobbyModel::start_now(uint64_t seed) {
     return start(seed);
 }
 
-bool LobbyModel::kick(uint8_t member) { return is_host() && member != kHostMember && session_->kick(member); }
+bool LobbyModel::kick(uint8_t member) { return is_host() && member != kHostMember && session_->kick(member, true); }
 
 void LobbyModel::leave(uint64_t now) {
     if (session_ && !session_->ended()) session_->leave(now);

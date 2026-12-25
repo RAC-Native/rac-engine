@@ -334,6 +334,13 @@ bool Address::is_public() const {
     return !((a == 198 && b == 51 && c == 100) || (a == 203 && b == 0 && c == 113));                  // examples
 }
 
+Address Address::network() const {
+    Address a = *this;
+    a.port = 0;
+    if (a.family == Family::kIpv6) std::memset(a.bytes + 8, 0, 8);
+    return a;
+}
+
 uint64_t Address::hash() const {
     static const std::array<uint8_t, 16> key = [] {
         std::array<uint8_t, 16> k{};

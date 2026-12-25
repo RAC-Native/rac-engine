@@ -36,6 +36,7 @@ modules and who uses them, what is shared and what is not, rendering, sound, mem
 | [a5-gs-movie.md](a5-gs-movie.md) | A5's last groups, `gs` and `movie`: a plan |
 | [camera.md](camera.md) | The shared camera: the first game code meant to live once in the engine |
 | [control-styles.md](control-styles.md) | Movement and aiming styles (Original / Modern) in every game: rac1's modern aim, RAC3's and RAC2's own schemes, the `rac::control` plan |
+| [kept-settings.md](kept-settings.md) | The settings kept with each saved game (`rac::kept`): what is kept, the file beside the save, how a game takes it |
 | [options-menu.md](options-menu.md) | One options structure for every game: a Controls section (controller, style tabs, buttons, mouse, feedback); the display and graphics settings and their file (`rac::settings`) |
 | [bug-fixes.md](bug-fixes.md) | The Bug Fixes page of every game: what belongs there, the rules, the shared switches (`rac/settings/bug_fixes.h`) |
 | [progress.md](progress.md) | The launcher's `progress.json` (module `progress`): the planet played, the ones reached, the time; how a game takes it |
@@ -48,8 +49,10 @@ modules and who uses them, what is shared and what is not, rendering, sound, mem
 | [gs-g6.md](gs-g6.md) | G6: rac2 draws through the GS module (plan) |
 | [world.md](world.md) | The shared world (module `world`): the facts kept across levels and players, phase 1 |
 | [pixel-light.md](pixel-light.md) | Lights per pixel on the models (`rac/scene/shaders/model_light.glsl`): what it has, how a renderer takes it |
+| [water.md](water.md) | Water that reacts (`rac::water`, `rac/look/water_glsl.h`): waves around the view from what moves in the water, how a game takes it |
 | [gs-paused-frames.md](gs-paused-frames.md) | The GS core keeping a paused frame at render resolution, for the host menus |
 | [pad-choose.md](pad-choose.md) | Choosing which gamepad plays (`rac::pad::Chooser`): the module and how each game hooks it up |
+| [crash-reports.md](crash-reports.md) | What the player is told when a game crashes (`rac::crash`): the report, the message, how a game takes it |
 | [deadlocked.md](deadlocked.md) | Deadlocked on the engine: the attachment plan |
 
 **Online play (`rac::net`):**
@@ -66,6 +69,7 @@ modules and who uses them, what is shared and what is not, rendering, sound, mem
 
 | Document | What it is for |
 |----------|----------------|
+| [ps2-card.md](ps2-card.md) | PS2 memory cards as files (module `ps2_card`): images, PCSX2's folder cards, a game's saves imported and exported |
 | [modding.md](modding.md) | How the engine loads content that is not the disc's: mods, levels, the SDK, the editor's design |
 | [mods-menu.md](mods-menu.md) | The mods folder, the player's choices and the Mods page (`rac::mods`): what a game does to have them |
 | [`sdk/README.md`](../sdk/README.md) | What a mod's code is written against: the per-game profiles |

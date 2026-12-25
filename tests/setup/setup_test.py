@@ -27,6 +27,28 @@ from rac_setup import console, disc, setup, system, update  # noqa: E402
 
 FILES = ENGINE / "tools" / "rac_setup" / "game_files"
 GIT = shutil.which("git")
+
+
+def find_bash():
+    """A bash of this system, for setup.sh. Windows has WSL's launchers too (System32's, the Store's), often first in PATH: another
+    system, if any. There it is one in PATH that says it is MSYS2's or Git's, or the one beside git."""
+    if os.name != "nt":
+        return shutil.which("bash")
+    places = [pathlib.Path(d) for d in os.environ.get("PATH", "").split(os.pathsep) if d]
+    places += [up / "bin" for up in pathlib.Path(GIT).parents] if GIT else []
+    for bash in (p / "bash.exe" for p in places):
+        if not bash.is_file() or {"system32", "sysnative", "windowsapps"} & {part.lower() for part in bash.parts}:
+            continue
+        try:
+            r = subprocess.run([str(bash), "-c", "echo $OSTYPE"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if r.stdout.strip() in (b"msys", b"cygwin"):
+            return str(bash)
+    return None
+
+
+BASH = find_bash()
 POWERSHELL = shutil.which("pwsh") or shutil.which("powershell")
 BOOT = "SCUS_123.45"
 
@@ -88,6 +110,7 @@ def make_disc(path, boot=BOOT, elf=b"\x7fELF the boot"):
         root += bytes(r)
     pvd = bytearray(2048)
     pvd[0:6] = b"\x01CD001"
+    struct.pack_into("<I", pvd, 80, 16 + 5)
     struct.pack_into("<I", pvd, 158, 18)
     struct.pack_into("<I", pvd, 166, 2048)
     sectors = [bytes(pvd), b"", root, cnf, elf]
@@ -188,6 +211,22 @@ class DiscTest(Folder):
             self.assertTrue(disc.link(str(b), str(b)))  # (the link itself given as the image: it must not point at itself)
             self.assertEqual(b.read_bytes(), bytes_a)
 
+    def test_the_same_image_twice(self):
+        a, b = make_disc(self.tmp / "a.iso", elf=b"a"), make_disc(self.tmp / "game" / "toy.iso", elf=b"a")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(disc.link(str(a), str(b)))
+        self.assertFalse(b.is_symlink())
+        self.assertEqual(sorted(p.name for p in b.parent.iterdir()), ["toy.iso"])
+
+    def test_whole(self):
+        iso = make_disc(self.tmp / "a.iso")
+        self.assertEqual(disc.whole(str(iso)), BOOT)
+        data = bytearray(iso.read_bytes())
+        struct.pack_into("<I", data, 16 * 2048 + 80, len(data) // 2048 + 1)
+        write(iso, bytes(data))
+        self.assertIsNone(disc.whole(str(iso)))
+        self.assertIsNone(disc.whole(str(self.tmp / "none.iso")))
+
 
 class ConsoleTest(unittest.TestCase):
     def test_lost(self):
@@ -241,6 +280,58 @@ class MovedFolderTest(Folder):
             setup.Setup(str(new), None).forget_moved_build()
         self.assertEqual(self.cmake(new), 0)
         self.assertEqual((new / "build/generated.cpp").read_text(), "kept")
+
+    def folder(self, name, inside):
+        """A game set up with the image at `inside` in its folder: the setup's step for the disc, and the build's record."""
+        root = self.tmp / name
+        write(root / "tools/setup.json", json.dumps(GAME))
+        write(root / "build/CMakeCache.txt", f"CMAKE_HOME_DIRECTORY:INTERNAL={root.as_posix()}\n")
+        make_disc(root / inside)
+        self.disc_step(root, "--iso", str(root / inside))
+        return root
+
+    def disc_step(self, root, *args):
+        s = setup.Setup(str(root), None)
+        s.args = s.arguments().parse_args(list(args))
+        with contextlib.redirect_stdout(io.StringIO()):
+            s.disc_step()
+        self.assertEqual(s.load_state()["iso"], s.iso)
+        return pathlib.Path(s.iso)
+
+    def images(self, root):
+        return sorted(p.relative_to(root).as_posix() for p in root.rglob("*.iso") if not p.is_symlink())
+
+    def test_the_disc_in_a_folder_moved_or_copied(self):
+        for place in ("assets/iso/toy-ntsc-u.iso", "my discs/toy.iso"):
+            old = self.folder("old", place)
+            copy, moved = self.tmp / "copy", self.tmp / "moved"
+            shutil.copytree(old, copy, symlinks=True)
+            self.assertEqual(self.disc_step(copy), copy / place)
+            old.rename(moved)
+            self.assertEqual(setup.Setup(str(moved), None).remembered_disc(), str(moved / place))  # (--check's)
+            self.assertEqual(self.disc_step(moved), moved / place)
+            for root in (copy, moved):
+                self.assertEqual(self.images(root), [place])
+                self.assertEqual(self.disc_step(root), root / place)
+                shutil.rmtree(root)
+
+    def test_the_disc_elsewhere_or_damaged(self):
+        old = self.folder("old", "assets/iso/toy-ntsc-u.iso")
+        place = old / "assets/iso/toy-ntsc-u.iso"
+        self.assertEqual(self.disc_step(old, "--iso", str(make_disc(self.tmp / "a.iso"))), place)  # (the same image)
+        self.assertEqual(self.images(old), ["assets/iso/toy-ntsc-u.iso"])
+        other = make_disc(self.tmp / "b.iso", elf=b"another")
+        self.assertEqual(self.disc_step(old, "--iso", str(other)), other)
+        self.assertEqual(self.images(old), ["assets/iso/toy-ntsc-u-1.iso"])
+        copy = self.tmp / "copy"
+        shutil.copytree(old, copy, symlinks=True)
+        self.assertEqual(self.disc_step(copy), other)
+        if place.is_symlink():
+            (copy / "assets/iso/toy-ntsc-u.iso").unlink()
+        write(copy / "assets/iso/toy-ntsc-u.iso", other.read_bytes()[:-2048])  # (a copy cut short: not the one to take)
+        self.assertEqual(self.disc_step(copy), other)
+        make_disc(copy / "assets/iso/toy-pal.iso", boot="SCES_123.45")  # (another region's: not the disc that was set up)
+        self.assertEqual(self.disc_step(copy), other)
 
     def test_state_cut_short(self):
         write(self.tmp / "tools/setup.json", json.dumps(GAME))
@@ -427,6 +518,16 @@ class SetupTest(Folder):
         self.assertTrue(other.is_file())
         self.assertIn("--iso", self.run_setup("--no-play", code=1))
 
+    def test_no_one_to_ask_for_the_disc(self):
+        """Windows takes NUL for a terminal: the question is asked and ends at once."""
+        write(self.tmp / "tools/setup.json", json.dumps(GAME))
+        s = setup.Setup(str(self.tmp), None)
+        s.args = s.arguments().parse_args(["--no-play"])
+        with mock.patch.object(sys, "stdin", mock.Mock(isatty=lambda: True)), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch("builtins.input", side_effect=EOFError), self.assertRaises(SystemExit) as e:
+            s.disc_step()
+        self.assertIn("--iso", e.exception.code)
+
     def test_engine_not_reachable(self):
         self.unpack(game_tree("9.9.9", "one\n"))
         self.assertIn("could not be downloaded", self.run_setup("--iso", str(self.iso), code=1))
@@ -528,6 +629,21 @@ class SetupTest(Folder):
         self.assertEqual((self.game / "src/toy.txt").read_text(), "my own\n")
 
     @unittest.skipUnless(GIT, "no git")
+    def test_git_commits_on_a_dev_not_checked_out(self):
+        self.repositories(("1.0.0", "one\n", {}), ("1.1.0", "two\n", {}))
+        self.run_setup("--iso", str(self.iso), "--no-play")
+        write(self.game / "src/toy.txt", "my own\n")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-a", "-m", "mine")
+        mine = self.git("rev-parse", "dev")
+        self.git("checkout", "-q", "--detach", self.commits[0])
+        self.move_dev(1)
+        self.assertIn("local commits", self.run_setup("--update", "--channel", "development", "--no-play", code=1))
+        self.assertEqual((self.git("rev-parse", "dev"), self.git("rev-parse", "HEAD")), (mine, self.commits[0]))
+        self.git("branch", "-f", "dev", self.commits[0])
+        self.run_setup("--update", "--no-play")
+        self.assertEqual(self.program(), "two\nengine 1.1.0\n")
+
+    @unittest.skipUnless(GIT, "no git")
     def test_git_release(self):
         self.repositories(("1.0.0", "one\n", {}), ("1.1.0", "two\n", {}))
         self.git("tag", "v0.2.0", self.commits[1], at=self.origin)
@@ -575,11 +691,14 @@ class SetupTest(Folder):
         run("copy")
         self.assertEqual(run("check").returncode, 0)
 
-    @unittest.skipUnless(shutil.which("bash"), "no bash")
+    @unittest.skipUnless(BASH, "no bash of this system (on Windows: Git's or MSYS2's, not WSL's)")
     def test_setup_sh(self):
         self.unpack(game_tree("1.0.0", "one\n"))
-        r = subprocess.run(["bash", str(self.game / "setup.sh"), "--check"], env=self.env, stdout=subprocess.PIPE)
-        self.assertEqual(r.returncode, 10)
+        if subprocess.run([BASH, "-c", "python3 -c ''"], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+            self.skipTest(f"no python3 for {BASH}, which setup.sh needs")  # (Windows' own Python is python.exe: setup.cmd is for it)
+        # (with /: setup.sh finds its folder by it, and a path of Windows' has none)
+        r = subprocess.run([BASH, (self.game / "setup.sh").as_posix(), "--check"], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(r.returncode, 10, r.stdout)
 
     @unittest.skipUnless(POWERSHELL, "no PowerShell")
     def test_powershell(self):

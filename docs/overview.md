@@ -62,7 +62,7 @@ point downwards only; `core` is every module's.
 | `profiler` | the frame profiler, the sampling profiler, the stall dump, with the game's zones | | yes | yes | yes | |
 | `jobs` | the job pool | | yes | | yes | |
 | `vk_safety`, `vk` | the Vulkan safety net (fall back to OpenGL after a failed run); the Vulkan device context (instance, device, swapchain, frames, GPU choice), optionally with Direct3D 12 beside it on Windows ([d3d12.md](d3d12.md)) | | yes | | yes | |
-| `vk_gpu_device`, `mtl` | `rac::gpu::Device` (the GPU device facade, [gpu-device.md](gpu-device.md)) on Vulkan and on Metal | yes | | optional | | |
+| `vk_gpu_device`, `mtl`, `d3d12_gpu_device` | `rac::gpu::Device` (the GPU device facade, [gpu-device.md](gpu-device.md)) on Vulkan, on Metal and on Direct3D 12 ([d3d12.md](d3d12.md), section 6) | yes | | optional | | |
 | `verify` | the behaviour trace's file, the bridge guard's core | | yes | | yes | |
 | `gs`, `gs_gpu` | the PS2 GS replica, and the GS drawn on `rac::gpu::Device` ([gs.md](gs.md), [gs-g6.md](gs-g6.md)) | yes | | yes | | (planned) |
 | `ps2` | the PS2 runtime: EE memory and journal, the R5900 and VU interpreters, VU0 and VU1, XGKICK, the EE thread and timer, the SIF, the IOP's RAM and 989snd's IOP side, the movie hardware, the GS replica's emulation, the disc ([a5.md](a5.md), [a5-gs-movie.md](a5-gs-movie.md)) | | yes, groups with rac1 forms | | yes (pin of A5 step 6) | |

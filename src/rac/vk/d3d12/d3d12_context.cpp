@@ -277,6 +277,8 @@ HWND hwnd_of(GLFWwindow* window) {
 #endif
 }
 
+}  // namespace
+
 void report_info_queue() {
     if (g->info == nullptr) return;
     const UINT64 n = g->info->GetNumStoredMessages();
@@ -292,6 +294,18 @@ void report_info_queue() {
     }
     g->info->ClearStoredMessages();
 }
+
+std::string hr_text(HRESULT hr) {
+    char code[16], words[256] = {};
+    std::snprintf(code, sizeof code, "0x%08lx", static_cast<unsigned long>(hr));
+    DWORD n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, static_cast<DWORD>(hr),
+                             MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), words, sizeof words, nullptr);
+    if (n == 0) n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, static_cast<DWORD>(hr), 0, words, sizeof words, nullptr);
+    while (n > 0 && (words[n - 1] == '\n' || words[n - 1] == '\r' || words[n - 1] == ' ' || words[n - 1] == '.')) words[--n] = 0;
+    return n > 0 ? std::string(code) + ", " + words : code;
+}
+
+namespace {
 
 // the device removed: said once, with its reason and DRED's last operations and page fault
 void check_removed(HRESULT hr, const char* where) {
@@ -454,6 +468,7 @@ void set_window_hwnd(void* (*hwnd)(void* window)) { g_hwnd_of = hwnd; }
 #endif
 
 ID3D12Device5* device() { return g->dev; }
+vk::RingAlloc staging(uint64_t bytes) { return stage_alloc(bytes); }
 bool in_frame() { return g->in_frame; }
 VkCommandBuffer frame_token() { return reinterpret_cast<VkCommandBuffer>(uintptr_t{0x1001}); }
 VkCommandBuffer batch_token() { return reinterpret_cast<VkCommandBuffer>(uintptr_t{0x1002}); }
@@ -1070,7 +1085,8 @@ void create_fallback_textures() {
     batch_submit(true);
 }
 
-// testing: <PREFIX>D3D12_FAIL=<word>[,<word>...] (as <PREFIX>VK_FAIL): device (no device passes), lost (a removed device at the 120th frame)
+// testing: <PREFIX>D3D12_FAIL=<word>[,<word>...] (as <PREFIX>VK_FAIL): device (no device passes), pipeline (the start's
+// shaders refused), lost (a removed device at the 120th frame)
 bool fake_failure(const char* word) {
     const char* e = std::getenv(RAC_ENV("D3D12_FAIL"));
     if (e == nullptr) return false;
@@ -1104,8 +1120,30 @@ std::string check_device(ID3D12Device5* dev) {
     need(o1.Int64ShaderOps != FALSE, "64-bit integers in shaders");
     D3D12_FEATURE_DATA_D3D12_OPTIONS3 o3{};
     dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS3, &o3, sizeof o3);
-    need(o3.BarycentricsSupported != FALSE, "barycentrics (the flat inputs from the last vertex)");
+    need(o3.BarycentricsSupported != FALSE || !shaders_have_flat_inputs(), "barycentrics (the flat inputs from the last vertex)");
     return miss;
+}
+
+// what the shaders lean on, for the log: a driver that refuses one is read beside this
+std::string features_text(ID3D12Device5* dev) {
+    D3D12_FEATURE_DATA_SHADER_MODEL sm{D3D_SHADER_MODEL_6_6};
+    dev->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &sm, sizeof sm);
+    D3D12_FEATURE_DATA_ROOT_SIGNATURE rs{D3D_ROOT_SIGNATURE_VERSION_1_1};
+    if (FAILED(dev->CheckFeatureSupport(D3D12_FEATURE_ROOT_SIGNATURE, &rs, sizeof rs))) rs.HighestVersion = D3D_ROOT_SIGNATURE_VERSION_1_0;
+    D3D12_FEATURE_DATA_D3D12_OPTIONS o{};
+    dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &o, sizeof o);
+    D3D12_FEATURE_DATA_D3D12_OPTIONS1 o1{};
+    dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &o1, sizeof o1);
+    D3D12_FEATURE_DATA_D3D12_OPTIONS3 o3{};
+    dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS3, &o3, sizeof o3);
+    D3D12_FEATURE_DATA_D3D12_OPTIONS4 o4{};
+    dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS4, &o4, sizeof o4);
+    char b[512];
+    std::snprintf(b, sizeof b, "shader model %d.%d, root signature 1.%d, binding tier %d, waves %s (%u to %u lanes), 64-bit integers %s, 16-bit types %s, doubles %s, barycentrics %s",
+                  sm.HighestShaderModel >> 4, sm.HighestShaderModel & 15, rs.HighestVersion == D3D_ROOT_SIGNATURE_VERSION_1_1 ? 1 : 0, static_cast<int>(o.ResourceBindingTier),
+                  o1.WaveOps ? "yes" : "no", o1.WaveLaneCountMin, o1.WaveLaneCountMax, o1.Int64ShaderOps ? "yes" : "no", o4.Native16BitShaderOpsSupported ? "yes" : "no",
+                  o.DoublePrecisionFloatShaderOps ? "yes" : "no", o3.BarycentricsSupported ? "yes" : "no");
+    return b;
 }
 
 std::string adapter_text(const DXGI_ADAPTER_DESC1& ad) {
@@ -1290,10 +1328,10 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
             continue;
         }
         std::string miss = check_device(dev);
-        if (fake_failure("device")) miss = RAC_ENV("D3D12_FAIL") "=device, a test";
-        if (!miss.empty()) {
-            std::printf("[d3d12] %s cannot run the Direct3D 12 renderer: missing %s\n", name, miss.c_str());
-            why_not = std::string(name) + " lacks " + miss;
+        const bool fake = fake_failure("device");
+        if (fake || !miss.empty()) {
+            std::printf("[d3d12] %s cannot run the Direct3D 12 renderer: %s%s\n", name, fake ? "" : "missing ", fake ? RAC_ENV("D3D12_FAIL") "=device, a test" : miss.c_str());
+            why_not = fake ? "no device taken (" RAC_ENV("D3D12_FAIL") "=device, a test)" : std::string(name) + " lacks " + miss;
             dev->Release();
             a->Release();
             continue;
@@ -1376,6 +1414,17 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
     install_commands();
     install_rt_commands();
     prof_install(true);
+
+    std::printf("[d3d12] %s\n", features_text(g->dev).c_str());
+    // (before the swapchain: the window is still as it was for the renderer that takes over)
+    std::string refused;
+    if (fake_failure("pipeline")) refused = "cannot make a pipeline (" RAC_ENV("D3D12_FAIL") "=pipeline, a test)";
+    if (!refused.empty() || !start_shaders_work(refused)) {
+        report_info_queue();
+        const std::string text = g->adapter_name + " " + refused;
+        vk::d3d12::shutdown();
+        return fail(InitFailure::kOther, text);
+    }
 
     if (!headless && g->hwnd != nullptr) {
         int w = 0, h = 0;
@@ -2387,11 +2436,12 @@ VkPipeline create_compute_pipeline(VkPipelineLayout, VkShaderModule cs) {
     p->cs = reinterpret_cast<const ShaderInfo*>(cs);
     p->rs = root_sig_for(p->cs, nullptr);
     if (p->cs != nullptr && p->rs != nullptr) {
-        D3D12_COMPUTE_PIPELINE_STATE_DESC d{};
-        d.pRootSignature = p->rs->rs;
-        d.CS = {p->cs->dxil, p->cs->dxil_size};
-        if (FAILED(g->dev->CreateComputePipelineState(&d, IID_PPV_ARGS(&p->cpso))))
-            std::fprintf(stderr, "[d3d12] the compute pipeline of %s could not be made\n", p->cs->name);
+        HRESULT hr = S_OK;
+        p->cpso = make_compute_pso(*p->cs, *p->rs, &hr);
+        if (FAILED(hr)) {
+            std::fprintf(stderr, "[d3d12] the compute pipeline of %s could not be made: %s\n", p->cs->name, hr_text(hr).c_str());
+            report_info_queue();
+        }
     }
     return reinterpret_cast<VkPipeline>(p);
 }

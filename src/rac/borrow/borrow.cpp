@@ -23,7 +23,13 @@ namespace {
 
 constexpr const char* kVersion = "v1";     // of what the cache holds: another when a texture is read or written another way
 constexpr std::size_t kMaxFrom = 16;       // (a want's places)
-constexpr std::uintmax_t kMaxKept = 4u << 20;  // (a kept file: a texture is at most 1024 x 1024 and its mips)
+constexpr std::uintmax_t kMaxKept = 4u << 20;  // (a kept file: a texture is at most 1024 x 1024 and its mips, a sample the SPU2's 2 MB)
+
+std::string bank_name(int bank) {
+    if (bank == 0) return "bank";
+    const bool mission = bank >= LevelDisc::kMissionBanks;
+    return (mission ? "mission" : "chunk") + std::to_string(bank - (mission ? LevelDisc::kMissionBanks : LevelDisc::kChunkBanks));
+}
 
 // Digits alone, no sign, no zero in front
 template <typename T>
@@ -43,18 +49,29 @@ std::vector<std::uint8_t> bytes_of(const formats::Texture& t) {
     return formats::textures_bytes(one);
 }
 
-bool read_kept(const fs::path& path, formats::Texture& out) {
+std::string print_of(const std::vector<std::uint8_t>& b) {
+    const content::ContentId c = content::content_id(b.data(), b.size());
+    char hex[33];
+    std::snprintf(hex, sizeof hex, "%016llx%016llx", static_cast<unsigned long long>(c.a), static_cast<unsigned long long>(c.b));
+    return hex;
+}
+
+bool read_file(const fs::path& path, std::vector<std::uint8_t>& b) {
     std::error_code ec;
     const std::uintmax_t size = fs::file_size(path, ec);
     if (ec || size == 0 || size > kMaxKept) return false;
     std::FILE* f = platform::open_file(path, "rb");
     if (f == nullptr) return false;
-    std::vector<std::uint8_t> b(static_cast<std::size_t>(size));
+    b.resize(static_cast<std::size_t>(size));
     const bool whole = std::fread(b.data(), 1, b.size(), f) == b.size();
     std::fclose(f);
+    return whole;
+}
+
+bool texture_from(const std::vector<std::uint8_t>& b, formats::Texture& out) {
     std::vector<formats::Texture> one;
     std::string error;
-    if (!whole || !formats::read_textures(b.data(), b.size(), "", one, error) || one.size() != 1 || one[0].mips.empty()) return false;
+    if (!formats::read_textures(b.data(), b.size(), "", one, error) || one.size() != 1 || one[0].mips.empty()) return false;
     out = std::move(one[0]);
     // (sizes as they were written: a file that still parses can be damaged)
     std::size_t w = out.width, h = out.height;
@@ -66,6 +83,11 @@ bool read_kept(const fs::path& path, formats::Texture& out) {
     }
     return true;
 }
+
+std::string name_of(const Id& id) {  // the id's last two parts, "texture:moby.12",
+    return (id.what == What::kSound ? "sound:" + bank_name(id.bank) : std::string("texture:") + formats::texture_kind_name(id.kind)) + "." + std::to_string(id.number);
+}
+std::vector<std::uint8_t> bytes_of(const Id& id, const Answer& a) { return id.what == What::kSound ? formats::vag_bytes(a.sound) : bytes_of(a.texture); }
 
 }  // namespace
 
@@ -80,10 +102,17 @@ std::optional<Id> parse_id(std::string_view text) {
     Id id;
     const auto game = games::from_id(parts[0]);
     const std::size_t dot = parts[3].find('.');
-    if (!game || !number(parts[1], id.level) || id.level > 999 || parts[2] != "texture" || dot == std::string_view::npos ||
+    if (!game || !number(parts[1], id.level) || id.level > 999 || dot == std::string_view::npos ||
         !number(parts[3].substr(dot + 1), id.number))
         return std::nullopt;
     id.game = *game;
+    if (parts[2] == "sound") {
+        id.what = What::kSound;
+        for (id.bank = 0; id.bank < LevelDisc::kBanks; ++id.bank)
+            if (bank_name(id.bank) == parts[3].substr(0, dot)) return id;
+        return std::nullopt;
+    }
+    if (parts[2] != "texture") return std::nullopt;
     for (int k = 0; k < static_cast<int>(TextureKind::Count); ++k)
         if (parts[3].substr(0, dot) == formats::texture_kind_name(static_cast<TextureKind>(k))) {
             id.kind = static_cast<TextureKind>(k);
@@ -93,7 +122,7 @@ std::optional<Id> parse_id(std::string_view text) {
 }
 
 std::string to_string(const Id& id) {
-    return std::string(games::id(id.game)) + ":" + std::to_string(id.level) + ":texture:" + formats::texture_kind_name(id.kind) + "." + std::to_string(id.number);
+    return std::string(games::id(id.game)) + ":" + std::to_string(id.level) + ":" + name_of(id);
 }
 
 bool read_wants(std::string_view mod_json, std::vector<Want>& out, std::string& error) {
@@ -119,7 +148,7 @@ bool read_wants(std::string_view mod_json, std::vector<Want>& out, std::string& 
         for (const net::Json& f : from.items) {
             if (!wrong.empty()) break;
             if (const auto id = parse_id(f.text())) w.from.push_back(*id);
-            else say("\"" + std::string(f.text()) + "\" is not <game>:<level>:texture:<kind>.<number>");
+            else say("\"" + std::string(f.text()) + "\" is not <game>:<level>:texture:<kind>.<number> or <game>:<level>:sound:<bank>.<number>");
         }
         const net::Json &is = entry["is"], &required = entry["required"];
         w.is = is.text();
@@ -134,13 +163,8 @@ bool read_wants(std::string_view mod_json, std::vector<Want>& out, std::string& 
     return false;
 }
 
-std::string print(const formats::Texture& t) {
-    const std::vector<std::uint8_t> b = bytes_of(t);
-    const content::ContentId c = content::content_id(b.data(), b.size());
-    char hex[33];
-    std::snprintf(hex, sizeof hex, "%016llx%016llx", static_cast<unsigned long long>(c.a), static_cast<unsigned long long>(c.b));
-    return hex;
-}
+std::string print(const formats::Texture& t) { return print_of(bytes_of(t)); }
+std::string print(const formats::Vag& t) { return print_of(formats::vag_bytes(t)); }
 
 struct Store::Open {
     LevelDisc disc;
@@ -170,18 +194,33 @@ std::vector<std::unique_ptr<Store::Open>>& Store::discs_of(Game g) {
 }
 
 fs::path Store::file_of(const Open& disc, const Id& id) const {
-    return folder_ / kVersion / disc.folder / std::to_string(id.level) /
-           (std::string("texture-") + formats::texture_kind_name(id.kind) + "." + std::to_string(id.number) + ".mrpt");
+    std::string name = name_of(id) + (id.what == What::kSound ? ".vag" : ".mrpt");
+    std::replace(name.begin(), name.end(), ':', '-');
+    return folder_ / kVersion / disc.folder / std::to_string(id.level) / name;
 }
 
-Why Store::try_disc(Open& o, const Id& id, const std::string& is, formats::Texture& out, std::string& detail) {
-    const fs::path kept = folder_.empty() ? fs::path() : file_of(o, id);
-    if (!kept.empty() && read_kept(kept, out) && (is.empty() || print(out) == is)) {
-        out.index = id.number;
-        return Why::kThere;
-    }
+// From the disc, whatever it is
+Why Store::read(Open& o, const Id& id, Answer& out) {
     const std::vector<int> levels = o.disc.levels();
     if (std::find(levels.begin(), levels.end(), id.level) == levels.end()) return Why::kNotOnDisc;
+    std::string detail;
+    if (id.what == What::kSound) {
+        if (bank_of_ != &o || bank_ == nullptr || bank_level_ != id.level || bank_number_ != id.bank) {
+            bank_ = std::make_unique<formats::SoundBank>();
+            bank_of_ = &o;
+            bank_level_ = id.level;
+            bank_number_ = id.bank;
+            ++levels_read_;
+            std::vector<std::uint8_t> file;
+            if (!o.disc.read_bank(id.level, id.bank, file, detail) || (!file.empty() && !formats::read_sound_bank(file, *bank_, detail))) {
+                bank_.reset();
+                return Why::kUnread;
+            }
+        }
+        if (id.number >= bank_->samples.size()) return Why::kNotOnDisc;
+        out.sound = formats::take(*bank_, bank_->samples[id.number]);
+        return Why::kThere;
+    }
     if (core_of_ != &o || core_ == nullptr || core_->level != id.level) {
         core_ = std::make_unique<formats::LevelCore>();
         core_of_ = &o;
@@ -194,17 +233,29 @@ Why Store::try_disc(Open& o, const Id& id, const std::string& is, formats::Textu
     const auto& table = core_->textures[static_cast<std::size_t>(id.kind)];
     if (id.number >= table.size()) return Why::kNotOnDisc;
     const bool bank = id.kind == TextureKind::Particle || id.kind == TextureKind::Effect;
-    if (!(bank ? formats::decode_bank_texture(*core_, id.kind, id.number, out, detail) : formats::decode_texture(*core_, table[id.number], out, detail)))
+    if (!(bank ? formats::decode_bank_texture(*core_, id.kind, id.number, out.texture, detail) : formats::decode_texture(*core_, table[id.number], out.texture, detail)))
         return Why::kUnread;
-    if (out.mips.empty()) return Why::kNotOnDisc;  // (named by the level, its texels in another)
-    if (!is.empty() && print(out) != is) return Why::kAnother;
+    if (out.texture.mips.empty()) return Why::kNotOnDisc;  // (named by the level, its texels in another)
+    out.texture.index = id.number;
+    return Why::kThere;
+}
+
+Why Store::try_disc(Open& o, const Id& id, const std::string& is, Answer& out) {
+    const fs::path kept = folder_.empty() ? fs::path() : file_of(o, id);
+    std::vector<std::uint8_t> b;
+    if (!kept.empty() && read_file(kept, b) && (id.what == What::kSound ? formats::read_vag(b, out.sound) : texture_from(b, out.texture)) &&
+        (is.empty() || print_of(b) == is)) {
+        out.texture.index = id.what == What::kTexture ? id.number : 0;
+        return Why::kThere;
+    }
+    if (const Why why = read(o, id, out); why != Why::kThere) return why;
+    b = bytes_of(id, out);
+    if (!is.empty() && print_of(b) != is) return Why::kAnother;
     if (!kept.empty()) {  // (not kept, a full disk say: read again the next time)
         std::error_code ec;
         fs::create_directories(kept.parent_path(), ec);
-        const std::vector<std::uint8_t> b = bytes_of(out);
         if (!ec) platform::write_file_replace(kept, b.data(), b.size());
     }
-    out.index = id.number;
     return Why::kThere;
 }
 
@@ -234,8 +285,9 @@ std::vector<Answer> Store::get(const std::vector<Want>& wants) {
             auto& discs = discs_of(id.game);
             if (discs.empty()) why = unread_[slot(id.game)] ? Why::kUnread : games::installed(id.game, places_) ? Why::kNoDisc : Why::kNoGame;
             for (const auto& o : discs) {
-                std::string detail;
-                const Why here = try_disc(*o, id, w.is, a.texture, detail);
+                a.texture = {};
+                a.sound = {};
+                const Why here = try_disc(*o, id, w.is, a);
                 if (here > why || here == Why::kThere) why = here;
                 if (here == Why::kThere) break;
             }
@@ -251,6 +303,7 @@ std::vector<Answer> Store::get(const std::vector<Want>& wants) {
         }
         if (a) continue;
         a.texture = {};
+        a.sound = {};
         switch (a.why) {
             case Why::kThere: break;
             case Why::kNoGame: a.said = "Needs " + missing; break;
@@ -262,6 +315,8 @@ std::vector<Answer> Store::get(const std::vector<Want>& wants) {
     }
     core_.reset();
     core_of_ = nullptr;
+    bank_.reset();
+    bank_of_ = nullptr;
     for (auto& d : discs_) d.clear();  // (the images closed)
     return out;
 }

@@ -165,7 +165,10 @@ void transition_image(VkCommandBuffer cb, GpuImage& img, VkImageLayout new_layou
 void transition_pair(VkCommandBuffer cb, GpuImage& a, VkImageLayout la, GpuImage& b, VkImageLayout lb);
 // upload_image_2d, blit_image, copy_image: inside a frame, in the frame's command buffer; between frames (a level's load), in the
 // upload batch - one command buffer, its texels in staging chunks, submitted at the next begin_frame without a wait (or waited for
-// by submit_immediate, wait_idle, a destroy_*_now) - never a submit and a wait of their own
+// by submit_immediate, wait_idle, a destroy_*_now) - never a submit and a wait of their own.
+// blit_image of a depth (always nearest) whose format the device cannot blit: a draw, the same texels. It wants `src` made with
+// VK_IMAGE_USAGE_SAMPLED_BIT and `dst` with DEPTH_STENCIL_ATTACHMENT_BIT, leaves the stencil of `dst` as it was whatever the aspect
+// says, takes the bindings (as an end of rendering, render_pass_id says so), and between frames it is waited for
 void upload_image_2d(GpuImage& img, const void* data, size_t byte_size, int x = 0, int y = 0, int w = -1, int h = -1,
                      int row_length = 0, uint32_t layer = 0, uint32_t mip_level = 0);
 void blit_image(GpuImage& src, int sx0, int sy0, int sx1, int sy1, GpuImage& dst, int dx0, int dy0, int dx1, int dy1,

@@ -12,6 +12,8 @@
 
 namespace rac::net {
 
+inline constexpr size_t kMaxDatagramsAnUpdate = 4096;  // an endpoint's, a relay's: what is left waits for the next
+
 class Transport {
 public:
     virtual ~Transport() = default;
@@ -20,6 +22,8 @@ public:
     // one datagram into buf: its size, or -1 when none is waiting (never blocks)
     virtual int receive(Address& from, uint8_t* buf, size_t capacity) = 0;
     virtual Address local_address() const = 0;
+    // where a peer really is, for a transport that gives its peers addresses of its own (relay.h); an empty one: not known (yet)
+    virtual Address source(const Address& peer) const { return peer; }
     // called by the Endpoint at the start of each update (a transport with its own state to keep alive: relay.h)
     virtual void poll(uint64_t /*now_us*/) {}
     // for a transport with more than one way to a peer (relay.h): the way the last datagram to that address went, and the peer

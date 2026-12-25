@@ -138,6 +138,7 @@ void GameLobby::publish_locked() {
     const LobbyState st = l.state();
     const bool on = listed && relay[0] == 0 && l.is_host() && !l.full_code().empty() &&
                     (st == LobbyState::kHosting || (st == LobbyState::kRunning && l.session() != nullptr && !l.session()->ended()));
+    if (l.session() != nullptr) l.session()->set_listed(on);
     if (!on) {
         if (directory_) directory_->unpublish();
         return;
@@ -411,7 +412,7 @@ void GameLobby::room_frame() {
             if (now < room_until) return;
             for (const LobbyRow& r : missing) {
                 say("the lobby: " + r.name + " is not there after " + std::to_string(kRoomWaitUs / 1'000'000) + " s: starting without");
-                lobby->kick(r.member);
+                lobby->session()->kick(r.member);  // (slow, not unwanted: it may come back)
             }
             return;  // (the session starts at the next frame)
         }

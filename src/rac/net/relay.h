@@ -79,8 +79,10 @@ public:
     void set_punching(bool on) { punching_ = on; }
     bool direct(const Address& peer) const;
     size_t direct_peers() const;
+    size_t known_peers() const { return peers_.size(); }  // (tests)
     uint64_t fallbacks() const { return fallbacks_; }
-    Address peer_public_address(const Address& peer) const;  // as the relay reported it (tests)
+    Address peer_public_address(const Address& peer) const;  // as the relay reported it
+    Address source(const Address& peer) const override;
 
     // this machine's port opened on its router (portmap.h; online.md 9.33): `open` is called once the relay answered (a host),
     // or once hole punching alone has not found a path (a guest: then its router is asked for nothing it does not need)
@@ -113,11 +115,12 @@ private:
         uint64_t last_arrived = 0;  // by the direct path
         Address reported;           // the relay's report
         std::vector<Address> candidates;  // the peer's own open ports, as it says
-        std::vector<Address> heard;       // where its probes came from: the two sides may choose different ways
+        std::vector<Address> seen;        // where its probes came from: the two sides may choose different ways
         int changes = 0;                  // of candidates (each starts a probing window: bounded)
         uint64_t told = 0;                // ours sent to it
         bool window_said = false;         // this window's end is reported
         std::string said;
+        uint64_t heard = 0;         // by any path
     };
     bool knows(const Peer& p, const Address& a) const;
     void tell(uint32_t id, Peer& p);
@@ -161,6 +164,7 @@ struct RelayConfig {
     size_t max_sessions = 4096;
     size_t max_clients = 64;  // per session, the host included
     size_t max_per_source = 0;  // clients at once from one IPv4 address or IPv6 /64 (players behind one router share it); 0: no limit
+    size_t max_per_source_in_session = 16;  // of max_clients, the guests from one such source; 0: no limit
     size_t max_wrong_codes = 30;  // a minute, from one such source; then its JOINs wait for the next. 0: no limit
     uint64_t seed = 0;        // 0: codes from the OS's random source
 };

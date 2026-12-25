@@ -239,8 +239,10 @@ class Updater:
         print(f"  Fetching {DEV_BRANCH} from origin...", flush=True)
         if subprocess.run(["git", "fetch", "origin", DEV_BRANCH], cwd=self.root).returncode != 0:
             fail(f"git fetch origin {DEV_BRANCH} failed (check your internet connection). Your current build was not changed.")
-        if subprocess.run(["git", "merge-base", "--is-ancestor", old_head, f"origin/{DEV_BRANCH}"], cwd=self.root).returncode != 0:
-            fail(f"This clone has local commits not on origin/{DEV_BRANCH}. They are never overwritten.")
+        # (what is checked out, and a local dev branch that is not: the checkout below moves it)
+        for commit in dict.fromkeys(filter(None, (old_head, self.git_out("rev-parse", "-q", "--verify", f"refs/heads/{DEV_BRANCH}")))):
+            if subprocess.run(["git", "merge-base", "--is-ancestor", commit, f"origin/{DEV_BRANCH}"], cwd=self.root).returncode != 0:
+                fail(f"This clone has local commits not on origin/{DEV_BRANCH}. They are never overwritten.")
         new_head = self.git_out("rev-parse", f"origin/{DEV_BRANCH}")
         if branch != DEV_BRANCH:
             if subprocess.run(["git", "checkout", "-B", DEV_BRANCH, f"origin/{DEV_BRANCH}"], cwd=self.root).returncode != 0:

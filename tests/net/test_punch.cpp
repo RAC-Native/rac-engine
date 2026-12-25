@@ -360,7 +360,17 @@ void test_hostile_candidates() {
         p.frame();
     }
     drain();
-    CHECK(reached > 0 && reached <= 40);  // (an address with the token is tried)
+    CHECK(reached == 0);  // (someone else's address, with the right token too: only the peer's own is tried)
+    CHECK(probes < 200);
+    probes = 0;
+    const Address own = p.host_t->peer_public_address(p.guest_t->local_address());
+    for (int i = 0; i < 60 * 60; ++i) {
+        std::vector<uint8_t> d = address(own, static_cast<uint16_t>(own.port + 1 + i % 200));
+        d.insert(d.begin(), 1);
+        if (i % 4 == 0) send(d, true);
+        p.frame();
+    }
+    CHECK(probes > 60);  // (some 40 without them)
     CHECK(probes < 1'000);                // (a minute of new lists: eight windows more at most, not 200 probes a second)
     CHECK(!p.host->ended() && !p.guest->ended() && p.talk());
     CHECK(!p.host_t->direct(p.guest_t->local_address()));
@@ -437,6 +447,59 @@ void test_stolen_path(bool data_too) {
 
 }  // namespace
 
+// a peer in the game stays known, by either path; one that left is forgotten, and no longer probed
+void test_forgotten() {
+    for (const Kind k : {kRestricted, kSymmetric}) {
+        Pair p(70 + k);
+        CHECK(p.setup(k, k));
+        p.frames(90 * 60);
+        CHECK(p.talk() && p.host_t->known_peers() == 1);
+        CHECK(p.host_t->direct(p.guest_t->local_address()) == (k == kRestricted));
+        p.guest.reset();
+        p.guest_t = nullptr;
+        p.frames(80 * 60);
+        CHECK(p.host_t->known_peers() == 0);
+    }
+}
+
+// a removed player who joins again by the code has a new number at the relay, and the same address
+void test_kept_out() {
+    for (const bool other_house : {false, true}) {
+        Pair p(80);
+        std::shared_ptr<Transport> socket;
+        class Shared final : public Transport {
+        public:
+            explicit Shared(std::shared_ptr<Transport> t) : t_(std::move(t)) {}
+            bool send(const Address& to, const uint8_t* data, size_t size) override { return t_->send(to, data, size); }
+            int receive(Address& from, uint8_t* buf, size_t capacity) override { return t_->receive(from, buf, capacity); }
+            Address local_address() const override { return t_->local_address(); }
+
+        private:
+            std::shared_ptr<Transport> t_;
+        };
+        p.guest_wrap = [&](std::unique_ptr<Transport> t) {
+            socket = std::move(t);
+            return std::make_unique<Shared>(socket);
+        };
+        CHECK(p.setup(kRestricted, kSymmetric));
+        const Address before = p.guest_t->local_address();
+        CHECK(p.host->kick(p.guest->member(), true));
+        p.frames(120);  // (the relay gives the address to a new client after a second)
+        CHECK(p.guest->ended());
+        p.guest.reset();
+        if (other_house) socket = p.net.create();
+        auto t = RelayTransport::join(std::make_unique<Shared>(socket), p.relay->transport().local_address(), p.host_t->code(), 9);
+        p.guest_t = t.get();
+        p.frames(40);
+        CHECK(p.guest_t->ready() && p.guest_t->local_address() != before);
+        const Address host_at = p.guest_t->host_address();
+        p.guest = Session::join(std::move(t), config("Clank", 9), host_at, p.now);
+        p.frames(120);
+        CHECK(p.guest->ended() == !other_house);
+        CHECK(p.host->roster().players.size() == (other_house ? 2u : 1u));
+    }
+}
+
 int main() {
     test_matrix();
     test_open_port(true, false);
@@ -446,6 +509,8 @@ int main() {
     test_reports();
     test_hostile_candidates();
     test_fallback();
+    test_forgotten();
+    test_kept_out();
     test_stolen_path(false);
     test_stolen_path(true);
     return finish("net_punch");

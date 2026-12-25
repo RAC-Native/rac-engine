@@ -1182,8 +1182,9 @@ without an answer), then UPnP's Internet Gateway Device (multicast search on tha
 - **Telling the peer**: *CANDIDATES* (14), from client to client inside a FORWARD, with the pair's token: the relay needs no change.
   Probes then go there too, and 9.15's rules hold (nothing is trusted until the peer's Endpoint acknowledged a datagram sent that
   way). The two sides may settle on different ways, so a direct datagram is taken from any address the peer proved or told.
-  Only public IPv4 addresses are probed, four at most, and a peer can change its list eight times: it cannot turn a player's
-  machine on that player's own network, nor on anyone else for long.
+  Only public IPv4 addresses are probed, four at most, and a peer can change its list eight times. They must be the address the
+  relay sees that peer by, so it cannot turn a player's machine on that player's own network, nor on anyone else. (A peer the relay
+  sees by IPv6 or by a private address, at home with it, has nothing to compare: the other limits hold.)
 - **Peers from before it** (engine up to 0.1.26; rac1 0.9.0) drop CANDIDATES as a datagram that is not theirs. With one of them the
   port still helps when the router keeps the port's number; otherwise the pair is as before.
 - **What a router sends is data from the network**: only the default route's router is asked, no names, no redirects, answers up to
@@ -1214,9 +1215,9 @@ relayed without it and direct with it on either side; the port gone afterwards; 
 | A crash, a power cut | ten minutes at most, then the router closes it; meanwhile nobody listens there. A normal exit removes it, waiting a second at most, also when the program ends with a game open |
 | This machine's address changes, a VPN is turned on | not renewed: gone within ten minutes. With a VPN on from the start the home's router is never asked, which would tell the players the address the VPN hides; where the VPN has a gateway of its own (OpenVPN), that one is asked, as the way out |
 | Ports the player or another program opened | never replaced or removed: another number is asked for |
-| A hostile device at home | it is not listened to unless it is the default route's router. One that takes the router's place (ARP) sees all of the home's traffic anyway: here it can lie about the port, which leaves the game on the relay, or have a player's machine send a few 21-byte probes to an address it names |
+| A hostile device at home | it is not listened to unless it is the default route's router. One that takes the router's place (ARP) sees all of the home's traffic anyway: here it can lie about the port, which leaves the game on the relay, or a wrong address, which the other players do not try |
 | A hostile router answer | bounded and checked (`net_portmap`: 40,000 damaged ones under the sanitizers); an error in the thread ends the mapping, not the game |
-| The other players | learn the public address, as they do from the relay since 9.15 |
+| The other players | learn the public address, as they do from the relay since 9.15. One the host has removed still knows it for the session: `Session` refuses that machine by the address the relay saw, whatever way it comes back, and its datagrams count as a flood's |
 
 What it cannot do: tell a game's port from another's for whoever scans the internet. It answers nothing, so they see a filtered port.
 The two settings are apart: this one opens the way for the session's own players, `by_address` (9.34) lets anyone in without a code.

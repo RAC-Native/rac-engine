@@ -1,4 +1,4 @@
-# tests/vk: a submit the driver refuses (rac/vk/vk_context.cpp's submit_work), with the drivers and the volk of the caller:
+# tests/vk: a submit the driver refuses (rac/vk/vk_context.cpp's submit_work), and a depth drawn where it cannot be blitted (draw_depth), with the drivers and the volk of the caller:
 #   cmake -S tests/vk -B <build dir> -DVOLK=<volk's source> -DVK_HEADERS=<Vulkan-Headers>/include && cmake --build <build dir> &&
 #   ctest --test-dir <build dir>
 # Any Vulkan 1.3 device does (a software one too: lavapipe). A window's part is on VK_EXT_headless_surface, skipped without it. No game, no
@@ -41,4 +41,12 @@ foreach(where IN ITEMS none frame part flush upload upload_waited read timed)
             set_tests_properties(${name} PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77 ENVIRONMENT RAC9_VK_PIPELINE_CACHE=0)
         endforeach()
     endforeach()
+endforeach()
+
+add_executable(depth_blit_test depth_blit_test.cpp)
+target_link_libraries(depth_blit_test PRIVATE rac::vk)
+foreach(how IN ITEMS forced missing)
+    add_test(NAME depth_blit_${how} COMMAND depth_blit_test ${how})
+    # (the state cache on: a viewport already bound is not bound again, the harder case)
+    set_tests_properties(depth_blit_${how} PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77 ENVIRONMENT "RAC9_VK_PIPELINE_CACHE=0;RAC9_PERF_VK_STATE_CACHE=1")
 endforeach()

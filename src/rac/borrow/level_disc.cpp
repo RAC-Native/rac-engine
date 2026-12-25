@@ -155,22 +155,67 @@ std::vector<int> LevelDisc::levels() const {
     return out;
 }
 
+// The level's header, and the sector its files' count from
+bool LevelDisc::read_head(int level, Bytes& head, std::uint64_t& base, std::string& error) const {
+    const auto it = std::find_if(levels_.begin(), levels_.end(), [&](const Level& l) { return l.number == level; });
+    if (it == levels_.end()) {
+        error = "not on this disc";
+        return false;
+    }
+    const Header& h = header_of(game_);
+    if (!sectors(it->sector, h.bytes, head) || word(head, h.length) != h.bytes) {
+        error = "no header where the disc's table says";
+        return false;
+    }
+    base = h.base == kAbsolute ? 0 : h.base == kHeader ? it->sector : word(head, h.base);
+    return true;
+}
+
+bool LevelDisc::read_bank(int level, int bank, Bytes& out, std::string& error) const {
+    out.clear();
+    std::string why;
+    const auto fail = [&](const std::string& what) {
+        error = "level " + std::to_string(level) + ": " + what;
+        return false;
+    };
+    Bytes head;
+    std::uint64_t base = 0;
+    if (!read_head(level, head, base, why)) return fail(why);
+    if (bank < 0 || bank >= kBanks) return fail("no such sound bank");
+    const Header& h = header_of(game_);
+    if (game_ == Game::kRac1) {  // (one of the data file's parts; its levels have no chunks)
+        if (bank != 0) return true;
+        const std::uint64_t first = base + word(head, h.file), length = std::uint64_t{word(head, h.file + 4)} * io::kIsoSector;
+        Bytes pairs;
+        if (!sectors(first, 0x10, pairs)) return fail("its data file could not be read");
+        const std::uint64_t at = word(pairs, 8), size = word(pairs, 12);
+        if (size == 0) return true;
+        if (at + size > length || size > kMaxFile || !iso_.read_at(first * io::kIsoSector + at, size, out) || out.size() != size) return fail("its sound bank could not be read");
+        return true;
+    }
+    const bool last = game_ == Game::kDeadlocked, mission = bank >= kMissionBanks;
+    if (bank != 0 && mission != last) return true;  // (only Deadlocked has missions' banks, and it has no chunks')
+    const std::uint32_t at = bank == 0 ? (last ? 0x20 : 0x18) : mission ? 0x860 + 8 * static_cast<std::uint32_t>(bank - kMissionBanks) : 0x48 + 8 * static_cast<std::uint32_t>(bank - kChunkBanks);
+    const std::uint64_t count = word(head, at + 4);
+    if (count == 0) return true;
+    if (!sectors(base + word(head, at), count * io::kIsoSector, out)) return fail("its sound bank could not be read");
+    return true;
+}
+
 bool LevelDisc::read_core(int level, formats::LevelCore& out, std::string& error) const {
     out = formats::LevelCore{};
     out.level = level;
-    const auto fail = [&](const std::string& why) {
-        error = "level " + std::to_string(level) + ": " + why;
+    std::string why;
+    const auto fail = [&](const std::string& what) {
+        error = "level " + std::to_string(level) + ": " + what;
         return false;
     };
-    const auto it = std::find_if(levels_.begin(), levels_.end(), [&](const Level& l) { return l.number == level; });
-    if (it == levels_.end()) return fail("not on this disc");
-    const Header& h = header_of(game_);
     Bytes head, file;
-    if (!sectors(it->sector, h.bytes, head) || word(head, h.length) != h.bytes) return fail("no header where the disc's table says");
-    const std::uint64_t base = h.base == kAbsolute ? 0 : h.base == kHeader ? it->sector : word(head, h.base);
+    std::uint64_t base = 0;
+    if (!read_head(level, head, base, why)) return fail(why);
+    const Header& h = header_of(game_);
     const std::uint64_t count = word(head, h.file + 4);
     if (count == 0 || !sectors(base + word(head, h.file), count * io::kIsoSector, file)) return fail("its data file could not be read");
-    std::string why;
     std::uint32_t stored = 0;
     if (!part(file, h.index, "index", out.index, stored, why) || !part(file, h.gs_ram, "gs_ram", out.gs_ram, stored, why) ||
         !part(file, h.data, "core_data", out.data, stored, why))
