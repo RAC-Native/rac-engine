@@ -7,8 +7,8 @@
     python3 tests/run_all.py --cmake=-DCMAKE_TOOLCHAIN_FILE=<file>    another compiler, or Windows' programs through Wine
                                                  (the file's CMAKE_CROSSCOMPILING_EMULATOR; LC_ALL a UTF-8 one)
 
-A directory with a CMakeLists.txt is built by itself and run by ctest; one with only a run.sh is named below if it asks for no game,
-no disc and no GPU (those take a shell, so not on Windows). A test skipped (no Python) is said, not failed. Not as root: ps2's
+A directory with a CMakeLists.txt is built by itself and run by ctest; one with only test_*.py files runs them; one with only a run.sh is
+named below if it asks for no game, no disc and no GPU (those take a shell, so not on Windows). A test skipped (no Python) is said, not failed. Not as root: ps2's
 memory card is refused a folder, and root is never.
 The builds and logs stay in --out (default: rac-engine-tests in the temporary directory), so a second run builds only what changed.
 """
@@ -26,17 +26,24 @@ import time
 TESTS = pathlib.Path(__file__).resolve().parent
 ENGINE = TESTS.parent
 ASK_MORE = {"build", "vk"}  # (a game's description, the Vulkan headers and volk: named with their --cmake, or left out)
+NEED_A_GAME = {"test_gameplay_model.py"}  # (its disc on the command line)
 SCRIPTS = {"facade": [ENGINE], "ps2": [ENGINE], "scene": [ENGINE], "sound": [ENGINE],
            "profiler_replay": ["-", ENGINE, TESTS / "profiler_replay/rac2/rac_game/profiler_zones.def"]}
 
 
+def python_tests(name):
+    return sorted(p for p in (TESTS / name).glob("test_*.py") if p.name not in NEED_A_GAME)
+
+
 def directories():
-    names = {p.parent.name for p in TESTS.glob("*/CMakeLists.txt")}
+    names = {p.parent.name for p in TESTS.glob("*/CMakeLists.txt")} | {p.parent.name for p in TESTS.glob("*/test_*.py")}
     return sorted(names | (SCRIPTS.keys() if os.name != "nt" else set()))
 
 
 def commands(name, args):
     if not (TESTS / name / "CMakeLists.txt").exists():
+        if name not in SCRIPTS:
+            return [[sys.executable, p] for p in python_tests(name)]
         return [["bash", TESTS / name / "run.sh", *SCRIPTS[name]]]
     build = args.out / name
     configure = ["cmake", "-S", TESTS / name, "-B", build, f"-DCMAKE_BUILD_TYPE={args.config}"]
