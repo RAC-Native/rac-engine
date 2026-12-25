@@ -28,7 +28,7 @@ namespace rac::borrow {
 
 // "<game>:<level>:texture:<kind>.<number>", as "rac2:5:texture:moby.12": a texture of a kind's table in a level's core
 // "<game>:<level>:sound:<bank>.<number>", as "rac2:5:sound:bank.12": a sample (formats::SoundBank::samples) of the level's bank, or of
-// "chunk0" to "chunk2", its chunks'
+// "chunk0" to "chunk2", its chunks', or of "mission0" to "mission127", Deadlocked's
 enum class What : std::uint8_t { kTexture, kSound };
 struct Id {
     games::Game game = games::Game::kRac1;

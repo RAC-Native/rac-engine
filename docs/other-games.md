@@ -12,7 +12,7 @@ It is [modding.md](modding.md) section 8's first level (assets, no code). Weapon
 | where the other games are | `rac/games/installed.h` (module `games`) | built, `tests/games` |
 | the levels of any of the four games' discs | `rac/borrow/level_disc.h` (module `borrow`) | built, `tests/borrow` on discs made there; every texture of the four real discs read (`rac-borrow check`), RAC1's moby textures equal to its setup's |
 | a mod's wants, the cache, reading a texture | `rac/borrow/borrow.h` | the same |
-| a sample of a level's sounds | `rac/formats/sound_bank.h`, the same two files of `borrow` | built, `tests/borrow`; not yet on real discs. Deadlocked's: not yet (section 2) |
+| a sample of a level's sounds | `rac/formats/sound_bank.h`, the same two files of `borrow` | built, `tests/borrow`; RAC1's and RAC2's real discs read, RAC3's and Deadlocked's to be run again |
 | finding what to borrow | `rac-borrow` (target `rac_borrow_tool`): lists a level's textures and sounds with their fingerprints, writes one to look at or listen to | as those |
 | a game or its mods asking for it | each game | not started |
 | models, animations | the same way, one kind at a time | not started |
@@ -68,12 +68,13 @@ Read from the engine's readers and the games' format pages.
 So textures first (nothing to convert), then sounds' samples, then still models, then animated ones.
 
 Where a level's bank of sounds is: RAC1, the data file's second pair; RAC2 and RAC3, the header's `+0x18`, and `+0x48`, `+0x50`, `+0x58`
-for its three chunks'. Deadlocked's header has no place known to be one, so `read_bank` refuses it, saying so.
+for its three chunks'; Deadlocked, the header's `+0x20`, and 128 pairs from `+0x860` for its missions' (found by looking for every bank of
+the disc: all 47 levels have the first).
 
 ## 3. Asking for something
 
 A content's id is modding.md's (L3): `<game>:<level>:<kind>:<name>`. For a texture: `rac2:5:texture:moby.12`, number 12 of level 5's
-moby textures. For a sound: `rac2:5:sound:bank.12`, a **sample** of the level's bank (`chunk0` to `chunk2`: its chunks'), numbered by its
+moby textures. For a sound: `rac2:5:sound:bank.12`, a **sample** of the level's bank (`chunk0` to `chunk2`: its chunks'; `mission0` and on: Deadlocked's missions'), numbered by its
 place in it: a sample played at another note or with another envelope is another number. What crosses is the recording, its rate and its
 envelope; when it plays, how loud and with what else is the borrower's to say.
 

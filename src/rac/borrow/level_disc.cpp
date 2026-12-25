@@ -181,7 +181,6 @@ bool LevelDisc::read_bank(int level, int bank, Bytes& out, std::string& error) c
     Bytes head;
     std::uint64_t base = 0;
     if (!read_head(level, head, base, why)) return fail(why);
-    if (game_ == Game::kDeadlocked) return fail("where this game keeps a level's sounds is not known yet");
     if (bank < 0 || bank >= kBanks) return fail("no such sound bank");
     const Header& h = header_of(game_);
     if (game_ == Game::kRac1) {  // (one of the data file's parts; its levels have no chunks)
@@ -194,7 +193,9 @@ bool LevelDisc::read_bank(int level, int bank, Bytes& out, std::string& error) c
         if (at + size > length || size > kMaxFile || !iso_.read_at(first * io::kIsoSector + at, size, out) || out.size() != size) return fail("its sound bank could not be read");
         return true;
     }
-    const std::uint32_t at = bank == 0 ? 0x18 : 0x48 + 8 * static_cast<std::uint32_t>(bank - 1);
+    const bool last = game_ == Game::kDeadlocked, mission = bank >= kMissionBanks;
+    if (bank != 0 && mission != last) return true;  // (only Deadlocked has missions' banks, and it has no chunks')
+    const std::uint32_t at = bank == 0 ? (last ? 0x20 : 0x18) : mission ? 0x860 + 8 * static_cast<std::uint32_t>(bank - kMissionBanks) : 0x48 + 8 * static_cast<std::uint32_t>(bank - kChunkBanks);
     const std::uint64_t count = word(head, at + 4);
     if (count == 0) return true;
     if (!sectors(base + word(head, at), count * io::kIsoSector, out)) return fail("its sound bank could not be read");

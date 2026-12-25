@@ -24,7 +24,12 @@ namespace {
 constexpr const char* kVersion = "v1";     // of what the cache holds: another when a texture is read or written another way
 constexpr std::size_t kMaxFrom = 16;       // (a want's places)
 constexpr std::uintmax_t kMaxKept = 4u << 20;  // (a kept file: a texture is at most 1024 x 1024 and its mips, a sample the SPU2's 2 MB)
-constexpr const char* kBankNames[LevelDisc::kBanks] = {"bank", "chunk0", "chunk1", "chunk2"};
+
+std::string bank_name(int bank) {
+    if (bank == 0) return "bank";
+    const bool mission = bank >= LevelDisc::kMissionBanks;
+    return (mission ? "mission" : "chunk") + std::to_string(bank - (mission ? LevelDisc::kMissionBanks : LevelDisc::kChunkBanks));
+}
 
 // Digits alone, no sign, no zero in front
 template <typename T>
@@ -80,7 +85,7 @@ bool texture_from(const std::vector<std::uint8_t>& b, formats::Texture& out) {
 }
 
 std::string name_of(const Id& id) {  // the id's last two parts, "texture:moby.12",
-    return (id.what == What::kSound ? std::string("sound:") + kBankNames[id.bank] : std::string("texture:") + formats::texture_kind_name(id.kind)) + "." + std::to_string(id.number);
+    return (id.what == What::kSound ? "sound:" + bank_name(id.bank) : std::string("texture:") + formats::texture_kind_name(id.kind)) + "." + std::to_string(id.number);
 }
 std::vector<std::uint8_t> bytes_of(const Id& id, const Answer& a) { return id.what == What::kSound ? formats::vag_bytes(a.sound) : bytes_of(a.texture); }
 
@@ -103,10 +108,9 @@ std::optional<Id> parse_id(std::string_view text) {
     id.game = *game;
     if (parts[2] == "sound") {
         id.what = What::kSound;
-        const auto* const name = std::find(std::begin(kBankNames), std::end(kBankNames), parts[3].substr(0, dot));
-        if (name == std::end(kBankNames)) return std::nullopt;
-        id.bank = static_cast<int>(name - std::begin(kBankNames));
-        return id;
+        for (id.bank = 0; id.bank < LevelDisc::kBanks; ++id.bank)
+            if (bank_name(id.bank) == parts[3].substr(0, dot)) return id;
+        return std::nullopt;
     }
     if (parts[2] != "texture") return std::nullopt;
     for (int k = 0; k < static_cast<int>(TextureKind::Count); ++k)

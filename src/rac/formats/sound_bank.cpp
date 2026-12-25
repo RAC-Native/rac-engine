@@ -76,8 +76,8 @@ bool read_sound_bank(Bytes data, SoundBank& out, std::string& error) {
     if (!has(data, at.offset, at.size) || !has(data, where.offset, where.size)) return fail("a sound bank cut short");
     const Bytes b = data.subspan(at.offset, at.size), wave = data.subspan(where.offset, where.size);
     out.version = u32(b, 4);
-    if (out.version != 1 && out.version != 2) return fail("a sound bank of another version");
-    const bool second = out.version == 2;
+    if (out.version < 1 || out.version > 3) return fail("a sound bank of another version");
+    const bool second = out.version >= 2;
     out.sounds = u16(b, 0x16);
     const std::size_t sounds = u32(b, 0x1c), steps = u32(b, 0x20), more = second ? u32(b, 0x34) : 0, step = second ? 8 : 0x28;
     if (!has(b, sounds, std::size_t{12} * out.sounds)) return fail("a sound bank whose sounds are past its end");

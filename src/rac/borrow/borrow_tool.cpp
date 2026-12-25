@@ -2,7 +2,7 @@
 //
 //   rac-borrow games                          the games found on this computer, with their discs
 //   rac-borrow levels <game>                  the levels of its first disc
-//   rac-borrow list <game> <level> [kind]     that level's textures (tfrag, moby, tie, shrub, ...) and sounds (kind "sound"): id, what it is,
+//   rac-borrow list <game> <level> [kind]     that level's textures (tfrag, moby, tie, shrub, ...) and sounds (kind "sound", with the numbers of the bank's sounds that play each): id, what it is,
 //                                             print ("is" in a mod's "borrows")
 //   rac-borrow get <id> <file>                one written: a texture as .mrpt (tools/cook/textures.py makes a PNG of it), a sound as .vag, or as
 //                                             .wav to listen to. The disc's content: not to be shared
@@ -82,7 +82,7 @@ int list_sounds(const borrow::LevelDisc& disc, int level) {
             const formats::Vag v = formats::take(bank, s);
             const bool loops = v.adpcm.size() >= 16 && (v.adpcm[v.adpcm.size() - 15] & 2) != 0;
             const std::string id = borrow::to_string({disc.game(), level, borrow::What::kSound, TextureKind::Moby, n, static_cast<std::uint32_t>(i)});
-            std::printf("%-32s %6u Hz %6.2f s%s  %s  sounds", id.c_str(), s.rate, s.size / 16 * 28.0 / s.rate, loops ? " loop" : "     ", borrow::print(v).c_str());
+            std::printf("%-32s %6u Hz %6.2f s%s  %s  played by", id.c_str(), s.rate, s.size / 16 * 28.0 / s.rate, loops ? " loop" : "     ", borrow::print(v).c_str());
             for (const std::uint16_t c : s.sounds) std::printf(" %u", c);
             std::printf("\n");
         }
@@ -136,7 +136,6 @@ bool check_sounds(const borrow::LevelDisc& disc, int level, std::string& lines) 
             lines += "  " + error + "\n";
             std::printf(" WRONG");
             good = false;
-            if (disc.game() == games::Game::kDeadlocked) break;  // (the same for each)
             continue;
         }
         if (file.empty()) continue;

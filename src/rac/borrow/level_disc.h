@@ -31,9 +31,9 @@ public:
     // Which image this is, in 16 hexadecimal digits: its size, its SYSTEM.CNF and where its levels are. Not its whole content
     const std::string& print() const { return print_; }
     bool read_core(int level, formats::LevelCore& out, std::string& error) const;
-    // A level's sounds: its own bank (0), or that of one of its three chunks (1 to 3), the file as it is on the disc: empty, it
-    // has none there. False, with why: it cannot be read (or it is Deadlocked's, whose place on the disc is not known yet)
-    static constexpr int kBanks = 4;
+    // A level's sounds: its own bank (0), that of one of its three chunks (1 to 3, the second and third games) or of one of its
+    // missions (4 and on, Deadlocked), the file as it is on the disc: empty, it has none there. False, with why: it cannot be read
+    static constexpr int kChunkBanks = 1, kMissionBanks = 4, kBanks = kMissionBanks + 128;
     bool read_bank(int level, int bank, std::vector<std::uint8_t>& out, std::string& error) const;
 
 private:

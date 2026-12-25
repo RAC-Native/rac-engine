@@ -3,8 +3,8 @@
 // bank. Playing a bank with its programs is rac/sound's; this only reads, and a damaged bank is refused or gives fewer samples.
 //
 // The file: u32 kind, u32 parts, then each part's (offset, size): the block ("SBlk") and the samples' bytes. The block, version 1 (the
-// first two games) or 2 (the third, Deadlocked): its sounds (12 bytes each: volume, group, pan, how many steps, ..., the first step), their
-// steps (version 1: 0x28 bytes with their data; version 2: 8 bytes, the data elsewhere). A step that plays a tone names a sample, the note it
+// first two games) or 3 (the third, Deadlocked; 2 is laid out the same): its sounds (12 bytes each: volume, group, pan, how many steps, ..., the first step), their
+// steps (version 1: 0x28 bytes with their data; later: 8 bytes, the data elsewhere). A step that plays a tone names a sample, the note it
 // was recorded at and its envelope.
 #include <cstddef>
 #include <cstdint>
