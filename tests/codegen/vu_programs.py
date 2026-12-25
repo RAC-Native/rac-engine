@@ -17,7 +17,7 @@ import vu_timing  # noqa: E402
 
 SIZE = 2048  # (VU1's micro memory, in instructions)
 NOP_UP, NOP_LOW = 0x2ff, 0x8000033c
-MAX_AGAIN = False  # MAXbc / MINIbc into the broadcast register: its lane read again until the interpreter is fixed
+MAX_AGAIN = True  # MAXbc / MINIbc into the broadcast register
 EBIT, LOI = 1 << 30, 1 << 31
 LINK, COUNT = 14, 15  # (the integer registers no random instruction writes: a call's link, a loop's count)
 SPECIAL2 = [*range(0, 0x1f), *range(0x20, 0x2b), 0x2c, 0x2d]  # (upper, but for CLIP, OPMULA and NOP)
