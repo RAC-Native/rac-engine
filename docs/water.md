@@ -51,9 +51,10 @@ The order of the calls in a tick is at the top of `waves.h`.
 and the water are what they were (RAC1's 51 other shaders compile to the same SPIR-V). The head gives three uniforms (`uWvMap`,
 `uWvBox`, `uWvLook`: described in the header), and the game calls `wv_over(pm, as)` last, where it puts the water over the picture.
 
-- `wv_slope`: the slope of a cubic B-spline over 4 x 4 heights (four `textureGather`), so no cell's edge shows in the glints. Faded
-  at the grid's edge and where a pixel covers more than 0.08 to 0.3 units: farther off a ring would only glitter. It is added to the
-  water's ripples, so every reflection the game has moves with it.
+- `wv_slope`: the slope of a cubic B-spline over 4 x 4 heights (four `textureGather`), so no cell's edge shows in the glints. Seen
+  flat, a pixel covers a long thin strip of water: there the slope is the mean of three along the strip. Faded at the grid's edge
+  and where a pixel, or a third of a strip, covers more than 0.08 to 0.3 units: farther off a ring would only glitter. It is added
+  to the water's ripples, so every reflection the game has moves with it.
 - `wv_bent`: what lies under, read from the frame's picture along the ray bent into the water (index 1.33). Only the difference from a
   still surface is applied, since that is how the game's picture has the bottom. Less and less towards the picture's edges, and
   not at all where the ray would end on something standing over the water.

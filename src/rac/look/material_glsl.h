@@ -492,7 +492,7 @@ vec3 sm_material(vec3 lit, vec3 orig, vec3 tex, vec3 light, uint s, int ty) {
         vec3 Nw = wa.xyz;
         if (rain > 0.0) Nw = sm_rain(Nw, P, t, rain * 0.5 * sm_sky(P));
 #ifdef RAC_LOOK_WAVES  /* (water that reacts, water_glsl.h: the waves of what moves in it, over the water's own) */
-        vec2 wv = wv_slope(P.xy, px) * smoothstep(0.3, 0.7, N.z);
+        vec2 wv = wv_slope(P.xy, V, px) * smoothstep(0.3, 0.7, N.z);
         vec3 Nb = Nw;  /* (what lies under is bent by the waves as they are, the light by steeper ones: wv_near) */
         vec2 wn = vec2(0.0);
         if (uWvBox.w > 0.0) {

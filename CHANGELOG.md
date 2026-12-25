@@ -31,6 +31,9 @@ tests only.
 - **net**: the relay (`rac-net-server --relay`) no longer tells a guest where another guest is: it introduces only the host and a
   guest, the two that talk directly. Nothing changes for players, of older versions too; whoever runs a relay rebuilds it.
   docs/online.md 9.15.
+- **water**: rings far away on the water stay visible at a flat angle (`rac/look/water_glsl.h`; up to two more texture reads where a pixel
+  covers over 0.05 units of water). With no waves the picture is as before. The waves' step is faster, with the same numbers.
+  **A game that uses the waves has to change**: `Waves::near` is now `Waves::touches`, because `windows.h` defines `near` away.
 
 ## 0.1.28 (2026-12-25)
 
