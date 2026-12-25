@@ -1233,6 +1233,9 @@ The two settings are apart: this one opens the way for the session's own players
 One of the two players having it on is enough. Off is the default because a player's router is not the game's to change unasked,
 and because without it the game works as before.
 
+By hand, on a home router: `tools/net_router/router_check.py` with `rac-net-router` (built with `tests/net`): the port opened, reached from
+outside, closed at exit, and closed by the router ten minutes after a crash; the router's list the same before and after.
+
 Left: home routers of flesh and blood; Windows and macOS runs; IPv6 (two players with it need no NAT at all, only both firewalls
 opened by the same probes: CANDIDATES already carries any address, and older builds skip the kinds they do not know).
 

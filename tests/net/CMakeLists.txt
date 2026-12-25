@@ -67,6 +67,10 @@ target_include_directories(rac-screen-bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/
 add_executable(rac-net-play ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/net_play/main.cpp)
 target_link_libraries(rac-net-play PRIVATE rac::net)
 target_include_directories(rac-net-play PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
+# the port asked of a real router, by hand (tools/net_router/router_check.py): built, not a test
+add_executable(rac-net-router ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/net_router/main.cpp)
+target_link_libraries(rac-net-router PRIVATE rac::net)
+target_include_directories(rac-net-router PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
 add_test(NAME net_two_process_lockstep COMMAND ${CMAKE_COMMAND} "-DPLAY=${CMAKE_CROSSCOMPILING_EMULATOR};$<TARGET_FILE:rac-net-play>" -DMODE=lockstep -DPORT=47191
     -DDIR=${CMAKE_CURRENT_BINARY_DIR}/two_process -P ${CMAKE_CURRENT_SOURCE_DIR}/two_process.cmake)
 add_test(NAME net_two_process_rollback COMMAND ${CMAKE_COMMAND} "-DPLAY=${CMAKE_CROSSCOMPILING_EMULATOR};$<TARGET_FILE:rac-net-play>" -DMODE=rollback -DPORT=47192
