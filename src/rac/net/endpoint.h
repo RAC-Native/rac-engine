@@ -58,6 +58,10 @@ struct EndpointConfig {
     // either, can stand in for it. Without one the connection is encrypted, but with whoever answered. Not with listen
     std::optional<HostKey> host_key;
     uint64_t seed = 0;  // 0: secrets and keys from the OS's random source. Else from this seed: tests only (predictable keys)
+    // optional, when listening: whom this endpoint hears at all. A datagram from an address it refuses is dropped before
+    // anything is read or answered, so the sender learns nothing, not even that a game is here; a connected peer is not asked
+    // about again
+    std::function<bool(const Address&)> hear;
     // optional: a last say on a connection that negotiated (bans, passwords in a capability, a full team ...)
     std::function<bool(const Address&, const Hello&)> accept;
     // optional: the game's own check of the other side's Hello, on both sides of a connection that negotiated: on a host

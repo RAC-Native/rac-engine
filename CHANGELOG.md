@@ -5,6 +5,15 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## Next
+
+- **net**: who may join by address. A lobby's host answers an address on the internet only with `LobbyConfig::by_address`
+  (new, false; `LobbyModel::set_by_address` while hosting), over IPv4 and IPv6; without it such a datagram gets no answer.
+  Codes, the online list and the home network work as before, with players of 0.1.25 and 0.1.26 too. **What changes for a
+  player**: a host who forwarded a port by hand to be joined by address turns it on; a game needs a row for it.
+  `LobbyEnd::ask_for_code`: joining an address on the internet, nothing answered. `EndpointConfig::hear`: whom a listening
+  endpoint hears (unset: everybody, as before; rac-net-server too). `UdpTransport::at_home`. docs/online.md 9.34.
+
 ## 0.1.26 (2026-12-24)
 
 The game's own check of the other side, with the reason of a refusal.
