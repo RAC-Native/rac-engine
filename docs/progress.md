@@ -12,7 +12,8 @@ time played. The launcher (rac-native-launcher) shows them on its map. The modul
 - **When**: at each new level, once a minute in a level, and at the end (`finish()`). A thread of the module's writes the file, so
   a slow disk never holds the game's; the file is replaced whole, so the launcher never reads half of one.
 - **What it counts**: the planets and the time are counted here, not read from the memory card. They follow the last game
-  played, and start again with a new game: the title going to `first_level`. A save made on that first level looks the same.
+  played, and start again with a new game: the title going to `first_level`. A save made on that first level looks the same;
+  a game whose saves all start there sets `first_level` to -1 and calls `restart()` when it knows of a new game.
 - **The percentage**: the planets reached of those `counted`, each once whatever its levels.
 - **A level without a planet** (`id` null: a mission, a comic) leaves the planet before; its time counts.
 

@@ -171,6 +171,13 @@ void Progress::finish() {
     s_->writer.wait();
 }
 
+void Progress::restart() {
+    s_->visited.clear();
+    s_->played = 0.0;
+    s_->unwritten = 0.0;
+    s_->level = s_->planet = -1;
+}
+
 void Progress::frame(int level, bool title) {
     const Clock::time_point now = Clock::now();
     const double dt = s_->last == Clock::time_point{} ? 0.0 : std::chrono::duration<double>(now - s_->last).count();
@@ -186,11 +193,7 @@ void Progress::frame(int level, bool title, double seconds) {
     }
     if (level < 0 || static_cast<std::size_t>(level) >= s.config.levels.size()) return;
     if (level != s.level || s.title) {
-        if (s.title && level == s.config.first_level) {  // a new game
-            s.visited.clear();
-            s.played = 0.0;
-            s.planet = -1;
-        }
+        if (s.title && level == s.config.first_level) restart();  // (a new game)
         s.title = false;
         s.level = level;
         if (const char* id = s.config.levels[static_cast<std::size_t>(level)].id; id != nullptr) {

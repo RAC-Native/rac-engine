@@ -86,6 +86,19 @@ int main(int argc, char** argv) {
             run(p, 1, 5.0);
         }
         CHECK(holds(file, "\"visited\": [\"a\"], \"percent\": 33, \"playtime_s\": 5,"));
+        {
+            Config told = config;  // a game that says itself when a new one starts
+            told.first_level = -1;
+            Progress p(told);
+            p.frame(0, true, 0.1);
+            run(p, 1, 5.0);  // (a loaded save, in the first level)
+            p.finish();
+            CHECK(holds(file, "\"visited\": [\"a\"], \"percent\": 33, \"playtime_s\": 10,"));
+            run(p, 2, 5.0);
+            p.restart();
+            run(p, 1, 2.0);
+        }
+        CHECK(holds(file, "\"planet\": \"a\", \"planet_name\": \"Planet A\", \"level\": 1, \"visited\": [\"a\"], \"percent\": 33, \"playtime_s\": 2,"));
         for (const char* bad : {"", "{\"visited\": [\"a", "{\"visited\": ]\"x\"[, \"playtime_s\": nan}", "\"playtime_s\": 1e999", "\"playtime_s\"", "\"visited\""}) {
             std::ofstream(file, std::ios::binary) << bad;
             Progress p(config);

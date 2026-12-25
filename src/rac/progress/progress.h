@@ -29,7 +29,7 @@ struct Planet {
 struct Config {
     std::filesystem::path path;       // the file
     std::span<const Planet> levels;   // by the game's level number; kept by the caller
-    int first_level = 0;              // the level a new game starts in
+    int first_level = 0;              // the level a new game starts in; -1: not told by the level, the game calls restart()
     bool threaded = true;             // false: written on the caller's thread (testing)
 };
 
@@ -47,6 +47,9 @@ public:
     void frame(int level, bool title, double seconds);
     // The same, the seconds measured here.
     void frame(int level, bool title);
+    // A new game: the planets and the time from zero, as from the title to `first_level`. For a game whose loaded saves start in
+    // that level too (Deadlocked's station), which knows a new game by something else. The next frame() in a level writes.
+    void restart();
     // The time since the last write, on the disk when it returns: before a game ends with std::_Exit.
     void finish();
 
