@@ -4,7 +4,9 @@
 
 #include <rac/mods/builds.h>
 #include <rac/mods/library.h>
+#include <rac/mods/installed.h>
 #include <rac/mods/menu.h>
+#include <rac/platform/platform.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -262,6 +264,33 @@ void builds(const fs::path& root) {
     empty.disc_sectors(0, 16, got.data());
     CHECK(empty.empty() && got == disc && empty.file("textures", "t", "own") == "own");
 }
+
+// ---- the game's folder, and the setup's cook of it (no Python: a step that cannot run) ----
+void installed(const fs::path& root) {
+    const fs::path was = fs::current_path();
+    fs::create_directories(root);
+    fs::current_path(root);
+    const std::vector<Step> steps = {texture_step(), {{"levels", "levels", 1}, "sectors"}};
+    int asked = 0;
+    const Setup setup{"g3", "test", steps, [&] {
+        ++asked;
+        return Builds::Disc{};
+    }};
+    Installed none(setup);
+    CHECK(none.library().list().empty() && none.builds().empty() && asked == 0);
+    put("mods/m/textures/a/0.png", "x");
+    put("mods/plain/readme.txt", "x");
+    put("assets/generated/mods/gone/textures/a.mrpt", "gone");
+    put("assets/generated/mods/m/textures/a.mrpt", "of an earlier cook");
+    put("assets/generated/mods/plain/sectors/00000001.bin", "of an earlier cook");
+    Installed some(setup);
+    CHECK(some.library().list().size() == 3 && some.library().active_count() == 2 && asked == 1);
+    CHECK(some.library().list()[1].folder == "m" && some.library().list()[1].wait.find("needs setup") == 0);
+    CHECK(get(some.builds().file("textures", "a.mrpt", "own")) == "gone");
+    CHECK(cook_all(steps, "mods", "assets/generated/mods", "assets", "no tools here") == 1);
+    CHECK(!fs::exists("assets/generated/mods/gone") && !fs::exists("assets/generated/mods/m/textures") && !fs::exists("assets/generated/mods/plain/sectors"));
+    fs::current_path(was);
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -270,6 +299,8 @@ int main(int argc, char** argv) {
     same_as_rac1();
     library(root / "library");
     builds(root / "builds");
+    rac::platform::set_environment("RAC9_HEADLESS", "1");  // (the player's own config folder is not read)
+    installed(root / "installed");
     std::printf(g_failed == 0 ? "mods: passed\n" : "mods: %d FAILED\n", g_failed);
     return g_failed == 0 ? 0 : 1;
 }

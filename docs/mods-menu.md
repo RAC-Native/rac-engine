@@ -9,6 +9,7 @@ it keeps. What a mod may contain and how it is cooked is [modding.md](modding.md
 | `rac/mods/library.h` | the mods folder: `mod.json`, `mods.txt`, the load order, which mods are on in this run |
 | `rac/mods/choices.h` | `mods.txt` alone, for rac1, which finds its mods with code of its own |
 | `rac/mods/builds.h` | the builds of the mods on, over a disc read by sector (rac3's way): sectors and files |
+| `rac/mods/installed.h` | library and builds from the game's own folder (`mods/`, `assets/generated/mods/`, `<PREFIX>MODS`), and the setup's cook |
 | `rac/mods/menu.h` | the page: a row's name and value, the help, the window over a long list, the second press for a mod with code |
 
 **With no mods folder nothing happens**: no mod is listed, nothing is written, every read is the disc's, and the games show no Mods entry.
@@ -25,9 +26,10 @@ it keeps. What a mod may contain and how it is cooked is [modding.md](modding.md
 ## What a game does
 
 1. `RAC_GAME_MODULES` (or `RAC_GAME_OPT_IN`): `mods`; link `rac::mods`.
-2. Before the first read of the disc, `Library::find` with its folders, its id and its `check`: the reasons only the game knows (no build, an old
-   one, something the mod needs and the player does not have). `check` gets the manifest, so a new field needs no change here.
-3. A game that reads its disc by sector: `Builds::set`, then `disc_sectors` after each read of the image and `file` where it opens a texture table.
+2. An `Installed` with its id, its cook steps and its disc; `cook_all` with the same steps in its setup. (rac1, whose mods hold levels and
+   plugins, has its own list; a game with other folders uses `Library::find` and `Builds::set` directly.) `Config::check` gives the reasons only
+   the game knows and gets the manifest, so a new field needs no change here.
+3. `Builds::disc_sectors` after each read of the image and `file` where it opens a texture table.
 4. Its page: a `Menu` over a `LibrarySource`, drawn with the game's own list. `row_state` and `help` give the row; `step` is Cross, left or right.
    A list that scrolls by itself needs no `scroll`, but calls `drop_confirm` when the row changes.
 5. The language: `lang_of_game` of the game's own byte. The texts have their accents; `ascii` is for a font without them (rac1's).
@@ -38,6 +40,6 @@ it keeps. What a mod may contain and how it is cooked is [modding.md](modding.md
 |---|---|
 | rac1 | its page's rows, words and presses and its choices file are the module's; its manifests (level mods, plugins) stay in its `mods.cpp` |
 | rac3 | library, builds and page |
-| rac2, Deadlocked | no mods yet: their disc reads must pass through `Builds` first, and a mod must have something they can read |
+| rac2, Deadlocked | the builds under their reads and the cooker of textures; to do: the page, the setup's step, a source for their levels |
 
 `tests/mods` compares the page with a copy of rac1's code on random lists and presses, and tries the library and the builds on made-up mods.
