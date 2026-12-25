@@ -5,7 +5,8 @@
 An entity is a line that places something: an object, a checkpoint, a trigger box, a rail, a path, where the hero starts.
 The model finds them, reads and writes their positions and their other arguments, adds and removes lines, and saves.
 Every edit changes only its own line: a level saved with no edit is byte for byte the file it was read from, and an edited
-one differs on the edited lines only (the tests check both on Daino's Arena).
+one differs on the edited lines only (the tests check both on Daino's Arena). Windows' line ends (CRLF, a level.txt saved by
+Notepad) are read and kept, a new line gets the file's.
 
 What a line means is read from a schema (POSITIONS below: rac1's level.txt, rac1-native-game docs/mods.md "Level mods").
 A game whose level source has other kinds adds its own; a kind the schema does not know is still listed, without a

@@ -173,6 +173,63 @@ void foam() {
     check(w.quiet() && most() == 0.0f, "then goes");
 }
 
+// orig: (none) — the formula written plainly, one number at a time: what step() must give to the last bit
+void plain() {
+    Waves w;
+    const WaveParams& p = w.params();
+    const int n = w.size();
+    const size_t cells = static_cast<size_t>(n) * static_cast<size_t>(n);
+    for (int t = 0; t < 40; ++t) {
+        const float s = 0.05f * static_cast<float>(t);
+        w.drop(-9.0f + 3 * s, 4 * std::sin(s), 0.9f, 0.3f - 0.02f * static_cast<float>(t)), w.step();
+    }
+    const auto grid = [cells](const float* g) { return std::vector<float>(g, g + cells); };
+    std::vector<float> last = grid(w.heights());
+    w.step();
+    const float c = p.speed * p.tick / p.cell, k = c * c, side = k * (4.0f / 6.0f), diag = k * (1.0f / 6.0f);
+    const float open = std::exp(-2.0f * std::log(2.0f) * p.tick / p.half_life), fade = std::exp(-std::log(2.0f) * p.tick / p.foam_half_life);
+    const float per = 0.5f / p.cell, low = 0.4f * 0.4f, over = 1.0f / (3.0f * 0.4f * 0.4f);
+    const auto keep = [&](int i) {
+        const float in = std::max(0.0f, static_cast<float>(p.border - std::min(i, n - 1 - i)) / static_cast<float>(p.border));
+        return open * (1.0f - 0.35f * in * in * in);
+    };
+    int wrong = 0;
+    for (int t = 0; t < 120; ++t) {
+        const std::vector<float> h = grid(w.heights()), f = grid(w.foam());
+        w.step();
+        const float *H = w.heights(), *F = w.foam();
+        for (int j = 1; j < n - 1; ++j)
+            for (int i = 1; i < n - 1; ++i) {
+                const float* m = h.data() + j * n + i;
+                const float s = m[-1] + m[1] + m[-n] + m[n], x = m[-n - 1] + m[-n + 1] + m[n - 1] + m[n + 1];
+                const float lap = side * s + diag * x - (4.0f * side + 4.0f * diag) * m[0];
+                float v = m[0] + (m[0] - last[static_cast<size_t>(j * n + i)]) * std::min(keep(i), keep(j)) + lap;
+                v = std::min(std::max(v, -p.max_height), p.max_height);
+                wrong += (std::fabs(v) < 1e-9f ? 0.0f : v) != H[j * n + i];
+                const float *a = H + j * n + i, *q = f.data() + j * n + i;
+                const float sx = (a[1] - a[-1]) * per, sy = (a[n] - a[-n]) * per;
+                const float steep = std::min(std::max((sx * sx + sy * sy - low) * over, 0.0f), 1.0f), crest = std::min(std::max(a[0] * 12.0f, 0.0f), 1.0f);
+                const float old = (0.96f * q[0] + 0.01f * (q[-1] + q[1] + q[-n] + q[n])) * fade, g = old + (1.0f - old) * steep * crest * 0.08f;
+                wrong += (g < 1e-3f ? 0.0f : g) != F[j * n + i];
+            }
+        last = h;
+    }
+    check(wrong == 0, "four at a time gives the plain formula's bits");
+}
+
+// orig: (none) — foam carried to the grid's edge by a view that moves does not stay there
+void foam_edge() {
+    Waves w;
+    for (int t = 0; t < 40; ++t) w.drop(0.05f * static_cast<float>(t), 0, 0.8f, -0.2f), w.step();
+    const float half = 0.5f * static_cast<float>(w.size()) * w.cell();
+    w.centre(half + 1.0f, 0);
+    const float* f = w.foam();
+    float rim = 0;
+    for (int i = 0; i < w.size(); ++i) rim = std::max(rim, f[i * w.size()]);
+    steps(w, 1200);
+    check(rim == 0.0f && w.quiet(), "foam at the edge goes too, and the grid rests");
+}
+
 void surface() {
     Surface s;
     float z = -1;
@@ -252,7 +309,7 @@ void timing() {
 }  // namespace
 
 int main() {
-    spreading(), dying(), edge(), stable(), scrolling(), foam(), surface(), bodies(), timing();
+    spreading(), dying(), edge(), stable(), scrolling(), foam(), plain(), foam_edge(), surface(), bodies(), timing();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed != 0;
 }

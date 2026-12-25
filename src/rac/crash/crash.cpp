@@ -417,7 +417,11 @@ bool start(const Options& o) {
 
 void set(Field f, const char* text) {
     // (read by a crash at any moment: the last byte is always 0, so a text half written is at worst a mix of the two)
-    if (f < Field::kCount) copy(g.fields[static_cast<int>(f)], sizeof g.fields[0], text);
+    // (without the user's name before it is cut: a home folder cut short is not known for one any more)
+    if (f >= Field::kCount) return;
+    char clean[1024];
+    detail::scrub(text != nullptr ? text : "", clean, sizeof clean);
+    copy(g.fields[static_cast<int>(f)], sizeof g.fields[0], clean);
 }
 void set_level(int level) { g.level.store(level, std::memory_order_relaxed); }
 void reason(const char* text) { copy(g.reason, sizeof g.reason, text); }

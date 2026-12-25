@@ -56,9 +56,18 @@ if (src / "mrp_ao_common.glsl").exists():
         if n != 1:
             sys.exit(f"facade_shaders: {a!r} found {n} times in mrp_ao_common.glsl")
         text = text.replace(a, b)
+    # (the mobys' marks, the depth's stencil as an integer texture: Bindings has none, and GsCaps::ao_marks is false on the facade --
+    # rac2's own device binds a texel of 0 then. In a rac2 from 5062b20 on)
+    marks = re.compile(r"layout\(set = 0, binding = 2\) uniform usampler2D uMarks;[^\n]*\n")
+    text, marked = marks.subn("", text)
     (out / "mrp_ao_common.glsl").write_text(text)
     # (its MXAO's head: rac2's own copy, or from 2026-12-23 the engine's bodies through rac2's hooks -- rac/look/glsl.h, the
     # bodies' files on glslc's include path, FacadeShaders.cmake)
     head = "mrp_look_hooks.glsl" if (src / "mrp_look_hooks.glsl").exists() else "mrp_mxao_head.glsl"
     for f in ["mrp_ao.vert", "mrp_mxao_pyr.frag", "mrp_mxao.frag", "mrp_ao_blur.frag", head]:
         shutil.copy(src / f, out / f)
+    if marked:
+        text, n = re.subn(r"texture\(uMarks, [^;{}]*?\)\.r\b", "0u", (out / "mrp_ao_blur.frag").read_text())
+        if n != 1:
+            sys.exit(f"facade_shaders: uMarks read {n} times in mrp_ao_blur.frag")
+        (out / "mrp_ao_blur.frag").write_text(text)

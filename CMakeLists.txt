@@ -32,7 +32,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     message(FATAL_ERROR "rac-engine is added by a game (add_subdirectory(engine)), not configured on its own: see docs/DESIGN.md section 4.")
 endif()
 
-project(rac-engine VERSION 0.1.26 LANGUAGES CXX)
+project(rac-engine VERSION 0.1.28 LANGUAGES CXX)
 
 # The engine's release (CHANGELOG.md; the git tag v<version> on dev). A game pins the submodule to such a tag and may set
 # RAC_GAME_ENGINE_VERSION to the version it was pinned to: rac_engine_check_game() stops the configure when they differ, so a
@@ -67,6 +67,7 @@ set(RAC_ENGINE_MODULES
     vk_safety # stage A1 (the Vulkan safety net; in src/rac/vk)
     vk        # stage A2 (the device context)
     vk_gpu_device # rac::gpu::Device on Vulkan on the game's own device (in src/rac/vk/gpu_device; opt-in, below)
+    d3d12_gpu_device # rac::gpu::Device on Direct3D 12 on the game's own device (in src/rac/d3d12; Windows, opt-in, below)
     mtl       # the GPU device on Metal (rac::gpu::Device, docs/gpu-device.md; macOS, RAC_KNOB_MTL_GPU_DEVICE)
     verify    # stage A3 (the behaviour trace's file, the bridge guard's core)
     gs        # the PS2 GS replica shared by rac2 and Deadlocked (docs/gs.md; opt-in, below)
@@ -104,7 +105,7 @@ set(RAC_ENGINE_MODULES
 )
 # The modules a game gets only by naming them in RAC_GAME_MODULES: with RAC_GAME_MODULES unset ("all of them") these are
 # left out, so a game's build stays what it was when one is added (docs/modding.md, section 11, M0).
-set(RAC_ENGINE_OPT_IN_MODULES gs gs_gpu vk_gpu_device net world content mods skin fur glyphs control settings script edit scene sound formats level movie input math anim collision moby ui profiler_view look water progress ps2_card crash)  # (net: online / LAN play, docs/online.md section 9)
+set(RAC_ENGINE_OPT_IN_MODULES gs gs_gpu vk_gpu_device d3d12_gpu_device net world content mods skin fur glyphs control settings script edit scene sound formats level movie input math anim collision moby ui profiler_view look water progress ps2_card crash)  # (net: online / LAN play, docs/online.md section 9)
 # What a module needs of the others (core: every one's), for a game that chooses its modules. The same as the DEPS and
 # PRIVATE_DEPS of src/rac/<module>/CMakeLists.txt.
 set(RAC_ENGINE_NEEDS_crash platform)
@@ -162,6 +163,8 @@ foreach(_rac_m IN LISTS RAC_ENGINE_CHOSEN)
         add_subdirectory(src/rac/profiler/view)
     elseif(_rac_m STREQUAL "vk_gpu_device")
         add_subdirectory(src/rac/vk/gpu_device)
+    elseif(_rac_m STREQUAL "d3d12_gpu_device")
+        add_subdirectory(src/rac/d3d12)
     else()
         add_subdirectory(src/rac/${_rac_m})
     endif()

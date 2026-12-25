@@ -17,7 +17,7 @@ import r5900dis  # noqa: E402
 IN, WORK, OUT, CODE, CALLEE = 0x00300000, 0x00310000, 0x00320000, 0x00600000, 0x00500000
 GP = WORK + 0x800
 LIKELY_SLOTS = True  # a branch-likely's delay slot as another branch's target
-MAX_AGAIN = False  # MAXbc / MINIbc into the broadcast register: the VU's lanes read again until the interpreter is fixed
+MAX_AGAIN = True  # MAXbc / MINIbc into the broadcast register
 FREE = [r for r in range(1, 26)]  # (at .. t9: what the random instructions write; ra too, by the calls)
 K0, K1, SP, S8, RA = 26, 27, 29, 30, 31
 FLOATS, RAW = range(0, 16), range(20, 32)  # ordinary numbers; any bits (moved, never added)
