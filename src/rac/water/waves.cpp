@@ -126,14 +126,14 @@ void Waves::centre(float x, float y) {
 }
 
 // orig: (none)
-bool Waves::near(float x, float y, float radius) const {
+bool Waves::touches(float x, float y, float radius) const {
     const float side = static_cast<float>(n_ - 1) * p_.cell;
     return x + radius > x0() && y + radius > y0() && x - radius < x0() + side && y - radius < y0() + side;
 }
 
 // orig: (none)
 void Waves::drop(float x, float y, float radius, float height) {
-    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(height) || height == 0.0f || !near(x, y, radius)) return;
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(height) || height == 0.0f || !touches(x, y, radius)) return;
     const float r = std::max(radius, 1.5f * p_.cell) / p_.cell;  // (narrower than the grid holds: as narrow as it can)
     const float cx = (x - x0()) / p_.cell, cy = (y - y0()) / p_.cell;
     const int i0 = std::max(0, static_cast<int>(std::ceil(cx - r))), i1 = std::min(n_ - 1, static_cast<int>(std::floor(cx + r)));
