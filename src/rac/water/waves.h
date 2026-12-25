@@ -91,9 +91,10 @@ struct Body {
 // What moves through the water. A body pushes the water down where the surface cuts it. Each tick that hollow is taken away from
 // where the body was and made where it is, so a body that stands still makes nothing, one that walks draws a wake, and one that
 // falls in or jumps out makes a ring by itself. One so fast that it is over the water one tick and under it the next makes the ring where
-// it went through
+// it went through. One left out for up to kAway ticks (not drawn just then) goes on from where it was last: its splash is not lost
 class Bodies {
 public:
+    static constexpr uint32_t kAway = 30;
     // depth: how deep a body's hollow is, a share of the radius of its cut
     explicit Bodies(float depth = 0.3f) : depth_(depth) {}
     void begin() { ++tick_; }
@@ -101,7 +102,7 @@ public:
     // before. `dry` for one with no water near. A jump over more than `far` units is a teleport, not a move
     void move(Waves& w, uint64_t key, const Body& b, float level);
     void dry(uint64_t key, const Body& b);
-    // Forgets what was not seen since begin()
+    // Forgets what was not seen for kAway ticks
     void end();
     void clear() { seen_.clear(); }
     size_t size() const { return seen_.size(); }

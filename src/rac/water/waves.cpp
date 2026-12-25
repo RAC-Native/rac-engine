@@ -10,6 +10,8 @@ namespace rac::water {
 namespace {
 constexpr float kFlat = 2e-4f;  // a grid lower than this everywhere is flat (its slope is far under what an 8-bit picture shows)
 constexpr float kFar = 4.0f;    // a body that moved farther than this in a tick was put there
+constexpr float kFarthest = 12.0f;  // (and in the ticks it was not seen)
+constexpr float kPlunge = 0.2f;     // units a tick: a body falling in this fast makes twice the hollow it leaves
 // orig: (none) — the highest absolute height (as the floats' own bits, which order as they do: the compiler makes it wide)
 float highest(const std::vector<float>& g) {
     int32_t most = 0;
@@ -182,9 +184,13 @@ void Bodies::put(Waves* w, uint64_t key, const Body& b, float cut, float over) {
     if (!fresh && w != nullptr) {
         const float dx = now.x - s.x, dy = now.y - s.y, dz = now.z - s.z;
         const float moved = dx * dx + dy * dy + dz * dz;
-        if (moved > 0.0f && moved < kFar * kFar) {
+        const float ticks = static_cast<float>(std::max(tick_ - s.tick, 1u)), far_ = std::min(kFar * ticks, kFarthest);
+        if (moved > 0.0f && moved < far_ * far_) {
             w->drop(s.x, s.y, 2.0f * s.cut, s.depth);  // (twice the cut: the kernel's hollow is its inner half)
             w->drop(now.x, now.y, 2.0f * now.cut, -now.depth);
+            // (coming down from the air it hits the water: a splash besides, the faster the higher)
+            if (s.cut == 0.0f && now.cut > 0.0f && s.over > 0.0f && dz < 0.0f)
+                w->drop(now.x, now.y, 2.0f * b.radius, -depth_ * b.radius * std::min(-dz / (ticks * kPlunge), 2.0f));
             if (s.cut == 0.0f && now.cut == 0.0f && s.over * now.over < 0.0f) {
                 const float k = s.over / (s.over - now.over);
                 w->drop(s.x + dx * k, s.y + dy * k, 2.0f * b.radius, -depth_ * b.radius);
@@ -202,7 +208,7 @@ void Bodies::dry(uint64_t key, const Body& b) { put(nullptr, key, b, 0.0f, 0.0f)
 
 // orig: (none)
 void Bodies::end() {
-    std::erase_if(seen_, [this](const auto& e) { return e.second.tick != tick_; });
+    std::erase_if(seen_, [this](const auto& e) { return tick_ - e.second.tick > kAway; });
 }
 
 }  // namespace rac::water

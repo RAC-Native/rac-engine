@@ -34,7 +34,8 @@ ripples.
 - `Bodies` turns upright capsules into waves. The water has a hollow where the surface cuts a body; each tick the hollow is taken
   from where the body was and made where it is. So a body that stands still makes nothing, one that walks draws a wake, one that falls
   in makes a ring. One so fast that it is over the water a tick and under it the next makes its ring where it went through.
-  A body seen for the first time, or that jumps far (a teleport), makes nothing.
+  What comes down from the air makes a splash besides, the higher the faster it falls. A body seen for the first time, or that jumps far
+  (a teleport), makes nothing; one not seen for up to 30 ticks goes on from where it was last.
 
 The order of the calls in a tick is at the top of `waves.h`.
 
@@ -53,6 +54,7 @@ and the water are what they were (RAC1's 51 other shaders compile to the same SP
 - `wv_crest`, `wv_near` (`uWvLook.w`, 0 for none): dark water has nothing to mirror nor to bend, so the waves show by themselves too: a band
   of light along the crests, foam where a wave is steep, and a steeper slope near the grid's middle for the glints and reflections
   (not for what lies under, which it would tear apart). The light keeps the hue of the game's own, but never its darkness.
+- `wv_layer`, before `wv_over`: for water drawn as several layers over one another.
 - `wv_flat`: at a flat angle the water hides more of what lies under.
 
 With `uWvBox.w` 0 and `uWvLook` 0 every term is 0: the pixels are the same as without.

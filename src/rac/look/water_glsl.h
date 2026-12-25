@@ -12,6 +12,7 @@
 //                      this shows them there
 // Then, where the game puts the water over the picture, premultiplied (pm its colour times as, as its share), last of all:
 //   wv_over(pm, as);
+// Water that is only added to the picture, or that covers it: as 1, for the light alone. Water drawn in layers: wv_layer() before it
 #ifndef RAC_LOOK_WATER_GLSL_H
 #define RAC_LOOK_WATER_GLSL_H
 
@@ -93,6 +94,14 @@ void wv_crest(vec3 P, vec2 wv, vec2 to, vec3 lamp, float t) {
     float foam = smoothstep(0.3, 0.6, s + max(wv_high, 0.0)) * smoothstep(0.35, 0.65, patch_);
     wv_foam = min(0.6 * foam * uWvLook.w, 0.85);
     wv_light = min(c * (0.45 * band * uWvLook.w) + mix(c, vec3(max(c.r, max(c.g, c.b))), 0.7) * wv_foam, vec3(0.9));
+}
+/* one of several layers of water over one another (a river's two textures): each a part of the light, and what lies under left as it
+   is, or the upper would put the picture in place of the lower */
+void wv_layer() {
+    wv_light *= 0.6;
+    wv_foam *= 0.6;
+    wv_under.w = 0.0;
+    wv_flat = 0.0;
 }
 /* the water over the picture: less of what lies under where it is seen flat, and that bent */
 void wv_over(inout vec3 pm, inout float as) {
