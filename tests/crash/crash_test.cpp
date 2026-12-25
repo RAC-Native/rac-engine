@@ -222,7 +222,8 @@ std::pair<std::string, std::string> first_card() {
 int all(const fs::path& scratch) {
     std::error_code ec;
     fs::remove_all(scratch, ec);
-    const fs::path home = scratch / "home" / "rosalina", bin = scratch / "bin";
+    // (a home longer than what the report keeps of a line of the game's: it is taken out before the line is cut)
+    const fs::path home = scratch / "home" / "rosalina" / std::string(110, 'h'), bin = scratch / "bin";
     fs::create_directories(home);
     fs::create_directories(bin);
     const auto env = [](const char* n, const std::string& v) { rac::platform::set_environment(n, v); };
