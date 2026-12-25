@@ -72,9 +72,10 @@ void memory() {
     check("discarded memory is zeros again", all(p, half, kBytes, 0));
     check("the memory before it is kept", all(p, 0, half, 0xa5));
     pf::memory_release(p, kBytes);
-    // (how much more a program can have, for the notes: taken 64 MB at a time, touched, all given back)
+    // (more of it, 64 MB at a time, touched, all given back: 512 MB at most, a game's need and well under where the console's
+    // system is said to step in, about 870 MB on a PS5 Pro)
     std::vector<void*> more;
-    while (more.size() < 32) {
+    while (more.size() < 8) {
         void* m = pf::memory_reserve(kBytes);
         if (m == nullptr) break;
         for (std::size_t i = 0; i < kBytes; i += 4096) static_cast<unsigned char*>(m)[i] = 1;
@@ -82,6 +83,7 @@ void memory() {
         std::printf("      %zu MB held\n", more.size() * 64);
         std::fflush(stdout);
     }
+    check("512 MB more held", more.size() == 8);
     for (void* m : more) pf::memory_release(m, kBytes);
 }
 
