@@ -49,6 +49,7 @@ modules and who uses them, what is shared and what is not, rendering, sound, mem
 | [gs-g6.md](gs-g6.md) | G6: rac2 draws through the GS module (plan) |
 | [world.md](world.md) | The shared world (module `world`): the facts kept across levels and players, phase 1 |
 | [pixel-light.md](pixel-light.md) | Lights per pixel on the models (`rac/scene/shaders/model_light.glsl`): what it has, how a renderer takes it |
+| [water.md](water.md) | Water that reacts (`rac::water`, `rac/look/water_glsl.h`): waves around the view from what moves in the water, how a game takes it |
 | [gs-paused-frames.md](gs-paused-frames.md) | The GS core keeping a paused frame at render resolution, for the host menus |
 | [pad-choose.md](pad-choose.md) | Choosing which gamepad plays (`rac::pad::Chooser`): the module and how each game hooks it up |
 | [deadlocked.md](deadlocked.md) | Deadlocked on the engine: the attachment plan |
