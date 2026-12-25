@@ -584,16 +584,22 @@ uint64_t median_use(const Map& m, Last last_of) {
 }  // namespace
 
 // The TEX0s themselves, images given back or not: some 100 bytes each, ever new ones in a game that loads its textures into a ring of
-// slots. Past kMaxSnaps (RAC_ENV("TEX_SNAPS"), testing) the least recently used half forgotten: one that comes again is decoded again.
+// slots. Past kMaxSnaps (RAC_ENV("TEX_SNAPS"), testing) the least recently used half forgotten, but for a note of what they read and of
+// their image's id (tex_notes_): one that comes again finds its decode by its content, or its new decode names the one it replaces.
+// Without the note each came back as an image of a new id that replaced none, and the GPU core kept the old ones until they aged out.
 // The images are shared: a primitive that sampled one keeps it. (Called before a lookup adds its own: last_snap_ is set anew after it)
 void Gs::snaps_trim() {
     static const uint64_t kMaxSnaps = budget(RAC_ENV("TEX_SNAPS"), 65536);
+    constexpr size_t kMaxNotes = 65536;
     if (tex_snaps_.size() < kMaxSnaps) return;
     last_snap_ = nullptr;
     const uint64_t cut = median_use(tex_snaps_, [](const TexSnap& e) { return e.last; });
     for (auto i = tex_snaps_.begin(); i != tex_snaps_.end();) {
         if (i->second.last <= cut) {
-            if (i->second.img != nullptr) tex_snaps_px_ -= i->second.img->px.size();
+            const TexSnap& e = i->second;
+            if (e.img != nullptr) tex_snaps_px_ -= e.img->px.size();
+            if (tex_notes_.size() >= kMaxNotes) tex_notes_.clear();  // (their next use decodes again; their images age out)
+            tex_notes_[i->first] = {{e.rd_lo[0], e.rd_lo[1]}, {e.rd_hi[0], e.rd_hi[1]}, e.id};
             i = tex_snaps_.erase(i);
         } else {
             ++i;
@@ -607,7 +613,18 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
     const uint64_t tkey = tex0 & 0x1fffffffffffffffull;  // CLD not part of the image
     if (last_snap_ == nullptr || last_snap_tex0_ != tkey || last_snap_texa_ != texa) {
         snaps_trim();
-        last_snap_ = &tex_snaps_[{tkey, texa}];
+        const auto [e, fresh] = tex_snaps_.try_emplace({tkey, texa});
+        last_snap_ = &e->second;
+        if (fresh && !tex_notes_.empty())
+            if (const auto n = tex_notes_.find(e->first); n != tex_notes_.end()) {  // (forgotten by snaps_trim: as if its image was given back)
+                for (int k = 0; k < 2; ++k) {
+                    last_snap_->rd_lo[k] = n->second.rd_lo[k];
+                    last_snap_->rd_hi[k] = n->second.rd_hi[k];
+                }
+                last_snap_->id = n->second.id;
+                last_snap_->last = tex_uses_;
+                tex_notes_.erase(n);
+            }
         last_snap_tex0_ = tkey;
         last_snap_texa_ = texa;
     }

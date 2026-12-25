@@ -36,5 +36,14 @@ grep -ho 'Validation Error: \[ [^]]*\]' "$W"/out.{room,tight} | sort | uniq -c |
 grep -h 'could not be made' "$W"/out.{room,tight} | sort | uniq -c | grep . && { echo "[caches] room: FAILED"; rc=1; }
 k=$(ls "$W/tight" | wc -l)
 [ "$k" -gt 3 ] && diff -rq "$W/room" "$W/tight" && echo "[caches] $k pictures the same in little memory" || { echo "[caches] room, the pictures: FAILED"; rc=1; }
+# (textures: the TEX0s of a game that uses more of them a frame than the replica may hold, and with room for all: as many in the core, the
+# same pictures)
+mkdir "$W/all" "$W/few"
+"$W/t" "$W" "${5:-0}" "$W/all" textures > "$W/out.all" 2>&1 || rc=$?
+RAC2_TEX_SNAPS=64 "$W/t" "$W" "${5:-0}" "$W/few" textures > "$W/out.few" 2>&1 || rc=$?
+grep -h '^\[caches\]' "$W/out.all" "$W/out.few"
+grep -ho 'Validation Error: \[ [^]]*\]' "$W"/out.{all,few} | sort | uniq -c | grep . && rc=1
+k=$(ls "$W/few" | wc -l)
+[ "$k" -gt 3 ] && diff -rq "$W/all" "$W/few" && echo "[caches] $k pictures the same with few TEX0s held" || { echo "[caches] textures, the pictures: FAILED"; rc=1; }
 [ -z "${KEEP:-}" ] || cp -r "$W/short" "$W"/out.* "$KEEP"
 exit $rc
