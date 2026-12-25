@@ -1,5 +1,5 @@
 // rac/look/material_glsl.h: the shared GLSL of the surface materials (module look, docs/graphics.md, G6): metal, wet, puddle, lava,
-// water, mud, quicksand and grass on the textures a level's light file names (rac/look/look.h). From rac1-native's
+// water, mud, quicksand, grass and glass on the textures a level's light file names (rac/look/look.h). From rac1-native's
 // src/game/render/mrp_materials_glsl.inc: with none of the hooks below defined, its text once preprocessed.
 //
 // In this order, the lighting's variants only (SH_POINTS the world, SH_SPLIT the mobys): kMatCommon, kMatSky, kMatLight, kMatPicture,
@@ -8,6 +8,7 @@
 //   st  = sh_mat_uv(st, s)                               before the texture is read
 //   lit = sh_emissive(lit, orig, tex, s)                 light_glsl.h
 //   lit = sh_material(lit, orig, tex, light, s)
+//   o = sh_glass(vec4(lit, alpha), s)                    the mobys only: a pane's reflection, and its alpha
 //
 // What a head gives (rac1's names): what light_glsl.h needs; sh_vis, sh_state (the sun's visibility), uShSun, uShSunK, uShKey,
 // uShStrength, uShCam; the slots' table (material_table.h); vec4 uSsrSky (the reflections' sky colour). SH_MOBY with SH_PIXEL: the
@@ -388,6 +389,7 @@ vec3 sm_material(vec3 lit, vec3 orig, vec3 tex, vec3 light, uint s, int ty) {
     vec3 L = clamp(light, 0.0, 1.5);
     float ndv = max(dot(N, V), 0.0);
     vec3 R = reflect(-V, N);
+    if (ty == 9) return lit;  /* (glass: sh_glass, once the alpha is known) */
     if (ty == 8) return sm_grass_detail(lit, s);  /* (Low: the blades as a detail relief of the ground; High's shells over it) */
     if (ty == 1) {  /* metal: a roughness (0 a mirror .. 1 brushed), b strength */
         float r = clamp(m.x, 0.03, 1.0), gloss = 1.0 - r;
@@ -408,6 +410,24 @@ vec3 sm_material(vec3 lit, vec3 orig, vec3 tex, vec3 light, uint s, int ty) {
         float sun = sh_state.w > 0.0 ? sh_state.x : 1.0;
         sun *= mix(1.0, smoothstep(-0.2, 0.2, dot(N, uShSun)), uShKey.w >= 0.0 ? uShSunK : 0.0);  /* (and on the faces turned from the sun) */
 #if defined(SH_MOBY) && defined(SH_PIXEL)
+        /* (c below 0: a line's leather, -c its roughness and d its strength) one texture for fur, cloth, hide and straps: the dark
+           texels of little colour are the hide and the rubber, a sheen of the light's own colour over them, wider toward the edges;
+           the rest is the metal below */
+        if (m.z < 0.0) {
+            vec3 c = lit * (1.0 - m.y * mix(0.25, 0.55, gloss)) +
+                     m.y * (sm_spec(N, V, r, F0) + env * Fv * mix(0.35, 1.5, gloss * gloss) * mix(0.35, 1.0, sun));
+            float ah = max(A.r, max(A.g, A.b)), al = min(A.r, min(A.g, A.b));
+            float hide = (1.0 - smoothstep(0.45, 0.62, (ah - al) / max(ah, 0.04))) * smoothstep(0.1, 0.18, ah) * (1.0 - smoothstep(0.42, 0.6, ah));
+            /* (the painted creases and grain as a relief: they break the sheen up. Not the near black, a pupil or a deep shade, nor a
+               steep edge, where two parts meet in the texture: the pupil's rim glittered) */
+            vec3 sx = dFdx(P), sy = dFdy(P), rx = cross(sy, N), ry = cross(N, sx);
+            float h = dot(A, vec3(0.3, 0.6, 0.1)), det = dot(sx, rx);
+            vec3 slope = (dFdx(h) * rx + dFdy(h) * ry) * (sign(det) / max(abs(det), 1e-12));
+            hide *= 1.0 - smoothstep(5.0, 14.0, length(slope));
+            vec3 Nh = normalize(N - 0.03 * hide * slope);
+            float Fh = 0.06 + 0.6 * pow(1.0 - clamp(dot(Nh, V), 0.0, 1.0), 4.0);
+            return mix(c, lit + m.w * (sm_spec(Nh, V, -m.z, vec3(0.08)) + sm_env(reflect(-V, Nh), -m.z) * L * (Fh * mix(0.5, 1.0, sun))), hide);
+        }
         /* (c 1: a line's pixel metal, on the smooth normal) what a polished metal mirrors: the sky, brightest toward the horizon, over
            the ground, darkest right under it - the edge that reads as metal; the brightest part eased, never a flat white */
         if (m.z > 0.0) {
@@ -515,6 +535,25 @@ vec3 sm_material(vec3 lit, vec3 orig, vec3 tex, vec3 light, uint s, int ty) {
     float g = ty == 6 ? m.x : m.y;
     float Fm = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
     return lit * (1.0 - 0.25 * g) + g * (sm_spec(N, V, ty == 6 ? 0.38 : 0.5, vec3(0.04)) * 0.8 + sm_env(R, 0.5) * L * (Fm * 0.5));
+}
+/* a pane of glass: o the texel shaded (its alpha 128 / 255 full, blended over what is behind), s its slot. A reflection of the sky and
+   the ground and the sun's glint are added over it, and it lets less through at grazing angles, as glass does; a texel of full or no
+   alpha (the frame, a hole) stays. m.x its strength, m.y the glint's roughness */
+vec4 sh_glass(vec4 o, uint s) {
+#if defined(SH_MOBY) && defined(SH_PIXEL)
+    if (sm_type(s) != 9) return o;
+    float a = clamp(o.a * (255.0 / 128.0), 0.0, 1.0), k = uMat[s].x * smoothstep(0.0, 0.1, a) * (1.0 - smoothstep(0.9, 1.0, a));
+    if (k <= 0.0) return o;
+    vec3 N = sh_n, V = normalize(uShCam - vShWorld), R = reflect(-V, N);
+    float F = min(k * (0.06 + 0.94 * pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 4.0)), 1.0), sun = sh_state.w > 0.0 ? sh_state.x : 1.0;
+    vec3 above = uSsrSky.rgb * mix(1.45, 0.8, smoothstep(0.0, 0.9, R.z)), below = uSsrSky.rgb * mix(0.14, 0.5, smoothstep(0.05, 0.95, -R.z));
+    vec3 refl = mix(below, above, smoothstep(-0.12, 0.12, R.z)) * (F * mix(0.45, 1.0, sun)) + k * sm_spec(N, V, clamp(uMat[s].y, 0.03, 1.0), vec3(0.05));
+    vec3 c = o.rgb * a + refl;  /* (what the pane adds to the picture: the reflection whole, not thinned by the alpha) */
+    float a2 = clamp(max(a + (1.0 - a) * F, max(c.r, max(c.g, c.b))), 0.0, 1.0);  /* (a strong glint: opaque enough for its colour to stay within 1) */
+    return vec4(c / a2, a2 * (128.0 / 255.0));
+#else
+    return o;
+#endif
 }
 /* the material, then its glow (an emissive line's strength and threshold on the same texture: a lamp's metal body and its bulb);
    lava is emissive by itself */

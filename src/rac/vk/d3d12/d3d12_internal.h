@@ -102,10 +102,45 @@ struct Desc {
     uint64_t off = 0, range = 0;
     Accel* accel = nullptr;
 };
+// A table of views on the list being recorded, and the states its resources need
+struct ViewTable {
+    struct Use {
+        Res* r;
+        D3D12_RESOURCE_STATES state;
+        int sub;
+    };
+    D3D12_GPU_DESCRIPTOR_HANDLE at{};
+    std::vector<Use> uses;
+    bool writes = false;   // (a UAV among them)
+    uint64_t held_at = 0;  // (state_changes() when they were all as they must be: nothing to check until it moves)
+};
 struct DescSet {
     const SetLayout* layout = nullptr;
-    std::map<uint32_t, Desc> d;
-    uint64_t version = 0;
+    struct Item {
+        uint32_t binding;
+        Desc desc;
+    };
+    std::vector<Item> d;   // (a few: looked through)
+    uint64_t version = 0;  // (another at each write, never one another set had)
+    const Desc* find(uint32_t binding) const {
+        for (const Item& i : d)
+            if (i.binding == binding) return &i.desc;
+        return nullptr;
+    }
+    Desc& at(uint32_t binding) {
+        for (Item& i : d)
+            if (i.binding == binding) return i.desc;
+        return d.emplace_back(Item{binding, {}}).desc;
+    }
+    // its tables for the root signatures it was last bound with, on the list `list` (d3d12_commands.cpp)
+    struct Bound {
+        const void* table = nullptr;
+        bool compute = false;
+        uint64_t list = 0, version = 0;
+        ViewTable* views = nullptr;
+        D3D12_GPU_DESCRIPTOR_HANDLE samps{};
+    } bound[4];
+    uint32_t bound_next = 0;
 };
 struct DescPool {
     std::vector<std::unique_ptr<DescSet>> sets;
@@ -180,6 +215,7 @@ void retire_view(View* v);
 
 // the states, the barriers put in before each use (`sub` -1: every subresource)
 void use(ID3D12GraphicsCommandList4* l, Res* r, D3D12_RESOURCE_STATES s, int sub = -1);
+uint64_t state_changes();  // (how many transitions use() has asked for: the same number, every resource as it was)
 void flush_barriers(ID3D12GraphicsCommandList4* l);
 void uav_barrier(ID3D12GraphicsCommandList4* l);
 
@@ -204,6 +240,10 @@ void install_commands();
 void install_rt_commands();  // (d3d12_rt.cpp: the acceleration structures)
 bool rt_supported(ID3D12Device5* dev);
 void reset_draw_state();
+void sampler_tables_moved();  // (the sampler heap begun again: the tables set so far are looked for again)
+uint64_t ring_waits();         // (<PREFIX>D3D12_STATS: how often the descriptor ring was waited for,
+uint64_t ring_spills();        // and how often the frame ring was full)
+void reset_list_state();  // (the same work goes on in a list begun again: what Vulkan's commands bound stays, to be set on it)
 void blend_constants_reset();
 const std::vector<ShaderInfo>& shaders();
 const ShaderInfo* shader_of(const void* spirv);

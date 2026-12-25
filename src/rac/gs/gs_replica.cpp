@@ -97,7 +97,8 @@ Gs::Gs() : vram_(VRAM) {}
 namespace {
 const bool g_no_tex_content = std::getenv(RAC_ENV("NO_TEX_CONTENT")) != nullptr;  // (testing) every stale texture decoded
 const bool g_tex_stats = std::getenv(RAC_ENV("TEX_STATS")) != nullptr;            // (testing) decodes and content hits
-uint64_t g_ts_dec = 0, g_ts_hit = 0;
+const bool g_tex_content_at = std::getenv(RAC_ENV("TEX_CONTENT_AT")) != nullptr && std::atoi(std::getenv(RAC_ENV("TEX_CONTENT_AT"))) != 0;  // (testing) by address too
+uint64_t g_ts_dec = 0, g_ts_hit = 0, g_ts_same = 0;
 // A decode's counts on a cache line of their own: make_shared puts them beside the image's first fields, which the drawing's
 // thread reads for each primitive, so each count this thread took up or down asked the other core for the line (rac2's
 // RAC2_MRP_READER_FAST, on by default; its off setting, testing only, is not kept)
@@ -515,23 +516,42 @@ bool Gs::decode_fast(uint64_t tex0, uint64_t texa, TexImage& img) const {
     return true;
 }
 
+// By what a decode reads, not where: the ranges' starts count from the bases, and the swizzled addresses of a texture (addr32 .. addr4) are
+// its base plus the same offsets wherever it is. A game that loads its textures into a ring of slots brings the same one back at other
+// addresses, with other TEX0s: each was an image of its own, here and in the GPU's memory
 uint64_t Gs::content_key(uint64_t tex0, uint64_t texa, const uint32_t lo[2], const uint32_t hi[2]) const {
     const uint64_t texels = (1ull << std::min(10u, bits(tex0, 26, 4))) << std::min(10u, bits(tex0, 30, 4));
     uint64_t span = 0;
     for (int k = 0; k < 2; ++k)
         if (hi[k] > lo[k]) span += hi[k] - lo[k];
     if (span > std::max<uint64_t>(65536, texels * 8)) return 0;  // (hashing would cost more than the decode saves)
-    uint64_t h = hash_bytes(reinterpret_cast<const uint8_t*>(&tex0), 8, texa * 0x9e3779b97f4a7c15ull + (tex0 & 0x1fffffffffffffffull));
-    for (int k = 0; k < 2; ++k)
-        h = hash_bytes(hi[k] > lo[k] ? &vram_[lo[k]] : nullptr, hi[k] > lo[k] ? hi[k] - lo[k] : 0, h ^ (static_cast<uint64_t>(lo[k]) << 32 | k));
+    constexpr uint64_t kAt = 0x3fffull | 0x3fffull << 37, kHow = 7ull << 34 | 7ull << 61;  // TBP0 and CBP; TCC, TFX and CLD: not the texels'
+    const uint64_t what = g_tex_content_at ? tex0 & 0x1fffffffffffffffull : tex0 & ~(kAt | kHow);
+    const uint32_t base[2] = {g_tex_content_at ? 0 : bits(tex0, 0, 14) * 256, g_tex_content_at ? 0 : bits(tex0, 37, 14) * 256};
+    uint64_t h = hash_bytes(reinterpret_cast<const uint8_t*>(&what), 8, texa * 0x9e3779b97f4a7c15ull + what);
+    for (int k = 0; k < 2; ++k) {
+        const bool read = hi[k] > lo[k];  // (no CLUT: no range)
+        const uint64_t from = read ? (lo[k] - base[k]) & (VRAM - 1) : VRAM;
+        h = hash_bytes(read ? &vram_[lo[k]] : nullptr, read ? hi[k] - lo[k] : 0, h ^ (from << 32 | static_cast<uint64_t>(k)));
+    }
     return h != 0 ? h : 1;
 }
 
-void Gs::content_put(uint64_t key, const std::shared_ptr<const TexImage>& img) {
+// The image held under `key` for a TEX0 (`tkey`), null: none. `made`: the decode just made, to be the same texel for texel
+std::shared_ptr<const TexImage> Gs::content_take(uint64_t key, uint64_t tkey, const TexImage* made) {
+    const auto it = tex_content_.find(key);
+    if (it == tex_content_.end()) return nullptr;
+    TexByContent& e = it->second;
+    if (made != nullptr && (e.img->w != made->w || e.img->h != made->h || e.img->px != made->px)) return nullptr;
+    e.last = tex_uses_;
+    e.shared = e.shared || e.tex0 != tkey;
+    return e.img;
+}
+
+void Gs::content_put(uint64_t key, uint64_t tkey, const std::shared_ptr<const TexImage>& img) {
     auto [it, fresh] = tex_content_.try_emplace(key);
     if (!fresh) tex_content_px_ -= it->second.img->px.size();
-    it->second.img = img;
-    it->second.last = tex_uses_;
+    it->second = {img, tex_uses_, tkey, false};
     tex_content_px_ += img->px.size();
     constexpr uint64_t kMaxPx = 32ull << 20;  // 128 MB of decodes
     if (tex_content_px_ <= kMaxPx) return;
@@ -554,10 +574,11 @@ void Gs::content_put(uint64_t key, const std::shared_ptr<const TexImage>& img) {
 // `s`'s image from here on `img`. A game that loads its textures into a ring of slots gives ever new TEX0s: each kept its last decode
 // for good (RC2's level 3: 1 GB in two minutes). Past the budget the least recently used half give their images back; what they read
 // (rd_lo / rd_hi) stays, by which their next use finds the decode in tex_content_, or makes it again
-void Gs::snap_take(TexSnap& s, std::shared_ptr<const TexImage> img) {
+void Gs::snap_take(TexSnap& s, std::shared_ptr<const TexImage> img, uint64_t key) {
     if (s.img != nullptr) tex_snaps_px_ -= s.img->px.size();
     s.img = std::move(img);
     s.id = s.img->id;
+    s.key = key;
     tex_snaps_px_ += s.img->px.size();
     constexpr uint64_t kMaxPx = 32ull << 20;  // 128 MB of decodes, as tex_content_'s
     if (tex_snaps_px_ <= kMaxPx) return;
@@ -608,7 +629,7 @@ void Gs::snaps_trim() {
             const TexSnap& e = i->second;
             if (e.img != nullptr) tex_snaps_px_ -= e.img->px.size();
             if (tex_notes_.size() >= kMaxNotes) tex_notes_.clear();  // (their next use decodes again; their images age out)
-            tex_notes_[i->first] = {{e.rd_lo[0], e.rd_lo[1]}, {e.rd_hi[0], e.rd_hi[1]}, e.id};
+            tex_notes_[i->first] = {{e.rd_lo[0], e.rd_lo[1]}, {e.rd_hi[0], e.rd_hi[1]}, e.id, e.key};
             i = tex_snaps_.erase(i);
         } else {
             ++i;
@@ -631,6 +652,7 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
                     last_snap_->rd_hi[k] = n->second.rd_hi[k];
                 }
                 last_snap_->id = n->second.id;
+                last_snap_->key = n->second.key;
                 last_snap_->last = tex_uses_;
                 tex_notes_.erase(n);
             }
@@ -648,14 +670,12 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
             s.seq = wr_seq_;
             return s.img;
         }
-        // the same TEX0 reads the same bytes: a decode of what they hold now, made before, is the image
+        // the same TEX0 reads the same range: a decode of what it holds now, made before (here or elsewhere), is the image
         if (!g_no_tex_content) {
             if (const uint64_t key = content_key(tex0, texa, s.rd_lo, s.rd_hi); key != 0) {
-                auto it = tex_content_.find(key);
-                if (it != tex_content_.end()) {
+                if (auto held = content_take(key, tkey, nullptr); held != nullptr) {
                     if (g_tex_stats) ++g_ts_hit;
-                    it->second.last = tex_uses_;
-                    snap_take(s, it->second.img);
+                    snap_take(s, std::move(held), key);
                     s.gen = gen_;
                     wr_open_ = false;
                     s.seq = wr_seq_;
@@ -665,12 +685,10 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
         }
     }
     if (g_tex_stats && (++g_ts_dec & 0xfff) == 0)
-        std::fprintf(stderr, "[tex] %llu decodes, %llu taken by content; %zu held (%llu M texels), %zu TEX0s (%llu M), %zu levels stood in for (%llu M)\n",
-                     (unsigned long long)g_ts_dec, (unsigned long long)g_ts_hit, tex_content_.size(), (unsigned long long)(tex_content_px_ >> 20), tex_snaps_.size(),
+        std::fprintf(stderr, "[tex] %llu decodes (%llu the same as one held), %llu taken by content; %zu held (%llu M texels), %zu TEX0s (%llu M), %zu levels stood in for (%llu M)\n",
+                     (unsigned long long)g_ts_dec, (unsigned long long)g_ts_same, (unsigned long long)g_ts_hit, tex_content_.size(), (unsigned long long)(tex_content_px_ >> 20), tex_snaps_.size(),
                      (unsigned long long)(tex_snaps_px_ >> 20), absent_.size(), (unsigned long long)(absent_px_ >> 20));
     auto img = new_tex_image();
-    img->id = ++tex_ids_;
-    img->prev = s.id;
     img->w = 1 << std::min(10u, bits(tex0, 26, 4));
     img->h = 1 << std::min(10u, bits(tex0, 30, 4));
     img->px.resize(static_cast<size_t>(img->w) * img->h);
@@ -709,9 +727,19 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
     s.gen = gen_;
     wr_open_ = false;
     s.seq = wr_seq_;
-    snap_take(s, img);
-    if (!g_no_tex_content)
-        if (const uint64_t key = content_key(tex0, texa, s.rd_lo, s.rd_hi); key != 0) content_put(key, img);
+    const uint64_t key = g_no_tex_content ? 0 : content_key(tex0, texa, s.rd_lo, s.rd_hi);
+    if (key != 0 && !g_tex_content_at)  // (a TEX0's first read: its range was not known before the decode)
+        if (auto held = content_take(key, tkey, img.get()); held != nullptr) {
+            if (g_tex_stats) ++g_ts_same;
+            snap_take(s, std::move(held), key);
+            return s.img;
+        }
+    img->id = ++tex_ids_;
+    // (an image other TEX0s have too is not replaced: the drawing would let go of a texture still drawn, and upload it again)
+    const auto old = tex_content_.find(s.key);
+    img->prev = s.key != 0 && old != tex_content_.end() && old->second.img->id == s.id && old->second.shared ? 0 : s.id;
+    snap_take(s, img, key);
+    if (key != 0) content_put(key, tkey, img);
     return img;
 }
 

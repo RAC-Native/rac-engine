@@ -5,6 +5,26 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## Next
+
+- **net**: 0.1.27 (below), a release made beside dev, is merged. 0.1.28 was made without it.
+- **vk** (Direct3D 12, `RAC_D3D12`): less work for the CPU at each draw: a descriptor set keeps its table, and root parameters, push
+  constants, vertex and index buffers are set when they change (docs/d3d12.md, section 1). Fixed: with a ring full in a frame's
+  middle the draws after it were lost until the renderer bound everything again. The upload ring full: more memory for that frame,
+  no wait. New testing knob `<PREFIX>D3D12_RINGS`. Vulkan is not touched.
+  A GPU chosen that cannot run Direct3D 12 is kept: the game starts Vulkan on it, where it took another GPU before.
+- **look**: a moby's metal line may end with `leather <roughness> <strength>`: with the light per pixel on, the texture's dark
+  texels of little colour (hide, straps, rubber) get a sheen broken up by the painted creases, the rest stays the line's metal. For one texture that holds fur,
+  cloth and leather together. A line without it, or the light per pixel off: the same numbers in the table as before.
+- **look**: a new material, `glass <strength> <roughness>`, for a moby's half-transparent texture: with the light per pixel on it
+  reflects the sky and the ground, has the sun's glint and lets less through at grazing angles. The game calls `sh_glass` after
+  `sh_material` in its mobys' shader; without the call, or with the light per pixel off, the texture stays as it was.
+- **gs**: a texture that a game loads again at another address of the GS's memory is held once, in the replica and in the GPU's memory
+  (docs/gs.md 16). RAC2 loads its textures into a ring of slots, and each slot kept a copy. `Gs::textures_held`: what the caches hold.
+- **look**: `share_slots` (material_table.h): surfaces with the same type and numbers share one slot of the materials' table, so a
+  level's limit is 254 different looks, no more 254 lines. A game takes it up on its own: its `list` goes to `fill_material_table`,
+  its `slot` to the draws. Nothing changes for one that does not. `same_look` (look.h).
+
 ## 0.1.28 (2026-12-25)
 
 Shared in this release: the shared look (sun, rays, shadows, water, FXAA, lettering and pad icons), the options' modules
@@ -15,7 +35,6 @@ a game that changes nothing builds and plays as with 0.1.26.
 - **tools/cook**: `textures.py` reads and writes RAC2's texture tables. They have the name and the version of the other games' and
   another layout, so `export` stopped with a Python error on every one of them. `textures.json` names the layout (`layout`); a folder
   exported before has none and stays what it was. A file that is not a table, or a damaged one, is refused in one line.
-
 - **net**: who may join by address. A lobby's host answers an address on the internet only with `LobbyConfig::by_address`
   (new, false; `LobbyModel::set_by_address` while hosting), over IPv4 and IPv6; without it such a datagram gets no answer.
   Codes, the online list and the home network work as before, with players of 0.1.25 and 0.1.26 too. **What changes for a
@@ -24,19 +43,16 @@ a game that changes nothing builds and plays as with 0.1.26.
   endpoint hears (unset: everybody, as before; rac-net-server too). `UdpTransport::at_home`. docs/online.md 9.34.
 
 The sun's shadows and rays shared: RAC1's, for RAC1 and RAC2.
-
 - **look**: new headers `sun.h`, `cascades.h`, `rays.h`, `shadow_glsl.h`, transcribed from RAC1 (docs/graphics.md, G1b-2 and G4-1). `glsl.h`: the rays'
   mask takes a game's own test of the sky, `RAC_LOOK_RAYS_NEAR`; without it nothing changes. `LookGlsl.cmake` writes the bodies of
   every `*glsl.h`.
 - **gs_gpu**: `set_sun_rays`, `set_sun_shadows`, `Hooks::look_view` and the marker `kLookMark`; `GsDevice::sun_rays`, `sun_shadows`,
   `casters_forget` (defaults: nothing drawn). Off, the default: the same draws as before.
-
 - **screen**, **net**: the players' screens shown to each other (docs/screen-share.md): `rac/screen/codec.h`, a small video codec for
   a network that loses packets; `rac/screen/windows.h`, the windows they are shown in; `rac/screen/grab_vk.h` and `grab_gl.h`, the
   finished picture read without waiting for the GPU; `rac/net/screen_share.h`, who shares and who watches, with limits for the relay
   and the host. Capability `engine.screen`, never required: a build without it joins and plays as before. A game that does not use
   it changes nothing.
-
 - **water** (new, opt-in): water that reacts (docs/water.md). `Waves`: a square of heights around the view moved by the wave equation,
   one step a game tick; `Surface`: how high a game's own water stands; `Bodies`: what moves through it, a wake from what walks, a ring
   from what falls in or shoots through. No graphics, and drawing only: no simulation may read it. tests/water.
@@ -45,6 +61,28 @@ The sun's shadows and rays shared: RAC1's, for RAC1 and RAC2.
   and foam where they are steep, so that dark water shows them too. Only in a shader that defines `RAC_LOOK_WAVES`; without
   it the materials' text compiles to what it did (RAC1: 51 of its 55 Vulkan shaders the same, byte for byte; the other four are the
   seas', which define it).
+
+## 0.1.27 (2026-12-24)
+
+The net module alone, on top of 0.1.26: who may join by address, the places of a session, removed players.
+
+- **net**: who may join by address. A lobby's host answers an address on the internet only with `LobbyConfig::by_address`
+  (new, false; `LobbyModel::set_by_address` while hosting), over IPv4 and IPv6; without it such a datagram gets no answer.
+  Codes, the online list and the home network work as before, with players of 0.1.25 and 0.1.26 too. **What changes for a
+  player**: a host who forwarded a port by hand to be joined by address turns it on; a game needs a row for it.
+  `LobbyEnd::ask_for_code`: joining an address on the internet, nothing answered. `EndpointConfig::hear`: whom a listening
+  endpoint hears (unset: everybody, as before; rac-net-server too). `UdpTransport::at_home`. docs/online.md 9.34.
+- **net**: the places of a session. A connection takes a player's place when it joins, not before
+  (`EndpointConfig::spare_peers`). In a game on the online list (`Session::set_listed`, called by GameLobby) a second machine
+  from one address is told "full" where that address would have more than half of the places. A relay counts a session's
+  guests by address too (`RelayConfig::max_per_source_in_session`, 16 of 64). `Address::network`, `Transport::source`.
+- **net**: a player removed in the lobby (`LobbyModel::kick`, `Session::kick(member, true)`) stays out for ten minutes.
+  **What changes for a player**: others behind the same router cannot come in meanwhile (those already in stay). A machine
+  the game itself drops may come back, as before.
+- **net**: names, and a chat log's title, are cut between characters. Chat and Presence send their whole table to a member at
+  most once a second. A relayed peer silent for a minute is forgotten.
+- Nothing changes on the wire: plays with 0.1.24, 0.1.25 and 0.1.26 (`rac-net-play`, both ways, lockstep and rollback).
+  `net_fuzz_readers`: the readers on made-up bytes.
 
 ## 0.1.26 (2026-12-24)
 

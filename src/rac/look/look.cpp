@@ -12,7 +12,7 @@ namespace rac::look {
 
 namespace {
 constexpr const char* kKinds[5] = {"tfrag", "tie", "shrub", "moby", "surface"};
-constexpr const char* kMats[MAT_COUNT] = {"emissive", "metal", "wet", "puddle", "lava", "water", "mud", "quicksand", "grass"};
+constexpr const char* kMats[MAT_COUNT] = {"emissive", "metal", "wet", "puddle", "lava", "water", "mud", "quicksand", "grass", "glass"};
 // per type its parameters a, b, c: name, default, range (lava's c is the emissive threshold: the texels that glow)
 constexpr MatParam kParams[MAT_COUNT][3] = {
     {{"strength", 1.0f, 0.0f, 4.0f}, {"threshold", 0.0f, 0.0f, 1.0f}, {nullptr, 0.0f, 0.0f, 0.0f}},
@@ -24,6 +24,7 @@ constexpr MatParam kParams[MAT_COUNT][3] = {
     {{"wetness", 0.5f, 0.0f, 1.0f}, {"drift", 1.0f, 0.0f, 3.0f}, {nullptr, 0.0f, 0.0f, 0.0f}},
     {{"drift", 1.0f, 0.0f, 3.0f}, {"gloss", 0.3f, 0.0f, 1.0f}, {nullptr, 0.0f, 0.0f, 0.0f}},
     {{"height", 0.05f, 0.01f, 0.3f}, {"density", 18.0f, 2.0f, 40.0f}, {"bend", 0.6f, 0.0f, 2.0f}},
+    {{"strength", 1.0f, 0.0f, 2.0f}, {"roughness", 0.12f, 0.03f, 1.0f}, {nullptr, 0.0f, 0.0f, 0.0f}},
 };
 constexpr const char* kPart[kPartKinds] = {"dust", "ash", "embers", "fireflies", "motes", "rain", "snow"};
 
@@ -184,6 +185,12 @@ bool parse_surface(const char* line, Surface& out) {
             s.px_strength = std::clamp(st, mp[1].lo, mp[1].hi);
             s.px_coat = std::clamp(coat, 0.0f, 1.0f);
         }
+    } else if (const char* h = at > 0 && ty == MAT_METAL && k == 3 ? std::strstr(line + at, " leather ") : nullptr; h != nullptr) {
+        float r = 0.0f, st = 0.0f;
+        if (std::sscanf(h, " leather %f %f", &r, &st) == 2) {
+            s.hide_rough = std::clamp(r, mp[0].lo, mp[0].hi);
+            s.hide_strength = std::clamp(st, mp[1].lo, mp[1].hi);
+        }
     }
     out = s;
     return true;
@@ -262,9 +269,11 @@ std::string line_of(const Surface& s) {
     const MatParam* mp = material_params(s.type);
     for (int i = 0; i < 3; ++i)
         if (mp[i].name != nullptr) out += fmt(" %g", d(s.p[i]));
-    if (s.px_rough >= 0.0f) {
+    if (s.type == MAT_METAL && s.px_rough >= 0.0f) {  // (a line turned into another type keeps its numbers: not written)
         out += fmt("  pixel %g %g", d(s.px_rough), d(s.px_strength));
         if (s.px_coat > 0.0f) out += fmt(" %g", d(s.px_coat));
+    } else if (s.type == MAT_METAL && s.hide_rough >= 0.0f) {
+        out += fmt("  leather %g %g", d(s.hide_rough), d(s.hide_strength));
     }
     if (s.glow > 0.0f && s.type != MAT_LAVA) out += fmt("  glow %.2f %.2f", d(s.glow), d(s.glow_threshold));
     return out;
@@ -319,7 +328,8 @@ bool same(const Emit& a, const Emit& b) {
 bool same(const Surface& a, const Surface& b) {
     return a.kind == b.kind && a.o_class == b.o_class && a.tex == b.tex && a.strength == b.strength && a.threshold == b.threshold && a.type == b.type &&
            eq3(a.p, b.p) && a.glow == b.glow && a.glow_threshold == b.glow_threshold &&
-           a.px_rough == b.px_rough && a.px_strength == b.px_strength && a.px_coat == b.px_coat;
+           a.px_rough == b.px_rough && a.px_strength == b.px_strength && a.px_coat == b.px_coat &&
+           a.hide_rough == b.hide_rough && a.hide_strength == b.hide_strength;
 }
 bool same(const Particles& a, const Particles& b) {
     return a.kind == b.kind && a.density == b.density && a.has_col == b.has_col && (!a.has_col || eq3(a.col, b.col)) && a.wind[0] == b.wind[0] &&
@@ -428,6 +438,12 @@ Remove remove_for(const Look::Line& line) {
 }
 bool blank(const std::string& s) { return s.find_first_not_of(" \t") == std::string::npos; }
 }  // namespace
+
+bool same_look(const Surface& a, const Surface& b) {
+    Surface c = b;
+    c.kind = a.kind, c.o_class = a.o_class, c.tex = a.tex;
+    return same(a, c);
+}
 
 const char* kind_name(int kind) { return kind >= 0 && kind < 5 ? kKinds[kind] : "?"; }
 const char* material_name(int type) { return type >= 0 && type < MAT_COUNT ? kMats[type] : "?"; }

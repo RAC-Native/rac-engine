@@ -7,6 +7,8 @@
 
 #include <rac/look/look.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace rac::look {
@@ -41,6 +43,17 @@ bool surface_drawn(const Surface& s, const MatOptions& o);
 
 // The slot of a texture: the last line for it, among those drawn; 0 none.
 int surface_slot(const std::vector<Surface>& surfaces, int kind, int o_class, int tex, const MatOptions& o);
+
+// Surfaces that look the same share one slot: a level's limit is then kMatSlots different looks, however many lines it has. `list` is
+// what fill_material_table takes in place of the surfaces, `slot` each surface's slot (0: past the limit, `dropped` of them). The
+// options play no part: a surface not drawn (surface_drawn) keeps its slot here and the game gives its draws 0, as ever. Made again when
+// a surface is added, removed or changed in any number: a changed one leaves the slot it shared.
+struct SharedSlots {
+    std::vector<Surface> list;
+    std::vector<std::uint8_t> slot;
+    size_t dropped = 0;
+};
+SharedSlots share_slots(const std::vector<Surface>& surfaces);
 
 struct MatUse {
     bool any = false;      // a material (not only what glows)

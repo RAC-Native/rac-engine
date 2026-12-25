@@ -45,5 +45,13 @@ grep -h '^\[caches\]' "$W/out.all" "$W/out.few"
 grep -ho 'Validation Error: \[ [^]]*\]' "$W"/out.{all,few} | sort | uniq -c | grep . && rc=1
 k=$(ls "$W/few" | wc -l)
 [ "$k" -gt 3 ] && diff -rq "$W/all" "$W/few" && echo "[caches] $k pictures the same with few TEX0s held" || { echo "[caches] textures, the pictures: FAILED"; rc=1; }
+# (ring: the same textures loaded again at other addresses, by content wherever they are and as before: the same pictures)
+mkdir "$W/any" "$W/at"
+"$W/t" "$W" "${5:-0}" "$W/any" ring > "$W/out.any" 2>&1 || rc=$?
+RAC2_TEX_CONTENT_AT=1 "$W/t" "$W" "${5:-0}" "$W/at" ring > "$W/out.at" 2>&1 || rc=$?
+grep -h '^\[caches\]' "$W/out.any" "$W/out.at"
+grep -ho 'Validation Error: \[ [^]]*\]' "$W"/out.{any,at} | sort | uniq -c | grep . && rc=1
+k=$(ls "$W/any" | wc -l)
+[ "$k" -gt 3 ] && diff -rq "$W/any" "$W/at" && echo "[caches] $k pictures the same whatever the slot" || { echo "[caches] ring, the pictures: FAILED"; rc=1; }
 [ -z "${KEEP:-}" ] || cp -r "$W/short" "$W"/out.* "$KEEP"
 exit $rc

@@ -98,7 +98,7 @@ for it. A step is released (a tag) when RAC1 is on it; the other games move thei
   light file she writes loads unchanged after G2 to G4 (or is converted without losing a value, checked by reading it back),
   and her Lights tab keeps working at every step.
   - **G2a, the reader and writer (2026-12-25)**: `rac/look/look.h`, RAC1's format as of its materials for the weapons
-    (`pixel <roughness> <strength> [coat]`, `glow`), the mods' layers merged by key ([editor.md](editor.md), "The look").
+    (`pixel <roughness> <strength> [coat]`, `glow`; `leather` since), the mods' layers merged by key ([editor.md](editor.md), "The look").
     tests/look compares it with RAC1's own code on generated files and, with `-DLOOK_DATA=<rac1's data/lights>`, on RAC1's 19
     levels. No game uses it yet: RAC3 first, then RAC1 in place of its own.
   - **G2b, water that reacts (2026-12-25)**: module `water` and `rac/look/water_glsl.h` over the materials' water:
@@ -128,7 +128,7 @@ for it. A step is released (a tag) when RAC1 is on it; the other games move thei
   run inside the lit shaders). RAC3 then needs the slot in its draws and its own tags; texture packs by hash need only
   the place a game decodes its textures.
   - **G4a and G6a, the shaders' text (2026-12-25)**: `rac/look/light_glsl.h` (the point lights, their aim, what glows, the
-    normal between the vertices) and `rac/look/material_glsl.h` (metal, wet, puddle, lava, water, mud, quicksand, grass), with
+    normal between the vertices) and `rac/look/material_glsl.h` (metal, wet, puddle, lava, water, mud, quicksand, grass; glass since), with
     `rac/look/material_table.h` for the slots' table they read. RAC1's text: with no hook defined it is the same once
     preprocessed, in RAC1's 14 variants (OpenGL and Vulkan, world and mobys, with and without the light per pixel, ray tracing). A
     game defines a hook for each thing it does not have:
@@ -140,6 +140,9 @@ for it. A step is released (a tag) when RAC1 is on it; the other games move thei
     | `RAC_LOOK_BAKED` | the opposite: the list's first `uPtGame` lights are in the vertices' colours already (RAC3) | only what their shadows hide is taken off |
     | `RAC_LOOK_NO_SKY` | the grid of the roofs (`uMatSky`) | the rain's rings everywhere |
     | `RAC_LOOK_NO_PICTURE` | the last frame's picture and depth (`uSsr*`) | the sky's colour in the reflections, no shimmer over lava |
+
+    A slot is a byte, 254 a level: `share_slots` gives the lines that look the same one between them (RAC1's fullest level: 279 lines
+    with every class's, 122 slots).
 
     `kMatWaterSky` stands for the water's reflection where a game has none of its own. Still RAC1's: that reflection (the cube map,
     the planar view, ray tracing), the grass's shells (its vertex shader and its stencil pass), the last frame's picture kept, the

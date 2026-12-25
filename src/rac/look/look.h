@@ -77,9 +77,11 @@ struct Emit {
     Src src{};
 };
 
-enum MatType : int { MAT_EMISSIVE = 0, MAT_METAL, MAT_WET, MAT_PUDDLE, MAT_LAVA, MAT_WATER, MAT_MUD, MAT_QUICKSAND, MAT_GRASS, MAT_COUNT };
+enum MatType : int { MAT_EMISSIVE = 0, MAT_METAL, MAT_WET, MAT_PUDDLE, MAT_LAVA, MAT_WATER, MAT_MUD, MAT_QUICKSAND, MAT_GRASS, MAT_GLASS, MAT_COUNT };
+// (glass: a moby's half-transparent texture, with Per-Pixel Lighting on)
 // "emissive <kind> <class> tex <n> [strength] [threshold]", "material <kind> <class> tex <n> <type> [a b c]
-// [pixel <roughness> <strength> [coat]] [glow s [t]]" (pixel: a moby's metal only, its numbers when Per-Pixel Lighting is on)
+// [pixel <roughness> <strength> [coat] | leather <roughness> <strength>] [glow s [t]]" (pixel, leather: a moby's metal only, with
+// Per-Pixel Lighting on. pixel: its numbers then; leather: its dark texels of little colour as hide and rubber, the rest as ever)
 struct Surface {
     int kind = 1;  // 0 tfrag, 1 tie, 2 shrub, 3 moby, 4 surface
     int o_class = 0;
@@ -91,6 +93,7 @@ struct Surface {
     float glow = 0.0f, glow_threshold = 0.0f;  // a material's glow (0: none)
     float px_rough = -1.0f, px_strength = 0.0f;  // "pixel": the roughness and strength under Per-Pixel Lighting (-1: p's)
     float px_coat = 0.0f;                        // its coat of lacquer (0 bare metal .. 1)
+    float hide_rough = -1.0f, hide_strength = 0.0f;  // "leather" (-1: none; a line with "pixel" has none)
     bool global = false;
     Src src{};
 };
@@ -102,6 +105,7 @@ const char* kind_name(int kind);               // "tfrag", ... ("?": none)
 const char* material_name(int type);           // "emissive", "metal", ...
 int material_type(const char* name);           // -1: not a type
 const MatParam* material_params(int type);     // three (name nullptr: unused)
+bool same_look(const Surface& a, const Surface& b);  // the same type and numbers, whatever texture they are for
 
 enum ParticleKind : int { kPartDust, kPartAsh, kPartEmbers, kPartFireflies, kPartMotes, kPartRain, kPartSnow, kPartKinds };
 const char* particle_kind_name(int kind);
