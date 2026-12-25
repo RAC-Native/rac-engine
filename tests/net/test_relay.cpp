@@ -468,9 +468,53 @@ void test_one_source_in_a_session() {
     CHECK(!joins(Address::ipv4(10, 0, 0, 4, 1)) && relay.clients() == 6);  // (full)
 }
 
+// the relay introduces the host and a guest, whichever asks, and nobody else: two guests never learn each other's address
+void test_only_host_and_guest_are_introduced() {
+    auto owned = std::make_unique<Scripted>();
+    Scripted& wire = *owned;
+    RelayConfig rc;
+    rc.seed = 5;
+    RelayServer relay(std::move(owned), rc);
+    const auto word = [](const std::vector<uint8_t>& d, size_t at) {
+        uint32_t v = 0;
+        for (size_t i = 0; i < 4 && at + i < d.size(); ++i) v |= static_cast<uint32_t>(d[at + i]) << (8 * i);
+        return v;
+    };
+    const Address host = Address::ipv4(10, 0, 0, 1, 1), one = Address::ipv4(10, 0, 0, 2, 1), two = Address::ipv4(10, 0, 0, 3, 1);
+    const Address elsewhere = Address::ipv4(10, 0, 0, 4, 1);
+    const auto registered = ask(wire, relay, 1'000'000, 1, host);
+    const uint32_t code = word(registered, 13), host_id = word(registered, 17);
+    const uint32_t one_id = word(ask(wire, relay, 1'000'000, 3, one, code), 13);
+    const uint32_t two_id = word(ask(wire, relay, 1'000'000, 3, two, code), 13);
+    const uint32_t other_host_id = word(ask(wire, relay, 1'000'000, 1, elsewhere), 17);
+    CHECK(relay.clients() == 4 && relay.sessions() == 2);
+    // who is told something when `from` asks for `id`
+    const auto told = [&](const Address& from, uint32_t id) {
+        std::vector<uint8_t> d;
+        Writer w(d);
+        w.u32(kRelayMagic);
+        w.u8(8);
+        w.u32(id);
+        d.resize(256);
+        wire.out.clear();
+        wire.in.emplace_back(from, d);
+        relay.update(1'000'000);
+        std::vector<Address> to;
+        for (const auto& sent : wire.out) to.push_back(sent.first);
+        return to;
+    };
+    CHECK((told(one, host_id) == std::vector<Address>{one, host}));
+    CHECK((told(host, two_id) == std::vector<Address>{host, two}));
+    const uint64_t rejected = relay.rejected();
+    CHECK(told(one, two_id).empty() && told(two, one_id).empty());
+    CHECK(told(one, other_host_id).empty());  // (another session's host)
+    CHECK(relay.rejected() == rejected + 3);
+}
+
 }  // namespace
 
 int main() {
+    test_only_host_and_guest_are_introduced();
     test_opened_again();
     test_an_address_is_proven_first();
     test_codes_cannot_be_searched();

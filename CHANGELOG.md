@@ -28,6 +28,9 @@ tests only.
 - **look**: `share_slots` (material_table.h): surfaces with the same type and numbers share one slot of the materials' table, so a
   level's limit is 254 different looks, no more 254 lines. A game takes it up on its own: its `list` goes to `fill_material_table`,
   its `slot` to the draws. Nothing changes for one that does not. `same_look` (look.h).
+- **net**: the relay (`rac-net-server --relay`) no longer tells a guest where another guest is: it introduces only the host and a
+  guest, the two that talk directly. Nothing changes for players, of older versions too; whoever runs a relay rebuilds it.
+  docs/online.md 9.15.
 
 ## 0.1.28 (2026-12-25)
 
