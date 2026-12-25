@@ -194,8 +194,9 @@ public:
     void unapply_classes();
 
     // The lists written back: each entry to the line it came from, a new one to the base file of its stack (`global` chooses
-    // the stack). An entry gone from the lists loses its line, or, where that line had replaced an earlier layer's, becomes
-    // the "remove" that keeps it away. Only files that change are written; false when one could not be.
+    // the stack), or after the line of a later layer that would take it away. An entry gone from the lists loses its line, or,
+    // where that line had replaced an earlier layer's, becomes the "remove" that keeps it away. Only files that change are
+    // written; false when one could not be.
     bool save();
 
     // The comment lines at the top of a file save() makes (each ended by '\n').

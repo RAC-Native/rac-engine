@@ -345,6 +345,12 @@ std::string single_word(const Entry& e) {
     return {};
 }
 
+// what identifies a light's or an emit's line across layers
+void name_line(Look::Line& ln, const auto& x, const float at[3]) {
+    if (!x.id.empty()) ln.ids.push_back(x.id);
+    ln.places.push_back({at[0], at[1], at[2]});
+}
+
 // Does the later layer's line `by` take the place of `line`?
 bool replaces(const Look::Line& by, const Look::Line& line) {
     const Entry &a = by.entry, &b = line.entry;
@@ -509,12 +515,8 @@ void Look::read_layer(Layer& l, bool base, bool classes) {
             notes.push_back(l.file.path + (classes ? ": a line not used (only moby emit / emissive / material lines are), kept as it is: "
                                                    : ": a line not understood, kept as it is: ") +
                             ln.text);
-        auto name = [&](const auto& x, const float at3[3]) {
-            if (!x.id.empty()) ln.ids.push_back(x.id);
-            ln.places.push_back({at3[0], at3[1], at3[2]});
-        };
-        if (const auto* x = std::get_if<Light>(&ln.entry)) name(*x, x->pos);
-        if (const auto* x = std::get_if<Emit>(&ln.entry)) name(*x, x->off);
+        if (const auto* x = std::get_if<Light>(&ln.entry)) name_line(ln, *x, x->pos);
+        if (const auto* x = std::get_if<Emit>(&ln.entry)) name_line(ln, *x, x->off);
         l.lines.push_back(std::move(ln));
     }
     // an emissive line and a material line for the same texture: one entry, the material, with the emissive's strength and
@@ -789,7 +791,7 @@ bool Look::save_stack(std::vector<Layer>& stack, bool classes) {
         l.lines = std::move(out);
     }
 
-    // the entries made since: to the base file, after its lines (the sun rays' under the sun)
+    // the entries made since: to the base file, after its lines (the sun rays' under the sun; above(): the exception)
     Layer& base = stack[0];
     const std::string eol = base.lines.empty() || base.lines[0].end.empty() ? "\n" : base.lines[0].end;
     auto fresh = [&](Entry e) {
@@ -810,35 +812,66 @@ bool Look::save_stack(std::vector<Layer>& stack, bool classes) {
         ln.live = true;
         return ln;
     };
-    auto append = [&](Entry e) {
-        Line ln = fresh(std::move(e));
-        base.lines.push_back(std::move(ln));
-        return static_cast<int>(base.lines.size()) - 1;
-    };
-    auto under_sun = [&](Entry e) {
-        Line ln = fresh(std::move(e));
-        size_t at = base.lines.size();
-        for (size_t i = 0; i < base.lines.size(); ++i)
-            if (base.lines[i].live && std::holds_alternative<SunTurn>(base.lines[i].entry)) at = i + 1;
-        while (at < base.lines.size() && (std::holds_alternative<SunRaysOff>(base.lines[at].entry) || std::holds_alternative<SunRaysStrength>(base.lines[at].entry))) ++at;
-        base.lines.insert(base.lines.begin() + static_cast<ptrdiff_t>(at), std::move(ln));
+    // a line put in: the entries after it a line further down
+    auto insert = [&](size_t layer, size_t at, Line ln) {
+        Layer& l = stack[layer];
+        l.lines.insert(l.lines.begin() + static_cast<ptrdiff_t>(at), std::move(ln));
         auto shift = [&](auto& list) {
             for (auto& x : list)
-                if (x.src.classes == classes && x.src.layer == 0 && x.src.line >= static_cast<int>(at)) ++x.src.line;
+                if (x.src.classes == classes && x.src.layer == static_cast<int>(layer) && x.src.line >= static_cast<int>(at)) ++x.src.line;
         };
         shift(lights);
         shift(emits);
         shift(surfaces);
         shift(particles);
         shift(interiors);
-        for (Line& x : base.lines)
+        if (classes)
+            for (Ref& r : classes_order_)
+                if (r.layer == static_cast<int>(layer) && r.line >= static_cast<int>(at)) ++r.line;
+        for (Line& x : l.lines)
             if (x.folded_into >= static_cast<int>(at)) ++x.folded_into;
+    };
+    // a layer above the base may remove or replace what the new entry says: it goes after that line then, or it would be gone when read
+    auto above = [&](const Entry& e) {
+        Line ln;
+        ln.text = format(e);
+        ln.entry = e;
+        ln.live = true;
+        if (const auto* x = std::get_if<Light>(&e)) name_line(ln, *x, x->pos);
+        if (const auto* x = std::get_if<Emit>(&e)) name_line(ln, *x, x->off);
+        for (size_t k = stack.size(); k-- > 1;)
+            for (size_t i = stack[k].lines.size(); i-- > 0;) {
+                Line& by = stack[k].lines[i];
+                const auto* rm = std::get_if<Remove>(&by.entry);
+                if (!(rm != nullptr ? removes(*rm, ln) : replaces(by, ln))) continue;
+                if (by.end.empty()) by.end = eol;
+                ln.end = by.end;
+                insert(k, i + 1, std::move(ln));
+                return Ref{static_cast<int>(k), static_cast<int>(i) + 1};
+            }
+        return Ref{};
+    };
+    auto append = [&](Entry e) {
+        if (const Ref r = above(e); r.layer >= 0) return r;
+        Line ln = fresh(std::move(e));
+        base.lines.push_back(std::move(ln));
+        return Ref{0, static_cast<int>(base.lines.size()) - 1};
+    };
+    auto under_sun = [&](Entry e) {
+        if (above(e).layer >= 0) return;
+        Line ln = fresh(std::move(e));
+        size_t at = base.lines.size();
+        for (size_t i = 0; i < base.lines.size(); ++i)
+            if (base.lines[i].live && std::holds_alternative<SunTurn>(base.lines[i].entry)) at = i + 1;
+        while (at < base.lines.size() && (std::holds_alternative<SunRaysOff>(base.lines[at].entry) || std::holds_alternative<SunRaysStrength>(base.lines[at].entry))) ++at;
+        insert(0, at, std::move(ln));
     };
     auto append_new = [&](auto& list, const std::vector<bool>& claimed) {
         for (size_t n = 0; n < list.size(); ++n)
             if (!claimed[n] && here(list[n])) {
-                list[n].src = Src{classes, 0, append(list[n])};
-                if (classes) classes_order_.push_back(Ref{0, list[n].src.line});
+                const Ref at = append(list[n]);
+                list[n].src = Src{classes, at.layer, at.line};
+                if (classes) classes_order_.push_back(at);
             }
     };
     if (!classes) {
