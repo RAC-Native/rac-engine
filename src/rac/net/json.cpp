@@ -2,6 +2,9 @@
 #include "json.h"
 
 #include <charconv>
+#include <cmath>
+#include <cstdlib>
+#include <string>
 #include <utility>
 
 namespace rac::net {
@@ -89,9 +92,21 @@ struct Parser {
         // from_chars also reads "inf" and "nan", which JSON does not have
         if (p == end || (*p != '-' && (*p < '0' || *p > '9'))) return false;
         if (*p == '-' && (end - p < 2 || p[1] < '0' || p[1] > '9')) return false;
+#if defined(__PROSPERO__)
+        // (the PS5 SDK's libc++ has no from_chars for a double: strtod on a copy that ends, only the characters JSON's numbers have)
+        const char* e = p;
+        while (e != end && ((*e >= '0' && *e <= '9') || *e == '-' || *e == '+' || *e == '.' || *e == 'e' || *e == 'E')) ++e;
+        const std::string text(p, e);
+        char* stop = nullptr;
+        const double read = std::strtod(text.c_str(), &stop);
+        if (stop == text.c_str() || !std::isfinite(read)) return false;
+        v = read;
+        p += stop - text.c_str();
+#else
         const auto r = std::from_chars(p, end, v);
         if (r.ec != std::errc()) return false;
         p = r.ptr;
+#endif
         return true;
     }
     bool value(Json& out, int depth) {

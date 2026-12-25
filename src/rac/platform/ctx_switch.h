@@ -15,6 +15,7 @@
 //
 // From rac1-native-game native/1.0 c49b96ba's src/platform/ctx_switch.h (stage A1), there adapted from rac2-native-game's src/platform/ctx_switch.h (commit 2af0c6b; MIT, Copyright (c) 2026
 // rac2-native contributors: THIRD_PARTY_NOTICES.md), itself derived from rac1-native-game.
+// (the PS5, __PROSPERO__: the hand-written switch only; its kernel's ucontext_t is not the one of the payload SDK's headers)
 // (32-bit PowerPC, the Wii U: coroutine_ppc.S, by platform_wiiu.cpp; its C library, devkitPPC's newlib, has no ucontext)
 #if (defined(__PPC__) || defined(__powerpc__)) && !defined(__powerpc64__)
 #define RAC_CTX_PPC32 1
@@ -23,7 +24,7 @@
     !defined(RAC_CTX_FORCE_UCONTEXT)
 #define RAC_CTX_ASM 1
 #endif
-#if !defined(RAC_CTX_ASM) || (!defined(__ANDROID__) && !defined(__APPLE__) && !defined(__WIIU__))
+#if !defined(RAC_CTX_ASM) || (!defined(__ANDROID__) && !defined(__APPLE__) && !defined(__WIIU__) && !defined(__PROSPERO__))
 #define RAC_CTX_UCONTEXT 1
 #endif
 

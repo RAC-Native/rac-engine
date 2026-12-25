@@ -127,7 +127,11 @@ void unpack_plain(Vu1& vu, uint32_t vn, uint32_t vl, bool usn, uint32_t addr, ui
 
 #if defined(__GNUC__) && defined(__x86_64__)
 bool has_sse41() {
+#if defined(__PROSPERO__)  // (the PS5: one CPU, with AVX2; its SDK has no compiler-rt for __builtin_cpu_supports to read)
+    static const bool ok = true;
+#else
     static const bool ok = __builtin_cpu_supports("sse4.1");
+#endif
     return ok;
 }
 

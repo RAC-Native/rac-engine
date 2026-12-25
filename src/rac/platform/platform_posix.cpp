@@ -23,6 +23,9 @@
 #endif
 #include <dirent.h>
 #include <sched.h>
+#if defined(__PROSPERO__)
+#include <pthread_np.h>  // (the PS5, FreeBSD's names: pthread_set_name_np, pthread_getthreadid_np)
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -42,6 +45,9 @@ extern char** environ;
 #error "RAC_KNOB_COROUTINE is not set: the game's description gives it (docs/DESIGN.md section 3)"
 #endif
 #if RAC_KNOB_COROUTINE == 0
+#if defined(__PROSPERO__)
+#error "the PS5 needs RAC_KNOB_COROUTINE 1: its ucontext_t is not the one of the SDK's headers"
+#endif
 #include <ucontext.h>
 #elif RAC_KNOB_COROUTINE == 1
 #include <rac/platform/ctx_switch.h>
@@ -54,6 +60,9 @@ extern char** environ;
 
 #if !defined(MAP_STACK)
 #define MAP_STACK 0  // (macOS: no such flag; a plain anonymous mapping)
+#endif
+#if !defined(MAP_NORESERVE)
+#define MAP_NORESERVE 0  // (the PS5's headers, FreeBSD's: no such flag)
 #endif
 
 #if RAC_KNOB_COROUTINE == 1
@@ -253,6 +262,8 @@ void will_need(std::FILE* f, std::uint64_t offset, std::uint64_t bytes) {
     ra.ra_offset = static_cast<off_t>(offset);
     ra.ra_count = static_cast<int>(bytes > 0x7fffffffu ? 0x7fffffffu : bytes);
     fcntl(fileno(f), F_RDADVISE, &ra);
+#elif defined(__PROSPERO__)
+    (void)f, (void)offset, (void)bytes;  // (a hint only: the PS5's kernel is not asked for it)
 #else
     posix_fadvise(fileno(f), static_cast<off_t>(offset), static_cast<off_t>(bytes), POSIX_FADV_WILLNEED);
 #endif
@@ -286,6 +297,10 @@ std::filesystem::path config_dir() {
     if (const char* h = std::getenv("HOME"); h != nullptr && *h != 0)
         return std::filesystem::path(h) / "Library" / "Application Support" / RAC_GAME_APP_NAME;
     return {};
+#elif defined(__PROSPERO__)
+    // (the PS5: no home folder; <PREFIX>HOME=<dir>, else /data/<app>, which FTP reaches)
+    if (const char* h = std::getenv(RAC_ENV("HOME")); h != nullptr && *h != 0) return std::filesystem::path(h);
+    return std::filesystem::path("/data") / RAC_GAME_APP_NAME;
 #endif
     if (const char* x = std::getenv("XDG_CONFIG_HOME"); x != nullptr && *x != 0) return std::filesystem::path(x) / RAC_GAME_APP_NAME;
     if (const char* h = std::getenv("HOME"); h != nullptr && *h != 0) return std::filesystem::path(h) / ".config" / RAC_GAME_APP_NAME;
@@ -293,7 +308,7 @@ std::filesystem::path config_dir() {
 }
 
 std::filesystem::path data_dir() {
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__PROSPERO__)
     return config_dir();
 #endif
     if (const char* x = std::getenv("XDG_DATA_HOME"); x != nullptr && *x != 0) return std::string(x) + "/" RAC_GAME_APP_NAME;
@@ -308,6 +323,8 @@ std::filesystem::path executable_path() {
     uint32_t n = sizeof buf;
     if (_NSGetExecutablePath(buf, &n) != 0) return {};
     std::filesystem::path p = std::filesystem::canonical(buf, ec);
+#elif defined(__PROSPERO__)
+    std::filesystem::path p;  // (the PS5: a payload has no file, a title's is not the game's to read)
 #else
     std::filesystem::path p = std::filesystem::read_symlink("/proc/self/exe", ec);
 #endif
@@ -327,6 +344,12 @@ std::string system_language() {
 
 // ---- Processes and the environment ----
 
+#if defined(__PROSPERO__)
+// (the PS5 has no helper programs to start: the setup, the updater and Python run on the player's computer)
+int run_quiet(const std::vector<std::string>&) { return -1; }
+
+void launch_updater(const std::vector<std::string>&, const std::filesystem::path&) {}
+#else
 int run_quiet(const std::vector<std::string>& args) {
     std::vector<char*> argv;
     for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
@@ -353,6 +376,7 @@ void launch_updater(const std::vector<std::string>& args, const std::filesystem:
     argv.push_back(nullptr);
     ::execvp(argv[0], argv.data());
 }
+#endif
 
 std::string python_program() { return "python3"; }
 
@@ -375,6 +399,8 @@ std::uint64_t thread_id() {
     std::uint64_t t = 0;
     pthread_threadid_np(nullptr, &t);
     return t;
+#elif defined(__PROSPERO__)
+    return static_cast<std::uint64_t>(pthread_getthreadid_np());
 #else
     return static_cast<std::uint64_t>(syscall(SYS_gettid));
 #endif
@@ -390,6 +416,8 @@ std::uint64_t thread_id() {
 void set_thread_name(const char* name) {
 #if defined(__APPLE__)
     pthread_setname_np(name);  // (macOS: the calling thread's only)
+#elif defined(__PROSPERO__)
+    pthread_set_name_np(pthread_self(), name);
 #elif RAC_KNOB_THREAD_NAMES
     char n[16];
     std::snprintf(n, sizeof n, "%s", name);  // (Linux keeps 15 characters)
@@ -975,7 +1003,12 @@ bool memory_commit(void* base, std::size_t) { return base != nullptr; }
 
 void memory_discard(void* base, std::size_t from, std::size_t to) {
     if (base == nullptr || to <= from) return;
-#if defined(__APPLE__)
+#if defined(__PROSPERO__)
+    // (the PS5, FreeBSD's kernel: MADV_DONTNEED keeps a private page's bytes, where Linux gives zeros at the next touch, and
+    // zeros are what the callers want: mapped anew over them, else written)
+    if (mmap(static_cast<char*>(base) + from, to - from, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED)
+        std::memset(static_cast<char*>(base) + from, 0, to - from);
+#elif defined(__APPLE__)
     // (macOS: MADV_FREE keeps the old bytes until the system takes the pages; zeros are wanted: mapped anew over them)
     mmap(static_cast<char*>(base) + from, to - from, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0);
 #else
@@ -1018,6 +1051,9 @@ std::string self_exe(int argc, char** argv) {
 }  // namespace
 
 bool can_relaunch_self(int argc, char** argv) {
+#if defined(__PROSPERO__)
+    return (void)argc, (void)argv, false;  // (a title or a payload cannot start itself again by its file)
+#endif
     const std::string exe = self_exe(argc, argv);
     return !exe.empty() && ::access(exe.c_str(), X_OK) == 0;
 }
