@@ -45,6 +45,7 @@ class Setup:
         self.built_file = os.path.join(self.build, ".setup-built")
         self.iso = None  # (from the disc's step on)
         self.args = None
+        self.moved = []  # (move_removed_files)
 
     # ---- for the game's steps ----
 
@@ -219,7 +220,8 @@ class Setup:
 
     def move_removed_files(self):
         """In a folder without git: the files of an older version that a source zip unpacked over it leaves behind
-        (tools/removed-files.txt, when the game has one) moved to build/removed-files/."""
+        (tools/removed-files.txt, when the game has one) moved to build/removed-files/. A setup that fails puts them back: an
+        update then returns to that older version, which may need them (its updater does not know they went)."""
         try:
             with open(os.path.join(self.root, "tools", "removed-files.txt"), encoding="utf-8") as f:
                 paths = [l.strip() for l in f if l.strip() and not l.startswith("#")]
@@ -227,16 +229,22 @@ class Setup:
             return
         if self.engine_fetch.git_problem(self.root) is None:
             return
-        moved = 0
         for rel in paths:
             src = os.path.join(self.root, *rel.split("/"))
             if os.path.isfile(src):
                 dst = os.path.join(self.build, "removed-files", *rel.split("/"))
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 os.replace(src, dst)
-                moved += 1
-        if moved:
-            say(f"{moved} files of an older version moved to build/removed-files/")
+                self.moved.append((src, dst))
+        if self.moved:
+            say(f"{len(self.moved)} files of an older version moved to build/removed-files/")
+
+    def put_moved_files_back(self):
+        for src, dst in self.moved:
+            if os.path.isfile(dst) and not os.path.lexists(src):
+                os.makedirs(os.path.dirname(src), exist_ok=True)
+                os.replace(dst, src)
+        self.moved = []
 
     def windows_tools(self):
         """Windows, with setup.cmd's own tools (.toolchain): the script that installs them run again when it, or the packages the
@@ -336,11 +344,19 @@ class Setup:
             return 10 if due else 0
         if a.update:
             return Updater(self).run()
-        return self.work()
+        done = False
+        try:
+            code = self.work()
+            done = True
+            return code
+        finally:
+            if not done:
+                self.put_moved_files_back()
 
     def engine_step(self, total, builds=True):
         """The first step. `builds`: the run compiles something, so what a build needs is looked for."""
         step(1, total, "The engine and the tools")
+        self.windows_tools()  # (it may start this setup again: before anything is moved)
         self.move_removed_files()
         say(self.engine_fetch.check(self.root)[1])  # (tools/setup.py brought it up to date: engine_fetch.before_setup)
         pin = os.path.join(self.root, "tools", "check_engine_pin.py")
@@ -348,7 +364,6 @@ class Setup:
             r = subprocess.run([sys.executable, pin], cwd=self.root, capture_output=True, text=True)
             if r.returncode == 1:
                 warn(r.stderr.strip())
-        self.windows_tools()
         a = self.args
         self.gen_jobs = a.j or system.auto_jobs(self.game.get("gen_gb_per_job", 2.0))
         self.build_jobs = a.j or system.auto_jobs(self.game.get("build_gb_per_job", 3.0))
