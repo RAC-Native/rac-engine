@@ -5,6 +5,15 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## Next
+
+- **net**: the relay (`rac-net-server --relay`) no longer tells a guest where another guest is: it introduces only the host and a
+  guest, the two that talk directly. Nothing changes for players, of older versions too; whoever runs a relay rebuilds it.
+  docs/online.md 9.15.
+- **water**: rings far away on the water stay visible at a flat angle (`rac/look/water_glsl.h`; up to two more texture reads where a pixel
+  covers over 0.05 units of water). With no waves the picture is as before. The waves' step is faster, with the same numbers.
+  **A game that uses the waves has to change**: `Waves::near` is now `Waves::touches`, because `windows.h` defines `near` away.
+
 ## 0.1.29 (2026-12-25)
 
 0.1.27's network fixes brought back into dev, Direct3D 12's faster draws, the look's leather, glass and shared material slots,
@@ -28,12 +37,6 @@ tests only.
 - **look**: `share_slots` (material_table.h): surfaces with the same type and numbers share one slot of the materials' table, so a
   level's limit is 254 different looks, no more 254 lines. A game takes it up on its own: its `list` goes to `fill_material_table`,
   its `slot` to the draws. Nothing changes for one that does not. `same_look` (look.h).
-- **net**: the relay (`rac-net-server --relay`) no longer tells a guest where another guest is: it introduces only the host and a
-  guest, the two that talk directly. Nothing changes for players, of older versions too; whoever runs a relay rebuilds it.
-  docs/online.md 9.15.
-- **water**: rings far away on the water stay visible at a flat angle (`rac/look/water_glsl.h`; up to two more texture reads where a pixel
-  covers over 0.05 units of water). With no waves the picture is as before. The waves' step is faster, with the same numbers.
-  **A game that uses the waves has to change**: `Waves::near` is now `Waves::touches`, because `windows.h` defines `near` away.
 
 ## 0.1.28 (2026-12-25)
 
