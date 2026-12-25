@@ -77,6 +77,18 @@ int list(const borrow::LevelDisc& disc, int level, const char* only) {
     return 0;
 }
 
+// A texture with fewer mips than its record says: the first one missing, and what gs_ram's table has at its page
+std::string lacking(const formats::LevelCore& core, const formats::TextureRecord& r, const formats::Texture& t) {
+    std::string s = std::to_string(r.width) + " x " + std::to_string(r.height) + ", " + std::to_string(t.mips.size()) + " mips of " + std::to_string(r.levels);
+    if (t.mips.size() < 2) return s + "\n";
+    const std::size_t page = t.mips.size() == 2 ? r.mip2 : r.word3_hi;
+    s += "; the next at page " + std::to_string(page) + ", where the table has";
+    bool any = false;
+    for (const formats::GsRamEntry& e : core.gs_ram_table)
+        if (e.offset == page * 256) any = true, s += " " + std::to_string(e.width) + " x " + std::to_string(e.height) + " (format " + std::to_string(e.psm) + ")";
+    return s + (any ? "\n" : " nothing\n");
+}
+
 int check(const borrow::LevelDisc& disc, const char* folder) {
     int bad = 0;
     std::printf("disc %s\n", disc.print().c_str());
@@ -89,22 +101,28 @@ int check(const borrow::LevelDisc& disc, const char* folder) {
             continue;
         }
         std::printf("level %d:", level);
+        std::string lines;  // (each one that is wrong)
         for (int k = 0; k < static_cast<int>(TextureKind::Count); ++k) {
-            std::size_t good = 0, elsewhere = 0, wrong = 0;
+            std::size_t good = 0, elsewhere = 0, wrong = 0, fewer = 0;
             const auto& table = core.textures[static_cast<std::size_t>(k)];
-            std::string first;
             for (std::size_t i = 0; i < table.size(); ++i) {
                 formats::Texture t;
                 if (!decode(core, static_cast<TextureKind>(k), i, t, error)) {
-                    if (wrong++ == 0) first = std::to_string(i) + ": " + error;
+                    ++wrong;
+                    lines += "  " + borrow::to_string({disc.game(), level, static_cast<TextureKind>(k), static_cast<std::uint32_t>(i)}) + ": " + error + "\n";
                 } else {
                     ++(t.mips.empty() ? elsewhere : good);
+                    if (k < static_cast<int>(TextureKind::Particle) && !t.mips.empty() && t.mips.size() != table[i].levels) {
+                        ++fewer;
+                        lines += "  " + borrow::to_string({disc.game(), level, static_cast<TextureKind>(k), static_cast<std::uint32_t>(i)}) + ": " + lacking(core, table[i], t);
+                    }
                 }
             }
             std::printf(" %s %zu", formats::texture_kind_name(static_cast<TextureKind>(k)), good);
             if (elsewhere != 0) std::printf(" (%zu elsewhere)", elsewhere);
-            if (wrong != 0) std::printf(" (%zu WRONG, first %s)", wrong, first.c_str());
-            bad += wrong != 0;
+            if (wrong != 0) std::printf(" (%zu WRONG)", wrong);
+            if (fewer != 0) std::printf(" (%zu WITHOUT ALL THEIR MIPS)", fewer);
+            bad += wrong != 0 || fewer != 0;
         }
         if (folder != nullptr) {
             const std::string file = std::string(folder) + "/level" + std::to_string(level) + "/textures.mrpt";
@@ -114,24 +132,24 @@ int check(const borrow::LevelDisc& disc, const char* folder) {
                 std::printf("  %s", error.c_str());
                 ++bad;
             } else {
-                std::size_t same = 0, compared = 0, other = 0, unlike = 0;
-                std::string first;
+                std::size_t same = 0, compared = 0, other = 0;
+                std::string unlike;
                 for (const formats::Texture& o : theirs) {
                     formats::Texture t;
                     if (o.index >= table.size() || o.mips.empty() || !decode(core, TextureKind::Moby, o.index, t, error) || t.mips.empty()) continue;
                     ++compared;
                     const std::size_t n = std::min(t.mips.size(), o.mips.size());
-                    same += t.width == o.width && t.height == o.height && t.palette == o.palette && std::equal(t.mips.begin(), t.mips.begin() + static_cast<std::ptrdiff_t>(n), o.mips.begin());
+                    const bool equal = t.width == o.width && t.height == o.height && t.palette == o.palette && std::equal(t.mips.begin(), t.mips.begin() + static_cast<std::ptrdiff_t>(n), o.mips.begin());
+                    same += equal;
+                    if (!equal) unlike += " " + std::to_string(o.index);
                     other += t.mips.size() != o.mips.size();
-                    if (t.mips.size() != table[o.index].levels && unlike++ == 0)
-                        first = std::to_string(o.index) + ": " + std::to_string(t.mips.size()) + " here, " + std::to_string(table[o.index].levels) + " in its record, " + std::to_string(o.mips.size()) + " in the setup's";
                 }
                 std::printf("  against the setup's: %zu of %zu the same, %zu with another number of mips", same, compared, other);
-                if (unlike != 0) std::printf(", %zu WITHOUT ALL ITS RECORD'S (first %s)", unlike, first.c_str());
-                bad += same != compared || compared == 0 || unlike != 0;
+                if (!unlike.empty()) std::printf("; UNLIKE:%s", unlike.c_str());
+                bad += same != compared || compared == 0;
             }
         }
-        std::printf("\n");
+        std::printf("\n%s", lines.c_str());
     }
     std::printf(bad == 0 ? "all read\n" : "%d WRONG\n", bad);
     return bad == 0 ? 0 : 1;

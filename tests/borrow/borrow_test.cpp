@@ -70,7 +70,7 @@ Bytes packed(const Bytes& b) {
 
 // A level's data file: a head of pairs, then the index, gs_ram (a palette, the third and fourth mips) and core_data (the texels), at that game's pairs.
 // Its moby textures: 0 the picture with three mips, 1 one whose texels are in another level, 2 one whose record is wrong,
-// 3 the picture with four, as many of the first game's have
+// 3 the picture with four, as many of the first game's have, 4 the same with a fourth mip gs_ram's table does not list
 Bytes level_file(std::uint32_t index_pair, std::uint32_t gs_pair, std::uint32_t data_pair, unsigned seed, formats::TexelOrder order) {
     Bytes data;
     for (const auto& [w, h] : {std::pair(kW, kH), std::pair(kW / 2, kH / 2)}) {
@@ -86,7 +86,9 @@ Bytes level_file(std::uint32_t index_pair, std::uint32_t gs_pair, std::uint32_t 
     gs.resize(1024 + 256);
     const Bytes mip3 = picture(kW / 8, kH / 8, seed);
     gs.insert(gs.end(), mip3.begin(), mip3.end());
-    Bytes index(0x140);
+    gs.resize(1024 + 512);
+    gs.insert(gs.end(), mip3.begin(), mip3.end());
+    Bytes index(0x150);
     put32(index, 0x00, 2);  // gs_ram's table: the two mips
     put32(index, 0x04, 0xc0);
     put32(index, 0xc0, 0x13);
@@ -95,7 +97,7 @@ Bytes level_file(std::uint32_t index_pair, std::uint32_t gs_pair, std::uint32_t 
     put32(index, 0xd0, 0x13);
     put32(index, 0xd4, kW / 8 | (kH / 8) << 16);
     put32(index, 0xd8, 1024 + 256);
-    put32(index, 0x38, 4);  // the moby textures: texels, size, mips (and the palette's page, 0), the later mips' pages
+    put32(index, 0x38, 5);  // the moby textures: texels, size, mips (and the palette's page, 0), the later mips' pages
     put32(index, 0x3c, 0xe0);
     const auto texture = [&](std::size_t i, std::uint32_t texels, std::uint32_t mips, std::uint32_t pages) {
         const std::size_t at = 0xe0 + 16 * i;
@@ -108,6 +110,7 @@ Bytes level_file(std::uint32_t index_pair, std::uint32_t gs_pair, std::uint32_t 
     texture(1, 0, 0, 0xffffffff);
     texture(2, 0x7fffff00, 1, 0xffffffff);
     texture(3, 0, 4, 0x00050004);
+    texture(4, 0, 4, 0x00060004);
     put32(index, 0x88, static_cast<std::uint32_t>(wad.size()));
     put32(index, 0x8c, static_cast<std::uint32_t>(data.size()));
     Bytes file(0x80);
@@ -238,12 +241,15 @@ int main(int argc, char** argv) {
         const bool open = disc.open(m.game, std::as_bytes(std::span(d.bytes())), error);
         check(open && disc.levels() == std::vector<int>{kLevel}, name + ": its levels" + (open ? "" : " (" + error + ")"));
         const bool read = disc.read_core(kLevel, core, error);
-        check(read && core.textures[1].size() == 4, name + ": a level's core" + (read ? "" : " (" + error + ")"));
+        check(read && core.textures[1].size() == 5, name + ": a level's core" + (read ? "" : " (" + error + ")"));
         check(read && formats::decode_texture(core, core.textures[1][0], t, error) && is_picture(t, 1), name + ": its texture, three mips");
         if (print.empty()) print = borrow::print(t);
         formats::Texture four;
         check(read && formats::decode_texture(core, core.textures[1][3], four, error) && four.mips.size() == 4 && four.mips[2] == t.mips[2] && four.mips[3] == picture(kW / 8, kH / 8, 1),
               name + ": one with four mips");
+        check(read && formats::decode_texture(core, core.textures[1][4], four, error) && four.mips.size() == (m.game == Game::kRac1 ? 4u : 3u) &&
+                  (m.game != Game::kRac1 || four.mips[3] == picture(kW / 8, kH / 8, 1)),
+              name + ": a mip the table does not list" + (m.game == Game::kRac1 ? ", read at its page" : ", left out"));
         t.index = 40;
         check(borrow::print(t) == print, name + ": the same print as the other games' copies, whatever its number");
         check(!disc.read_core(kLevel + 1, core, error) && error.find("not on this disc") != std::string::npos, name + ": a level it does not have");

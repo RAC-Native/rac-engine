@@ -1,6 +1,7 @@
 // See level_core.h. After rac2-native-game's src/formats/level_core.cpp.
 #include <rac/formats/level_core.h>
 
+#include <algorithm>
 #include <cstring>
 
 namespace rac::formats {
@@ -135,11 +136,10 @@ bool decode_texture(const LevelCore& core, const TextureRecord& t, Texture& out,
     const std::uint16_t pages[] = {t.mip2, t.word3_hi};
     for (std::uint32_t m = 2; m < t.levels && out.mips.size() == m; ++m) {
         const std::size_t off = static_cast<std::size_t>(pages[m - 2]) * 256, mw = w >> m, mh = h >> m;
-        for (const GsRamEntry& e : core.gs_ram_table) {
-            if (e.offset != off || e.psm != 0x13 || e.width != mw || e.height != mh || off + mw * mh > core.gs_ram.size()) continue;
-            out.mips.emplace_back(core.gs_ram.data() + off, core.gs_ram.data() + off + mw * mh);
-            break;
-        }
+        if (mw == 0 || mh == 0 || off + mw * mh > core.gs_ram.size()) break;
+        const bool listed = std::any_of(core.gs_ram_table.begin(), core.gs_ram_table.end(),
+                                        [&](const GsRamEntry& e) { return e.offset == off && e.psm == 0x13 && e.width == mw && e.height == mh; });
+        if (listed || (core.mips_by_page && off != 0)) out.mips.emplace_back(core.gs_ram.data() + off, core.gs_ram.data() + off + mw * mh);
     }
     return true;
 }
