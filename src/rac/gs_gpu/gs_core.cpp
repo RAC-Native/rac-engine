@@ -277,6 +277,8 @@ public:
         ao_mode_.store(std::clamp(mode, 0, 6), std::memory_order_relaxed);
         ao_intensity_.store(std::clamp(intensity, 0, 200), std::memory_order_relaxed);
     }
+    void set_sun_rays(int level) override { rays_.store(std::clamp(level, 0, look::kRaysSteps), std::memory_order_relaxed); }
+    void set_sun_shadows(int level) override { shadows_.store(std::clamp(level, 0, 3), std::memory_order_relaxed); }
     void set_output_size(int w, int h) override {
         if (w > 0 && h > 0) want_out_.store(static_cast<std::uint32_t>(std::min(w, 8192)) | static_cast<std::uint32_t>(std::min(h, 8192)) << 16);
     }
@@ -478,12 +480,36 @@ private:
         bool ao_due = false;
         bool ao_done = false;  // (applied this vsync: once -- the game reads its 3D more than once, its 3D drawn on in between)
         float ao_cx = 256.0f, ao_cy = 224.0f;
+        bool look_due = false;  // (the sun's rays: owed to its 3D by the frame's mark, look_mark)
+        LookView look;
     };
     // (the ambient occlusion: set_ambient_occlusion's; applied over a target's 3D once it is done -- before the first primitive
     // drawn into it that is not the 3D's, before it is read, before it is shown)
     std::atomic<int> ao_mode_{0}, ao_intensity_{75};
     void mrp_ao(MrpTarget& t);
     void mrp_ao_owed(MrpTarget& t, const gs::DrawState& s);
+    // (the look on a target whose 3D is over: its occlusion, then the sun's rays)
+    void mrp_look(MrpTarget& t) {
+        if (t.ao_due) mrp_ao(t);
+        if (t.look_due) mrp_rays(t);
+    }
+    // (the sun's rays and shadows, docs/graphics.md: set_sun_rays's, set_sun_shadows's; the frame's view and sun by its mark)
+    std::atomic<int> rays_{0}, shadows_{0};
+    int rays_level() const {
+        static const int env = std::getenv(RAC_ENV("SUN_RAYS")) != nullptr ? std::clamp(std::atoi(std::getenv(RAC_ENV("SUN_RAYS"))), 0, 3) : -1;
+        return !caps_.rays ? 0 : env >= 0 ? env : rays_.load(std::memory_order_relaxed);
+    }
+    int shadows_level() const {
+        static const int env = std::getenv(RAC_ENV("SUN_SHADOWS")) != nullptr ? std::clamp(std::atoi(std::getenv(RAC_ENV("SUN_SHADOWS"))), 0, 3) : -1;
+        return !caps_.shadows ? 0 : env >= 0 ? env : shadows_.load(std::memory_order_relaxed);
+    }
+    look::CascadeFit sun_fit_;
+    std::uint64_t look_marked_ = 0;  // (the vsync of the last mark: without one the casters noted are dropped)
+    float mrp_sky_d_ = 1e-7f;        // (the depth the sky was last drawn at)
+    void look_mark(const gs::Primitive& p);
+    bool look_region(const MrpTarget& t, const LookView& v, GsLookView& out);
+    void mrp_shadows(MrpTarget& t, const LookView& v);
+    void mrp_rays(MrpTarget& t);
     void draw_scene(gs::Gs& gs, const gs::Primitive& p);
     // (the MRP's 2D: an in-place pass -- a frame read and written back by sprites in strips -- reads the frame as it was when
     // the pass began, not as its strips have left it: the last such pass's state and target, 0 / null after any other draw)
@@ -1481,6 +1507,95 @@ void GsCore::mrp_ao(MrpTarget& t) {
     pass_outside(0, nullptr);
 }
 
+// ---- the sun's shadows and rays (docs/graphics.md) ----
+
+// The frame's mark: its solid 3D is drawn, its effects are not
+void GsCore::look_mark(const gs::Primitive& p) {
+    flush_batch();
+    look_marked_ = vsyncs_;
+    LookView v;
+    auto it = mrp_targets_.find(bits(p.st.frame, 0, 9) * 32);
+    const int shadows = shadows_level(), rays = rays_level();
+    if (!mrp_ || (shadows == 0 && rays == 0) || it == mrp_targets_.end() || it->second.rt == nullptr || !it->second.drawn ||
+        !hooks().look_view(p.group & ~kLookMark, v)) {
+        dev_->casters_forget();
+        return;
+    }
+    MrpTarget& t = it->second;
+    t.ao_cx = 2048.0f - static_cast<float>(bits(p.st.xyoffset, 0, 16)) / 16.0f;
+    t.ao_cy = 2048.0f - static_cast<float>(bits(p.st.xyoffset, 32, 16)) / 16.0f;
+    if (shadows != 0) mrp_shadows(t, v);
+    dev_->casters_forget();
+    t.look = v;
+    t.look_due = rays != 0 && v.weight > 0.0f;
+}
+
+bool GsCore::look_region(const MrpTarget& t, const LookView& v, GsLookView& out) {
+    const float tx = v.tan_x > 0.0f ? v.tan_x : hooks().view_tan_x(), ty = v.tan_y > 0.0f ? v.tan_y : hooks().view_tan_y();
+    if (t.rt == nullptr || t.depth == nullptr || !(tx > 0.0f) || !(ty > 0.0f)) return false;
+    const Rt& r = *t.rt;
+    // (the projection and the distances' unit: mrp_ao's)
+    out.w = r.color->w;
+    out.h = std::min(r.color->h, static_cast<std::uint32_t>(std::ceil(static_cast<float>(r.rows) * r.sy)));
+    out.cx = t.ao_cx * r.sx, out.cy = t.ao_cy * r.sy;
+    out.fx = 256.0f * r.sx / tx, out.fy = 0.5f * static_cast<float>(r.rows) * r.sy / ty;
+    out.depth = kMrpDepth / 16.0f;
+    out.sky = mrp_sky_d_ * 1.02f;
+    std::copy(v.right, v.right + 3, out.right), std::copy(v.down, v.down + 3, out.down);
+    std::copy(v.ahead, v.ahead + 3, out.ahead), std::copy(v.eye, v.eye + 3, out.eye);
+    return out.w >= 8 && out.h >= 8;
+}
+
+void GsCore::mrp_shadows(MrpTarget& t, const LookView& v) {
+    GsShadows s;
+    if (!(v.weight > 0.02f) || !(v.shadows > 0.0f) || !look_region(t, v, s.view)) return;
+    look::CascadeOptions o;
+    const int level = shadows_level();
+    o.texels = level >= 3 ? 3072 : level == 2 ? 2048 : 1024;  // (three of a size: an array image)
+    o.keep = false;           // (what casts is the frame's own draws: every map drawn again every frame)
+    look::CascadeView c;
+    const auto vec = [](const float* p, float k) { return scene::Vec3{p[0] * k, p[1] * k, p[2] * k}; };
+    c.eye = vec(v.eye, 1), c.right = vec(v.right, 1), c.up = vec(v.down, -1), c.ahead = vec(v.ahead, 1);
+    c.tan_x = 0.5f * static_cast<float>(s.view.w) / s.view.fx, c.tan_y = 0.5f * static_cast<float>(s.view.h) / s.view.fy;
+    s.to = vec(v.to, 1);
+    sun_fit_.fit(c, s.to, o);
+    std::copy(std::begin(sun_fit_.at), std::end(sun_fit_.at), std::begin(s.at));
+    s.texels = o.texels;
+    s.weight = std::min(v.weight, 1.0f), s.strength = v.shadows, s.away = v.away;
+    std::copy(v.key, v.key + 3, s.key);
+    s.fog_near = v.fog_near, s.fog_far = v.fog_far, s.clear_near = v.clear_near, s.clear_far = v.clear_far;
+    Rt& r = *t.rt;
+    end_rendering();
+    pass_outside(3, &r);
+    if (dev_->sun_shadows(r.color, t.depth, s)) r.copy_valid = false;
+    pass_outside(0, nullptr);
+}
+
+void GsCore::mrp_rays(MrpTarget& t) {
+    t.look_due = false;
+    const LookView& v = t.look;
+    GsRays g;
+    look::RaysIn in;
+    in.level = rays_level();
+    if (in.level == 0 || !look_region(t, v, g.view)) return;
+    // (the sun's place on the picture, 0 .. 1 from its top left)
+    const auto along = [&](const float* a) { return a[0] * v.to[0] + a[1] * v.to[1] + a[2] * v.to[2]; };
+    const float z = along(v.ahead), w = static_cast<float>(g.view.w), h = static_cast<float>(g.view.h);
+    in.clip[0] = 2.0f * (g.view.cx * z + g.view.fx * along(v.right)) / w - z;
+    in.clip[1] = 2.0f * (g.view.cy * z + g.view.fy * along(v.down)) / h - z;
+    in.clip[3] = z;
+    std::copy(v.key, v.key + 3, in.key);
+    in.weight = v.weight, in.strength = v.rays;
+    in.w = static_cast<int>(g.view.w), in.h = static_cast<int>(g.view.h);
+    if (!look::rays_pass(in, g.pass)) return;
+    Rt& r = *t.rt;
+    flush_batch();
+    end_rendering();
+    pass_outside(3, &r);
+    if (dev_->sun_rays(r.color, t.depth, g)) r.copy_valid = false;
+    pass_outside(0, nullptr);
+}
+
 // (the MRP's frame) the target for the frame buffer `like` is: made as large; cleared at its first draw after it was shown. The GS
 // clears nothing by itself: with `keep`, that draw blends over the frame as it was (a fade over a scene no longer drawn), its colour
 // is kept and only its depth cleared
@@ -1573,6 +1688,8 @@ Rt* GsCore::mrp_target(const Rt& like, bool keep) {
     }
     t.rt->rows = std::max(t.rt->rows, like.rows);
     if (t.shown) {  // (its picture shown: the next frame's from clear)
+        t.look_due = false;
+        dev_->casters_forget();  // (what was drawn after the last frame's mark casts nothing in this one)
         // (RAC2_MRP_CLEAR_OUTSIDE, 1 by default; 0 as before: only when this target is the one drawn) the clears outside any rendering
         // -- with another target being drawn they were recorded inside its rendering instance, which Vulkan does not allow (the
         // validation layer's VUID-vkCmdClearColorImage-renderpass; docs/mrp-performance.md, the ninth round). The next draw begins
@@ -3106,6 +3223,7 @@ void GsCore::mrp_ao_owed(MrpTarget& t, const gs::DrawState& s) {
 
 // A scene of the game's own (gs_hooks.h's kScene), into the MRP's target of its frame buffer
 void GsCore::draw_scene(gs::Gs& gs, const gs::Primitive& p) {
+    if ((p.group & kLookMark) != 0) return look_mark(p);
     SceneTarget t;
     t.device = dev_->scene_device();
     if (t.device == nullptr) return;
@@ -3302,8 +3420,8 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         MrpTarget& mt = mrp_targets_[fbp];
         if (mrp_3d) {
             mrp_ao_owed(mt, s);
-        } else if (mt.ao_due && !(bits(s.test, 16, 1) != 0 && (bits(s.test, 17, 2) >= 2 || bits(s.zbuf, 32, 1) == 0))) {
-            mrp_ao(mt);
+        } else if ((mt.ao_due || mt.look_due) && !(bits(s.test, 16, 1) != 0 && (bits(s.test, 17, 2) >= 2 || bits(s.zbuf, 32, 1) == 0))) {
+            mrp_look(mt);
         }
 #if RAC_GS_GPU_MRP
         if (tie && tie_of(p)->t->moby && tie_of(p)->num != 0) {
@@ -3353,7 +3471,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         const bool absent = p.tex != nullptr && p.tex->absent;
         Rt* src = p.clip || ztex_ != nullptr || absent ? nullptr : mrp_source(rt_at(tbp * 256));
         if (src != nullptr && src->sx > 0)  // (an MRP target read: its ambient occlusion first)
-            if (auto at = mrp_targets_.find(src->fbp); at != mrp_targets_.end() && at->second.rt.get() == src && at->second.ao_due) mrp_ao(at->second);
+            if (auto at = mrp_targets_.find(src->fbp); at != mrp_targets_.end() && at->second.rt.get() == src) mrp_look(at->second);
         // (a texture the replica left to the frame -- p.tex_frame, rc_gpu.cpp's tex_frame --: read from the target's image even in rows
         // the GPU did not draw, which hold the memory's bytes, mem_)
         // (extras, for now: GS behaviour, docs/gs.md 6.1) a mipmapped primitive with its levels: the GS picks a level per pixel, so
@@ -4038,7 +4156,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     if (p.clip) {
         k.cmp = kGsAlways;
         k.dwrite = zte && !zmsk && mrp_zfit_ ? 1u : 0u;
-        if (k.dwrite != 0u) sky_depth = std::clamp(static_cast<float>((0.0 - mrp_za_) * kMrpDepth / mrp_zb_), 0.0f, 1.0f);
+        if (k.dwrite != 0u) sky_depth = std::clamp(static_cast<float>((0.0 - mrp_za_) * kMrpDepth / mrp_zb_), 0.0f, 1.0f), mrp_sky_d_ = std::max(sky_depth, 1e-7f);
     }
     // (testing, RAC2_MRP_PROGS=1: every 600 vsyncs, per VU1 program and records, the 3D's primitives, their depth test and write,
     // and how far their Q is from what their GS Z says through the tfrags' fit -- a program with another projection stands out)
@@ -4364,6 +4482,10 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                         ((k.push.flags & 1u) == 0 || (k.push.toff[2] == kOne && k.push.toff[3] == kOne));
     k.pipe = pkey | ez | (simple ? kGsPipeSimple : 0u) | (mask1 << 13);
     if (two && simple) k2.pipe |= kGsPipeSimple;  // (AFAIL's other half: the same texture)
+
+    // (what casts the sun's shadows: the solid 3D -- its first half only, where the alpha test has two)
+    if (mrp_3d && !p.clip && k.dwrite != 0u && k.cmp != kGsAlways && k.cmp != kGsNever && !fetch && !dstread && (k.pad >> 2) == 0 && shadows_level() != 0)
+        k.pipe |= kGsPipeCast;
 
     static const bool no_cover = std::getenv(RAC_ENV("NO_COVER")) != nullptr;  // (testing)
     // (a tie's strips whose pixels must be checked against the batch's -- cover: their triangles made here for the coverage, drawn
@@ -4952,7 +5074,7 @@ void GsCore::store(gs::Gs& gs, std::uint32_t bp, std::uint32_t bw, std::uint32_t
         if (auto it = mrp_targets_.find(rt->fbp); it != mrp_targets_.end() && it->second.rt.get() == rt) mt = &it->second;
     const bool preserve = mt || (!mrp_ && scale_ > 1 && hooks().preserve_scaled_store(rt->fbp));
     if (preserve) {
-        if (mt && mt->ao_due) mrp_ao(*mt);
+        if (mt) mrp_look(*mt);
         flush_batch();
         end_rendering();
         apply_pending(gs, *rt);
@@ -5085,6 +5207,7 @@ void GsCore::rescale(gs::Gs& gs, int n) {
 
 void GsCore::vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* capture) {
     ++vsyncs_;
+    if (vsyncs_ - look_marked_ == 8) dev_->casters_forget();  // (no frame marked any more)
     pp_end();
     flush_batch();
     end_rendering();
@@ -5159,7 +5282,7 @@ void GsCore::vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* capt
                 ++st_mrp_again_;
             } else if (rt != nullptr) {
                 apply_pending(gs, *rt);
-                if (mrp_shown != nullptr && mrp_shown->ao_due) mrp_ao(*mrp_shown);
+                if (mrp_shown != nullptr) mrp_look(*mrp_shown);
                 if (mrp_shown != nullptr) apply_pending(gs, *mrp_shown->rt);
                 // the picture's size: the replica's; the MRP's (its shown target's scale, or the scale its next ones take)
                 const float px = mrp_shown != nullptr ? mrp_shown->rt->sx : mrp_sx_ > 0 ? mrp_sx_ : static_cast<float>(scale_);
