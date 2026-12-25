@@ -54,6 +54,7 @@ constexpr uint32_t kRtvHeapSize = 4096;
 constexpr uint32_t kDsvHeapSize = 1024;
 constexpr uint32_t kScratchViews = 64;        // (render target / depth views used once, at record time)
 constexpr uint64_t kUploadRingSize = 96ull << 20;  // (the per-frame data: vertices, uniforms, uploads)
+constexpr uint64_t kSpillSize = 8ull << 20;        // (at least, each buffer of a frame's data past the ring's end)
 constexpr uint64_t kBatchChunk = 8ull << 20;
 constexpr uint64_t kBatchMaxBytes = 128ull << 20;
 constexpr uint32_t kSwapBuffers = 3;
@@ -206,6 +207,9 @@ struct Ctx {
 
     Res* ring = nullptr;
     FencedRing up_ring;
+    Res* spill = nullptr;  // (a frame's data when the ring is full: buffers of their own, kept until the frame is submitted)
+    uint64_t spill_used = 0;
+    std::vector<Res*> spills;
     std::deque<std::pair<uint64_t, std::function<void()>>> dead;
     std::vector<Fixup> fixups;
     std::vector<D3D12_RESOURCE_BARRIER> barriers;
@@ -216,6 +220,7 @@ struct Ctx {
     bool scaled_active = false;
     std::vector<Slot> stack;
     bool rendering = false;
+    uint64_t target_held_at = 0;  // (state_changes() when the target's images were in their states)
     uint64_t pass_id = 1;  // (render_pass_id: one more each time the target is set on the list)
     int vp[4] = {0, 0, 1, 1};
     float vp_min = 0.0f, vp_max = 1.0f;
@@ -363,11 +368,12 @@ void run_completed() {
 }
 
 // the queue's work so far signalled: its value (the rings' parts and the deferred destroys wait for it)
-uint64_t signal() {
+// (`frame_goes_on`: submitted in a frame's middle. What the frame wrote in the upload ring is still drawn from until its end)
+uint64_t signal(bool frame_goes_on = false) {
     const uint64_t v = g->fence_next++;
     check_removed(g->queue->Signal(g->fence, v), "Signal");
     g->srv_ring.mark(v);
-    g->up_ring.mark(v);
+    if (!frame_goes_on) g->up_ring.mark(v);
     return v;
 }
 
@@ -729,7 +735,10 @@ D3D12_RESOURCE_STATES target_state(D3D12_RESOURCE_STATES cur, D3D12_RESOURCE_STA
     return s;
 }
 
+uint64_t g_state_changes = 1, g_ring_waits = 0, g_ring_spills = 0;
+
 void barrier(Res* r, UINT sub, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {
+    ++g_state_changes;
     D3D12_RESOURCE_BARRIER b{};
     b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     b.Transition.pResource = r->r;
@@ -739,6 +748,10 @@ void barrier(Res* r, UINT sub, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STAT
     g->barriers.push_back(b);
 }
 }  // namespace
+
+uint64_t state_changes() { return g_state_changes; }
+uint64_t ring_waits() { return g_ring_waits; }
+uint64_t ring_spills() { return g_ring_spills; }
 
 // The states: a resource whose subresources are all in one state (`uniform`, the state in st[0]) is checked and moved whole, in
 // one barrier; the first use of one of its subresources alone gives each its own entry, until a whole use brings them together
@@ -799,6 +812,7 @@ void alloc_descriptors(uint32_t n, D3D12_CPU_DESCRIPTOR_HANDLE* cpu, D3D12_GPU_D
     uint64_t at = g->srv_ring.alloc(n, 1);
     if (at == ~0ull) {  // (the ring full: the work so far submitted and waited for)
         log_once("srv-ring-full", "the descriptor ring was full: the frame's work so far waited for");
+        ++g_ring_waits;
         vk::d3d12::flush_cmd();
         if (!g->in_frame) batch_submit(true);
         wait_value(g->fence_next - 1);
@@ -828,6 +842,7 @@ D3D12_GPU_DESCRIPTOR_HANDLE sampler_table(const std::vector<Sampler*>& samps) {
             log_once("samp-heap-full", "the sampler heap is full: tables reused from its start");
             g->samp_tables = 0;
             g->samp_cache.clear();
+            sampler_tables_moved();
         }
         start = g->samp_tables;
         g->samp_tables += static_cast<uint32_t>(key.size());
@@ -966,6 +981,7 @@ void begin_rendering(const RenderTarget& rt, bool clear_color, const float rgba[
                      uint32_t stencil_val) {
     ID3D12GraphicsCommandList4* l = g->flist;
     target_states(l, rt);
+    g->target_held_at = 0;
     flush_barriers(l);
     D3D12_CPU_DESCRIPTOR_HANDLE rtv{}, dsv{};
     View* c = rt.color_view != VK_NULL_HANDLE ? view_of(rt.color_view) : nullptr;
@@ -1312,8 +1328,11 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
     IDXGIAdapter1* const wanted = want_found ? list.front() : nullptr;
 #endif
     std::string why_not;
+    // (the GPU asked for that cannot run this renderer: no other one is taken in its place. The game starts Vulkan, which has the same
+    // choice and may well run there)
+    bool choice_refused = false;
     for (IDXGIAdapter1* a : list) {
-        if (g->dev != nullptr) {
+        if (g->dev != nullptr || choice_refused) {
             a->Release();
             continue;
         }
@@ -1321,17 +1340,27 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
         a->GetDesc1(&ad);
         const std::string name_text = adapter_text(ad);
         const char* name = name_text.c_str();
+#if RAC_KNOB_VK_GPU_CHOICE
+        const bool asked_for = a == wanted;
+#else
+        const bool asked_for = false;
+#endif
         ID3D12Device5* dev = nullptr;
         if (FAILED(D3D12CreateDevice(a, D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&dev)))) {
             std::printf("[d3d12] %s: no Direct3D 12 at feature level 12_0\n", name);
+            if (asked_for) {
+                why_not = name_text + ", the graphics device chosen, has no Direct3D 12 at feature level 12_0";
+                choice_refused = true;
+            }
             a->Release();
             continue;
         }
         std::string miss = check_device(dev);
-        const bool fake = fake_failure("device");
+        const bool fake = fake_failure("device") || (asked_for && fake_failure("chosen"));
         if (fake || !miss.empty()) {
-            std::printf("[d3d12] %s cannot run the Direct3D 12 renderer: %s%s\n", name, fake ? "" : "missing ", fake ? RAC_ENV("D3D12_FAIL") "=device, a test" : miss.c_str());
-            why_not = fake ? "no device taken (" RAC_ENV("D3D12_FAIL") "=device, a test)" : std::string(name) + " lacks " + miss;
+            std::printf("[d3d12] %s cannot run the Direct3D 12 renderer: %s%s\n", name, fake ? "" : "missing ", fake ? RAC_ENV("D3D12_FAIL") ", a test" : miss.c_str());
+            why_not = fake ? "no device taken (" RAC_ENV("D3D12_FAIL") ", a test)" : name_text + (asked_for ? ", the graphics device chosen, lacks " : " lacks ") + miss;
+            choice_refused = asked_for;
             dev->Release();
             a->Release();
             continue;
@@ -1353,7 +1382,6 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
 #if RAC_KNOB_VK_GPU_CHOICE
     if (want.empty()) std::fprintf(stderr, "[gpu] Automatic (the high-performance one first): %s\n", g->adapter_name.c_str());
     else if (!want_found) std::fprintf(stderr, "[gpu] '%s' not found (not connected), Automatic instead: %s\n", want.c_str(), g->adapter_name.c_str());
-    else if (g->adapter != wanted) std::fprintf(stderr, "[gpu] '%s' cannot run the Direct3D 12 renderer, Automatic instead: %s\n", want.c_str(), g->adapter_name.c_str());
     else std::fprintf(stderr, "[gpu] '%s': %s\n", want.c_str(), g->adapter_name.c_str());
 #endif
     if (dbg > 0 && SUCCEEDED(g->dev->QueryInterface(IID_PPV_ARGS(&g->info)))) {
@@ -1409,6 +1437,13 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
     g->active = true;
     g->ring = create_buffer_res(kUploadRingSize, true, true, "frame ring (vertices, uniforms, uploads)");  // (cached system memory: the indirect draws' commands are read back from it by the CPU, slow from write-combined memory)
     g->up_ring.size = g->ring->size;
+    if (const char* small = std::getenv(RAC_ENV("D3D12_RINGS")); small != nullptr) {  // (testing: "<KB>,<descriptors>", both rings that small)
+        unsigned long long kb = 0, views = 0;
+        if (std::sscanf(small, "%llu,%llu", &kb, &views) == 2 && kb != 0 && views != 0) {
+            g->up_ring.size = std::min<uint64_t>(kb << 10, g->up_ring.size);
+            g->srv_ring.size = std::min<uint64_t>(std::max(views, 256ull), g->srv_ring.size);
+        }
+    }
     g->null_samp = reinterpret_cast<Sampler*>(get_sampler(VK_FILTER_NEAREST, VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
                                                           VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE));
     install_commands();
@@ -1720,6 +1755,9 @@ void end_frame() {
     }
     flush_barriers(l);
     execute(l);
+    for (Res* r : g->spills) retire_res(r);  // (freed once the GPU is past this frame)
+    g->spills.clear();
+    g->spill = nullptr;
     if (shown) {
         const bool sync = g->vsync || g->force_fifo;
         const HRESULT hr = g->swap->Present(sync ? 1 : 0, !sync && g->tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
@@ -1740,13 +1778,13 @@ void flush_cmd() {
     if (!is_active() || !g->in_frame) return;
     flush_barriers(g->flist);
     execute(g->flist);
-    wait_value(signal());
+    wait_value(signal(true));
     auto& f = g->frames[g->frame_idx];
     // (the list begun again on the same allocator: its commands so far have run)
     f.alloc->Reset();
     g->flist->Reset(f.alloc, nullptr);
     set_heaps(g->flist);
-    reset_draw_state();
+    reset_list_state();
     g->rendering = false;
 }
 
@@ -1756,10 +1794,10 @@ void submit_split() {
     if (!is_active() || !g->in_frame) return;
     flush_barriers(g->flist);
     execute(g->flist);
-    signal();
+    signal(true);
     g->flist->Reset(g->frames[g->frame_idx].alloc, nullptr);
     set_heaps(g->flist);
-    reset_draw_state();
+    reset_list_state();
     g->rendering = false;
 }
 
@@ -1954,7 +1992,10 @@ void ensure_rendering() {
         const Slot now = s;
         s.clear_color = s.clear_depth = s.clear_stencil = false;
         begin_rendering(now, now.clear_color, now.rgba, now.clear_depth, now.depth_val, now.clear_stencil, now.stencil_val);
-    } else target_states(g->flist, g->stack.back());  // (a draw's own reads may have moved one of them: put back)
+    } else if (const uint64_t now = state_changes(); g->target_held_at != now) {
+        target_states(g->flist, g->stack.back());  // (a draw's own reads may have moved one of them: put back)
+        if (state_changes() == now) g->target_held_at = now;
+    }
 }
 
 void end_rendering() {
@@ -2085,10 +2126,25 @@ RingAlloc alloc_ring(VkDeviceSize size, VkDeviceSize alignment) {
     size = std::max<VkDeviceSize>(size, 16);
     alignment = std::max<VkDeviceSize>(alignment, 16);
     uint64_t at = g->up_ring.alloc(size, alignment);
+    if (at == ~0ull && g->in_frame) {
+        // (the ring full inside a frame: as Vulkan's, more memory for the rest of it. The ring's own cannot be waited for: what this
+        // frame wrote there is drawn from until its end)
+        log_once("ring-spill", "the frame ring was full: more memory for the rest of the frame");
+        ++g_ring_spills;
+        uint64_t from = (g->spill_used + alignment - 1) / alignment * alignment;
+        if (g->spill == nullptr || from + size > g->spill->size) {
+            Res* r = create_buffer_res(std::max<uint64_t>(size, kSpillSize), true, true, "frame ring overflow");
+            if (r == nullptr) return RingAlloc{};
+            g->spills.push_back(r);
+            g->spill = r;
+            from = 0;
+        }
+        g->spill_used = from + size;
+        return RingAlloc{reinterpret_cast<VkBuffer>(g->spill), from, static_cast<uint8_t*>(g->spill->mapped) + from};
+    }
     if (at == ~0ull && size <= g->up_ring.size / 4) {  // (the ring full: the work so far submitted and waited for)
-        log_once("ring-full", "the frame ring was full: the work so far waited for");
-        if (g->in_frame) flush_cmd();
-        else batch_submit(true);
+        log_once("ring-full", "the frame ring was full between frames (uploads): the work so far waited for");
+        batch_submit(true);
         wait_value(g->fence_next - 1);
         at = g->up_ring.alloc(size, alignment);
     }

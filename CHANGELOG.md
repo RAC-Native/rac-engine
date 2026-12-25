@@ -8,6 +8,11 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 ## Next
 
 - **net**: 0.1.27 (below), a release made beside dev, is merged. 0.1.28 was made without it.
+- **vk** (Direct3D 12, `RAC_D3D12`): less work for the CPU at each draw: a descriptor set keeps its table, and root parameters, push
+  constants, vertex and index buffers are set when they change (docs/d3d12.md, section 1). Fixed: with a ring full in a frame's
+  middle the draws after it were lost until the renderer bound everything again. The upload ring full: more memory for that frame,
+  no wait. New testing knob `<PREFIX>D3D12_RINGS`. Vulkan is not touched.
+  A GPU chosen that cannot run Direct3D 12 is kept: the game starts Vulkan on it, where it took another GPU before.
 
 ## 0.1.28 (2026-12-25)
 
