@@ -9,7 +9,11 @@ namespace rac::water {
 
 namespace {
 constexpr float kFlat = 2e-4f;  // a grid lower than this everywhere is flat (its slope is far under what an 8-bit picture shows)
+constexpr float kSteep = 0.4f;  // the slope over which a crest foams (all it can at about twice that)
+constexpr float kFoamIn = 0.08f;  // how much of its foam a crest makes in a tick: it grows over some ten of them
 constexpr float kFar = 4.0f;    // a body that moved farther than this in a tick was put there
+constexpr float kFarthest = 12.0f;  // (and in the ticks it was not seen)
+constexpr float kPlunge = 0.2f;     // units a tick: a body falling in this fast makes twice the hollow it leaves
 // orig: (none) — the highest absolute height (as the floats' own bits, which order as they do: the compiler makes it wide)
 float highest(const std::vector<float>& g) {
     int32_t most = 0;
@@ -24,6 +28,8 @@ Waves::Waves(const WaveParams& p) : p_(p), n_(std::max(p.size, 8)) {
     h_.assign(cells, 0.0f);
     prev_.assign(cells, 0.0f);
     tmp_.assign(cells, 0.0f);
+    foam_.assign(cells, 0.0f);
+    foam2_.assign(cells, 0.0f);
     // (the nine-point scheme below is stable up to k = 3/4: held under it whatever a game asks for)
     const float c = p_.speed * p_.tick / p_.cell;
     k_ = std::clamp(c * c, 0.0f, 0.7f);
@@ -42,6 +48,8 @@ Waves::Waves(const WaveParams& p) : p_(p), n_(std::max(p.size, 8)) {
 void Waves::reset() {
     std::fill(h_.begin(), h_.end(), 0.0f);
     std::fill(prev_.begin(), prev_.end(), 0.0f);
+    if (foamy_) std::fill(foam_.begin(), foam_.end(), 0.0f);
+    foamy_ = false;
     quiet_ = true;
 }
 
@@ -56,7 +64,8 @@ void Waves::centre(float x, float y) {
     if (quiet_) return;
     if (std::abs(dx) >= n_ || std::abs(dy) >= n_) return reset();
     const int sx = static_cast<int>(dx), sy = static_cast<int>(dy);
-    for (std::vector<float>* g : {&h_, &prev_}) {
+    for (std::vector<float>* g : {&h_, &prev_, &foam_}) {
+        if (g == &foam_ && !foamy_) continue;
         std::fill(tmp_.begin(), tmp_.end(), 0.0f);
         const int i0 = std::max(0, -sx), i1 = std::min(n_, n_ - sx);
         for (int j = std::max(0, -sy); j < std::min(n_, n_ - sy); ++j) {
@@ -122,7 +131,38 @@ void Waves::step() {
     prev_.swap(h_);
     h_.swap(tmp_);
     // (two ticks in a row: water passing through flat on its way up is not at rest)
-    if (highest(h_) < kFlat && highest(prev_) < kFlat) reset();
+    const float high = highest(h_);
+    if (foamy_ || high > 0.5f * kSteep * p_.cell) foam_step();
+    if (!foamy_ && high < kFlat && highest(prev_) < kFlat) reset();
+}
+
+// orig: (none) — the foam: more on the crests that are steep, all of it fading and spreading a little
+void Waves::foam_step() {
+    const int n = n_;
+    const float fade = std::exp(-std::log(2.0f) * p_.tick / std::max(p_.foam_half_life, 0.01f));
+    const float per = 0.5f / p_.cell, low = kSteep * kSteep, over = 1.0f / (3.0f * low);
+    for (int j = 1; j < n - 1; ++j) {
+        const float* m = h_.data() + static_cast<ptrdiff_t>(j) * n;
+        const float* f = foam_.data() + static_cast<ptrdiff_t>(j) * n;
+        float* o = foam2_.data() + static_cast<ptrdiff_t>(j) * n;
+        for (int i = 1; i < n - 1; ++i) {
+            const float sx = (m[i + 1] - m[i - 1]) * per, sy = (m[i + n] - m[i - n]) * per;
+            const float steep = std::min(std::max((sx * sx + sy * sy - low) * over, 0.0f), 1.0f);
+            const float crest = std::min(std::max(m[i] * 12.0f, 0.0f), 1.0f);
+            const float old = (0.96f * f[i] + 0.01f * (f[i - 1] + f[i + 1] + f[i - n] + f[i + n])) * fade;
+            const float v = old + (1.0f - old) * steep * crest * kFoamIn;
+            o[i] = v < 1e-3f ? 0.0f : v;
+        }
+    }
+    foam_.swap(foam2_);  // (the rim of both is never written: 0)
+    foamy_ = highest(foam_) > 0.0f;
+}
+
+// orig: (none)
+void Waves::texels(std::vector<float>& out) const {
+    const size_t cells = h_.size();
+    out.resize(2 * cells);
+    for (size_t i = 0; i < cells; ++i) out[2 * i] = h_[i], out[2 * i + 1] = foam_[i];
 }
 
 // orig: (none)
@@ -182,9 +222,13 @@ void Bodies::put(Waves* w, uint64_t key, const Body& b, float cut, float over) {
     if (!fresh && w != nullptr) {
         const float dx = now.x - s.x, dy = now.y - s.y, dz = now.z - s.z;
         const float moved = dx * dx + dy * dy + dz * dz;
-        if (moved > 0.0f && moved < kFar * kFar) {
+        const float ticks = static_cast<float>(std::max(tick_ - s.tick, 1u)), far_ = std::min(kFar * ticks, kFarthest);
+        if (moved > 0.0f && moved < far_ * far_) {
             w->drop(s.x, s.y, 2.0f * s.cut, s.depth);  // (twice the cut: the kernel's hollow is its inner half)
             w->drop(now.x, now.y, 2.0f * now.cut, -now.depth);
+            // (coming down from the air it hits the water: a splash besides, the faster the higher)
+            if (s.cut == 0.0f && now.cut > 0.0f && s.over > 0.0f && dz < 0.0f)
+                w->drop(now.x, now.y, 2.0f * b.radius, -depth_ * b.radius * std::min(-dz / (ticks * kPlunge), 2.0f));
             if (s.cut == 0.0f && now.cut == 0.0f && s.over * now.over < 0.0f) {
                 const float k = s.over / (s.over - now.over);
                 w->drop(s.x + dx * k, s.y + dy * k, 2.0f * b.radius, -depth_ * b.radius);
@@ -202,7 +246,7 @@ void Bodies::dry(uint64_t key, const Body& b) { put(nullptr, key, b, 0.0f, 0.0f)
 
 // orig: (none)
 void Bodies::end() {
-    std::erase_if(seen_, [this](const auto& e) { return e.second.tick != tick_; });
+    std::erase_if(seen_, [this](const auto& e) { return tick_ - e.second.tick > kAway; });
 }
 
 }  // namespace rac::water

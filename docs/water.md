@@ -24,9 +24,11 @@ ripples.
 - `step()` is one tick of the wave equation over a cell's eight neighbours (the corners weigh a quarter of the sides: a ring stays
   round), with a loss that halves a wave in 0.9 s and a border of 24 cells that swallows what reaches it. Heights are kept within
   `max_height`, and the speed under what the grid can carry (0.84 cells a tick), whatever a game asks for.
+- The foam: a second value a cell (`foam()`). A crest steeper than 0.4 makes it little by little, and it stays where it was made, spreading
+  a little and halving every 0.8 s, after the wave has gone on. `texels()` gives height and foam side by side for the texture.
 - `drop()` pushes the water in a circle and takes the same amount from around it: no water is added, so the sheet never rises.
 - `quiet()` is true when no wave is worth drawing: skip the upload and give the shader a strength of 0.
-- One step takes 0.06 to 0.11 ms on one core of a 2.1 GHz server processor; the heights are 256 KB to upload a tick.
+- One step takes 0.06 to 0.15 ms on one core of a 2.1 GHz server processor (the most with foam about); the texture is 512 KB to upload a tick.
 
 ## What moves in it (`Surface`, `Bodies`)
 
@@ -34,7 +36,8 @@ ripples.
 - `Bodies` turns upright capsules into waves. The water has a hollow where the surface cuts a body; each tick the hollow is taken
   from where the body was and made where it is. So a body that stands still makes nothing, one that walks draws a wake, one that falls
   in makes a ring. One so fast that it is over the water a tick and under it the next makes its ring where it went through.
-  A body seen for the first time, or that jumps far (a teleport), makes nothing.
+  What comes down from the air makes a splash besides, the higher the faster it falls. A body seen for the first time, or that jumps far
+  (a teleport), makes nothing; one not seen for up to 30 ticks goes on from where it was last.
 
 The order of the calls in a tick is at the top of `waves.h`.
 
@@ -50,6 +53,12 @@ and the water are what they were (RAC1's 51 other shaders compile to the same SP
 - `wv_bent`: what lies under, read from the frame's picture along the ray bent into the water (index 1.33). Only the difference from a
   still surface is applied, since that is how the game's picture has the bottom. Less and less towards the picture's edges, and
   not at all where the ray would end on something standing over the water.
+- `wv_crest`, `wv_near` (`uWvLook.w`, 0 for none): dark water has nothing to mirror nor to bend, so the waves show by themselves too: a band
+  of light along the crests, the foam the grid keeps, and a steeper slope near the grid's middle for the glints and reflections
+  (not for what lies under, which it would tear apart). The light keeps the hue of the game's own, but never its darkness. The foam is
+  threads of three octaves of noise, each gone where it is finer than the pixel, soft at its edges, and only a little brighter than the
+  water as lit: at night it is dark.
+- `wv_layer`, before `wv_over`: for water drawn as several layers over one another.
 - `wv_flat`: at a flat angle the water hides more of what lies under.
 
 With `uWvBox.w` 0 and `uWvLook` 0 every term is 0: the pixels are the same as without.

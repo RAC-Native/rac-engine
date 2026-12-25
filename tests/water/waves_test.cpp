@@ -148,6 +148,31 @@ void scrolling() {
     check(rim == 0.0f, "the rim is flat");
 }
 
+void foam() {
+    Waves w;
+    const auto most = [&] { return *std::max_element(w.foam(), w.foam() + w.size() * w.size()); };
+    w.drop(0, 0, 1.0f, 0.03f), steps(w, 30);
+    check(most() == 0.0f, "a low ring: no foam");
+    w.reset();
+    float before = 0, jump = 0;
+    for (int t = 0; t < 20; ++t) {
+        w.drop(0.02f * static_cast<float>(t), 0, 0.8f, -0.12f), w.step();
+        jump = std::max(jump, most() - before), before = most();
+    }
+    check(before > 0.1f && before <= 1.0f && jump <= 0.081f, "steep crests foam, little by little");
+    std::vector<float> tx;
+    w.texels(tx);
+    check(tx.size() == static_cast<size_t>(2 * w.size() * w.size()) && tx[2 * 33000] == w.heights()[33000] && tx[2 * 33000 + 1] == w.foam()[33000],
+          "side by side for the shader");
+    const float high = highest(w);
+    steps(w, 60);
+    check(most() > 0.2f * before && highest(w) < high, "it stays after the wave");
+    w.centre(3, 0);
+    check(most() > 0.2f * before, "and in its place as the grid moves");
+    steps(w, 1200);
+    check(w.quiet() && most() == 0.0f, "then goes");
+}
+
 void surface() {
     Surface s;
     float z = -1;
@@ -188,7 +213,24 @@ void bodies() {
     shot.x = 1, shot.z0 = shot.z1 = -1;
     tick(shot, 0.0f);
     check(std::fabs(w.at(0.5f, 0)) > 1e-3f && w.at(1.5f, 0) == 0.0f, "a shot through the surface between two ticks: a ring where it went in");
-    all.begin(), all.end();
+    w.reset();
+    all.clear();
+    Body diver{0, 0, 2, 3, 0.4f};
+    tick(diver, 0.0f);
+    for (int t = 0; t < 9; ++t) all.begin(), all.end(), w.step();
+    check(w.quiet() && all.size() == 1, "not seen for some ticks: kept");
+    diver.z0 = -0.5f, diver.z1 = 0.5f;
+    tick(diver, 0.0f);
+    check(highest(w) > 0.05f, "seen again in the water: its splash");
+    w.reset();
+    all.clear();
+    tick({0, 0, 1, 2, 0.4f}, 0.0f), tick({0, 0, 0.3f, 1.3f, 0.4f}, 0.0f);
+    const float fast = highest(w);
+    w.reset();
+    all.clear();
+    tick({0, 0, 0.45f, 1.45f, 0.4f}, 0.0f), tick({0, 0, 0.3f, 1.3f, 0.4f}, 0.0f);
+    check(fast > 1.2f * highest(w), "the faster it falls in, the higher the splash");
+    for (uint32_t t = 0; t <= Bodies::kAway; ++t) all.begin(), all.end();
     check(all.size() == 0, "what is gone is forgotten");
     w.reset();
     all.begin(), all.move(w, 2, {0, 0, 0, 0, 1}, 0), all.dry(3, {0, 0, 0, 0, 1}), all.end();
@@ -210,7 +252,7 @@ void timing() {
 }  // namespace
 
 int main() {
-    spreading(), dying(), edge(), stable(), scrolling(), surface(), bodies(), timing();
+    spreading(), dying(), edge(), stable(), scrolling(), foam(), surface(), bodies(), timing();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed != 0;
 }
