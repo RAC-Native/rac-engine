@@ -4,6 +4,8 @@ and in an ELF.
 
     python3 tests/codegen/test_codegen_shapes.py
 """
+import contextlib
+import io
 import pathlib
 import random
 import struct
@@ -57,6 +59,13 @@ class Shapes(unittest.TestCase):
         self.assertEqual(self.found(ee(BNE | 3, 0, LUI_S0, BEQL | 4, LI_S0, ADDU, ADDU, ADDU), 0x100000), [("likely", at)])
         self.assertEqual(self.found(ee(BNE | 4, 0, LUI_S0, BEQL | 4, LI_S0, LW_V0, ADDU, ADDU)), [])
 
+    def test_table(self):  # (words that read as branches, before the function: they go nowhere)
+        start, table = 0x27bdfff0, BNE | 41  # addiu sp,sp,-0x10
+        body = [LUI_S0, BEQL | 4, LI_S0, LW_V0, ADDU, ADDU]
+        code = ee(table, *[ADDU] * 30, JR_RA, 0, start, *[ADDU] * 6, *body)
+        self.assertEqual(self.found(code), [])
+        self.assertEqual([x[0] for x in self.found(code.replace(struct.pack("<I", start), struct.pack("<I", ADDU)))], ["likely, matters"])
+
     def test_minmax(self):
         at = "0x%x in the file" % (4 * 94)
         self.assertEqual(self.found(ee(vmaxz(3, 12, 20, 12))), [("minmax ee", at)])
@@ -68,6 +77,7 @@ class Shapes(unittest.TestCase):
         nop = (NOP_LOW, NOP_UP)
         self.assertEqual(self.found(vu((DIV, NOP_UP), nop, nop, nop, (FSAND, NOP_UP))), [("divflag vu", "0x40 in the file")])
         self.assertEqual(self.found(vu((DIV, NOP_UP), nop, nop, nop, nop, (FSAND, NOP_UP))), [])
+        self.assertEqual(self.found(vu((DIV, NOP_UP), (FSAND & ~0xc30, NOP_UP))), [])  # (the FMACs' flags alone)
 
     def test_where(self):
         code = ee(vmaxz(3, 12, 20, 12))
@@ -78,6 +88,25 @@ class Shapes(unittest.TestCase):
         elf = b"\x7fELF\x01\x01\x01".ljust(16, b"\0") + struct.pack("<HHIIIIIHHHHHH", 2, 8, 1, 0, 52, 0, 0, 52, 32, 1, 0, 0, 0)
         elf += struct.pack("<8I", 1, 84, 0x200000, 0x200000, len(code), len(code), 5, 4) + code
         self.assertEqual(self.found(elf), [("minmax ee", "0x%08x" % (0x200000 + 4 * 94))])
+
+    def test_code(self):
+        code = ee(BNE | 3, 0, LUI_S0, BEQL | 4, LI_S0, LW_V0, ADDU, ADDU)
+        packed = b"\1" * 16 + rac3_gameplay.wad_compress(code + bytes(20000)) + vu((DIV, NOP_UP), (FSAND, NOP_UP))
+        with tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(d) / "f"
+            path.write_bytes(packed)
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                shapes.show(str(path), None, ["0x10+0x%x" % (4 * 97), "0x%x" % (len(packed) - 8 * 10)])
+            shapes.g_file.close()
+        lines = said.getvalue().splitlines()
+        at = next(k for k, x in enumerate(lines) if x.startswith(">"))
+        self.assertIn("beql", lines[at])
+        self.assertTrue(lines[at + 1].startswith("  :") and "li " in lines[at + 1])
+        self.assertIn("lw         v0,0x10(s0)", lines[at + 2])
+        self.assertIn("0x300010", lines[at + 3])
+        self.assertIn("s0.w() + 0x10", lines[at + 4])
+        self.assertIn("vdiv", next(x for x in lines[at + 5:] if x.startswith(">")))
 
     def test_unwad(self):
         rnd = random.Random(2)

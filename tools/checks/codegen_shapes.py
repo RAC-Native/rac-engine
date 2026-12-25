@@ -2,21 +2,24 @@
 """tools/checks/codegen_shapes.py: where a game's code has the shapes a bug of the translators or of the VU interpreter depends on.
 
     python3 tools/checks/codegen_shapes.py <disc.iso | boot ELF | unpacked image>... [--base 0x100000] [--all] [--jobs N]
+    python3 tools/checks/codegen_shapes.py <file> [--base 0x100000] --code <address, as printed>...    (the code around)
 
-Read only: nothing is written, and the game's code is not printed but for the instructions found. It reads the file as it is and every WAD LZ
+Read only: nothing is written, and the game's code is not printed but for the instructions found (and with --code: for
+reading here, never to be committed). It reads the file as it is and every WAD LZ
 stream in it, and looks for EE code (near a `jr ra`, all of it decodes) and VU micro code (runs of whole instructions). The shapes:
 
   likely   a branch-likely whose delay slot is another branch's target: mips2cpp.py kept the constants known before it. `matters`:
            an instruction after it is translated otherwise by the fixed rule (else the shape is there and nothing reads such a constant)
   minmax   MAXx .. MINIw with the destination the broadcast register, and a lane written after that one: the interpreter and the EE's macro
            mode (vu_cop2.h) read it again; the VU programs ported by vu2cpp.py do not. `ee` or `vu`: whose code it is
-  divflag  a VU's DIV, SQRT or RSQRT, and FSEQ, FSAND or FSOR among the next 4 instructions: vu_timing.py leaves out that it sets flags too
+  divflag  a VU's DIV, SQRT or RSQRT, and among the next 4 instructions FSEQ, FSOR, or FSAND of a flag it sets: vu_timing.py leaves out that it does
 
 The same code in several levels is one line, with how many times it is there; --all prints every place. An address is the file's offset, or
 <stream's offset>+<offset unpacked>; an ELF's segments and a file read with --base (RAC3's and Deadlocked's assets/dumps/*.bin: 0x100000)
 have the game's own. What it leaves out: a delay slot reached by a `j` or a jump table, a VU program with no NOP in it.
 """
 import argparse
+import bisect
 import mmap
 import multiprocessing
 import os
@@ -134,9 +137,19 @@ def lane_again(w):
 
 def matters(words, k, targets):
     """mips2cpp.py's constants with the old rule and the new over the function around the branch-likely at k: is an instruction otherwise?"""
+    return next(otherwise(words, k, targets), None) is not None
+
+
+def start_of(words, k):
     lo = k
     while lo > 0 and k - lo < 4096 and words[lo - 2] != 0x03e00008:
         lo -= 1
+    return lo
+
+
+def otherwise(words, k, targets):
+    """The instructions after the branch-likely at k that the two rules translate each its own way: (their place, the old C++, the new)"""
+    lo = start_of(words, k)
     old, new = mips2cpp.Ctx(None), mips2cpp.Ctx(None)
     kept = None
     for i in range(lo, min(len(words), k + 4096)):
@@ -148,7 +161,7 @@ def matters(words, k, targets):
         a, br = mips2cpp.tr(4 * i, w, mn, ops, old)
         b, _ = mips2cpp.tr(4 * i, w, mn, ops, new)
         if i > k + 1 and a != b:
-            return True
+            yield i, a, b
         if kept is not None:
             old.consts = kept[0]
             new.consts = {r: v for r, v in kept[1].items() if i not in targets or new.consts.get(r) == v}
@@ -156,8 +169,7 @@ def matters(words, k, targets):
         if br is not None and br[0] == "likely":
             kept = dict(old.consts), dict(new.consts)
         if i > k + 1 and (words[i - 1] == 0x03e00008 or old.consts == new.consts and kept is None):
-            return False
-    return False
+            return
 
 
 def key(words, k, before=6, after=6):
@@ -165,27 +177,36 @@ def key(words, k, before=6, after=6):
     return tuple(w >> 26 if w >> 26 in (2, 3) else w if w >> 26 in (0, 1, 0x11, 0x12, 0x1c) else w >> 16 for w in words[max(0, k - before):k + after + 1])
 
 
+def branches(words):
+    """(the branch-likelies' places, where every branch goes). Not one that crosses a function's start, `addiu sp,sp,-N` soon after a
+    `jr ra`: it is a table's word that reads as a branch."""
+    likely, targets = [], set()
+    starts = [k for k, w in enumerate(words) if w >> 15 == 0x27bd8000 >> 15 and 0x03e00008 in words[max(0, k - 12):k]]
+    for k, w in enumerate(words):
+        op = w >> 26
+        if op in (0x11, 0x12):
+            if (w >> 21) & 31 != 8:  # (BC1x, BC2x)
+                continue
+        elif not regflow.is_branch(w):
+            continue
+        to = k + 1 + (w & 0xffff) - ((w & 0x8000) << 1)
+        if bisect.bisect_right(starts, k) != bisect.bisect_right(starts, to):
+            continue
+        targets.add(to)
+        if op in (0x14, 0x15, 0x16, 0x17) or op == 1 and (w >> 16) & 2 or op in (0x11, 0x12) and (w >> 17) & 1:
+            likely.append(k)
+    return likely, targets
+
+
 def scan_ee(b):
     """[(shape, offset, instruction, key)]"""
     out = []
     for lo, hi in ee_regions(b):
         words = struct.unpack_from("<%dI" % ((hi - lo) // 4), b, lo)
-        likely, targets = [], set()
         for k, w in enumerate(words):
-            op = w >> 26
-            if op == 0x12:
-                if w & (1 << 25) and lane_again(w) and decodes(words, k):
-                    out.append(("minmax ee", lo + 4 * k, "%s %s" % r5900dis.text(w), key(words, k)))
-                if (w >> 21) & 31 != 8:  # (BC2x)
-                    continue
-            elif op == 0x11:
-                if (w >> 21) & 31 != 8:
-                    continue
-            elif not regflow.is_branch(w):
-                continue
-            targets.add(k + 1 + (w & 0xffff) - ((w & 0x8000) << 1))
-            if op in (0x14, 0x15, 0x16, 0x17) or op == 1 and (w >> 16) & 2 or op in (0x11, 0x12) and (w >> 17) & 1:
-                likely.append(k)
+            if w >> 25 == 0x25 and lane_again(w) and decodes(words, k):
+                out.append(("minmax ee", lo + 4 * k, "%s %s" % r5900dis.text(w), key(words, k)))
+        likely, targets = branches(words)
         for k in likely:
             if k + 1 in targets and k + 1 < len(words) and decodes(words, k):
                 shape = "likely, matters" if matters(words, k, targets) else "likely"
@@ -226,6 +247,11 @@ def vu_text(up):
     return "%s %s" % (mn[1:], ops)
 
 
+def reads_div(low):
+    """FSEQ, FSOR, or FSAND with one of the bits a division sets (I and D, and their sticky ones)"""
+    return low >> 25 in (0x14, 0x17) or low >> 25 == 0x16 and (low >> 10 & 0x800 | low & 0x7ff) & 0xc30 != 0
+
+
 def scan_vu(b):
     out = []
     for skew, what in ((0, VU_NOPS[0]), (4, VU_NOPS[1])):  # (where the NOP's word is in its pair)
@@ -253,12 +279,56 @@ def scan_vu(b):
                     out.append(("minmax vu", lo + 8 * k, vu_text(up), w[max(0, 2 * k - 8):2 * k + 10]))
                 if not up >> 31 and low >> 25 == 0x40 and low & 63 >= 0x3c and op2(low) in (0x38, 0x39, 0x3a):
                     for d in range(1, 5):
-                        if k + d < n and not w[2 * (k + d) + 1] >> 31 and w[2 * (k + d)] >> 25 in (0x14, 0x16, 0x17):
+                        if k + d < n and not w[2 * (k + d) + 1] >> 31 and reads_div(w[2 * (k + d)]):
                             text = {0x38: "div", 0x39: "sqrt", 0x3a: "rsqrt"}[op2(low)]
-                            text += ", %s %d after" % ({0x14: "fseq", 0x16: "fsand", 0x17: "fsor"}[w[2 * (k + d)] >> 25], d)
+                            f = w[2 * (k + d)]
+                            text += ", %s 0x%x %d after" % ({0x14: "fseq", 0x16: "fsand", 0x17: "fsor"}[f >> 25], (f >> 10) & 0x800 | f & 0x7ff, d)
                             out.append(("divflag vu", lo + 8 * k, text, w[max(0, 2 * k - 8):2 * k + 10]))
                             break
     return list({(x[0], x[1]): x for x in out}.values())  # (a run is met by both of its NOPs)
+
+
+# ---- --code ----
+
+def show_ee(b, at, name):
+    lo, hi = max(at % 4, at - 4 * 4096), min(len(b), at + 4 * 4096)
+    words = struct.unpack_from("<%dI" % ((hi - lo) // 4), b, lo)
+    k = (at - lo) // 4
+    first, last = start_of(words, k), k
+    _, targets = branches(words)
+    while last + 2 < len(words) and words[last - 1] != 0x03e00008:
+        last += 1
+    other = {i: (x, y) for i, x, y in otherwise(words, k, targets)}
+    for i in range(first, last + 1):
+        mn, ops = r5900dis.text(words[i], name + 4 * (i - k))
+        print("%s %s%08x  %08x  %-10s %s" % (">" if i == k else " ", ":" if i in targets else " ", name + 4 * (i - k), words[i], mn, ops))
+        if i in other:
+            print("        the old rule: %s\n        the new one:  %s" % other[i])
+
+
+def show_vu(b, at, name):
+    for p in range(max(at % 8, at - 8 * 24), min(len(b) - 7, at + 8 * 25), 8):
+        low, up = struct.unpack_from("<II", b, p)
+        if up >> 31:
+            text = "loi %g" % struct.unpack("<f", struct.pack("<I", low))
+        elif low >> 25 == 0x40:
+            text = "%s %s" % (r5900dis._vu(low & 0x01ffffff) or ("?", ""))
+        else:
+            text = "op 0x%02x dest %x t%d s%d 0x%03x" % (low >> 25, (low >> 21) & 15, (low >> 16) & 31, (low >> 11) & 31, low & 0x7ff)
+        print("%s %08x  %08x %08x  %-34s %s" % (">" if p == at else " ", name + p - at, up, low, vu_text(up), text))
+
+
+def show(path, base, places_):
+    opened(path)
+    segs = [(0, len(g_file), base)] if base is not None else segments(g_file)
+    for text in places_:
+        name = [int(x, 0) for x in text.split("+")]
+        b, at = (unwad(g_file, name[0]), name[1]) if len(name) == 2 else (g_file, name[0])
+        at = next((at - a + o for o, n, a in segs if a <= at < a + n), at) if len(name) == 1 else at
+        print("== %s %s" % (os.path.basename(path), text))
+        if b is None or not 0 <= at <= len(b) - 8:
+            sys.exit("%s: not in the file" % text)
+        (show_vu if vu_pair(*struct.unpack_from("<II", b, at)) else show_ee)(b, at, name[-1])
 
 
 # ---- the files ----
@@ -314,7 +384,12 @@ def main():
     ap.add_argument("--base", type=lambda x: int(x, 0), help="where the game loads the files")
     ap.add_argument("--all", action="store_true", help="every place, not one for each piece of code")
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
+    ap.add_argument("--code", nargs="+", metavar="ADDRESS", help="print the function, or the VU instructions, around these places of the file")
     o = ap.parse_args()
+    if o.code:
+        for path in o.files:
+            show(path, o.base, o.code)
+        return
     for path in o.files:
         finds, read = scan(path, o.base, o.jobs)
         print("== %s: %s" % (os.path.basename(path), read))
