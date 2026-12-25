@@ -77,16 +77,19 @@ int list(const borrow::LevelDisc& disc, int level, const char* only) {
     return 0;
 }
 
-// A texture with fewer mips than its record says: the first one missing, and what gs_ram's table has at its page
-std::string lacking(const formats::LevelCore& core, const formats::TextureRecord& r, const formats::Texture& t) {
+// A texture with fewer mips than its record says: the first one missing, and what gs_ram's table has at its page. `ours` false when the
+// table has a picture of another size there: what the disc sends to the GS at that page is not this mip, so there is none to read (three
+// textures of the real discs, all 64 x 64 with an 8 x 8 where their 16 x 16 would be)
+std::string lacking(const formats::LevelCore& core, const formats::TextureRecord& r, const formats::Texture& t, bool& ours) {
+    ours = true;
     std::string s = std::to_string(r.width) + " x " + std::to_string(r.height) + ", " + std::to_string(t.mips.size()) + " mips of " + std::to_string(r.levels);
     if (t.mips.size() < 2) return s + "\n";
     const std::size_t page = t.mips.size() == 2 ? r.mip2 : r.word3_hi;
     s += "; the next at page " + std::to_string(page) + ", where the table has";
     bool any = false;
     for (const formats::GsRamEntry& e : core.gs_ram_table)
-        if (e.offset == page * 256) any = true, s += " " + std::to_string(e.width) + " x " + std::to_string(e.height) + " (format " + std::to_string(e.psm) + ")";
-    return s + (any ? "\n" : " nothing\n");
+        if (e.offset == page * 256) any = true, ours = false, s += " " + std::to_string(e.width) + " x " + std::to_string(e.height) + " (format " + std::to_string(e.psm) + ")";
+    return s + (any ? ": not on this disc, left out\n" : " nothing: WRONG\n");
 }
 
 int check(const borrow::LevelDisc& disc, const char* folder) {
@@ -103,7 +106,7 @@ int check(const borrow::LevelDisc& disc, const char* folder) {
         std::printf("level %d:", level);
         std::string lines;  // (each one that is wrong)
         for (int k = 0; k < static_cast<int>(TextureKind::Count); ++k) {
-            std::size_t good = 0, elsewhere = 0, wrong = 0, fewer = 0;
+            std::size_t good = 0, elsewhere = 0, wrong = 0, fewer = 0, absent = 0;
             const auto& table = core.textures[static_cast<std::size_t>(k)];
             for (std::size_t i = 0; i < table.size(); ++i) {
                 formats::Texture t;
@@ -113,14 +116,16 @@ int check(const borrow::LevelDisc& disc, const char* folder) {
                 } else {
                     ++(t.mips.empty() ? elsewhere : good);
                     if (k < static_cast<int>(TextureKind::Particle) && !t.mips.empty() && t.mips.size() != table[i].levels) {
-                        ++fewer;
-                        lines += "  " + borrow::to_string({disc.game(), level, static_cast<TextureKind>(k), static_cast<std::uint32_t>(i)}) + ": " + lacking(core, table[i], t);
+                        bool ours = true;
+                        lines += "  " + borrow::to_string({disc.game(), level, static_cast<TextureKind>(k), static_cast<std::uint32_t>(i)}) + ": " + lacking(core, table[i], t, ours);
+                        ++(ours ? fewer : absent);
                     }
                 }
             }
             std::printf(" %s %zu", formats::texture_kind_name(static_cast<TextureKind>(k)), good);
             if (elsewhere != 0) std::printf(" (%zu elsewhere)", elsewhere);
             if (wrong != 0) std::printf(" (%zu WRONG)", wrong);
+            if (absent != 0) std::printf(" (%zu with a mip the disc does not have)", absent);
             if (fewer != 0) std::printf(" (%zu WITHOUT ALL THEIR MIPS)", fewer);
             bad += wrong != 0 || fewer != 0;
         }
