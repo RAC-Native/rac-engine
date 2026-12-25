@@ -179,7 +179,7 @@ def gltf_to_obj(path, out_obj):
         m = mat_mul(parent, node_matrix(node))
         if "mesh" in node:
             mesh = doc["meshes"][node["mesh"]]
-            lines.append(f"o {node.get('name') or mesh.get('name') or f'mesh{node['mesh']}'}")
+            lines.append("o " + (node.get("name") or mesh.get("name") or f"mesh{node['mesh']}"))
             normal_m = normal_matrix(m)  # (the inverse transpose: right for a non-uniform scale too)
             for prim in mesh["primitives"]:
                 if prim.get("mode", 4) != 4:

@@ -371,6 +371,78 @@ void test_punching_choice() {
     }
 }
 
+// LobbyConfig::by_address: a host hears the internet's addresses only when it says so; its home network, its code and the
+// relay's players (punched or not) always. Here "the internet" is one endpoint's number
+void test_by_address() {
+    for (const bool punching : {true, false}) {
+        Net w;
+        w.add_relay("relay.test", 5);
+        Address outside, host_at;
+        LobbyConfig ca = w.config(21), cb = w.config(22), cc = w.config(23), cd = w.config(24);
+        ca.punching = punching;
+        ca.at_home = [&](const Address& a) { return !(a == outside); };
+        ca.open = [&](uint16_t) {
+            auto t = w.net.create();
+            host_at = t->local_address();
+            return t;
+        };
+        cc.open = cd.open = [&](uint16_t) {
+            auto t = w.net.create();
+            outside = t->local_address();
+            return t;
+        };
+        cc.at_home = [&](const Address& a) { return !(a == host_at); };
+        LobbyModel a(ca), b(cb), c(cc), d(cd);
+        w.lobbies = {&a, &b, &c, &d};
+        HostOptions o;
+        o.local_names = {"Ratchet"};
+        CHECK(a.host(o, w.now));
+        w.frames(20);
+        const auto in = [&](const char* name) {
+            for (const auto& r : a.rows())
+                if (r.name == name) return true;
+            return false;
+        };
+        // off (the default): not on its LAN list, no answer at all, and the player is told to ask for the code
+        const uint64_t before = a.session()->endpoint().rejected_datagrams();
+        CHECK(c.join_address(host_at, {"Outside"}, w.now));
+        w.frames(400);
+        CHECK(a.session()->endpoint().rejected_datagrams() > before);
+        CHECK(c.state() == LobbyState::kEnded && c.end().reason == Reason::kTimeout && c.end().ask_for_code && !in("Outside"));
+        c.browse_lan(true);
+        w.frames(90);
+        CHECK(c.lan().empty());
+        c.browse_lan(false);
+        // the same player with the code
+        c.reset();
+        CHECK(!c.end().ask_for_code && c.join_code(a.code(), {"Outside"}, w.now));
+        w.frames(240);
+        CHECK(c.state() == LobbyState::kLobby && in("Outside"));
+        c.leave(w.now);
+        w.frames(30);
+        c.reset();
+        // the home network, from its list
+        b.browse_lan(true);
+        w.frames(90);
+        CHECK(!b.lan().empty() && b.join_lan(b.lan()[0], {"Home"}, w.now));
+        w.frames(60);
+        CHECK(b.state() == LobbyState::kLobby && in("Home"));
+        // turned on while hosting: in by the address; off again: who is in stays, nobody else comes
+        a.set_by_address(true);
+        CHECK(c.join_address(host_at, {"Outside"}, w.now));
+        w.frames(60);
+        CHECK(c.state() == LobbyState::kLobby && in("Outside"));
+        a.set_by_address(false);
+        w.frames(600);
+        CHECK(c.state() == LobbyState::kLobby && in("Outside"));
+        c.leave(w.now);
+        w.frames(30);
+        CHECK(d.join_address(host_at, {"Late"}, w.now));
+        w.frames(400);
+        CHECK(d.state() == LobbyState::kEnded && !in("Late") && a.rows().size() == 2);
+    }
+}
+
 int main() {
     test_codes();
     test_start_now();
@@ -379,5 +451,6 @@ int main() {
     test_other_relay_and_errors();
     test_old_host();
     test_punching_choice();
+    test_by_address();
     return finish("net_lobby");
 }

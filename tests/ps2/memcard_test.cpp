@@ -17,7 +17,8 @@ std::string disc_boot_elf_path() { return "/nonexistent"; }
 }  // namespace RAC_PS2_NS
 namespace rac::platform {  // what memcard.cpp calls of the platform
 fs::path data_dir() { return {}; }
-std::FILE* open_file(const fs::path& p, const char* mode) { return std::fopen(p.c_str(), mode); }
+static std::string g_locked;  // a file of this name cannot be opened to be read (another program holds it), whoever runs the test
+std::FILE* open_file(const fs::path& p, const char* mode) { return *mode == 'r' && p.filename() == g_locked ? nullptr : std::fopen(p.c_str(), mode); }
 bool sync_file(std::FILE* f) { return std::fflush(f) == 0; }
 bool local_time(std::time_t t, std::tm* out) { return localtime_r(&t, out) != nullptr; }
 }  // namespace rac::platform
@@ -86,6 +87,17 @@ int main(int, char** argv) {
     CHECK(fs::exists(other / "BIG") && !fs::exists(other / "NEW") && !fs::exists(other / "DIR"));
     CHECK(!fs::exists(card / "OTHER"));
 
+    // the same of files given in place of a folder
+    CHECK(!mc_card_show_files("OWN", {{"F", {1}}}) && !mc_card_show_files("GIVEN", {}) && !mc_card_show_files("A/B", {{"F", {1}}}));
+    CHECK(mc_card_show_files("GIVEN", {{"F", {'f', 'g'}}, {"G", std::vector<uint8_t>(9000)}}));
+    CHECK(room() == 8000 - 3 - 2);
+    fd = open("/GIVEN/F", 3);
+    CHECK((mc_read(fd, kBuf, 64), result()) == 2 && ee_read<uint8_t>(kBuf + 1) == 'g');
+    CHECK((mc_write(fd, kBuf, 1), result()) == 1);
+    mc_close(fd), result();
+    CHECK(erase("/GIVEN/G") == 0 && !fs::exists(card / "GIVEN"));
+    ee_write<uint8_t>(kBuf, 'X');
+
     // the card's own folder still goes to its directory, a longer name that starts the same too
     fd = open("/OWN/A", 2);
     CHECK((mc_write(fd, kBuf, 1), result()) == 1);
@@ -113,6 +125,86 @@ int main(int, char** argv) {
     // inserted again: only its own
     mc_card_insert(card.string());
     CHECK(mc_card_get("OTHER/SAVE").empty() && mc_card_get("OWN/A").size() == 3000);
+
+    // a save the host cannot read at the insert: shown with its size, never written over, deleted or formatted away
+    fs::create_directories(card / "HELD");
+    std::ofstream(card / "HELD/S") << "a good save";
+    std::ofstream(card / "HELD/T") << "another";
+    rac::platform::g_locked = "S";
+    mc_card_insert(card.string());
+    CHECK((mc_get_dir(0, 0, name("/HELD/S"), 0, 1, kBuf), result()) == 1 && ee_read<uint32_t>(kBuf + 0x10) == 11);
+    fd = open("/HELD/S", 0x203);
+    CHECK(fd >= 0 && (mc_read(fd, kBuf, 64), result()) == 0);
+    CHECK((mc_write(fd, kBuf, 1), result()) == -5);
+    mc_close(fd), result();
+    CHECK(erase("/HELD/S") == -5 && !mc_card_file_write("HELD/S", {'Z'}) && !mc_card_file_read("HELD/S", got));
+    CHECK(mc_card_get("HELD/T").size() == 7);
+    CHECK((mc_format(0, 0), result()) == -5);
+    CHECK(text(card / "HELD/S") == "a good save" && !fs::exists(card / "HELD/T"));
+    // let go: read when it is opened, and a save again
+    rac::platform::g_locked.clear();
+    fd = open("/HELD/S", 3);
+    CHECK((mc_read(fd, kBuf, 64), result()) == 11);
+    CHECK((mc_seek(fd, 0, 0), result()) == 0);
+    ee_write<uint8_t>(kBuf, 'A');
+    CHECK((mc_write(fd, kBuf, 1), result()) == 1);
+    mc_close(fd), result();
+    CHECK(text(card / "HELD/S") == "A good save");
+
+    // a game's folder that is a link: its saves are the card's; one further down is not followed (it could lead back up)
+    fs::create_directories(fs::path(argv[1]) / "cloud/SUB");
+    std::ofstream(fs::path(argv[1]) / "cloud/S") << "kept elsewhere";
+    fs::create_directory_symlink(fs::path(argv[1]) / "cloud", card / "LINK");
+    fs::create_directory_symlink(card, fs::path(argv[1]) / "cloud/UP");
+    fs::create_directory_symlink(card, card / "SELF");
+    mc_card_insert(card.string());
+    CHECK(mc_card_get("LINK/S") == std::vector<uint8_t>({'k', 'e', 'p', 't', ' ', 'e', 'l', 's', 'e', 'w', 'h', 'e', 'r', 'e'}));
+    CHECK((mc_mkdir(0, 0, name("/LINK/SUB")), result()) == -4 && (mc_mkdir(0, 0, name("/LINK/SUB/NEW")), result()) == 0);
+    CHECK(mc_card_get("SELF/HELD/S").size() == 11 && mc_card_get("LINK/UP/HELD/S").empty() && mc_card_get("SELF/LINK/S").empty());
+    fs::remove(card / "SELF"), fs::remove(card / "LINK");
+
+    // a delete the host cannot make: the file stays on the card; a folder with a write that never finished in it goes
+    mc_card_insert(card.string());
+    fs::permissions(card / "HELD", fs::perms::owner_read | fs::perms::owner_exec);
+    CHECK(erase("/HELD/S") == -5 && mc_card_get("HELD/S").size() == 11);
+    fs::permissions(card / "HELD", fs::perms::owner_all);
+    CHECK(erase("/HELD/S") == 0 && !fs::exists(card / "HELD/S"));
+    std::ofstream(card / "HELD/S.tmp") << "half";
+    CHECK(erase("/HELD") == 0 && !fs::exists(card / "HELD"));
+
+    // the save data made again (mode 0x203) with the first slot gone, or cut short: the slots that hold a save stay (mc_card_keep_saves),
+    // a save into a slot (mode 2) is a save as ever
+    const auto put = [&](const char* n, int32_t mode, const std::string& what) {
+        const int32_t f = open(n, mode);
+        for (uint32_t i = 0; i < what.size(); ++i) ee_write<uint8_t>(kBuf + i, static_cast<uint8_t>(what[i]));
+        const int32_t first = (mc_write(f, kBuf, 4), result()), rest = (mc_write(f, kBuf + 4, static_cast<int32_t>(what.size()) - 4), result());
+        mc_close(f), result();
+        return f >= 0 && first == 4 && rest == static_cast<int32_t>(what.size()) - 4;
+    };
+    for (const char* const first : {"", "short"}) {
+        for (const bool keep : {false, true}) {
+            fs::remove_all(card / "GAME");
+            fs::create_directories(card / "GAME");
+            for (const char* n : {"save1.bin", "save2.bin"}) std::ofstream(card / "GAME" / n) << "a good save, " << n;
+            if (*first != 0) std::ofstream(card / "GAME/save0.bin") << first;
+            mc_card_insert(card.string());
+            mc_card_keep_saves(keep);
+            for (const char* n : {"/GAME/save0.bin", "/GAME/save1.bin", "/GAME/save2.bin"}) CHECK(put(n, 0x203, "the default save"));
+            CHECK(text(card / "GAME/save0.bin") == "the default save");
+            CHECK(text(card / "GAME/save1.bin") == (keep ? "a good save, save1.bin" : "the default savee1.bin"));
+            CHECK(text(card / "GAME/save2.bin") == (keep ? "a good save, save2.bin" : "the default savee2.bin"));
+            if (!keep) continue;
+            const int32_t f = open("/GAME/save1.bin", 1);  // (the game finds the save there)
+            CHECK((mc_read(f, kBuf, 64), result()) == 22 && ee_read<uint8_t>(kBuf) == 'a');
+            mc_close(f), result();
+            CHECK(put("/GAME/save1.bin", 2, "a newer save by the game"));
+            CHECK(text(card / "GAME/save1.bin") == "a newer save by the game");
+        }
+    }
+    mc_card_insert("");  // (in memory only: made again as on a PS2)
+    CHECK((mc_mkdir(0, 0, name("/GAME")), result()) == 0 && put("/GAME/save1.bin", 0x203, "one save here") && put("/GAME/save1.bin", 0x203, "two save here"));
+    CHECK(mc_card_get("GAME/save1.bin").at(0) == 't');
+    mc_card_keep_saves(false);
     std::printf("memcard: %s\n", g_bad ? "FAILED" : "ok");
     return g_bad != 0;
 }

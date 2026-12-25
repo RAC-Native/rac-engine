@@ -253,6 +253,14 @@ void test_stranger() {
     CHECK(answers == 0);
     CHECK(stranger->member() == kNoMember);
     CHECK(p.host->roster().players.size() == 2 && !p.host->ended() && !p.guest->ended() && p.talk());
+    // the host lets anyone join by address: the same player gets in
+    p.host_t->set_strangers(true);
+    stranger = Session::join(p.net.create(), config("Stranger", 10), open, p.now);
+    for (int i = 0; i < 120; ++i) {
+        stranger->update(p.now);
+        p.frame();
+    }
+    CHECK(stranger->member() != kNoMember && p.host->roster().players.size() == 3);
 }
 
 // what the log is told: direct and by which way; relayed and why, once

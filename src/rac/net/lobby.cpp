@@ -20,6 +20,7 @@ LobbyModel::LobbyModel(LobbyConfig config) : config_(std::move(config)) {
             if (auto t = UdpTransport::open(port, true)) return t;
             return UdpTransport::open(port, false);
         };
+    if (!config_.at_home) config_.at_home = UdpTransport::at_home;
     if (!config_.resolve) config_.resolve = UdpTransport::resolve;
     if (config_.lan_broadcast.family == Address::Family::kNone) config_.lan_broadcast = UdpTransport::broadcast(config_.host_port);
 }
@@ -31,6 +32,7 @@ void LobbyModel::reset() {
     session_.reset();
     pending_.reset();
     relay_t_ = nullptr;
+    to_internet_ = false;
     host_relay_.clear();
     relay_problem_.clear();
     rows_.clear();
@@ -68,6 +70,7 @@ std::vector<uint8_t> LobbyModel::envelope(const std::vector<uint8_t>& game, bool
 
 void LobbyModel::set_paths(RelayTransport& t, const Address& local) {
     t.set_punching(config_.punching);
+    t.set_strangers(config_.by_address);
     local_ = local;
     if (config_.port_mapping) map_port(t);
 }
@@ -82,6 +85,11 @@ void LobbyModel::map_port(RelayTransport& t) const {
             c.port = port;
             return open_port_mapper(c);
         });
+}
+
+void LobbyModel::set_by_address(bool on) {
+    config_.by_address = on;
+    if (relay_t_) relay_t_->set_strangers(on);
 }
 
 void LobbyModel::set_port_mapping(bool on) {
@@ -134,6 +142,10 @@ bool LobbyModel::host(const HostOptions& o, uint64_t now) {
     SessionConfig sc = session_config(o.local_names);
     sc.max_players = o.max_players;
     sc.endpoint.discoverable = o.lan;
+    // (the relay's players, punched ones too, come as relay addresses: only a datagram straight to the socket is asked about)
+    sc.endpoint.hear = [this](const Address& from) {
+        return from.family == Address::Family::kRelay || config_.by_address || config_.at_home(from);
+    };
     sc.endpoint.info.assign(o.name.begin(), o.name.begin() + static_cast<std::ptrdiff_t>(std::min(o.name.size(), kMaxInfoSize)));
     session_ = Session::host(std::move(t), sc);
     if (!session_->valid()) {
@@ -195,6 +207,7 @@ bool LobbyModel::join_address(const Address& at, std::vector<std::string> names,
         finish(LobbyEnd::Why::kCannotOpen);
         return true;
     }
+    to_internet_ = !config_.at_home(at);
     session_ = Session::join(std::move(t), session_config(std::move(names), key), at, now);
     if (!session_->valid()) {
         finish(LobbyEnd::Why::kSession, Reason::kNone, session_->error());
@@ -384,6 +397,11 @@ void LobbyModel::update(uint64_t now) {
                     events_.push_back(e);
                     break;
                 case SessionEvent::Kind::kEnded:
+                    if (state_ == LobbyState::kConnecting && to_internet_ && e.reason == Reason::kTimeout && e.detail.rfind("heard ", 0) == 0) {
+                        finish(LobbyEnd::Why::kSession, e.reason, "no answer at that address: ask the host for the game's code");
+                        end_.ask_for_code = true;
+                        return;
+                    }
                     finish(e.reason == Reason::kLocalClose ? LobbyEnd::Why::kLeft : LobbyEnd::Why::kSession, e.reason, e.detail);
                     return;
                 case SessionEvent::Kind::kRosterChanged: break;

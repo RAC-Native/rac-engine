@@ -1208,7 +1208,7 @@ relayed without it and direct with it on either side; the port gone afterwards; 
 
 | | |
 |---|---|
-| Who can send to the port | anyone on the internet, while it is open. **`RelayTransport` drops them unanswered**: only the session's players (through the relay, or by an address proven with the pair's token) and the home network get through, from the moment a port is asked for until the session ends. Before this review they reached the Endpoint: a stranger who found the port got the game's name from a LAN query and could join with no code (reproduced with miniupnpd, now a test). IPv4 only, as the port is: public IPv6 is not filtered, so where a home's router lets IPv6 in, a stranger can still join by address, with this option on or off |
+| Who can send to the port | anyone on the internet, while it is open. **`RelayTransport` drops them unanswered**: only the session's players (through the relay, or by an address proven with the pair's token) and the home network get through, from the moment a port is asked for until the session ends. Before this review they reached the Endpoint: a stranger who found the port got the game's name from a LAN query and could join with no code (reproduced with miniupnpd, now a test). A second lock beside 9.34's, which covers IPv6 too; a host who turns `by_address` on opens both |
 | The code a stranger reaches | the first lines of `RelayTransport::receive`: size, magic, the peer and its token. At most 2,000 such datagrams a frame |
 | A flood at the port | costs the player bandwidth, as at any address known to someone; the code cannot prevent it. The router is asked for one port, not for the machine |
 | A crash, a power cut | ten minutes at most, then the router closes it; meanwhile nobody listens there. A normal exit removes it, waiting a second at most, also when the program ends with a game open |
@@ -1219,7 +1219,7 @@ relayed without it and direct with it on either side; the port gone afterwards; 
 | The other players | learn the public address, as they do from the relay since 9.15 |
 
 What it cannot do: tell a game's port from another's for whoever scans the internet. It answers nothing, so they see a filtered port.
-A player who opened a port by hand to be joined by address leaves the setting off: with it on, those joins are dropped.
+The two settings are apart: this one opens the way for the session's own players, `by_address` (9.34) lets anyone in without a code.
 
 **The setting.** Each game shows it in its online settings, off until chosen, kept with the other online choices, applied at once
 (`LobbyModel::set_port_mapping`) and never turned on by an update or by a host for its guests:
@@ -1234,6 +1234,40 @@ and because without it the game works as before.
 
 Left: home routers of flesh and blood; Windows and macOS runs; IPv6 (two players with it need no NAT at all, only both firewalls
 opened by the same probes: CANDIDATES already carries any address, and older builds skip the kinds they do not know).
+
+### 9.34 Who may join by address: `LobbyConfig::by_address` (2026-12-24)
+
+A lobby's host is reached in three ways: through the relay (a code, the online list; punched or not), from the home network,
+and by its address over the internet. The last asks for no code, so it is the host's choice: `LobbyConfig::by_address`, off by
+default, `LobbyModel::set_by_address` while hosting (who is in stays in).
+
+Off, a datagram from the internet straight to the host's socket is dropped before it is read (`EndpointConfig::hear`): no
+refusal, no answer to a discovery, nothing that says a game is here. The relay's players come as relay addresses, punched ones
+once they have proven the pair's token, so they are not concerned; no byte on the wire changes, and players of earlier engines
+join as before.
+
+What counts as the home network (`UdpTransport::at_home`), for a host's guests:
+
+| | |
+|---|---|
+| IPv4 | private and link-local addresses, this machine's loopback; 100.64.0.0/10 when this machine has one too (Tailscale). A public address never, even on the same wire (some universities, Hamachi's 25.0.0.0/8): there the host turns the option on |
+| IPv6 | link-local and unique local addresses; this machine's own /64. A home of several /64 networks: from another one, by IPv4 or with the code. Teredo never |
+
+A router that puts its own private address on what it forwards hides who is outside, and its address cannot be refused: a
+machine that shares its connection has the same. So the option cannot help there.
+
+**The player who tries** an address on the internet and gets no answer in 5 s sees `LobbyEnd::ask_for_code` (reason `kTimeout`),
+decided on that player's own machine: the host sends nothing. Earlier games show their time-out text.
+
+A dedicated server (9.14) hears everybody, as before: being joined by address is what it is for. Tests: `net_lobby`
+(`test_by_address`), `net_udp` (the addresses).
+
+**The setting.** In each game's online settings, for who hosts, off until chosen:
+
+- EN: *Allow Joining by Address*: "Lets anyone on the internet who knows your address join your game without a code. Off: they
+  need the code. Your home network always works."
+- IT: *Permetti accesso con indirizzo*: "Chi conosce il tuo indirizzo può entrare da internet senza codice. Disattivata: serve il
+  codice. La rete di casa funziona sempre."
 
 ### Opt-in stream incarnations and staged transfers
 

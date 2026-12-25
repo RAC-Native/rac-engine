@@ -83,10 +83,16 @@ struct Movie {
 #endif
 };
 
-Movie g_movie;
 bool g_enabled = true;
 bool g_end_silent = false;  // (movie_hw_set_end_silent)
 std::mutex g_audio_lock;
+#if defined(RAC_PS2_MOVIE_CLOSE_FADE) && RAC_PS2_MOVIE_CLOSE_FADE
+// (RAC_KNOB_MOVIE_CLOSE_FADE) a movie closed before its sound's end (START skipping it): the next 5 ms of its sound faded to 0, taken
+// after the close -- the sound otherwise cut from its level to 0 at once, a click. g_audio_lock
+constexpr size_t kTailFrames = 240;  // (5 ms at 48 kHz)
+std::vector<int16_t> g_tail;
+size_t g_tail_pos = 0;  // sample frames taken
+#endif
 std::condition_variable g_audio_cv;  // (the sound decoded further, or all of it)
 std::vector<uint8_t> g_shown;
 int g_shown_w = 0, g_shown_h = 0;
@@ -361,6 +367,7 @@ struct Load {
     bool complete() const { return (got >= bytes && audio.complete(ok)) || !ok; }
 };
 Load g_load;
+Movie g_movie;  // (after g_load and the sound's lock: made last, it goes first, and its loader, which uses them, is stopped before them)
 
 constexpr size_t kChunk = 256 * 1024;  // bytes read at a time
 
@@ -776,7 +783,16 @@ float g_movie_volume = std::getenv(RAC_ENV("MOVIE_VOLUME")) != nullptr ? static_
 int movie_hw_audio_take(int16_t* dst, int frames) {
     std::unique_lock lock(g_audio_lock);
     Movie& m = g_movie;
+#if defined(RAC_PS2_MOVIE_CLOSE_FADE) && RAC_PS2_MOVIE_CLOSE_FADE
+    if (!m.open) {
+        const size_t n = std::min(static_cast<size_t>(std::max(frames, 0)), g_tail.size() / 2 - g_tail_pos);
+        std::copy_n(g_tail.begin() + static_cast<std::ptrdiff_t>(g_tail_pos * 2), n * 2, dst);
+        g_tail_pos += n;
+        return static_cast<int>(n);
+    }
+#else
     if (!m.open) return 0;
+#endif
     // the samples decoded that far, or all of them (the loader decodes as it reads)
     g_audio_cv.wait(lock, [&m, frames] { return m.audio_done.load() || m.audio.size() / 2 >= m.audio_pos + static_cast<size_t>(frames); });
     const size_t total = m.audio.size() / 2;
@@ -839,6 +855,19 @@ void movie_hw_close() {
     g_load = Load{};
 #endif
     std::scoped_lock lock(g_audio_lock);
+#if defined(RAC_PS2_MOVIE_CLOSE_FADE) && RAC_PS2_MOVIE_CLOSE_FADE
+    if (m.open) {  // (closed again before the host took it: the tail stays; none for a sound that never started, or that ended)
+        const size_t total = m.audio.size() / 2;
+        const size_t n = m.audio_pos > 0 && m.audio_pos < total ? std::min(kTailFrames, total - m.audio_pos) : 0;
+        g_tail.resize(n * 2);
+        g_tail_pos = 0;
+        for (size_t i = 0; i < n; ++i) {
+            const float g = 1.0f - static_cast<float>(i + 1) / static_cast<float>(n);
+            for (size_t c = 0; c < 2; ++c)
+                g_tail[i * 2 + c] = static_cast<int16_t>(std::lround(static_cast<float>(m.audio[(m.audio_pos + i) * 2 + c]) * g));
+        }
+    }
+#endif
     m.open = false;
     m.video.clear();
     m.video.shrink_to_fit();

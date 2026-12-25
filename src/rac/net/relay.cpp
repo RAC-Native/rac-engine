@@ -210,7 +210,7 @@ void RelayTransport::set_port_mapping(std::function<std::unique_ptr<PortMapper>(
 }
 
 bool RelayTransport::stranger(const Address& from) const {
-    if (!guarded_ || from.family == Address::Family::kIpv6) return false;  // (the open port is IPv4's)
+    if (!guarded_ || strangers_ || from.family == Address::Family::kIpv6) return false;  // (the open port is IPv4's)
     const bool home = from.is_private() || (from.family == Address::Family::kIpv4 && from.bytes[0] == 127);
     // (some routers put their own address on what comes in by an open port)
     return !home || (from.family == router_.family && std::memcmp(from.bytes, router_.bytes, sizeof from.bytes) == 0);

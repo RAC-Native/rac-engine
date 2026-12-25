@@ -12,6 +12,11 @@ namespace rac::content {
 namespace fs = std::filesystem;
 
 namespace {
+// a path as run_quiet takes it, in UTF-8: on Windows string() is in the system's code page, and throws for a name outside it
+std::string utf8(const fs::path& p) {
+    const std::u8string s = p.u8string();
+    return {s.begin(), s.end()};
+}
 std::string read_file(const fs::path& p) {
     std::ifstream in(p, std::ios::binary);
     std::ostringstream s;
@@ -85,8 +90,8 @@ CookResult ToolCooker::cook(const CookRequest& r) {
     fs::create_directories(r.build_dir, ec);
     fs::remove(r.build_dir / (step_.name + ".json"), ec);  // (no record while it is being made: a failed cook leaves none)
     const std::uint64_t stamp = inputs(r.mod_dir);    // (the inputs as they were when the step read them)
-    const int code = rac::platform::run_quiet({python_, (tools_dir_ / "cook" / "rac_cook.py").string(), step_.name,
-                                               r.mod_dir.string(), r.build_dir.string(), r.data_root.string()});
+    const int code = rac::platform::run_quiet({python_, utf8(tools_dir_ / "cook" / "rac_cook.py"), step_.name,
+                                               utf8(r.mod_dir), utf8(r.build_dir), utf8(r.data_root)});
     out.log = read_file(r.build_dir / (step_.name + ".log"));
     if (code != 0) {
         if (out.log.empty()) out.log = step_.name + ": " + python_ + " could not run tools/cook/rac_cook.py (exit " + std::to_string(code) + ")\n";

@@ -88,6 +88,7 @@ public:
     // From then on the port may be open to the internet, so only the players of this session (by the relay, or proven by their
     // token) and the home network get through; anyone else's datagram is dropped unanswered, for as long as this lives. Without
     // it a stranger who found the port could join with no code. An empty `open` closes the port again
+    void set_strangers(bool on) { strangers_ = on; }  // true: a host who lets anyone join by address (lobby.h, by_address)
     // how a peer is reached, each time it changes, and why: for the log (no address in it)
     struct PathReport {
         Address peer;
@@ -146,6 +147,7 @@ private:
     std::unique_ptr<PortMapper> mapper_;
     bool map_wanted_ = false;
     bool guarded_ = false;       // a port was asked for: strangers are dropped
+    bool strangers_ = false;     // ... unless the host lets them in
     Address router_;
     size_t dropped_ = 0;         // since the last poll
     bool stranger(const Address& from) const;
