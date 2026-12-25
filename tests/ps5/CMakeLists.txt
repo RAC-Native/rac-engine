@@ -1,5 +1,5 @@
 # tests/ps5: rac::platform run on the host it is built for, with a stand-in description and no game data. Made for the PS5 (a
-# payload to send to the console's ELF loader); it runs on Linux and macOS too, which is what its expectations are checked on.
+# payload to send to the console's ELF loader); it runs on x86-64 Linux too, which is what its expectations are checked on.
 #   tools/ps5/setup-sdk.sh <sdk dir>
 #   <sdk dir>/bin/prospero-cmake -S tests/ps5 -B <build dir> && cmake --build <build dir>
 #   <sdk dir>/bin/prospero-deploy -h <the console's address> <build dir>/platform_smoke
