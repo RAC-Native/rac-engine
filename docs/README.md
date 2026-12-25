@@ -69,6 +69,7 @@ modules and who uses them, what is shared and what is not, rendering, sound, mem
 
 | Document | What it is for |
 |----------|----------------|
+| [ps2-card.md](ps2-card.md) | PS2 memory cards as files (module `ps2_card`): images, PCSX2's folder cards, a game's saves imported and exported |
 | [modding.md](modding.md) | How the engine loads content that is not the disc's: mods, levels, the SDK, the editor's design |
 | [mods-menu.md](mods-menu.md) | The mods folder, the player's choices and the Mods page (`rac::mods`): what a game does to have them |
 | [`sdk/README.md`](../sdk/README.md) | What a mod's code is written against: the per-game profiles |
