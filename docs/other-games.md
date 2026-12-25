@@ -10,7 +10,10 @@ It is [modding.md](modding.md) section 8's first level (assets, no code). Weapon
 | piece | where | state |
 |---|---|---|
 | where the other games are | `rac/games/installed.h` (module `games`) | built, `tests/games` |
-| reading a texture of another game | module `borrow` | next |
+| the levels of any of the four games' discs | `rac/borrow/level_disc.h` (module `borrow`) | built, `tests/borrow` on discs made there; every texture of the real RAC2, RAC3 and Deadlocked discs read, RAC1's with four mips to be run again |
+| a mod's wants, the cache, reading a texture | `rac/borrow/borrow.h` | the same |
+| finding what to borrow | `rac-borrow` (target `rac_borrow_tool`): lists a level's textures with their fingerprints | the same |
+| a game or its mods asking for it | each game | not started |
 | sounds, models, animations | the same way, one kind at a time | not started |
 
 **Without the other games nothing changes.** Both modules are opt-in, a game asks for something only when an option or a mod wants it, and
@@ -50,10 +53,10 @@ Read from the engine's readers and the games' format pages.
 
 | | RAC1 | RAC2 | RAC3 | Deadlocked | to cross |
 |---|---|---|---|---|---|
-| finding a level | table at sector 1500 | `G/LEVEL<n>.WAD` | table at sector 1001 | table at 1001, other offsets | a small reader with one entry a game |
+| finding a level | table at sector 1500 | `G/LEVEL<n>.WAD` | table at sector 1001 | table at 1001, other offsets | `rac/borrow/level_disc.h`, one entry a game |
 | packing | WAD LZ | the same | the same | the same | nothing |
 | level index, class and texture tables | one layout | the same | the same | the same | `rac/formats/level_core.h` |
-| textures | 8-bit, palette, up to 3 mips | the same | the same | the same, the texels in the GS's block order | nothing: `decode_texture` puts them in rows |
+| textures | 8-bit, palette, up to 4 mips | up to 3 | the same | the same, the texels in the GS's block order | nothing: `decode_texture` puts them in rows |
 | sounds | 989snd bank, ADPCM | the same format | newer rules (group curves, duckers) | RAC3's | the samples cross; a cue's program goes by its own game's rules (`rac/sound`) |
 | ground | one layout | the same | the same | `rac/formats/terrain.h` | little |
 | ties | RAC1's own vertices and colours | RAC2's | RAC2's, another head | RAC2's | RAC1's reader into the engine's mesh |
@@ -79,10 +82,10 @@ A mod names what it borrows in its `mod.json`, an item of ours in the same form 
 - The **name** is what the mod's files and code call it. They never name a disc.
 - **`from`** is one id or several, tried in order: the first that is there is used. This is how an item covers two regions whose numbers
   differ, or two games that both have the object.
-- **`is`** is the content's own fingerprint, written by the tool that finds it. With it, a number that means something else on the player's
+- **`is`** is the content's own fingerprint, written by the tool that finds it (`rac-borrow list rac2 5 moby`). With it, a number that means something else on the player's
   disc (another region, a prototype, a changed image) is refused instead of shown. An item of ours always has it.
 
-What is not there is said in words a menu can show: "Needs Going Commando", "Going Commando's disc image is not where it was", "not on this disc".
+What is not there is said in words a menu can show: "Needs Going Commando", "Going Commando's disc image is not where it was", "Not on this disc of Going Commando".
 The mod still loads. Whether it can do without is the mod's to say (an optional sign) or not (`"required": true` in the entry: the mod is
 off, with that reason).
 
