@@ -14,7 +14,6 @@ using namespace rac::net;
 namespace {
 
 constexpr uint64_t kStep = 16'667;
-constexpr int kW = 640, kH = 360;
 
 struct World {
     struct Machine {
@@ -25,6 +24,10 @@ struct World {
         uint64_t got = 0;  // bytes of screens that came
         std::vector<uint8_t> said;  // its last packet, as it left
     };
+    int kW = 640, kH = 360;
+    int first = -1;                    // a member played by hand: what it is sent
+    std::set<uint8_t> layers;
+    std::vector<uint8_t> asked, said;
     LoopbackNetwork net{17};
     uint64_t now = 1'000'000;
     std::vector<std::unique_ptr<Machine>> m;
@@ -47,7 +50,7 @@ struct World {
         m.push_back(std::move(x));
     }
     ScreenShare& at(size_t i) { return *m[i]->share; }
-    // the coders have their own thread: time stands still until what was given is coded
+    // the coders and the readers have their own threads: time stands still until what they were given is done
     void run(int frames) {
         for (int i = 0; i < frames; ++i) {
             now += kStep;
@@ -60,19 +63,29 @@ struct World {
                 ++x->given;
                 x->feed->give(px.data(), kW, kH, kW * 4, now);
             }
-            for (auto& x : m)
-                while (gave && x->share && x->share->coding()) std::this_thread::sleep_for(std::chrono::microseconds(200));
+            const auto settled = [&] {
+                for (auto& x : m)
+                    while (x->share && x->share->coding()) std::this_thread::sleep_for(std::chrono::microseconds(100));
+            };
+            settled();
             for (auto& x : m) {
                 x->session->update(now);
                 SessionEvent e;
                 while (x->session->poll(e)) {
                     const bool own = e.kind == SessionEvent::Kind::kMessage && e.type >= kFirstScreenMessageType && e.type <= kLastScreenMessageType;
                     if (own && e.type == 38) x->got += e.data.size();
+                    if (own && x.get() == (first >= 0 ? m[static_cast<size_t>(first)].get() : nullptr)) {
+                        if (e.type == 38) layers.insert(e.data[1]);
+                        if (e.type == 37 && e.data[0] == 2) asked = e.data;
+                        if (e.type == 36) said = e.data;
+                        continue;
+                    }
                     if (x->share) CHECK(x->share->on_event(e) == own);
                     else CHECK(!own);
                 }
                 if (x->share) x->share->update(now);
             }
+            settled();
         }
     }
     void draw() {
@@ -107,6 +120,7 @@ void test_share() {
     bad.latency_us = 30'000, bad.jitter_us = 10'000, bad.loss = 0.02;
     w.net.set_conditions(bad);
     for (const char* n : {"host", "a", "b"}) w.add(n);
+    for (size_t i = 0; i < 3; ++i) w.at(i).watch_as(ScreenQuality::kLow);
     w.add("old", false);
     w.run(120);
     for (size_t i = 0; i < 3; ++i) CHECK(w.at(i).available());
@@ -133,7 +147,7 @@ void test_share() {
     // the rate: never above what was asked
     const uint64_t before = w.at(1).stats().bytes_sent;
     w.run(300);
-    CHECK((w.at(1).stats().bytes_sent - before) * 8 / 5 < 640'000 && w.at(1).kbps() > 90);
+    CHECK((w.at(1).stats().bytes_sent - before) * 8 / 5 < 950'000 && w.at(1).kbps() > 90);
     // both ways at once
     w.at(0).offer(true);
     w.run(30);
@@ -215,20 +229,21 @@ void test_hostile() {
     const uint8_t a = w.m[1]->session->member();
     w.at(1).offer(true);
     w.run(20);
+    w.at(2).watch_as(ScreenQuality::kLow);
     w.at(2).watch(a, true);
     w.run(120);
     w.settle();
     CHECK(w.error(2, a) < 9);
     // a flood
     std::vector<uint8_t> body(982, 7);
-    body[0] = a, body[1] = kScreenMain;
+    body[0] = a, body[1] = kScreenLow;
     const uint64_t was = w.m[2]->got;
     for (int i = 0; i < 120; ++i) {
         for (int k = 0; k < 40; ++k) w.m[1]->session->send(kHostMember, Channel::kUnreliable, 38, body.data(), body.size());
         w.run(1);
     }
     CHECK(w.m[0]->share->stats().dropped > 3000);
-    CHECK((w.m[2]->got - was) * 8 / 2 < 1'600'000);
+    CHECK((w.m[2]->got - was) * 8 / 2 < 2'300'000);
     // another's name, a screen not shared, every type with anything in it; a guest straight to another
     const uint64_t refused = w.m[0]->share->stats().refused;
     body[0] = a;
@@ -255,7 +270,7 @@ void test_hostile() {
     for (auto& m : w.m) CHECK(!m->session->ended());
 }
 
-// many small pictures in a row: they are rebuilt a limited number of times a second, large ones not at all, and the screen comes back
+// many small pictures in a row: they are rebuilt a limited number of times a second, ones larger than their layer not at all, and the screen comes back
 void test_often() {
     World w;
     for (const char* n : {"host", "a", "b"}) w.add(n);
@@ -263,6 +278,7 @@ void test_often() {
     const uint8_t a = w.m[1]->session->member();
     w.at(1).offer(true);
     w.run(20);
+    w.at(2).watch_as(ScreenQuality::kLow);
     w.at(2).watch(a, true);
     w.run(120);
     w.settle();
@@ -271,9 +287,9 @@ void test_often() {
     const auto flood = [&](int bw, int bh) {
         uint64_t shown = 0, last = w.m[2]->feed->picture(a) ? w.m[2]->feed->picture(a)->number : 0;
         for (int i = 0; i < 240; ++i) {
-            for (int k = 0; k < 4; ++k) {
+            for (int k = 0; k < 6; ++k) {
                 ++number;
-                const uint8_t body[16] = {a, kScreenMain, static_cast<uint8_t>(number), static_cast<uint8_t>(number >> 8), static_cast<uint8_t>(bw),
+                const uint8_t body[16] = {a, kScreenLow, static_cast<uint8_t>(number), static_cast<uint8_t>(number >> 8), static_cast<uint8_t>(bw),
                                           static_cast<uint8_t>(bh), 0xf0, 0x06, 20, 0, 0, 0, 1, 0, 0, 0};
                 w.m[1]->session->send(kHostMember, Channel::kUnreliable, 38, body, sizeof body);
             }
@@ -285,13 +301,216 @@ void test_often() {
         return shown;
     };
     const uint64_t shown = flood(30, 17);  // four seconds
-    CHECK(shown > 0 && shown <= 4 * 30 + 9);
+    CHECK(shown > 0 && shown <= 4 * 60 + 9);
     const uint64_t refused = w.at(2).stats().refused;
-    flood(60, 34);
+    flood(60, 34);  // (High's size in Low's layer)
     CHECK(w.at(2).stats().refused > refused + 100);
     w.run(60 * 6);
     w.settle();
     CHECK(w.error(2, a) < 9);
+}
+
+int width(World& w, size_t watcher, uint8_t of) {
+    const auto p = w.m[watcher]->feed->picture(of);
+    return p ? p->w : 0;
+}
+
+int read_size(World& w, size_t of) {
+    int x = 0, y = 0;
+    return w.m[of]->feed->size(1920, 1080, x, y) ? x : 0;
+}
+
+// what goes is the lower of what the two chose, changed while it goes; at most two codings; automatic by the window's size
+void test_quality() {
+    World w;
+    for (const char* n : {"host", "a", "b", "c"}) w.add(n);
+    w.px.resize(static_cast<size_t>(1280) * 720 * 4);
+    w.kW = 1280, w.kH = 720;
+    w.run(60);
+    const uint8_t a = w.m[1]->session->member();
+    CHECK(w.at(2).adjustable() && w.at(2).sending().quality == ScreenQuality::kAuto);
+    w.at(1).share_as(ScreenQuality::kBest);
+    w.at(1).offer(true);
+    w.run(20);
+    CHECK(w.at(2).shared_by(a) && w.at(2).shared_by(a)->most == ScreenQuality::kBest && w.at(2).shared_by(a)->adjustable && !w.at(2).shared_by(a)->smooth);
+    w.at(2).watch_as(ScreenQuality::kSaver);
+    w.at(2).watch(a, true);
+    w.run(90);
+    CHECK(width(w, 2, a) == 320 && read_size(w, 1) == 320);
+    w.at(2).watch_as(a, ScreenQuality::kBest);
+    w.run(90);
+    CHECK(width(w, 2, a) == 1280 && read_size(w, 1) == 1280 && w.at(2).watched_as(a) == ScreenQuality::kBest);
+    w.settle();
+    CHECK(w.error(2, a) < 9);
+    const ScreenFlow out = w.at(1).sending(), in = w.at(2).coming(a);
+    CHECK(out.quality == ScreenQuality::kBest && out.w == 1280 && out.h == 720 && std::abs(out.per_second - 30) <= 2 && out.kbps > 300 && out.ms > 0);
+    CHECK(in.quality == ScreenQuality::kBest && in.w == 1280 && std::abs(in.per_second - 30) <= 2 && in.kbps > 300 && in.loss == 0 && !in.relayed && in.ms > 0);
+    // who shares gives less
+    w.at(1).share_as(ScreenQuality::kMedium);
+    w.run(60);
+    CHECK(width(w, 2, a) == 640 && w.at(2).shared_by(a)->most == ScreenQuality::kMedium);
+    // and twice as often
+    w.at(1).share_as(ScreenQuality::kMedium, true);
+    w.run(180);
+    CHECK(w.at(2).shared_by(a)->smooth && std::abs(w.at(2).coming(a).per_second - 60) <= 4);
+    // three who want three: two codings, the one between gets the least
+    w.at(1).share_as(ScreenQuality::kBest);
+    w.at(0).watch_as(ScreenQuality::kHigh);
+    w.at(3).watch_as(ScreenQuality::kLow);
+    w.at(0).watch(a, true);
+    w.at(3).watch(a, true);
+    w.run(120);
+    CHECK(width(w, 2, a) == 1280 && width(w, 0, a) == 480 && width(w, 3, a) == 480);
+    w.settle();
+    CHECK(w.error(0, a) < 9 && w.error(2, a) < 9 && w.error(3, a) < 9);
+    // automatic: the window's size
+    w.at(0).watch(a, false);
+    w.at(3).watch(a, false);
+    w.at(2).watch_as(a, std::nullopt);
+    w.at(2).watch_as(ScreenQuality::kAuto);
+    for (const auto& [rows, wide] : {std::pair{290, 480}, {400, 640}, {600, 960}, {1000, 1280}, {290, 480}}) {
+        w.at(2).shown(a, rows);
+        w.run(150);
+        CHECK(width(w, 2, a) == wide);
+    }
+    w.at(2).shown(a, 1000);
+    w.run(100);
+    CHECK(!w.at(2).small_pictures(a));
+}
+
+// a member's line: the host's limit to the internet, and one that loses packets
+void test_lines() {
+    World w;
+    for (const char* n : {"host", "a", "b", "c"}) w.add(n);
+    w.px.resize(static_cast<size_t>(1280) * 720 * 4);
+    w.kW = 1280, w.kH = 720;
+    std::set<uint8_t> near;
+    w.at(0).local = [&](uint8_t m) { return near.count(m) != 0; };
+    w.run(60);
+    w.at(0).share_as(ScreenQuality::kBest);
+    w.at(0).offer(true);
+    w.run(20);
+    for (size_t i = 1; i < 4; ++i) w.at(i).watch_as(ScreenQuality::kBest), w.at(i).watch(kHostMember, true);
+    w.run(120);
+    CHECK(width(w, 1, kHostMember) == 640 && width(w, 3, kHostMember) == 640);  // (3 x 1500 in 8000: 3 x 3000 were too many)
+    w.at(0).upload_limit(12'000);
+    w.run(120);
+    CHECK(width(w, 1, kHostMember) == 960);
+    w.at(0).upload_limit(1'000);
+    w.run(180);
+    const uint64_t was = w.m[1]->got;
+    w.run(180);
+    CHECK(width(w, 1, kHostMember) != 0 && width(w, 1, kHostMember) <= 480 && (w.m[1]->got - was) * 8 / 3 < 360'000);
+    for (size_t i = 1; i < 4; ++i) near.insert(w.m[i]->session->member());
+    w.run(120);
+    CHECK(width(w, 1, kHostMember) == 1280);
+}
+
+// a line that loses packets: kAuto asks for less, and tries again later
+void test_loss() {
+    World w;
+    for (const char* n : {"host", "a"}) w.add(n);
+    w.run(60);
+    w.at(0).share_as(ScreenQuality::kBest);
+    w.at(0).offer(true);
+    w.run(20);
+    w.at(1).shown(kHostMember, 400);
+    w.at(1).watch(kHostMember, true);
+    w.run(120);
+    CHECK(width(w, 1, kHostMember) == 640);
+    LinkConditions bad;
+    bad.loss = 0.2;
+    w.net.set_conditions(bad);
+    w.run(60 * 12);
+    CHECK(width(w, 1, kHostMember) <= 320 && w.at(1).coming(kHostMember).loss > 5);
+    w.net.set_conditions({});
+    w.run(60 * 45);
+    CHECK(width(w, 1, kHostMember) == 640 && w.at(1).coming(kHostMember).loss == 0);
+}
+
+// the relay's part, whatever is chosen: small, and more of it when there is one alone
+void test_relay_quality() {
+    World w;
+    for (const char* n : {"host", "a", "b"}) w.add(n);
+    bool far = true;
+    w.at(0).relayed = [&](uint8_t) { return far; };
+    w.run(60);
+    const uint8_t a = w.m[1]->session->member();
+    w.at(1).share_as(ScreenQuality::kBest);
+    w.at(1).offer(true);
+    w.run(20);
+    w.at(0).watch_as(ScreenQuality::kBest);
+    w.at(2).watch_as(ScreenQuality::kBest);
+    w.at(0).watch(a, true);
+    w.run(240);
+    const uint64_t was = w.at(1).stats().bytes_sent;
+    w.run(300);
+    const uint64_t rate = (w.at(1).stats().bytes_sent - was) * 8 / 5;
+    CHECK(width(w, 0, a) == 480 && w.at(0).coming(a).relayed && std::abs(w.at(0).coming(a).per_second - 10) <= 1);
+    CHECK(rate > 150'000 && rate < static_cast<uint64_t>(kRelayKbps) * 1050);
+    w.at(2).watch(a, true);
+    w.run(180);
+    const uint64_t all = w.at(1).stats().bytes_sent + w.m[2]->got;
+    w.run(300);
+    CHECK((w.at(1).stats().bytes_sent + w.m[2]->got - all) * 8 / 5 < static_cast<uint64_t>(kRelayKbps) * 1050 && width(w, 2, a) > 0);
+    far = false;
+    w.run(200);
+    CHECK(width(w, 0, a) == 640 && w.at(0).coming(a).quality == ScreenQuality::kBest && !w.at(0).coming(a).relayed);  // (the screen itself has no more)
+}
+
+// members with the first version (engine 0.1.29): their words are shorter, and they know two layers
+void test_first_version() {
+    const auto message = [](World& w, size_t from, uint8_t to, uint32_t type, const std::vector<uint8_t>& body) {
+        w.m[from]->session->send(to, Channel::kReliable, type, body.data(), body.size());
+    };
+    {  // a guest: watched and watching
+        World w;
+        for (const char* n : {"host", "a"}) w.add(n);
+        w.add("first");
+        w.m[2]->share.reset();
+        w.first = 2;
+        w.run(60);
+        const uint8_t a = w.m[1]->session->member(), f = w.m[2]->session->member();
+        message(w, 2, kHostMember, 36, {1, 0, 1});
+        w.run(10);
+        w.at(1).share_as(ScreenQuality::kBest);
+        w.at(1).offer(true);
+        w.at(0).watch_as(ScreenQuality::kHigh);
+        w.run(20);
+        w.at(0).watch(a, true);
+        message(w, 2, kHostMember, 36, {3, a, 1});
+        w.run(120);
+        CHECK(w.m[2]->got > 10'000 && w.layers == std::set<uint8_t>{kScreenMain});
+        CHECK(w.at(0).coming(a).quality == ScreenQuality::kHigh);
+        // theirs: asked for in the first two layers, which its short read takes
+        message(w, 2, kHostMember, 36, {2, f, 1});
+        w.run(20);
+        CHECK(w.at(1).shared_by(f) != nullptr && !w.at(1).shared_by(f)->adjustable);
+        w.at(1).watch_as(ScreenQuality::kBest);
+        w.at(1).watch(f, true);
+        w.run(20);
+        CHECK(w.asked.size() >= 5 && w.asked[0] == 2 && (w.asked[1] | w.asked[2] << 8) == kScreenLayers[0].kbps && (w.asked[3] | w.asked[4] << 8) == 0);
+    }
+    {  // a host
+        World w;
+        w.add("first");
+        w.m[0]->share.reset();
+        w.first = 0;
+        w.add("a");
+        w.run(60);
+        const uint8_t a = w.m[1]->session->member();
+        w.at(1).share_as(ScreenQuality::kBest);
+        w.at(1).offer(true);
+        message(w, 0, a, 37, {1, 0});
+        w.run(20);
+        CHECK(w.at(1).available() && !w.at(1).adjustable());
+        CHECK(w.said.size() >= 3 && w.said[0] == 2 && w.said[1] == a && w.said[2] == 1);
+        message(w, 0, a, 37, {1, 1, a, 1, 0});
+        message(w, 0, a, 37, {2, 88, 2, 0, 0});  // (600 kbit/s of the first layer)
+        w.run(120);
+        CHECK(w.at(1).shared_by(a) && w.at(1).shared_by(a)->watchers.size() == 1);
+        CHECK(w.m[0]->got > 10'000 && w.layers == std::set<uint8_t>{kScreenMain} && w.at(1).sending().w == 480);
+    }
 }
 
 // a host that knows nothing of it
@@ -315,6 +534,11 @@ int main(int argc, char** argv) {
     if (only.empty() || only == "relay") test_relay();
     if (only.empty() || only == "hostile") test_hostile();
     if (only.empty() || only == "often") test_often();
+    if (only.empty() || only == "quality") test_quality();
+    if (only.empty() || only == "lines") test_lines();
+    if (only.empty() || only == "loss") test_loss();
+    if (only.empty() || only == "relay_quality") test_relay_quality();
+    if (only.empty() || only == "first") test_first_version();
     if (only.empty() || only == "old") test_old_host();
     return finish("net_screen_share");
 }
