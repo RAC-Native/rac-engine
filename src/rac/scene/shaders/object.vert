@@ -34,6 +34,8 @@ out gl_PerVertex { vec4 gl_Position; float gl_ClipDistance[1]; };
 layout(location = 0) out vec3 uvl;
 layout(location = 1) noperspective out vec4 colour;
 layout(location = 2) noperspective out float clear_;
+layout(location = 6) out vec4 colour_there;  // `colour` across the thing, for a triangle that is cut before the eye
+layout(location = 7) out vec2 past;          // over 0 in all of such a triangle; its `clear_`
 #ifdef LIT
 layout(location = 3) out vec3 from_eye;  // in the world
 layout(location = 4) noperspective out vec3 unkeyed;  // the colour without the first light's
@@ -95,4 +97,6 @@ void main() {
     colour.a *= objects[s.object].opacity;
     clear_ = s.clear;
     uvl = vec3(v.u, v.v, float(v.layer & 0x7fffffffu));
+    colour_there = colour;
+    past = vec2(gl_Position.z < 0.0 || gl_Position.z > gl_Position.w ? 1.0 : 0.0, clear_);
 }

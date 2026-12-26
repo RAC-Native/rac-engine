@@ -32,7 +32,7 @@ std::vector<char> file(const std::string& p) {
     std::ifstream f(p, std::ios::binary);
     return {std::istreambuf_iterator<char>(f), {}};
 }
-constexpr gpu::ShaderId kLitFirst = 80, kCastFirst = 96, kCutFirst = 112;
+constexpr gpu::ShaderId kLitFirst = 80, kCastFirst = 96, kCutFirst = 112, kShineFirst = 120;
 constexpr std::uint32_t W = 160, H = 90;
 constexpr float kAspect = static_cast<float>(W) / static_cast<float>(H);
 constexpr std::uint32_t kWhite = 0x80808080u, kRed = 0x80000080u, kGreen = 0x80008000u, kBlue = 0x80800000u;
@@ -247,6 +247,96 @@ void own_cutout(gpu::Device& dev) {
         check(own == 0 ? is(half, 128, 127, 0) : is(half, 128, 0, 0), "a cutout's threshold, the level's or its class's");
         check(is(t.at_point(v, {4.5f, 0, 10}), 255, 255, 255), "what covers either way");
     }
+}
+
+// A surface that adds: over what covers behind it, wherever that is in the list; it hides what is mixed behind it
+void adding(gpu::Device& dev) {
+    Bench t(dev, W, H);
+    Made L;
+    Mesh pane;
+    pane.part[0] = L.quad(1, 0, Surface::Add);
+    L.ranges.back().adds = 0.5f;
+    L.add_class(WorldKind::Tie, pane);
+    L.add({0, 0, 10}, 0x00000080u, kWhite);  // red, its alpha 0: it does not count
+    L.add({5, 0, 10}, 0x00000080u, kWhite);
+    Mesh wall;
+    wall.part[0] = L.quad(1, 0, Surface::Opaque);
+    L.add_class(WorldKind::Tie, wall);
+    L.add({0, 0, 14}, kGreen, kWhite);
+    L.add({-5, 0, 14}, kGreen, kWhite);
+    Mesh thin;  // a quarter of it, by its alpha
+    thin.part[0] = L.quad(1, 0, Surface::Add);
+    L.ranges.back().adds = -1;
+    L.add_class(WorldKind::Tie, thin);
+    L.add({-3.6f, 0, 10}, 0x20000080u, kWhite);
+    Mesh glass;
+    glass.part[0] = L.quad(1, 0, Surface::Blend);
+    L.add_class(WorldKind::Shrub, glass);
+    L.add({7, 0, 14}, 0x40008000u, kWhite);
+    const Texture tex[1] = {{t.tex, {}, 3}};
+    WorldRenderer r(dev, 1, 2);
+    std::string error;
+    const WorldMeshes m{L.vertices, L.terrain, L.indices, L.ranges, L.meshes, tex, L.stand_ins, L.colours};
+    check(r.load(L.level(), m, error), "a pane that adds on the GPU");
+    View v;
+    v.tan_y = 0.6f, v.tan_x = 0.6f * kAspect;
+    t.frame(r, L.level(), v);
+    show("half red over green", t.at_point(v, {0, 0, 10}));
+    show("half red over what is mixed", t.at_point(v, {5, 0, 10}));
+    check(is(t.at_point(v, {0, 0, 10}), 128, 255, 0), "what adds, over what covers behind it");
+    check(is(t.at_point(v, {5, 0, 10}), 128, 0, 0), "what adds hides what is mixed behind it");
+    check(is(t.at_point(v, {-3.6f, 0, 10}), 64, 255, 0), "what adds by its alpha");
+}
+
+// What mirrors, over what it is on: added by its alpha, added evenly, put in its place
+void mirroring(gpu::Device& dev) {
+    Bench t(dev, W, H);
+    gpu::Image* picture = dev.make_image(gpu::ImageKind::Texture, 2, 2, 1, 1);  // (white)
+    dev.begin_slot(0);
+    dev.upload_image(picture, 0, 0, t.staging, 0);
+    dev.sample(picture);
+    dev.submit_slot(0);
+    dev.wait_slot(0);
+    Made L;
+    std::vector<ShineVertex> over;
+    std::vector<std::uint32_t> corners;
+    std::vector<ShineRange> ranges;
+    std::vector<Mesh> shines;
+    const auto pane = [&](float x, float even, bool replaces) {
+        Mesh m, shine;
+        m.part[0] = L.quad(1, 0, Surface::Opaque);
+        const auto v0 = static_cast<std::uint32_t>(over.size()), i0 = static_cast<std::uint32_t>(corners.size());
+        for (std::size_t i = L.vertices.size() - 4; i < L.vertices.size(); ++i) {
+            const Vertex& v = L.vertices[i];
+            over.push_back({v.pos, v.morph, v.u, v.v, v.colours, v.layer, 0x3ffu, 0x80800000u});  // blue
+        }
+        for (std::uint32_t k : {0u, 1u, 3u, 0u, 3u, 2u}) corners.push_back(v0 + k);
+        ShineRange r;
+        r.first_index = i0, r.index_count = 6, r.texture = 0, r.picture = 1, r.mirror = Mirror::Facing, r.even = even, r.replaces = replaces;
+        ranges.push_back(r);
+        shine.part[0] = {static_cast<std::uint32_t>(ranges.size()) - 1, 1};
+        shines.push_back(shine);
+        L.add_class(WorldKind::Tie, m);
+        L.add({x, 0, 10}, 0x40008000u, kWhite);  // green, half of its alpha
+    };
+    pane(-4, -1, false), pane(0, 0.25f, false), pane(4, 1, true);
+    const Texture tex[2] = {{t.tex, {}, 3}, {picture, {}, 3}};
+    WorldMeshes m{L.vertices, L.terrain, L.indices, L.ranges, L.meshes, tex, L.stand_ins, L.colours};
+    m.shine_vertices = over, m.shine_indices = corners, m.shine_ranges = ranges, m.shines = shines;
+    std::string error;
+    {
+        WorldRenderer r(dev, 1, 2);
+        r.set_shine(kShineFirst);
+        check(r.load(L.level(), m, error), "what mirrors on the GPU");
+        View v;
+        v.tan_y = 0.6f, v.tan_x = 0.6f * kAspect;
+        t.frame(r, L.level(), v);
+        check(is(t.at_point(v, {-4, 0, 10}), 0, 255, 128), "a mirror by the alpha");
+        check(is(t.at_point(v, {0, 0, 10}), 0, 255, 64), "a mirror, evenly");
+        check(is(t.at_point(v, {4, 0, 10}), 0, 0, 255), "a mirror in place of what is under it");
+        dev.wait_idle();
+    }
+    dev.destroy(picture);
 }
 
 void pixels(gpu::Device& dev) {
@@ -1673,7 +1763,10 @@ int main(int argc, char** argv) {
                             ct = file(dir + "/cast_terrain.vert.spv"), cf = file(dir + "/cast.frag.spv"), cc = file(dir + "/cast_cutout.frag.spv"),
                             of = file(dir + "/lit_object.frag.spv"), oc = file(dir + "/lit_object_cutout.frag.spv"), og = file(dir + "/lit_object_fringe.frag.spv");
     const std::vector<char> dw = file(dir + "/cut_world.vert.spv"), dt = file(dir + "/cut_terrain.vert.spv"), di = file(dir + "/cut_stand_in.vert.spv"), dobj = file(dir + "/cut_object.vert.spv");
-    const gpu::ShaderBlob blobs[] = {{kCutFirst + kCutWorldVert, gpu::ShaderStage::Vertex, dw.data(), dw.size()},
+    const std::vector<char> mir = file(dir + "/shine_world.vert.spv"), mif = file(dir + "/shine.frag.spv");
+    const gpu::ShaderBlob blobs[] = {{kShineFirst + kShineVert, gpu::ShaderStage::Vertex, mir.data(), mir.size()},
+                                     {kShineFirst + kShineFrag, gpu::ShaderStage::Fragment, mif.data(), mif.size()},
+                                     {kCutFirst + kCutWorldVert, gpu::ShaderStage::Vertex, dw.data(), dw.size()},
                                      {kCutFirst + kCutTerrainVert, gpu::ShaderStage::Vertex, dt.data(), dt.size()},
                                      {kCutFirst + kCutStandInVert, gpu::ShaderStage::Vertex, di.data(), di.size()},
                                      {kCutFirst + kCutObjectVert, gpu::ShaderStage::Vertex, dobj.data(), dobj.size()},
@@ -1717,6 +1810,8 @@ int main(int argc, char** argv) {
     auto dev = gpu_test::make_device(vk);
     if (!dev || !dev->init(table, 2, error)) return std::printf("[world] the device: %s\n", error.c_str()), 1;
     own_cutout(*dev);
+    adding(*dev);
+    mirroring(*dev);
     pixels(*dev);
     objects(*dev);
     mirrored(*dev);

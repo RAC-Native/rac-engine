@@ -84,11 +84,12 @@ private:
         std::int32_t array = -1;
         std::uint32_t layer = 0;
         bool opaque = true;
+        float adds = 0;  // (scene::Range's; 0: it does not)
     };
     std::array<std::vector<Place>, kKinds> place_;
     std::array<std::map<std::uint32_t, std::uint32_t>, kKinds> levels_;  // how many of a texture's mips are its own
     std::map<std::pair<std::uint32_t, std::uint8_t>, std::uint16_t> use_of_;
-    std::map<std::tuple<std::int32_t, std::uint8_t, bool>, std::vector<std::uint32_t>> part_;
+    std::map<std::tuple<std::int32_t, std::uint8_t, bool, float>, std::vector<std::uint32_t>> part_;
     void note(Kind kind, std::uint32_t index, formats::TextureUse use);
     Place none_;
     std::map<std::uint32_t, std::int32_t> pictures_;  // what is mirrored, of the ties': an array of its own
