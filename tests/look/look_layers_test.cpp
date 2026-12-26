@@ -9,6 +9,7 @@
 #include <iterator>
 #include <random>
 #include <sstream>
+#include <cstdlib>
 
 namespace fs = std::filesystem;
 using namespace rac::look;

@@ -1,5 +1,6 @@
 #pragma once
 #include <map>
+#include <array>
 
 #include "common/common_types.h"
 #include "common/log/log.h"
