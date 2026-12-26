@@ -43,6 +43,7 @@ struct View {
     struct Depth {
         bool reversed = true;
         float scale = 0, offset = 0;
+        bool affine_reversed = false;  // use scale + offset / depth also with reversed comparisons (GS Z / 2^32)
     } depth;
     bool rows_up = false;  // the picture's first row is its lowest (the same: another renderer's)
     // the player's options: 1 the original's distances; 0: no limit
