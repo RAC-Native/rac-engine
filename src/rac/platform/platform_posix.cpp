@@ -595,7 +595,7 @@ bool gpu_client_info(GpuClientInfo* out) {
 
 // ---- The host's threads on the CPU's cores (rac3's M39) ----
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
 
 namespace {
 // "0-3,12-15" -> 0 1 2 3 12 13 14 15
