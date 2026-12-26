@@ -36,7 +36,7 @@
 #if defined(__linux__)
 #include <elf.h>
 #endif
-#elif defined(__linux__)
+#elif defined(__linux__) && !defined(__ANDROID__)
 #include <elf.h>
 #include <execinfo.h>
 #include <fcntl.h>

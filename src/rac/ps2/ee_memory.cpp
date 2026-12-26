@@ -29,7 +29,9 @@
 #include <map>
 #if !defined(_WIN32)
 #include <dlfcn.h>
+#if !defined(__ANDROID__)
 #include <execinfo.h>
+#endif
 #endif
 #endif
 
@@ -640,7 +642,7 @@ void watch_note(u32 vaddr) {
     k.line = exact ? vaddr : vaddr & ~15u;
     if (g_watch_phase == 0 || g_watch_writes) {  // (the draw frame's reads counted by line only)
         void* bt[8] = {};
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__ANDROID__)
         const int n = backtrace(bt, 8);
 #else
         const int n = 0;  // (no execinfo: the lines without the host's stack)

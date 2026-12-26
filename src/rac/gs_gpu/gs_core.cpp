@@ -2646,21 +2646,25 @@ void* GsCore::add_units(const GsDrawKey& k1, const GsDrawKey* k2, std::uint32_t 
 [[maybe_unused]] static bool tie_put_indexed(std::uint8_t* ob, std::uint32_t* ix, std::uint32_t vbase, std::uint32_t ib, const std::uint32_t* ur, std::uint32_t nu,
                             const std::uint32_t* ui, std::uint32_t ni) {
     if (ob == nullptr) return false;
-    const __m128i vib = _mm_set1_epi32(static_cast<int>(ib));
     std::uint32_t i = 0;
+#if RAC_GS_GPU_SSE2
+    const __m128i vib = _mm_set1_epi32(static_cast<int>(ib));
     for (; i + 4 <= nu; i += 4, ob += 32) {
         const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(ur + i));
         _mm_storeu_si128(reinterpret_cast<__m128i*>(ob), _mm_unpacklo_epi32(vib, v));
         _mm_storeu_si128(reinterpret_cast<__m128i*>(ob + 16), _mm_unpackhi_epi32(vib, v));
     }
+#endif
     for (; i < nu; ++i, ob += 8) {
         const std::uint32_t r[2] = {ib, ur[i]};
         std::memcpy(ob, r, 8);
     }
-    const __m128i vb = _mm_set1_epi32(static_cast<int>(vbase));
     std::uint32_t j = 0;
+#if RAC_GS_GPU_SSE2
+    const __m128i vb = _mm_set1_epi32(static_cast<int>(vbase));
     for (; j + 4 <= ni; j += 4)
         _mm_storeu_si128(reinterpret_cast<__m128i*>(ix + j), _mm_add_epi32(vb, _mm_loadu_si128(reinterpret_cast<const __m128i*>(ui + j))));
+#endif
     for (; j < ni; ++j) ix[j] = vbase + ui[j];
     return true;
 }
