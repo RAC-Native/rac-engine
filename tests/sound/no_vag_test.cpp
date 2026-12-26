@@ -1,5 +1,5 @@
-// tests/sound/no_vag_test.cpp: a form's play command (0x2c) at a place that holds no VAG (rac2 #118: an empty place of a level's sound
-// table, taken as a sector, is the WAD's own first one). The game's side here is the one the games have, as rac1's port reads it (music_streams.cpp): the
+// tests/sound/no_vag_test.cpp: a form's play command (0x2c) at a place that holds no VAG (rac2 #118: one line of Joba's arena is an AIFF
+// file on the American disc). The game's side here is the one the games have, as rac1's port reads it (music_streams.cpp): the
 // reply 0 to a line has it asked for again at once, and stopping all the sound waits until the line has another answer. So the play has
 // to answer a handle, and the line to go the way of any other: started, on after its pause, over, its slot free. No disc, no bank.
 #include "game/sound/989snd/player.h"
@@ -13,7 +13,7 @@
 namespace old = RAC_PS2_NS;
 
 namespace {
-constexpr std::uint32_t kSector = 2048, kVag = 10, kNone = 40, kPast = 1000, kBlocks = 2000;
+constexpr std::uint32_t kSector = 2048, kVag = 10, kNone = 40, kAiff = 50, kPast = 1000, kBlocks = 2000;
 std::vector<std::uint8_t> g_disc(100 * kSector, 0x18);
 int g_failed = 0;
 #define CHECK(x) \
@@ -37,6 +37,8 @@ int main() {
     std::memcpy(v, "VAGp", 4);
     v[0xe] = kBlocks * 16 >> 8, v[0xf] = kBlocks * 16 & 0xff, v[0x12] = 48000 >> 8, v[0x13] = 48000 & 0xff;
     for (std::uint32_t b = 0; b < kBlocks; ++b) std::memset(v + 0x30 + b * 16 + 2, 0x11, 14);
+
+    std::memcpy(&g_disc[kAiff * kSector], "FORM\0\x05\x9a\0AIFFCOMM\0\0\0\x12", 20);
 
     snd::Player player;
     old::Snd989Streams* const io = old::snd989_streams(true);
@@ -67,7 +69,7 @@ int main() {
     };
     CHECK(send(0x2a, {2, 0x4000}) == 1);
     int asked = 0;
-    for (const std::uint32_t at : {kNone, kPast})  // (no VAG there; past the disc's end)
+    for (const std::uint32_t at : {kNone, kAiff, kPast})  // (no VAG there; another kind of file; past the disc's end)
         for (const std::uint32_t right : {0u, kVag})
             for (const std::uint32_t flags : {0x21u, 0x25u})  // (0x25: looped)
                 for (int again = 0; again < 3; ++again) {

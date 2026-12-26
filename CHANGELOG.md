@@ -47,7 +47,8 @@ for another game's textures says "Needs a game" (mods, below).
 - **ui**: `rac/ui/sections.h`, a page of grids as data: each cell's box, the neighbour in a direction with the holes skipped, the
   way in from another grid (docs/menu-pointer.md). RAC2's weapon menus are its first user. Header only; a game that does not
   include it is unchanged.
-- **ps2** (group `iop`, both forms: all four games), **sound**: a spoken line whose place on the disc holds no VAG is a silent line. The
+- **ps2** (group `iop`, both forms: all four games), **sound**: a spoken line whose place on the disc holds no VAG is a silent line (one of
+  Joba's in RAC2 is an AIFF file on the American disc). The
   play command answered 0, which the games take as "ask again": asked for again without end, and whoever stops all the sound waited for
   that line for ever, a freeze on a black screen (RAC2 #118, Joba's arena). It answers a handle, as the PS2's driver did, and the
   stream is started, held and over as any other. A line that is on the disc plays as before; nothing to change in a game.
