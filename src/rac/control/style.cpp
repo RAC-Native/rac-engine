@@ -6,6 +6,23 @@
 #include <cstdlib>
 #include <sstream>
 
+#if defined(__ANDROID__)
+#include "rac/control/android_touch.h"
+#include <atomic>
+
+namespace {
+std::atomic_bool touch_cross{false};
+}
+
+extern "C" __attribute__((visibility("default"))) void rac_android_set_touch_dpad(int held) {
+    touch_cross.store(held != 0, std::memory_order_relaxed);
+}
+
+bool rac::control::android_touch_dpad(std::uint16_t buttons) {
+    return (buttons & 0xf000u) && touch_cross.load(std::memory_order_relaxed);
+}
+#endif
+
 namespace rac::control {
 
 namespace {
