@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string_view>
 
 namespace rac::glyphs {
 
@@ -43,6 +44,12 @@ public:
     // from the cell's sides: the game's cell is the letter's own box, so its advances and its baseline stay the game's. White
     // (0x808080, the GS's 1), the coverage in the alpha. False, nothing written: no such letter or no ink.
     bool draw(char32_t c, uint32_t* dest, int stride, int w, int h, float inset_x, float inset_y) const;
+
+    // A line of text of our own, with the face's own advances and kerning (a window of the program's, not the game's): `size` from
+    // the highest ascender to the lowest descender, in pixels. Its length, and its drawing over the opaque pixels of `dest`
+    // (0xAABBGGRR, alpha 0..255; `w` x `h`, rows `w` apart; what falls outside is cut) from `x` on the baseline `y`.
+    float length(std::u32string_view text, float size) const;
+    void write(std::u32string_view text, uint32_t* dest, int w, int h, float x, float y, float size, uint32_t colour) const;
 
 private:
     struct Info;

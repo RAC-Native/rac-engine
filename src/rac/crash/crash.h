@@ -51,8 +51,25 @@ void reason(const char* text);
 // a crash, instead of staying a frozen picture, and the message says what to do about the driver. `where`: the call that said so.
 [[noreturn]] void device_lost(const char* where);
 
-// The game ends normally from here.
+// The game ends normally from here: the player asked for it (the window's close, Alt+F4, the menu's Exit), or main is about to
+// return. Called when the end is asked for, not when it is done: a crash or a hang on the way out is then no crash of the game's.
 void closing();
+
+// ---- the run before this one (docs/crash-reports.md, "The next start") ----
+
+enum class LastRun {
+    kClosed,   // it ended normally, or there was none
+    kCrashed,  // it crashed: the handlers saw it, or the graphics driver stopped the card
+    kStopped,  // it ended without a word: killed while it hung, a crash no handler sees, the computer switched off
+};
+// How it ended, once, after start(): asked again it is kClosed. From here this run is noted too, until closing(), exit(), main's
+// return, or an end asked for by the system (SIGTERM, SIGINT, SIGHUP; on Windows a console closed, a log off, a shutdown). Two
+// windows of the game at once are two runs. Not called: nothing is noted (a test's run, a command's).
+LastRun last_run();
+// Around a question about it (rac/safe_start): a run that crashes while it asks is not asked about again
+void asking(bool on);
+// The question was left without an answer, the game is not started: the next start asks it again
+void not_answered(LastRun last);
 
 // A report written now, for an error the game itself found (the graphics driver stopped): the file, empty when it could not be
 // written. The game goes on; no message is shown.

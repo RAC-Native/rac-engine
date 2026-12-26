@@ -12,4 +12,7 @@ void reason(const char*) {}
 void device_lost(const char*) { std::abort(); }
 void closing() {}
 std::filesystem::path report(const char*) { return {}; }
+LastRun last_run() { return LastRun::kClosed; }
+void asking(bool) {}
+void not_answered(LastRun) {}
 }  // namespace rac::crash

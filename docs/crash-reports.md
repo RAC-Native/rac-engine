@@ -95,13 +95,58 @@ int main(int argc, char** argv) {
 - A handler of the game's own for the same signal, installed after `start()`, must pass on what is not its own to the handler
   `sigaction` gave it.
 
+## The next start
+
+A game that did not end properly asks one question at its next start, before its own window: start normally, or in safe mode
+(OpenGL, 4:3, a low resolution, no added effect, for that start only). It never changes the renderer by itself.
+
+It replaces `vk_safety`, which sent every start to OpenGL once a start on Vulkan or Direct3D 12 had not reached its 600th frame, until
+the player chose the renderer again.
+
+**How the last run ended** is `last_run()`. Each run keeps a small locked file, `<settings folder>/running/<time>-<pid>.run`, with a word in
+it. At the next start a file nobody locks any more is a run that is over; its word says how, and the file goes.
+
+| The last run | Asked? |
+|------|------|
+| ended by the menu, the window's X or Alt+F4, also while loading or in the first frames | no |
+| was ended by the system: log off, shutdown, Ctrl+C, `SIGTERM` | no |
+| crashed or hung after the player had asked to close it | no: it was closing |
+| crashed, or lost the graphics card | yes |
+| was killed (Task Manager, out of memory), or the computer switched off | yes |
+| is still running: a second window of the game | no |
+| crashed while the question was on the screen | no, so that a broken driver cannot keep the player out |
+| closed the question without an answer | yes, once more |
+| left `vk_start_pending` or `vk_failed`, from a version with `vk_safety` | no: the files are removed |
+
+**The question** is `rac::safe_start` (opt-in: `safe_start`, which brings `crash` and `glyphs`). `ask_glfw.h` shows it in a window of its own with
+OpenGL 1.1's calls alone, so it comes up whatever renderer the game crashed on. Pad, keyboard and mouse answer it, in the system's
+language (English, Italian, French, German, Spanish). Where no window can be made, the game starts normally.
+
+```cpp
+#include <rac/safe_start/ask_glfw.h>    // in one unit, after GLFW/glfw3.h
+
+const auto last = played ? rac::crash::last_run() : rac::crash::LastRun::kClosed;    // after start(); not in a scripted run
+glfwInit();
+switch (rac::safe_start::start("Ratchet & Clank", "OpenGL", last, load_pad_mappings)) {
+    case rac::safe_start::Answer::kLeft: glfwTerminate(); return 0;    // the question was closed
+    case rac::safe_start::Answer::kSafe: use_safe_settings(); break;
+    case rac::safe_start::Answer::kNormal: break;
+}
+...
+glfwSetWindowCloseCallback(window, [](GLFWwindow*) { rac::crash::closing(); });    // the end is asked for: said at once
+```
+
+**Safe mode leaves the player's settings alone.** The settings in use then are not the player's, so the game does not write them: `KeptFile`
+(`kept_file.h`) puts in the preferences file only the lines the player changed in the menus during that run.
+
 ## Settings
 
 | Variable (with the game's prefix) | What it does |
 |------|------|
-| `CRASH_MESSAGE=0` | no window; the report only |
+| `CRASH_MESSAGE=0` | no window; the report only, and no question at the next start |
 | `CRASH_DIR=<folder>` | the reports go there |
 | `CRASH_TEST=<seconds>` | testing: a crash on purpose after that time |
+| `SAFE_MODE=0`, `1`, `ask` | never ask; safe mode at once; ask whatever happened (`safe_start`) |
 
 `CRASH_FILE` and `CRASH_SHOWN` are the module's own, between the crashed process and the one that shows the message.
 
@@ -109,7 +154,11 @@ int main(int argc, char** argv) {
 
 `tests/crash`: a program that crashes on purpose in each way (bad read, write and call, stack overflow on both kinds of thread,
 division, exceptions, out of memory, abort, inside a coroutine, eight threads at once, while closing, while saving, with a broken
-stack), then checks the file, the message's words, how the process ended and that a save being replaced is still whole.
+stack), then checks the file, the message's words, how the process ended and that a save being replaced is still whole. It also ends a run in each
+way of "The next start" and checks what the next one finds.
+
+`tests/safe_start`: the question's pictures and keys, and the preferences file kept in safe mode. `run_window.py` drives the real window with
+xdotool on an X display: each end, then what the next start does, with the keyboard and the mouse as answers. A pad needs a person.
 
 Wine cannot hand a stack overflow to a program, so those two cases are skipped there and need a real Windows. The macOS side has
 been compiled but not run.

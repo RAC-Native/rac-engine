@@ -85,6 +85,42 @@ NOINLINE void crash_while_saving(const fs::path& save) {
     t.join();
 }
 
+void end_now() {  // (with no word to anybody)
+#if defined(_WIN32)
+    TerminateProcess(GetCurrentProcess(), 9);
+#else
+    raise(SIGKILL);
+#endif
+}
+
+// A run that is noted (last_run): how the one before ended is its exit code, 10 + LastRun, unless it ends in its own way
+int run_noted(const std::string& how) {
+    const int last = 10 + static_cast<int>(rac::crash::last_run());
+    std::ofstream(std::getenv("RAC1_TEST_LAST")) << last;
+    if (how == "crash") read_nothing();
+    if (how == "cut") end_now();
+    if (how == "closing-crash") rac::crash::closing(), read_nothing();
+    if (how == "closing-cut") rac::crash::closing(), end_now();
+    if (how == "asking-crash") rac::crash::asking(true), read_nothing();
+    if (how == "asking-cut") rac::crash::asking(true), end_now();
+    if (how == "asked-cut") rac::crash::asking(true), rac::crash::asking(false), end_now();
+    if (how == "left") rac::crash::not_answered(static_cast<rac::crash::LastRun>(last - 10));
+#if !defined(_WIN32)
+    for (const auto& [name, sig] : {std::pair{"term", SIGTERM}, {"int", SIGINT}, {"hup", SIGHUP}, {"killed", SIGKILL}})
+        if (how == name) raise(sig);
+#endif
+    if (how == "exit") std::exit(last);
+    if (how == "two") {  // (another window of the game, started and ended while this one runs)
+        const std::string exe = rac::platform::executable_path().string();
+#if defined(_WIN32)
+        return std::system(("\"\"" + exe + "\" run-nothing 2> NUL\"").c_str());
+#else
+        return WEXITSTATUS(std::system(("exec '" + exe + "' run-nothing").c_str()));
+#endif
+    }
+    return last;
+}
+
 int play(const std::string& how) {
     if (how == "read") read_nothing();
     else if (how == "write") write_nothing();
@@ -128,6 +164,7 @@ int play(const std::string& how) {
     else if (how == "lost") lose_the_stack();
     else if (how == "stopped") raise(SIGTERM);
 #endif
+    else if (how.rfind("run-", 0) == 0) return run_noted(how.substr(4));
     else if (how == "report") {
         const fs::path p = rac::crash::report("VK_ERROR_DEVICE_LOST at vkQueueSubmit");
         std::error_code ec;
@@ -359,6 +396,47 @@ int all(const fs::path& scratch) {
     check(reports(many).size() == 22, "kept", "20 reports and the two other files", std::to_string(reports(many).size()));
     check(fs::exists(many / "save.txt") && fs::exists(many / "crashtest-crash-notes-of-mine.txt"), "kept", "the player's own files");
     check(!fs::exists(many / "crashtest-crash-20200101-000005.txt") && fs::exists(many / "crashtest-crash-20200101-000006.txt"), "kept", "the oldest go");
+
+    // how the run before ended, as the next one finds it (last_run). Each way after a run that ended well
+    const fs::path noted = scratch / "noted", config = scratch / "config";
+    fs::create_directories(noted);
+    fs::create_directories(config);
+    env("RAC1_CRASH_DIR", fs::absolute(noted).string());
+    env("RAC1_TEST_LAST", fs::absolute(noted / "last").string());
+#if defined(_WIN32)
+    env("APPDATA", fs::absolute(config).string());
+#else
+    env("XDG_CONFIG_HOME", fs::absolute(config).string());
+#endif
+    const auto next = [&](const std::string& how) {
+        run("run-" + how);
+        return std::atoi(read(noted / "last").c_str()) - 10;  // (what that run found)
+    };
+    constexpr int kClosed = 0, kCrashed = 1, kStopped = 2;
+    next("nothing");
+    struct End {
+        const char* how;
+        int found;
+    };
+    std::vector<End> ends = {{"nothing", kClosed}, {"exit", kClosed}, {"cut", kStopped}, {"closing-cut", kClosed}, {"asking-cut", kClosed}, {"asked-cut", kStopped}, {"two", kClosed}};
+#if !defined(_WIN32)
+    for (const End& e : {End{"term", kClosed}, {"int", kClosed}, {"hup", kClosed}, {"killed", kStopped}}) ends.push_back(e);
+#endif
+    if (!sanitized) for (const End& e : {End{"crash", kCrashed}, {"closing-crash", kClosed}, {"asking-crash", kClosed}}) ends.push_back(e);
+    for (const End& e : ends) {
+        check(next(e.how) == kClosed, e.how, "nothing left by the run before");
+        const int found = next("nothing");
+        check(found == e.found, e.how, "how the next run finds it", std::to_string(found));
+    }
+    next("cut");
+    check(next("left") == kStopped && next("nothing") == kStopped && next("nothing") == kClosed, "left", "a question without an answer comes back, once");
+    // (Vulkan's old markers say nothing, and go)
+    for (const auto& e : fs::directory_iterator(config))
+        for (const char* n : {"vk_start_pending", "vk_failed"}) std::ofstream(e.path() / n) << "old";
+    check(next("nothing") == kClosed, "old markers", "no crash");
+    int left = 0;
+    for (const auto& e : fs::recursive_directory_iterator(config)) left += e.is_regular_file();
+    check(left == 0, "noted", "nothing stays in the settings folder", std::to_string(left));
 
     // a run that ends well, or that is asked to end, leaves nothing
     const fs::path none = scratch / "none";
