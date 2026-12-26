@@ -18,7 +18,7 @@ A window with the game's name as its title, in English, Italian, French, German 
 > Nothing has been sent. If you want to help us fix it, send us the file here:
 > `https://github.com/RAC-Native/rac2-native-game/issues`
 
-It offers to open the folder. Nothing is sent, by the game or by the message.
+It offers to open the folder; the X, Escape and Alt+F4 close it without. Nothing is sent, by the game or by the message.
 
 The file is in `<data folder>/crash-reports/`, next to the saves and never among them. The newest 20 are kept. The same text goes
 to the standard error output, so the launcher's log has it too.
