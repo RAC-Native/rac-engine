@@ -37,7 +37,7 @@ struct DrawList {
 // `out` is cleared and filled; its memory is kept from frame to frame
 void cull_world(const WorldLevel& level, const View& view, DrawList& out);
 // Which of them cast into a map of the sun's: all that reaches the box, seen by `view` or not and whatever its distance, so that a
-// shadow does not come and go with what makes it. A thing the view draws casts in the shape it is drawn in; another, and every chunk of
+// shadow does not come and go with what makes it; not what is hidden (WorldClass::hidden, no WorldInstance::zone_groups). A thing the view draws casts in the shape it is drawn in; another, and every chunk of
 // the ground, in the one of its distance. The shrubs cast whole: never faded, no stand-ins
 void cull_casters(const WorldLevel& level, const View& view, const CastView& map, DrawList& out);
 
