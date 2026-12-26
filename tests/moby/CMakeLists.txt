@@ -33,3 +33,7 @@ add_test(NAME moby_accessors_4 COMMAND moby_test 4 --accessors)
 add_executable(colour_test colour_test.cpp)
 target_link_libraries(colour_test PRIVATE rac::moby)
 add_test(NAME moby_colour COMMAND colour_test)
+
+add_executable(palette_test palette_test.cpp)
+target_link_libraries(palette_test PRIVATE rac::moby)
+add_test(NAME moby_palette COMMAND palette_test)

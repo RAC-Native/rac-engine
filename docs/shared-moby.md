@@ -95,3 +95,10 @@ All three overlays load and store a doubleword at moby +0x38. The setters in
 preserves the two palette indices, their weight and the fourth low byte.
 `colour_test <game 1..3> <image at 100000>` compares the original over 4,096
 cases per function, including overlapping outputs and full-width inputs.
+
+The palette sample at 250350 / 307f28 / 438968 reads the vector at +0x10
+of a 64-byte entry. 2503c0 reads the first vector of the same entries.
+The zero weight path only loads the first colour. A blend keeps its fourth
+component and the upper pair of the caller's weight register travels to VU0
+before arithmetic. Run `palette_test <game> <image>` to check the destination,
+the intermediate vectors and accumulator, the flags and the integer outputs.
