@@ -94,7 +94,8 @@ struct WorldInstance {
     Sphere bounds;                       // in the world
     float distance = 0;                  // its draw distance
     float far_switch = 0;                // (Shrub with has_far) the depth where the stand-in starts to replace it; 0: always it.
-                                         // (Terrain) not 0: drawn in detail 2 whatever its depth
+                                         // (Terrain) not 0: drawn in detail 2 whatever its depth, in detail 0 where the near plane
+                                         // or the GS's drawing area (four times the picture) cuts its box
     std::uint8_t zone = 0, zone_groups = 0xff;  // seen when View::zones[zone] has one of the groups
     std::uint16_t phase = 0;             // (its class sways) its own, so that no two move together: 0 .. 511
     std::uint32_t colours = 0;           // its first colour in the level's table (kept on the GPU; Frame::relit says what changed)
