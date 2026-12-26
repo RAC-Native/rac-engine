@@ -278,6 +278,11 @@ void mobys() {
     casters.begin();
     f = put({});
     check(find(f, stands) && find(f, stands)->joint_count == 2, "one no longer drawn keeps its last pose");
+    rules.wears = [](std::uint32_t cls, std::uint32_t own) { return cls == 0x200 ? 7u : own; };
+    casters.begin();
+    f = put({});
+    check(find(f, stands) && find(f, stands)->model == 0 && find(f, stands)->joint_count == 0, "one in another class's model casts that one");
+    rules.wears = nullptr;
     mem.set(stands, 0x24, std::uint32_t{0x300});
     casters.begin();
     check(!find(put({}), stands), "but not when its record is another thing's");
