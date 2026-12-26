@@ -40,7 +40,7 @@ for another game's textures says "Needs a game" (mods, below).
   device, and other standard names in the collision, look and sound code and in the tests, which a newer compiler's library may
   no longer bring in by itself. No change in what is built.
 - **settings**: one resolution for every game (docs/options-menu.md, "The resolution"): `kRenderScales` (Original, x0.50 .. x2.00), x1.00 by
-  default, the first window's size (`first_window`), the pixels drawn shown in the row (`picture_size`, `render_share`, `render_size`, `render_scale_text`), and `original_times` for a renderer
+  default, the first window's size (`first_window`), the pixels drawn shown in the row (`picture_size`, `render_share`, `render_size`, `render_scale_text`), and `original_times` and `next_render_scale` for a renderer
   that draws whole multiples of the PS2's picture only. `Scale` and `Game::scale` are gone, with the lists they chose from: no
   game uses them. `Graphics::render_scale` is 100 by default, it was 0.
 - **gs_gpu**: `set_render_scale` takes down to 0.1 (it was 0.25), in thousandths: the PS2's 448 lines on a 2160-line window. The same

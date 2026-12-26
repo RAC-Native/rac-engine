@@ -144,6 +144,7 @@ order:
 - A game whose 3D can be drawn at any size takes `render_share` (RAC1, RAC2, RAC3).
 - **Whole multiples.** The GS replica without the MRP draws 1, 2, 3 .. times the PS2's picture and nothing between: its copies between targets
   and its reads of a target as a texture go pixel by pixel. Deadlocked is drawn by it, so there the multiplier picks the multiple (`original_times`), the picture is
-  then scaled to the window, and the row shows the pixels really drawn: two steps may give the same. A finer step needs
+  then scaled to the window, and the row shows the pixels really drawn. Values that would draw the same are stepped over
+  (`next_render_scale`), so each step is seen: on a small window, or a very tall one, the row has fewer of them. A finer step needs
   the 3D in a target of its own size, as the MRP has it for RAC2 (`set_output_size`, `set_render_scale`): for Deadlocked, its native
   scenes drawn into a target that is not the GS frame's.

@@ -131,10 +131,13 @@ Size render_size(int render_scale, Size picture);
 // word in the game's language. Its signs are in the games' own fonts, which have no '%'.
 std::string render_scale_text(int render_scale, Size drawn, std::string_view original = "Original");
 
-// For a renderer that draws only whole multiples of the PS2's picture (the GS replica without the MRP): how many times, 1 .. most. The
-// next multiple up, unless the one below lacks at most a quarter of the PS2's lines (960 lines 2, 1080 and 1440 lines 3).
-// `budget`, when not 0: the most pixels x1.00 may take; a scale over it then climbs evenly from there to what x2.00 asks, so every
-// multiple can still be chosen. A greater scale never draws less.
+// For a renderer that draws only whole multiples of the PS2's picture (the GS replica without the MRP): how many times, 1 .. most.
+// x1.00 takes the next multiple up, unless the one below lacks at most a quarter of the PS2's lines (960 lines 2, 1080 and 1440 lines
+// 3); the other scales the multiple nearest to their lines. `budget`, when not 0: the most pixels x1.00 may take; a scale over it then
+// climbs evenly from there to what x2.00 asks, so every multiple can still be chosen. A greater scale never draws less.
 int original_times(int render_scale, Size picture, int most, double budget = 0);
+// The row's next (or previous, dir < 0) value for such a renderer, going round: each step draws another multiple, `times` of a scale.
+// Of the scales that draw the same, x1.00 is offered, else the least; `now` when every scale draws the same.
+int next_render_scale(int now, int dir, const std::function<int(int)>& times);
 
 }  // namespace rac::settings

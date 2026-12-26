@@ -262,18 +262,40 @@ std::string render_scale_text(int render_scale, Size drawn, std::string_view ori
 
 int original_times(int render_scale, Size picture, int most, double budget) {
     if (render_scale <= 0 || picture.w <= 0 || picture.h <= 0) return 1;
-    const auto cover = [&](int percent) {
+    // (x1.00 covers the picture; the others take the multiple nearest to their lines, on their side of it)
+    const int covers = std::clamp((picture.h - kOriginalLines / 4 + kOriginalLines - 1) / kOriginalLines, 1, most);
+    const auto times = [&](int percent) {
         const long long lines = static_cast<long long>(picture.h) * percent / 100;
-        return static_cast<int>(std::clamp<long long>((lines - kOriginalLines / 4 + kOriginalLines - 1) / kOriginalLines, 1, most));
+        const int n = static_cast<int>(std::clamp<long long>((lines + kOriginalLines / 2) / kOriginalLines, 1, most));
+        return percent < 100 ? std::min(n, covers) : percent > 100 ? std::max(n, covers) : covers;
     };
-    const int asked = cover(render_scale), window = cover(100);
+    const int asked = times(render_scale);
     const double pixels = static_cast<double>(picture.w) / picture.h * kOriginalLines * kOriginalLines;  // (at one time)
-    int within = window;
+    int within = covers;
     while (budget > 0 && within > 1 && pixels * within * within > budget) --within;
-    if (within == window) return asked;
+    if (within == covers) return asked;
     if (render_scale <= 100) return std::min(asked, within);
-    const int climb = (cover(200) - within) * (std::min(render_scale, 200) - 100);
+    const int climb = (times(200) - within) * (std::min(render_scale, 200) - 100);
     return std::min(asked, within + (climb + 99) / 100);
+}
+
+int next_render_scale(int now, int dir, const std::function<int(int)>& times) {
+    constexpr int n = static_cast<int>(std::size(kRenderScales));
+    const int shown = times(now);
+    // (of the scales that draw the same one is offered: x1.00, else the first)
+    const auto offered = [&](int i) {
+        const int t = times(kRenderScales[i]);
+        if (kRenderScales[i] == 100) return true;
+        return t != times(100) && (i == 0 || t != times(kRenderScales[i - 1]));
+    };
+    int at = 0;
+    for (int i = 1; i < n; ++i)
+        if (std::abs(kRenderScales[i] - now) < std::abs(kRenderScales[at] - now)) at = i;
+    for (int k = 0; k < n; ++k) {
+        at = (at + (dir < 0 ? n - 1 : 1)) % n;
+        if (offered(at) && times(kRenderScales[at]) != shown) return kRenderScales[at];
+    }
+    return now;
 }
 
 }  // namespace rac::settings

@@ -138,6 +138,24 @@ int main() {
                     CHECK(n >= last && n >= 1 && n <= 4);
                     last = n;
                 }
+        // (4K at 200 %: half of x1.00 draws half; each step another picture, both ways round)
+        const Size uhd = {2720, 2040};
+        CHECK(original_times(50, uhd, 5) == 2 && original_times(75, uhd, 5) == 3 && original_times(100, uhd, 5) == 5);
+        const auto steps = [](Size s, int most, double budget, int dir) {
+            const auto times = [&](int scale) { return original_times(scale, s, most, budget); };
+            std::vector<int> seen;
+            for (int v = next_render_scale(100, dir, times); seen.size() < 9; v = next_render_scale(v, dir, times)) {
+                seen.push_back(v);
+                if (v == 100) break;
+            }
+            return seen;
+        };
+        const double four = 4.0 / 3.0 * 1792 * 1792 * 1.01;
+        CHECK((steps(uhd, 5, four, 1) == std::vector<int>{125, 0, 50, 75, 100}));
+        CHECK((steps(uhd, 5, four, -1) == std::vector<int>{75, 50, 0, 125, 100}));
+        CHECK((steps({1280, 960}, 5, four, 1) == std::vector<int>{125, 175, 0, 100}));
+        CHECK((steps(wide, 4, 1.5e6, 1) == std::vector<int>{125, 150, 175, 100}));
+        CHECK(next_render_scale(150, 1, [](int) { return 1; }) == 150 && next_render_scale(75, 1, [&](int s) { return original_times(s, {1280, 960}, 5); }) == 125);
     }
     {  // a row the game has not, a newer build's row: kept as they are, in their order; the last of two lines counts
         Game g;
