@@ -30,7 +30,7 @@ struct Graphics {
     int fps_cap = 60;  // pictures a second, 0 unlimited
     bool focus_pause = false;  // the game held while the window has not the focus
     // the picture's
-    int render_scale = 0;  // the 3D's resolution, as Game::scale counts it
+    int render_scale = 100;  // the 3D's resolution: percent of the picture's on the window, 0 the PS2's own (kRenderScales)
     Aspect aspect = Aspect::kOriginal;
     bool stretch = false;  // a picture of another shape than the window's: stretched to it, or with black bars
     Hud hud = Hud::kOriginal;
@@ -53,22 +53,13 @@ inline constexpr Size kSizes[] = {{640, 480},   {854, 480},   {800, 600},   {102
                                   {2560, 1080}, {2560, 1440}, {3440, 1440}, {3840, 2160}};  // (the row's; a file's may be any in kSizeMin .. kSizeMax)
 inline constexpr Size kSizeMin = {320, 240}, kSizeMax = {16384, 16384};
 inline constexpr int kFpsCaps[] = {30, 60, 120, 144, 240, 0};
-inline constexpr int kWindowScales[] = {50, 75, 100, 125, 150, 175, 200};
-inline constexpr int kWindowScalesOrOriginal[] = {0, 50, 75, 100, 125, 150, 175, 200};
-inline constexpr int kOriginalScales[] = {1, 2, 3, 4};
+inline constexpr int kRenderScales[] = {0, 50, 75, 100, 125, 150, 175, 200};  // (one list for every game: "The resolution", below)
 inline constexpr int kFovs[] = {75, 80, 85, 90, 95, 100, 105, 110, 115, 120, 130, 140, 150};
 inline constexpr int kLodCount = 5;
 inline constexpr int kAoIntensities[] = {25, 50, 75, 100, 125};
 inline constexpr const char* kAoNames[] = {"Off",      "SSAO",      "SSAO+",    "HBAO", "GTAO",    "GTAO 1/2",
                                            "SSAO 1/2", "SSAO+ 1/2", "HBAO 1/2", "MXAO", "MXAO 1/2"};
 inline constexpr int kAoModes = static_cast<int>(sizeof kAoNames / sizeof kAoNames[0]);
-
-// What render_scale counts, by how a game draws its 3D.
-enum class Scale : uint8_t {
-    kWindow,            // percent of the window's resolution (kWindowScales)
-    kWindowOrOriginal,  // the same, or 0 the PS2's own (kWindowScalesOrOriginal)
-    kOriginal,          // times the PS2's own (kOriginalScales)
-};
 
 enum class Row : uint8_t {
     kDisplay, kMonitor, kWindow, kVsync, kFpsCap, kFocusPause,          // the window's
@@ -100,7 +91,6 @@ struct Game {
     Preferences defaults;
     // Its rows. Another's line in the file is a line of `own`, its value in Graphics the default.
     uint32_t rows = kAllRows;
-    Scale scale = Scale::kWindowOrOriginal;
     uint32_t aspects = bit(Aspect::kOriginal) | bit(Aspect::k16x9) | bit(Aspect::kWindow);
     std::string header;  // the file's first line, a comment, without its '#'
     // An older file's line of this game's, whose key or value is not the one above (a word for a number, a renamed row): put
@@ -122,5 +112,25 @@ std::string to_text(const Preferences& p, const Game& game);
 // false when it could not be written (the old file is then as it was).
 Preferences load(const std::filesystem::path& path, const Game& game);
 bool save(const std::filesystem::path& path, const Preferences& p, const Game& game);
+
+// The resolution, the same in every game (docs/options-menu.md, "The resolution"): the window's or the screen's (Window Size, Display
+// Mode), how the picture fills it (Aspect Ratio, Fit to Screen), then how many pixels the 3D is drawn with (Render Resolution).
+inline constexpr int kOriginalLines = 448;  // the PS2's picture
+
+// The box a picture of shape `aspect` takes on an output of w x h pixels: with black bars, or all of it.
+Size picture_size(Size output, float aspect, bool stretch);
+// What the 3D is drawn at, times that box: render_scale's percent, or for 0 the PS2's lines over the box's (never more than 1).
+float render_share(int render_scale, int picture_h);
+// The pixels it gives.
+Size render_size(int render_scale, Size picture);
+// The row's value: "x1.50 (2160x1620)", "Original (597x448)"; without the pixels while they are not known (a side 0). `original`: the
+// word in the game's language. Its signs are in the games' own fonts, which have no '%'.
+std::string render_scale_text(int render_scale, Size drawn, std::string_view original = "Original");
+
+// For a renderer that draws only whole multiples of the PS2's picture (the GS replica without the MRP): how many times, 1 .. most. The
+// next multiple up, unless the one below lacks at most a quarter of the PS2's lines (960 lines 2, 1080 and 1440 lines 3).
+// `budget`, when not 0: the most pixels x1.00 may take; a scale over it then climbs evenly from there to what x2.00 asks, so every
+// multiple can still be chosen. A greater scale never draws less.
+int original_times(int render_scale, Size picture, int most, double budget = 0);
 
 }  // namespace rac::settings

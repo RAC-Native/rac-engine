@@ -284,7 +284,7 @@ public:
         if (w > 0 && h > 0) want_out_.store(static_cast<std::uint32_t>(std::min(w, 8192)) | static_cast<std::uint32_t>(std::min(h, 8192)) << 16);
     }
     void set_render_scale(float pc) override {
-        want_pc_.store(static_cast<std::uint32_t>(std::lround(std::clamp(pc, 0.25f, 2.0f) * 100.0f)));
+        want_pc_.store(static_cast<std::uint32_t>(std::lround(std::clamp(pc, 0.1f, 2.0f) * 1000.0f)));
     }
     void set_memory_lock(std::mutex* m) override { mem_mu_ = m; }
     std::uint32_t memory_writes() const override { return mem_writes_.load(std::memory_order_acquire); }
@@ -541,7 +541,7 @@ private:
     // (the MRP's frame at the window's resolution) set_output_size's box (w | h << 16; 0 none: the replica's scale); the
     // targets' scale now (0 none yet), and since which vsync the box or the display's size asked for another
     std::atomic<std::uint32_t> want_out_{0};
-    std::atomic<std::uint32_t> want_pc_{100};  // (set_render_scale, percent)
+    std::atomic<std::uint32_t> want_pc_{1000};  // (set_render_scale, thousandths: the PS2's 448 lines of a window's are no whole percent)
     float mrp_sx_ = 0, mrp_sy_ = 0;  // (the window's: the 2D's)
     float mrp_pc_ = 1.0f;            // (the 3D's share: its targets at mrp_sx_ times it)
     // RAC2_MRP_2D=native (the default with the MRP): a target the 3D is drawn into at the 3D's scale, the others -- the shown buffer:
@@ -5238,7 +5238,7 @@ void GsCore::vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* capt
                 static const char* const pc_env = std::getenv(RAC_ENV("MRP_RENDER_SCALE"));  // (testing, no window: the Render Resolution, percent)
                 if (pc_env != nullptr) set_render_scale(static_cast<float>(std::atoi(pc_env)) / 100.0f);
                 const std::uint32_t pc = want_pc_.load();
-                const std::uint64_t out = (want_out_.load() | static_cast<std::uint64_t>(w) << 32 | static_cast<std::uint64_t>(h) << 48) ^ static_cast<std::uint64_t>(pc) << 56;
+                const std::uint64_t out = (want_out_.load() | static_cast<std::uint64_t>(w) << 32 | static_cast<std::uint64_t>(h) << 48) ^ static_cast<std::uint64_t>(pc) << 53;
                 if (out != mrp_out_new_) {
                     mrp_out_new_ = out;
                     mrp_out_since_ = vsyncs_;
@@ -5247,7 +5247,7 @@ void GsCore::vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* capt
                     mrp_out_ = out;
                     mrp_sx_ = std::clamp(static_cast<float>(out & 0xffff) / static_cast<float>(w), 0.25f, 16.0f);
                     mrp_sy_ = std::clamp(static_cast<float>(out >> 16 & 0xffff) / static_cast<float>(h), 0.25f, 16.0f);
-                    mrp_pc_ = static_cast<float>(pc) / 100.0f;
+                    mrp_pc_ = static_cast<float>(pc) / 1000.0f;
                     // (the MRP's 2D: the targets that are not the MRP's -- the menus' pictures the game draws and then draws onto the
                     // screen, the frames the MRP does not draw -- at the window's height over the frame's, rounded up, as rac1-native's
                     // (4 at 1440 lines): at the replica's whole multiple of 448 lines a menu drawn into a target and scaled onto a 5120 x
@@ -5258,8 +5258,8 @@ void GsCore::vsync_capture(gs::Gs& gs, const gs::Pcrtc& crtc, gs::TexImage* capt
                                                         : std::clamp(static_cast<int>(std::ceil(mrp_sy_ - 0.001f)), 1, 4);
                         if (n != scale_) want_scale_.store(n);
                     }
-                    std::fprintf(stderr, "[mrp] its frame at %ux%u (the display's %dx%d: %.3f x %.3f), its 3D at %u %%\n", static_cast<unsigned>(out & 0xffff),
-                                 static_cast<unsigned>(out >> 16 & 0xffff), w, h, mrp_sx_, mrp_sy_, pc);
+                    std::fprintf(stderr, "[mrp] its frame at %ux%u (the display's %dx%d: %.3f x %.3f), its 3D at %.1f %%\n", static_cast<unsigned>(out & 0xffff),
+                                 static_cast<unsigned>(out >> 16 & 0xffff), w, h, mrp_sx_, mrp_sy_, static_cast<double>(mrp_pc_) * 100.0);
                 }
             }
             // (the MRP's frame: its target for this frame buffer, when drawn since it was last shown, is the picture)

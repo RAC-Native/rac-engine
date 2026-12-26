@@ -39,6 +39,12 @@ for another game's textures says "Needs a game" (mods, below).
 - **build**: standard headers named where they are used, after `gs_core.cpp`'s `<climits>` (below): `<climits>` in Direct3D 12's
   device, and other standard names in the collision, look and sound code and in the tests, which a newer compiler's library may
   no longer bring in by itself. No change in what is built.
+- **settings**: one resolution for every game (docs/options-menu.md, "The resolution"): `kRenderScales` (Original, x0.50 .. x2.00), x1.00 by
+  default, the pixels drawn shown in the row (`picture_size`, `render_share`, `render_size`, `render_scale_text`), and `original_times` for a renderer
+  that draws whole multiples of the PS2's picture only. `Scale` and `Game::scale` are gone, with the lists they chose from: no
+  game uses them. `Graphics::render_scale` is 100 by default, it was 0.
+- **gs_gpu**: `set_render_scale` takes down to 0.1 (it was 0.25), in thousandths: the PS2's 448 lines on a 2160-line window. The same
+  picture for the percents there were.
 - **logic** (new, opt-in): the first block of the shared game logic, a crate's behaviour for three games (docs/shared-logic.md):
   `rac/logic/crate.h`, `crate_fields.h`, a view of a moby in `rac/moby/view.h`. Beside it, hooks a game may supply and need not:
   collision on a copy of the level tree and the game's own contact storage (`query_tree`, `query_stamp`, `pose_key`,
