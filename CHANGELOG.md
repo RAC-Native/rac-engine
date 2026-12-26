@@ -19,6 +19,9 @@ before; the games' own PRs of the shared logic name it. RAC1, moving from 0.1.27
   `segment_vertices`; docs/shared-collision.md), `anim::pose_joints(job, out, work)`, `math::mem_copy_do_while`,
   `point_in_polygon_xy`, `spring_step_bound`, `pose_count` / `set_pose_count`. Without them the same code as before.
 - **setup**: the shared setup reads the engine's version from the unpacked engine (docs/setup.md).
+- **setup**: Vulkan's headers are asked for as well as its loader. On systems that pack them apart (Arch) a computer without the
+  headers passed the check, and the build failed later.
+- **gs_gpu**: `<climits>` included where `LONG_MAX` is used: some compilers' libraries do not bring it with the other headers.
 - **net**: the relay (`rac-net-server --relay`) no longer tells a guest where another guest is: it introduces only the host and a
   guest, the two that talk directly. Nothing changes for players, of older versions too; whoever runs a relay rebuilds it.
   docs/online.md 9.15.

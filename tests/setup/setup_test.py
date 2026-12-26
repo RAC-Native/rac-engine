@@ -247,6 +247,24 @@ class SystemTest(unittest.TestCase):
                           (r"C:\My Games (1)\a, b=c", None), (r"C:\O'Neil\è", None)):
             self.assertEqual(system.bad_folder_char(path), bad, path)
 
+    @unittest.skipIf(system.WINDOWS or system.MACOS, "Linux's check")
+    def test_vulkan(self):
+        # (vulkan.pc without the headers is Arch's loader package; the headers without a loader do not link)
+        for header, pc, lib, want in ((0, 1, 0, False), (1, 0, 0, False), (0, 0, 1, False), (0, 1, 1, False), (1, 1, 0, True), (1, 0, 1, True)):
+            with tempfile.TemporaryDirectory() as t:
+                root = pathlib.Path(t)
+                for there, file in ((header, "include/vulkan/vulkan.h"), (lib, "lib/x86_64-linux-gnu/libvulkan.so")):
+                    if there:
+                        (root / file).parent.mkdir(parents=True)
+                        (root / file).touch()
+                with mock.patch.object(system, "prefixes", return_value=[root]), mock.patch.object(system, "pkg_config", return_value=bool(pc)):
+                    self.assertEqual(system.vulkan_ok(), want, (header, pc, lib))
+                    self.assertEqual(system.missing({"needs": ["vulkan"]}, "needs") == [], want)
+
+    def test_where_cmake_looks(self):
+        with mock.patch.dict(os.environ, {"PATH": os.pathsep.join(["/x/bin", "/y/tools"]), "VULKAN_SDK": "/sdk", "CMAKE_PREFIX_PATH": "/p"}):
+            self.assertEqual(system.prefixes(), [pathlib.Path(p) for p in ("/usr", "/usr/local", "/sdk", "/p", "/x")])
+
     def test_jobs(self):
         cores = os.cpu_count() or 1
         for total, gb, want in (("4", 3.0, 1), ("10", 3.0, min(cores, 2)), ("4096", 2.0, cores)):
