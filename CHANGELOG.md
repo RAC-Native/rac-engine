@@ -11,7 +11,9 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 calls today is renamed or removed except `Waves::near` (below), which no game's dev uses yet. RAC3 and Deadlocked then run
 `python3 engine/tools/rac_setup/game_files.py copy` once, so that their setup scripts read the engine's version from what was
 unpacked (`tools/rac_setup`). The new `logic` module (below) is opt-in: a game that does not name it in `RAC_GAME_MODULES` builds as
-before; the games' own PRs of the shared logic name it. RAC1, moving from 0.1.27, also takes 0.1.28's and 0.1.29's notes.
+before; the games' own PRs of the shared logic name it. RAC1, moving from 0.1.27, also takes 0.1.28's and 0.1.29's notes. RAC1, in the same PR that moves its pin: in
+`PageMods::item` (`src/game/enhance/mods_menu.cpp`) set the item's `needs_game` to `!m.borrow_wait.empty()`, so that a mod waiting
+for another game's textures says "Needs a game" (mods, below).
 
 - **build**: standard headers named where they are used, after `gs_core.cpp`'s `<climits>` (below): `<climits>` in Direct3D 12's
   device, and other standard names in the collision, look and sound code and in the tests, which a newer compiler's library may
