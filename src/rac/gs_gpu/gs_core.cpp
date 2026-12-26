@@ -3254,6 +3254,10 @@ void GsCore::draw_scene(gs::Gs& gs, const gs::Primitive& p) {
         t.clip_w = at(x1, t.sx, t.w) - cx, t.clip_h = at(y1, t.sy, t.h) - cy;
     }
     hooks().scene_prepare(p.group, t);
+    if (double a = 0, b = 0; hooks().scene_z(p.group, a, b) && std::isfinite(a) && std::isfinite(b) && b > 0) {
+        mrp_za_ = a, mrp_zb_ = b, mrp_zfit_ = true;
+        std::fill(std::begin(mrp_fit_), std::end(mrp_fit_), 0.0);  // (the few vertices of the ground the game still sends say no better)
+    }
     if (rt == nullptr || t.clip_w == 0 || t.clip_h == 0 || !(t.view_w > 0 && t.view_h > 0)) return;
     MrpTarget& mt = mrp_targets_[fbp];
     mrp_ao_owed(mt, s);

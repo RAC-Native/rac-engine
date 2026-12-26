@@ -72,6 +72,8 @@ struct Level {
     WorldLevel level() const { return {classes, instances, places, boxes, 1}; }
 };
 
+constexpr double kFarZ = 1000, kPerQ = 8388608;  // the scene's projection's Z: not the one the core begins with
+
 struct Game final : core::Hooks {
     const Level& level;
     WorldRenderer* world = nullptr;
@@ -85,6 +87,7 @@ struct Game final : core::Hooks {
         last = t;
         world->begin_frame(t.slot, {});
     }
+    bool scene_z(std::uint32_t, double& at_far, double& per_q) override { return at_far = kFarZ, per_q = kPerQ, true; }
     void scene_draw(std::uint32_t id, const core::SceneTarget& t) override {
         drawn.push_back(id);
         View v;
@@ -106,15 +109,15 @@ gs::DrawState state(int rows) {
     s.xyoffset = std::uint64_t{(2048 - kW / 2) * 16} | std::uint64_t{(2048 - kH / 2) * 16} << 32;
     return s;
 }
-// What a VU1 program would kick: a band of the picture, x0 to x1, at depth w
-gs::Primitive band(float x0, float x1, float w, std::uint8_t r, std::uint8_t g, std::uint8_t b) {
+// What a VU1 program would kick, or (`vu` false) the EE: a band of the picture, x0 to x1, at depth w
+gs::Primitive band(float x0, float x1, float w, std::uint8_t r, std::uint8_t g, std::uint8_t b, bool vu = true) {
     gs::Primitive p;
-    p.type = 3, p.vu = true, p.st = state(kH);
+    p.type = 3, p.vu = vu, p.st = state(kH);
     for (int i : {0, 1, 3, 0, 3, 2}) {
         gs::Vertex v;
         v.x = (i & 1) ? x1 : x0, v.y = (i & 2) ? 350.0f : 100.0f;
         v.q = 1.0f / w;
-        v.z = static_cast<std::uint32_t>(16777216.0 / w - 480.0);  // (the core's first fit of Z to Q)
+        v.z = static_cast<std::uint32_t>(kPerQ / w + kFarZ);
         v.r = r, v.g = g, v.b = b, v.a = 0x80;
         p.v.push_back(v);
     }
@@ -180,6 +183,8 @@ int main(int argc, char** argv) {
                 gsr->draw(replica, mark);
                 gsr->draw(replica, band(270, 290, 5, 0, 255, 0));
                 gsr->draw(replica, band(300, 320, 20, 255, 0, 255));
+                gsr->draw(replica, band(263, 268, 12, 255, 255, 0, false));
+                gsr->draw(replica, band(292, 298, 8, 0, 255, 255, false));
                 gsr->vsync(replica, crtc);
             }
             check(game.prepared == std::vector<std::uint32_t>{0, 1, 2, 3, 4} && game.drawn == game.prepared && game.good, "each marker prepared and drawn once, in order");
@@ -215,6 +220,7 @@ int main(int argc, char** argv) {
                   "its edges where the GS would put them");
             check(is(215, 224, 0, 0, 255) && is(250, 224, 255, 0, 0) && is(250, 120, 255, 255, 255), "over what is drawn before it and farther, not over what is nearer");
             check(is(280, 224, 0, 255, 0) && is(310, 224, 255, 0, 0) && is(310, 120, 255, 0, 255), "under what is drawn after it and nearer, not under what is farther");
+            check(is(295, 224, 0, 255, 255) && is(265, 224, 255, 0, 0) && is(265, 120, 255, 255, 0), "the EE's, by the Z the scene says: over it and under it");
             check(is(235, 270, 255, 0, 0) && is(235, 286, 0, 0, 0) && is(280, 340, 0, 255, 0) && is(310, 286, 255, 0, 255), "inside its scissor, the others inside theirs");
         }
         dev.destroy(white);
