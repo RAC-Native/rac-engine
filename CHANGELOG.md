@@ -52,6 +52,14 @@ for another game's textures says "Needs a game" (mods, below).
   covers over 0.05 units of water). With no waves the picture is as before. The waves' step is faster, with the same numbers.
   **A game that uses the waves has to change**: `Waves::near` is now `Waves::touches`, because `windows.h` defines `near` away.
 
+## 0.1.30 (2026-12-26)
+
+A corrective release on 0.1.25, made beside dev for RAC2 0.2.x only: it holds older code than 0.1.29, so no game on dev moves
+to it. RAC2 0.2.2 = 0.2.1 on this tag.
+
+- **gs_gpu**: `<climits>` included in `gs_core.cpp`, where `LONG_MAX` is used: a newer compiler's library no longer brings it with the
+  other headers, and RAC2 0.2.1 did not build there (launcher issue 37). Nothing else changes.
+
 ## 0.1.29 (2026-12-25)
 
 0.1.27's network fixes brought back into dev, Direct3D 12's faster draws, the look's leather, glass and shared material slots,
