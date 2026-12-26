@@ -307,7 +307,8 @@ the dump, compares it with the disc and draws the frame outside the game.
 - A game that keeps the colours it lit leaves in the dump only what that frame lit: big ties seem missing (`leave_unlit`).
   `LEVEL_UNLIT=1` draws them too, in the colours of no light.
 - A triangle cut by the near plane has its colours and fog across the thing itself, not straight across the screen (`past` in
-  `world.vert`): from a vertex behind the eye that gave a floor too bright, or black on llvmpipe. The original cuts it first (RAC2's
-  levels 8 and 14, close to the floor).
+  `world.vert`): from a vertex behind the eye that gave a floor too bright, or black on llvmpipe. The original cuts it first and
+  goes straight across what is left, so its colours are between the two: RAC2's level 8 agrees, level 14's floor is up to 18 of 255
+  too dark (it was up to 31 too bright). Exact would be to cut those few triangles before drawing them.
   Level 2's frame 4500 has 92464 black pixels there and none on an AMD 890M (RADV). On that one the whole frame, sea included, takes
   4.4 ms at 3840x1080, 0.9 of them on the CPU: one view, outside the game, the third frame.

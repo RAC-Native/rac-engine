@@ -167,5 +167,5 @@ void main() {
     uvl = vec3(moved(vec2(v.u, v.v), v.layer), float(v.layer & 2047u));
 #endif
     colour_there = colour;
-    past = vec2(gl_Position.z < 0.0 || gl_Position.z > gl_Position.w ? 1.0 : 0.0, clear_);
+    past = vec2(gl_Position.w <= 0.0 ? 1.0 : 0.0, clear_);
 }

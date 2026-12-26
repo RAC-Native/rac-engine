@@ -98,5 +98,5 @@ void main() {
     clear_ = s.clear;
     uvl = vec3(v.u, v.v, float(v.layer & 0x7fffffffu));
     colour_there = colour;
-    past = vec2(gl_Position.z < 0.0 || gl_Position.z > gl_Position.w ? 1.0 : 0.0, clear_);
+    past = vec2(gl_Position.w <= 0.0 ? 1.0 : 0.0, clear_);
 }
