@@ -206,6 +206,17 @@ bool part_open(Stream& s, const Part& p) {
     return true;
 }
 
+// A play whose place holds no VAG: a stream with nothing in it, silent, started and over as any other. The IRX answers the
+// play with its handle and reads the header afterwards; 0 is only "no stream free", and to that the games ask again at
+// once (rac1's 0x2661d8), for ever when the answer cannot change (rac2 #118, Joba's arena).
+// orig: (none)
+void part_none(Stream& s, const Part& p) {
+    s.part = p;
+    s.size = s.rate = s.cursor = 0;  // (no rate: the times answer 0)
+    s.pitch = 0x1000;                // (48 kHz: its voice gets to the end block)
+    s.part_base = s.copied;
+}
+
 // One half of the SPU buffer filled with the next 16-byte ADPCM blocks: a part's end goes on to its loop or the queued
 // part; with none an end block (flag 1) stops the voice. The data blocks' own flags cleared; the buffer's first block
 // loop start (4), its last loop end + repeat (3).
@@ -314,12 +325,10 @@ int32_t stream_play(snd::Player& p, const uint32_t* args) {
     s->data_end = false;
     s->played = s->copied = 0;
     s->queue.clear();
-    if (!part_open(*s, part)) {
-        s->handle = 0;
-        return 0;
-    }
+    const bool there = part_open(*s, part);
+    if (!there) part_none(*s, part);
     s->right.reset();
-    if (loc2 != 0) {
+    if (loc2 != 0 && there) {
         auto r = std::make_shared<Stream>();
         r->handle = s->handle;  // (for the log: it is not in the stream table, so never found by it)
         if (part_open(*r, {loc2, part.offset, part.loop})) s->right = r;
