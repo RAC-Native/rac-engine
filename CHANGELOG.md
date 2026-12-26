@@ -15,6 +15,16 @@ before; the games' own PRs of the shared logic name it. RAC1, moving from 0.1.27
 `PageMods::item` (`src/game/enhance/mods_menu.cpp`) set the item's `needs_game` to `!m.borrow_wait.empty()`, so that a mod waiting
 for another game's textures says "Needs a game" (mods, below).
 
+**Known, to settle at or after the next release** (nothing changed for them yet):
+- *The MRP's depth scale* (owner: the engine, with RAC2's thread). `gs_gpu/gs_core.cpp` takes the GS's w as 16 a world unit
+  (`kMrpDepth / 16`, the ambient occlusion's `depth`); RAC2 found it is 32, from its levels' near plane, and fixes its sun's shadows on
+  its own side (RAC2 PR 108, `mrp::depth_scale`). Changing the engine's number would halve MXAO's and HBAO's reach in RAC2's picture,
+  which was judged as it is: it goes with a radius that keeps the look, and with RAC2's yes. RAC1 and RAC3 do not use this path;
+  Deadlocked uses gs_gpu, but its Ambient Occlusion row is still a later one, never on: it has to take the right number when it comes.
+- *Casters hidden by a level's scripts* (owner: the engine; only RAC2 calls it). `scene::cull_casters` leaves out a hidden class
+  but not a tie that the level's scripts hide one by one with a flag on its record: they go on casting (122 on Maktar). RAC2's
+  `keep_casters` (PR 108) leaves them out for now; the engine's fix needs a per-instance hidden mark in `WorldLevel` that the game sets.
+
 - **build**: standard headers named where they are used, after `gs_core.cpp`'s `<climits>` (below): `<climits>` in Direct3D 12's
   device, and other standard names in the collision, look and sound code and in the tests, which a newer compiler's library may
   no longer bring in by itself. No change in what is built.
