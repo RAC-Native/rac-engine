@@ -37,3 +37,7 @@ add_test(NAME moby_colour COMMAND colour_test)
 add_executable(palette_test palette_test.cpp)
 target_link_libraries(palette_test PRIVATE rac::moby)
 add_test(NAME moby_palette COMMAND palette_test)
+
+add_executable(frames_test frames_test.cpp)
+target_link_libraries(frames_test PRIVATE rac::moby)
+add_test(NAME moby_frames COMMAND frames_test)

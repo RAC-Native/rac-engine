@@ -102,3 +102,9 @@ The zero weight path only loads the first colour. A blend keeps its fourth
 component and the upper pair of the caller's weight register travels to VU0
 before arithmetic. Run `palette_test <game> <image>` to check the destination,
 the intermediate vectors and accumulator, the flags and the integer outputs.
+
+Frame selection (24ebc0 / 3062a8 / 436350) resolves two keys. A first
+sequence of 0xff uses a captured pose with a stride of 0x800. The second
+key always indexes the class table. The animation begins at kAnim and
+the level supplies the capture pool. Run `frames_test <game> <image>`
+to check both paths, including both keys referring to one sequence.
