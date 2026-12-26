@@ -5,6 +5,14 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.30 (2026-12-26)
+
+A corrective release on 0.1.25, made beside dev for RAC2 0.2.x only: it holds older code than 0.1.29, so no game on dev moves
+to it. RAC2 0.2.2 = 0.2.1 on this tag.
+
+- **gs_gpu**: `<climits>` included in `gs_core.cpp`, where `LONG_MAX` is used: a newer compiler's library no longer brings it with the
+  other headers, and RAC2 0.2.1 did not build there (launcher issue 37). Nothing else changes.
+
 ## 0.1.25 (2026-12-23)
 
 The occlusion's bodies shared with RAC2, ghosts on the GPU, and the fold on several processes.
