@@ -14,6 +14,7 @@
 //   - AFAIL's two halves: each drawn for the whole batch, the batch broken where its primitives cover a pixel twice (see cover);
 //     a primitive whose alpha (the vertices', the texture's) passes or fails the test throughout is one half only.
 #include <rac/gs_gpu/gs_core.h>
+#include <rac/gs_gpu/gs_wide.h>
 
 #include <rac/core/env.h>
 #include <rac/facade/gpu_device.h>
@@ -3002,9 +3003,11 @@ bool GsCore::stretch(const gs::Primitive& p) {
     const float m = static_cast<float>(dm), fw = static_cast<float>(fbw * 64);
     if (p.type == 3) {
         // a flat layer of triangles over the whole frame (a texture turning over the picture: Deadlocked's haze, by a 256-pixel
-        // frame): the vertices on its left and right edges moved to the margins', each triangle's texture carried on
+        // frame; Deadlocked's cutscene bars, black, untextured, by depth from the nearest): the vertices on its left and right edges
+        // moved to the margins', each triangle's texture carried on
         const bool tme = bits(s.prim, 4, 1) != 0;
-        if (p.vu || p.v.size() < 6 || p.v.size() % 3 != 0 || (tme && bits(s.prim, 8, 1) == 0) || bits(s.test, 17, 2) != 1) return false;
+        if (p.vu || p.v.size() < 6 || p.v.size() % 3 != 0 || (tme && bits(s.prim, 8, 1) == 0)) return false;
+        if (bits(s.test, 17, 2) != 1 && (tme || !flat_layer_over_all(s.test, s.zbuf, static_cast<double>(p.v[0].z)))) return false;
         bool left = false, right = false;
         for (const gs::Vertex& v : p.v) {
             if (!(v.x >= 0.0f && v.x <= fw) || v.z != p.v[0].z) return false;
