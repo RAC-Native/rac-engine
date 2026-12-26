@@ -17,6 +17,10 @@ for name in ("zenity", "kdialog"):  # (the crash's own message: nobody there to 
     pathlib.Path(scratch, name).write_text("#!/bin/sh\nexit 1\n")
     os.chmod(pathlib.Path(scratch, name), 0o755)
 failed = 0
+# (held for the whole run: Xvfb starts over when its last client leaves, and a program that starts just then finds no display)
+held = ctypes.CDLL("libX11.so.6")
+held.XOpenDisplay.restype = ctypes.c_void_p
+connection = held.XOpenDisplay(None)
 
 
 def x(*args):
