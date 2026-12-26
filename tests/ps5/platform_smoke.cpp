@@ -25,6 +25,11 @@ void check(const char* what, bool ok) {
 
 constexpr unsigned kTowardZero = 0x6000;  // (MXCSR's rounding, the EE's)
 constexpr std::size_t kStack = 1u << 20;
+#if defined(RAC_SMOKE_MORE)  // (blocks of 64 MB: a title has about 400 MB of this memory, a payload more)
+constexpr std::size_t kMore = RAC_SMOKE_MORE;
+#else
+constexpr std::size_t kMore = 8;
+#endif
 
 int g_steps = 0;
 unsigned g_co_csr = 0;
@@ -75,7 +80,7 @@ void memory() {
     // (more of it, 64 MB at a time, touched, all given back: 512 MB at most, a game's need and well under where the console's
     // system is said to step in, about 870 MB on a PS5 Pro)
     std::vector<void*> more;
-    while (more.size() < 8) {
+    while (more.size() < kMore) {
         void* m = pf::memory_reserve(kBytes);
         if (m == nullptr) break;
         for (std::size_t i = 0; i < kBytes; i += 4096) static_cast<unsigned char*>(m)[i] = 1;
@@ -83,7 +88,7 @@ void memory() {
         std::printf("      %zu MB held\n", more.size() * 64);
         std::fflush(stdout);
     }
-    check("512 MB more held", more.size() == 8);
+    check("more memory held", more.size() == kMore);
     for (void* m : more) pf::memory_release(m, kBytes);
 }
 
