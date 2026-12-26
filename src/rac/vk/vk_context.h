@@ -118,6 +118,20 @@ struct WindowSystem {
     void (*framebuffer_size)(void* window, int* w, int* h) = nullptr;
     bool (*is_wayland)() = nullptr;
 };
+#if defined(__ANDROID__)
+// The game's Android shader variants and presentation pass, installed before init.
+struct AndroidShaders {
+    const uint32_t* vs;
+    size_t vs_size;
+    const uint32_t* fs;
+    size_t fs_size;
+    const uint32_t* (*select)(const uint32_t*, size_t&, bool, bool, bool);
+};
+void set_android_shaders(AndroidShaders shaders);
+bool suspend_surface();
+bool resume_surface(GLFWwindow* window);
+bool has_dual_src_blend();
+#endif
 // Why init returned false (init_failure, vk_api.inc)
 enum class InitFailure { kNone, kNoShaders, kNoDriver, kNoVulkan13, kNoDevice, kMissing, kOther };
 // One of the machine's devices (list_gpus, vk_api.inc)
