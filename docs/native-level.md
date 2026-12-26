@@ -76,7 +76,8 @@ RAC2's checked on level 22: the matrix is the one the game's code uses, `(normal
 
 **A tie may only add its light** (`Cs x FIX + Cd`, ALPHA 0x68: the fronts of level 22's towers, half of theirs over the lit panels behind;
 or `Cs x As + Cd`, 0x48: the screens of level 9's buildings):
-`TextureUse::adds`, then `scene::Surface::Add`. It is drawn after all that covers and before what mirrors, and writes its depth, as there.
+`TextureUse::adds`, then `scene::Surface::Add`. It is drawn after all that covers and before what mirrors, and writes its depth when its texture
+is opaque (`Range::hides`): under the pass's AREF the GS writes the colour alone, and the water drawn after level 9's panels covers them.
 
 Checked: every normal's length on every level, and on level 2 of RAC3 how much light a window gets (the game's shot 114 137 87, the
 engine's 108 136 84, without 80 105 57).

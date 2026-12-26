@@ -254,7 +254,7 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
             k.fs = r.first + (whole ? kWorldFrag : fringe ? kWorldFringeFrag : kWorldCutoutFrag);
         }
         k.depth_test = depth_test_of(view);
-        k.depth_write = !mixed && !fringe;
+        k.depth_write = !mixed && !fringe && !(adds && !a.hides);
         k.cull = a.two_sided ? 0 : back;
         if (adds) k.blend = 1, k.src = 1, k.dst = 1, k.src_a = 0, k.dst_a = 1;
         else if (blend) mix_by_alpha(k, view);

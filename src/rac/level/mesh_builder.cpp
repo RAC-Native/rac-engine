@@ -85,7 +85,7 @@ Mesh::Span MeshBuilder::end_part() {
     Mesh::Span s{static_cast<std::uint32_t>(ranges.size()), 0};
     for (const auto& [key, v] : part_) {
         const auto [array, clamp, covers, adds] = key;
-        ranges.push_back({static_cast<std::uint32_t>(indices.size()), static_cast<std::uint32_t>(v.size()), 0, use(static_cast<std::uint32_t>(array), clamp), adds != 0 ? Surface::Add : covers ? Surface::Opaque : Surface::Cutout, true, adds != 0 ? adds : 1.0f});
+        ranges.push_back({static_cast<std::uint32_t>(indices.size()), static_cast<std::uint32_t>(v.size()), 0, use(static_cast<std::uint32_t>(array), clamp), adds != 0 ? Surface::Add : covers ? Surface::Opaque : Surface::Cutout, true, adds != 0 ? adds : 1.0f, adds == 0 || covers});
         indices.insert(indices.end(), v.begin(), v.end());
         ++s.count;
     }

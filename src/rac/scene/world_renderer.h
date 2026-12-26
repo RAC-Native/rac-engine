@@ -44,7 +44,7 @@ enum class Surface : std::uint8_t {
     Opaque,
     Cutout,  // its texture's opaque pixels cover, the others are only mixed with what is behind (WorldMeshes::cutout)
     Blend,   // mixed with what is behind, drawn after the others
-    Add,     // Range::adds of its light added to what covers behind it; it hides what is drawn after it (the world's alone)
+    Add,     // Range::adds of its light added to what covers behind it; Range::hides (the world's alone)
 };
 // Triangles of one mesh drawn with one state: every texture of one size is a layer of one array, so a mesh has few of them
 struct Range {
@@ -54,6 +54,7 @@ struct Range {
     Surface surface = Surface::Opaque;
     bool two_sided = true;
     float adds = 1;  // (Surface::Add; under 0: as much as its alpha says)
+    bool hides = true;  // (Surface::Add: what is drawn after it and is farther stays unseen)
 };
 struct Mesh {  // the ranges of each Part (an empty one is not drawn)
     struct Span {

@@ -269,10 +269,16 @@ void adding(gpu::Device& dev) {
     L.ranges.back().adds = -1;
     L.add_class(WorldKind::Tie, thin);
     L.add({-3.6f, 0, 10}, 0x20000080u, kWhite);
+    Mesh open;  // it hides nothing
+    open.part[0] = L.quad(1, 0, Surface::Add);
+    L.ranges.back().adds = 0.5f, L.ranges.back().hides = false;
+    L.add_class(WorldKind::Tie, open);
+    L.add({5, 3, 10}, 0x00000080u, kWhite);
     Mesh glass;
     glass.part[0] = L.quad(1, 0, Surface::Blend);
     L.add_class(WorldKind::Shrub, glass);
     L.add({7, 0, 14}, 0x40008000u, kWhite);
+    L.add({7, 4.2f, 14}, 0x40008000u, kWhite);
     const Texture tex[1] = {{t.tex, {}, 3}};
     WorldRenderer r(dev, 1, 2);
     std::string error;
@@ -286,6 +292,7 @@ void adding(gpu::Device& dev) {
     check(is(t.at_point(v, {0, 0, 10}), 128, 255, 0), "what adds, over what covers behind it");
     check(is(t.at_point(v, {5, 0, 10}), 128, 0, 0), "what adds hides what is mixed behind it");
     check(is(t.at_point(v, {-3.6f, 0, 10}), 64, 255, 0), "what adds by its alpha");
+    check(is(t.at_point(v, {5, 3, 10}), 64, 128, 0), "what adds and hides nothing: what is mixed behind it, over it");
 }
 
 // What mirrors, over what it is on: added by its alpha, added evenly, put in its place
