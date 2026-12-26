@@ -16,7 +16,7 @@ import r5900dis  # noqa: E402
 
 IN, WORK, OUT, CODE, CALLEE = 0x00300000, 0x00310000, 0x00320000, 0x00600000, 0x00500000
 GP = WORK + 0x800
-LIKELY_SLOTS = False  # a branch-likely's delay slot as another branch's target: a constant too many until mips2cpp.py is fixed
+LIKELY_SLOTS = True  # a branch-likely's delay slot as another branch's target
 MAX_AGAIN = True  # MAXbc / MINIbc into the broadcast register
 FREE = [r for r in range(1, 26)]  # (at .. t9: what the random instructions write; ra too, by the calls)
 K0, K1, SP, S8, RA = 26, 27, 29, 30, 31
