@@ -3250,7 +3250,7 @@ void GsCore::draw_scene(gs::Gs& gs, const gs::Primitive& p) {
     t.slot = slot_i_;
     if (rt != nullptr) {
         t.w = rt->color->w, t.h = rt->color->h;
-        t.sx = rt->sx, t.sy = rt->sy;
+        t.sx = rt_sx(*rt), t.sy = rt_sy(*rt);
         t.x0 = static_cast<float>(bits(s.xyoffset, 0, 16)) / 16.0f, t.y0 = static_cast<float>(bits(s.xyoffset, 32, 16)) / 16.0f;
         t.view_x = 0.5f * t.sx, t.view_y = 0.5f * t.sy;
         t.view_w = 2 * (2048.0f - t.x0) * t.sx, t.view_h = 2 * (2048.0f - t.y0) * t.sy;
