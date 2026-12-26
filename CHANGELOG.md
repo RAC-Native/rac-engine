@@ -7,6 +7,18 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 
 ## Next
 
+**Moving a game from 0.1.29**: set `RAC_GAME_ENGINE_VERSION` and the `engine/` submodule to the new tag together; nothing a game
+calls today is renamed or removed except `Waves::near` (below), which no game's dev uses yet. RAC3 and Deadlocked then run
+`python3 engine/tools/rac_setup/game_files.py copy` once, so that their setup scripts read the engine's version from what was
+unpacked (`tools/rac_setup`). The new `logic` module (below) is opt-in: a game that does not name it in `RAC_GAME_MODULES` builds as
+before; the games' own PRs of the shared logic name it. RAC1, moving from 0.1.27, also takes 0.1.28's and 0.1.29's notes.
+
+- **logic** (new, opt-in): the first block of the shared game logic, a crate's behaviour for three games (docs/shared-logic.md):
+  `rac/logic/crate.h`, `crate_fields.h`, a view of a moby in `rac/moby/view.h`. Beside it, hooks a game may supply and need not:
+  collision on a copy of the level tree and the game's own contact storage (`query_tree`, `query_stamp`, `pose_key`,
+  `segment_vertices`; docs/shared-collision.md), `anim::pose_joints(job, out, work)`, `math::mem_copy_do_while`,
+  `point_in_polygon_xy`, `spring_step_bound`, `pose_count` / `set_pose_count`. Without them the same code as before.
+- **setup**: the shared setup reads the engine's version from the unpacked engine (docs/setup.md).
 - **net**: the relay (`rac-net-server --relay`) no longer tells a guest where another guest is: it introduces only the host and a
   guest, the two that talk directly. Nothing changes for players, of older versions too; whoever runs a relay rebuilds it.
   docs/online.md 9.15.
