@@ -107,6 +107,14 @@ std::atomic<int> g_extra_channels{2};
 std::atomic<bool> g_extra_hp{false};
 
 bool trace() { return g_snd989_trace; }
+// (testing) RAC3_SND_TRACE=2: with the questions about the streams and their answers
+bool trace_asks() {
+    static const bool on = [] {
+        const char* e = std::getenv(RAC_ENV("SND_TRACE"));
+        return e != nullptr && std::atoi(e) >= 2;
+    }();
+    return on;
+}
 // (testing) RAC3_MIRROR_CATCHUP=0: the mirror as before (a refused sound kept, its streams played on alone)
 bool mirror_catch_up() {
     static const bool on = [] {
@@ -130,7 +138,12 @@ int32_t command(Iop& io, uint32_t id, const uint32_t* a) {
     {  // the VAG streams (snd989_stream): their commands and those on a stream handle
         std::scoped_lock lock(io.render_lock);
         int32_t r = 0;
-        if (snd989_stream_command(io.streams, p, id, a, r)) return r;
+        if (snd989_stream_command(io.streams, p, id, a, r)) {
+            // (what the game asks a stream again and again: playing, played / length / left, started)
+            if (trace_asks() && !io.mirror && (id == 0x19 || (id >= 0x30 && id <= 0x32) || id == 0x4f))
+                std::fprintf(stderr, "[989snd] v%llu ask 0x%x %08x -> %d\n", static_cast<unsigned long long>(g_vsyncs), id, a[0], r);
+            return r;
+        }
         if (id == 0x16 || id == 0x17) snd989_stream_group_pause(io.streams, a[0], id == 0x16);
     }
     auto s = [&](int i) { return static_cast<int32_t>(a[i]); };
