@@ -1340,12 +1340,20 @@ void effects(gpu::Device& dev) {
         dev.wait_slot(0);
         dev.begin_slot(0);
         world.begin_frame(0, {});
-        if (!r.begin_frame(0, q)) check(false, "begin_frame");
+        const std::span<const EffectQuad> all{q};
+        if (!r.begin_frame(0, reversed ? all.first(3) : all)) check(false, "begin_frame");
         const float clear[4] = {0, 0, 0, 1}, far = reversed ? 0.0f : 1.0f;
         dev.begin_rendering(t.target, t.depth, clear, &far);
         dev.set_viewport(0, 0, static_cast<float>(W), static_cast<float>(H), 0, 1);
         dev.set_scissor({0, 0, W, H});
-        if (!world.draw(view, list) || !r.draw(view, 0, 3) || !r.draw(view, 3)) check(false, "draw");
+        if (!world.draw(view, list) || !r.draw(view, 0, 3)) check(false, "first effects");
+        std::uint32_t first = 3;
+        if (reversed) {
+            const std::vector<EffectQuad> overflow(512);
+            check(!r.append(overflow, first), "a full slot declines more effects");
+            check(r.append(all.subspan(3), first) && first == 3, "the next draw follows the first three effects");
+        }
+        if (!r.draw(view, first)) check(false, "remaining effects");
         dev.end_rendering();
         dev.read_image(t.target, t.back, 0);
         dev.submit_slot(0);
