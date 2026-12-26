@@ -15,7 +15,7 @@
 #include <thread>
 #include <vector>
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
 #include <dirent.h>
 #include <dlfcn.h>
 #include <execinfo.h>
@@ -55,7 +55,7 @@ Record g_rec[kRecords];
 std::atomic<int> g_nrec{0};
 
 int my_tid() {
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
     return static_cast<int>(::syscall(SYS_gettid));
 #else
     return 0;
@@ -82,7 +82,7 @@ constexpr int kSubmits = 16;
 Submit g_sub[kSubmits];
 std::atomic<std::uint64_t> g_nsub{0};
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
 // one thread's stack at a time: the watcher asks a thread (g_want), the thread's signal handler fills g_frames
 std::atomic<int> g_want{0}, g_got{0};
 void* g_frames[64];
@@ -247,7 +247,7 @@ bool on() {
 }
 
 void start(std::uint64_t (*vsyncs)()) {
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
     static bool started = false;
     if (started || !on()) return;
     started = true;
