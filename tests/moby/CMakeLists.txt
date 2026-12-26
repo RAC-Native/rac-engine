@@ -29,3 +29,7 @@ foreach(_g 1 2 3 4)
 endforeach()
 add_test(NAME moby_accessors_1 COMMAND moby_test 1 --accessors)
 add_test(NAME moby_accessors_4 COMMAND moby_test 4 --accessors)
+
+add_executable(colour_test colour_test.cpp)
+target_link_libraries(colour_test PRIVATE rac::moby)
+add_test(NAME moby_colour COMMAND colour_test)

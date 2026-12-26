@@ -14,6 +14,9 @@ addresses; here it is one template on a description of the game (`layout.h`). It
 | `retire_children` | 262840 | 318df8 | 44b4b8 | 59afb8 |
 | `place` | 250df8 | 308938 | 439610 | 58df58 |
 | `place_kept` | 250f98 | 308ad8 | 4397b0 | - |
+| `moby_set_color_packed` | 2502d0 | 307ea8 | 4388e8 | - |
+| `moby_set_color_hi` | 2502f0 | 307ec8 | 438908 | - |
+| `moby_get_color_hi` | 250320 | 307ef8 | 438938 | - |
 | `place_by_matrix` | - | - | - | 58aed0 (58e0d8 jumps to it) |
 
 They are in every level's overlay at its own address: `tools/codegen/xmatch.py` or the folded levels' table gives the others.
@@ -84,3 +87,11 @@ placement paths go through these functions. The default still accesses
 the EE halfword at `kMoves`. The signed saturating increment and the
 wrapping increment keep their own rules. The two accessor tests hide
 the offset from the placement code and check the same hashes.
+
+## The colour word
+
+All three overlays load and store a doubleword at moby +0x38. The setters in
+`rac/moby/colour.h` keep the full shifts used by the original. The high setter
+preserves the two palette indices, their weight and the fourth low byte.
+`colour_test <game 1..3> <image at 100000>` compares the original over 4,096
+cases per function, including overlapping outputs and full-width inputs.
