@@ -12,7 +12,7 @@
 #include <map>
 #include <utility>
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
@@ -42,7 +42,7 @@ struct State {
     dualsense::Device* dev = nullptr;  // (set_pads: a device of its own; null: dualsense.h's open / write / close)
     Clock::time_point retry{};  // the device was lost (unplugged): looked for again from then on
     bool ds4 = false;           // (set_pads: a DualShock 4, its motors the big and the small one)
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
     int fd = -1;
     int effect = -1;
 #endif
@@ -55,7 +55,7 @@ constexpr auto kRefresh = std::chrono::milliseconds(500);
 constexpr uint16_t kLengthMs = 1000;
 constexpr auto kLostRetry = std::chrono::seconds(1);
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
 // orig: (host) bit `n` of a bit array
 bool test_bit(const unsigned long* bits, int n) {
     constexpr int kBits = 8 * sizeof(unsigned long);
@@ -245,7 +245,7 @@ void release(State& s) {
 // orig: (host) the device of `s` closed by a write that found it gone
 bool lost(const State& s) {
     if (s.hid) return !dualsense::device_open_still(s.dev);
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
     return s.fd < 0;
 #else
     return false;
@@ -285,7 +285,7 @@ void drive(State& s, const Output& out, int nth, bool own) {
     const Clock::time_point now = Clock::now();
     if (l == s.low && h == s.high && (!(l != 0 || h != 0) || now - s.last < kRefresh)) return;
     if (!s.tried) return;  // (never vibrated: nothing to stop)
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
     const bool had = s.fd >= 0;
 #else
     const bool had = false;

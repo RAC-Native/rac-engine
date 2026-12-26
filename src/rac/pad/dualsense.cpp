@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
 #include <cerrno>
 #include <dirent.h>
 #include <fcntl.h>
@@ -61,7 +61,7 @@ struct Device {
     bool v2 = true;                 // the firmware's rumble (dualsense.h)
     uint8_t neutral[3] = {0, 0, 128};  // the light bar before the game took it (hid-playstation's default: blue)
     std::FILE* fake = nullptr;      // <prefix>DUALSENSE_OUT
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
     int fd = -1;
 #elif defined(_WIN32)
     HANDLE h = INVALID_HANDLE_VALUE;
@@ -319,7 +319,7 @@ static bool device_open_into(Device& d, const std::string& guid, int nth);
 static bool device_write_into(Device& d, const State& s, bool now);
 static void device_close_into(Device& d);
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
 namespace {
 // orig: (host) a sysfs file's first line
 std::string read_line(const std::string& path) {
@@ -855,7 +855,7 @@ void device_neutral(const Device* d, uint8_t& r, uint8_t& g, uint8_t& b) {
 // orig: (host) (dualsense.h)
 bool device_open_still(const Device* d) {
     [[maybe_unused]] const Device& v = d != nullptr ? *d : g_dev;
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
     return v.fake != nullptr || v.fd >= 0;
 #elif defined(_WIN32)
     return v.fake != nullptr || v.h != INVALID_HANDLE_VALUE;
