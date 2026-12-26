@@ -1487,7 +1487,7 @@ void D3d12GpuDevice::begin_rendering(Image* mt, Image* md, const float* clear_rg
 }
 
 bool D3d12GpuDevice::begin_depth(Image* map, std::uint32_t layer, const float* clear) {
-    if (map == nullptr || map->kind != ImageKind::DepthLayers || layer >= map->layers) return false;
+    if (map == nullptr || (map->kind != ImageKind::DepthLayers && map->kind != ImageKind::Depth) || layer >= map->layers) return false;
     Img& d = *img(map);
     const int v = d.wrapped ? -1 : dsv(d, layer);
     if (v < 0) return false;

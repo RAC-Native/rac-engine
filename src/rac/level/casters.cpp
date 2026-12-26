@@ -1,7 +1,10 @@
 #include <rac/level/casters.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstring>
+#include <limits>
 #include <map>
 #include <set>
 #include <span>
@@ -255,17 +258,35 @@ bool CastFrames::take(std::uint32_t id, std::optional<WorldFrames::Taken>& world
 
 LevelCaster::LevelCaster(gpu::Device& device, gpu::ShaderId first, int slots, CastFrames& frames)
     : device_(device), frames_(frames), drawer_(device, scene::scene_shader_ids(first).world, slots),
-      moby_drawer_(device, scene::scene_shader_ids(first).world, scene::scene_shader_ids(first).object, slots), cast_(scene::scene_shader_ids(first).cast) {}
+      moby_drawer_(device, scene::scene_shader_ids(first).world, scene::scene_shader_ids(first).object, slots), cast_(scene::scene_shader_ids(first).cast),
+      cover_(scene::scene_shader_ids(first).shadow + scene::kShadowCoverVert), slots_(slots) {}
 
 LevelCaster::~LevelCaster() {
     frames_.wanted_ = false, frames_.ready_ = nullptr;
+    forget_kept();
+    if (!dropped_.empty()) device_.wait_idle();
+    for (const Dropped& d : dropped_) device_.destroy(d.image);
+}
+
+void LevelCaster::forget_kept() {
+    for (Kept& k : kept_) {
+        if (k.image != nullptr) dropped_.push_back({k.image, slots_});
+        k = {};
+    }
 }
 
 bool LevelCaster::begin(const void* cmd, int slot, bool fresh, std::uint32_t id, std::string& why) {
     frames_.wanted_.store(true, std::memory_order_relaxed);
+    if (fresh) std::erase_if(dropped_, [&](Dropped& d) { return --d.starts < 0 ? device_.destroy(d.image), true : false; });
+    for (Kept& k : kept_) k.now.reset();
+    still_ = 0;
     if (!frames_.take(id, now_, frame_)) return false;
     const auto& model = now_->frame.model;
     if (model != loaded_) owed_.clear();
+    if (model != moves_of_) forget_kept(), moves_.assign(frame_.instances.size(), false), movers_ = 0, moves_of_ = model;
+    for (const scene::Moved& m : now_->moved)
+        if (m.instance < moves_.size() && !moves_[m.instance]) moves_[m.instance] = true, ++movers_;
+    windy_ = frame_.wind.lean != 0.0f || frame_.wind.flutter != 0.0f;
     owed_.insert(owed_.end(), now_->moved.begin(), now_->moved.end());
     if (!fresh) {  // (the slot's buffers are being read: another level waits for the next)
         if (model != loaded_) now_.reset();
@@ -294,13 +315,79 @@ bool LevelCaster::begin(const void* cmd, int slot, bool fresh, std::uint32_t id,
     return true;
 }
 
-void LevelCaster::draw(const void* cmd, int slot, std::uint32_t depth, const look::Cascade& c) {
+template <class Renderer, class List>
+void LevelCaster::cast(Renderer& renderer, const List& list, const scene::CastView& map) {
+    const auto was = renderer.stats();
+    renderer.cast(map, now_->frame.view, list, cast_);
+    stats_.draws += renderer.stats().draws - was.draws, stats_.triangles += renderer.stats().triangles - was.triangles;
+}
+
+void LevelCaster::keep(const void* cmd, int slot, int k, const look::Cascade& c) {
+    if (!now_ || k < 0 || k >= look::kCascades || !device_.caps().shadow_maps) return;
+    if (still_ == 0) {
+        std::uint64_t h = 14695981039346656037ull;
+        const auto add = [&](std::uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+        for (const scene::WorldClass& w : frame_.classes) add(w.hidden);
+        for (const scene::WorldInstance& i : frame_.instances) add(i.zone_groups == 0);
+        add(movers_), add(windy_), add(std::bit_cast<std::uint32_t>(now_->frame.view.lod_distance));
+        still_ = h | 1;
+    }
+    Kept& kept = kept_[static_cast<std::size_t>(k)];
+    const scene::CastView map = look::cast_view(c);
+    const scene::Vec3 eye = now_->frame.view.eye, from{eye.x - kept.eye.x, eye.y - kept.eye.y, eye.z - kept.eye.z};
+    // (the details are by the distance from the eye: they change within a tenth of the way to where the cascade ends)
+    const float far_enough = 0.1f * look::kCascadeSplits[k];
+    if (kept.of == still_ && from.x * from.x + from.y * from.y + from.z * from.z <= far_enough * far_enough) kept.now = kept.map.window(map, c.texels);
+    if (!kept.now) {
+        // One that served only a few frames was not worth drawing: the next waits, longer each time
+        if (kept.wait > 0) {
+            --kept.wait;
+            return;
+        }
+        kept.pause = kept.uses < 8 ? std::min(2 * kept.pause + 2, 30u) : 0;
+        kept.wait = kept.pause, kept.uses = 0, kept.of = 0;
+        if (!draw_kept(cmd, slot, kept, map, c.texels)) return;
+        kept.of = still_, kept.eye = eye;
+        kept.now = kept.map.window(map, c.texels);
+    }
+    ++kept.uses;
+}
+
+bool LevelCaster::draw_kept(const void* cmd, int slot, Kept& kept, const scene::CastView& map, int texels) {
+    kept.map = scene::KeptMap::round(map, texels);
+    const auto side = static_cast<std::uint32_t>(kept.map.texels);
+    if (side == 0 || side > device_.caps().max_image) return false;
+    if (kept.image == nullptr || kept.image->w != side) {
+        if (kept.image != nullptr) dropped_.push_back({kept.image, slots_});
+        kept.image = device_.make_image(gpu::ImageKind::Depth, side, side, 1, 1);
+        if (kept.image == nullptr) return false;
+    }
+    const scene::View& view = now_->frame.view;
+    scene::cull_casters({frame_.classes, frame_.instances, {}, loaded_->boxes, 0}, view, kept.map.box, list_);
+    scene::keep_casters(list_, frame_.instances, view, kept.map.box, {kept.map.texels, look::kCascadeSplits[look::kCascades - 1], std::numeric_limits<float>::infinity()});
+    scene::keep_items(list_, [&](const scene::Item& i, const scene::Group& g) { return stays(i, frame_.classes[g.cls]); });
+    device_.begin_external(cmd, slot, false);
+    const float none = 1.0f;
+    const bool good = device_.begin_depth(kept.image, 0, &none);
+    if (good) {
+        cast(drawer_.renderer(), list_, kept.map.box);
+        device_.end_rendering();
+        device_.sample(kept.image);
+        ++stats_.kept_drawn;
+    }
+    device_.end_external();
+    return good;
+}
+
+void LevelCaster::draw(const void* cmd, int slot, std::uint32_t depth, const look::Cascade& c, int k) {
     if (!now_) return;
+    const Kept* const kept = k >= 0 && k < look::kCascades && kept_[static_cast<std::size_t>(k)].now ? &kept_[static_cast<std::size_t>(k)] : nullptr;
     const scene::CastView map = look::cast_view(c);
     const scene::MapReach reach{c.texels, look::kCascadeSplits[look::kCascades - 1]};
     const scene::View& view = now_->frame.view;
     scene::cull_casters({frame_.classes, frame_.instances, {}, loaded_->boxes, 0}, view, map, list_);
     scene::keep_casters(list_, frame_.instances, view, map, reach);
+    if (kept != nullptr) scene::keep_items(list_, [&](const scene::Item& i, const scene::Group& g) { return !stays(i, frame_.classes[g.cls]); });
     moby_list_.items.clear(), moby_list_.groups.clear();
     if (!mobys_.empty()) {
         scene::cull_casters(mobys_, view, map, moby_list_);
@@ -308,15 +395,24 @@ void LevelCaster::draw(const void* cmd, int slot, std::uint32_t depth, const loo
     }
     device_.begin_external(cmd, slot, false);
     if (device_.join_rendering(0, depth, 0)) {
-        const auto add = [&](auto& renderer, const auto& list) {
-            const auto was = renderer.stats();
-            renderer.cast(map, view, list, cast_);
-            stats_.draws += renderer.stats().draws - was.draws, stats_.triangles += renderer.stats().triangles - was.triangles;
-        };
-        add(drawer_.renderer(), list_);
-        if (!moby_list_.items.empty()) add(moby_drawer_.renderer(), moby_list_);
+        if (kept != nullptr) {
+            struct Push {
+                std::int32_t from[2];
+                float depth[2];
+            } push{{kept->now->x, kept->now->y}, {kept->now->times, kept->now->plus}};
+            gpu::PipeKey key;
+            key.vs = cover_, key.fs = cast_ + scene::kCastKeptFrag;
+            key.depth_test = 3 + 1, key.depth_write = 1, key.write_mask = 0;
+            gpu::Bindings b;
+            b.frame = kept->image;
+            b.push_size = sizeof push;
+            std::memcpy(b.push, &push, sizeof push);
+            if (device_.draw(key, b, 0, 3)) ++stats_.kept;
+        }
+        cast(drawer_.renderer(), list_, map);
+        if (!moby_list_.items.empty()) cast(moby_drawer_.renderer(), moby_list_, map);
         device_.leave_rendering();
-        ++stats_.maps, stats_.things += list_.visible, stats_.mobys += moby_list_.items.size();
+        ++stats_.maps, stats_.things += list_.items.size(), stats_.mobys += moby_list_.items.size();
     }
     device_.end_external();
 }

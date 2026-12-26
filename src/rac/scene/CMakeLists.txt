@@ -4,4 +4,4 @@
 # The shaders (shaders/) are compiled by rac_engine_scene_shaders (cmake/RacEngine.cmake; shaders.h) or by the game: WorldShader names each
 # one's file and define. glslc --target-env=vulkan1.2: for 1.3 it turns discard into a
 # demotion, which the device would have to turn on (shaderDemoteToHelperInvocation).
-rac_engine_add_module(scene SOURCES world_cull.cpp keep_casters.cpp world_renderer.cpp object_renderer.cpp shadow_renderer.cpp sky_renderer.cpp effect_renderer.cpp surface_renderer.cpp ui_renderer.cpp movie_renderer.cpp)
+rac_engine_add_module(scene SOURCES world_cull.cpp keep_casters.cpp kept_map.cpp world_renderer.cpp object_renderer.cpp shadow_renderer.cpp sky_renderer.cpp effect_renderer.cpp surface_renderer.cpp ui_renderer.cpp movie_renderer.cpp)
