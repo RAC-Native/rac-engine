@@ -44,8 +44,8 @@ out).
 |---|---|---|
 | RAC2 | always full with V-Sync on | has its own form of this (its `docs/pacing.md`), measured above; it can take these headers later |
 | RAC3 | always full at 60 Hz: V-Sync alone paces it. At other refreshes its clock does, and the queue is mostly empty | on `rac::vk` |
-| RAC1 | its clock paces it at 60.000 Hz: the queue fills when the display is a little slower than that (59.94, as many are), or after a late frame, and then stays so | on `rac::vk` |
-| Deadlocked | the same, at 59.94 Hz | a device of its own |
+| RAC1 | its clock paces it at 60.000 Hz: the queue fills when the display is a little slower than that (59.94, as many are), and a refresh the display or a compositor misses adds a frame to it that stays | on `rac::vk` |
+| Deadlocked | the same, at 59.94 Hz: on a display made for the test, 50 ms from the input to the picture at 59.5 Hz, 17 with the wait; 26 and 17 at 60 Hz | a device of its own |
 
 ## Checked
 
