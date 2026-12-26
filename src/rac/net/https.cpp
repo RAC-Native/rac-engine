@@ -1,5 +1,8 @@
 // rac::net's HTTPS client (https.h): a worker thread over WinHTTP or libcurl.
 #include "https.h"
+#if defined(__ANDROID__)
+#include <jni.h>
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -42,7 +45,21 @@ void curl_slist_free_all(struct curl_slist*);
 
 namespace rac::net {
 
-#if defined(_WIN32) || defined(RAC_NET_CURL)
+#ifdef __ANDROID__
+// Installed by the NativeActivity bootstrap before it starts the game.
+// No Activity is retained. The VM, class and method live for the game process.
+static JavaVM* vm = nullptr;
+static jclass client = nullptr;
+static jmethodID request = nullptr;
+extern "C" __attribute__((visibility("default"))) void rac_android_https(JNIEnv* env, jclass cls) {
+    if (client || env->GetJavaVM(&vm) != JNI_OK) return;
+    request = env->GetStaticMethodID(cls, "request", "([B[B[B[BII)[B");
+    if (request) client = static_cast<jclass>(env->NewGlobalRef(cls));
+    if (env->ExceptionCheck()) env->ExceptionClear();
+}
+#endif
+
+#if defined(_WIN32) || defined(RAC_NET_CURL) || defined(__ANDROID__)
 
 namespace {
 constexpr size_t kMaxAnswer = 4u << 20;  // the directory's longest list is well below
@@ -226,6 +243,56 @@ private:
 std::unique_ptr<Backend> open_backend(std::string* error) {
     if (Curl::get().ready) return std::make_unique<CurlBackend>();
     if (error) *error = "libcurl is not installed";  // (linked: it did not start)
+    return nullptr;
+}
+
+#elif defined(__ANDROID__)
+
+class AndroidBackend final : public Backend {
+public:
+    void run(const HttpRequest& r, HttpResponse& out) override {
+        if (stopped_) return;
+        // Never send a pinned request over a connection without pin verification.
+        if (!r.pin.empty()) {
+            out.error = "pinned directories are not supported on Android";
+            return;
+        }
+        JNIEnv* env = nullptr;
+        if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
+            out.error = "cannot attach the HTTPS worker";
+            return;
+        }
+        // Byte arrays preserve UTF-8 (JNI's NewStringUTF uses modified UTF-8).
+        auto bytes = [env](const std::string& s) {
+            if (env->ExceptionCheck()) return static_cast<jbyteArray>(nullptr);
+            auto b = env->NewByteArray(static_cast<jsize>(s.size()));
+            if (b && !s.empty()) env->SetByteArrayRegion(b, 0, static_cast<jsize>(s.size()), reinterpret_cast<const jbyte*>(s.data()));
+            return b;
+        };
+        auto method = bytes(r.method), url = bytes(r.url), token = bytes(r.bearer), body = bytes(r.body);
+        jbyteArray result = nullptr;
+        if (!env->ExceptionCheck())
+            result = static_cast<jbyteArray>(env->CallStaticObjectMethod(client, request, method, url, token, body, kConnectMs, kTotalMs));
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        const jsize n = result ? env->GetArrayLength(result) : 0;
+        if (n >= 2 && static_cast<size_t>(n) <= kMaxAnswer + 2) {
+            jbyte status[2];
+            env->GetByteArrayRegion(result, 0, 2, status);
+            out.status = (status[0] & 255) * 256 + (status[1] & 255);
+            out.body.resize(n - 2);
+            if (n > 2) env->GetByteArrayRegion(result, 2, n - 2, reinterpret_cast<jbyte*>(out.body.data()));
+        } else out.error = "Android HTTPS request failed";
+        vm->DetachCurrentThread();
+    }
+    void stop() override { stopped_ = true; }
+
+private:
+    std::atomic<bool> stopped_{false};
+};
+
+std::unique_ptr<Backend> open_backend(std::string* error) {
+    if (client) return std::make_unique<AndroidBackend>();
+    if (error) *error = "Android HTTPS has not been installed";
     return nullptr;
 }
 
