@@ -30,6 +30,7 @@ struct Mod {
     std::string error;           // its manifest cannot be read, or it is for another game: never active
     bool other_game = false;     // that is why: its manifest names another game
     std::string wait;            // why it is not on although chosen ("" when it is): no build, an old one, something missing
+    bool needs_game = false;     // that is why: it needs another game's disc (set by Config::check)
     std::string run_error;       // it is on, but a part of it failed to start
 };
 
@@ -41,8 +42,9 @@ struct Config {
     std::string game;               // the game's id: a manifest whose "game" is another's is refused; "" none is
     bool manifest_needed = true;    // false: a folder without mod.json is a mod too, named after its folder
     std::string code_subtree;       // the subfolder that makes a mod one with code; "" none does
-    // why the mod, chosen, cannot be on ("" when it can); `manifest` its mod.json (null without one)
-    std::function<std::string(const Mod& mod, const net::Json& manifest)> check;
+    // why the mod, chosen, cannot be on ("" when it can); `manifest` its mod.json (null without one). What is
+    // missing is another game, not a build: it sets mod.needs_game too, and the row says so instead of "Needs setup"
+    std::function<std::string(Mod& mod, const net::Json& manifest)> check;
     std::function<void(const std::string& line)> log;
 };
 
