@@ -89,6 +89,7 @@ void cull_world(const WorldLevel& level, const View& view, DrawList& out) {
         for (std::uint32_t i = c.first_instance; i < c.first_instance + c.instance_count; ++i) {
             const WorldInstance& in = level.instances[i];
             ++out.tested;
+            if (in.zone_groups == 0) continue;
             if (!view.zones.empty() && (in.zone >= view.zones.size() || (view.zones[in.zone] & in.zone_groups) == 0)) continue;
             if (cut_away(view, in.bounds)) continue;
             const Vec3 e = f.to_view(in.bounds.centre);
@@ -160,7 +161,7 @@ void cull_casters(const WorldLevel& level, const View& view, const CastView& map
         for (std::uint32_t i = c.first_instance; i < c.first_instance + c.instance_count; ++i) {
             const WorldInstance& in = level.instances[i];
             ++out.tested;
-            if (!casts(map, in.bounds)) continue;
+            if (in.zone_groups == 0 || !casts(map, in.bounds)) continue;
             ++out.visible;
             if (c.kind == WorldKind::Shrub) {
                 put(Part::Detail0, {i, 0.0f, 1.0f});

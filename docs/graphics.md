@@ -112,6 +112,8 @@ for it. A step is released (a tag) when RAC1 is on it; the other games move thei
   - **G4-1, the sun (2026-12-25).** What of it needs no graphics API: `rac/look/sun.h` (the sun from a PS2 level's light sets, whose
     layout RAC1 and RAC2 share, and its turning from a zone to the next), `cascades.h` (the three boxes, their snapping, which maps are
     drawn again), `shadow_glsl.h` (a pixel's share of the sun, and the colour it leaves). RAC1's shader text for it is still its own.
+  - **G4-2, who casts (2026-12-26).** `rac/level/casters.h` and `gc_casters.h`: the level and its mobys, seen or not, from the engine's meshes
+    (docs/native-level.md, "The sun's maps"). RAC2's, moved here; RAC3's next. Still to do: the maps of what never moves kept between frames.
   - **On the GS core (the MRP), 2026-12-25.** `GsRenderer::set_sun_rays` and `set_sun_shadows` (0 off .. 3 high; the variables `<prefix>SUN_RAYS`
     and `<prefix>SUN_SHADOWS` win). The game writes a marker where the solid 3D is all drawn: a `kScene` primitive whose `group` is `kLookMark` and a
     number. The core asks `Hooks::look_view` for that number's view, fog and sun, has the device draw the shadows there

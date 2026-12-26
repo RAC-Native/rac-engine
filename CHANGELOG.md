@@ -21,10 +21,16 @@ for another game's textures says "Needs a game" (mods, below).
   its own side (RAC2 PR 108, `mrp::depth_scale`). Changing the engine's number would halve MXAO's and HBAO's reach in RAC2's picture,
   which was judged as it is: it goes with a radius that keeps the look, and with RAC2's yes. RAC1 and RAC3 do not use this path;
   Deadlocked uses gs_gpu, but its Ambient Occlusion row is still a later one, never on: it has to take the right number when it comes.
-- *Casters hidden by a level's scripts* (owner: the engine; only RAC2 calls it). `scene::cull_casters` leaves out a hidden class
-  but not a tie that the level's scripts hide one by one with a flag on its record: they go on casting (122 on Maktar). RAC2's
-  `keep_casters` (PR 108) leaves them out for now; the engine's fix needs a per-instance hidden mark in `WorldLevel` that the game sets.
 
+- **level**, **scene**, **look**: what casts into the sun's maps, one code for the games (docs/native-level.md, "The sun's maps"). A game draws and
+  poses only what its view takes, so shadows made from its draws came and went with the camera. `level/casters.h` draws a level's own
+  geometry and its mobys into a game's maps, seen or not; `level/gc_casters.h` says which mobys the view leaves out and keeps the pose each was last
+  drawn with; `scene/keep_casters.h` leaves out what no picture can tell; `scene/own_shadows.h` hides the game's own shadows while the sun's
+  are drawn. It is RAC2's code (its PRs 104, 108 and 114), with its 487 test pictures the same byte for byte. With this release:
+  RAC2 drops its copies; RAC3 casts through it in place of its own draws; RAC1 has its own way of keeping casters and changes nothing yet;
+  Deadlocked draws no sun shadows. A game that does not call it is unchanged.
+- **scene**: an instance with no `zone_groups` is hidden: `cull_casters` passes over it (a tie that a level's scripts hide one by one went on
+  casting, 122 of them on Maktar), and `cull_world` too, also in a view without zones. `GcLevel` already marks them so.
 - **build**: standard headers named where they are used, after `gs_core.cpp`'s `<climits>` (below): `<climits>` in Direct3D 12's
   device, and other standard names in the collision, look and sound code and in the tests, which a newer compiler's library may
   no longer bring in by itself. No change in what is built.
