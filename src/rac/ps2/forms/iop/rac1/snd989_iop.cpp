@@ -87,6 +87,14 @@ Iop& mirror() {
 }
 
 bool trace() { return g_snd989_trace; }
+// (testing) RAC1_SND_TRACE=2: with the questions about the streams and their answers
+bool trace_asks() {
+    static const bool on = [] {
+        const char* e = std::getenv(RAC_ENV("SND_TRACE"));
+        return e != nullptr && std::atoi(e) >= 2;
+    }();
+    return on;
+}
 // (rac3's form, 477194c) RAC1_MIRROR_CATCHUP=1: the mirror after playing alone (a refused sound stopped, its streams held still
 // while alone, the handles of sounds that are over dropped first). Off by default until rac1's tests have run it.
 bool mirror_catch_up() {
@@ -126,7 +134,12 @@ int32_t command_of(Iop& io, uint32_t id, const uint32_t* a) {
     {  // the VAG streams (snd989_stream): their commands and those on a stream handle
         std::scoped_lock lock(io.render_lock);
         int32_t r = 0;
-        if (snd989_stream_command(io.streams, p, id, a, r)) return r;
+        if (snd989_stream_command(io.streams, p, id, a, r)) {
+            // (what the game asks a stream again and again: playing, played / length / left, started)
+            if (trace_asks() && !io.mirror && (id == 0x19 || (id >= 0x30 && id <= 0x32) || id == 0x4f))
+                std::fprintf(stderr, "[989snd] ask 0x%x %08x -> %d\n", id, a[0], r);
+            return r;
+        }
         if (id == 0x09) snd989_stream_master_volume(io.streams, a[0], static_cast<int32_t>(a[1]));
         if (id == 0x16 || id == 0x17) snd989_stream_group_pause(io.streams, a[0], id == 0x16);
     }

@@ -67,6 +67,18 @@ int main() {
         for (asked = 0; h == 0 && asked < 1000; ++asked) h = send(0x2c, {at, right, 0x400u << 16, 0, 2, 0, flags});
         return static_cast<std::uint32_t>(h);
     };
+    // as the games follow a line, a frame at a time: seen to have started and with time left, less and less, then over
+    const auto plays_and_ends = [&](std::uint32_t h) {
+        int n = 0;
+        for (std::int32_t left = 1 << 20; send(0x19, {h}) != 0 && n < 100; ++n) {
+            const std::int32_t now = send(0x32, {h});
+            if (now > left || (n > 0 && n < 28 && (now <= 0 || send(0x4f, {h}) != 1))) return false;
+            left = now;
+            frames(1);
+            if (heard != 0) return false;
+        }
+        return n >= 28 && n < 40 && send(0x4f, {h}) == -1 && !live();
+    };
     CHECK(send(0x2a, {2, 0x4000}) == 1);
     int asked = 0;
     for (const std::uint32_t at : {kNone, kAiff, kPast})  // (no VAG there; another kind of file; past the disc's end)
@@ -75,13 +87,15 @@ int main() {
                 for (int again = 0; again < 3; ++again) {
                     const std::uint32_t h = line(at, right, flags, asked);
                     CHECK(asked == 1 && old::snd989_is_stream_handle(h));
-                    CHECK(send(0x30, {h}) == 0 && send(0x31, {h}) == 0 && send(0x32, {h}) == 0);
+                    CHECK(send(0x30, {h}) == 0 && send(0x31, {h}) == 511 && send(0x32, {h}) == 511);  // (half a second, in 1/1024 s)
                     frames(30);
                     CHECK(send(0x4f, {h}) == 1 && send(0x19, {h}) == static_cast<std::int32_t>(h) && heard == 0);  // (started, held)
+                    CHECK(send(0x32, {h}) == 511);
                     send(0x2e, {h});
-                    frames(3);
-                    CHECK(send(0x19, {h}) == 0 && send(0x4f, {h}) == -1 && !live() && heard == 0);  // (over)
+                    CHECK(plays_and_ends(h));
                 }
+    // not held: it starts by itself, and is not over before the game has seen it
+    for (const std::uint32_t flags : {0x20u, 0x24u}) CHECK(plays_and_ends(line(kAiff, 0, flags, asked)));
     // stopped while held; then a line there is, after it, heard; one queued after that at no VAG: over with it
     const std::uint32_t held = line(kNone, 0, 0x21, asked);
     send(0x15, {held});
