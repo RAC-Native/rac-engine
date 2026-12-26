@@ -1,5 +1,6 @@
 #!/bin/bash
-# tests/sound/run.sh <engine tree>: the sound player without a game (seconds): voices that nobody hears end as the heard ones.
+# tests/sound/run.sh <engine tree>: the sound player without a game (seconds): voices that nobody hears end as the heard ones; the
+# IOP's mirror (rac3's form) with the game over x1.00 gets 60 vsyncs a second (speed_test.cpp).
 # With banks of your own (none is in this repository):
 #   SOUND_BANKS='<files>'     each played heard and unheard: the same answers
 #   SOUND_RAC3=1              by RAC3's driver's rules (Deadlocked's too)
@@ -19,6 +20,11 @@ rules=(); other=(-DSOUND_TREE_RAC1)
 build "$E/src/rac/sound/989snd" ours ${rules[@]+"${rules[@]}"}
 "$W/ours" voices
 "$W/ours" limit
+mkdir "$W/cfg"; echo '#define RAC_GAME_ENV_PREFIX "RAC3_"' > "$W/cfg/rac_game_config.h"
+iop=$E/src/rac/ps2/forms/iop/rac3 snd=$E/src/rac/sound/989snd
+${CXX:-g++} -std=c++20 -O2 -w -DRAC_PS2_NS=rac3 -I"$here/stub" -I"$W/cfg" -I"$iop" -I"$E/src" -I"$snd" "$here/speed_test.cpp" "$iop"/snd989_iop.cpp \
+    "$iop"/snd989_stream.cpp "$snd"/game/sound/989snd/*.cpp "$snd"/game/sound/common/*.cpp -lpthread -o "$W/speed"
+"$W/speed"
 [ -n "${SOUND_BANKS:-}" ] || exit 0
 [ -z "${SOUND_OTHER:-}" ] || build "$(realpath "$SOUND_OTHER")" other ${rules[@]+"${rules[@]}"} "${other[@]}"
 n=0 bad=0
