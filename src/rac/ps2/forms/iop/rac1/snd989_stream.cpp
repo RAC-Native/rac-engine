@@ -261,6 +261,7 @@ struct Stream {
     std::deque<Part> queue;
     Part part;
     uint32_t rate = 0, pitch = 0, size = 0;  // the playing part's header
+    bool silent = false;                     // (host) the part has no VAG: silence of that length (part_none)
     int part_channels = 1;                   // (host) its channels (2: a stereo VAG)
     int channels = 1;                        // (host) the stream's voices: its first part's channels
     uint32_t cursor = 0;                     // its data bytes copied to the SPU buffer
@@ -452,6 +453,7 @@ bool part_open(Stream& s, const Part& p) {
         return false;
     }
     s.part = p;
+    s.silent = false;
     s.size = be32(h + 0xc);
     s.rate = be32(h + 0x10);
     s.part_channels = h[0x1e] == 2 ? 2 : 1;
@@ -466,14 +468,18 @@ bool part_open(Stream& s, const Part& p) {
     return true;
 }
 
-// A play whose place holds no VAG: a stream with nothing in it, silent, started and over as any other. The IRX answers the
-// play with its handle and reads the header afterwards; 0 is only "no stream free", and to that the games ask again at
-// once (rac1's 0x2661d8), for ever when the answer cannot change (rac2 #118, Joba's arena).
+// A play whose place holds no VAG: half a second of silence, a stream like any other in all it answers (started, its times, playing,
+// over). The IRX answers the play with its handle and reads the header afterwards; 0 is only "no stream free", and to that the games
+// ask again at once (rac1's 0x2661d8), for ever when the answer cannot change (rac2 #118, Joba's arena). Nor may it be over within a
+// frame, before the game has asked whether it started: no line on the discs is, and rac2's asked for no line and no music after that.
 // orig: (host)
 void part_none(Stream& s, const Part& p) {
     s.part = p;
-    s.size = s.rate = s.cursor = 0;  // (no rate: the times answer 0)
-    s.pitch = 0x1000;                // (48 kHz: its voice gets to the end block)
+    s.part.loop = false;  // (over after once, looped or not)
+    s.silent = true;
+    s.rate = 48000, s.pitch = 0x1000;
+    s.size = s.rate / 2 / 28 * 16;
+    s.cursor = 0;
     s.part_channels = 1;
 }
 
@@ -511,8 +517,9 @@ void fill_half(Stream& s, int h) {
                     break;
                 }
             }
-            if (s.cursor + 16 > s.size || !disc_bytes(at(s.cursor, 0), blk, 16) ||
-                (dst2 != nullptr && !disc_bytes(at(s.cursor, 1), blk2, 16))) {
+            if (s.silent) std::memset(blk, 0, sizeof blk), std::memset(blk2, 0, sizeof blk2);
+            if (s.cursor + 16 > s.size || (!s.silent && (!disc_bytes(at(s.cursor, 0), blk, 16) ||
+                (dst2 != nullptr && !disc_bytes(at(s.cursor, 1), blk2, 16))))) {
                 std::memset(blk, 0, sizeof blk);
                 blk[1] = 1;
                 s.data_end = true;
@@ -576,12 +583,16 @@ void fill_half_async(Stream& s, int h) {
                 }
             }
             const uint32_t a0 = at(s.cursor, 0), a1 = dst2 != nullptr ? at(s.cursor, 1) : a0;
-            const uint32_t in = s.cursor + 16 > s.size ? 0 : s.part.data->loaded.load(std::memory_order_acquire);
+            const uint32_t in = s.silent || s.cursor + 16 > s.size ? 0 : s.part.data->loaded.load(std::memory_order_acquire);
             if (starved) {
             } else if (s.cursor + 16 > s.size) {
                 blk[1] = 1;
                 s.data_end = true;
                 end_block = true;
+            } else if (s.silent) {
+                s.cursor += 16;
+                s.copied += 16;
+                data += 16;
             } else if (std::max(a0, a1) + 16 <= in) {
                 std::memcpy(blk, s.part.data->bytes.data() + a0, 16);
                 std::memcpy(blk2, s.part.data->bytes.data() + a1, 16);
@@ -1129,11 +1140,8 @@ void snd989_stream_net_restore(Snd989Streams* io, snd::Player& p, const uint8_t*
             continue;
         }
 #endif
-        if (!part_open(s, {n.lsn, n.offset, (n.flags & 8) != 0})) {
-            s.handle = 0;
-            s.queue.clear();
-            continue;
-        }
+        const Part first{n.lsn, n.offset, (n.flags & 8) != 0};
+        if (!part_open(s, first)) part_none(s, first);
         s.cursor = n.cursor;
         s.played = uint64_t{n.played_hi} << 32 | n.played_lo;
         s.copied = uint64_t{n.copied_hi} << 32 | n.copied_lo;

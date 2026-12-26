@@ -160,6 +160,7 @@ bool Streams::open(Side& s, const Part& part) {
     s.rate = be32(h + 0x10);
     s.pitch = static_cast<std::uint32_t>((std::uint64_t{s.rate << 12} * 0x057619f1u) >> 42);  // (rate * 4096 / 48000)
     s.interleaved = rules_.interleaved && h[0x1e] == 2;
+    s.silent = false;
     s.cursor = 0;
     s.part_base = s.copied;
     return true;
@@ -192,7 +193,7 @@ void Streams::fill(Side& s, int half) {
                     break;
                 }
             }
-            if (s.cursor + kBlock > s.size || !bytes(s, data_at(s, s.cursor), block, kBlock)) {
+            if (s.cursor + kBlock > s.size || (!s.silent && !bytes(s, data_at(s, s.cursor), block, kBlock))) {
                 std::memset(block, 0, sizeof block);
                 block[1] = 1;
                 s.over = last = true;
@@ -212,7 +213,7 @@ void Streams::fill(Side& s, int half) {
 }
 
 void Streams::look_ahead(const Side& s) {
-    if (s.over) return;
+    if (s.over || s.silent) return;
     const std::uint64_t ahead = std::max<std::uint64_t>(buffer_, Reader::kPage) * (s.interleaved ? 2 : 1);
     const std::uint32_t left = s.size > s.cursor ? s.size - s.cursor : 0;
     reader_->will_need(data_at(s, s.cursor), std::min<std::uint64_t>(ahead, std::uint64_t{left} * (s.interleaved ? 2 : 1)));
@@ -264,8 +265,11 @@ std::uint32_t Streams::start(const Vag& vag, int volume, int pan, int group, boo
     const bool there = open(s.left, {vag.at, 0, vag.loop});
     if (!there) {
         if (!or_silent) return 0;
-        s.left.part = {vag.at, 0, vag.loop};
-        s.left.pitch = 0x1000;  // (nothing in it, and no rate: its voice gets to the end block)
+        // (as long as a short line, over after once: a game asks whether it started, and how long is left, before it is over)
+        s.left.part = {vag.at, 0, false};
+        s.left.silent = true;
+        s.left.rate = 48000, s.left.pitch = 0x1000;
+        s.left.size = s.left.rate / 2 / 28 * kBlock;
     }
     if (there && (vag.right != 0 || s.left.interleaved)) {
         auto r = std::make_unique<Side>();
