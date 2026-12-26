@@ -36,7 +36,9 @@ struct PrimMarks {
     std::uint32_t fx_id = 0;
 };
 
-// Where a scene of the game's own renderer (rac/scene) goes: the picture of the MRP's 3D at its place in the GS's order. The marker is
+// Where a scene of the game's own renderer (rac/scene) goes: the picture of the MRP's 3D at its place in the GS's order.
+// With GsDeviceExtras::scene_frame() outside the MRP, the marker also needs ZBUF. The game supplies its GS depth transform
+// (near_z here is zero). The viewport includes the margins, as does a full-width scissor. The marker is
 // a gs::Primitive of type kScene: `group` the game's id, `st` the state in force there (FRAME, SCISSOR, XYOFFSET), no vertices
 constexpr int kScene = 100;  // (far from the games' own markers: RAC1's 7 to 10, RAC3's 11)
 struct SceneTarget {

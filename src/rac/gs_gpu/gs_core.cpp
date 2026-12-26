@@ -3222,7 +3222,7 @@ void GsCore::mrp_ao_owed(MrpTarget& t, const gs::DrawState& s) {
     t.ao_cy = 2048.0f - static_cast<float>(bits(s.xyoffset, 32, 16)) / 16.0f;
 }
 
-// A scene of the game's own (gs_hooks.h's kScene), into the MRP's target of its frame buffer
+// A scene of the game's own (gs_hooks.h's kScene), into the MRP target or the current GS frame
 void GsCore::draw_scene(gs::Gs& gs, const gs::Primitive& p) {
     if ((p.group & kLookMark) != 0) return look_mark(p);
     SceneTarget t;
@@ -3232,15 +3232,21 @@ void GsCore::draw_scene(gs::Gs& gs, const gs::Primitive& p) {
     const std::uint32_t fbp = bits(s.frame, 0, 9) * 32, fbw = bits(s.frame, 16, 6), fpsm = bits(s.frame, 24, 6);
     const std::uint32_t x0 = bits(s.scissor, 0, 11), y0 = bits(s.scissor, 32, 11);
     const std::uint32_t x1 = std::min(bits(s.scissor, 16, 11) + 1, fbw * 64), y1 = std::min(bits(s.scissor, 48, 11) + 1, kRtRows);
+    const bool frame = !mrp_ && ex_ != nullptr && ex_->scene_frame();
     Rt* rt = nullptr;
-    if (mrp_ && x0 < x1 && y0 < y1 && (is32(fpsm) || is16(fpsm))) rt = target(gs, fbp, fbw, fpsm, y1);
-    if (rt != nullptr) {
+    if ((mrp_ || frame) && x0 < x1 && y0 < y1 && (is32(fpsm) || is16(fpsm))) rt = target(gs, fbp, fbw, fpsm, y1);
+    if (mrp_ && rt != nullptr) {
         mrp_3d_fbps_.insert(fbp);
         rt->ui_source = false;
         rt = mrp_target(*rt, false);
     }
     flush_batch();
     end_rendering();
+    GsImage* depth = nullptr;
+    if (frame && rt != nullptr) {
+        depth = depth_for(bits(s.zbuf, 0, 9) * 32, rt->color->w, rt->color->h);
+        if (depth == nullptr) rt = nullptr;
+    }
     t.slot = slot_i_;
     if (rt != nullptr) {
         t.w = rt->color->w, t.h = rt->color->h;
@@ -3248,17 +3254,25 @@ void GsCore::draw_scene(gs::Gs& gs, const gs::Primitive& p) {
         t.x0 = static_cast<float>(bits(s.xyoffset, 0, 16)) / 16.0f, t.y0 = static_cast<float>(bits(s.xyoffset, 32, 16)) / 16.0f;
         t.view_x = 0.5f * t.sx, t.view_y = 0.5f * t.sy;
         t.view_w = 2 * (2048.0f - t.x0) * t.sx, t.view_h = 2 * (2048.0f - t.y0) * t.sy;
-        t.near_z = kMrpDepth;
+        const auto mx = frame ? rt->mx : 0u;
+        const bool full = x0 == 0 && x1 == fbw * 64;
+        t.view_w += 2.0f * mx * t.sx;
+        t.near_z = frame ? 0.0f : kMrpDepth;
         const auto at = [](std::uint32_t v, float k, std::uint32_t most) { return std::min(static_cast<std::uint32_t>(std::lround(static_cast<float>(v) * k)), most); };
-        const std::uint32_t cx = at(x0, t.sx, t.w), cy = at(y0, t.sy, t.h);
+        const std::uint32_t cx = at(full ? 0 : mx + x0, t.sx, t.w), cy = at(y0, t.sy, t.h);
         t.clip_x = static_cast<std::int32_t>(cx), t.clip_y = static_cast<std::int32_t>(cy);
-        t.clip_w = at(x1, t.sx, t.w) - cx, t.clip_h = at(y1, t.sy, t.h) - cy;
+        t.clip_w = at(x1 + (full ? 2 * mx : mx), t.sx, t.w) - cx, t.clip_h = at(y1, t.sy, t.h) - cy;
     }
     hooks().scene_prepare(p.group, t);
     if (rt == nullptr || t.clip_w == 0 || t.clip_h == 0 || !(t.view_w > 0 && t.view_h > 0)) return;
-    MrpTarget& mt = mrp_targets_[fbp];
-    mrp_ao_owed(mt, s);
-    set_target(rt, mt.depth);
+    if (frame) {
+        set_target(rt, depth);
+        if (rt->pend_hi > rt->pend_lo) apply_pending(gs, *rt);
+    } else {
+        MrpTarget& mt = mrp_targets_[fbp];
+        mrp_ao_owed(mt, s);
+        set_target(rt, mt.depth);
+    }
     ensure_rendering();
     if (!rendering_) return;
     t.device->set_viewport(t.view_x, t.view_y, t.view_w, t.view_h, 0, 1);
@@ -3270,6 +3284,7 @@ void GsCore::draw_scene(gs::Gs& gs, const gs::Primitive& p) {
     if (!rt->gpu_dirty) rt->gd_lo = y0, rt->gd_hi = y1;
     rt->gpu_dirty = true;
     rt->gd_lo = std::min(rt->gd_lo, y0), rt->gd_hi = std::max(rt->gd_hi, y1);
+    if (frame) rt->add_dirty(0, y0, fbw * 64, y1);
     rt->pages_drawn(0, static_cast<int>(y0), static_cast<int>(std::max(1u, rt->fbw) * 64), static_cast<int>(y1));
 }
 
