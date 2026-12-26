@@ -47,6 +47,11 @@ for another game's textures says "Needs a game" (mods, below).
 - **ui**: `rac/ui/sections.h`, a page of grids as data: each cell's box, the neighbour in a direction with the holes skipped, the
   way in from another grid (docs/menu-pointer.md). RAC2's weapon menus are its first user. Header only; a game that does not
   include it is unchanged.
+- **ps2** (group `iop`, both forms: all four games), **sound**: a spoken line whose place on the disc holds no VAG is half a second of
+  silence (one of Joba's in RAC2 is an AIFF file on the American disc). The play command answered 0, which the games take as "ask
+  again": asked for again without end, and whoever stops all the sound waited for that line for ever (RAC2 #118, Joba's arena). It
+  answers a handle, as the PS2's driver did, and the stream has started, has time left and is over as any other. A line that is on the
+  disc plays as before; nothing to change in a game.
 - **ps2** (group `iop`, rac3's form: RAC3, Deadlocked): `snd989_mirror_set_speed` and `snd989_mirror_left_out`, for a Game Speed over
   x1.00: 60 vsyncs a second reach the sound, so the music and the voices keep their pitch and tempo. Not called, nothing changes.
 - **mods**: the Mods page's help begins with the mod's name, not its folder's, which a game's box cut when longer than a line; and a mod
