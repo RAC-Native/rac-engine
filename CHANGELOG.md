@@ -21,6 +21,9 @@ before; the games' own PRs of the shared logic name it. RAC1, moving from 0.1.27
   collision on a copy of the level tree and the game's own contact storage (`query_tree`, `query_stamp`, `pose_key`,
   `segment_vertices`; docs/shared-collision.md), `anim::pose_joints(job, out, work)`, `math::mem_copy_do_while`,
   `point_in_polygon_xy`, `spring_step_bound`, `pose_count` / `set_pose_count`. Without them the same code as before.
+- **ui**: `rac/ui/sections.h`, a page of grids as data: each cell's box, the neighbour in a direction with the holes skipped, the
+  way in from another grid (docs/menu-pointer.md). RAC2's weapon menus are its first user. Header only; a game that does not
+  include it is unchanged.
 - **ps2** (group `iop`, rac3's form: RAC3, Deadlocked): `snd989_mirror_set_speed` and `snd989_mirror_left_out`, for a Game Speed over
   x1.00: 60 vsyncs a second reach the sound, so the music and the voices keep their pitch and tempo. Not called, nothing changes.
 - **setup**: the shared setup reads the engine's version from the unpacked engine (docs/setup.md).
