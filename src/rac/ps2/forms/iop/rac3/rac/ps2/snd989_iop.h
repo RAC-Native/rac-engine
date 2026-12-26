@@ -79,6 +79,13 @@ bool snd989_mirror_next(int16_t* out, int16_t* multi = nullptr, int channels = 2
 // The audio thread: the game's thread is stalled. The commands it already sent applied, then 800 frames rendered by the
 // mirror alone, its streams' reader run after them (the IRX's reader reads on whatever the EE does).
 void snd989_mirror_alone(int16_t* out, int16_t* multi = nullptr, int channels = 2, float* hp = nullptr, float* hp_multi = nullptr);
+// The game faster than the device plays (a Game Speed over x1.00; the game's thread, or the host's between two game frames): with
+// `speed` over 1 as many vsyncs as leave 60 a second are not queued for the mirror. What the game sent in one goes with the next one's,
+// so the music and the voices keep their pitch and tempo and each effect starts at the game's moment. A vsync with a movie's samples is
+// always queued, and every one with <PREFIX>IOP_VERIFY. 1 (the default) or less: every vsync queued. The game's IOP does not change.
+void snd989_mirror_set_speed(double speed);
+// The vsyncs left out since the start: a host that takes a long gap between two vsyncs for a stall counts one of these as a vsync.
+uint64_t snd989_mirror_left_out();
 // The mirror's counters, printed at exit: vsyncs rendered, frames rendered alone, (RAC3_IOP_VERIFY) vsyncs equal / not
 // equal to the game's mix before the first frame alone.
 void snd989_mirror_report();

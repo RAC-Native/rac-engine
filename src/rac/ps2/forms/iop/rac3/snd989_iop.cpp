@@ -222,6 +222,8 @@ struct Record {
     std::condition_variable cv;
     std::deque<Op> ops;
     int vsyncs = 0;  // the Vsync ops queued
+    std::atomic<double> speed{1.0};      // (snd989_mirror_set_speed)
+    std::atomic<uint64_t> left_out{0};   // the vsyncs not queued for it
     // the audio thread's counters
     uint64_t rendered = 0, alone = 0, verify_equal = 0, verify_differ = 0, verify_first_differ = 0;
     bool verify = std::getenv(RAC_ENV("IOP_VERIFY")) != nullptr;
@@ -234,6 +236,20 @@ void record(Op&& op) {
         g_rec.ops.push_back(std::move(op));
     }
     g_rec.cv.notify_one();
+}
+
+// orig: (none) with the game over x1.00, whether this vsync of the game (its thread) is not queued: as many as leave 60 a second
+bool vsync_left_out() {
+    static double owed = 0.0;
+    const double speed = g_rec.speed.load(std::memory_order_relaxed);
+    if (speed <= 1.0) {
+        owed = 0.0;
+        return false;
+    }
+    owed += 1.0 - 1.0 / speed;
+    if (owed < 1.0) return false;
+    owed -= 1.0;
+    return true;
 }
 
 // The mirror's command: the game's handles translated to its own (equal until it ran alone). The commands that only
@@ -700,7 +716,10 @@ void snd989_iop_vsync() {
     if (heard) movie_hw_audio_add(pcm, movie, movie_frames, gl, gr);
     movie_add_extras(mp, ch, fp, fmp, movie, movie_frames, gl, gr);
     if (g_sink != nullptr) g_sink(Snd989Out{pcm, mp, ch > 2 ? ch : 2, fp, fmp}, kFrames);
-    if (g_rec.on.load(std::memory_order_relaxed)) {
+    if (!g_rec.on.load(std::memory_order_relaxed)) return;
+    if (vsync_left_out() && movie_frames == 0 && !g_rec.verify) {
+        g_rec.left_out.fetch_add(1, std::memory_order_relaxed);
+    } else {
         Op op = op_of(Op::Vsync);
         if (movie_frames > 0) op.movie.assign(movie, movie + movie_frames * 2);
         op.gl = gl;
@@ -732,6 +751,9 @@ void snd989_mirror_disable() {
 }
 
 bool snd989_mirror_enabled() { return g_rec.on.load(std::memory_order_relaxed); }
+
+void snd989_mirror_set_speed(double speed) { g_rec.speed.store(speed, std::memory_order_relaxed); }
+uint64_t snd989_mirror_left_out() { return g_rec.left_out.load(std::memory_order_relaxed); }
 
 int snd989_mirror_queued() {
     std::scoped_lock lock(g_rec.m);
