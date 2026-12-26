@@ -249,6 +249,10 @@ void Streams::free(Stream& s) {
 }
 
 std::uint32_t Streams::play(const Vag& vag, int volume, int pan, int group, bool paused, bool reverb) {
+    return start(vag, volume, pan, group, paused, reverb, false);
+}
+
+std::uint32_t Streams::start(const Vag& vag, int volume, int pan, int group, bool paused, bool reverb, bool or_silent) {
     const auto slot = std::find_if(streams_.begin(), streams_.end(), [](const Stream& s) { return s.handle == 0; });
     if (slot == streams_.end()) return 0;
     Stream& s = *slot;
@@ -257,8 +261,13 @@ std::uint32_t Streams::play(const Vag& vag, int volume, int pan, int group, bool
     if (vag.right != 0) reader_->will_need(vag.right, kHeader + buffer_);
     s.left = {};
     s.right.reset();
-    if (!open(s.left, {vag.at, 0, vag.loop})) return 0;
-    if (vag.right != 0 || s.left.interleaved) {
+    const bool there = open(s.left, {vag.at, 0, vag.loop});
+    if (!there) {
+        if (!or_silent) return 0;
+        s.left.part = {vag.at, 0, vag.loop};
+        s.left.pitch = 0x1000;  // (nothing in it, and no rate: its voice gets to the end block)
+    }
+    if (there && (vag.right != 0 || s.left.interleaved)) {
         auto r = std::make_unique<Side>();
         if (open(*r, {vag.right != 0 ? vag.right : vag.at, 1, vag.loop})) s.right = std::move(r);
     }
@@ -403,7 +412,8 @@ bool Streams::command(std::uint32_t id, const std::uint32_t* a, std::int32_t& re
             if ((flags & 0x10) != 0) return true;
         }
         const int volume = static_cast<std::int16_t>(a[2] >> 16), pan = static_cast<std::int16_t>(a[3] >> 16);
-        result = static_cast<std::int32_t>(play(vag, volume * 127 >> 10, pan == -1 || pan == -2 ? 0 : pan, static_cast<int>(a[4]), (flags & 1) != 0, (flags & 2) != 0));
+        // (a place without a VAG: a silent stream, not 0, which the games take as "ask again")
+        result = static_cast<std::int32_t>(start(vag, volume * 127 >> 10, pan == -1 || pan == -2 ? 0 : pan, static_cast<int>(a[4]), (flags & 1) != 0, (flags & 2) != 0, true));
         return true;
     }
     case 0x13:

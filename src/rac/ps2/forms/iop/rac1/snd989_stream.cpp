@@ -466,6 +466,17 @@ bool part_open(Stream& s, const Part& p) {
     return true;
 }
 
+// A play whose place holds no VAG: a stream with nothing in it, silent, started and over as any other. The IRX answers the
+// play with its handle and reads the header afterwards; 0 is only "no stream free", and to that the games ask again at
+// once (rac1's 0x2661d8), for ever when the answer cannot change (rac2 #118, Joba's arena).
+// orig: (host)
+void part_none(Stream& s, const Part& p) {
+    s.part = p;
+    s.size = s.rate = s.cursor = 0;  // (no rate: the times answer 0)
+    s.pitch = 0x1000;                // (48 kHz: its voice gets to the end block)
+    s.part_channels = 1;
+}
+
 // One half of the SPU buffer filled with the next 16-byte ADPCM blocks: a part's end goes on to
 // its loop or the queued part; with none an end block (flag 1) stops the voice. The data blocks'
 // own flags cleared; the buffer's first block loop start (4), its last loop end + repeat (3).
@@ -738,10 +749,7 @@ int32_t stream_play(snd::Player& p, const uint32_t* args) {
         s->part = first;
         s->pending = !part_ready(first);
         if (!s->pending) {
-            if (!part_open(*s, first)) {
-                stream_free(*s, "no VAGp header");
-                return 0;
-            }
+            if (!part_open(*s, first)) part_none(*s, first);
             stream_start(p, *s);
         }
         if (!quiet()) std::fprintf(stderr, "[989snd] stream %08x play: sector 0x%x vol %d pan %d group %d flags %x%s%s\n", s->handle, loc1, s->vol, s->pan,
@@ -749,10 +757,7 @@ int32_t stream_play(snd::Player& p, const uint32_t* args) {
         return static_cast<int32_t>(s->handle);
     }
 #endif
-    if (!part_open(*s, part)) {
-        s->handle = 0;
-        return 0;
-    }
+    if (!part_open(*s, part)) part_none(*s, part);
 #if defined(__WIIU__)
 #else
     s->reverb = (flags & 2) != 0;
@@ -957,10 +962,7 @@ void snd989_stream_update(Snd989Streams* io) {
 #if defined(__WIIU__)
         if (s.handle != 0 && s.pending && part_ready(s.part) && st().player != nullptr) {  // (async) its header in: the start finished
             s.pending = false;
-            if (!part_open(s, s.part)) {
-                stream_free(s, "no VAGp header");
-                continue;
-            }
+            if (!part_open(s, s.part)) part_none(s, s.part);
             if (s.resume != 0) {  // (a net reset's stream: on from where the host's was)
                 s.cursor = s.resume < s.size ? s.resume & ~15u : 0;
                 s.resume = 0;

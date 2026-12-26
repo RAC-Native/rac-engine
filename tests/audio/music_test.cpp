@@ -311,6 +311,14 @@ void by_command(int unit) {
     g.run(3, &h);
     CHECK(near(h.all.back().left, unit, 200));
     CHECK(send(0x34, {}) == 0 && send(0x4f, {m}) == -1 && send(0x77, {}) == -99);
+    // no VAG there: a stream all the same, silent, held while paused and then over (0 has a game ask again for ever)
+    const auto none = static_cast<std::uint32_t>(send(0x2c, {at + 1, 0, 0x400u << 16, 0, 2, 0, 1}));
+    CHECK(none >> 24 == 4 && send(0x30, {none}) == 0 && send(0x31, {none}) == 0 && send(0x32, {none}) == 0);
+    h = {};
+    g.run(5, &h);
+    CHECK(send(0x4f, {none}) == 1 && send(0x19, {none}) == static_cast<int>(none) && send(0x2e, {none}) == 0);
+    g.run(2, &h);
+    CHECK(send(0x19, {none}) == 0 && h.all.front().left == 0 && h.all.back().left == 0);
 }
 }  // namespace
 
