@@ -68,6 +68,10 @@ RAC_FWD(bool, present_feedback_supported, (), ())
 RAC_FWD(void, set_present_feedback, (bool on), (on))
 RAC_FWD(void, poll_presents, (), ())
 RAC_FWD(void, take_present_times, (std::vector<std::chrono::steady_clock::time_point>& out), (out))
+RAC_FWD(bool, limits_queue, (), ())
+RAC_FWD(void, wait_frame, (int max_queued), (max_queued))
+RAC_FWD(bool, time_shown, (double input_ms), (input_ms))
+RAC_FWD(void, take_shown_times, (std::vector<platform::FrameShown>& out), (out))
 RAC_FWD(void, begin_frame, (int win_w, int win_h, float clear_r, float clear_g, float clear_b, float clear_a), (win_w, win_h,
         clear_r, clear_g, clear_b, clear_a))
 RAC_FWD(void, begin_view_frame, (int w, int h, float clear_r, float clear_g, float clear_b, float clear_a),

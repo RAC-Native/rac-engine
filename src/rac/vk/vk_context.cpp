@@ -2,6 +2,7 @@
 #define VOLK_IMPLEMENTATION
 #include <rac/vk/vk_context.h>
 #include <rac/vk/depth_draw_spv.h>
+#include <rac/vk/present_times.h>
 #include <rac/core/env.h>
 #include <rac/profiler/host_profiler.h>
 #include <rac/platform/platform.h>
@@ -233,6 +234,12 @@ struct Context {
     std::vector<uint64_t> present_pending;
     std::vector<std::chrono::steady_clock::time_point> present_shown;
     uint64_t present_seen = 0;
+    // the queue in front of the display (wait_frame): the presents numbered from its first call, or time_shown's, on
+    bool fifo = false;            // (the swapchain's present mode)
+    bool number_presents = false;
+    uint64_t present_stalled = 0;  // (the present whose wait ran out: the window shows nothing, no wait until that one is shown)
+    uint64_t present_id_before = 0;  // (the last present of the swapchains before this one)
+    double timed_input = 0.0;     // (time_shown, for the next present; 0: not timed)
     bool has_float64 = false;       // (shaderFloat64: the tfrag compute's doubles; without it the tfrags are made on the CPU)
     bool has_vertex_stores = false;  // (M34, vertexPipelineStoresAndAtomics: the casters' kept vertices; without it every caster pass in full)
     bool has_color_write_enable = false;  // (M44, VK_EXT_color_write_enable: the world batches' two passes in one pipeline)
@@ -255,6 +262,7 @@ struct Context {
     VkPhysicalDeviceAccelerationStructurePropertiesKHR as_props{};
     VkQueryPool timed_pool = VK_NULL_HANDLE;  // (timed_submit's two timestamps)
 } g_ctx;
+PresentTimes g_present_times;  // (testing: time_shown)
 #if !RAC_KNOB_VK_GLFW
 WindowSystem g_ws{};  // (the game's window system, RAC_KNOB_VK_GLFW 0: GLFW's calls in its place; set_window_system)
 #endif
@@ -342,6 +350,7 @@ void destroy_swap_semaphores() {
 }
 
 void destroy_swapchain() {
+    const auto timed = g_present_times.hold();
     g_ctx.present_pending.clear();  // (the presents of that swapchain: no longer waited for)
     destroy_swap_semaphores();
     for (VkImageView v : g_ctx.swap_views) {
@@ -432,6 +441,7 @@ bool recreate_swapchain(int w, int h) {
     sci.clipped = VK_TRUE;
     sci.oldSwapchain = old_swap;
 
+    const auto timed = g_present_times.hold();
     VkSwapchainKHR new_swap = VK_NULL_HANDLE;
     if (vkCreateSwapchainKHR(g_ctx.device, &sci, nullptr, &new_swap) != VK_SUCCESS) return false;
 
@@ -442,6 +452,9 @@ bool recreate_swapchain(int w, int h) {
     if (old_swap != VK_NULL_HANDLE) vkDestroySwapchainKHR(g_ctx.device, old_swap, nullptr);
     g_ctx.present_pending.clear();  // (the old swapchain's presents: no longer waited for)
 
+    g_ctx.fifo = chosen_pm == VK_PRESENT_MODE_FIFO_KHR;
+    g_ctx.present_id_before = g_ctx.present_id;
+    g_ctx.present_stalled = 0;
     g_ctx.swapchain = new_swap;
     g_ctx.swap_w = static_cast<int>(extent.width);
     g_ctx.swap_h = static_cast<int>(extent.height);
@@ -1938,6 +1951,7 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
 
 void read_stage_free();  // (M44, below)
 void shutdown() {
+    g_present_times.stop();
     if (g_ctx.device != VK_NULL_HANDLE) {
         batch_submit(true, nullptr);
         vkDeviceWaitIdle(g_ctx.device);
@@ -2072,6 +2086,29 @@ void take_present_times(std::vector<std::chrono::steady_clock::time_point>& out)
     out.insert(out.end(), g_ctx.present_shown.begin(), g_ctx.present_shown.end());
     g_ctx.present_shown.clear();
 }
+
+bool limits_queue() { return g_ctx.has_present_wait && g_ctx.fifo && g_ctx.swapchain != VK_NULL_HANDLE; }
+void wait_frame(int max_queued) {
+    if (!limits_queue() || g_ctx.in_frame || g_ctx.refused) return;
+    g_ctx.number_presents = true;
+    // (as many as the swapchain's images: the acquire's own wait is the limit)
+    if (max_queued < 1 || static_cast<size_t>(max_queued) >= g_ctx.swap_images.size() || g_ctx.swapchain_dirty) return;
+    if (g_ctx.present_id < g_ctx.present_id_before + static_cast<uint64_t>(max_queued)) return;
+    RAC_PROF_ZONE(kPresent);
+    if (g_ctx.present_stalled != 0 && vkWaitForPresentKHR(g_ctx.device, g_ctx.swapchain, g_ctx.present_stalled, 0) == VK_TIMEOUT) return;
+    const uint64_t id = g_ctx.present_id + 1 - static_cast<uint64_t>(max_queued);
+    const VkResult r = vkWaitForPresentKHR(g_ctx.device, g_ctx.swapchain, id, 100'000'000);
+    g_ctx.present_stalled = r == VK_TIMEOUT ? id : 0;
+    if (r == VK_ERROR_OUT_OF_DATE_KHR) g_ctx.swapchain_dirty = true;
+    else if (r != VK_TIMEOUT) check_lost(r, "vkWaitForPresentKHR");
+}
+bool time_shown(double input_ms) {
+    if (!present_feedback_supported()) return false;
+    g_ctx.number_presents = true;
+    g_ctx.timed_input = input_ms;
+    return true;
+}
+void take_shown_times(std::vector<platform::FrameShown>& out) { g_present_times.take(out); }
 
 void set_vsync(bool vsync) {
     if (g_ctx.vsync != vsync) {
@@ -2346,15 +2383,20 @@ void end_frame() {
         pi.pImageIndices = &g_ctx.swap_img_idx;
         VkPresentIdKHR pid{};
         uint64_t id = 0;
-        if (g_ctx.has_present_wait && g_ctx.present_feedback) {  // (its id, waited for by poll_presents)
+        if (g_ctx.has_present_wait && (g_ctx.present_feedback || g_ctx.number_presents)) {  // (its id, waited for by poll_presents, wait_frame)
             id = ++g_ctx.present_id;
             pid.sType = VK_STRUCTURE_TYPE_PRESENT_ID_KHR;
             pid.swapchainCount = 1;
             pid.pPresentIds = &id;
             pi.pNext = &pid;
         }
+        const double presented_at = g_ctx.timed_input > 0.0 ? PresentTimes::now() : 0.0;
         const VkResult pres = vkQueuePresentKHR(g_ctx.queue, &pi);
-        if (id != 0 && (pres == VK_SUCCESS || pres == VK_SUBOPTIMAL_KHR)) g_ctx.present_pending.push_back(id);
+        if (id != 0 && (pres == VK_SUCCESS || pres == VK_SUBOPTIMAL_KHR)) {
+            if (g_ctx.present_feedback) g_ctx.present_pending.push_back(id);
+            if (g_ctx.timed_input > 0.0) g_present_times.presented(g_ctx.device, vkWaitForPresentKHR, g_ctx.swapchain, id, g_ctx.timed_input, presented_at);
+        }
+        g_ctx.timed_input = 0.0;
         check_lost(pres, "vkQueuePresentKHR");
         if (pres == VK_ERROR_OUT_OF_DATE_KHR || pres == VK_SUBOPTIMAL_KHR) {
             g_ctx.swapchain_dirty = true;

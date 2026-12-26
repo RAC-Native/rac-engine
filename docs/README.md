@@ -45,6 +45,7 @@ modules and who uses them, what is shared and what is not, rendering, sound, mem
 | [profiler-lanes.md](profiler-lanes.md) | The profiler with lanes (DESIGN 12.8, 12.9) |
 | [gpu-device.md](gpu-device.md) | The GPU device facade (DESIGN 12.2) and its Vulkan device |
 | [d3d12.md](d3d12.md) | Direct3D 12 beside Vulkan on Windows, behind `rac::vk`: how it works, how a game takes it, what is missing |
+| [input-delay.md](input-delay.md) | The delay from the pad to the screen with V-Sync on: the queue in front of the display, the wait before the input (`rac::platform::FrameWait`), how a game takes it and measures it |
 | [gs.md](gs.md) | `rac::gs`: the GS replica's GPU core shared by rac2 and Deadlocked |
 | [gs-g6.md](gs-g6.md) | G6: rac2 draws through the GS module (plan) |
 | [world.md](world.md) | The shared world (module `world`): the facts kept across levels and players, phase 1 |

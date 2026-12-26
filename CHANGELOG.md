@@ -62,6 +62,11 @@ for another game's textures says "Needs a game" (mods, below).
 - **water**: rings far away on the water stay visible at a flat angle (`rac/look/water_glsl.h`; up to two more texture reads where a pixel
   covers over 0.05 units of water). With no waves the picture is as before. The waves' step is faster, with the same numbers.
   **A game that uses the waves has to change**: `Waves::near` is now `Waves::touches`, because `windows.h` defines `near` away.
+- **platform**, **vk** (opt-in): with V-Sync on the loop may wait for the display before it reads the input, with no more than one of the
+  game's frames in the queue (docs/input-delay.md). A 60 Hz display showed each picture several refreshes late: in RAC2, on a laptop, 133 ms from the
+  input to its picture, 50 with this. New `rac/platform/frame_wait.h` (`FrameWait`), `frame_queue.h`, `rac/vk/frame_wait_display.h`; `rac::vk` has
+  `limits_queue`, `wait_frame`, `time_shown`, `take_shown_times`. A game that calls none of it presents as before. RAC1's Metal backend
+  (`RAC_GAME_VK_APPLE_SOURCES`) defines those four when RAC1 takes it.
 
 ## 0.1.30 (2026-12-26)
 
