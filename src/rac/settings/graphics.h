@@ -117,6 +117,10 @@ bool save(const std::filesystem::path& path, const Preferences& p, const Game& g
 // Mode), how the picture fills it (Aspect Ratio, Fit to Screen), then how many pixels the 3D is drawn with (Render Resolution).
 inline constexpr int kOriginalLines = 448;  // the PS2's picture
 
+// The size a game's window has the first time, while the player's file has no `window`: 85 % of the monitor's usable height, in the shape
+// of the picture the game starts with (4:3, or the monitor's own where that picture fills the screen), and no wider than 95 % of it.
+// `usable`: the monitor without the desktop's bars, in the window's units; not known (0): 960 x 720's height.
+Size first_window(Size usable, float shape);
 // The box a picture of shape `aspect` takes on an output of w x h pixels: with black bars, or all of it.
 Size picture_size(Size output, float aspect, bool stretch);
 // What the 3D is drawn at, times that box: render_scale's percent, or for 0 the PS2's lines over the box's (never more than 1).

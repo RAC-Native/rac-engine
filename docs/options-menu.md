@@ -136,6 +136,9 @@ order:
 | Fit to Screen | how a picture of another shape fills the window | Black Bars, Stretch |
 | Render Resolution | how many pixels the 3D is drawn with: a multiplier of the picture's on the window | Original, x0.50 .. x2.00 by 0.25 (`kRenderScales`); x1.00 at first |
 
+- **The first window** (`first_window`), while the player's file has no size: 85 % of the monitor's usable height, in the shape of the picture the
+  game starts with: 4:3 in RAC1, RAC3 and Deadlocked, the monitor's own in RAC2, whose Aspect Ratio starts at Fill Screen. A 4:3 window is
+  1224 x 918 on a 1080-line monitor. A size the player has stays.
 - The row's value shows the pixels it gives: `x1.50 (2160x1620)`, `Original (597x448)` (`render_scale_text`). They are the ones of the picture's box
   (`picture_size`), without the black bars. *Original* is the PS2's 448 lines.
 - A game whose 3D can be drawn at any size takes `render_share` (RAC1, RAC2, RAC3).

@@ -218,6 +218,15 @@ bool save(const std::filesystem::path& path, const Preferences& p, const Game& g
     return platform::write_file_replace(path, to_text(p, game));
 }
 
+Size first_window(Size usable, float shape) {
+    if (!(shape > 0)) shape = 4.0f / 3.0f;
+    const bool known = usable.w > 0 && usable.h > 0;
+    int h = known ? usable.h * 85 / 100 : 720;
+    int w = static_cast<int>(std::lround(static_cast<float>(h) * shape));
+    if (const int most = usable.w * 95 / 100; known && w > most) w = most, h = static_cast<int>(std::lround(static_cast<float>(w) / shape));
+    return {std::max(w, kSizeMin.w), std::max(h, kSizeMin.h)};
+}
+
 Size picture_size(Size output, float aspect, bool stretch) {
     if (stretch || output.w <= 0 || output.h <= 0 || !(aspect > 0)) return output;
     const float w = static_cast<float>(output.w), h = static_cast<float>(output.h);

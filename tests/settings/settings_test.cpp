@@ -117,6 +117,9 @@ int main() {
         CHECK(is(picture_size({1000, 1000}, 16.0f / 9.0f, false), 1000, 563) && is(picture_size({0, 0}, 1.5f, false), 0, 0));
         CHECK(is(render_size(100, {2560, 1440}), 2560, 1440) && is(render_size(50, {2560, 1440}), 1280, 720) && is(render_size(200, {1440, 1080}), 2880, 2160));
         CHECK(is(render_size(0, {1920, 1440}), 597, 448) && is(render_size(0, {512, 384}), 512, 384) && is(render_size(100, {0, 0}), 0, 0));
+        const auto first = [](Size usable, float shape, int w, int h) { const Size s = first_window(usable, shape); return s.w == w && s.h == h; };
+        CHECK(first({1920, 1080}, 4.0f / 3.0f, 1224, 918) && first({5120, 1440}, 4.0f / 3.0f, 1632, 1224) && first({5120, 1440}, 32.0f / 9.0f, 4352, 1224));
+        CHECK(first({1080, 1920}, 4.0f / 3.0f, 1026, 770) && first({0, 0}, 4.0f / 3.0f, 960, 720) && first({320, 200}, 4.0f / 3.0f, 320, 240));
         CHECK(render_scale_text(125, {1800, 1350}) == "x1.25 (1800x1350)" && render_scale_text(50, {0, 0}) == "x0.50");
         CHECK(render_scale_text(0, {597, 448}, "Originale") == "Originale (597x448)" && render_scale_text(0, {0, 0}) == "Original");
     }
