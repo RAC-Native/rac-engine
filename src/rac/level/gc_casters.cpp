@@ -59,7 +59,9 @@ void GcMobyCasters::put(std::span<const std::uint8_t> memory, std::uint32_t firs
         if ((get(0x34, std::uint16_t{}) & 0x81u) != 0 || get(0x36, std::uint8_t{}) == 0 || get(0x32, std::int16_t{}) <= 0 || get(0x23, std::uint8_t{}) < rules.least_fade) continue;
         if (get(0x7c, std::int16_t{}) < 0) continue;  // (a broken thing's pieces)
         const auto cls = get(0x24, std::uint32_t{});
-        const MobyModels::Class* model = cls != 0 ? models_->find(get(rules.layout.number, std::uint16_t{})) : nullptr;
+        if (cls == 0) continue;
+        const std::uint32_t own = get(rules.layout.number, std::uint16_t{});
+        const MobyModels::Class* model = models_->find(rules.wears != nullptr ? rules.wears(cls, own) : own);
         if (model == nullptr || model->high < 0) continue;
 
         const auto moby = static_cast<std::uint32_t>(at);

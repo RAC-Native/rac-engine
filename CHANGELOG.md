@@ -25,7 +25,8 @@ for another game's textures says "Needs a game" (mods, below).
 - **level**, **scene**, **look**: what casts into the sun's maps, one code for the games (docs/native-level.md, "The sun's maps"). A game draws and
   poses only what its view takes, so shadows made from its draws came and went with the camera. `level/casters.h` draws a level's own
   geometry and its mobys into a game's maps, seen or not; `level/gc_casters.h` says which mobys the view leaves out and keeps the pose each was last
-  drawn with; `scene/keep_casters.h` leaves out what no picture can tell; `scene/own_shadows.h` hides the game's own shadows while the sun's
+  drawn with (`MobyRules::wears`: a moby in another class's model); `level::moby_source` makes a class from a setup's packets, for all games;
+  `scene/keep_casters.h` leaves out what no picture can tell; `scene/own_shadows.h` hides the game's own shadows while the sun's
   are drawn. It is RAC2's code (its PRs 104, 108 and 114), with its 487 test pictures the same byte for byte. With this release:
   RAC2 drops its copies; RAC3 casts through it in place of its own draws; RAC1 has its own way of keeping casters and changes nothing yet;
   Deadlocked draws no sun shadows. A game that does not call it is unchanged.

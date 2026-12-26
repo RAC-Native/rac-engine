@@ -21,6 +21,9 @@ struct MobyRules {
     float reach = 400.0f;            // from the eye, how far what casts is looked for (look::CascadeOptions::reach)
     bool clipped = true;             // the game's own draws, which cast too, lack what its clipping cut off: a moby across the view's edge is put here
     bool all = false;                // (testing) those the game drew too
+    // A moby may wear another class's model (RAC3's Tyhrranoids): the number the models know class record `cls` (+0x24) by, for a moby whose
+    // own number is `own`. Null: its own
+    std::uint32_t (*wears)(std::uint32_t cls, std::uint32_t own) = nullptr;
 };
 
 class GcMobyCasters {

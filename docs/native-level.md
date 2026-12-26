@@ -206,7 +206,8 @@ its draw distance. `casters.h` draws the level and its mobys into the maps from 
   the game began (Vulkan, by `Device::begin_external` and `join_rendering`). The boxes are `look::CascadeFit`'s.
 - **Which mobys.** One the game drew this frame casts from the game's draws; if those lack what the clipping cut off (`MobyRules::clipped`: RAC2's do,
   RAC3's whole models do not), one across the view's edge is put here as well. The others stand in the pose they were last drawn with; one never drawn in
-  that of another of its class, and until there is one, what has joints casts nothing. Hidden, faded and broken ones do not cast.
+  that of another of its class, and until there is one, what has joints casts nothing. Hidden, faded and broken ones do not cast. A game whose
+  mobys may wear another class's model (RAC3) says which by `MobyRules::wears`.
 - **The game's own shadows** (`scene/own_shadows.h`): `drawn(true)` with every frame that has the sun's, `hidden()` in every pass of the game's. In RAC1, RAC2 and
   RAC3 the pass itself must still be called when the draw loop split its chain, with its count at 0: it closes the chain between the two halves.
 
