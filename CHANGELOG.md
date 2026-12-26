@@ -8,7 +8,7 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 ## Next
 
 **Moving a game from 0.1.29**: set `RAC_GAME_ENGINE_VERSION` and the `engine/` submodule to the new tag together; nothing a game
-calls today is renamed or removed except `Waves::near` (below), which no game's dev uses yet. RAC3 and Deadlocked then run
+calls today is renamed or removed (`Waves::near`, which RAC1's dev calls, is `Waves::touches` and keeps its old name too, below). RAC3 and Deadlocked then run
 `python3 engine/tools/rac_setup/game_files.py copy` once, so that their setup scripts read the engine's version from what was
 unpacked (`tools/rac_setup`). The new `logic` module (below) is opt-in: a game that does not name it in `RAC_GAME_MODULES` builds as
 before; the games' own PRs of the shared logic name it. RAC1, moving from 0.1.27, also takes 0.1.28's and 0.1.29's notes. RAC1, in the same PR that moves its pin: in
@@ -61,7 +61,10 @@ for another game's textures says "Needs a game" (mods, below).
   docs/online.md 9.15.
 - **water**: rings far away on the water stay visible at a flat angle (`rac/look/water_glsl.h`; up to two more texture reads where a pixel
   covers over 0.05 units of water). With no waves the picture is as before. The waves' step is faster, with the same numbers.
-  **A game that uses the waves has to change**: `Waves::near` is now `Waves::touches`, because `windows.h` defines `near` away.
+  `Waves::near` is now `Waves::touches`, because `windows.h` defines `near` away. The old name still works where that header is not
+  included first; a game moves to the new one when it can.
+- **tools/checks**: `games_compile.py` compiles each game's dev against this checkout, with no disc, and says which game breaks and
+  where (README.md, docs/branches.md). To run before a change to a public header lands in dev.
 
 ## 0.1.30 (2026-12-26)
 
