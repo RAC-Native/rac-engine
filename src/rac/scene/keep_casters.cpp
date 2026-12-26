@@ -38,31 +38,17 @@ private:
     float more_, least_, most_;
     std::array<Plane, 5> planes_;
 };
-
-// A list with only the items that `keep` takes, its groups after them. How many
-template <class List, class Keep>
-std::uint32_t keep_items(List& list, Keep keep) {
-    std::uint32_t kept = 0;
-    for (auto& g : list.groups) {
-        const std::uint32_t first = kept;
-        for (std::uint32_t i = g.first; i < g.first + g.count; ++i)
-            if (keep(list.items[i])) list.items[kept++] = list.items[i];
-        g.first = first, g.count = kept - first;
-    }
-    list.items.resize(kept);
-    std::erase_if(list.groups, [](const auto& g) { return g.count == 0; });
-    return kept;
-}
 }  // namespace
 
 void keep_casters(DrawList& list, std::span<const WorldInstance> instances, const View& v, const CastView& map, const MapReach& reach) {
     const Tells tells(v, map, reach);
-    list.visible = keep_items(list, [&](const Item& i) { return tells(instances[i.instance].bounds); });
+    keep_items(list, [&](const Item& i, const Group&) { return tells(instances[i.instance].bounds); });
+    list.visible = static_cast<std::uint32_t>(list.items.size());
 }
 
 void keep_casters(ObjectList& list, std::span<const Object> objects, const View& v, const CastView& map, const MapReach& reach) {
     const Tells tells(v, map, reach);
-    keep_items(list, [&](std::uint32_t i) { return tells(objects[i].bounds); });
+    keep_items(list, [&](std::uint32_t i, const auto&) { return tells(objects[i].bounds); });
 }
 
 bool wholly_seen(const View& v, const Sphere& s) {

@@ -6,7 +6,9 @@
 #include <rac/scene/object_renderer.h>
 #include <rac/scene/world_cull.h>
 
+#include <cstdint>
 #include <span>
+#include <vector>
 
 namespace rac::scene {
 
@@ -21,6 +23,20 @@ struct MapReach {
 // The rest keep their order
 void keep_casters(DrawList& list, std::span<const WorldInstance> instances, const View& v, const CastView& map, const MapReach& reach);
 void keep_casters(ObjectList& list, std::span<const Object> objects, const View& v, const CastView& map, const MapReach& reach);
+
+// A list with only the items that `keep` (the item, its group) takes, in their order
+template <class List, class Keep>
+void keep_items(List& list, Keep keep) {
+    std::uint32_t kept = 0;
+    for (auto& g : list.groups) {
+        const std::uint32_t first = kept;
+        for (std::uint32_t i = g.first; i < g.first + g.count; ++i)
+            if (keep(list.items[i], g)) list.items[kept++] = list.items[i];
+        g.first = first, g.count = kept - first;
+    }
+    list.items.resize(kept);
+    std::erase_if(list.groups, [](const auto& g) { return g.count == 0; });
+}
 
 // A sphere all inside the view, with a tenth more. A game whose own draws of a frame cast leaves to them only such things: what its clipping
 // cuts off casts nothing

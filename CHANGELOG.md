@@ -30,6 +30,10 @@ for another game's textures says "Needs a game" (mods, below).
   are drawn. It is RAC2's code (its PRs 104, 108 and 114), with its 487 test pictures the same byte for byte. With this release:
   RAC2 drops its copies; RAC3 casts through it in place of its own draws; RAC1 has its own way of keeping casters and changes nothing yet;
   Deadlocked draws no sun shadows. A game that does not call it is unchanged.
+- **level**, **scene**: a map of the sun's may begin from one kept between frames, with what never moves of the level already in it
+  (`LevelCaster::keep`, `scene/kept_map.h`; docs/native-level.md, "The kept maps"): the same map, without the level's triangles every frame.
+  `Device::begin_depth` takes a `Depth` too. `scene_shader_ids` has one shader more, `cast_kept.frag`. Asked for by a game, by cascade; no game does
+  yet, and without it nothing changes.
 - **scene**: an instance with no `zone_groups` is hidden: `cull_casters` passes over it (a tie that a level's scripts hide one by one went on
   casting, 122 of them on Maktar), and `cull_world` too, also in a view without zones. `GcLevel` already marks them so.
 - **build**: standard headers named where they are used, after `gs_core.cpp`'s `<climits>` (below): `<climits>` in Direct3D 12's

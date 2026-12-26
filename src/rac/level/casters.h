@@ -9,6 +9,7 @@
 #include <rac/level/world_frames.h>
 #include <rac/look/cascades.h>
 #include <rac/scene/keep_casters.h>
+#include <rac/scene/kept_map.h>
 #include <rac/scene/shaders.h>
 
 #include <array>
@@ -100,27 +101,60 @@ public:
     // Outside a rendering, in the caller's command buffer `cmd` (Device::begin_external); `fresh`: the slot's first time since it was begun.
     // False: nothing of frame `id`'s to draw. `why`: set when something could not be loaded
     bool begin(const void* cmd, int slot, bool fresh, std::uint32_t id, std::string& why);
-    // Inside a depth-only rendering of format `depth` the caller began, its viewport and scissor set: what falls in the cascade
-    void draw(const void* cmd, int slot, std::uint32_t depth, const look::Cascade& c);
+    // What never moves of the level (all but what the wind sways and what the game ever moved), kept in a map of this class's own between
+    // frames. After begin, outside a rendering, for each cascade k that is to be drawn: its map drawn when the kept one no longer serves
+    // (scene/kept_map.h: the box has left it; the eye went far enough for other details; something was hidden or shown). `draw` of the same k
+    // and c then starts from it. Not called: everything drawn every time. A kept map is 1.25 times as wide as the cascade's, 4 bytes a texel
+    void keep(const void* cmd, int slot, int k, const look::Cascade& c);
+    // Inside a depth-only rendering of format `depth` the caller began, its viewport (from 0, 0, a cascade's texels wide) and scissor set:
+    // what falls in the cascade
+    void draw(const void* cmd, int slot, std::uint32_t depth, const look::Cascade& c, int k = -1);
     // Since the last call: what it drew, in how many maps
     struct Stats {
         std::uint32_t maps = 0;
-        std::uint64_t things = 0, mobys = 0, draws = 0, triangles = 0;
+        std::uint64_t things = 0, mobys = 0, draws = 0, triangles = 0;  // (the kept maps' too)
+        std::uint32_t kept = 0, kept_drawn = 0;  // maps begun from a kept one; kept ones drawn
     };
     Stats take_stats() { return std::exchange(stats_, {}); }
 
 private:
+    struct Kept {
+        gpu::Image* image = nullptr;
+        scene::KeptMap map;
+        std::optional<scene::MapWindow> now;  // where this frame's cascade is in it
+        scene::Vec3 eye;
+        std::uint64_t of = 0;                 // still_, when it was drawn
+        std::uint32_t uses = 0, pause = 0, wait = 0;
+    };
+    struct Dropped {
+        gpu::Image* image;
+        int starts;  // slot starts left before no frame reads it
+    };
+    bool stays(const scene::Item& i, const scene::WorldClass& c) const { return (c.sway == 0 || !windy_) && (i.instance >= moves_.size() || !moves_[i.instance]); }
+    bool draw_kept(const void* cmd, int slot, Kept& kept, const scene::CastView& map, int texels);
+    void forget_kept();
+    template <class Renderer, class List>
+    void cast(Renderer& renderer, const List& list, const scene::CastView& map);
+
     gpu::Device& device_;
     CastFrames& frames_;
     LevelDrawer drawer_;
     MobyDrawer moby_drawer_;
-    gpu::ShaderId cast_;
+    gpu::ShaderId cast_, cover_;
     std::optional<WorldFrames::Taken> now_;
     CastFrame frame_;
     std::shared_ptr<const LevelModel> loaded_;
+    std::shared_ptr<const LevelModel> moves_of_;  // whose `moves_` are
     std::vector<scene::Moved> owed_;  // (moved in a frame drawn in a slot that already had one: the next slot's)
     std::vector<scene::Object> mobys_;  // what the slot's buffers hold
     std::vector<scene::Placement> joints_;
+    std::array<Kept, look::kCascades> kept_;
+    std::vector<Dropped> dropped_;
+    std::vector<bool> moves_;  // by instance: the game has moved it, so it may again
+    std::size_t movers_ = 0;
+    std::uint64_t still_ = 0;  // what of the level is there and stays where it is, as a number (0: not worked out in this frame)
+    bool windy_ = false;
+    int slots_;
     scene::DrawList list_;
     scene::ObjectList moby_list_;
     Stats stats_;
