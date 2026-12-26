@@ -226,7 +226,7 @@ void test_session() {
     r.chat(2).act({ChatAct::kLarge, r.tile(2, 1).who.member});
     r.run(150);
     CHECK(r.tile(2, 1).large && r.tile(2, 1).box.h > 300 && r.tile(2, 2).game && inside(r.chat(2).view().game, r.tile(2, 2).box));
-    CHECK(r.tile(2, 1).flow.quality == ScreenQuality::kHigh);
+    CHECK(r.tile(2, 1).flow.quality == ScreenQuality::kBest);
     // its own quality, then as the others' again
     const uint8_t m1 = r.tile(2, 1).who.member;
     r.chat(2).act({ChatAct::kQuality, m1}, 2);
