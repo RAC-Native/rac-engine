@@ -61,6 +61,8 @@ offset between characters. Check `complete()` on confirmation. Cancel discards t
 editor. Translate quick phrases in the game and insert them through the same field.
 Use `Toasts` for up to three short, independently expiring messages.
 
+The players' tiles and screens beside the game are the [game chat](game-chat.md).
+
 ## Drawing and input
 
 Implement `Painter` in the game. Map font, palette, panels, selection, icons, legend

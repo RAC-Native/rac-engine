@@ -8,7 +8,7 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 ## Next
 
 **Moving a game from 0.1.29**: set `RAC_GAME_ENGINE_VERSION` and the `engine/` submodule to the new tag together; nothing a game
-calls today is renamed or removed except `Waves::near` (below), which no game's dev uses yet. RAC3 and Deadlocked then run
+calls today is renamed or removed except `Waves::near` (below), which RAC1 calls once. RAC3 and Deadlocked then run
 `python3 engine/tools/rac_setup/game_files.py copy` once, so that their setup scripts read the engine's version from what was
 unpacked (`tools/rac_setup`). The new `logic` module (below) is opt-in: a game that does not name it in `RAC_GAME_MODULES` builds as
 before; the games' own PRs of the shared logic name it. RAC1, moving from 0.1.27, also takes 0.1.28's and 0.1.29's notes. RAC1, in the same PR that moves its pin: in
@@ -22,6 +22,15 @@ for another game's textures says "Needs a game" (mods, below).
   which was judged as it is: it goes with a radius that keeps the look, and with RAC2's yes. RAC1 and RAC3 do not use this path;
   Deadlocked uses gs_gpu, but its Ambient Occlusion row is still a later one, never on: it has to take the right number when it comes.
 
+- **net**, **screen**: who shares a screen and who watches it choose how good it is (docs/screen-share.md, "Quality"): from 320x180 at 15
+  pictures a second to 1280x720 at 30, or 60, and *Automatic*, which follows the size it is shown at, the line and the processor. It was
+  480x270 at 15. Through the relay it is 480x270 at 10 at most, inside the same 384 kbit/s for everybody. `ScreenShare::share_as`,
+  `watch_as`, `shown`, `upload_limit`, `sending`, `coming`; pictures are decoded on a thread of their own. A member with 0.1.29 plays, shares and
+  watches as it did. A game reads the screen at the size `ScreenFeed::size` says and asks `claim` where it asked `due`; the old way
+  still works, no better than before.
+- **ui**: the game chat (`rac/ui/game_chat.h`, docs/game-chat.md), for every game: the players as tiles beside the game with their screens in
+  them, one of them large, the choices and the settings line; and `rac/screen/place_vk.h`, `place_gl.h`, which put the finished picture in a part
+  of the screen. It is in the `net` module; a game that does not use it is unchanged.
 - **level**, **scene**, **look**: what casts into the sun's maps, one code for the games (docs/native-level.md, "The sun's maps"). A game draws and
   poses only what its view takes, so shadows made from its draws came and went with the camera. `level/casters.h` draws a level's own
   geometry and its mobys into a game's maps, seen or not; `level/gc_casters.h` says which mobys the view leaves out and keeps the pose each was last
