@@ -119,6 +119,27 @@ def vulkan_driver_ok():
     return any(Path(d).is_dir() and any(Path(d).glob("*.json")) for d in dirs)
 
 
+def prefixes():
+    """Where CMake looks for a library that no option places: the system's folders, the Vulkan SDK's and CMAKE_PREFIX_PATH's
+    when they are set, and the folder above each bin in PATH."""
+    out = ["/usr", "/usr/local", os.environ.get("VULKAN_SDK")] + os.environ.get("CMAKE_PREFIX_PATH", "").split(os.pathsep)
+    out += [os.path.dirname(d) for d in os.environ.get("PATH", "").split(os.pathsep) if os.path.basename(d) in ("bin", "sbin")]
+    return [Path(p) for p in dict.fromkeys(out) if p]
+
+
+def vulkan_ok():
+    """Vulkan's headers and its loader's library, as CMake's FindVulkan wants them: both. pkg-config alone does not say so, as
+    some systems (Arch) keep vulkan.pc in the loader's package and the headers in another."""
+    if MACOS:
+        return brew_file("include/vulkan/vulkan.h")
+    if WINDOWS:
+        return pkg_config("vulkan")
+    at = prefixes()
+    return (any((p / "include/vulkan/vulkan.h").is_file() for p in at)
+            and (pkg_config("vulkan") or any(next(p.glob(lib), None) for p in at
+                                             for lib in ("lib/libvulkan.so", "lib64/libvulkan.so", "lib/*-linux-gnu/libvulkan.so"))))
+
+
 def brew_file(path):
     return any(Path(root, path).exists() for root in ("/opt/homebrew", "/usr/local"))
 
@@ -149,7 +170,7 @@ TABLE = {
                 "wayland libxkbcommon wayland-protocols", None, None),
     "sdl3": ("SDL3's development files (the window, the sound, the gamepads)",
              lib_ok("sdl3", "SDL3/SDL.h", "include/SDL3/SDL.h"), "libsdl3-dev", "SDL3-devel", "sdl3", "sdl3", "sdl3"),
-    "vulkan": ("Vulkan's development files", lib_ok("vulkan", "vulkan/vulkan.h", "include/vulkan/vulkan.h"),
+    "vulkan": ("Vulkan's development files (the headers and the loader)", vulkan_ok,
                "libvulkan-dev", "vulkan-headers vulkan-loader-devel", "vulkan-headers vulkan-icd-loader",
                "vulkan-headers vulkan-loader", "vulkan-headers vulkan-loader"),
     "vulkan-loader": ("the Vulkan loader", lambda: not MACOS or brew_file("lib/libvulkan.1.dylib"),
