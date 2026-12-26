@@ -15,6 +15,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <tuple>
 
 namespace vk = rac::vk;
 #if defined(_WIN32)

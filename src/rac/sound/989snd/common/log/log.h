@@ -1,6 +1,7 @@
 // rac1 shim for OpenGOAL's common/log/log.h: messages to stderr.
 #pragma once
 #include <cstdio>
+#include <string_view>
 #include "fmt/format.h"
 
 namespace lg {

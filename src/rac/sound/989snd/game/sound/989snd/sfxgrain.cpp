@@ -7,6 +7,10 @@
 
 #include "common/log/log.h"
 
+#include <algorithm>
+#include <cstdint>
+#include <cstdlib>
+
 namespace snd {
 
 s32 Grain::snd_SFX_GRAIN_TYPE_NULL(BlockSoundHandler& handler) {

@@ -34,6 +34,7 @@
 #include <cstring>
 #include <unordered_map>
 #include <vector>
+#include <climits>
 
 namespace rac::d3d12 {
 

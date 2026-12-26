@@ -12,6 +12,9 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <vector>
+#include <memory>
+#include <functional>
 
 FakeVu1& g2_rac2_vu() {
     static FakeVu1 v;

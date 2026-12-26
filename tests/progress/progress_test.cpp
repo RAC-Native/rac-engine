@@ -6,6 +6,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <cstdio>
 
 namespace fs = std::filesystem;
 using rac::progress::Config;

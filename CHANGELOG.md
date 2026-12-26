@@ -13,6 +13,9 @@ calls today is renamed or removed except `Waves::near` (below), which no game's 
 unpacked (`tools/rac_setup`). The new `logic` module (below) is opt-in: a game that does not name it in `RAC_GAME_MODULES` builds as
 before; the games' own PRs of the shared logic name it. RAC1, moving from 0.1.27, also takes 0.1.28's and 0.1.29's notes.
 
+- **build**: standard headers named where they are used, after `gs_core.cpp`'s `<climits>` (below): `<climits>` in Direct3D 12's
+  device, and other standard names in the collision, look and sound code and in the tests, which a newer compiler's library may
+  no longer bring in by itself. No change in what is built.
 - **logic** (new, opt-in): the first block of the shared game logic, a crate's behaviour for three games (docs/shared-logic.md):
   `rac/logic/crate.h`, `crate_fields.h`, a view of a moby in `rac/moby/view.h`. Beside it, hooks a game may supply and need not:
   collision on a copy of the level tree and the game's own contact storage (`query_tree`, `query_stamp`, `pose_key`,

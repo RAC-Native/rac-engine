@@ -13,6 +13,7 @@
 #include <random>
 #include <string>
 #include <vector>
+#include <cstdint>
 
 // what gs_emu.cpp calls of the VU1 and the hardware for a packet of the game's, none of it here
 namespace RAC_PS2_NS {
