@@ -26,6 +26,9 @@ before; the games' own PRs of the shared logic name it. RAC1, moving from 0.1.27
   include it is unchanged.
 - **ps2** (group `iop`, rac3's form: RAC3, Deadlocked): `snd989_mirror_set_speed` and `snd989_mirror_left_out`, for a Game Speed over
   x1.00: 60 vsyncs a second reach the sound, so the music and the voices keep their pitch and tempo. Not called, nothing changes.
+- **mods**: the Mods page's help begins with the mod's name, not its folder's, which a game's box cut when longer than a line; and a mod
+  that lacks another game says "Needs a game" instead of "Needs setup" (docs/mods-menu.md). A game says so with `Mod::needs_game`, set
+  by its `Config::check`, or `Item::needs_game` in a source of its own (RAC1's borrowed textures); without it the row is as before.
 - **setup**: the shared setup reads the engine's version from the unpacked engine (docs/setup.md).
 - **setup**: Vulkan's headers are asked for as well as its loader. On systems that pack them apart (Arch) a computer without the
   headers passed the check, and the build failed later.

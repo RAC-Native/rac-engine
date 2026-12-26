@@ -158,10 +158,10 @@ RAC1's part is `runtime/kernel/mods_borrow.cpp` (its PR 282).
 |---|---|
 | everything | nothing: the mod is on |
 | something missing, not `required` | the mod is on, without that; the original's texture or sound stays. One line in the log says what and why |
-| something `required` missing | the mod is off for this run, and its row on the Mods page says why ("Needs Going Commando") |
+| something `required` missing | the mod is off for this run, and its row on the Mods page says "Needs a game", the help which ("Needs Going Commando") |
 | the other game installed later | found at the next start: nothing to turn on again |
 
-RAC3 and the games on `rac::mods` give the reason from `Config::check` ([mods-menu.md](mods-menu.md)); RAC1, which reads its own
+RAC3 and the games on `rac::mods` give the reason from `Config::check`, which sets `Mod::needs_game` too ([mods-menu.md](mods-menu.md)); RAC1, which reads its own
 manifests, needs one more reason beside `level_wait` and `code_wait`.
 
 **The first example: a texture pack with no pictures in it.** RAC1's mods already replace a texture by the hash of its content

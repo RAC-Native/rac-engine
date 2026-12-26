@@ -18,7 +18,7 @@ Lang lang_of_game(int code);
 
 enum class Word {
     kTitle, kOptionsHelp, kOn, kOff, kOnNext, kOffNext, kBroken, kBy, kVersion, kNextStart, kBrokenHelp, kNotice, kSetup, kCode, kConfirm,
-    kConfirmHelp, kOtherGame, kCount
+    kConfirmHelp, kOtherGame, kNeedsGame, kCount
 };
 const char* word(Word w, Lang lang);
 // Without accents, for a font of plain ASCII: a letter with an accent its letter, German's as two (ae, oe, ue, ss), ¿ and ¡ left out
@@ -29,6 +29,7 @@ struct Item {
     std::string_view folder, name, author, version, description, error, wait, run_error;
     bool code = false, enabled = false, active = false;
     bool other_game = false;  // `error` is that it is another game's
+    bool needs_game = false;  // `wait` is that another game (its disc) is missing, not a build
 };
 // The mods the page is over
 class Source {
@@ -49,7 +50,7 @@ private:
     Library& library_;
 };
 
-enum class RowState { kNone, kOn, kOff, kOnNext, kOffNext, kSetup, kBroken, kConfirm };
+enum class RowState { kNone, kOn, kOff, kOnNext, kOffNext, kSetup, kBroken, kConfirm, kNeedsGame };
 
 class Menu {
 public:
