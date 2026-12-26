@@ -2,6 +2,10 @@
 #include "json.h"
 
 #include <charconv>
+#ifdef __ANDROID__
+#include <cmath>
+#include <cstdlib>
+#endif
 #include <utility>
 
 namespace rac::net {
@@ -89,9 +93,21 @@ struct Parser {
         // from_chars also reads "inf" and "nan", which JSON does not have
         if (p == end || (*p != '-' && (*p < '0' || *p > '9'))) return false;
         if (*p == '-' && (end - p < 2 || p[1] < '0' || p[1] > '9')) return false;
+#ifdef __ANDROID__
+        // NDK r27 libc++ has no floating-point from_chars. Bound strtod to the
+        // decimal token (no hex, and the input need not be NUL terminated).
+        const char* q = p;
+        while (q != end && ((*q >= '0' && *q <= '9') || *q == '-' || *q == '+' || *q == '.' || *q == 'e' || *q == 'E')) ++q;
+        const std::string token(p, q);
+        char* after = nullptr;
+        v = std::strtod(token.c_str(), &after);
+        if (!std::isfinite(v) || after != token.c_str() + token.size()) return false;
+        p = q;
+#else
         const auto r = std::from_chars(p, end, v);
         if (r.ec != std::errc()) return false;
         p = r.ptr;
+#endif
         return true;
     }
     bool value(Json& out, int depth) {
