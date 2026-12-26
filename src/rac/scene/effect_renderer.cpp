@@ -70,7 +70,18 @@ bool EffectRenderer::begin_frame(int slot, std::span<const EffectQuad> quads) {
         b = r.dev.make_buffer(gpu::BufferKind::Storage, std::max<std::uint64_t>(want + want / 2, 512 * sizeof(Quad)));
         if (b == nullptr) return false;
     }
-    Quad* out = reinterpret_cast<Quad*>(b->ptr);
+    std::uint32_t first;
+    return append(quads, first);
+}
+
+bool EffectRenderer::append(std::span<const EffectQuad> quads, std::uint32_t& first) {
+    Impl& r = *p_;
+    if (quads.empty()) return false;
+    gpu::Buffer* b = r.quads[static_cast<std::size_t>(r.now)];
+    first = r.runs.empty() ? 0 : r.runs.back().first + r.runs.back().count;
+    // Never grow or overwrite storage already referenced by commands in this slot.
+    if (!b || first + quads.size() > b->size / sizeof(Quad)) return false;
+    Quad* out = reinterpret_cast<Quad*>(b->ptr) + first;
     for (const EffectQuad& q : quads) {
         const bool textured = r.has(q.texture);
         Quad g;
@@ -86,7 +97,7 @@ bool EffectRenderer::begin_frame(int slot, std::span<const EffectQuad> quads) {
         g.layer = textured ? r.textures[static_cast<std::size_t>(q.texture)].layer : 0;
         std::memcpy(out++, &g, sizeof g);
         if (r.runs.empty() || (textured && r.runs.back().texture >= 0 && !r.same(q.texture, r.runs.back().texture)))
-            r.runs.push_back({static_cast<std::uint32_t>(&q - quads.data()), 0, -1});
+            r.runs.push_back({first + static_cast<std::uint32_t>(&q - quads.data()), 0, -1});
         if (textured) r.runs.back().texture = q.texture;
         ++r.runs.back().count;
     }

@@ -10,11 +10,17 @@
 #include <cstdint>
 #include <vector>
 
+#define RAC_GS_SCENE_FRAME 1
+
 namespace rac::gs_gpu {
 
 class GsDeviceExtras {
 public:
     virtual ~GsDeviceExtras() = default;
+
+    // Allow kScene to share FRAME and ZBUF with regular GS draws, including the widened margins.
+    // The device must expose scene_device() on the same command stream.
+    virtual bool scene_frame() const { return false; }
 
     // ---- the widened view (a picture wider than 4:3, Hor+) ----
     // How many times as wide as the GS's frame the picture is (1: as it is), asked at each vsync: from the next frame every target

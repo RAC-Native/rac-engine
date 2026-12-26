@@ -1,5 +1,6 @@
 // tests/scene/world_cull_test.cpp: rac/scene/world_cull.h on made-up levels. run.sh builds and runs it.
 #include <rac/scene/world_cull.h>
+#include <rac/scene/view_push.h>
 
 #include <chrono>
 #include <cmath>
@@ -223,6 +224,17 @@ void casters() {
 }
 
 int main() {
+    View v;
+    v.forward = {0, 0, 1};
+    v.near_z = 0.25f;
+    v.depth.scale = -0.01f, v.depth.offset = 0.03f;
+    auto p = view_push(v);
+    check(p.clip[10] == 0 && p.clip[14] == v.near_z, "default reciprocal depth");
+    v.depth.affine_reversed = true;
+    p = view_push(v);
+    check(p.clip[10] == v.depth.scale && p.clip[14] == v.depth.offset && depth_test_of(v) == 7, "GS depth");
+    v.depth.reversed = false;
+    check(depth_test_of(v) == 4, "forward depth");
     casters();
     details();
     shrubs();
