@@ -54,6 +54,7 @@ struct SceneTarget {
     std::uint32_t clip_w = 0, clip_h = 0;
     float near_z = 0.125f;               // its depth is this over the GS's w: scene::View::near_z, View::Depth reversed (the view's
                                          // depth in another unit than w: near_z in that unit)
+    float z_max = 4294967295.0f;  // the largest GS Z for this frame, from ZBUF.PSM
 };
 
 // The look's mark (docs/graphics.md): a primitive of type kScene whose `group` has kLookMark, where a frame's solid 3D is all drawn and its

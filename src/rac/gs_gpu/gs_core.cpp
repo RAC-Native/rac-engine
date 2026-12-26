@@ -3258,6 +3258,10 @@ void GsCore::draw_scene(gs::Gs& gs, const gs::Primitive& p) {
         const bool full = x0 == 0 && x1 == fbw * 64;
         t.view_w += 2.0f * mx * t.sx;
         t.near_z = frame ? 0.0f : kMrpDepth;
+        if (frame) {
+            const auto zpsm = bits(s.zbuf, 24, 4);
+            t.z_max = zpsm == 0 ? 4294967295.0f : zpsm == 1 ? 16777215.0f : 65535.0f;
+        }
         const auto at = [](std::uint32_t v, float k, std::uint32_t most) { return std::min(static_cast<std::uint32_t>(std::lround(static_cast<float>(v) * k)), most); };
         const std::uint32_t cx = at(full ? 0 : mx + x0, t.sx, t.w), cy = at(y0, t.sy, t.h);
         t.clip_x = static_cast<std::int32_t>(cx), t.clip_y = static_cast<std::int32_t>(cy);
