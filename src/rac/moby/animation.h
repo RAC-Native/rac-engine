@@ -13,6 +13,9 @@ template <class G> class Animation {
     explicit Animation(Moby<G> m) : object_(m) { static_assert(G::kGame >= 1 && G::kGame <= 3); }
     auto key(unsigned i) const { return Ref<uint8_t>(base() + i); }
     auto sequence(unsigned i) const { return Ref<uint8_t>(base() + 2 + i); }
+    auto elapsed() const { return Ref<float>(base() + 4); }
+    auto time() const { return Ref<float>(base() + 0x0c); }
+    auto playback() const { return Ref<uint8_t>(base() + 0x20); }
     auto frame(unsigned i) const { return Ref<uint32_t>(base() + 0x18 + 4 * i); }
     auto root() const { return Ref<uint8_t>(base() + 0x2c); }
     auto flags() const { return Ref<uint8_t>(base() + 0x2e); }

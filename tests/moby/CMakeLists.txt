@@ -45,3 +45,7 @@ add_test(NAME moby_frames COMMAND frames_test)
 add_executable(record_test record_test.cpp)
 target_link_libraries(record_test PRIVATE rac::moby)
 add_test(NAME moby_record COMMAND record_test)
+
+add_executable(selection_test selection_test.cpp)
+target_link_libraries(selection_test PRIVATE rac::moby)
+add_test(NAME moby_selection COMMAND selection_test)

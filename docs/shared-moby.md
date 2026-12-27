@@ -113,3 +113,9 @@ Starting a transition (24f3e0 / 306e90 / 437108) copies key 1 to key 0 of
 a separate record, sets its target and rate, and may immediately advance
 it. Run `record_test <game> <image>` to check the record and the first call
 boundary. The step itself is still game code and runs in the game checks.
+
+Setting an animation (2577c8 / 310060 / 441ba0) resolves the keys through
+the same frame selector. Only the third layout clears the elapsed word.
+The two later layouts also refresh the root from the selected sequence.
+Run `selection_test <game> <image>` to cover clamping, empty sequences,
+saved poses and the nested frame selection.

@@ -23,6 +23,7 @@ struct Hooks {
 //   kWalk       a walk through a group: +0 the place in the list, +4 u16 the moby, +8 its address
 struct Rac1 : Hooks {
     static constexpr int kGame = 1;
+    static constexpr bool kRefreshSequenceRoot = false, kResetBlendTime = false;
     using Trig = math::Trig<math::Programs::First>;
     static constexpr uint32_t kMobysPtr = 0x0015ffd8, kGrid = 0x0019b7e0, kBlocksUsed = 0x001ab7e0;
     static constexpr uint32_t kGroups = 0x001ab840, kLastGroup = 0x0015fff4, kWalk = 0x0016010c;
@@ -35,6 +36,7 @@ struct Rac1 : Hooks {
 };
 struct Rac2 : Hooks {
     static constexpr int kGame = 2;
+    static constexpr bool kRefreshSequenceRoot = true, kResetBlendTime = false;
     using Trig = math::Trig<math::Programs::First>;
     static constexpr uint32_t kMobysPtr = 0x001b255c, kGrid = 0x001def60, kBlocksUsed = 0x001faf60;
     static constexpr uint32_t kGroups = 0x001fb020, kLastGroup = 0x001b2578, kWalk = 0x001b2738;
@@ -46,6 +48,7 @@ struct Rac2 : Hooks {
 };
 struct Rac3 : Rac2 {
     static constexpr int kGame = 3;
+    static constexpr bool kResetBlendTime = true;
     using Trig = math::Trig<math::Programs::Second>;
     static constexpr uint32_t kMobysPtr = 0x001e009c, kGrid = 0x00201de0, kBlocksUsed = 0x0021dde0;
     static constexpr uint32_t kGroups = 0x0021dea0, kLastGroup = 0x001e00d8, kWalk = 0x001e028c;
