@@ -216,6 +216,20 @@ if(DEFINED RAC_KNOB_EE_WORDS_BE)
         target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_EE_WORDS_BE=1)
     endif()
 endif()
+#   RAC_KNOB_EE_DIRECT_BASE 0 / an address, in decimal as every knob (rac1's Wii U: 939524096, 0x38000000)   the RAM and the scratchpad at
+#                                  a fixed place of the host's address space, the PS2's address a at a + this: the accessors one load or
+#                                  store each, nothing tested, and a journal that keeps what it is told of (ee_memory.h, "The direct
+#                                  form"). With EE_SESSION 1 and EE_WORDS_BE 1; the game's port gives the memory (ee_direct_ram,
+#                                  ee_direct_spr) and handles the faults
+if(RAC_KNOB_EE_DIRECT_BASE)
+    if(NOT "${RAC_KNOB_EE_DIRECT_BASE}" MATCHES "^[0-9]+$")
+        message(FATAL_ERROR "rac-engine: RAC_KNOB_EE_DIRECT_BASE is 0 or an address in decimal; it is '${RAC_KNOB_EE_DIRECT_BASE}'.")
+    endif()
+    if(NOT RAC_KNOB_EE_SESSION OR NOT RAC_KNOB_EE_WORDS_BE)
+        message(FATAL_ERROR "rac-engine: RAC_KNOB_EE_DIRECT_BASE needs RAC_KNOB_EE_SESSION 1 and RAC_KNOB_EE_WORDS_BE 1.")
+    endif()
+    target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_EE_DIRECT_BASE=${RAC_KNOB_EE_DIRECT_BASE})
+endif()
 if(DEFINED RAC_KNOB_EE_ACCESSORS)
     if(NOT "${RAC_KNOB_EE_ACCESSORS}" MATCHES "^[012]$")
         message(FATAL_ERROR "rac-engine: RAC_KNOB_EE_ACCESSORS is 0, 1 or 2; it is '${RAC_KNOB_EE_ACCESSORS}'.")

@@ -65,6 +65,12 @@ void coroutine_start(void (*entry)()) {
     g_co.game_sp = ctx_new_frame(top, &co_main);
 }
 
+bool coroutine_stack(std::uintptr_t& low, std::uintptr_t& high) {
+    low = reinterpret_cast<std::uintptr_t>(g_co.stack);
+    high = low + g_co.bytes;
+    return g_co.stack != nullptr;
+}
+
 void coroutine_resume() { rac_ctx_switch(&g_co.host_sp, g_co.game_sp); }
 void coroutine_yield() { rac_ctx_switch(&g_co.game_sp, g_co.host_sp); }
 
@@ -449,7 +455,8 @@ void* memory_reserve(std::size_t bytes) {
     return p;
 }
 bool memory_commit(void* base, std::size_t bytes) {
-    if (base != nullptr && bytes > (64u << 20) && !g_session_big) {  // (a session's memory on: the kept files dropped, none kept while it is)
+    // (a session's memory on: the kept files dropped, none kept while it is. The original's own 64 MB come with their slack, ps2's EE_SLACK)
+    if (base != nullptr && bytes > (65u << 20) && !g_session_big) {
         const std::uint64_t kept = g_ram_bytes;
         g_session_big = true;
         drop_all_kept();

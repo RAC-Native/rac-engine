@@ -33,7 +33,7 @@ CMakeLists.txt              added by a game (add_subdirectory(engine)); refuses 
 cmake/RacEngine.cmake       the game description's checks, rac_game_config.h, rac_engine_add_module()
 src/rac/<module>/           one module per directory, <rac/<module>/...>, target rac::<module>:
                               core, platform, io, pad, audio, jobs, profiler, verify     host services
-                              vk, mtl, facade                                            GPU devices and the device facade
+                              vk, mtl, gx2, facade                                       GPU devices and the device facade
                               ps2                                                         PS2 runtime (EE, VU, IOP, GS, disc, movie; forms/)
                               gs, gs_gpu                                                  GS replica's GPU core (rac2, Deadlocked)
                               content, games, mods, script, edit                          mods and their menu, the other installed games, scripts, the level editor's core
@@ -47,6 +47,7 @@ tools/inventory/            inventory.sh: the shared / diverged table between tw
 tools/behav_trace/verify_trace.py  compares, digests and sums up the games' behaviour traces (R1BT, R1BD)
 tools/bridge/guard_report.py       names and sums up a bridge guard's census (R1BGUARD), or names a trap's log
 tools/codegen/              the code generators the games share (docs/codegen.md)
+tools/gx2/                  the native world's shaders for the Wii U (docs/gpu-device.md, 6d)
 tools/editor/               rac_editor.py: the level editor (docs/editor.md)
 tools/cook/                 rac_cook.py: turns level sources, models and textures into a game's content
 tools/rac_setup/            the setup and the updates the games share (docs/setup.md)

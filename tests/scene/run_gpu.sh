@@ -25,7 +25,7 @@ lit object.vert lit_object.vert; lit world.frag lit_object.frag -DOBJECT; lit wo
 glslc --target-env=vulkan1.2 -O -DTERRAIN -DCAST "$E/rac/scene/shaders/world.vert" -o "$W/cast_terrain.vert.spv"
 glslc --target-env=vulkan1.2 -O "$E/rac/scene/shaders/cast.frag" -o "$W/cast.frag.spv"
 glslc --target-env=vulkan1.2 -O -DCUTOUT "$E/rac/scene/shaders/cast.frag" -o "$W/cast_cutout.frag.spv"
-units=("$here/world_render_test.cpp" "$E"/rac/scene/{world_cull,world_renderer,object_renderer,shadow_renderer,sky_renderer,effect_renderer,surface_renderer,ui_renderer}.cpp)
+units=("$here/world_render_test.cpp" "$E"/rac/scene/{world_cull,world_renderer,world_steps,world_still,object_renderer,shadow_renderer,sky_renderer,effect_renderer,surface_renderer,ui_renderer}.cpp)
 if [ -n "${DXC:-}" ]; then
     . "$here/../gpu_d3d12/build.sh"
     d3d12_program "$E/.." "$W/t.exe" "${units[@]}" -- "$W"/*.spv

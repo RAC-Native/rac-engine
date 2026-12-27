@@ -26,6 +26,8 @@ struct Group {
     Part part = Part::Detail0;
     bool faded = false;          // some alpha under 1: drawn after every opaque group
     std::uint32_t first = 0, count = 0;  // in DrawList::items
+    bool morphs = false;         // some Item::morph over 0
+    std::uint8_t step = 0;       // the shape of its class's it is drawn in: 0 the part's own, n the n'th plainer (WorldClass::steps; Detail0 alone)
     bool operator==(const Group&) const = default;
 };
 // The opaque groups first, then the faded ones; each in the classes' order, its items in the instances' order
@@ -33,6 +35,13 @@ struct DrawList {
     std::vector<Item> items;
     std::vector<Group> groups;
     std::uint32_t tested = 0, visible = 0;  // instances
+    // Another order for what covers (WorldRenderer::near_first; empty: the groups' own): a group, or some of a terrain group's chunks
+    struct Run {
+        std::uint32_t group = 0;             // in `groups`
+        std::uint32_t first = 0, count = 0;  // in `covering_chunks`, for the terrain
+    };
+    std::vector<Run> covering;
+    std::vector<std::uint32_t> covering_chunks;  // in `items`
 };
 // `out` is cleared and filled; its memory is kept from frame to frame
 void cull_world(const WorldLevel& level, const View& view, DrawList& out);

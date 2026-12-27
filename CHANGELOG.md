@@ -5,6 +5,49 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## Next
+
+- **ps2, the Wii U** (group `ee_memory`): `RAC_KNOB_EE_DIRECT_BASE`, the EE's RAM and scratchpad at a fixed place of the host's address
+  space: an access is one load or store, nothing tested (docs/a5.md, "The direct form"). The game's port gives the memory and the handler of
+  the processor's faults, and code under a journal says what it is about to write (`ee_journal_note`: nothing in every other form). 0, or
+  unset: the same code as before.
+- **ps2, the Wii U** (groups `iop`, rac1's form, and `movie`): `snd989_iop_tick_state_start` advances the state of the game's IOP on a thread
+  of its own while the game's thread goes on; whatever reaches that IOP next waits for it, so the game reads what it would have read on one
+  thread (`<PREFIX>WIIU_IOP_TICK_CORE`: its core, 0 by default, -1 none). The audio thread's wait for the mirror is coreinit's own event. The
+  threads that read the streams and the movies may go to another core (`<PREFIX>WIIU_IO_CORE`, 2 by default, as before).
+- **platform, the Wii U**: the files kept in memory (a level's sounds) stay kept: the EE memory's own 64 MB and their slack, committed at the
+  start, passed for a custom level's session and turned them off until the program ended. New `coroutine_stack`, for a port's handler of the
+  processor's faults.
+- **ps2** (group `vu0`, all four games): a VU0 micro program stopped at 50 million steps says so on stderr, with its place, eight times at
+  most. It was stopped in silence, and a game that waits seconds a call seems frozen. Nothing else changes.
+- **scene**, the Wii U: the lists the culling keeps from call to call are `static thread_local`, so a build that defines `thread_local` away (an
+  .rpx has no thread-local memory) compiles them and keeps them: there, one thread at a time culls. Every other build is the same.
+- **facade** (`gpu_device.h`), **scene**: `Device::wrote(buffer, offset, size)`, which the world renderer and `FrameData` call after each write
+  of a mapped buffer: a GPU that reads in another byte order than the CPU writes in turns the bytes over there (`gx2`, below). Empty for
+  every other device, and last in the class, so the calls of the others stay where they were.
+- **scene**: `WorldRenderer::change` and `prepare`, the CPU's part of `begin_frame` and `draw`, for a game that works a frame out on another
+  thread before it draws it; `draw` takes what `prepare` made. Not called, the frame is made as before.
+- **scene**: `WorldRenderer::near_first`, for a GPU whose time is its pixels': a list's opaque things and cutouts drawn from the nearest on
+  (`DrawList::covering`), in bands of depth. A list it was not called on is drawn in the order it had.
+- **facade** (`scene.h`), **scene**: plainer shapes for a level's ties and shrubs where they are small in the picture. `world_steps`
+  (`world_steps.h`) makes up to eight of each from its mesh, with fewer of its own corners: no point of a shape, nor of its texture, is
+  farther than a known error from where it was. A view that asks for them (`View::detail_error`, 0 by default) draws each thing in the
+  plainest one whose error is under so much of a pixel at its depth. With no limit on the distances most of a level's triangles are in
+  things two pixels wide: on RAC1's second Veldin half a pixel leaves 307,000 of 948,000 in the heaviest view. They may be given with the
+  level or after it (`WorldRenderer::set_steps`), so a game can work them out while the level is played.
+- **scene**, for a GPU whose time is its vertices': `WorldRenderer::set_still`, a vertex shader for what of a list is on its way to no other
+  detail, from vertices of 16 bytes in place of 40 (`world_still.h`), each number in them the one there was. `gx2` has the shader
+  (`world_still_vert`). Not called: as before. `WorldRenderer::Stats` tells the terrain's triangles and these apart.
+- **gx2** (new, opt-in): `rac::gpu::Device` on the Wii U's GX2, for the native world renderer: built on CafeOS with
+  `RAC_KNOB_GX2_GPU_DEVICE 1`, its header alone elsewhere. Its shaders: `tools/gx2/gx2_shaders.py`, or `rac_engine_scene_gx2_shaders` in a
+  game's build. `tests/gx2` is a program for the console that looks at its pixels (docs/gpu-device.md, 6d).
+- **ps2, the Wii U** (group `vu1`, rac1's form): a VU1 start finds its port from the fingerprints of the MPGs that filled the micro memory,
+  taken as they are copied, and does not read that memory again (`<PREFIX>PERF_VU1_LOOKUP`: 1, the default; 2 checks every answer; 3
+  compares the images, as before; 0 hashes them).
+  `snd989_streams_in_step(true)`, for network play in step with another machine: the game's streams wait for their bytes where they
+  need them. Those threads read the disc beside the game, so the step at which a scene's voice started followed the card's speed. A
+  stream that a net reset puts back plays on from that same step, its voice made before the next sounds', as on the other hosts.
+
 ## 0.1.32 (2026-12-27)
 
 With V-Sync on, less delay from the input to its picture; a question after a crash in place of a silent OpenGL; shared screens as good as

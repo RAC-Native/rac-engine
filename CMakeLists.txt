@@ -70,6 +70,7 @@ set(RAC_ENGINE_MODULES
     vk_gpu_device # rac::gpu::Device on Vulkan on the game's own device (in src/rac/vk/gpu_device; opt-in, below)
     d3d12_gpu_device # rac::gpu::Device on Direct3D 12 on the game's own device (in src/rac/d3d12; Windows, opt-in, below)
     mtl       # the GPU device on Metal (rac::gpu::Device, docs/gpu-device.md; macOS, RAC_KNOB_MTL_GPU_DEVICE)
+    gx2       # the GPU device on the Wii U's GX2 (rac::gpu::Device, docs/gpu-device.md; CafeOS, RAC_KNOB_GX2_GPU_DEVICE; opt-in, below)
     verify    # stage A3 (the behaviour trace's file, the bridge guard's core)
     gs        # the PS2 GS replica shared by rac2 and Deadlocked (docs/gs.md; opt-in, below)
     gs_gpu    # the GS drawn on rac::gpu::Device: rac2's GPU core (docs/gs.md section 10; opt-in, below)
@@ -107,7 +108,7 @@ set(RAC_ENGINE_MODULES
 )
 # The modules a game gets only by naming them in RAC_GAME_MODULES: with RAC_GAME_MODULES unset ("all of them") these are
 # left out, so a game's build stays what it was when one is added (docs/modding.md, section 11, M0).
-set(RAC_ENGINE_OPT_IN_MODULES gs gs_gpu vk_gpu_device d3d12_gpu_device net world content mods skin fur glyphs control settings script edit scene sound formats level movie input math anim collision moby logic ui profiler_view look water progress ps2_card crash)  # (net: online / LAN play, docs/online.md section 9)
+set(RAC_ENGINE_OPT_IN_MODULES gs gs_gpu vk_gpu_device d3d12_gpu_device net world content mods skin fur glyphs control settings script edit scene sound formats level movie input math anim collision moby logic ui profiler_view look water progress ps2_card crash gx2)  # (net: online / LAN play, docs/online.md section 9)
 # What a module needs of the others (core: every one's), for a game that chooses its modules. The same as the DEPS and
 # PRIVATE_DEPS of src/rac/<module>/CMakeLists.txt.
 set(RAC_ENGINE_NEEDS_crash platform)

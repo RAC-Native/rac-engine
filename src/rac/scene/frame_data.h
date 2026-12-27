@@ -50,7 +50,7 @@ public:
         }
         Chunk& c = all.back();
         const std::uint64_t at = start(c);
-        if (want != 0) std::memcpy(c.buffer->ptr + at, data.data(), want);
+        if (want != 0) std::memcpy(c.buffer->ptr + at, data.data(), want), dev_.wrote(c.buffer, at, want);
         c.used = at + want;
         return {c.buffer, static_cast<std::uint32_t>(at / sizeof(T))};
     }
