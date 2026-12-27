@@ -9,6 +9,9 @@
 //                         out of line; 2 rac1's forced inline (RAC_PS2_HOT_INLINE always_inline: rac/ps2/hot_inline.h)
 //   RAC_PS2_EE_WORDS_BE   (RAC_KNOB_EE_WORDS_BE 1, a big-endian host: rac1's Wii U) EE memory as host-native 32-bit words: the
 //                         byte-order helpers below move bytes and halfwords, ee_read / ee_write swizzle (rac1 port/wiiu's form)
+//   RAC_PS2_EE_DIRECT_BASE (RAC_KNOB_EE_DIRECT_BASE, rac1's Wii U; with EE_SESSION and EE_WORDS_BE) the RAM and the scratchpad at a
+//                         fixed place, the PS2's address a at the host's a + this: an access is one load or store, nothing tested
+//                         ("The direct form" below)
 // The definitions are still each game's ee_memory.cpp until the engine's takes both (docs/a5.md).
 #include <rac/ps2/ns.h>
 #include <rac/ps2/ee_types.h>
@@ -97,6 +100,63 @@ u32 ee_mirror_phys(u32 vaddr);
 // (`journal` false: an access that only reads, not saved by a journal; `size` != 0: an access of that many bytes, else one
 // through a pointer that may run on into the next page)
 void* ee_ram_ptr_slow(u32 vaddr, bool journal = true, u32 size = 0);
+#if defined(RAC_PS2_EE_DIRECT_BASE) && RAC_PS2_EE_DIRECT_BASE
+// ---- The direct form (RAC_KNOB_EE_DIRECT_BASE) ----
+// For a console whose address space the game's port can lay out: the RAM at RAC_PS2_EE_DIRECT_BASE and the scratchpad at SPR_BASE + that,
+// both the port's (ee_direct_ram, ee_direct_spr below). The PS2's address a is the host's a + RAC_PS2_EE_DIRECT_BASE and nothing is
+// tested: the sum is made once for an object, its fields are the load's and the store's own displacements.
+// - Address 0 is RAM, as on the EE: g_ee_null_is_ram is not asked.
+// - An address that is no memory is the processor's fault, for the port's handler: a mirror's access done on the RAM it folds to
+//   (ee_mirror_phys), any other reads 0 and writes nothing (g_ee_oob_is_zero's way). Nothing thrown.
+// - A constant address outside the RAM and the scratchpad (a hardware register's) takes ee_ram_ptr_slow, its rules as they are: decided
+//   when compiled, no code at any other access.
+// - No write is seen. A journal keeps only what it is told of before it is written: ee_journal_note. The frame layer (ee_journal.h), which
+//   nobody could tell, does not start. The bridge guard sees the slow path's accesses alone.
+#if !(defined(RAC_PS2_EE_SESSION) && RAC_PS2_EE_SESSION) || !(defined(RAC_PS2_EE_WORDS_BE) && RAC_PS2_EE_WORDS_BE)
+#error "rac-engine: RAC_KNOB_EE_DIRECT_BASE needs RAC_KNOB_EE_SESSION 1 and RAC_KNOB_EE_WORDS_BE 1 (src/rac/ps2/CMakeLists.txt)"
+#endif
+#define RAC_PS2_EE_DIRECT 1
+#define RAC_PS2_DIRECT_INLINE [[gnu::always_inline]] inline
+// orig: (host) the game's port's: `bytes` of memory, whatever they hold, at RAC_PS2_EE_DIRECT_BASE (the RAM, as large as a session may grow
+// it, and EE_SLACK) and at SPR_BASE + RAC_PS2_EE_DIRECT_BASE (the scratchpad and EE_SLACK), there until the program ends; nullptr when
+// they cannot be had
+u8* ee_direct_ram(size_t bytes);
+u8* ee_direct_spr(size_t bytes);
+// Where the access of an address outside them goes, for the port's handler of the processor's faults: the host's place of the RAM it is a
+// mirror of, nullptr when it is none's (a read gives 0, a write is lost). Fit for such a handler: nothing printed, allocated or thrown
+u8* ee_direct_fold(u32 vaddr);
+namespace ee_detail {
+RAC_PS2_DIRECT_INLINE constexpr bool direct_memory(u32 a) { return a < 0x10000000u || a - SPR_BASE < static_cast<u32>(SPR_SIZE); }
+// the host's place of the PS2's address a, `swizzle` the byte's or halfword's within its word (after the sum: an object's own is then
+// made once for its bytes too)
+RAC_PS2_DIRECT_INLINE u8* direct(u32 a, u32 swizzle = 0) {
+    constexpr u32 base = static_cast<u32>(RAC_PS2_EE_DIRECT_BASE);
+#if defined(_ARCH_PPC) && defined(__OPTIMIZE__)
+    // (a constant address: its high half in a register, the low one the access's displacement - the compiler alone makes the whole
+    // address in two instructions for every access)
+    if (__builtin_constant_p(a)) {
+        const u32 host = (a + base) ^ swizzle;
+        u32 high;
+        asm("lis %0,%1" : "=b"(high) : "n"(static_cast<int>(static_cast<int16_t>((host + 0x8000u) >> 16))));
+        return reinterpret_cast<u8*>(high) + static_cast<int16_t>(host & 0xffffu);
+    }
+#endif
+    return reinterpret_cast<u8*>((a + base) ^ swizzle);
+}
+}  // namespace ee_detail
+RAC_PS2_DIRECT_INLINE void* ee_ram_ptr(u32 vaddr) {
+    if (__builtin_constant_p(vaddr) && !ee_detail::direct_memory(vaddr)) return ee_ram_ptr_slow(vaddr);
+    return ee_detail::direct(vaddr);
+}
+RAC_PS2_DIRECT_INLINE void* ee_ram_ptr_write(u32 vaddr, u32 size, u32 swizzle = 0) {
+    if (__builtin_constant_p(vaddr) && !ee_detail::direct_memory(vaddr)) return ee_ram_ptr_slow(vaddr ^ swizzle, true, size);
+    return ee_detail::direct(vaddr, swizzle);
+}
+RAC_PS2_DIRECT_INLINE const void* ee_ram_ptr_read(u32 vaddr, u32 swizzle = 0) {
+    if (__builtin_constant_p(vaddr) && !ee_detail::direct_memory(vaddr)) return ee_ram_ptr_slow(vaddr ^ swizzle, false);
+    return ee_detail::direct(vaddr, swizzle);
+}
+#else
 RAC_PS2_HOT_INLINE void* ee_ram_ptr(u32 vaddr) {
     if (vaddr - 1u < ee_detail::g_fast_last) return ee_detail::g_ram + vaddr;  // (1 .. 64 MB - 1)
     if (vaddr - SPR_BASE < static_cast<u32>(SPR_SIZE) && RAC_PS2_SPR_INLINE != nullptr) return RAC_PS2_SPR_INLINE + (vaddr - SPR_BASE);
@@ -122,6 +182,7 @@ RAC_PS2_HOT_INLINE const void* ee_ram_ptr_read(u32 vaddr) {
     if (vaddr - SPR_BASE < static_cast<u32>(SPR_SIZE) && RAC_PS2_SPR_INLINE != nullptr) return RAC_PS2_SPR_INLINE + (vaddr - SPR_BASE);
     return ee_ram_ptr_slow(vaddr, false);
 }
+#endif
 const void* ee_ram_ptr_const(u32 vaddr);  // (rac3's)
 // A pointer to `n` bytes in one piece, for the copies below when they are longer than EE_SLACK: throws when they run past the
 // end of the RAM or the scratchpad they start in. `write`: the journal saves every page of them
@@ -144,6 +205,17 @@ bool ee_journal_active();
 // writes there stays after restore (the renderer's shadow runs' scratch chains, mrp_lod.cpp). Page-aligned; empty: none.
 #if defined(RAC_PS2_EE_SESSION) && RAC_PS2_EE_SESSION
 void ee_journal_unsaved(u32 lo, u32 hi);
+#endif
+// What a journal's code is about to write, [vaddr, vaddr + size) of the RAM or of the scratchpad, told before it writes: the direct form's
+// journal sees no access and keeps these bytes alone (nothing while no journal is on; a range told twice is kept once). With every other
+// form the accessors do it: nothing. ee_journal_note_all: the whole RAM and the scratchpad, for a test's code whose writes nobody can list
+// (a copy of all of it: slow). (testing, the direct form: <PREFIX>WIIU_JCHECK=1, ee_memory.cpp, finds a write nobody told of)
+#if defined(RAC_PS2_EE_DIRECT) && RAC_PS2_EE_DIRECT
+void ee_journal_note(u32 vaddr, u32 size);
+void ee_journal_note_all();
+#else
+inline void ee_journal_note(u32, u32) {}
+inline void ee_journal_note_all() {}
 #endif
 
 // Debugging: with EE_BT set, prints a backtrace (where a bad EE address came from). Always keeps it (cheap: return
@@ -202,6 +274,8 @@ inline constexpr u32 swizzle(u32 vaddr) {
     else if constexpr (sizeof(T) == 2) return ee_half_addr(vaddr);
     else return vaddr;
 }
+template <typename T>
+inline constexpr u32 swizzle_of = sizeof(T) == 1 ? EE_BYTE_SWIZZLE : sizeof(T) == 2 ? EE_HALF_SWIZZLE : 0u;
 }  // namespace ee_detail
 
 // A reference to a scalar of EE memory (a counter a ported routine updates in place): a byte's or a halfword's host place is
@@ -209,7 +283,11 @@ inline constexpr u32 swizzle(u32 vaddr) {
 template <typename T>
 inline T& ee_ref(u32 vaddr) {
     static_assert(sizeof(T) <= 4, "a scalar of at most a word");
+#if defined(RAC_PS2_EE_DIRECT) && RAC_PS2_EE_DIRECT
+    return *static_cast<T*>(ee_ram_ptr_write(vaddr, static_cast<u32>(sizeof(T)), ee_detail::swizzle_of<T>));
+#else
     return *static_cast<T*>(ee_ram_ptr(ee_detail::swizzle<T>(vaddr)));
+#endif
 }
 
 #if defined(RAC_PS2_EE_WORDS_BE) && RAC_PS2_EE_WORDS_BE
@@ -251,7 +329,75 @@ inline void ee_zero(u32 vaddr, size_t n) {
 inline const u8* ee_bytes_view(u32 vaddr, size_t, std::vector<u8>&) { return static_cast<const u8*>(ee_ram_ptr(vaddr)); }
 #endif
 
-#if defined(RAC_PS2_EE_WORDS_BE) && RAC_PS2_EE_WORDS_BE
+#if defined(RAC_PS2_EE_DIRECT) && RAC_PS2_EE_DIRECT
+// (the direct form: the swizzling form's values, each access in place and inline. A scalar and a record of words are read as their own
+// type, any aliasing allowed: a float straight into its register, a record's fields each on its own)
+template <typename T>
+RAC_PS2_DIRECT_INLINE T ee_read(u32 vaddr) {
+    static_assert(std::is_trivially_copyable_v<T>, "T must be trivially copyable");
+    if constexpr (sizeof(T) == 8) {  // (the low word at the lower address)
+        typedef u32 Word __attribute__((may_alias));
+        const Word* const w = static_cast<const Word*>(ee_ram_ptr_read(vaddr));
+        const uint64_t v = (static_cast<uint64_t>(w[1]) << 32) | w[0];
+        if constexpr (std::is_integral_v<T>) {
+            return static_cast<T>(v);
+        } else {
+            T val;
+            std::memcpy(&val, &v, 8);
+            return val;
+        }
+    } else if constexpr (sizeof(T) > 4 && !ee_words_only<T>::value) {
+        T val;
+        ee_copy_out(&val, vaddr, sizeof(T));
+        le_fix(val);
+        return val;
+    } else if constexpr (sizeof(T) > 4) {
+        typedef T Record __attribute__((may_alias, aligned(4)));
+        return *static_cast<const Record*>(ee_ram_ptr_read(vaddr));
+    } else if constexpr (std::is_scalar_v<T>) {
+        typedef T Scalar __attribute__((may_alias));
+        return *static_cast<const Scalar*>(ee_ram_ptr_read(vaddr, ee_detail::swizzle_of<T>));
+    } else {
+        T val;
+        std::memcpy(&val, ee_ram_ptr_read(vaddr, ee_detail::swizzle_of<T>), sizeof(T));
+        return val;
+    }
+}
+template <typename T>
+RAC_PS2_DIRECT_INLINE void ee_write(u32 vaddr, const T& val) {
+    static_assert(std::is_trivially_copyable_v<T>, "T must be trivially copyable");
+    if constexpr (sizeof(T) == 8) {
+        uint64_t v;
+        if constexpr (std::is_integral_v<T>) v = static_cast<uint64_t>(val);
+        else std::memcpy(&v, &val, 8);
+        typedef u32 Word __attribute__((may_alias));
+        Word* const w = static_cast<Word*>(ee_ram_ptr_write(vaddr, 8));
+        w[0] = static_cast<u32>(v);
+        w[1] = static_cast<u32>(v >> 32);
+    } else if constexpr (sizeof(T) > 4 && !ee_words_only<T>::value) {
+        T le = val;
+        le_fix(le);  // (the same swap both ways)
+        ee_copy_in(vaddr, &le, sizeof(T));
+    } else if constexpr (sizeof(T) > 4) {
+        typedef T Record __attribute__((may_alias, aligned(4)));
+        *static_cast<Record*>(ee_ram_ptr_write(vaddr, static_cast<u32>(sizeof(T)))) = val;
+    } else if constexpr (std::is_scalar_v<T>) {
+        typedef T Scalar __attribute__((may_alias));
+        *static_cast<Scalar*>(ee_ram_ptr_write(vaddr, static_cast<u32>(sizeof(T)), ee_detail::swizzle_of<T>)) = val;
+    } else {
+        std::memcpy(ee_ram_ptr_write(vaddr, static_cast<u32>(sizeof(T)), ee_detail::swizzle_of<T>), &val, sizeof(T));
+    }
+}
+// A quadword from one place of EE memory to another (lq / sq: both eight-byte aligned), as two doublewords through the FPU's registers
+RAC_PS2_DIRECT_INLINE void ee_quad_copy(u32 dst, u32 src) {
+    typedef double Pair __attribute__((may_alias));
+    const Pair* const s = static_cast<const Pair*>(ee_ram_ptr_read(src));
+    const double lo = s[0], hi = s[1];
+    Pair* const d = static_cast<Pair*>(ee_ram_ptr_write(dst, 16));
+    d[0] = lo;
+    d[1] = hi;
+}
+#elif defined(RAC_PS2_EE_WORDS_BE) && RAC_PS2_EE_WORDS_BE
 // (a big-endian host, whatever RAC_PS2_EE_ACCESSORS says: rac1 port/wiiu's swizzling forms)
 template <typename T>
 T ee_read(u32 vaddr) {

@@ -20,6 +20,29 @@
 
 namespace RAC_PS2_NS::vu1 {
 
+#if defined(__WIIU__)
+// (host) what the micro memory holds, known without reading it again: each MPG's instructions by a 64-bit fingerprint taken as they are
+// copied, so that a start finds its port from them (vu1.cpp, RAC1_PERF_VU1_LOOKUP). A part of the VU1: a copy of one keeps its own. What no
+// piece covers is not known: read, as before.
+struct MicroMap {
+    struct Piece {
+        uint16_t lo, hi;  // its instructions still in place: [lo, hi)
+        uint16_t at, n;   // the whole of it: where it was loaded, how many
+        uint32_t f[2];    // its fingerprint
+    };
+    struct Start {
+        uint32_t gen = 0, start = 0, ports = 0;
+        const void* port = nullptr;
+    };
+    static constexpr uint32_t kPieces = 32, kStarts = 8;
+    Piece pieces[kPieces];   // in the order of their addresses, none over another
+    uint32_t count = 0;
+    uint32_t gen = 1;        // counts the MPGs
+    Start starts[kStarts];   // the last starts' ports: they hold while `gen` does
+    uint32_t next = 0;
+};
+#endif
+
 // A GIF packet out of VU1 memory: `qwc` quadwords (wrapped out of the 16 KB memory, contiguous).
 using KickSink = std::function<void(const uint8_t* data, uint32_t qwc)>;
 // A ported microprogram: runs from instruction `start` on the VU1 registers / memory of `vu`
@@ -34,6 +57,9 @@ struct Vu1 {
     uint32_t base = 0, ofst = 0, tops = 0, top = 0, itops = 0, itop = 0;
     bool dbf = false;
     uint32_t next_pc = 0;                          // where MSCNT resumes
+#if defined(__WIIU__)
+    MicroMap map;
+#endif
 };
 
 Vu1& vu1_global();

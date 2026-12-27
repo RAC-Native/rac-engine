@@ -184,8 +184,11 @@ void cache_load_chunk(PartData& e) {
 
 // orig: (host) the IRX's reader thread (0x116e8), as the host's I/O thread
 void cache_thread() {
-#if defined(__WIIU__)  // (core 2, the IOP's mirror's, below its priority; the reads wait on the SD card, not the core)
-    OSSetThreadAffinity(OSGetCurrentThread(), OS_THREAD_ATTRIB_AFFINITY_CPU2);
+#if defined(__WIIU__)  // (RAC1_WIIU_IO_CORE, 2 by default: the game's update's core, above its priority; the reads wait on the SD card, not
+                       // the core. Not the host's main thread's: a load's loop there waits for the header without giving the core up)
+    const char* const io = std::getenv(RAC_ENV("WIIU_IO_CORE"));
+    const int core = io != nullptr ? std::atoi(io) : 2;
+    OSSetThreadAffinity(OSGetCurrentThread(), static_cast<OSThreadAttributes>(OS_THREAD_ATTRIB_AFFINITY_CPU0 << (core >= 0 && core <= 2 ? core : 2)));
     OSSetThreadPriority(OSGetCurrentThread(), 24);
     std::printf("[989snd] the streams' I/O thread on core %u\n", OSGetCoreId());
 #endif
@@ -234,11 +237,26 @@ std::shared_ptr<PartData> cache_request(uint32_t lsn, uint32_t offset) {
     return e;
 }
 
-// the part's header in (or its load failed): the stream can open it
+// (network play in step with another machine: snd989_streams_in_step)
+std::atomic<bool> g_in_step{false};
+bool quiet();
+
+// the part's first `n` bytes in (or its load failed). In step with another machine the game's own streams wait for them: a stream then
+// starts, ends and answers the game at the same step as on a machine that reads the disc at once (a scene waits for its voices, step
+// after step, until they play)
 // orig: (host)
-bool part_ready(const Part& p) {
-    return !p.data || p.data->loaded.load(std::memory_order_acquire) >= 0x30 || p.data->failed.load(std::memory_order_acquire);
+bool part_in(const Part& p, uint32_t n) {
+    if (!p.data) return true;
+    auto in = [&] { return p.data->loaded.load(std::memory_order_acquire) >= n || p.data->failed.load(std::memory_order_acquire); };
+    if (in()) return true;
+    if (!g_in_step.load(std::memory_order_relaxed) || quiet()) return false;
+    for (int ms = 0; ms < 10000 && !in(); ++ms) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return in();
 }
+
+// the part's header in: the stream can open it
+// orig: (host)
+bool part_ready(const Part& p) { return part_in(p, 0x30); }
 #else
 };
 
@@ -583,6 +601,7 @@ void fill_half_async(Stream& s, int h) {
                 }
             }
             const uint32_t a0 = at(s.cursor, 0), a1 = dst2 != nullptr ? at(s.cursor, 1) : a0;
+            if (!starved && !s.silent && s.cursor + 16 <= s.size) part_in(s.part, std::max(a0, a1) + 16);
             const uint32_t in = s.silent || s.cursor + 16 > s.size ? 0 : s.part.data->loaded.load(std::memory_order_acquire);
             if (starved) {
             } else if (s.cursor + 16 > s.size) {
@@ -962,6 +981,10 @@ void snd989_stream_hold(Snd989Streams* io, bool hold) {
     }
 }
 
+#if defined(__WIIU__)
+void snd989_streams_in_step(bool on) { g_in_step.store(on, std::memory_order_relaxed); }
+#endif
+
 void snd989_stream_update(Snd989Streams* io) {
     Use use(io);
     if (const float g = g_dialog_gain.load(std::memory_order_relaxed); g != st().dialog_gain) {  // (host: its voices follow)
@@ -1145,25 +1168,23 @@ void snd989_stream_net_restore(Snd989Streams* io, snd::Player& p, const uint8_t*
             continue;
         }
         s.handle = n.handle, s.serial = static_cast<uint16_t>(n.serial), s.reverb = (n.flags & 4) != 0;
+        Part first{n.lsn, n.offset, (n.flags & 8) != 0};
 #if defined(__WIIU__)
-        if (stream_async()) {  // (its bytes from the cache, as stream_play's: the voice made in the update once the header is in, at the cursor)
-            Part first{n.lsn, n.offset, (n.flags & 8) != 0};
+        if (stream_async()) {  // (its bytes from the cache, as stream_play's)
             first.data = cache_request(n.lsn, n.offset);
             for (Part& q : s.queue) q.data = cache_request(q.lsn, q.offset);
-            s.voice.reset();
-            s.voice2.reset();
-            s.started = false;
-            s.data_end = false;
-            s.rate = s.size = s.cursor = 0;
-            s.part = first;
-            s.pending = true;
-            s.resume = n.cursor;
-            s.played = uint64_t{n.played_hi} << 32 | n.played_lo;
-            s.copied = uint64_t{n.copied_hi} << 32 | n.copied_lo;
-            continue;
+            // (the voice made in the update once the header is in, at the cursor; in step with another machine the header is in, waited for,
+            // and the voice made below, before the sounds of the game's next step, as there: the state lists the voices in their order)
+            if (!part_ready(first)) {
+                s.part = first;
+                s.pending = true;
+                s.resume = n.cursor;
+                s.played = uint64_t{n.played_hi} << 32 | n.played_lo;
+                s.copied = uint64_t{n.copied_hi} << 32 | n.copied_lo;
+                continue;
+            }
         }
 #endif
-        const Part first{n.lsn, n.offset, (n.flags & 8) != 0};
         if (!part_open(s, first)) part_none(s, first);
         s.cursor = n.cursor;
         s.played = uint64_t{n.played_hi} << 32 | n.played_lo;

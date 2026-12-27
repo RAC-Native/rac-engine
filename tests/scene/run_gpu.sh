@@ -38,7 +38,7 @@ glslc --target-env=vulkan1.2 -O -DNEAR -DSHINE "$E/rac/scene/shaders/world.vert"
 glslc --target-env=vulkan1.2 -O -DOBJECT "$E/rac/scene/shaders/world.frag" -o "$W/world_object.frag.spv"
 glslc --target-env=vulkan1.2 -O -DOBJECT -DCUTOUT "$E/rac/scene/shaders/world.frag" -o "$W/world_object_cutout.frag.spv"
 glslc --target-env=vulkan1.2 -O -DOBJECT -DFRINGE "$E/rac/scene/shaders/world.frag" -o "$W/world_object_fringe.frag.spv"
-units=("$here/world_render_test.cpp" "$E"/rac/scene/{world_cull,world_renderer,object_renderer,shadow_renderer,sky_renderer,effect_renderer,surface_renderer,ui_renderer}.cpp)
+units=("$here/world_render_test.cpp" "$E"/rac/scene/{world_cull,world_renderer,world_steps,world_still,object_renderer,shadow_renderer,sky_renderer,effect_renderer,surface_renderer,ui_renderer}.cpp)
 if [ -n "${DXC:-}" ]; then
     . "$here/../gpu_d3d12/build.sh"
     d3d12_program "$E/.." "$W/t.exe" "${units[@]}" -- "$W"/*.spv

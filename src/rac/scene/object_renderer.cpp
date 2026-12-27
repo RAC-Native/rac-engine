@@ -43,7 +43,7 @@ void cull_objects(std::span<const Object> objects, const View& view, ObjectList&
         bool mixed;
         float depth;
     };
-    thread_local std::vector<Kept> kept;
+    static thread_local std::vector<Kept> kept;
     kept.clear();
     out.items.clear();
     out.groups.clear();
@@ -81,7 +81,7 @@ void cull_casters(std::span<const Object> objects, const View& view, const CastV
         std::uint32_t object, model;
         std::uint8_t part;
     };
-    thread_local std::vector<Kept> kept;
+    static thread_local std::vector<Kept> kept;
     kept.clear();
     out.items.clear();
     out.groups.clear();

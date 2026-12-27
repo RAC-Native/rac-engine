@@ -325,6 +325,11 @@ public:
     virtual void set_gpu_time(GpuTimeFn /*fn*/, void* /*user*/) {}
     virtual void pass_begin(int /*lane*/, const char* /*name*/) {}
     virtual void pass_end() {}
+
+    // ---- a GPU that reads in another byte order than the CPU writes in (GX2: rac/gx2/gpu_gx2_device.h) ----
+    // The CPU wrote these bytes of a mapped buffer, `ptr + off` on: called once after each write, for the bytes written, before a draw
+    // reads them. Nothing on the other devices
+    virtual void wrote(Buffer* /*b*/, std::uint64_t /*off*/, std::uint64_t /*size*/) {}
 };
 
 }  // namespace rac::gpu

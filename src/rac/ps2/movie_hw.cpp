@@ -505,7 +505,9 @@ void load_rest(Movie& m) {
     ::rac::platform::place_thread(::rac::platform::ThreadKind::Other);  // (its cores, <PREFIX>PERF_AFFINITY)
 #if defined(__WIIU__)
     if (OSThread* self = OSGetCurrentThread()) {
-        OSSetThreadAffinity(self, OS_THREAD_ATTRIB_AFFINITY_CPU2);
+        const char* const io = std::getenv(RAC_ENV("WIIU_IO_CORE"));  // (the streams' too: snd989_stream.cpp)
+        const int core = io != nullptr ? std::atoi(io) : 2;
+        OSSetThreadAffinity(self, static_cast<OSThreadAttributes>(OS_THREAD_ATTRIB_AFFINITY_CPU0 << (core >= 0 && core <= 2 ? core : 2)));
         OSSetThreadPriority(self, 24);
     }
 #endif

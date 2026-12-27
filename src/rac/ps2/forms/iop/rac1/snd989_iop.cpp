@@ -45,6 +45,10 @@
 #include <mutex>
 #include <set>
 #include <vector>
+#if defined(__WIIU__)
+#include <coreinit/event.h>
+#include <coreinit/thread.h>
+#endif
 
 namespace RAC_PS2_NS {
 
@@ -78,10 +82,33 @@ struct Iop {
     uint32_t own_line = 0, own_line_group = 0;  // the mirror: its last stream heard as another (snd989_own_line)
     std::map<uint32_t, uint64_t> bank_hash;  // the game's: each bank's bytes' hash (FNV-1a 64), by its handle (network play)
 };
+#if defined(__WIIU__)
+// The state's tick beside the game's thread (snd989_iop_tick_state_start): a thread of its own runs it, and whatever reaches the game's
+// IOP next - every access goes through game() - waits for it first: the same calls in the same order as on one thread.
+struct StateTick {
+    OSThread th __attribute__((aligned(16)));
+    OSEvent go, done;                  // (`done` stays signalled until the next start: any number of waits)
+    std::atomic<bool> pending{false};  // (a tick given and not ended yet)
+    int made = 0;                      // (0 not made yet, 1 its thread runs, -1 none: the ticks on the caller's thread)
+    int frames = 0;
+    double fpscr = 0.0;                // (the caller's rounding, the EE's)
+    alignas(16) uint8_t stack[64 * 1024];
+};
+StateTick g_tick;
+Iop& game_now() {
+    static Iop i(false);
+    return i;
+}
+Iop& game() {
+    if (g_tick.pending.load(std::memory_order_acquire)) OSWaitEvent(&g_tick.done);
+    return game_now();
+}
+#else
 Iop& game() {
     static Iop i(false);
     return i;
 }
+#endif
 Iop& mirror() {
     static Iop i(true);
     return i;
@@ -214,6 +241,12 @@ struct Record {
     std::atomic<bool> on{false};
     std::mutex m;
     std::condition_variable cv;
+#if defined(__WIIU__)
+    // (coreinit's own event for the audio thread's wait: wut's condition_variable times out through an alarm whose callback reads the
+    // waiter's stack, and an emulator whose alarms run on any core has them race)
+    OSEvent ev;
+    Record() { OSInitEvent(&ev, FALSE, OS_EVENT_MODE_AUTO); }
+#endif
     std::deque<Op> ops;
     int vsyncs = 0;  // the Vsync ops queued
     // the audio thread's counters
@@ -227,7 +260,11 @@ void record(Op&& op) {
         if (op.kind == Op::Vsync) ++g_rec.vsyncs;
         g_rec.ops.push_back(std::move(op));
     }
+#if defined(__WIIU__)
+    OSSignalEvent(&g_rec.ev);
+#else
     g_rec.cv.notify_one();
+#endif
 }
 
 // The mirror's command: the game's handles translated to its own (equal until it ran alone). The commands that only
@@ -852,6 +889,54 @@ void snd989_iop_tick_state(int frames) {
     if (io.player) io.player->TickState(frames);
 }
 
+namespace {
+// orig: (host) the thread of the state's ticks
+int state_tick_main(int, const char**) {
+    snd::RandUseGame();
+    for (;;) {
+        OSWaitEvent(&g_tick.go);
+        __asm__ volatile("mtfsf 0xff,%0" : : "f"(g_tick.fpscr));
+        {
+            Iop& io = game_now();
+            std::scoped_lock lock(io.render_lock);
+            if (io.player) io.player->TickState(g_tick.frames);
+        }
+        g_tick.pending.store(false, std::memory_order_release);
+        OSSignalEvent(&g_tick.done);
+    }
+    return 0;
+}
+
+// RAC1_WIIU_IOP_TICK_CORE: the core of the ticks' thread (0 by default: the longest frames are shorter than with 1, the host's main
+// thread's); -1: none, the ticks on the caller's
+void state_tick_make() {
+    const char* e = std::getenv(RAC_ENV("WIIU_IOP_TICK_CORE"));
+    const int core = e != nullptr ? std::atoi(e) : 0;
+    g_tick.made = -1;
+    if (core < 0 || core > 2) return;
+    OSInitEvent(&g_tick.go, FALSE, OS_EVENT_MODE_AUTO);
+    OSInitEvent(&g_tick.done, TRUE, OS_EVENT_MODE_MANUAL);
+    if (!OSCreateThread(&g_tick.th, state_tick_main, 0, nullptr, g_tick.stack + sizeof(g_tick.stack), sizeof(g_tick.stack), 13,
+                        static_cast<OSThreadAttributes>(OS_THREAD_ATTRIB_AFFINITY_CPU0 << core)))
+        return;
+    OSSetThreadName(&g_tick.th, "IOP state");
+    OSResumeThread(&g_tick.th);
+    g_tick.made = 1;
+}
+}  // namespace
+
+// orig: (host) see snd989_iop.h
+void snd989_iop_tick_state_start(int frames) {
+    if (g_tick.made == 0) state_tick_make();
+    if (g_tick.made < 0) return snd989_iop_tick_state(frames);
+    OSWaitEvent(&g_tick.done);  // (the tick before, and its signal: a late one would pass for this tick's)
+    g_tick.frames = frames;
+    __asm__ volatile("mffs %0" : "=f"(g_tick.fpscr));
+    OSResetEvent(&g_tick.done);
+    g_tick.pending.store(true, std::memory_order_release);
+    OSSignalEvent(&g_tick.go);
+}
+
 #endif
 void snd989_movie_add_multi(int16_t* multi, int channels, const int16_t* movie, int movie_frames, float gl, float gr) {
     movie_add_multi(multi, channels, movie, movie_frames, gl, gr);
@@ -906,8 +991,14 @@ int snd989_mirror_queued() {
 }
 
 bool snd989_mirror_wait(double ms) {
+#if defined(__WIIU__)
+    if (snd989_mirror_queued() > 0) return true;
+    OSWaitEventWithTimeout(&g_rec.ev, static_cast<OSTime>(ms * 1.0e6));  // (nanoseconds)
+    return snd989_mirror_queued() > 0;
+#else
     std::unique_lock lock(g_rec.m);
     return g_rec.cv.wait_for(lock, std::chrono::duration<double, std::milli>(ms), [] { return g_rec.vsyncs > 0; });
+#endif
 }
 
 // orig: (host) ADR 0013: the mirror's next vsync

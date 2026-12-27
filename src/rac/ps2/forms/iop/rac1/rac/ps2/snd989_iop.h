@@ -43,6 +43,10 @@ extern std::atomic<bool> g_snd989_hp;
 // the render leaves them (everything the game reads back), no sample mixed (snd::Player::TickState).
 bool snd989_iop_state_only();
 void snd989_iop_tick_state(int frames);
+// The same beside the caller's thread: the tick given to a thread of its own (RAC1_WIIU_IOP_TICK_CORE), the caller goes on; the next
+// function that reaches the game's IOP waits for it. Between them the game sees what it would have seen on one thread.
+#define RAC_PS2_SND989_IOP_TICK_START 1  // (a game that also builds with an engine without it asks)
+void snd989_iop_tick_state_start(int frames);
 #endif
 // The movie's samples (as movie_hw_audio_add) added to a 5.1 / 7.1 output's front left / right.
 void snd989_movie_add_multi(int16_t* multi, int channels, const int16_t* movie, int movie_frames, float gl, float gr);
@@ -74,6 +78,11 @@ std::string snd989_iop_net_trace_take();
 //   the same by its record. Empty when done, else why not (a bank of the host's not loaded here).
 std::vector<uint8_t> snd989_iop_net_table();
 std::string snd989_iop_net_reset(const std::vector<uint8_t>& table);
+#if defined(__WIIU__)
+// Host, network play in step with another machine: the game's streams wait for their bytes where they need them. The Wii U reads the
+// disc for them on a thread of its own (RAC1_STREAM_ASYNC), and what the game reads of a stream followed the card's speed.
+void snd989_streams_in_step(bool on);
+#endif
 
 // Host: a place in 5.1 / 7.1 that the game's pan does not give (src/game/ovl/sound.cpp's sound_frame): 1 positional at
 // `pan` degrees (a world sound the game plays with pan 0: the stereo mix keeps pan 0), 2 diffuse (an ambience bed at the

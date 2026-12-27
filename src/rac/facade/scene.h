@@ -48,6 +48,9 @@ struct View {
     // the player's options: 1 the original's distances; 0: no limit
     float draw_distance = 1.0f;
     float lod_distance = 1.0f;
+    // how far from its own a thing's shape may be, for each unit of depth (half a pixel: tan_x / the picture's width): it is drawn in the plainest of its class's that
+    // is no farther (WorldClass::steps). 0: always its own
+    float detail_error = 0;
     // the zones seen from here (the level's own visibility), a byte of 8 groups each; empty: all of them
     std::span<const std::uint8_t> zones;
     // the fog: how much of a thing's own colour is left, falling in a line from fog_near to fog_far (1, 1: no fog)
@@ -74,6 +77,9 @@ enum class WorldKind : std::uint8_t {
 struct Box {
     Vec3 corner[8];
 };
+// The plainer shapes of a class (WorldSteps): the first one's error is at most kWorldStep of the radius of the thing's bounds, each next one's twice that
+constexpr std::uint32_t kWorldSteps = 8;
+constexpr float kWorldStep = 1.0f / 128;
 struct WorldClass {
     WorldKind kind = WorldKind::Tie;
     bool hidden = false;
@@ -88,6 +94,7 @@ struct WorldClass {
     std::uint32_t first_box = 0;         // (Terrain) its chunks' boxes, in the world: WorldLevel::boxes from here on
     std::uint32_t mesh = 0;              // the renderer's, from the level's load (Terrain: its first chunk's)
     float cutout = 0;                    // the opacity from which its cutouts' pixels cover; 0: the level's (WorldMeshes::cutout)
+    std::uint8_t steps[kWorldSteps] = {};  // (Tie, Shrub) the shape drawn where each step's error is allowed (View::detail_error): 0 its own, n the n'th plainer
 };
 // What the decision reads of an instance: 32 bytes, apart from its placement
 struct WorldInstance {

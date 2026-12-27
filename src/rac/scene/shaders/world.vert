@@ -18,7 +18,7 @@ struct Vertex { float px, py, pz, dx, dy, dz, u, v; uint colours, layer, normal,
 struct Vertex { float px, py, pz, dx, dy, dz, u, v; uint colours, layer; };
 #endif
 struct Place { float m[12]; };
-struct Seen { uint instance, colours; float morph; uint alpha_clear; float sway_x, sway_y, near_z; };  // (alpha_clear: 16 bits each, its fade, what the fog leaves)
+struct Seen { uint instance, colours; float morph; uint alpha_clear; float sway_x, sway_y; };  // (alpha_clear: 16 bits each, its fade, what the fog leaves)
 struct StandIn { float width, height; uint colour, pad; };
 layout(std430, binding = 0) readonly buffer Vertices { Vertex vertices[]; };
 layout(std430, binding = 1) readonly buffer Places { Place places[]; };
@@ -32,7 +32,7 @@ layout(std430, binding = 5) readonly buffer Indices { uint indices[]; };
 #endif
 layout(push_constant) uniform Push {
     mat4 clip;        // world to clip; clip w is the depth in the view
-    vec4 fog;         // near, 1 / (far - near), clear at near, clear at far
+    vec4 fog;         // near, 1 / (far - near), clear at near, clear at far (NEAR: xy are the near plane and vertex base instead)
     vec4 fog_colour;  // w: the opacity under which a cutout's pixels do not cover
     vec4 bands;       // (STAND_IN) the eye; (TERRAIN) where detail 0's vertices start to go, 1 / how long they take; the same for detail 1's
 #ifdef CUT
@@ -170,7 +170,12 @@ Corner corner(uint index, Seen s, Place p) {
 #ifdef CAST
     c.clear = 1.0;
 #elif defined(TERRAIN)
-    c.clear = mix(fog.z, fog.w, clamp((c.pos.w - fog.x) * fog.y, 0.0, 1.0));
+#ifdef NEAR
+    vec2 range = vec2(s.sway_x, s.sway_y);
+#else
+    vec2 range = fog.xy;
+#endif
+    c.clear = mix(fog.z, fog.w, clamp((c.pos.w - range.x) * range.y, 0.0, 1.0));
 #else
     c.clear = alpha_clear.y;
 #endif
@@ -207,10 +212,11 @@ Corner crossing(Corner a, Corner b, float z) {
 // The fan is 012, 023. Repeat corner zero for a missing fourth corner or for a discarded triangle.
 Corner clipped(Seen s, Place p) {
     uint i = uint(gl_VertexIndex) / 6u * 3u;
-    Corner a = corner(indices[i], s, p);
-    Corner b = corner(indices[i + 1u], s, p);
-    Corner c = corner(indices[i + 2u], s, p);
-    bool x = a.pos.w >= s.near_z, y = b.pos.w >= s.near_z, z = c.pos.w >= s.near_z;
+    uint base = floatBitsToUint(fog.y);
+    Corner a = corner(base + indices[i], s, p);
+    Corner b = corner(base + indices[i + 1u], s, p);
+    Corner c = corner(base + indices[i + 2u], s, p);
+    bool x = a.pos.w >= fog.x, y = b.pos.w >= fog.x, z = c.pos.w >= fog.x;
     uint k = uint(gl_VertexIndex) % 6u;
     if (x && y && z) return k == 1u ? b : k == 2u ? c : a;
     if (!x && !y && !z) {
@@ -221,11 +227,11 @@ Corner clipped(Seen s, Place p) {
     uint n = k < 3u ? k : k == 3u ? 0u : k - 2u;
     if (n == 3u && int(x) + int(y) + int(z) == 1) n = 0u;
     if (x && n-- == 0u) return a;
-    if (x != y && n-- == 0u) return x ? crossing(a, b, s.near_z) : crossing(b, a, s.near_z);
+    if (x != y && n-- == 0u) return x ? crossing(a, b, fog.x) : crossing(b, a, fog.x);
     if (y && n-- == 0u) return b;
-    if (y != z && n-- == 0u) return y ? crossing(b, c, s.near_z) : crossing(c, b, s.near_z);
+    if (y != z && n-- == 0u) return y ? crossing(b, c, fog.x) : crossing(c, b, fog.x);
     if (z && n == 0u) return c;
-    return z ? crossing(c, a, s.near_z) : crossing(a, c, s.near_z);
+    return z ? crossing(c, a, fog.x) : crossing(a, c, fog.x);
 }
 #endif
 
