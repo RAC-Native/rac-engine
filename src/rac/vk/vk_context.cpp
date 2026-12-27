@@ -2064,11 +2064,18 @@ void set_present_feedback(bool on) {
     g_ctx.present_feedback = on;
     if (!on) g_ctx.present_pending.clear();
 }
+// orig: (host) vkWaitForPresentKHR: VK_SUCCESS (the present was shown), VK_TIMEOUT, or what became of the swapchain. Mesa on X11 (seen in
+// its 25.2.8 and 26.2.4: x11_wait_for_present compares thrd_timedout with ETIMEDOUT) says VK_ERROR_DEVICE_LOST when the time runs out, as it
+// does for a window that shows nothing. So that is a timeout here; a device that is lost says so at the next fence, submit or present.
+static VkResult wait_present(uint64_t id, uint64_t timeout_ns) {
+    const VkResult r = vkWaitForPresentKHR(g_ctx.device, g_ctx.swapchain, id, timeout_ns);
+    return r == VK_ERROR_DEVICE_LOST ? VK_TIMEOUT : r;
+}
 void poll_presents() {
     if (!g_ctx.present_feedback || g_ctx.present_pending.empty() || g_ctx.swapchain == VK_NULL_HANDLE) return;
     size_t done = 0;
     while (done < g_ctx.present_pending.size()) {
-        const VkResult r = vkWaitForPresentKHR(g_ctx.device, g_ctx.swapchain, g_ctx.present_pending[done], 0);
+        const VkResult r = wait_present(g_ctx.present_pending[done], 0);
         if (r != VK_SUCCESS) {
             if (r != VK_TIMEOUT) {  // (out of date, surface lost: those not waited for any more)
                 done = g_ctx.present_pending.size();
@@ -2095,12 +2102,11 @@ void wait_frame(int max_queued) {
     if (max_queued < 1 || static_cast<size_t>(max_queued) >= g_ctx.swap_images.size() || g_ctx.swapchain_dirty) return;
     if (g_ctx.present_id < g_ctx.present_id_before + static_cast<uint64_t>(max_queued)) return;
     RAC_PROF_ZONE(kPresent);
-    if (g_ctx.present_stalled != 0 && vkWaitForPresentKHR(g_ctx.device, g_ctx.swapchain, g_ctx.present_stalled, 0) == VK_TIMEOUT) return;
+    if (g_ctx.present_stalled != 0 && wait_present(g_ctx.present_stalled, 0) == VK_TIMEOUT) return;
     const uint64_t id = g_ctx.present_id + 1 - static_cast<uint64_t>(max_queued);
-    const VkResult r = vkWaitForPresentKHR(g_ctx.device, g_ctx.swapchain, id, 100'000'000);
+    const VkResult r = wait_present(id, 100'000'000);
     g_ctx.present_stalled = r == VK_TIMEOUT ? id : 0;
     if (r == VK_ERROR_OUT_OF_DATE_KHR) g_ctx.swapchain_dirty = true;
-    else if (r != VK_TIMEOUT) check_lost(r, "vkWaitForPresentKHR");
 }
 bool time_shown(double input_ms) {
     if (!present_feedback_supported()) return false;

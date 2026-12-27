@@ -7,6 +7,10 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 
 ## Next
 
+- **vk**: on Linux with X11 (and XWayland) and Mesa's drivers, a present that takes more than 100 ms to be shown no longer stops the game with
+  "the graphics driver stopped the GPU's work" (0.1.32, in a game that waits for the display: docs/input-delay.md). Mesa says
+  VK_ERROR_DEVICE_LOST there when a wait for a present runs out of time. `poll_presents` no longer forgets the presents not shown yet for the
+  same reason.
 - **ps2, the Wii U** (group `ee_memory`): `RAC_KNOB_EE_DIRECT_BASE`, the EE's RAM and scratchpad at a fixed place of the host's address
   space: an access is one load or store, nothing tested (docs/a5.md, "The direct form"). The game's port gives the memory and the handler of
   the processor's faults, and code under a journal says what it is about to write (`ee_journal_note`: nothing in every other form). 0, or
