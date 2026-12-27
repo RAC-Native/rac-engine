@@ -142,6 +142,7 @@ private:
         std::deque<Part> queue;
         std::uint32_t rate = 0, pitch = 0, size = 0;
         bool interleaved = false;
+        bool silent = false;  // no VAG there: silence of that length
         std::uint32_t cursor = 0;
         bool over = false;
         std::uint64_t copied = 0, part_base = 0;
@@ -164,6 +165,7 @@ private:
     bool bytes(Side& s, std::uint64_t at, void* to, std::size_t n);
     bool open(Side& s, const Part& part);
     std::uint64_t data_at(const Side& s, std::uint32_t byte) const;
+    std::uint32_t start(const Vag& vag, int volume, int pan, int group, bool paused, bool reverb, bool or_silent);  // (`or_silent`: no VAG there, half a second of silence)
     void fill(Side& s, int half);
     void look_ahead(const Side& s);
     void apply(Stream& s);

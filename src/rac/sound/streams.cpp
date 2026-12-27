@@ -160,6 +160,7 @@ bool Streams::open(Side& s, const Part& part) {
     s.rate = be32(h + 0x10);
     s.pitch = static_cast<std::uint32_t>((std::uint64_t{s.rate << 12} * 0x057619f1u) >> 42);  // (rate * 4096 / 48000)
     s.interleaved = rules_.interleaved && h[0x1e] == 2;
+    s.silent = false;
     s.cursor = 0;
     s.part_base = s.copied;
     return true;
@@ -192,7 +193,7 @@ void Streams::fill(Side& s, int half) {
                     break;
                 }
             }
-            if (s.cursor + kBlock > s.size || !bytes(s, data_at(s, s.cursor), block, kBlock)) {
+            if (s.cursor + kBlock > s.size || (!s.silent && !bytes(s, data_at(s, s.cursor), block, kBlock))) {
                 std::memset(block, 0, sizeof block);
                 block[1] = 1;
                 s.over = last = true;
@@ -212,7 +213,7 @@ void Streams::fill(Side& s, int half) {
 }
 
 void Streams::look_ahead(const Side& s) {
-    if (s.over) return;
+    if (s.over || s.silent) return;
     const std::uint64_t ahead = std::max<std::uint64_t>(buffer_, Reader::kPage) * (s.interleaved ? 2 : 1);
     const std::uint32_t left = s.size > s.cursor ? s.size - s.cursor : 0;
     reader_->will_need(data_at(s, s.cursor), std::min<std::uint64_t>(ahead, std::uint64_t{left} * (s.interleaved ? 2 : 1)));
@@ -249,6 +250,10 @@ void Streams::free(Stream& s) {
 }
 
 std::uint32_t Streams::play(const Vag& vag, int volume, int pan, int group, bool paused, bool reverb) {
+    return start(vag, volume, pan, group, paused, reverb, false);
+}
+
+std::uint32_t Streams::start(const Vag& vag, int volume, int pan, int group, bool paused, bool reverb, bool or_silent) {
     const auto slot = std::find_if(streams_.begin(), streams_.end(), [](const Stream& s) { return s.handle == 0; });
     if (slot == streams_.end()) return 0;
     Stream& s = *slot;
@@ -257,8 +262,16 @@ std::uint32_t Streams::play(const Vag& vag, int volume, int pan, int group, bool
     if (vag.right != 0) reader_->will_need(vag.right, kHeader + buffer_);
     s.left = {};
     s.right.reset();
-    if (!open(s.left, {vag.at, 0, vag.loop})) return 0;
-    if (vag.right != 0 || s.left.interleaved) {
+    const bool there = open(s.left, {vag.at, 0, vag.loop});
+    if (!there) {
+        if (!or_silent) return 0;
+        // (as long as a short line, over after once: a game asks whether it started, and how long is left, before it is over)
+        s.left.part = {vag.at, 0, false};
+        s.left.silent = true;
+        s.left.rate = 48000, s.left.pitch = 0x1000;
+        s.left.size = s.left.rate / 2 / 28 * kBlock;
+    }
+    if (there && (vag.right != 0 || s.left.interleaved)) {
         auto r = std::make_unique<Side>();
         if (open(*r, {vag.right != 0 ? vag.right : vag.at, 1, vag.loop})) s.right = std::move(r);
     }
@@ -403,7 +416,8 @@ bool Streams::command(std::uint32_t id, const std::uint32_t* a, std::int32_t& re
             if ((flags & 0x10) != 0) return true;
         }
         const int volume = static_cast<std::int16_t>(a[2] >> 16), pan = static_cast<std::int16_t>(a[3] >> 16);
-        result = static_cast<std::int32_t>(play(vag, volume * 127 >> 10, pan == -1 || pan == -2 ? 0 : pan, static_cast<int>(a[4]), (flags & 1) != 0, (flags & 2) != 0));
+        // (a place without a VAG: a silent stream, not 0, which the games take as "ask again")
+        result = static_cast<std::int32_t>(start(vag, volume * 127 >> 10, pan == -1 || pan == -2 ? 0 : pan, static_cast<int>(a[4]), (flags & 1) != 0, (flags & 2) != 0, true));
         return true;
     }
     case 0x13:

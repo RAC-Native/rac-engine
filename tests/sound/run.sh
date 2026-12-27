@@ -1,6 +1,7 @@
 #!/bin/bash
 # tests/sound/run.sh <engine tree>: the sound player without a game (seconds): voices that nobody hears end as the heard ones; the
-# IOP's mirror (rac3's form) with the game over x1.00 gets 60 vsyncs a second (speed_test.cpp).
+# IOP's mirror (rac3's form) with the game over x1.00 gets 60 vsyncs a second (speed_test.cpp); a line whose place on the disc holds no
+# VAG is a silent one, not asked for again and again (both forms, no_vag_test.cpp).
 # With banks of your own (none is in this repository):
 #   SOUND_BANKS='<files>'     each played heard and unheard: the same answers
 #   SOUND_RAC3=1              by RAC3's driver's rules (Deadlocked's too)
@@ -25,6 +26,12 @@ iop=$E/src/rac/ps2/forms/iop/rac3 snd=$E/src/rac/sound/989snd
 ${CXX:-g++} -std=c++20 -O2 -w -DRAC_PS2_NS=rac3 -I"$here/stub" -I"$W/cfg" -I"$iop" -I"$E/src" -I"$snd" "$here/speed_test.cpp" "$iop"/snd989_iop.cpp \
     "$iop"/snd989_stream.cpp "$snd"/game/sound/989snd/*.cpp "$snd"/game/sound/common/*.cpp -lpthread -o "$W/speed"
 "$W/speed"
+for f in 1 3; do
+    form=$E/src/rac/ps2/forms/iop/rac$f
+    ${CXX:-g++} -std=c++20 -O2 -w -DRAC_PS2_NS=rac$f -DSTREAMS_GAME=$f -I"$here/stub" -I"$W/cfg" -I"$form" -I"$E/src" -I"$snd" "$here/no_vag_test.cpp" \
+        "$form"/snd989_stream.cpp "$snd"/game/sound/989snd/*.cpp "$snd"/game/sound/common/*.cpp -lpthread -o "$W/no_vag"
+    "$W/no_vag" 2> /dev/null
+done
 [ -n "${SOUND_BANKS:-}" ] || exit 0
 [ -z "${SOUND_OTHER:-}" ] || build "$(realpath "$SOUND_OTHER")" other ${rules[@]+"${rules[@]}"} "${other[@]}"
 n=0 bad=0
