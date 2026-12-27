@@ -143,6 +143,10 @@ The world alone on the 890M, the same five levels, 600 frames each, GPU median: 
 the CPU alone: what changed in the level, and the 24 bytes of each thing drawn. A game with a slow main thread calls them on another one,
 after `cull_world`, and hands the result to `draw`, which copies it; a game that does not has the same frame as before.
 
+**What covers from the nearest on, 2026-12-27.** `WorldRenderer::near_first` gives a list another order for the passes that cover, in
+bands of depth, so that a GPU whose time is its pixels' shades less of what ends up hidden. It is for the caller to ask for: a list
+without it is drawn in the groups' order. `tests/scene/run_gpu.sh` has the same picture of as many draws both ways.
+
 **N3, first version, 2026-12-13.** `rac/scene/object_renderer.h`: `cull_objects` chooses a view's objects (its frustum, their
 distances, the near or the far model) and `ObjectRenderer` draws them. The models go to the GPU once; a frame sends each object's
 record (160 bytes: its place, three lights, the ambient one) and its joints once, whatever the number of views. The vertex

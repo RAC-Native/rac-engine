@@ -27,6 +27,8 @@ rises when a game has to change to follow (a header, a knob, a module's contract
   every other device, and last in the class, so the calls of the others stay where they were.
 - **scene**: `WorldRenderer::change` and `prepare`, the CPU's part of `begin_frame` and `draw`, for a game that works a frame out on another
   thread before it draws it; `draw` takes what `prepare` made. Not called, the frame is made as before.
+- **scene**: `WorldRenderer::near_first`, for a GPU whose time is its pixels': a list's opaque things and cutouts drawn from the nearest on
+  (`DrawList::covering`), in bands of depth. A list it was not called on is drawn in the order it had.
 
 ## 0.1.31 (2026-12-27)
 

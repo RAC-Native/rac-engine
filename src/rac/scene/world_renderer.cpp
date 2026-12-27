@@ -231,6 +231,69 @@ void WorldRenderer::prepare(const View& view, const DrawList& list, std::vector<
     if (r.vertices != nullptr && !list.items.empty()) see(r.level, r.places, r.middles, r.wind, view, list, reinterpret_cast<Seen*>(seen.data()));
 }
 
+void WorldRenderer::near_first(const View& view, DrawList& list) const {
+    struct Near {
+        float z;  // its nearest point's depth
+        std::uint32_t at;
+        bool operator<(const Near& o) const { return z != o.z ? z < o.z : at < o.at; }
+    };
+    struct Step {
+        int band;
+        bool terrain;
+        Near by;
+        DrawList::Run run;
+        bool operator<(const Step& o) const { return band != o.band ? band < o.band : terrain != o.terrain ? !terrain : by < o.by; }
+    };
+    static thread_local std::vector<Near> things;
+    static thread_local std::vector<Item> items;
+    static thread_local std::vector<Step> steps;
+    const Impl& r = *p_;
+    list.covering.clear(), list.covering_chunks.clear();
+    steps.clear();
+    if (r.vertices == nullptr) return;
+    const auto band = [](float z) {  // (up to 8, 16, 32 .. 256, and past it)
+        int b = 0;
+        for (float to = 8; b < 6 && z > to; to *= 2) ++b;
+        return b;
+    };
+    for (std::uint32_t n = 0; n < list.groups.size(); ++n) {
+        const Group& g = list.groups[n];
+        if (g.faded) continue;  // (drawn with what mixes)
+        const WorldClass& c = r.level.classes[g.cls];
+        things.clear();
+        for (std::uint32_t i = g.first; i < g.first + g.count; ++i) {
+            const std::uint32_t k = list.items[i].instance;
+            const Vec3& m = r.middles[k];
+            const float z = (m.x - view.eye.x) * view.forward.x + (m.y - view.eye.y) * view.forward.y + (m.z - view.eye.z) * view.forward.z - r.level.instances[k].bounds.radius;
+            things.push_back({z > -1e9f ? std::min(z, 1e9f) : -1e9f, i});  // (what is no number among the first)
+        }
+        if (c.kind == WorldKind::Terrain) {
+            std::sort(things.begin(), things.end());
+            int last = -1;
+            for (const Near& t : things) {
+                const int b = band(t.z);
+                if (b != last) steps.push_back({b, true, {t.z, n}, {n, static_cast<std::uint32_t>(list.covering_chunks.size()), 0}});
+                last = b;
+                ++steps.back().run.count;
+                list.covering_chunks.push_back(t.at);
+            }
+            continue;
+        }
+        bool covers = true;
+        const Mesh::Span& m = r.meshes[c.mesh].part[static_cast<std::size_t>(g.part)];
+        for (std::uint32_t k = m.first; k < m.first + m.count; ++k) covers &= r.ranges[k].surface == Surface::Opaque;
+        if (covers) {
+            std::sort(things.begin(), things.end());
+            items.assign(list.items.begin() + g.first, list.items.begin() + g.first + g.count);
+            for (std::uint32_t i = 0; i < g.count; ++i) list.items[g.first + i] = items[things[i].at - g.first];
+        }
+        const float z = std::min_element(things.begin(), things.end())->z;
+        steps.push_back({band(z), false, {z, n}, {n, 0, 0}});
+    }
+    std::sort(steps.begin(), steps.end());
+    for (const Step& s : steps) list.covering.push_back(s.run);
+}
+
 bool WorldRenderer::draw(const View& view, const DrawList& list, const std::function<bool()>& between, std::span<const std::uint32_t> seen) {
     Impl& r = *p_;
     if (view.cut.on && r.cut == 0) return false;
@@ -329,7 +392,8 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
     for (int pass = 0; pass < 3; ++pass) {
         if (pass == 2) shine();
         if (pass == 2 && between) ok = between();
-        for (const Group& g : list.groups) {
+        // (`chunks`: the terrain's, in an order of their own)
+        const auto group = [&](const Group& g, const std::uint32_t* chunks, std::uint32_t count) {
             const WorldClass& c = r.level.classes[g.cls];
             const bool terrain = c.kind == WorldKind::Terrain;
             const auto part = static_cast<std::size_t>(g.part);
@@ -342,18 +406,28 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
             }
             if (g.part == Part::Far) push.bands[0] = view.eye.x, push.bands[1] = view.eye.y, push.bands[2] = view.eye.z;
             std::memcpy(b.push, &push, sizeof push);
-            const std::uint32_t runs = terrain ? g.count : 1, each = terrain ? 1 : g.count;
+            const std::uint32_t runs = terrain ? count : 1, each = terrain ? 1 : g.count;
             for (std::uint32_t i = 0; i < runs; ++i) {
-                const std::uint32_t mesh = c.mesh + (terrain ? list.items[g.first + i].instance - c.first_instance : 0);
+                const std::uint32_t at = chunks != nullptr ? chunks[i] : g.first + i;
+                const std::uint32_t mesh = c.mesh + (terrain ? list.items[at].instance - c.first_instance : 0);
                 const Mesh::Span& m = r.meshes[mesh].part[part];
                 for (std::uint32_t k = m.first; k < m.first + m.count; ++k) {
                     const Range& a = r.ranges[k];
                     const bool mixed = mixes(g, a), cutout = a.surface == Surface::Cutout;
                     if (g.faded && !mixed) {
-                        if (pass == 2) draw(g, a, g.first + i, each, 1), draw(g, a, g.first + i, each, 2);
-                    } else if (mixed ? pass == 2 : cutout ? pass >= 1 : pass == 0) draw(g, a, g.first + i, each, pass);
+                        if (pass == 2) draw(g, a, at, each, 1), draw(g, a, at, each, 2);
+                    } else if (mixed ? pass == 2 : cutout ? pass >= 1 : pass == 0) draw(g, a, at, each, pass);
                 }
             }
+        };
+        if (pass < 2 && !list.covering.empty()) {
+            for (const DrawList::Run& run : list.covering) {
+                const Group& g = list.groups[run.group];
+                if (r.level.classes[g.cls].kind == WorldKind::Terrain) group(g, list.covering_chunks.data() + run.first, run.count);
+                else group(g, nullptr, g.count);
+            }
+        } else {
+            for (const Group& g : list.groups) group(g, nullptr, g.count);
         }
     }
     return ok;

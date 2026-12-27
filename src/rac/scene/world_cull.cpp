@@ -74,6 +74,8 @@ void cull_world(const WorldLevel& level, const View& view, DrawList& out) {
     static thread_local std::vector<Group> faded;
     out.items.clear();
     out.groups.clear();
+    out.covering.clear();
+    out.covering_chunks.clear();
     out.tested = out.visible = 0;
     faded_items.clear();
     faded.clear();
@@ -150,6 +152,8 @@ void cull_casters(const WorldLevel& level, const View& view, const CastView& map
     static thread_local std::vector<Item> lists[3];
     out.items.clear();
     out.groups.clear();
+    out.covering.clear();
+    out.covering_chunks.clear();
     out.tested = out.visible = 0;
     const Frustum f(view);
     for (std::uint32_t ci = 0; ci < level.classes.size(); ++ci) {

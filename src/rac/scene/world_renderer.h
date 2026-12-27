@@ -182,6 +182,11 @@ public:
     // draw()'s first part, what the GPU is told of each thing of `list`: kSeenWords words each
     static constexpr std::size_t kSeenWords = 6;
     void prepare(const View& view, const DrawList& list, std::vector<std::uint32_t>& seen) const;
+    // For a GPU whose time is its pixels': `list`'s order for what covers (DrawList::covering), from the nearest on, so that what hides the
+    // rest comes first. In bands of depth, in each the things before the ground they stand on. What mixes keeps its order, and where two
+    // surfaces are at the very same depth another one wins. After cull_world and what takes items out of its list (keep_items), before
+    // prepare: a group's items are put in order too, where all of its surfaces cover
+    void near_first(const View& view, DrawList& list) const;
     // What `list` holds (cull_casters') into a map of the sun's: depths alone, nearer is less, inside a rendering without colours
     // (Device::begin_depth, or one joined); `cast`: where the device's table has CastShader's (cast.h). False: out of memory
     bool cast(const CastView& map, const View& view, const DrawList& list, gpu::ShaderId cast);

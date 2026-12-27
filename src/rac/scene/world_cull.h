@@ -33,6 +33,13 @@ struct DrawList {
     std::vector<Item> items;
     std::vector<Group> groups;
     std::uint32_t tested = 0, visible = 0;  // instances
+    // Another order for what covers (WorldRenderer::near_first; empty: the groups' own): a group, or some of a terrain group's chunks
+    struct Run {
+        std::uint32_t group = 0;             // in `groups`
+        std::uint32_t first = 0, count = 0;  // in `covering_chunks`, for the terrain
+    };
+    std::vector<Run> covering;
+    std::vector<std::uint32_t> covering_chunks;  // in `items`
 };
 // `out` is cleared and filled; its memory is kept from frame to frame
 void cull_world(const WorldLevel& level, const View& view, DrawList& out);

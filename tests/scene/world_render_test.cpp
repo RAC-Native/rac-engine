@@ -100,6 +100,7 @@ struct Bench {
     int at = 0;
     SunLight sun;  // (frame, objects: handed to the renderer when it is on)
     bool apart = false;  // (frame: worked out before its slot is waited for, as on another thread)
+    bool near_first = false;  // (frame)
     const gpu::Image* cascades = nullptr;
     std::vector<PointLight> points;
     std::vector<Glow> glows;
@@ -129,6 +130,7 @@ struct Bench {
         seen.clear();
         if (apart) r.change(relit, wind, moved), relit = {}, moved = {};
         cull_world(level, v, list);
+        if (near_first) r.near_first(v, list);
         if (apart) r.prepare(v, list, seen);
         dev.wait_slot(at);
         dev.begin_slot(at);
@@ -377,8 +379,40 @@ void pixels(gpu::Device& dev, bool apart = false) {
     t.frame(r, L.level(), b);
     check(is(t.at_point(b, {0, 0, 15}), 0, 255, 0), "from behind, the other one is in front");
 
-    // the sun in the place of the colours' key light. What faces the view has the normal 0, 0, -1
     const auto picture = [&] { return std::vector<std::uint8_t>(t.back->ptr, t.back->ptr + t.back->size); };
+    for (const View& w : {v, o, b}) {  // what covers from the nearest on: the same picture of as many draws
+        t.frame(r, L.level(), w);
+        const std::vector<std::uint8_t> plain = picture();
+        const std::uint32_t draws = r.stats().draws;
+        t.near_first = true;
+        t.frame(r, L.level(), w);
+        check(same(plain, t.back->ptr, 0) && r.stats().draws == draws && r.stats().not_drawn == 0, "the nearest first: the same picture");
+        t.near_first = false;
+        DrawList l;
+        cull_world(L.level(), w, l);
+        const DrawList was = l;
+        r.near_first(w, l);
+        const auto nearest = [&](const Item& i) {
+            const auto& k = L.instances[i.instance].bounds;
+            return (k.centre.x - w.eye.x) * w.forward.x + (k.centre.y - w.eye.y) * w.forward.y + (k.centre.z - w.eye.z) * w.forward.z - k.radius;
+        };
+        bool ordered = !l.covering.empty();
+        std::size_t whole = 0, chunks = 0;
+        std::vector<int> times(l.groups.size());
+        for (const DrawList::Run& u : l.covering) {
+            ++times[u.group];
+            const Group& g = l.groups[u.group];
+            const bool ground = L.classes[g.cls].kind == WorldKind::Terrain;
+            for (std::uint32_t i = 1; ground && i < u.count; ++i) ordered &= nearest(l.items[l.covering_chunks[u.first + i - 1]]) <= nearest(l.items[l.covering_chunks[u.first + i]]);
+            for (std::uint32_t i = 1; g.cls == 0 && i < g.count; ++i) ordered &= nearest(l.items[g.first + i - 1]) <= nearest(l.items[g.first + i]);
+            whole += ground ? 0 : 1, chunks += ground ? u.count : 0;
+        }
+        for (std::size_t i = 0; i < times.size(); ++i)
+            ordered &= l.groups[i].faded ? times[i] == 0 : L.classes[l.groups[i].cls].kind == WorldKind::Terrain ? times[i] >= 1 : times[i] == 1;
+        check(ordered && whole > 1 && chunks == l.covering_chunks.size() && was.groups == l.groups && compare(was, l).same == was.items.size(), "each group once, its nearest first");
+    }
+
+    // the sun in the place of the colours' key light. What faces the view has the normal 0, 0, -1
     for (const View& w : {v, o, b}) {
         t.sun = {};
         t.frame(r, L.level(), w);
