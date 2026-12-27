@@ -28,8 +28,10 @@ A game that calls none of it is as before: its presents are not even numbered.
 
 How many frames may wait is `FrameQueue`'s (`rac/platform/frame_queue.h`): one of the game's own frames, so 1 at 60 Hz, 2 at 120, 4 at
 240 (no limit, in practice). With 1, a frame's drawing and the GPU's work on it have to fit in the refresh after the wait. When they
-often do not, one more is allowed. The lower limit is tried again at once when the window's size changes, else after 15 s, and four times
-later each time it does not hold for a minute.
+often do not (4 late in 30 frames), one more is allowed. One more, and no further, when 4 are late in 10 s: RAC3 on Veldin with
+`FRAME_QUEUE=1` answered in 33 ms and not 50, but at 59.3 pictures a second, one shown twice every second or two; it stays at 2. The lower
+limit is tried again at once when the window's size changes, else after 15 s, and four times later each time it does not hold for a minute.
+A try costs about 4 late frames.
 
 | variable (with the game's prefix) | |
 |---|---|
@@ -53,6 +55,6 @@ DXGI's frame statistics (`rac/platform/present_statistics.h`); where they tell o
 
 `tests/vk` (`frame_wait`): real frames through `rac::vk` on a 60 Hz display made by the test, three images: from the input to the
 picture shown 49 ms without the wait, 16.5 with it, the same after the swapchain is made again; no wait with V-Sync off; a window that
-shows nothing. `tests/platform` (`frame_queue`): the limit. The Direct3D 12 part is compiled, not run yet.
+shows nothing. `tests/platform` (`frame_queue`): the limit. The Direct3D 12 part was run in RAC3 (above).
 RAC2's own form of it was measured on the laptop above: from the input to the picture 99 ms before and 50 with the wait and the places
 held back, 49 and 16 of them after the present.
