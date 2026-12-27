@@ -43,7 +43,7 @@ modules and who uses them, what is shared and what is not, rendering, sound, mem
 | [audio-output.md](audio-output.md) | The sound between the mirror and the device: Speakers (5.1, 7.1), the high precision mix, the device's queue; how a game takes them |
 | [menu-pointer.md](menu-pointer.md) | The mouse in the games' own menus (`rac::ui`): items, pointer, capture, cursor; rac1 first |
 | [profiler-lanes.md](profiler-lanes.md) | The profiler with lanes (DESIGN 12.8, 12.9) |
-| [gpu-device.md](gpu-device.md) | The GPU device facade (DESIGN 12.2) and its Vulkan device |
+| [gpu-device.md](gpu-device.md) | The GPU device facade (DESIGN 12.2) and its devices: Vulkan, Metal, the Wii U's GX2 (Direct3D 12: [d3d12.md](d3d12.md)) |
 | [d3d12.md](d3d12.md) | Direct3D 12 beside Vulkan on Windows, behind `rac::vk`: how it works, how a game takes it, what is missing |
 | [gs.md](gs.md) | `rac::gs`: the GS replica's GPU core shared by rac2 and Deadlocked |
 | [gs-g6.md](gs-g6.md) | G6: rac2 draws through the GS module (plan) |

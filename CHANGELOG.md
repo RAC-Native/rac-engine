@@ -29,6 +29,9 @@ rises when a game has to change to follow (a header, a knob, a module's contract
   thread before it draws it; `draw` takes what `prepare` made. Not called, the frame is made as before.
 - **scene**: `WorldRenderer::near_first`, for a GPU whose time is its pixels': a list's opaque things and cutouts drawn from the nearest on
   (`DrawList::covering`), in bands of depth. A list it was not called on is drawn in the order it had.
+- **gx2** (new, opt-in): `rac::gpu::Device` on the Wii U's GX2, for the native world renderer: built on CafeOS with
+  `RAC_KNOB_GX2_GPU_DEVICE 1`, its header alone elsewhere. Its shaders: `tools/gx2/gx2_shaders.py`, or `rac_engine_scene_gx2_shaders` in a
+  game's build. `tests/gx2` is a program for the console that looks at its pixels (docs/gpu-device.md, 6d).
 
 ## 0.1.31 (2026-12-27)
 
