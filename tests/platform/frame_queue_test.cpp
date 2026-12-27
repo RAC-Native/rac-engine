@@ -1,7 +1,10 @@
-// The limit of the window's frames in the queue (rac/platform/frame_queue.h) and what a loop asks of its display (frame_wait.h): no
-// window, no display.
+// The limit of the window's frames in the queue (rac/platform/frame_queue.h), what a loop asks of its display (frame_wait.h), and when
+// each present is shown by DXGI's frame statistics (present_statistics.h): no window, no display.
 #include "check.h"
 #include <rac/platform/frame_wait.h>
+#include <rac/platform/present_statistics.h>
+
+#include <cmath>
 
 using namespace rac::platform;
 
@@ -31,6 +34,30 @@ struct Display {
     static void wait_frame(int n) { asked = n, ++waits; }
     static bool time_shown(double) { return false; }
     static void take_shown_times(std::vector<FrameShown>&) {}
+};
+
+// A 60 Hz display that shows present n at refresh n + `queued`, the input read 5 ms before the present, the present 3 ms after a
+// refresh; the statistics asked for after every `every`-th present, their time that of a refresh `off` before the last.
+struct Shown {
+    PresentStatistics statistics;
+    std::vector<FrameShown> out;
+    std::uint32_t n = 0;
+    void presents(int count, int queued, int every, int off, bool vsync = true) {
+        for (int i = 0; i < count; ++i) {
+            ++n;
+            const double at = 5000.0 + n * k60 + 3.0;
+            statistics.presented(n, at - 5.0, at, vsync);
+            if (n % static_cast<std::uint32_t>(every) != 0) continue;
+            // (refresh n is the last: it shows present n - queued)
+            const std::uint32_t sync = n - static_cast<std::uint32_t>(off);
+            statistics.sample({n - static_cast<std::uint32_t>(queued), n, sync, 5000.0 + sync * k60}, out);
+        }
+    }
+    bool all(double present) const {
+        for (const auto& t : out)
+            if (std::fabs(t.present - present) > 0.01 || std::fabs(t.input - present - 5.0) > 0.01) return false;
+        return true;
+    }
 };
 
 }  // namespace
@@ -83,6 +110,23 @@ int main() {
         Display::limits = false;
         w.before_input(true, 60.0, 0.0);
         check(Display::waits == 2 && w.queued() == 0, "no queue to limit: no wait");
+    }
+    {  // the presents' times
+        Shown a, b, c, d, e;
+        a.presents(600, 1, 1, 0);
+        check(a.out.size() == 599 && a.all(k60 - 3.0), "one waits: shown at the next refresh");
+        b.presents(600, 3, 1, 0);
+        check(b.out.size() == 597 && b.all(3.0 * k60 - 3.0), "three wait");
+        c.presents(600, 2, 1, 1);
+        check(c.out.size() >= 595 && c.all(2.0 * k60 - 3.0), "the time of a refresh before the one that showed it");
+        d.presents(600, 2, 3, 0);
+        check(d.out.size() >= 594 && d.all(2.0 * k60 - 3.0), "asked for every third present: the two between them too");
+        e.presents(600, 2, 3, 0, false);
+        check(e.out.size() == 200 && e.all(2.0 * k60 - 3.0), "V-Sync off: only the last shown");
+        a.statistics.reset();
+        a.out.clear(), a.n = 0;
+        a.presents(60, 1, 1, 0);
+        check(a.out.size() == 59 && a.all(k60 - 3.0), "the numbers from the start again");
     }
     return finished("frame_queue");
 }

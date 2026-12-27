@@ -35,8 +35,8 @@ often do not, one more is allowed, and the lower limit is tried again after a mi
 | `LATENCY=1` | every 10 s a `[latency]` line: from the input read to its picture shown, and from the picture's present to it shown. The second is the queue: one refresh or less with nothing waiting, two or more when it is full |
 
 Not in the measure: the press waiting for the frame that reads it (half a frame on average), the pad's way to the host, and what the
-display adds after the driver says that the picture is shown. On Direct3D 12 the times are DXGI's frame statistics (some presents are left
-out).
+display adds after the driver says that the picture is shown. On Direct3D 12 the times are of the refresh that showed the picture, from
+DXGI's frame statistics (`rac/platform/present_statistics.h`); where they tell of no present, a line says what they gave.
 
 ## The games
 
@@ -51,4 +51,5 @@ out).
 
 `tests/vk` (`frame_wait`): real frames through `rac::vk` on a 60 Hz display made by the test, three images: from the input to the
 picture shown 49 ms without the wait, 16.5 with it, the same after the swapchain is made again; no wait with V-Sync off; a window that
-shows nothing. `tests/platform` (`frame_queue`): the limit. The Direct3D 12 part is compiled, not run yet.
+shows nothing. `tests/platform` (`frame_queue`): the limit. The Direct3D 12 part is compiled, not run yet:
+what it gains is not measured. (RAC2's own form of it runs on the laptop, not measured there yet either.)

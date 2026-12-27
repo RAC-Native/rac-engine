@@ -5,6 +5,7 @@
 #include <rac/vk/d3d12/d3d12_host.h>
 #include <rac/core/env.h>
 #include <rac/platform/frame_wait.h>
+#include <rac/platform/present_statistics.h>
 #include <rac/profiler/host_profiler.h>
 
 #include "rac_game_config.h"
@@ -252,12 +253,9 @@ struct Ctx {
     bool present_feedback = false;
     std::vector<UINT> present_pending;
     std::vector<std::chrono::steady_clock::time_point> present_shown;
-    struct Timed {
-        UINT count;
-        double input, at;
-    };
     double timed_input = 0.0;     // (time_shown, for the next present; 0: not timed)
-    std::vector<Timed> timed;     // (the presents timed and not shown yet)
+    platform::PresentStatistics statistics;  // (the presents timed)
+    int untimed = 0;              // (the presents timed since one was shown)
     uint64_t last_gpu_frame = 0;
     // what the device can do
     bool has_rt = false, has_vrs = false;
@@ -1078,6 +1076,7 @@ void resize_swapchain(int w, int h) {
     DXGI_SWAP_CHAIN_DESC1 sd{};
     g->swap->GetDesc1(&sd);
     check_removed(g->swap->ResizeBuffers(kSwapBuffers, static_cast<UINT>(w), static_cast<UINT>(h), g->swap_fmt, sd.Flags), "ResizeBuffers");
+    g->statistics.reset();
     g->swap_w = static_cast<uint32_t>(w);
     g->swap_h = static_cast<uint32_t>(h);
     acquire_backbuffers();
@@ -1665,14 +1664,19 @@ bool time_shown(double input_ms) {
     return true;
 }
 void take_shown_times(std::vector<platform::FrameShown>& out) {
+    if (g == nullptr || g->swap == nullptr) return;
     DXGI_FRAME_STATISTICS st{};
-    if (g == nullptr || g->swap == nullptr || g->timed.empty() || FAILED(g->swap->GetFrameStatistics(&st))) return;
-    // (the statistics are the last shown present's alone: one shown before it, unseen, is left out)
-    const double shown = steady_ms(qpc_time(st.SyncQPCTime));
-    for (const Ctx::Timed& t : g->timed)
-        if (t.count == st.PresentCount) out.push_back({shown - t.input, shown - t.at});
-    std::erase_if(g->timed, [&](const Ctx::Timed& t) { return t.count <= st.PresentCount; });
-    if (g->timed.size() > 64) g->timed.erase(g->timed.begin());
+    const HRESULT hr = g->swap->GetFrameStatistics(&st);
+    const size_t before = out.size();
+    if (SUCCEEDED(hr)) g->statistics.sample({st.PresentCount, st.PresentRefreshCount, st.SyncRefreshCount, steady_ms(qpc_time(st.SyncQPCTime))}, out);
+    else if (hr == DXGI_ERROR_FRAME_STATISTICS_DISJOINT) g->statistics.reset();  // (the first call, a change of the window's mode)
+    if (out.size() != before) g->untimed = 0;
+    else if (++g->untimed == 300) {  // (said once: the [latency] line only tells that there are none)
+        UINT last = 0;
+        g->swap->GetLastPresentCount(&last);
+        std::fprintf(stderr, "[latency] DXGI's frame statistics tell of none of the presents: 0x%08lx, the last shown %u, the last presented %u\n",
+                     static_cast<unsigned long>(hr), st.PresentCount, last);
+    }
 }
 
 static void begin_frame_on(bool view, int win_w, int win_h, float r, float gg, float b, float a) {
@@ -1811,7 +1815,7 @@ void end_frame() {
         UINT count = 0;
         if ((g->present_feedback || g->timed_input > 0.0) && SUCCEEDED(hr) && SUCCEEDED(g->swap->GetLastPresentCount(&count))) {
             if (g->present_feedback) g->present_pending.push_back(count);
-            if (g->timed_input > 0.0) g->timed.push_back({count, g->timed_input, presented_at});
+            if (g->timed_input > 0.0) g->statistics.presented(count, g->timed_input, presented_at, sync);
         }
         g->timed_input = 0.0;
     }
