@@ -5,10 +5,25 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
-## Next
+## 0.1.32 (2026-12-27)
 
-- **platform**, **vk** (opt-in): with V-Sync on the loop may wait for the display before it reads the input, with no more than one of the
-  game's frames in the queue (docs/input-delay.md). A 60 Hz display showed each picture several refreshes late: in RAC2, on a laptop, 133 ms from the
+With V-Sync on, less delay from the input to its picture; a question after a crash in place of a silent OpenGL; shared screens as good as
+both sides choose, and one game chat for the games; what RAC2's levels showed against the game's own picture. What a game has to call is opt-in.
+
+**Moving a game from 0.1.31**: set `RAC_GAME_ENGINE_VERSION` and the `engine/` submodule to the new tag together; nothing a game calls
+today is renamed or removed. From 0.1.29, do what 0.1.31 below asks too.
+
+**Known, not settled in this release**: in full screen at 3840x2400 on Vulkan the wait for the display (platform, below) does not help yet;
+the delay there is 0.1.31's.
+
+- **scene**, **level**: what drawing RAC2's levels showed against the game's own picture. Triangles the near plane cuts have their colours
+  and fog across the thing, not straight across the screen; ties that add their picture to what is behind (`Surface::Add`), and those whose
+  second picture takes the first's place (`ShineRange::replaces`); shrubs the game moves are followed and those it hides are not drawn; a
+  chunk the near plane or the drawing area cuts is drawn in detail 0, also among what casts. RAC2 is the only game whose picture can
+  change today. Level 14's floor is still up to 18 of 255 too dark.
+- **gs**: `Hooks::scene_z`, the Z a scene's projection gives, for what the EE draws in 3D with it.
+- **platform**, **vk** (opt-in): with V-Sync on the loop may wait for the display before it reads the input, with as few of the
+  game's frames in the queue as keep it smooth: 1 or 2 at 60 Hz (docs/input-delay.md). A 60 Hz display showed each picture several refreshes late: in RAC2, on a laptop, 133 ms from the
   input to its picture, 50 with this (Direct3D 12: 99 and 50). New `rac/platform/frame_wait.h` (`FrameWait`), `frame_queue.h`, `present_statistics.h`,
   `queue_places.h`, `rac/vk/frame_wait_display.h`; `rac::vk` has
   `limits_queue`, `wait_frame`, `time_shown`, `take_shown_times`. A game that calls none of it presents as before. RAC1's Metal backend
