@@ -19,7 +19,7 @@
 namespace rac::screen {
 
 inline constexpr int kBlock = 16;
-inline constexpr int kMaxWidth = 960, kMaxHeight = 544;  // (a decoder takes no larger picture)
+inline constexpr int kMaxWidth = 1920, kMaxHeight = 1088, kMaxArea = 1280 * 736;  // (a decoder takes no larger picture)
 inline constexpr size_t kPacketSize = 980;               // a packet's bytes at most (a net message holds it with its own header)
 inline constexpr int kSteps = 40;                        // quantiser steps, 0 the finest
 

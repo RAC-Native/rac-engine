@@ -7,6 +7,28 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 
 ## Next
 
+- **platform**, **vk** (opt-in): with V-Sync on the loop may wait for the display before it reads the input, with no more than one of the
+  game's frames in the queue (docs/input-delay.md). A 60 Hz display showed each picture several refreshes late: in RAC2, on a laptop, 133 ms from the
+  input to its picture, 50 with this (Direct3D 12: 99 and 50). New `rac/platform/frame_wait.h` (`FrameWait`), `frame_queue.h`, `present_statistics.h`,
+  `queue_places.h`, `rac/vk/frame_wait_display.h`; `rac::vk` has
+  `limits_queue`, `wait_frame`, `time_shown`, `take_shown_times`. A game that calls none of it presents as before. RAC1's Metal backend
+  (`RAC_GAME_VK_APPLE_SOURCES`) defines those four when RAC1 takes it.
+- **crash**, **safe_start** (new, opt-in): after a crash the next start asks whether to start normally or in safe mode, in place of
+  `vk_safety`'s silent OpenGL at every start (docs/crash-reports.md, "The next start"). `crash::last_run()` tells a crash from a normal end:
+  Alt+F4, the window's X and a log off are normal, also while loading. A game that calls neither is unchanged. RAC1 and RAC3 move to it in
+  their own PRs; `vk_safety` stays until both have, then goes. RAC2 and Deadlocked never had `vk_safety`.
+- **crash**: on Windows the crash message closes by its X, Escape and Alt+F4 too: it is an OK and Cancel box, as a Yes and No one takes none of
+  them.
+- **glyphs**: `Face::length` and `Face::write`, a line of free text in the games' lettering.
+- **net**, **screen**: who shares a screen and who watches it choose how good it is (docs/screen-share.md, "Quality"): from 320x180 at 15
+  pictures a second to 1280x720 at 30, or 60, and *Automatic*, which follows the size it is shown at, the line and the processor. It was
+  480x270 at 15. Through the relay it is 480x270 at 10 at most, inside the same 384 kbit/s for everybody. `ScreenShare::share_as`,
+  `watch_as`, `shown`, `upload_limit`, `sending`, `coming`; pictures are decoded on a thread of their own. A member with 0.1.29 plays, shares and
+  watches as it did. A game reads the screen at the size `ScreenFeed::size` says and asks `claim` where it asked `due`; the old way
+  still works, no better than before.
+- **ui**: the game chat (`rac/ui/game_chat.h`, docs/game-chat.md), for every game: the players as tiles beside the game with their screens in
+  them, one of them large, the choices and the settings line; and `rac/screen/place_vk.h`, `place_gl.h`, which put the finished picture in a part
+  of the screen. It is in the `net` module; a game that does not use it is unchanged.
 - **ps2, the Wii U** (group `ee_memory`): `RAC_KNOB_EE_DIRECT_BASE`, the EE's RAM and scratchpad at a fixed place of the host's address
   space: an access is one load or store, nothing tested (docs/a5.md, "The direct form"). The game's port gives the memory and the handler of
   the processor's faults, and code under a journal says what it is about to write (`ee_journal_note`: nothing in every other form). 0, or

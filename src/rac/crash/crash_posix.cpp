@@ -19,6 +19,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <pwd.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
@@ -387,6 +388,55 @@ void os_stack_here() {
     Line().text("Call stack:").end();
     frames(0, 0);
 }
+
+// ---- this run's file (last_run.cpp) ----
+
+namespace {
+int g_run = -1;
+char g_run_path[2048];
+
+void on_end(int sig) {
+    const int saved = errno;
+    run_closed();
+    std::signal(sig, SIG_DFL);
+    raise(sig);  // (held back while this handler runs: it ends the process when it returns)
+    errno = saved;
+}
+}  // namespace
+
+bool os_run_open(const std::filesystem::path& path) {
+    if (path.native().size() >= sizeof g_run_path) return false;
+    std::snprintf(g_run_path, sizeof g_run_path, "%s", path.c_str());
+    g_run = open(g_run_path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (g_run < 0) return false;
+    flock(g_run, LOCK_EX | LOCK_NB);
+    return true;
+}
+void os_run_write(const char* word, std::size_t n) {
+    if (g_run >= 0 && pwrite(g_run, word, n, 0) < 0) return;  // (a full disk: the run is not noted)
+}
+void os_run_remove() { unlink(g_run_path); }
+bool os_run_take(const std::filesystem::path& path, std::string* word) {
+    const int fd = open(path.c_str(), O_RDWR | O_CLOEXEC);
+    if (fd < 0) return false;
+    const bool runs = flock(fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK;
+    char b[32];
+    const ssize_t n = runs ? 0 : pread(fd, b, sizeof b, 0);
+    if (n > 0) word->assign(b, static_cast<std::size_t>(n));
+    close(fd);
+    return !runs;
+}
+void os_run_end_hooks() {
+    for (const int sig : {SIGTERM, SIGINT, SIGHUP}) {
+        struct sigaction was {};
+        if (sigaction(sig, nullptr, &was) != 0 || (was.sa_flags & SA_SIGINFO) != 0 || was.sa_handler != SIG_DFL) continue;  // (ignored, as under nohup, or the game's)
+        struct sigaction sa {};
+        sa.sa_handler = on_end;
+        sigemptyset(&sa.sa_mask);
+        sigaction(sig, &sa, nullptr);
+    }
+}
+std::uint64_t os_process_id() { return static_cast<std::uint64_t>(getpid()); }
 
 void os_install() {
     const passwd* pw = getpwuid(getuid());

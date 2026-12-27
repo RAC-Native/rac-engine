@@ -45,6 +45,7 @@ modules and who uses them, what is shared and what is not, rendering, sound, mem
 | [profiler-lanes.md](profiler-lanes.md) | The profiler with lanes (DESIGN 12.8, 12.9) |
 | [gpu-device.md](gpu-device.md) | The GPU device facade (DESIGN 12.2) and its devices: Vulkan, Metal, the Wii U's GX2 (Direct3D 12: [d3d12.md](d3d12.md)) |
 | [d3d12.md](d3d12.md) | Direct3D 12 beside Vulkan on Windows, behind `rac::vk`: how it works, how a game takes it, what is missing |
+| [input-delay.md](input-delay.md) | The delay from the pad to the screen with V-Sync on: the queue in front of the display, the wait before the input (`rac::platform::FrameWait`), how a game takes it and measures it |
 | [gs.md](gs.md) | `rac::gs`: the GS replica's GPU core shared by rac2 and Deadlocked |
 | [gs-g6.md](gs-g6.md) | G6: rac2 draws through the GS module (plan) |
 | [world.md](world.md) | The shared world (module `world`): the facts kept across levels and players, phase 1 |
@@ -52,7 +53,7 @@ modules and who uses them, what is shared and what is not, rendering, sound, mem
 | [water.md](water.md) | Water that reacts (`rac::water`, `rac/look/water_glsl.h`): waves around the view from what moves in the water, how a game takes it |
 | [gs-paused-frames.md](gs-paused-frames.md) | The GS core keeping a paused frame at render resolution, for the host menus |
 | [pad-choose.md](pad-choose.md) | Choosing which gamepad plays (`rac::pad::Chooser`): the module and how each game hooks it up |
-| [crash-reports.md](crash-reports.md) | What the player is told when a game crashes (`rac::crash`): the report, the message, how a game takes it |
+| [crash-reports.md](crash-reports.md) | What the player is told when a game crashes (`rac::crash`): the report, the message, how a game takes it; the next start's question, safe mode (`rac::safe_start`) |
 | [deadlocked.md](deadlocked.md) | Deadlocked on the engine: the attachment plan |
 
 **Online play (`rac::net`):**

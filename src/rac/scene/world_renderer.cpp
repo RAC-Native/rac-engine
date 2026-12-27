@@ -63,6 +63,7 @@ struct WorldRenderer::Impl {
     std::vector<Placement> places;  // the level's, and where the game moved some of them since
     std::vector<Vec3> middles;      // their bounds'
     std::vector<Range> ranges;
+    bool adds = false;  // (a range of Surface::Add)
     std::vector<Mesh> meshes;
     std::vector<Texture> textures;
     std::vector<ShineRange> shine_ranges;
@@ -124,6 +125,7 @@ bool WorldRenderer::load(const WorldLevel& level, const WorldMeshes& m, std::str
     r.level = level;
     r.colours.assign(m.colours.begin(), m.colours.end());
     r.ranges.assign(m.ranges.begin(), m.ranges.end());
+    r.adds = std::any_of(r.ranges.begin(), r.ranges.end(), [](const Range& a) { return a.surface == Surface::Add; });
     r.meshes.assign(m.meshes.begin(), m.meshes.end());
     r.textures.assign(m.textures.begin(), m.textures.end());
     r.vertices = r.make(gpu::BufferKind::Storage, m.vertices);
@@ -354,10 +356,10 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
     const bool stills = !r.still_ranges.empty() && !lit && !view.cut.on;
     const auto draw = [&](const Group& g, std::uint32_t range, std::uint32_t first, std::uint32_t count, int pass) {
         const Range& a = r.ranges[range];
-        const bool mixed = mixes(g, a), fringe = !mixed && pass == 2;
+        const bool adds = a.surface == Surface::Add, mixed = mixes(g, a), fringe = !mixed && !adds && pass == 2;
         const bool blend = mixed || g.faded || a.surface == Surface::Cutout;
         gpu::PipeKey k;
-        const bool terrain = r.level.classes[g.cls].kind == WorldKind::Terrain, whole = mixed || (a.surface == Surface::Opaque && !g.faded);
+        const bool terrain = r.level.classes[g.cls].kind == WorldKind::Terrain, whole = mixed || adds || (a.surface == Surface::Opaque && !g.faded);
         if (lit) {
             k.vs = r.lit + (terrain ? kLitTerrainVert : g.part == Part::Far ? kLitStandInVert : kLitWorldVert);
             k.fs = r.lit + (whole ? kLitWorldFrag : fringe ? kLitWorldFringeFrag : kLitWorldCutoutFrag);
@@ -376,9 +378,12 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
         }
         b.buffers[0] = terrain ? r.terrain : still ? r.still_vertices : r.vertices;
         k.depth_test = depth_test_of(view);
-        k.depth_write = !mixed && !fringe;
+        k.depth_write = !mixed && !fringe && !(adds && !a.hides);
         k.cull = a.two_sided ? 0 : back;
-        if (blend) mix_by_alpha(k, view);
+        if (adds) k.blend = 1, k.src = 1, k.dst = 1, k.src_a = 0, k.dst_a = 1;
+        else if (blend) mix_by_alpha(k, view);
+        const float much = !adds ? push.fog_colour[3] : a.adds < 0 ? -16.0f : -a.adds;  // (as world.frag reads it)
+        std::memcpy(b.push + offsetof(ViewPush, fog_colour) + 3 * sizeof(float), &much, sizeof much);
         const Texture& t = r.textures[a.texture];
         b.texture = t.image;
         b.sampler = t.sampler;
@@ -416,7 +421,7 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
                 k.vs = r.shine + kShineVert, k.fs = r.shine + kShineFrag;
                 k.depth_test = depth_test_of(view);
                 k.cull = a.two_sided ? 0 : back;
-                k.blend = 1, k.src = 1, k.dst = 1;
+                k.blend = 1, k.src = 1, k.dst = a.replaces ? 0 : 1;
                 k.src_a = 0, k.dst_a = 1;
                 s_b.texture = r.textures[a.texture].image, s_b.sampler = r.textures[a.texture].sampler;
                 s_b.frame = r.textures[a.picture].image, s_b.frame_sampler = r.textures[a.picture].sampler;
@@ -429,9 +434,11 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
             }
         }
     };
-    // what covers first (the opaque ones, then the cutouts), then what mixes (the cutouts' other pixels too)
+    // what covers first (the opaque ones, then the cutouts), then what adds, then what mixes (the cutouts' other pixels too)
     bool ok = true;
-    for (int pass = 0; pass < 3; ++pass) {
+    constexpr int kAdds = 3;
+    for (const int pass : {0, 1, kAdds, 2}) {
+        if (pass == kAdds && !r.adds) continue;
         if (pass == 2) shine();
         if (pass == 2 && between) ok = between();
         // (`chunks`: the terrain's, in an order of their own)
@@ -455,9 +462,11 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
                 for (std::uint32_t k = m.first; k < m.first + m.count; ++k) {
                     const Range& a = r.ranges[k];
                     const bool mixed = mixes(g, a), cutout = a.surface == Surface::Cutout;
-                    if (g.faded && !mixed) {
+                    if (a.surface == Surface::Add) {
+                        if (pass == kAdds) draw(g, k, at, each, pass);
+                    } else if (g.faded && !mixed) {
                         if (pass == 2) draw(g, k, at, each, 1), draw(g, k, at, each, 2);
-                    } else if (mixed ? pass == 2 : cutout ? pass >= 1 : pass == 0) draw(g, k, at, each, pass);
+                    } else if (mixed ? pass == 2 : cutout ? pass == 1 || pass == 2 : pass == 0) draw(g, k, at, each, pass);
                 }
             }
         };

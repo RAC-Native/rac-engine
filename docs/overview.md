@@ -61,7 +61,7 @@ point downwards only; `core` is every module's.
 | `pad` | rumble, the DualSense's output report and Bluetooth input (`net` adds the players' light bars) | | yes | | yes | |
 | `profiler` | the frame profiler, the sampling profiler, the stall dump, with the game's zones | | yes | yes | yes | |
 | `jobs` | the job pool | | yes | | yes | |
-| `vk_safety`, `vk` | the Vulkan safety net (fall back to OpenGL after a failed run); the Vulkan device context (instance, device, swapchain, frames, GPU choice), optionally with Direct3D 12 beside it on Windows ([d3d12.md](d3d12.md)) | | yes | | yes | |
+| `vk_safety`, `vk` | the Vulkan safety net (fall back to OpenGL after a failed run), superseded by `safe_start` ([crash-reports.md](crash-reports.md)) and removed once RAC1 and RAC3 have moved; the Vulkan device context (instance, device, swapchain, frames, GPU choice), optionally with Direct3D 12 beside it on Windows ([d3d12.md](d3d12.md)) | | yes | | yes | |
 | `vk_gpu_device`, `mtl`, `d3d12_gpu_device` | `rac::gpu::Device` (the GPU device facade, [gpu-device.md](gpu-device.md)) on Vulkan, on Metal and on Direct3D 12 ([d3d12.md](d3d12.md), section 6) | yes | | optional | | |
 | `gx2` | the same on the Wii U's GX2, for the native world renderer ([gpu-device.md](gpu-device.md), section 6d) | yes | its Wii U port | | | |
 | `verify` | the behaviour trace's file, the bridge guard's core | | yes | | yes | |

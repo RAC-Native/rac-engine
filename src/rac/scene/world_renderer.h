@@ -45,6 +45,7 @@ enum class Surface : std::uint8_t {
     Opaque,
     Cutout,  // its texture's opaque pixels cover, the others are only mixed with what is behind (WorldMeshes::cutout)
     Blend,   // mixed with what is behind, drawn after the others
+    Add,     // Range::adds of its light added to what covers behind it; Range::hides (the world's alone)
 };
 // Triangles of one mesh drawn with one state: every texture of one size is a layer of one array, so a mesh has few of them
 struct Range {
@@ -53,6 +54,8 @@ struct Range {
     std::uint16_t texture = 0;  // in WorldMeshes::textures
     Surface surface = Surface::Opaque;
     bool two_sided = true;
+    float adds = 1;  // (Surface::Add; under 0: as much as its alpha says)
+    bool hides = true;  // (Surface::Add: what is drawn after it and is farther stays unseen)
 };
 // Some of a range's triangles, or others in their place (its plainer shapes', world_steps.h)
 struct IndexRange {
@@ -92,6 +95,7 @@ struct ShineRange {
     bool two_sided = true;
     float even = -1;                  // how much is added; under 0: by the alpha
     float scale = 0.3f, offset = 0.5f;  // (Facing, Normals)
+    bool replaces = false;            // put in place of the thing's own light, not added to it
 };
 // A far shrub's picture (Part::Far of its mesh): its vertices' x goes away from the eye, y across, z up (the world's z), from the
 // instance's place. All its colours are one

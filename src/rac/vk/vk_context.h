@@ -20,6 +20,10 @@
 struct GLFWwindow;
 struct ImDrawData;
 
+namespace rac::platform {
+struct FrameShown;  // (rac/platform/frame_wait.h)
+}
+
 namespace rac::vk {
 
 constexpr uint32_t kFramesInFlight = 2;

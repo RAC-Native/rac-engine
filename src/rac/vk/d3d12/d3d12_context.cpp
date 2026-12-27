@@ -4,6 +4,9 @@
 #include <rac/vk/d3d12/d3d12_internal.h>
 #include <rac/vk/d3d12/d3d12_host.h>
 #include <rac/core/env.h>
+#include <rac/platform/frame_wait.h>
+#include <rac/platform/present_statistics.h>
+#include <rac/platform/queue_places.h>
 #include <rac/profiler/host_profiler.h>
 
 #include "rac_game_config.h"
@@ -167,6 +170,8 @@ struct Ctx {
 
     IDXGISwapChain3* swap = nullptr;
     HANDLE swap_wait = nullptr;
+    platform::QueuePlaces places;  // (its count)
+    bool swap_waited = false;   // (wait_queue: this frame's wait done)
     uint32_t swap_w = 0, swap_h = 0;
     ID3D12Resource* backbuf[kSwapBuffers] = {};
     int bb_rtv[kSwapBuffers] = {-1, -1, -1};
@@ -249,6 +254,9 @@ struct Ctx {
     bool present_feedback = false;
     std::vector<UINT> present_pending;
     std::vector<std::chrono::steady_clock::time_point> present_shown;
+    double timed_input = 0.0;     // (time_shown, for the next present; 0: not timed)
+    platform::PresentStatistics statistics;  // (the presents timed)
+    int untimed = 0;              // (the presents timed since one was shown)
     uint64_t last_gpu_frame = 0;
     // what the device can do
     bool has_rt = false, has_vrs = false;
@@ -1054,7 +1062,10 @@ bool create_swapchain(int w, int h) {
     sc1->QueryInterface(IID_PPV_ARGS(&g->swap));
     sc1->Release();
     g->factory->MakeWindowAssociation(g->hwnd, DXGI_MWA_NO_ALT_ENTER);
+    UINT most = 1;  // (a waitable swapchain's own)
     g->swap->SetMaximumFrameLatency(kFramesInFlight);
+    g->swap->GetMaximumFrameLatency(&most);
+    g->places.start(static_cast<int>(most));
     g->swap_wait = g->swap->GetFrameLatencyWaitableObject();
     g->swap_w = static_cast<uint32_t>(w);
     g->swap_h = static_cast<uint32_t>(h);
@@ -1068,6 +1079,7 @@ void resize_swapchain(int w, int h) {
     DXGI_SWAP_CHAIN_DESC1 sd{};
     g->swap->GetDesc1(&sd);
     check_removed(g->swap->ResizeBuffers(kSwapBuffers, static_cast<UINT>(w), static_cast<UINT>(h), g->swap_fmt, sd.Flags), "ResizeBuffers");
+    g->statistics.reset();
     g->swap_w = static_cast<uint32_t>(w);
     g->swap_h = static_cast<uint32_t>(h);
     acquire_backbuffers();
@@ -1601,8 +1613,15 @@ double last_fence_wait_ms() { return g != nullptr ? g->last_fence_ms : 0.0; }
 void set_force_fifo(bool on) {
     if (g != nullptr) g->force_fifo = on;
 }
+// (QPC, the steady clock's own on Windows)
+static std::chrono::steady_clock::time_point qpc_time(LARGE_INTEGER t) {
+    LARGE_INTEGER f{};
+    QueryPerformanceFrequency(&f);
+    return std::chrono::steady_clock::time_point(std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+        std::chrono::duration<double>(static_cast<double>(t.QuadPart) / static_cast<double>(f.QuadPart))));
+}
 // The presents' feedback (the frame extrapolation's): each present's number (IDXGISwapChain::GetLastPresentCount after it), and
-// from DXGI's frame statistics the last one shown and the vblank's time (QPC, the steady clock's own on Windows) when it was
+// from DXGI's frame statistics the last one shown and the vblank's time when it was
 bool present_feedback_supported() { return g != nullptr && g->swap != nullptr; }
 void set_present_feedback(bool on) {
     if (g == nullptr) return;
@@ -1613,10 +1632,7 @@ void poll_presents() {
     if (g == nullptr || !g->present_feedback || g->swap == nullptr || g->present_pending.empty()) return;
     DXGI_FRAME_STATISTICS st{};
     if (FAILED(g->swap->GetFrameStatistics(&st))) return;  // (none yet, or disjoint: asked again next time)
-    LARGE_INTEGER f{};
-    QueryPerformanceFrequency(&f);
-    const auto shown = std::chrono::steady_clock::time_point(std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-        std::chrono::duration<double>(static_cast<double>(st.SyncQPCTime.QuadPart) / static_cast<double>(f.QuadPart))));
+    const auto shown = qpc_time(st.SyncQPCTime);
     size_t done = 0;
     while (done < g->present_pending.size() && g->present_pending[done] <= st.PresentCount) {
         g->present_shown.push_back(shown);
@@ -1629,6 +1645,40 @@ void take_present_times(std::vector<std::chrono::steady_clock::time_point>& out)
     if (g == nullptr) return;
     out.insert(out.end(), g->present_shown.begin(), g->present_shown.end());
     g->present_shown.clear();
+}
+
+// The wait for the queue in front of the display, once for each present: fewer than `max_queued` left to show
+static void wait_queue(int max_queued, DWORD give_up_ms) {
+    if (g->swap_wait == nullptr || g->swap_waited) return;
+    g->places.wait(max_queued, [&] { return WaitForSingleObjectEx(g->swap_wait, give_up_ms, FALSE) == WAIT_OBJECT_0; });
+    g->swap_waited = true;
+}
+bool limits_queue() { return g != nullptr && g->swap_wait != nullptr && (g->vsync || g->force_fifo); }
+void wait_frame(int max_queued) {
+    if (!limits_queue() || g->in_frame) return;
+    RAC_PROF_ZONE(kPresent);
+    wait_queue(max_queued, 100);  // (100 ms: a window that shows nothing)
+}
+static double steady_ms(std::chrono::steady_clock::time_point t) { return std::chrono::duration<double, std::milli>(t.time_since_epoch()).count(); }
+bool time_shown(double input_ms) {
+    if (g == nullptr || g->swap == nullptr) return false;
+    g->timed_input = input_ms;
+    return true;
+}
+void take_shown_times(std::vector<platform::FrameShown>& out) {
+    if (g == nullptr || g->swap == nullptr) return;
+    DXGI_FRAME_STATISTICS st{};
+    const HRESULT hr = g->swap->GetFrameStatistics(&st);
+    const size_t before = out.size();
+    if (SUCCEEDED(hr)) g->statistics.sample({st.PresentCount, st.PresentRefreshCount, st.SyncRefreshCount, steady_ms(qpc_time(st.SyncQPCTime))}, out);
+    else if (hr == DXGI_ERROR_FRAME_STATISTICS_DISJOINT) g->statistics.reset();  // (the first call, a change of the window's mode)
+    if (out.size() != before) g->untimed = 0;
+    else if (++g->untimed == 300) {  // (said once: the [latency] line only tells that there are none)
+        UINT last = 0;
+        g->swap->GetLastPresentCount(&last);
+        std::fprintf(stderr, "[latency] DXGI's frame statistics tell of none of the presents: 0x%08lx, the last shown %u, the last presented %u\n",
+                     static_cast<unsigned long>(hr), st.PresentCount, last);
+    }
 }
 
 static void begin_frame_on(bool view, int win_w, int win_h, float r, float gg, float b, float a) {
@@ -1645,7 +1695,7 @@ static void begin_frame_on(bool view, int win_w, int win_h, float r, float gg, f
     {
         RAC_PROF_ZONE(kPresent);
         const auto t0 = std::chrono::steady_clock::now();
-        if (!view && g->swap_wait != nullptr) WaitForSingleObjectEx(g->swap_wait, 1000, TRUE);
+        if (!view) wait_queue(kFramesInFlight, 1000);
         wait_value(f.value);
         g->last_fence_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     }
@@ -1760,10 +1810,17 @@ void end_frame() {
     g->spill = nullptr;
     if (shown) {
         const bool sync = g->vsync || g->force_fifo;
+        const double presented_at = steady_ms(std::chrono::steady_clock::now());
+        g->swap_waited = false;
+        g->places.presented();
         const HRESULT hr = g->swap->Present(sync ? 1 : 0, !sync && g->tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
         check_removed(hr, "Present");
         UINT count = 0;
-        if (g->present_feedback && SUCCEEDED(hr) && SUCCEEDED(g->swap->GetLastPresentCount(&count))) g->present_pending.push_back(count);
+        if ((g->present_feedback || g->timed_input > 0.0) && SUCCEEDED(hr) && SUCCEEDED(g->swap->GetLastPresentCount(&count))) {
+            if (g->present_feedback) g->present_pending.push_back(count);
+            if (g->timed_input > 0.0) g->statistics.presented(count, g->timed_input, presented_at, sync);
+        }
+        g->timed_input = 0.0;
     }
     g->frames[g->frame_idx].value = signal();
     if (g->frame_num == 120 && fake_failure("lost")) check_removed(DXGI_ERROR_DEVICE_REMOVED, RAC_ENV("D3D12_FAIL") "=lost, a test");

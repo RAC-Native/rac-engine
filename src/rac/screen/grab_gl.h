@@ -4,7 +4,7 @@
 // that before.
 //
 //   GlGrab grab;                                             // on the thread with the context:
-//   if (screens->due(now)) grab.take(framebuffer, x, y, w, h);
+//   if (screens->size(w, h, tw, th) && grab.free_slot() && screens->claim(now)) grab.take(framebuffer, x, y, w, h, tw, th);
 //   grab.read([&](const uint8_t* px, int w, int h, int stride, bool bgra) { screens->give(px, w, h, stride, now, bgra, true); });
 #include <cstdint>
 
@@ -16,7 +16,7 @@ public:
 
     // the part of a framebuffer (0: the window's) at (x, y), w x h: the first row the bottom one. The framebuffer bindings and the
     // scissor are put back. false: the last ones are still on their way
-    bool take(GLuint framebuffer, int x, int y, int w, int h) {
+    bool take(GLuint framebuffer, int x, int y, int w, int h, int to_w = 0, int to_h = 0) {
         if (w < 16 || h < 16) return false;
         Slot& s = slots_[next_];
         if (s.fence != nullptr) return false;
@@ -29,9 +29,12 @@ public:
         if (scissor) glDisable(GL_SCISSOR_TEST);
         GLuint from = framebuffer;
         int steps = 0, tw = w, th = h;
+        const int least = to_h > 0 ? to_h : kGrabHeight;
+        const auto more = [&] { return th / 2 >= least || (to_h > 0 && (tw != to_w || th != to_h)); };
         do {
             const int fx = steps == 0 ? x : 0, fy = steps == 0 ? y : 0, fw = tw, fh = th;
-            if (th / 2 >= kGrabHeight) tw /= 2, th /= 2;
+            if (th / 2 >= least && steps + 1 < kMostSteps) tw /= 2, th /= 2;
+            else if (to_h > 0) tw = to_w, th = to_h;
             Small& to = small_[steps];
             if (to.fbo == 0) glGenFramebuffers(1, &to.fbo), glGenRenderbuffers(1, &to.colour);
             glBindFramebuffer(GL_READ_FRAMEBUFFER, from);
@@ -48,7 +51,7 @@ public:
             glBlitFramebuffer(fx, fy, fx + fw, fy + fh, 0, 0, tw, th, GL_COLOR_BUFFER_BIT, GL_LINEAR);
             from = to.fbo;
             ++steps;
-        } while (th / 2 >= kGrabHeight && steps < kMostSteps);
+        } while (more() && steps < kMostSteps);
         if (s.buffer == 0) glGenBuffers(1, &s.buffer);
         glBindBuffer(GL_PIXEL_PACK_BUFFER, s.buffer);
         const GLsizeiptr bytes = static_cast<GLsizeiptr>(tw) * th * 4;
@@ -66,6 +69,8 @@ public:
         if (scissor) glEnable(GL_SCISSOR_TEST);
         return s.fence != nullptr;
     }
+
+    bool free_slot() const { return slots_[next_].fence == nullptr; }  // take() has room for another
 
     // the oldest picture taken, once the GPU is past it
     template <class Give>

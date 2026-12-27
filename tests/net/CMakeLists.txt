@@ -36,11 +36,19 @@ set(RAC_GAME_MODULES net world)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../.. engine)
 
 enable_testing()
-foreach(t wire protocol crypto endpoint udp session lockstep relay lan dedicated rollback punch lobby progress rooms presence pad_record pad_latency state_sync state_pack coop consent activity directory start_gate text_pad game_lobby chat chat_archive screen_codec screen_windows screen_share mp_ui world)
+foreach(t wire protocol crypto endpoint udp session lockstep relay lan dedicated rollback punch lobby progress rooms presence pad_record pad_latency state_sync state_pack coop consent activity directory start_gate text_pad game_lobby chat chat_archive screen_codec screen_windows mp_ui game_chat world)
     add_executable(net_${t} test_${t}.cpp)
     target_link_libraries(net_${t} PRIVATE rac::net rac::world)
     target_include_directories(net_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
     add_test(NAME net_${t} COMMAND net_${t})
+endforeach()
+
+# (a part each: their seconds are the coder's real work on pictures up to 1280x720)
+add_executable(net_screen_share test_screen_share.cpp)
+target_link_libraries(net_screen_share PRIVATE rac::net)
+target_include_directories(net_screen_share PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
+foreach(t share relay hostile often quality lines loss relay_quality first old)
+    add_test(NAME net_screen_share_${t} COMMAND net_screen_share ${t})
 endforeach()
 
 # made-up datagrams, messages, state blocks and texts against every reader (fuzz_readers.cpp). -DFUZZ=ON with clang++: the same

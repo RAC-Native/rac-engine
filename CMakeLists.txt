@@ -56,6 +56,7 @@ set(RAC_ENGINE_MODULES
     core      # env lookup with the game's prefix, the description: the one module every other may use
     platform  # stage A1 (the OS: coroutine, files, folders, processes, threads)
     crash     # what the player is told when the game crashes: a report in a file and a message (docs/crash-reports.md; opt-in, below)
+    safe_start # the question after a run that did not end properly, and safe mode (docs/crash-reports.md; opt-in, below)
     io        # stage A1 (mapped files, byte reader)
     games     # the other games on this computer: their folders, discs, memory cards (docs/other-games.md; opt-in, below)
     audio     # stage A1 (the limiter)
@@ -111,6 +112,8 @@ set(RAC_ENGINE_OPT_IN_MODULES gs gs_gpu vk_gpu_device d3d12_gpu_device net world
 # What a module needs of the others (core: every one's), for a game that chooses its modules. The same as the DEPS and
 # PRIVATE_DEPS of src/rac/<module>/CMakeLists.txt.
 set(RAC_ENGINE_NEEDS_crash platform)
+list(APPEND RAC_ENGINE_OPT_IN_MODULES safe_start)
+set(RAC_ENGINE_NEEDS_safe_start crash glyphs platform)
 set(RAC_ENGINE_NEEDS_io platform)
 list(APPEND RAC_ENGINE_OPT_IN_MODULES games)
 set(RAC_ENGINE_NEEDS_games platform io)
