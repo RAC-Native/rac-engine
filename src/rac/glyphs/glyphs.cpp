@@ -1,6 +1,7 @@
 #include <rac/glyphs/glyphs.h>
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 #define STBTT_STATIC
@@ -69,6 +70,45 @@ bool Face::draw(char32_t c, uint32_t* dest, int stride, int w, int h, float inse
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) dest[static_cast<ptrdiff_t>(y) * stride + x] = 0x00808080u | (static_cast<uint32_t>(mask[static_cast<size_t>(y) * w + x] + 1) / 2 << 24);
     return true;
+}
+
+float Face::length(std::u32string_view text, float size) const {
+    if (!info_->ok) return 0;
+    const stbtt_fontinfo* f = &info_->f;
+    const float k = stbtt_ScaleForPixelHeight(f, size);
+    float x = 0;
+    for (size_t i = 0; i < text.size(); ++i) {
+        int advance = 0, side = 0;
+        stbtt_GetCodepointHMetrics(f, static_cast<int>(text[i]), &advance, &side);
+        x += k * static_cast<float>(advance + (i + 1 < text.size() ? stbtt_GetCodepointKernAdvance(f, static_cast<int>(text[i]), static_cast<int>(text[i + 1])) : 0));
+    }
+    return x;
+}
+
+void Face::write(std::u32string_view text, uint32_t* dest, int w, int h, float x, float y, float size, uint32_t colour) const {
+    if (!info_->ok) return;
+    const stbtt_fontinfo* f = &info_->f;
+    const float k = stbtt_ScaleForPixelHeight(f, size);
+    std::vector<uint8_t> mask;
+    for (size_t i = 0; i < text.size(); x += length(text.substr(i, 2), size) - (i + 1 < text.size() ? length(text.substr(i + 1, 1), size) : 0), ++i) {
+        const float left = std::floor(x), top = std::floor(y);
+        int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        stbtt_GetCodepointBitmapBoxSubpixel(f, static_cast<int>(text[i]), k, k, x - left, y - top, &x0, &y0, &x1, &y1);
+        const int mw = x1 - x0, mh = y1 - y0;
+        if (mw <= 0 || mh <= 0) continue;
+        mask.assign(static_cast<size_t>(mw) * mh, 0);
+        stbtt_MakeCodepointBitmapSubpixel(f, mask.data(), mw, mh, mw, k, k, x - left, y - top, static_cast<int>(text[i]));
+        for (int j = 0; j < mh; ++j)
+            for (int c = 0; c < mw; ++c) {
+                const int px = static_cast<int>(left) + x0 + c, py = static_cast<int>(top) + y0 + j;
+                if (px < 0 || py < 0 || px >= w || py >= h) continue;
+                uint32_t& d = dest[static_cast<ptrdiff_t>(py) * w + px];
+                const uint32_t a = mask[static_cast<size_t>(j) * mw + c];
+                uint32_t out = 0xff000000u;
+                for (int s = 0; s < 24; s += 8) out |= ((colour >> s & 255) * a + (d >> s & 255) * (255 - a) + 127) / 255 << s;
+                d = out;
+            }
+    }
 }
 
 }  // namespace rac::glyphs

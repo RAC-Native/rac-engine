@@ -314,6 +314,64 @@ void os_stack_here() {
     walk(c);
 }
 
+// ---- this run's file (last_run.cpp) ----
+
+namespace {
+HANDLE g_run = INVALID_HANDLE_VALUE;
+
+// (the end asked for by the system: a console closed or Ctrl+C here, a log off or a shutdown below. The default end follows)
+BOOL WINAPI on_console(DWORD) {
+    run_closed();
+    return FALSE;
+}
+LRESULT CALLBACK on_message(HWND w, UINT m, WPARAM a, LPARAM b) {
+    if (m == WM_ENDSESSION && a != 0) run_closed();
+    return DefWindowProcW(w, m, a, b);
+}
+// A window of its own, never shown: a program with windows is told of the session's end by a message alone, and the game's window is
+// its library's. Not a message-only one, which is not told
+DWORD WINAPI session_thread(void*) {
+    WNDCLASSW c{};
+    c.lpfnWndProc = on_message;
+    c.hInstance = GetModuleHandleW(nullptr);
+    c.lpszClassName = L"rac::crash session";
+    if (RegisterClassW(&c) == 0 || CreateWindowExW(WS_EX_TOOLWINDOW, c.lpszClassName, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, c.hInstance, nullptr) == nullptr) return 0;
+    for (MSG m; GetMessageW(&m, nullptr, 0, 0) > 0;) DispatchMessageW(&m);
+    return 0;
+}
+}  // namespace
+
+// (no other process may write it while this one has it open: that is the lock)
+bool os_run_open(const std::filesystem::path& path) {
+    g_run = CreateFileW(path.c_str(), GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    return g_run != INVALID_HANDLE_VALUE;
+}
+void os_run_write(const char* word, std::size_t n) {
+    if (g_run == INVALID_HANDLE_VALUE) return;
+    OVERLAPPED at{};  // (the file's start)
+    DWORD done = 0;
+    WriteFile(g_run, word, static_cast<DWORD>(n), &done, &at);
+}
+void os_run_remove() {
+    FILE_DISPOSITION_INFO gone{};
+    gone.DeleteFile = TRUE;  // (with the handle, at the process's end)
+    SetFileInformationByHandle(g_run, FileDispositionInfo, &gone, sizeof gone);
+}
+bool os_run_take(const std::filesystem::path& path, std::string* word) {
+    const HANDLE h = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    char b[32];
+    DWORD n = 0;
+    if (ReadFile(h, b, sizeof b, &n, nullptr) != 0) word->assign(b, n);
+    CloseHandle(h);
+    return true;
+}
+void os_run_end_hooks() {
+    SetConsoleCtrlHandler(on_console, TRUE);
+    if (const HANDLE t = CreateThread(nullptr, 64 * 1024, session_thread, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr); t != nullptr) CloseHandle(t);
+}
+std::uint64_t os_process_id() { return GetCurrentProcessId(); }
+
 void os_install() {
     const std::wstring home = variable(L"USERPROFILE");
     wchar_t brief[MAX_PATH] = {};  // (C:\Users\LONGNA~1, as %TEMP% has it)

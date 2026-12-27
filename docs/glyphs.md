@@ -10,6 +10,7 @@ The module is RAC3's, moved; Deadlocked is the first to use it, with a face of i
 | here | what |
 |---|---|
 | `glyphs.h` `Face` | a TrueType face from bytes in the program; `draw` fits a letter's ink into the cell the game's font gives it, so advances, kerning and baseline stay the game's |
+| `Face::length`, `Face::write` | a line of text by the face's own advances and kerning, for a screen that is ours |
 | `veldin()` | Veldin, the wide square letters of the third game (`art/veldin.py` writes the TTF, with fontTools) |
 | `button(Button)` | the PlayStation buttons (`art/playstation/*.svg`), 16 pixels tall |
 | `draw_icon` | a packed drawing at any density, filtered by area |

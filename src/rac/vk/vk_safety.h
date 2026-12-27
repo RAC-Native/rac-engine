@@ -1,4 +1,5 @@
 #pragma once
+// Superseded by rac/safe_start (docs/crash-reports.md, "The next start"): the player is asked instead. Goes once RAC1 and RAC3 have moved.
 // rac/vk/vk_safety.h — the Vulkan renderer's safety net. Host code: two markers in the settings'
 // folder (platform::config_dir()) that send a start to OpenGL when the last Vulkan run went wrong past vk::init's own
 // checks (which fall back by themselves, every start):
