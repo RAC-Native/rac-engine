@@ -28,7 +28,8 @@ A game that calls none of it is as before: its presents are not even numbered.
 
 How many frames may wait is `FrameQueue`'s (`rac/platform/frame_queue.h`): one of the game's own frames, so 1 at 60 Hz, 2 at 120, 4 at
 240 (no limit, in practice). With 1, a frame's drawing and the GPU's work on it have to fit in the refresh after the wait. When they
-often do not, one more is allowed, and the lower limit is tried again after a minute.
+often do not, one more is allowed. The lower limit is tried again at once when the window's size changes, else after 15 s, and four times
+later each time it does not hold for a minute.
 
 | variable (with the game's prefix) | |
 |---|---|
@@ -44,7 +45,7 @@ DXGI's frame statistics (`rac/platform/present_statistics.h`); where they tell o
 | game | its queue | |
 |---|---|---|
 | RAC2 | always full with V-Sync on | has its own form of this (its `docs/pacing.md`), measured above; it can take these headers later |
-| RAC3 | always full at 60 Hz: V-Sync alone paces it. At other refreshes its clock does, and the queue is mostly empty | on `rac::vk` |
+| RAC3 | always full at 60 Hz (measured on the same laptop, Vulkan: 113 ms from the input to the title screen's picture, 33 with 1 frame waiting; on Veldin 99, and 50 with the 2 it went to): V-Sync alone paces it. At other refreshes its clock does, and the queue is mostly empty | on `rac::vk` |
 | RAC1 | its clock paces it at 60.000 Hz: the queue fills when the display is a little slower than that (59.94, as many are), and a refresh the display or a compositor misses adds a frame to it that stays | on `rac::vk` |
 | Deadlocked | the same, at 59.94 Hz: on a display made for the test, 50 ms from the input to the picture at 59.5 Hz, 17 with the wait; 26 and 17 at 60 Hz | a device of its own |
 

@@ -3,7 +3,7 @@
 //
 //   static rac::platform::FrameWait<rac::vk::FrameWaitDisplay> frame_wait("RAC3_");
 //   while (running) {
-//       frame_wait.before_input(vsync, display_hz, period_ms);      // then the events and the pad
+//       frame_wait.before_input(vsync, display_hz, period_ms, width, height);  // then the events and the pad
 //       const double read_at = frame_wait.now();
 //       ...
 //       frame_wait.before_present(read_at);                         // of the picture about to be presented
@@ -46,14 +46,14 @@ public:
     }
     static double now() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
-    // Before the loop takes its events and its input. `hz`, `period`: FrameQueue::limit's.
-    void before_input(bool vsync, double hz, double period) {
+    // Before the loop takes its events and its input. `hz`, `period`: FrameQueue::limit's; `width`, `height`: the window's, in pixels.
+    void before_input(bool vsync, double hz, double period, int width, int height) {
         if (!vsync || asked_ == 0 || !Display::limits_queue()) {
             queued_ = 0;
             return;
         }
-        if (queued_ == 0 || hz != hz_) queue_.reset();
-        hz_ = hz;
+        if (queued_ == 0 || hz != hz_ || width != width_ || height != height_) queue_.reset();
+        hz_ = hz, width_ = width, height_ = height;
         const int n = asked_ > 0 ? asked_ : queue_.limit(now(), hz, period);
         if (n != queued_) std::fprintf(stderr, "[pace] at most %d of the window's frames wait to be shown\n", n);
         queued_ = n;
@@ -92,7 +92,7 @@ public:
 
 private:
     FrameQueue queue_;
-    int asked_ = -1, queued_ = 0, reported_ = 0;
+    int asked_ = -1, queued_ = 0, reported_ = 0, width_ = 0, height_ = 0;
     double hz_ = 0.0, start_ = 0.0;
     bool latency_ = false, told_ = false;
     std::vector<FrameShown> shown_;

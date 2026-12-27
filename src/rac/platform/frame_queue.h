@@ -7,8 +7,9 @@
 // the game's own frames: 1 at 60 Hz, 2 at 120, 4 at 240.
 //
 // With one frame in the queue, a frame late by a little misses its refresh. When that happens often (a busy GPU, a compositor that
-// tells too late that a frame was shown) one more is allowed; the lower limit is tried again after a minute, then after twice as long,
-// and not again when the very first frames of a new try are late.
+// tells too late that a frame was shown) one more is allowed. The lower limit is tried again after 15 s: the frames were often late for
+// a while only (a level's start). A try costs a few late frames, so one that did not hold for a minute makes the next come four times
+// later, up to 16 minutes.
 #include <algorithm>
 #include <cmath>
 
@@ -31,40 +32,39 @@ public:
             ++n_;
             if (missed_ > kMissed && base + more_ < kMost) {
                 ++more_;
-                // (late as soon as it was tried again: it will be the next time too, a driver's or a compositor's way)
-                lower_at_ = tried_ ? kNever : now + hold_;
+                hold_ = now - lowered_at_ < kProven ? std::min(hold_ * 4.0, kLongestHold) : kFirstHold;
+                lower_at_ = now + hold_;
                 n_ = missed_ = 0;
-                tried_ = false;
             } else if (n_ == kFrames) {
                 n_ = missed_ = 0;
-                tried_ = false;
             }
         }
         if (more_ > 0 && now >= lower_at_) {
             --more_;
-            hold_ = std::min(hold_ * 2.0, kLongestHold);
+            lowered_at_ = now;
             lower_at_ = now + hold_;
             n_ = missed_ = 0;
-            tried_ = true;
         }
         return std::min(base + more_, kMost);
     }
-    // The window or its pace changed (full screen, another display, V-Sync): the lowest limit tried again.
+    // The window or its pace changed (its size, full screen, another display, V-Sync): the lowest limit tried again.
     void reset() {
         more_ = n_ = missed_ = 0;
         hold_ = kFirstHold;
-        tried_ = false;
+        lowered_at_ = kLongAgo;
     }
 
     static constexpr int kMost = 4;      // (the swapchain's images, about: no limit)
     static constexpr int kFrames = 30;   // the frames looked at together
     static constexpr int kMissed = 3;    // the late ones among them that are not too many
-    static constexpr double kFirstHold = 60000.0, kLongestHold = 960000.0, kNever = 1.0e300;  // ms
+    static constexpr double kFirstHold = 15000.0, kLongestHold = 960000.0;  // ms before a lower limit is tried
+    static constexpr double kProven = 60000.0;                              // ms after which that limit held
 
 private:
-    double last_ = -1.0e9, lower_at_ = 0.0, hold_ = kFirstHold;
+    static constexpr double kLongAgo = -1.0e9;
+    double last_ = kLongAgo, lower_at_ = 0.0, hold_ = kFirstHold;
+    double lowered_at_ = kLongAgo;  // (when a lower limit was tried last)
     int more_ = 0, n_ = 0, missed_ = 0;
-    bool tried_ = false;  // (a lower limit tried again, its first frames not over)
 };
 
 }  // namespace rac::platform

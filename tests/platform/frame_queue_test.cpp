@@ -26,6 +26,11 @@ struct Run {
         for (int i = 0; i < n; ++i) limit = queue.limit(now += gap, hz, period);
         return limit;
     }
+    // late frames until one more is allowed
+    int late(double hz) {
+        for (int i = 0, was = limit; i < 8 && limit == was; ++i) frames(1, 2000.0 / hz, hz);
+        return limit;
+    }
 };
 
 constexpr double k60 = 1000.0 / 60.0;
@@ -111,10 +116,17 @@ int main() {
         Run r;
         check(r.frames(1, k60, 60.0) == 1, "starts at 1");
         check(r.frames(4, 2.0 * k60, 60.0) == 2, "one more after a few late frames");
-        check(r.frames(3000, k60, 60.0) == 2, "kept for a while");
-        check(r.frames(601, k60, 60.0) == 1, "1 again after a minute");
-        check(r.frames(4, 2.0 * k60, 60.0) == 2, "late at once: 2");
-        check(r.frames(60 * 3600, k60, 60.0) == 2, "and not tried any more");
+        check(r.frames(60 * 14, k60, 60.0) == 2, "kept for a while");
+        check(r.frames(60 * 2, k60, 60.0) == 1, "1 again after 15 s");
+        check(r.late(60.0) == 2, "late at once: 2");
+        check(r.frames(60 * 59, k60, 60.0) == 2, "kept for longer");
+        int tries = 1, was = 2;
+        for (int i = 0; i < 60 * 3600; ++i) {  // an hour, each try of 1 late
+            r.frames(1, r.limit == 1 ? 2.0 * k60 : k60, 60.0);
+            tries += r.limit < was;
+            was = r.limit;
+        }
+        check(tries >= 4 && tries <= 7, "tried more and more seldom");
         r.queue.reset();
         check(r.frames(1, k60, 60.0) == 1, "the window changed: 1 again");
     }
@@ -122,7 +134,9 @@ int main() {
         Run r;
         r.frames(1, k60, 60.0);
         check(r.frames(12, 2.0 * k60, 60.0) == 4, "always late: no limit");
-        check(r.frames(60 * 1200, k60, 60.0) == 1, "back to 1 when the frames are on time");
+        check(r.frames(60 * 50, k60, 60.0) == 1, "back to 1 within a minute when the frames are on time");
+        r.frames(60 * 70, k60, 60.0);
+        check(r.late(60.0) == 2 && r.frames(60 * 16, k60, 60.0) == 1, "1 held for a minute: the next time 15 s again");
     }
     {  // a late frame now and then, a load
         Run r;
@@ -133,14 +147,14 @@ int main() {
     }
     {  // the loop's wait: only with V-Sync on and a queue to limit
         FrameWait<Display> w("RAC9_NONE_");
-        w.before_input(true, 60.0, 0.0);
+        w.before_input(true, 60.0, 0.0, 1280, 720);
         check(Display::waits == 1 && Display::asked == 1 && w.queued() == 1, "V-Sync on at 60 Hz: 1 frame");
-        w.before_input(true, 120.0, k60);
+        w.before_input(true, 120.0, k60, 1280, 720);
         check(Display::waits == 2 && Display::asked == 2, "moved to a 120 Hz display: 2 frames");
-        w.before_input(false, 120.0, k60);
+        w.before_input(false, 120.0, k60, 1280, 720);
         check(Display::waits == 2 && w.queued() == 0, "V-Sync off: no wait");
         Display::limits = false;
-        w.before_input(true, 60.0, 0.0);
+        w.before_input(true, 60.0, 0.0, 1280, 720);
         check(Display::waits == 2 && w.queued() == 0, "no queue to limit: no wait");
     }
     {  // the presents' times

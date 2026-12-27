@@ -173,7 +173,7 @@ double frames(Wait* wait, int n, bool vsync = true) {
             std::lock_guard<std::mutex> lock(g_m);
             g_latency.clear();
         }
-        if (wait != nullptr) wait->before_input(vsync, 60.0, 0.0);
+        if (wait != nullptr) wait->before_input(vsync, 60.0, 0.0, 0, 0);
         const double input = Wait::now();
         {
             std::lock_guard<std::mutex> lock(g_m);
