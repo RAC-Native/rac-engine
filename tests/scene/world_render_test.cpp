@@ -99,6 +99,7 @@ struct Bench {
     std::uint32_t w, h;
     int at = 0;
     SunLight sun;  // (frame, objects: handed to the renderer when it is on)
+    bool apart = false;  // (frame: worked out before its slot is waited for, as on another thread)
     const gpu::Image* cascades = nullptr;
     std::vector<PointLight> points;
     std::vector<Glow> glows;
@@ -124,7 +125,11 @@ struct Bench {
     // The view's picture, on the next slot
     void frame(WorldRenderer& r, const WorldLevel& level, const View& v, std::span<const Relit> relit = {}, bool read = true, const Wind& wind = {}, std::span<const Moved> moved = {}) {
         static DrawList list;
+        static std::vector<std::uint32_t> seen;
+        seen.clear();
+        if (apart) r.change(relit, wind, moved), relit = {}, moved = {};
         cull_world(level, v, list);
+        if (apart) r.prepare(v, list, seen);
         dev.wait_slot(at);
         dev.begin_slot(at);
         r.begin_frame(at, relit, wind, moved);
@@ -134,7 +139,7 @@ struct Bench {
         dev.begin_rendering(target, depth, clear, &far);
         dev.set_viewport(0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1);
         dev.set_scissor({0, 0, w, h});
-        if (!r.draw(v, list)) check(false, "draw");
+        if (!r.draw(v, list, {}, seen)) check(false, "draw");
         dev.end_rendering();
         dev.pass_end();
         if (read) dev.read_image(target, back, 0);
@@ -249,8 +254,10 @@ void own_cutout(gpu::Device& dev) {
     }
 }
 
-void pixels(gpu::Device& dev) {
+void pixels(gpu::Device& dev, bool apart = false) {
+    if (apart) std::printf("[world] the same, each frame worked out apart from its drawing\n");
     Bench t(dev, W, H);
+    t.apart = apart;
     Made L;
     Mesh tie;  // three details of three sizes, the first moving right by 4 as it morphs
     tie.part[0] = L.quad(1, 0, Surface::Opaque, {4, 0, 0});
@@ -1717,7 +1724,7 @@ int main(int argc, char** argv) {
     auto dev = gpu_test::make_device(vk);
     if (!dev || !dev->init(table, 2, error)) return std::printf("[world] the device: %s\n", error.c_str()), 1;
     own_cutout(*dev);
-    pixels(*dev);
+    pixels(*dev), pixels(*dev, true);
     objects(*dev);
     mirrored(*dev);
     casting(*dev);

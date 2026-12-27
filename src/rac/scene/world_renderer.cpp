@@ -151,14 +151,9 @@ bool WorldRenderer::load(const WorldLevel& level, const WorldMeshes& m, std::str
     return ok;
 }
 
-void WorldRenderer::begin_frame(int slot, std::span<const Relit> relit, const Wind& wind, std::span<const Moved> moved) {
+void WorldRenderer::change(std::span<const Relit> relit, const Wind& wind, std::span<const Moved> moved) {
     Impl& r = *p_;
     r.wind = wind;
-    r.sun = {};
-    r.memory.begin(slot);
-    r.now = slot;
-    r.used = 0;
-    r.stats = {};
     for (const Relit& c : relit) {
         if (c.first >= r.colours.size()) continue;
         const std::size_t n = std::min(c.rgba.size(), r.colours.size() - c.first);
@@ -170,6 +165,16 @@ void WorldRenderer::begin_frame(int slot, std::span<const Relit> relit, const Wi
         r.places[m.instance] = m.at, r.middles[m.instance] = m.bounds.centre;
         for (Impl::Slot& s : r.slot) s.stale_places.push_back(m.instance);
     }
+}
+
+void WorldRenderer::begin_frame(int slot, std::span<const Relit> relit, const Wind& wind, std::span<const Moved> moved) {
+    Impl& r = *p_;
+    change(relit, wind, moved);
+    r.sun = {};
+    r.memory.begin(slot);
+    r.now = slot;
+    r.used = 0;
+    r.stats = {};
     Impl::Slot& s = r.slot[static_cast<std::size_t>(slot)];
     for (gpu::Buffer*& b : s.old) r.drop(b);
     s.old.clear();
@@ -194,7 +199,39 @@ void WorldRenderer::set_light(const SunLight& sun, gpu::ShaderId lit, const gpu:
 void WorldRenderer::set_cut(gpu::ShaderId cut) { p_->cut = cut; }
 void WorldRenderer::set_shine(gpu::ShaderId shine) { p_->shine = shine; }
 
-bool WorldRenderer::draw(const View& view, const DrawList& list, const std::function<bool()>& between) {
+namespace {
+// What the GPU is told of each thing of `list`
+void see(const WorldLevel& level, const std::vector<Placement>& places, const std::vector<Vec3>& middles, const Wind& wind, const View& view, const DrawList& list, Seen* out) {
+    const ViewPush push = view_push(view);
+    // a thing's fog is one, by the depth of its middle (a shrub's: of its place), as the original's; the terrain's is by vertex
+    for (const Group& g : list.groups) {
+        const WorldKind kind = level.classes[g.cls].kind;
+        for (std::uint32_t i = g.first; i < g.first + g.count; ++i) {
+            const Item& it = list.items[i];
+            const WorldInstance& in = level.instances[it.instance];
+            const Vec3& at = kind == WorldKind::Shrub ? places[it.instance].pos : middles[it.instance];
+            const float z = (at.x - view.eye.x) * view.forward.x + (at.y - view.eye.y) * view.forward.y + (at.z - view.eye.z) * view.forward.z;
+            const float left = fog_left(push, z);
+            float sx = 0, sy = 0;
+            if (const WorldClass& c = level.classes[g.cls]; c.sway != 0 && g.part != Part::Far) {
+                const Vec3& p = places[it.instance].pos;
+                const float x = p.x - view.eye.x, y = p.y - view.eye.y, h = p.z - view.eye.z;
+                sway_of(wind, c, in.phase, x * x + y * y + h * h, sx, sy);
+            }
+            out[i] = {it.instance, in.colours, it.morph, unorm16(it.alpha) | unorm16(left) << 16, sx, sy};
+        }
+    }
+}
+}  // namespace
+
+void WorldRenderer::prepare(const View& view, const DrawList& list, std::vector<std::uint32_t>& seen) const {
+    static_assert(sizeof(Seen) == 4 * kSeenWords);
+    const Impl& r = *p_;
+    seen.resize(list.items.size() * kSeenWords);
+    if (r.vertices != nullptr && !list.items.empty()) see(r.level, r.places, r.middles, r.wind, view, list, reinterpret_cast<Seen*>(seen.data()));
+}
+
+bool WorldRenderer::draw(const View& view, const DrawList& list, const std::function<bool()>& between, std::span<const std::uint32_t> seen) {
     Impl& r = *p_;
     if (view.cut.on && r.cut == 0) return false;
     if (r.vertices == nullptr || list.items.empty()) return !between || between();
@@ -203,25 +240,8 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
     const std::size_t base = r.used;
     Seen* const out = reinterpret_cast<Seen*>(s.seen->ptr) + base;
     ViewPush push = view_push(view);
-
-    // a thing's fog is one, by the depth of its middle (a shrub's: of its place), as the original's; the terrain's is by vertex
-    for (const Group& g : list.groups) {
-        const WorldKind kind = r.level.classes[g.cls].kind;
-        for (std::uint32_t i = g.first; i < g.first + g.count; ++i) {
-            const Item& it = list.items[i];
-            const WorldInstance& in = r.level.instances[it.instance];
-            const Vec3& at = kind == WorldKind::Shrub ? r.places[it.instance].pos : r.middles[it.instance];
-            const float z = (at.x - view.eye.x) * view.forward.x + (at.y - view.eye.y) * view.forward.y + (at.z - view.eye.z) * view.forward.z;
-            const float left = fog_left(push, z);
-            float sx = 0, sy = 0;
-            if (const WorldClass& c = r.level.classes[g.cls]; c.sway != 0 && g.part != Part::Far) {
-                const Vec3& p = r.places[it.instance].pos;
-                const float x = p.x - view.eye.x, y = p.y - view.eye.y, h = p.z - view.eye.z;
-                sway_of(r.wind, c, in.phase, x * x + y * y + h * h, sx, sy);
-            }
-            out[i] = {it.instance, in.colours, it.morph, unorm16(it.alpha) | unorm16(left) << 16, sx, sy};
-        }
-    }
+    if (seen.size() == list.items.size() * kSeenWords) std::memcpy(static_cast<void*>(out), seen.data(), seen.size_bytes());
+    else see(r.level, r.places, r.middles, r.wind, view, list, out);
     r.used += list.items.size();
     r.dev.wrote(s.seen, base * sizeof(Seen), list.items.size() * sizeof(Seen));
 

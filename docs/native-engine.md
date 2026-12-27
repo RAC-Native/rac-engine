@@ -139,6 +139,10 @@ details meet without cracks.
 The world alone on the 890M, the same five levels, 600 frames each, GPU median: 1.1 to 1.5 ms at 3440x1440, 1.7 to 2.3 ms at
 5120x1440, the worst frame 2.7 ms; choosing and recording 0.08 to 0.18 ms on one core.
 
+**A frame worked out apart from its drawing, 2026-12-27.** `WorldRenderer::change` and `prepare` are what `begin_frame` and `draw` do on
+the CPU alone: what changed in the level, and the 24 bytes of each thing drawn. A game with a slow main thread calls them on another one,
+after `cull_world`, and hands the result to `draw`, which copies it; a game that does not has the same frame as before.
+
 **N3, first version, 2026-12-13.** `rac/scene/object_renderer.h`: `cull_objects` chooses a view's objects (its frustum, their
 distances, the near or the far model) and `ObjectRenderer` draws them. The models go to the GPU once; a frame sends each object's
 record (160 bytes: its place, three lights, the ambient one) and its joints once, whatever the number of views. The vertex

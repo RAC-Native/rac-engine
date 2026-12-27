@@ -14,6 +14,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace rac::scene {
 
@@ -160,6 +161,10 @@ public:
     bool load(const WorldLevel& level, const WorldMeshes& meshes, std::string& error);
     // Before a frame's draws, its slot already waited for (Device::wait_slot)
     void begin_frame(int slot, std::span<const Relit> relit, const Wind& wind = {}, std::span<const Moved> moved = {});
+    // begin_frame's part that is the CPU's alone (what changed, kept until every slot's copy of the level has it), for a caller that works a
+    // frame out on another thread before it is drawn: change and prepare there, then begin_frame (the same wind, nothing else) and draw.
+    // Never beside another call of this renderer
+    void change(std::span<const Relit> relit, const Wind& wind = {}, std::span<const Moved> moved = {});
     // This frame's sun, until the next begin_frame; `lit`: where the device's table has LitShader's (light.h); `cascades`: the image of
     // SunLight::cascades (ImageKind::DepthLayers, ready to be sampled). Not given, or not on: the same pipelines and pixels as ever
     // `points`: `glows`: what shines by itself, by Texture::first_glow; the frame's point lights
@@ -172,7 +177,11 @@ public:
     // What `list` holds (cull_world of the loaded level and this view). Once per view of the frame. False: out of memory, or a view
     // with a cut without its shaders
     // `between`: after what covers and before what mixes with what is behind it (the sky's place: rac/scene/sky_renderer.h)
-    bool draw(const View& view, const DrawList& list, const std::function<bool()>& between = {});
+    // `seen`: what prepare made of this view and this list; none, or not as long as the list: made here
+    bool draw(const View& view, const DrawList& list, const std::function<bool()>& between = {}, std::span<const std::uint32_t> seen = {});
+    // draw()'s first part, what the GPU is told of each thing of `list`: kSeenWords words each
+    static constexpr std::size_t kSeenWords = 6;
+    void prepare(const View& view, const DrawList& list, std::vector<std::uint32_t>& seen) const;
     // What `list` holds (cull_casters') into a map of the sun's: depths alone, nearer is less, inside a rendering without colours
     // (Device::begin_depth, or one joined); `cast`: where the device's table has CastShader's (cast.h). False: out of memory
     bool cast(const CastView& map, const View& view, const DrawList& list, gpu::ShaderId cast);

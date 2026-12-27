@@ -25,6 +25,8 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 - **facade** (`gpu_device.h`), **scene**: `Device::wrote(buffer, offset, size)`, which the world renderer and `FrameData` call after each write
   of a mapped buffer: a GPU that reads in another byte order than the CPU writes in turns the bytes over there (`gx2`, below). Empty for
   every other device, and last in the class, so the calls of the others stay where they were.
+- **scene**: `WorldRenderer::change` and `prepare`, the CPU's part of `begin_frame` and `draw`, for a game that works a frame out on another
+  thread before it draws it; `draw` takes what `prepare` made. Not called, the frame is made as before.
 
 ## 0.1.31 (2026-12-27)
 
