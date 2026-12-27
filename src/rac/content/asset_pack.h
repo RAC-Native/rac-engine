@@ -14,8 +14,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -78,12 +80,17 @@ public:
     std::size_t find(std::string_view name) const;
     // The files whose names start with `prefix`, one after another: the first, and how many
     std::pair<std::size_t, std::size_t> under(std::string_view prefix) const;
-    void read(std::size_t i, std::vector<std::uint8_t>& out) const;
+    void read(std::size_t i, std::vector<std::uint8_t>& out) const;  // (empty when the file can no longer be read)
     bool read(std::string_view name, std::vector<std::uint8_t>& out) const;  // false: it has none of that name
 
 private:
-    const std::uint8_t* data_ = nullptr;
+    const std::uint8_t* data_ = nullptr;  // the whole file in memory, or its header and tables alone (file_)
     std::size_t bytes_ = 0, files_ = 0, pieces_ = 0;
+    // A system that cannot give a file so large an address (a PS5 app has some 400 MB of them): the pieces read when asked for
+    std::vector<std::uint8_t> tables_;
+    std::FILE* file_ = nullptr;
+    mutable std::mutex file_lock_;
+    bool open_by_parts(const std::filesystem::path& file);
     std::size_t entries_at_ = 0, uses_at_ = 0, starts_at_ = 0, names_at_ = 0;
     void close();
 };

@@ -58,6 +58,14 @@ template <class T> void put(std::vector<std::uint8_t>& out, T v) {
     for (std::size_t i = 0; i < sizeof(T); ++i) out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
 }
 
+bool seek_to(std::FILE* f, std::uint64_t at) {
+#if defined(_WIN32)
+    return _fseeki64(f, static_cast<long long>(at), SEEK_SET) == 0;
+#else
+    return fseeko(f, static_cast<off_t>(at), SEEK_SET) == 0;
+#endif
+}
+
 bool good_name(const std::string& n) {
     if (n.empty() || n.front() == '/' || n.back() == '/' || n.find('\\') != std::string::npos || n.find('\0') != std::string::npos) return false;
     for (std::size_t i = 0; i <= n.size();) {
@@ -164,16 +172,46 @@ bool AssetPackWriter::finish(std::string& error) {
 
 AssetPack::~AssetPack() { close(); }
 void AssetPack::close() {
-    if (data_ != nullptr) platform::unmap_file(reinterpret_cast<const std::byte*>(data_), bytes_);
+    if (file_ != nullptr) std::fclose(file_);
+    else if (data_ != nullptr) platform::unmap_file(reinterpret_cast<const std::byte*>(data_), bytes_);
+    file_ = nullptr, tables_ = {};
     data_ = nullptr, bytes_ = files_ = pieces_ = 0;
+}
+
+// The header and the tables, one after the other, in tables_ (bytes_: the file's own)
+bool AssetPack::open_by_parts(const fs::path& file) {
+    std::error_code ec;
+    const std::uint64_t bytes = fs::file_size(file, ec);
+    if (ec || bytes < kHeader) return false;
+#if defined(_WIN32)
+    file_ = _wfopen(file.c_str(), L"rb");
+#else
+    file_ = std::fopen(file.c_str(), "rb");
+#endif
+    if (file_ == nullptr) return false;
+    tables_.resize(kHeader);
+    if (std::fread(tables_.data(), 1, kHeader, file_) == kHeader) {
+        const std::uint64_t at = get<std::uint64_t>(tables_.data() + 24);
+        if (at >= kHeader && at <= bytes) {
+            const std::size_t n = static_cast<std::size_t>(bytes - at);
+            tables_.resize(kHeader + n);
+            if (seek_to(file_, at) && std::fread(tables_.data() + kHeader, 1, n, file_) == n) {
+                data_ = tables_.data(), bytes_ = static_cast<std::size_t>(bytes);
+                return true;
+            }
+        }
+    }
+    close();
+    return false;
 }
 
 bool AssetPack::open(const fs::path& file, std::string& error) {
     close();
     const std::byte* mapped = nullptr;
     std::size_t bytes = 0;
-    if (!platform::map_file(file, &mapped, &bytes)) return error = "cannot read " + file.string(), false;
-    data_ = reinterpret_cast<const std::uint8_t*>(mapped), bytes_ = bytes;
+    if (platform::map_file(file, &mapped, &bytes)) data_ = reinterpret_cast<const std::uint8_t*>(mapped), bytes_ = bytes;
+    else if (!open_by_parts(file)) return error = "cannot read " + file.string(), false;
+    bytes = bytes_;
     const auto bad = [&](const char* why) {
         error = file.string() + " is not a whole pack: " + why;
         close();
@@ -184,10 +222,11 @@ bool AssetPack::open(const fs::path& file, std::string& error) {
     const std::uint64_t tables = get<std::uint64_t>(data_ + 24);
     const std::uint64_t size = files * kEntry + uses * 4 + (pieces + 1) * 8 + names;  // (each count 32 bits: no overflow)
     if (tables < kHeader || tables > bytes || bytes - tables != size) return bad("its length");
-    const ContentId sum = content_id(data_ + tables, static_cast<std::size_t>(size));
+    const std::size_t at = file_ != nullptr ? kHeader : static_cast<std::size_t>(tables);  // (where they are in data_)
+    const ContentId sum = content_id(data_ + at, static_cast<std::size_t>(size));
     if (sum != ContentId{get<std::uint64_t>(data_ + 40), get<std::uint64_t>(data_ + 48)}) return bad("its tables");
     files_ = static_cast<std::size_t>(files), pieces_ = static_cast<std::size_t>(pieces);
-    entries_at_ = static_cast<std::size_t>(tables), uses_at_ = entries_at_ + files_ * kEntry;
+    entries_at_ = at, uses_at_ = entries_at_ + files_ * kEntry;
     starts_at_ = uses_at_ + static_cast<std::size_t>(uses) * 4, names_at_ = starts_at_ + (pieces_ + 1) * 8;
     const auto start = [&](std::uint64_t p) { return get<std::uint64_t>(data_ + starts_at_ + static_cast<std::size_t>(p) * 8); };
     if (start(0) != 0 || start(pieces) != tables - kHeader) return bad("its pieces");
@@ -244,6 +283,18 @@ void AssetPack::read(std::size_t i, std::vector<std::uint8_t>& out) const {
     const std::size_t first = get<std::uint32_t>(e + 32), count = get<std::uint32_t>(e + 36);
     const auto start = [&](std::uint32_t p) { return static_cast<std::size_t>(get<std::uint64_t>(data_ + starts_at_ + std::size_t{p} * 8)); };
     std::size_t at = 0;
+    if (file_ != nullptr) {  // (the pieces that follow each other in one reading)
+        const std::lock_guard<std::mutex> lock(file_lock_);
+        for (std::size_t k = first; k < first + count;) {
+            std::uint32_t p = get<std::uint32_t>(data_ + uses_at_ + k * 4);
+            const std::size_t from = start(p);
+            while (++k < first + count && get<std::uint32_t>(data_ + uses_at_ + k * 4) == p + 1) ++p;
+            const std::size_t n = start(p + 1) - from;
+            if (!seek_to(file_, kHeader + from) || std::fread(out.data() + at, 1, n, file_) != n) return out.clear();
+            at += n;
+        }
+        return;
+    }
     for (std::size_t k = first; k < first + count; ++k) {
         const std::uint32_t p = get<std::uint32_t>(data_ + uses_at_ + k * 4);
         const std::size_t from = start(p), n = start(p + 1) - from;
@@ -255,7 +306,7 @@ bool AssetPack::read(std::string_view wanted, std::vector<std::uint8_t>& out) co
     const std::size_t i = is_open() ? find(wanted) : kNone;
     if (i == kNone) return false;
     read(i, out);
-    return true;
+    return out.size() == size(i);
 }
 
 bool pack_folder(const fs::path& dir, const fs::path& file, PackedFolder& made, std::string& error) {

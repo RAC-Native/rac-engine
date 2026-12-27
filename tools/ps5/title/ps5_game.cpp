@@ -155,6 +155,8 @@ int main() {
     setenv(RAC_PS5_ENV "RT", "0", 0);                  // (ray queries and the present's feedback: not tried on the console yet)
     setenv(RAC_PS5_ENV "VK_NO_PRESENT_WAIT", "1", 0);
     setenv(RAC_PS5_ENV "READ_ISO", "1", 0);  // (rac1: the disc read from its image, not from the files the setup extracts)
+    setenv(RAC_PS5_ENV "RC1_SAVES", "/app0/data/rac1", 0);  // (rac3: what the player has from the games before)
+    setenv(RAC_PS5_ENV "RC2_SAVES", "/app0/data/rac2", 0);
     read_env(dir + "/launch.txt");
     read_env(dir + "/env.txt");
     // (on a stack larger than an app's first thread has, 2 MB)
