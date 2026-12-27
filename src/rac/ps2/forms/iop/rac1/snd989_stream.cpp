@@ -184,8 +184,11 @@ void cache_load_chunk(PartData& e) {
 
 // orig: (host) the IRX's reader thread (0x116e8), as the host's I/O thread
 void cache_thread() {
-#if defined(__WIIU__)  // (core 2, the IOP's mirror's, below its priority; the reads wait on the SD card, not the core)
-    OSSetThreadAffinity(OSGetCurrentThread(), OS_THREAD_ATTRIB_AFFINITY_CPU2);
+#if defined(__WIIU__)  // (RAC1_WIIU_IO_CORE, 2 by default: the game's update's core, above its priority; the reads wait on the SD card, not
+                       // the core. Not the host's main thread's: a load's loop there waits for the header without giving the core up)
+    const char* const io = std::getenv(RAC_ENV("WIIU_IO_CORE"));
+    const int core = io != nullptr ? std::atoi(io) : 2;
+    OSSetThreadAffinity(OSGetCurrentThread(), static_cast<OSThreadAttributes>(OS_THREAD_ATTRIB_AFFINITY_CPU0 << (core >= 0 && core <= 2 ? core : 2)));
     OSSetThreadPriority(OSGetCurrentThread(), 24);
     std::printf("[989snd] the streams' I/O thread on core %u\n", OSGetCoreId());
 #endif

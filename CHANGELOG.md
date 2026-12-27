@@ -11,6 +11,10 @@ rises when a game has to change to follow (a header, a knob, a module's contract
   space: an access is one load or store, nothing tested (docs/a5.md, "The direct form"). The game's port gives the memory and the handler of
   the processor's faults, and code under a journal says what it is about to write (`ee_journal_note`: nothing in every other form). 0, or
   unset: the same code as before.
+- **ps2, the Wii U** (groups `iop`, rac1's form, and `movie`): `snd989_iop_tick_state_start` advances the state of the game's IOP on a thread
+  of its own while the game's thread goes on; whatever reaches that IOP next waits for it, so the game reads what it would have read on one
+  thread (`<PREFIX>WIIU_IOP_TICK_CORE`: its core, 0 by default, -1 none). The audio thread's wait for the mirror is coreinit's own event. The
+  threads that read the streams and the movies may go to another core (`<PREFIX>WIIU_IO_CORE`, 2 by default, as before).
 
 ## 0.1.31 (2026-12-27)
 
