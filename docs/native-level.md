@@ -55,7 +55,9 @@ Level 33 of RAC3 has 798 triangles whose texture is 255: the game draws them wit
 ## What ties mirror
 
 A packet with a nonzero +0x0b in its entry is drawn a second time over itself: another of the class's textures, looked up by the
-vertices' normals, its light added as much as the alpha the first time left (`Cs x Ad + Cd`; a few by a constant). The first time covers
+vertices' normals, its light added as much as the alpha the first time left (`Cs x Ad + Cd`; a few by a constant). In RAC2 some
+pictures take the place of what the first time drew (`ShineRange::replaces`): level 10's, ALPHA 0xa8, and what moves in the pipes of
+level 26, ALPHA 0x20. The first time covers
 whatever its alpha is (its ALPHA gives the source as it is): the alpha there only says how much is mirrored, so it is never a cutout.
 
 `MeshBuilder::shine` makes it, `LevelDrawer` loads it, and the world's renderer draws it once it has the shaders:
@@ -69,6 +71,13 @@ at the same depth, with both textures: the target's alpha is neither needed nor 
 | 4, RAC3 | the way from the eye to the vertex, in the thing's axes, the whole sphere in a disc of 0.48 | 4 |
 | neither, RAC3 | its own places, moved by a matrix (below) | 93: 7 classes of levels 7, 8 and 27 |
 | 1, RAC2 | the normal in the view, by two floats at `GcTables::tie_mirror` (level 1: 1ad3f0) | not counted |
+
+RAC2's checked on level 22: the matrix is the one the game's code uses, `(normal in the view) x 0.48 + 0.5`.
+
+**A tie may only add its light** (`Cs x FIX + Cd`, ALPHA 0x68: the fronts of level 22's towers, half of theirs over the lit panels behind;
+or `Cs x As + Cd`, 0x48: the screens of level 9's buildings):
+`TextureUse::adds`, then `scene::Surface::Add`. It is drawn after all that covers and before what mirrors, and writes its depth when its texture
+is opaque (`Range::hides`): under the pass's AREF the GS writes the colour alone, and the water drawn after level 9's panels covers them.
 
 Checked: every normal's length on every level, and on level 2 of RAC3 how much light a window gets (the game's shot 114 137 87, the
 engine's 108 136 84, without 80 105 57).
@@ -93,6 +102,9 @@ Checked with level 1's dump changed to use a matrix: by the identity the picture
 repeat. No dump of a level that really uses them has been tried.
 
 **RAC2 must set `tie_mirror`**: it is also what says the entries are RAC2's, whose bits mean other things. Read with no RAC2 data so far.
+
+**A game hides a shrub with its colours**: all 24 alphas at 0 (RAC2's signs and pylons once broken: 12 of level 22's 290 in its giant
+fight, none on levels 0 and 14). Such a one, or one whose record's +0x16 has bit 1, is in no zone group: neither drawn nor cast.
 
 **RAC2 sets `shrub_cutout` to 0.25**: its shrubs' pass tests alpha >= 0x20 of 0x80 (TEST 5320b: under it the colour alone is written), and
 what it draws later, its ground included, covers the pixels that left no depth. With the renderer's own 0.75 the thin lines of level 2's
@@ -320,6 +332,9 @@ the dump, compares it with the disc and draws the frame outside the game.
 
 - A game that keeps the colours it lit leaves in the dump only what that frame lit: big ties seem missing (`leave_unlit`).
   `LEVEL_UNLIT=1` draws them too, in the colours of no light.
-- On llvmpipe a triangle of the ground cut by the near plane or the picture's corner can come out black (`noperspective`): not the geometry.
+- A triangle cut by the near plane has its colours and fog across the thing itself, not straight across the screen (`past` in
+  `world.vert`): from a vertex behind the eye that gave a floor too bright, or black on llvmpipe. The original cuts it first and
+  goes straight across what is left, so its colours are between the two: RAC2's level 8 agrees, level 14's floor is up to 18 of 255
+  too dark (it was up to 31 too bright). Exact would be to cut those few triangles before drawing them.
   Level 2's frame 4500 has 92464 black pixels there and none on an AMD 890M (RADV). On that one the whole frame, sea included, takes
   4.4 ms at 3840x1080, 0.9 of them on the CPU: one view, outside the game, the third frame.

@@ -617,7 +617,8 @@ depth. What is drawn before and after hides it and is hidden by it. Off unless a
 - The depth: 0.125 / w, so `View::near_z` is `SceneTarget::near_z` and `View::depth` the renderers' own (reversed).
 - The viewport is the GS's: around (2048, 2048), half a pixel on as its vertices are. Not the whole target, which has rows no game shows.
 - A world no longer sent to the GS no longer feeds the fit of the GS's Z to 1 / w (`mrp_fit_`), by which the mobys' and the EE's 3D find
-  their depth: under 64 samples in a frame the last fit stays. To be looked at when a game's world is drawn this way.
+  their depth: under 64 samples in a frame the last fit stays, which on a level with another projection is wrong (RAC2's level 0: -480
+  where the ground's vertices gave -143, and glass came out in front of its frame). The game says it instead: `scene_z`, asked at each marker.
 
 A marker whose `group` has `kLookMark` is no scene: it asks for the sun's shadows and rays there (docs/graphics.md, G4), on any device
 that has them.

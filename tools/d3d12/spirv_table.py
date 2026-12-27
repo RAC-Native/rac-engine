@@ -160,6 +160,10 @@ def line_up(shaders):
                 print(f"[d3d12] {os.path.basename(s.path)}: location {n}, which it does not read, is {' or '.join(found)}: the first taken")
             if found:
                 lines[n] = f"    {found[0]} rac_unread{n} : TEXCOORD{n};\n"
+        if s.model == FRAGMENT:
+            apart = [os.path.basename(v.path) for v in fits if [n for n in sorted(v.between) if n <= max(lines, default=-1)] != sorted(lines)]
+            if apart:
+                print(f"[d3d12] {os.path.basename(s.path)}: Direct3D cannot link it with {', '.join(apart)}: a location before its last is in one of the two only")
         body = position + "".join(lines[n] for n in sorted(lines)) + "".join(rest)
         s.hlsl = s.hlsl[:block.start(1)] + body + s.hlsl[block.end(1):]
 
