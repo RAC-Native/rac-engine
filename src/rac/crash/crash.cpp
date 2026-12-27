@@ -298,6 +298,7 @@ void frame_line(int index, std::uint64_t address, const char* module, std::uint6
 }
 
 void write_report(const Cause& c, void (*stack)()) {
+    if (c.what != nullptr && !g.closing.load()) run_crashed();  // (first: the report may not come to its end)
     const std::int64_t now = os_now();
     path_at(now);
     g.opened = os_open_report(g.path);
@@ -434,6 +435,7 @@ void device_lost(const char* where) {
 void closing() {
     g.closing.store(true);
     g_message = false;
+    run_closed();
 }
 
 std::filesystem::path report(const char* why) {

@@ -5,6 +5,16 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## Next
+
+- **crash**, **safe_start** (new, opt-in): after a crash the next start asks whether to start normally or in safe mode, in place of
+  `vk_safety`'s silent OpenGL at every start (docs/crash-reports.md, "The next start"). `crash::last_run()` tells a crash from a normal end:
+  Alt+F4, the window's X and a log off are normal, also while loading. A game that calls neither is unchanged. RAC1 and RAC3 move to it in
+  their own PRs; `vk_safety` stays until both have, then goes. RAC2 and Deadlocked never had `vk_safety`.
+- **crash**: on Windows the crash message closes by its X, Escape and Alt+F4 too: it is an OK and Cancel box, as a Yes and No one takes none of
+  them.
+- **glyphs**: `Face::length` and `Face::write`, a line of free text in the games' lettering.
+
 ## 0.1.31 (2026-12-27)
 
 A spoken line that is not on the disc no longer stops the sound, network play between players of different languages, what casts into

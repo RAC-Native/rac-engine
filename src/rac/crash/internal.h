@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -68,6 +69,18 @@ std::uint64_t os_memory();          // the process's resident bytes, 0 unknown
 bool os_spawn(const char* report);  // this program again, with CRASH_FILE=<report>; false: not started
 std::string os_driver(const std::string& card);  // (not in a crash) the version of the driver of the graphics card with this name, "" when not known
 void os_stack_here();               // the calling thread's frames (report())
+
+// (this run's file, last_run.cpp's. Open and locked until the process ends; the write is system calls only)
+bool os_run_open(const std::filesystem::path& path);
+void os_run_write(const char* word, std::size_t n);
+void os_run_remove();
+bool os_run_take(const std::filesystem::path& path, std::string* word);  // another run's: false while it runs
+void os_run_end_hooks();            // run_closed() when the system asks the process to end
+std::uint64_t os_process_id();
+
+// ---- last_run.cpp ----
+void run_crashed();  // (in a crash)
+void run_closed();   // (in a signal's handler too)
 
 // ---- symbols.cpp ----
 struct Symbol {
