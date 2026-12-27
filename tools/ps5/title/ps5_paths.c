@@ -46,7 +46,33 @@ ONE(int, chmod, C mode_t mode, C mode)
 ONE(int, truncate, C off_t n, C n)
 ONE(int, utimes, C const struct timeval *t, C t)
 ONE(int, utime, C const struct utimbuf *t, C t)
-ONE(char *, realpath, C char *to, C to)
+// (an app is refused this one: the path without its "." and "..", if it is there; a title has no links to follow)
+char *__wrap_realpath(const char *path, char *to)
+{
+    char p[kPath], out[kPath];
+    struct stat s;
+    size_t n = 0;
+    path = full(path, p);
+    if (path == NULL || path[0] != '/') return errno = path == NULL ? EINVAL : ENOENT, (char *)NULL;
+    while (*path != 0) {
+        while (*path == '/') ++path;
+        const char *const end = path + strcspn(path, "/");
+        const size_t k = (size_t)(end - path);
+        if (k == 2 && path[0] == '.' && path[1] == '.') {
+            while (n > 0 && out[--n] != '/') {}
+        } else if (k > 0 && !(k == 1 && path[0] == '.')) {
+            if (n + k + 2 > sizeof out) return errno = ENAMETOOLONG, (char *)NULL;
+            out[n++] = '/';
+            memcpy(out + n, path, k);
+            n += k;
+        }
+        path = end;
+    }
+    if (n == 0) out[n++] = '/';
+    out[n] = 0;
+    if (__real_stat(out, &s) != 0) return NULL;
+    return to != NULL ? memcpy(to, out, n + 1) : strdup(out);
+}
 ONE(int, rmdir, NONE, NONE)
 ONE(int, unlink, NONE, NONE)
 ONE(int, remove, NONE, NONE)
