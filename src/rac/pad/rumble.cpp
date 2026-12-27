@@ -26,6 +26,8 @@
 #include <vpad/input.h>
 #elif defined(__PROSPERO__)
 extern "C" __attribute__((weak)) int rac_ps5_rumble(int, int) { return 0; }  // (tools/ps5/title/ps5_glfw.c's, where it is linked)
+extern "C" __attribute__((weak)) void rac_ps5_triggers(const unsigned char*, const unsigned char*) {}  // (ps5_triggers.c's)
+extern "C" __attribute__((weak)) void rac_ps5_light(int, int, int, int) {}
 #endif
 
 namespace rac::rumble {
@@ -237,8 +239,27 @@ void hid_write(State& s, const Output& out, bool now = false) {
     s.light_held = light;
 }
 
+#if defined(__PROSPERO__)
+// orig: (host) the console's pad: the triggers' effects and the light bar while the setting is on, given back once when it goes off
+void console_write(State& s, const Output& out) {
+    if (out.dualsense || s.triggers_held) {
+        const unsigned char l2[4] = {out.l2.kind, out.l2.a, out.l2.b, out.l2.c}, r2[4] = {out.r2.kind, out.r2.a, out.r2.b, out.r2.c}, none[4] = {};
+        rac_ps5_triggers(out.dualsense ? l2 : none, out.dualsense ? r2 : none);
+    }
+    const bool light = out.dualsense && out.health >= 0.0f;
+    const float h = std::fmin(std::fmax(out.health, 0.0f), 1.0f);
+    if (light) rac_ps5_light(1, byte(0.75f * std::fmin(1.0f, 2.0f * (1.0f - h))), byte(0.75f * std::fmin(1.0f, 2.0f * h)), 0);
+    else if (s.light_held) rac_ps5_light(0, 0, 0, 0);
+    s.triggers_held = out.dualsense;
+    s.light_held = light;
+}
+#endif
+
 // orig: (host) the pad driven let go: motors still, triggers and light bar given back, the device closed
 void release(State& s) {
+#if defined(__PROSPERO__)
+    console_write(s, Output{});
+#endif
     if (s.hid) {
         hid_write(s, Output{}, true);
         if (s.dev != nullptr) dualsense::device_close(s.dev);
@@ -251,6 +272,9 @@ void release(State& s) {
 
 // orig: (host) the pad of `s` driven with `out`: its device looked for when it first vibrates (or shows something)
 void drive(State& s, const Output& out, int nth, bool own) {
+#if defined(__PROSPERO__)
+    console_write(s, out);
+#endif
     const int l = steps(out.low), h = steps(out.high);
     const bool running = l != 0 || h != 0 || out.left > 0.0f || out.right > 0.0f;
     if (!s.tried && (running || out.dualsense || out.player > 0)) {
