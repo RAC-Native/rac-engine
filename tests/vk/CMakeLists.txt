@@ -50,3 +50,8 @@ foreach(how IN ITEMS forced missing)
     # (the state cache on: a viewport already bound is not bound again, the harder case)
     set_tests_properties(depth_blit_${how} PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77 ENVIRONMENT "RAC9_VK_PIPELINE_CACHE=0;RAC9_PERF_VK_STATE_CACHE=1")
 endforeach()
+
+add_executable(frame_wait_test frame_wait_test.cpp)
+target_link_libraries(frame_wait_test PRIVATE rac::vk)
+add_test(NAME frame_wait COMMAND frame_wait_test)
+set_tests_properties(frame_wait PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77 RUN_SERIAL ON ENVIRONMENT RAC9_VK_PIPELINE_CACHE=0)

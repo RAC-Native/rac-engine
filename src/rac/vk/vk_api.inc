@@ -50,6 +50,15 @@ bool present_feedback_supported();
 void set_present_feedback(bool on);
 void poll_presents();
 void take_present_times(std::vector<std::chrono::steady_clock::time_point>& out);
+// The queue in front of the display, with V-Sync on (docs/input-delay.md; a game calls these through rac::platform::FrameWait).
+// limits_queue: the swapchain has such a queue now, and the driver says when a present is shown. wait_frame, before a frame's input is
+// read: returns when fewer than `max_queued` presented frames are left to show; at most 100 ms, a window nobody sees shows none.
+// Neither changes anything for a game that does not call wait_frame. Testing: time_shown has the next present timed, its picture's
+// input read at `input_ms` (the steady clock's); take_shown_times hands over those shown since
+bool limits_queue();
+void wait_frame(int max_queued);
+bool time_shown(double input_ms);
+void take_shown_times(std::vector<platform::FrameShown>& out);
 
 // Frame boundaries
 void begin_frame(int win_w, int win_h, float clear_r, float clear_g, float clear_b, float clear_a = 1.0f);

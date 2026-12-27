@@ -1,5 +1,5 @@
-# tests/platform: the host's system behind rac::platform (files, folders, memory, processes, coroutines, fibers), rac::io's readers and
-# rac::jobs, with a stand-in description and no game data:
+# tests/platform: the host's system behind rac::platform (files, folders, memory, processes, coroutines, fibers, the frames' queue),
+# rac::io's readers and rac::jobs, with a stand-in description and no game data:
 #   cmake -S tests/platform -B <build dir> && cmake --build <build dir> && ctest --test-dir <build dir>
 # COROUTINE=0|1: RAC_KNOB_COROUTINE's two forms (1, the default: rac1's, resumed by any thread; 0: rac3's)
 cmake_minimum_required(VERSION 3.24)
@@ -27,7 +27,7 @@ if(WIN32)
     enable_language(RC)
     set(_utf8 ${CMAKE_CURRENT_SOURCE_DIR}/../win32/utf8.rc)
 endif()
-foreach(_t files process coroutine)
+foreach(_t files process coroutine frame_queue)
     add_executable(${_t}_test ${_t}_test.cpp ${_utf8})
     target_link_libraries(${_t}_test PRIVATE rac::platform rac::io)
     add_test(NAME platform_${_t} COMMAND ${_t}_test ${CMAKE_CURRENT_BINARY_DIR}/scratch_${_t})
