@@ -5,6 +5,16 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## Next
+
+- **crash**, **safe_start** (new, opt-in): after a crash the next start asks whether to start normally or in safe mode, in place of
+  `vk_safety`'s silent OpenGL at every start (docs/crash-reports.md, "The next start"). `crash::last_run()` tells a crash from a normal end:
+  Alt+F4, the window's X and a log off are normal, also while loading. A game that calls neither is unchanged. RAC1 and RAC3 move to it in
+  their own PRs; `vk_safety` stays until both have, then goes. RAC2 and Deadlocked never had `vk_safety`.
+- **crash**: on Windows the crash message closes by its X, Escape and Alt+F4 too: it is an OK and Cancel box, as a Yes and No one takes none of
+  them.
+- **glyphs**: `Face::length` and `Face::write`, a line of free text in the games' lettering.
+
 ## 0.1.31 (2026-12-27)
 
 A spoken line that is not on the disc no longer stops the sound, network play between players of different languages, what casts into
@@ -25,13 +35,6 @@ for another game's textures says "Needs a game" (mods, below).
   which was judged as it is: it goes with a radius that keeps the look, and with RAC2's yes. RAC1 and RAC3 do not use this path;
   Deadlocked uses gs_gpu, but its Ambient Occlusion row is still a later one, never on: it has to take the right number when it comes.
 
-- **crash**, **safe_start** (new, opt-in): after a crash the next start asks whether to start normally or in safe mode, in place of
-  `vk_safety`'s silent OpenGL at every start (docs/crash-reports.md, "The next start"). `crash::last_run()` tells a crash from a normal end:
-  Alt+F4, the window's X and a log off are normal, also while loading. A game that calls neither is unchanged. RAC1 and RAC3 move to it in
-  their own PRs; `vk_safety` stays until both have, then goes. RAC2 and Deadlocked never had `vk_safety`.
-- **crash**: on Windows the crash message closes by its X, Escape and Alt+F4 too: it is an OK and Cancel box, as a Yes and No one takes none of
-  them.
-- **glyphs**: `Face::length` and `Face::write`, a line of free text in the games' lettering.
 - **level**, **scene**, **look**: what casts into the sun's maps, one code for the games (docs/native-level.md, "The sun's maps"). A game draws and
   poses only what its view takes, so shadows made from its draws came and went with the camera. `level/casters.h` draws a level's own
   geometry and its mobys into a game's maps, seen or not; `level/gc_casters.h` says which mobys the view leaves out and keeps the pose each was last
