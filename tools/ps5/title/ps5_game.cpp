@@ -147,6 +147,8 @@ int main() {
     setenv(RAC_PS5_ENV "SESSION_RAM_MB", "64", 0);
     setenv(RAC_PS5_ENV "RENDERER", "vulkan", 0);
     setenv(RAC_PS5_ENV "FULLSCREEN", "1", 0);
+    setenv(RAC_PS5_ENV "RT", "0", 0);                  // (ray queries and the present's feedback: not tried on the console yet)
+    setenv(RAC_PS5_ENV "VK_NO_PRESENT_WAIT", "1", 0);
     setenv(RAC_PS5_ENV "READ_ISO", "1", 0);  // (rac1: the disc read from its image, not from the files the setup extracts)
     read_env(dir + "/launch.txt");
     read_env(dir + "/env.txt");
