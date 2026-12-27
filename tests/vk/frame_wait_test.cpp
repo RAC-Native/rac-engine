@@ -40,6 +40,8 @@ int g_held = 0;                 // the images presented or drawn into
 bool g_on_screen = false, g_stop = false, g_hidden = false;
 double g_input = 0.0;
 int g_numbered = 0, g_waits = 0;
+VkResult g_run_out = VK_TIMEOUT;  // (what a wait says when its time runs out: Mesa's X11 says VK_ERROR_DEVICE_LOST)
+int g_lost = 0;                   // (the device-lost hook's calls)
 const std::thread::id g_loop = std::this_thread::get_id();
 
 void display() {
@@ -136,7 +138,7 @@ VKAPI_ATTR VkResult VKAPI_CALL present(VkQueue q, const VkPresentInfoKHR* pi) {
 VKAPI_ATTR VkResult VKAPI_CALL wait_present(VkDevice, VkSwapchainKHR, uint64_t id, uint64_t ns) {
     std::unique_lock<std::mutex> lock(g_m);
     g_waits += std::this_thread::get_id() == g_loop;  // (not the measure's thread, RAC9_LATENCY=1)
-    return g_cv.wait_for(lock, std::chrono::nanoseconds(ns), [&] { return g_shown >= id; }) ? VK_SUCCESS : VK_TIMEOUT;
+    return g_cv.wait_for(lock, std::chrono::nanoseconds(ns), [&] { return g_shown >= id; }) ? VK_SUCCESS : g_run_out;
 }
 
 const char* const* instance_extensions(uint32_t* n) {
@@ -190,6 +192,11 @@ double frames(Wait* wait, int n, bool vsync = true) {
     std::sort(l.begin(), l.end());
     return l[l.size() / 2];
 }
+void show() {  // (the window seen again, the presents that waited gone but for the last)
+    std::lock_guard<std::mutex> lock(g_m);
+    g_hidden = false;
+    while (g_queue.size() > 1) g_queue.pop_front(), --g_held;
+}
 }  // namespace
 
 int main() {
@@ -223,12 +230,30 @@ int main() {
     double t = Wait::now();
     frames(&wait, 30);
     check(Wait::now() - t < 300.0, "a window that shows nothing: one wait of 100 ms, not one a frame");
+    show();
+    check(frames(&wait, 60) < 1.5 * kRefresh, "shown again: waited for again");
+
+    vk::set_device_lost_hook([](const char*) { ++g_lost; });
     {
         std::lock_guard<std::mutex> lock(g_m);
-        g_hidden = false;
-        while (g_queue.size() > 1) g_queue.pop_front(), --g_held;
+        g_hidden = true, g_run_out = VK_ERROR_DEVICE_LOST;
     }
-    check(frames(&wait, 60) < 1.5 * kRefresh, "shown again: waited for again");
+    t = Wait::now();
+    frames(&wait, 30);
+    check(g_lost == 0, "Mesa's X11, a window that shows nothing: the device is not lost");
+    check(Wait::now() - t < 300.0, "and one wait of 100 ms");
+    show();
+    check(frames(&wait, 60) < 1.5 * kRefresh, "shown again, the same");
+    vk::set_present_feedback(true);
+    std::vector<std::chrono::steady_clock::time_point> times;
+    for (int i = 0; i < 30; ++i) {
+        frames(&wait, 1);
+        vk::poll_presents();
+        vk::take_present_times(times);
+    }
+    check(times.size() >= 27, "each present's time told there, none forgotten");
+    vk::set_present_feedback(false);
+    g_run_out = VK_TIMEOUT;
 
     vk::set_vsync(false);
     frames(&wait, 2, false);
