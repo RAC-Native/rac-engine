@@ -193,7 +193,9 @@ void host_load(const fs::path& root, const std::string& under = {}) {
         found.emplace_back(under, std::move(d));
     }
     for (auto it = fs::recursive_directory_iterator(root, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-        std::string rel = fs::relative(it->path(), root, ec).generic_string();
+        // (by the names alone: the iterator's paths are the root's own followed by the entry's. fs::relative asks the system for the
+        // real path of both, which a PS5 app is refused: every entry was then left out, a card with saves read as empty)
+        std::string rel = it->path().lexically_relative(root).generic_string();
         if (!under.empty() && !rel.empty()) rel = under + "/" + rel;
         if (ec || rel.empty()) continue;
         Entry e;
@@ -213,6 +215,8 @@ void host_load(const fs::path& root, const std::string& under = {}) {
         e.order = g_card.next_order++;
         g_card.entries[k] = std::move(e);
     }
+    if (ec) std::fprintf(stderr, "[memcard] %s not read whole: %s\n", root.string().c_str(), ec.message().c_str());
+    if (!found.empty()) std::fprintf(stderr, "[memcard] %zu files and folders read from %s\n", found.size(), root.string().c_str());
 }
 
 // orig: (host) a sceMcStDateTime (the card keeps Japan's time: the host's own)
