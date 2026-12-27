@@ -42,6 +42,7 @@ src/rac/<module>/           one module per directory, <rac/<module>/...>, target
                               net                                                         online and LAN play (opt-in)
                               engine                                                      shared game code (stage D; a placeholder)
 tools/checks/game_names.py  no game names in the engine's code (comments left out; a game's gate runs it)
+tools/checks/games_compile.py  do the games' dev branches compile with this engine? No disc needed (docs/branches.md)
 tools/inventory/            inventory.sh: the shared / diverged table between two repos at pinned commits (read only)
 tools/behav_trace/verify_trace.py  compares, digests and sums up the games' behaviour traces (R1BT, R1BD)
 tools/bridge/guard_report.py       names and sums up a bridge guard's census (R1BGUARD), or names a trap's log
