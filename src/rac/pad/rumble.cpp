@@ -24,6 +24,8 @@
 #include <windows.h>
 #elif defined(__WIIU__)
 #include <vpad/input.h>
+#elif defined(__PROSPERO__)
+extern "C" __attribute__((weak)) int rac_ps5_rumble(int, int) { return 0; }  // (tools/ps5/title/ps5_glfw.c's, where it is linked)
 #endif
 
 namespace rac::rumble {
@@ -178,6 +180,13 @@ bool write_motors(State&, int low, int high) {
         if (((i * m) % kSteps) + m >= kSteps) pattern[i >> 3] |= static_cast<uint8_t>(0x80u >> (i & 7));
     return VPADControlMotor(VPAD_CHAN_0, pattern, kBits) == 0;
 }
+#elif defined(__PROSPERO__)
+// orig: (host) the PS5's own pad: its motors stopped
+void close_device(State&) { rac_ps5_rumble(0, 0); }
+// orig: (host) (nothing to open: the display's part has it)
+void open_device(State&, const std::string&, int) {}
+// orig: (host) the pad's two motors
+bool write_motors(State&, int low, int high) { return rac_ps5_rumble(low * 255 / kSteps, high * 255 / kSteps) != 0; }
 #else
 // orig: (host) (none elsewhere)
 void close_device(State&) {}
