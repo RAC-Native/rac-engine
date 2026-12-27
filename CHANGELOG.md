@@ -32,6 +32,9 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 - **gx2** (new, opt-in): `rac::gpu::Device` on the Wii U's GX2, for the native world renderer: built on CafeOS with
   `RAC_KNOB_GX2_GPU_DEVICE 1`, its header alone elsewhere. Its shaders: `tools/gx2/gx2_shaders.py`, or `rac_engine_scene_gx2_shaders` in a
   game's build. `tests/gx2` is a program for the console that looks at its pixels (docs/gpu-device.md, 6d).
+- **ps2, the Wii U** (group `vu1`, rac1's form): a VU1 start finds its port from the fingerprints of the MPGs that filled the micro memory,
+  taken as they are copied, and does not read that memory again (`<PREFIX>PERF_VU1_LOOKUP`: 1, the default; 2 checks every answer; 3
+  compares the images, as before; 0 hashes them).
 
 ## 0.1.31 (2026-12-27)
 
