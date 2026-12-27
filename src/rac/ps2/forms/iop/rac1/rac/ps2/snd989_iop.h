@@ -90,6 +90,12 @@ void snd989_host_place(uint32_t handle, int mode, int pan);
 void snd989_menu_commands(bool on);
 // Host: this machine's own volume of a group of sounds, as a part of the session's (1: the same): the mirror's only
 void snd989_own_volume(uint32_t group, float part);
+// Host: a stream at disc sector `lsn` is heard as the one at `own` (0 or `lsn`: as itself again; `lsn` 0: every one): a spoken
+// line in this machine's own language while the session's plays in the game. Said before the play; the mirror's only, as is
+// the stream's place after a state of the network's (snd989_iop_net_reset). The game's IOP, its replies and what it answers
+// about the stream (its length, its end) are the session's: an own line that is longer goes on to its end, or to the next
+// stream of its volume group.
+void snd989_own_line(uint32_t lsn, uint32_t own);
 // Game thread. Route Mono/Stereo to the listening mirror alone. On release apply
 // the last local choice and let subsequent game commands control playback again.
 void snd989_own_playback(bool active, bool mono);

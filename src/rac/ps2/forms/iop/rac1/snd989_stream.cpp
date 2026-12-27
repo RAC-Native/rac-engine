@@ -1075,6 +1075,29 @@ void snd989_stream_net_state(Snd989Streams* io, std::vector<uint8_t>& out) {
     }
 }
 
+// orig: (none) — host, network play: see snd989_stream.h
+uint32_t snd989_stream_net_lines(std::vector<uint8_t>& state, uint32_t (*line)(uint32_t lsn), uint32_t& group) {
+    uint32_t handle = 0;
+    for (size_t at = 0; at + sizeof(NetStream) <= state.size();) {
+        NetStream n;
+        std::memcpy(&n, state.data() + at, sizeof n);
+        if (const uint32_t own = line(n.lsn); own != n.lsn) {
+            n.lsn = own;
+            handle = n.handle;
+            group = static_cast<uint32_t>(n.group);
+            std::memcpy(state.data() + at, &n, sizeof n);
+        }
+        at += sizeof n;
+        for (uint32_t q = 0; q < n.queued && at + 12 <= state.size(); ++q, at += 12) {
+            uint32_t lsn;
+            std::memcpy(&lsn, state.data() + at, sizeof lsn);
+            lsn = line(lsn);
+            std::memcpy(state.data() + at, &lsn, sizeof lsn);
+        }
+    }
+    return handle;
+}
+
 // The network's reset (snd989_iop_net_reset, Player::NetReset): every stream stopped and freed but those of `state`, which
 // go on from their place; the system left up with as many slots of the same buffer size (command 0x2a's), its status word
 // kept. snd989_stream_reset (the IOP's stop) takes the system down: a reset machine then answered no stream play
