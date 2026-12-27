@@ -5,6 +5,13 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## Next
+
+- **ps2, the Wii U** (group `ee_memory`): `RAC_KNOB_EE_DIRECT_BASE`, the EE's RAM and scratchpad at a fixed place of the host's address
+  space: an access is one load or store, nothing tested (docs/a5.md, "The direct form"). The game's port gives the memory and the handler of
+  the processor's faults, and code under a journal says what it is about to write (`ee_journal_note`: nothing in every other form). 0, or
+  unset: the same code as before.
+
 ## 0.1.31 (2026-12-27)
 
 A spoken line that is not on the disc no longer stops the sound, network play between players of different languages, what casts into
