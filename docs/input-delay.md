@@ -19,8 +19,9 @@ game with a Vulkan device of its own uses it too; for the games on `rac::vk` the
 - **Vulkan**: `wait_frame(n)` waits for the n-th last present to be shown (`VK_KHR_present_id` and `VK_KHR_present_wait`). A driver
   without them, V-Sync off, and Wayland (no FIFO there: `recreate_swapchain`) have no limit and no wait: as before. A window that shows
   nothing costs one wait of 100 ms, then none until it shows something.
-- **Direct3D 12**: the swapchain's waitable object, which `begin_frame` waited for already, is waited for here instead, with
-  `SetMaximumFrameLatency(n)`; never more than the two frames it allowed before.
+- **Direct3D 12**: the swapchain's waitable object, which `begin_frame` waited for already, is waited for here instead; never more than
+  the two frames it allowed before. It is a semaphore, and `SetMaximumFrameLatency` adds places to it when it goes up but takes none
+  when it goes down, so a lower limit holds places back (`rac/platform/queue_places.h`).
 - **OpenGL**: not changed.
 
 A game that calls none of it is as before: its presents are not even numbered.
@@ -52,4 +53,5 @@ DXGI's frame statistics (`rac/platform/present_statistics.h`); where they tell o
 `tests/vk` (`frame_wait`): real frames through `rac::vk` on a 60 Hz display made by the test, three images: from the input to the
 picture shown 49 ms without the wait, 16.5 with it, the same after the swapchain is made again; no wait with V-Sync off; a window that
 shows nothing. `tests/platform` (`frame_queue`): the limit. The Direct3D 12 part is compiled, not run yet:
-what it gains is not measured. (RAC2's own form of it runs on the laptop, not measured there yet either.)
+what it gains is not measured. RAC2's own form of it was, on the laptop above: 99 ms from the input to the picture before, 83 with the
+wait and a limit lowered by `SetMaximumFrameLatency`, which left the queue as long as it was; not measured yet with places held back.

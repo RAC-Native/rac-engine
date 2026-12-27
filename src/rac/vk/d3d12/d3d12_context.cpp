@@ -6,6 +6,7 @@
 #include <rac/core/env.h>
 #include <rac/platform/frame_wait.h>
 #include <rac/platform/present_statistics.h>
+#include <rac/platform/queue_places.h>
 #include <rac/profiler/host_profiler.h>
 
 #include "rac_game_config.h"
@@ -169,7 +170,7 @@ struct Ctx {
 
     IDXGISwapChain3* swap = nullptr;
     HANDLE swap_wait = nullptr;
-    UINT swap_latency = 0;      // SetMaximumFrameLatency's
+    platform::QueuePlaces places;  // (its count)
     bool swap_waited = false;   // (wait_queue: this frame's wait done)
     uint32_t swap_w = 0, swap_h = 0;
     ID3D12Resource* backbuf[kSwapBuffers] = {};
@@ -1061,8 +1062,10 @@ bool create_swapchain(int w, int h) {
     sc1->QueryInterface(IID_PPV_ARGS(&g->swap));
     sc1->Release();
     g->factory->MakeWindowAssociation(g->hwnd, DXGI_MWA_NO_ALT_ENTER);
+    UINT most = 1;  // (a waitable swapchain's own)
     g->swap->SetMaximumFrameLatency(kFramesInFlight);
-    g->swap_latency = kFramesInFlight;
+    g->swap->GetMaximumFrameLatency(&most);
+    g->places.start(static_cast<int>(most));
     g->swap_wait = g->swap->GetFrameLatencyWaitableObject();
     g->swap_w = static_cast<uint32_t>(w);
     g->swap_h = static_cast<uint32_t>(h);
@@ -1645,17 +1648,16 @@ void take_present_times(std::vector<std::chrono::steady_clock::time_point>& out)
 }
 
 // The wait for the queue in front of the display, once for each present: fewer than `max_queued` left to show
-static void wait_queue(UINT max_queued) {
+static void wait_queue(int max_queued, DWORD give_up_ms) {
     if (g->swap_wait == nullptr || g->swap_waited) return;
-    if (max_queued != g->swap_latency && SUCCEEDED(g->swap->SetMaximumFrameLatency(max_queued))) g->swap_latency = max_queued;
-    WaitForSingleObjectEx(g->swap_wait, 1000, TRUE);
+    g->places.wait(max_queued, [&] { return WaitForSingleObjectEx(g->swap_wait, give_up_ms, FALSE) == WAIT_OBJECT_0; });
     g->swap_waited = true;
 }
 bool limits_queue() { return g != nullptr && g->swap_wait != nullptr && (g->vsync || g->force_fifo); }
 void wait_frame(int max_queued) {
     if (!limits_queue() || g->in_frame) return;
     RAC_PROF_ZONE(kPresent);
-    wait_queue(static_cast<UINT>(std::clamp(max_queued, 1, static_cast<int>(kFramesInFlight))));  // (never more than without it)
+    wait_queue(max_queued, 100);  // (100 ms: a window that shows nothing)
 }
 static double steady_ms(std::chrono::steady_clock::time_point t) { return std::chrono::duration<double, std::milli>(t.time_since_epoch()).count(); }
 bool time_shown(double input_ms) {
@@ -1693,7 +1695,7 @@ static void begin_frame_on(bool view, int win_w, int win_h, float r, float gg, f
     {
         RAC_PROF_ZONE(kPresent);
         const auto t0 = std::chrono::steady_clock::now();
-        if (!view) wait_queue(kFramesInFlight);
+        if (!view) wait_queue(kFramesInFlight, 1000);
         wait_value(f.value);
         g->last_fence_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     }
@@ -1810,6 +1812,7 @@ void end_frame() {
         const bool sync = g->vsync || g->force_fifo;
         const double presented_at = steady_ms(std::chrono::steady_clock::now());
         g->swap_waited = false;
+        g->places.presented();
         const HRESULT hr = g->swap->Present(sync ? 1 : 0, !sync && g->tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
         check_removed(hr, "Present");
         UINT count = 0;
