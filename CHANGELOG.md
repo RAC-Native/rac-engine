@@ -18,6 +18,8 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 - **platform, the Wii U**: the files kept in memory (a level's sounds) stay kept: the EE memory's own 64 MB and their slack, committed at the
   start, passed for a custom level's session and turned them off until the program ended. New `coroutine_stack`, for a port's handler of the
   processor's faults.
+- **ps2** (group `vu0`, all four games): a VU0 micro program stopped at 50 million steps says so on stderr, with its place, eight times at
+  most. It was stopped in silence, and a game that waits seconds a call seems frozen. Nothing else changes.
 
 ## 0.1.31 (2026-12-27)
 
