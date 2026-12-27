@@ -51,6 +51,9 @@ void snd989_stream_reset(Snd989Streams* io);
 // A mirror's stream already there plays on untouched
 void snd989_stream_net_state(Snd989Streams* io, std::vector<uint8_t>& out);
 void snd989_stream_net_restore(Snd989Streams* io, snd::Player& p, const uint8_t* state, size_t size);
+// Host: each stream of such a state at the disc sector `line` gives for its own (the queued ones too): the handle of the last
+// one changed that plays, and its volume group; 0 none
+uint32_t snd989_stream_net_lines(std::vector<uint8_t>& state, uint32_t (*line)(uint32_t lsn), uint32_t& group);
 // (testing) the live streams as text, "group:sector" each ("p" when paused), in slot order
 std::string snd989_stream_describe(Snd989Streams* io);
 // orig: (host) testing, net play: each stream's handle, group, part, cursor, half and bytes played / copied, its end and

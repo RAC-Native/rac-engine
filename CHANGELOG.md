@@ -7,15 +7,27 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 
 ## Next
 
+- **platform**, **vk** (opt-in): with V-Sync on the loop may wait for the display before it reads the input, with no more than one of the
+  game's frames in the queue (docs/input-delay.md). A 60 Hz display showed each picture several refreshes late: in RAC2, on a laptop, 133 ms from the
+  input to its picture, 50 with this (Direct3D 12: 99 and 50). New `rac/platform/frame_wait.h` (`FrameWait`), `frame_queue.h`, `present_statistics.h`,
+  `queue_places.h`, `rac/vk/frame_wait_display.h`; `rac::vk` has
+  `limits_queue`, `wait_frame`, `time_shown`, `take_shown_times`. A game that calls none of it presents as before. RAC1's Metal backend
+  (`RAC_GAME_VK_APPLE_SOURCES`) defines those four when RAC1 takes it.
+
+## 0.1.31 (2026-12-27)
+
+A spoken line that is not on the disc no longer stops the sound, network play between players of different languages, what casts into
+the sun's maps shared by the games, and the first block of the shared game logic. Everything a game has to call is opt-in.
+
 **Moving a game from 0.1.29**: set `RAC_GAME_ENGINE_VERSION` and the `engine/` submodule to the new tag together; nothing a game
 calls today is renamed or removed (`Waves::near`, which RAC1's dev calls, is `Waves::touches` and keeps its old name too, below). RAC3 and Deadlocked then run
 `python3 engine/tools/rac_setup/game_files.py copy` once, so that their setup scripts read the engine's version from what was
 unpacked (`tools/rac_setup`). The new `logic` module (below) is opt-in: a game that does not name it in `RAC_GAME_MODULES` builds as
-before; the games' own PRs of the shared logic name it. RAC1, moving from 0.1.27, also takes 0.1.28's and 0.1.29's notes. RAC1, in the same PR that moves its pin: in
+before; the games' own PRs of the shared logic name it. RAC1, in the same PR that moves its pin: in
 `PageMods::item` (`src/game/enhance/mods_menu.cpp`) set the item's `needs_game` to `!m.borrow_wait.empty()`, so that a mod waiting
 for another game's textures says "Needs a game" (mods, below).
 
-**Known, to settle at or after the next release** (nothing changed for them yet):
+**Known, not settled in this release** (nothing changed for them yet):
 - *The MRP's depth scale* (owner: the engine, with RAC2's thread). `gs_gpu/gs_core.cpp` takes the GS's w as 16 a world unit
   (`kMrpDepth / 16`, the ambient occlusion's `depth`); RAC2 found it is 32, from its levels' near plane, and fixes its sun's shadows on
   its own side (RAC2 PR 108, `mrp::depth_scale`). Changing the engine's number would halve MXAO's and HBAO's reach in RAC2's picture,
@@ -52,6 +64,9 @@ for another game's textures says "Needs a game" (mods, below).
   again": asked for again without end, and whoever stops all the sound waited for that line for ever (RAC2 #118, Joba's arena). It
   answers a handle, as the PS2's driver did, and the stream has started, has time left and is over as any other. A line that is on the
   disc plays as before; nothing to change in a game.
+- **ps2** (group `iop`, rac1's form: RAC1): `snd989_own_line(lsn, own)` names the line to be heard in place of a stream's, for players of
+  different languages in one session. Only what the speakers play takes it: the driver's answers and the state sent over the network stay the
+  session's. Not called, nothing changes.
 - **ps2** (group `iop`, rac3's form: RAC3, Deadlocked): `snd989_mirror_set_speed` and `snd989_mirror_left_out`, for a Game Speed over
   x1.00: 60 vsyncs a second reach the sound, so the music and the voices keep their pitch and tempo. Not called, nothing changes.
 - **mods**: the Mods page's help begins with the mod's name, not its folder's, which a game's box cut when longer than a line; and a mod
@@ -68,12 +83,6 @@ for another game's textures says "Needs a game" (mods, below).
   covers over 0.05 units of water). With no waves the picture is as before. The waves' step is faster, with the same numbers.
   `Waves::near` is now `Waves::touches`, because `windows.h` defines `near` away. The old name still works where that header is not
   included first; a game moves to the new one when it can.
-- **platform**, **vk** (opt-in): with V-Sync on the loop may wait for the display before it reads the input, with no more than one of the
-  game's frames in the queue (docs/input-delay.md). A 60 Hz display showed each picture several refreshes late: in RAC2, on a laptop, 133 ms from the
-  input to its picture, 50 with this. New `rac/platform/frame_wait.h` (`FrameWait`), `frame_queue.h`, `present_statistics.h`,
-  `queue_places.h`, `rac/vk/frame_wait_display.h`; `rac::vk` has
-  `limits_queue`, `wait_frame`, `time_shown`, `take_shown_times`. A game that calls none of it presents as before. RAC1's Metal backend
-  (`RAC_GAME_VK_APPLE_SOURCES`) defines those four when RAC1 takes it.
 - **tools/checks**: `games_compile.py` compiles each game's dev against this checkout, with no disc, and says which game breaks and
   where (README.md, docs/branches.md). To run before a change to a public header lands in dev.
 
