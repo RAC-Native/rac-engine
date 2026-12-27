@@ -130,6 +130,33 @@ int main() {
         r.queue.reset();
         check(r.frames(1, k60, 60.0) == 1, "the window changed: 1 again");
     }
+    {  // RAC3's Veldin: with 1 frame in the queue a late one every 85 (59.3 pictures a second), with 2 none
+        Run r;
+        r.frames(1, k60, 60.0);
+        int tries = 0, late = 0, at_1 = 0, most = 1, since = 0;
+        for (int i = 0; i < 60 * 3600; ++i) {
+            const bool miss = r.limit == 1 && ++since % 85 == 0;
+            const int was = r.limit;
+            r.frames(1, miss ? 2.0 * k60 : k60, 60.0);
+            late += miss, at_1 += r.limit == 1, tries += r.limit < was, most = std::max(most, r.limit);
+        }
+        check(most == 2 && at_1 < 60 * 60, "a picture twice every second or two: 2, and in an hour less than a minute at 1");
+        check(tries >= 4 && tries <= 7 && late <= 4 * (tries + 1), "the tries of 1 cost 4 late frames each");
+    }
+    {  // few late frames whatever the limit: one more, never no limit
+        Run r;
+        int most = 0;
+        for (int i = 1; i <= 60 * 600; ++i) most = std::max(most, r.frames(1, i % 85 == 0 ? 2.0 * k60 : k60, 60.0));
+        check(most == 2, "late now and then with 2 as well: not 3");
+    }
+    {  // the longer wait as the limit goes down is not a late frame
+        Run r;
+        r.frames(1, k60, 60.0);
+        r.late(60.0);
+        while (r.limit == 2) r.frames(1, k60, 60.0);
+        r.frames(1, 2.0 * k60, 60.0);
+        check(r.frames(3, 2.0 * k60, 60.0) == 1 && r.frames(1, 2.0 * k60, 60.0) == 2, "4 late frames after it, not 3");
+    }
     {  // a busy minute, then none
         Run r;
         r.frames(1, k60, 60.0);
@@ -140,8 +167,8 @@ int main() {
     }
     {  // a late frame now and then, a load
         Run r;
-        for (int i = 0; i < 100; ++i) r.frames(20, k60, 60.0), r.frames(1, 2.0 * k60, 60.0);
-        check(r.limit == 1, "one late in 21: still 1");
+        for (int i = 0; i < 100; ++i) r.frames(299, k60, 60.0), r.frames(1, 2.0 * k60, 60.0);
+        check(r.limit == 1, "one late every 5 s: still 1");
         for (int i = 0; i < 50; ++i) r.frames(1, 200.0, 60.0);
         check(r.limit == 1, "pauses are not late frames");
     }
