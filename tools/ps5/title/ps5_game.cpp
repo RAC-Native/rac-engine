@@ -25,6 +25,8 @@ const char rac_ps5_dir[] = "/app0/games/" RAC_PS5_GAME;
 void rac_ps5_log_start(int fd);  // (ps5_log.c)
 void rac_ps5_log_flush(void);
 void rac_ps5_log_crash(void);
+void rac_ps5_triggers(const uint8_t l2[4], const uint8_t r2[4]);  // (ps5_triggers.c)
+void rac_ps5_light(int on, int red, int green, int blue);
 }
 
 namespace {
@@ -76,6 +78,9 @@ void on_signal(int sig, siginfo_t* info, void* context) {
 
 // The program's end: the app becomes the launcher again. The games' own _Exit calls come here too (RacPs5.cmake)
 extern "C" [[noreturn]] void rac_ps5_leave(int status_code) {
+    constexpr uint8_t none[4] = {};
+    rac_ps5_triggers(none, none);
+    rac_ps5_light(0, 0, 0, 0);
     std::fprintf(stderr, RAC_PS5_GAME "-native: ended with %d\n", status_code);
     std::fflush(nullptr);
     rac_ps5_log_flush();
