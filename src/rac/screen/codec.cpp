@@ -484,7 +484,7 @@ bool read_header(const uint8_t* d, size_t size, PacketHeader& h) {
     h.flags = d[7];
     h.first = static_cast<uint16_t>(d[8] | d[9] << 8);
     h.count = static_cast<uint16_t>(d[10] | d[11] << 8);
-    return h.bw != 0 && h.bh != 0 && h.bw * kBlock <= kMaxWidth && h.bh * kBlock <= kMaxHeight && h.step < kSteps && h.count != 0 && h.first + h.count <= h.bw * h.bh &&
+    return h.bw != 0 && h.bh != 0 && h.bw * kBlock <= kMaxWidth && h.bh * kBlock <= kMaxHeight && h.bw * h.bh * kBlock * kBlock <= kMaxArea && h.step < kSteps && h.count != 0 && h.first + h.count <= h.bw * h.bh &&
            h.aspect >= 250 && h.aspect <= 8000;
 }
 
@@ -685,7 +685,7 @@ void Encoder::encode(const Planes& in, uint16_t aspect, size_t bytes, Packets& o
     State& s = *s_;
     out.clear();
     const Shape shape{in.w / kBlock, in.h / kBlock};
-    if (in.w % kBlock || in.h % kBlock || shape.count() == 0 || in.w > kMaxWidth || in.h > kMaxHeight) return;
+    if (in.w % kBlock || in.h % kBlock || shape.count() == 0 || in.w > kMaxWidth || in.h > kMaxHeight || in.w * in.h > kMaxArea) return;
     if (s.ref.w != in.w || s.ref.h != in.h) {
         s.started = false;
         s.ref.size(in.w, in.h);

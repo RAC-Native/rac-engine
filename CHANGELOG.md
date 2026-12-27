@@ -20,6 +20,15 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 - **crash**: on Windows the crash message closes by its X, Escape and Alt+F4 too: it is an OK and Cancel box, as a Yes and No one takes none of
   them.
 - **glyphs**: `Face::length` and `Face::write`, a line of free text in the games' lettering.
+- **net**, **screen**: who shares a screen and who watches it choose how good it is (docs/screen-share.md, "Quality"): from 320x180 at 15
+  pictures a second to 1280x720 at 30, or 60, and *Automatic*, which follows the size it is shown at, the line and the processor. It was
+  480x270 at 15. Through the relay it is 480x270 at 10 at most, inside the same 384 kbit/s for everybody. `ScreenShare::share_as`,
+  `watch_as`, `shown`, `upload_limit`, `sending`, `coming`; pictures are decoded on a thread of their own. A member with 0.1.29 plays, shares and
+  watches as it did. A game reads the screen at the size `ScreenFeed::size` says and asks `claim` where it asked `due`; the old way
+  still works, no better than before.
+- **ui**: the game chat (`rac/ui/game_chat.h`, docs/game-chat.md), for every game: the players as tiles beside the game with their screens in
+  them, one of them large, the choices and the settings line; and `rac/screen/place_vk.h`, `place_gl.h`, which put the finished picture in a part
+  of the screen. It is in the `net` module; a game that does not use it is unchanged.
 
 ## 0.1.31 (2026-12-27)
 
