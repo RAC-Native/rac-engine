@@ -39,6 +39,34 @@ _Noreturn void rac_ps5_leave(int status);  // (ps5_game.cpp's; the games' _Exit)
 __attribute__((weak)) _Noreturn void rac_ps5_leave(int status) { _exit(status); }
 _Noreturn void __wrap__Exit(int status) { rac_ps5_leave(status); }
 
+// ---- a thread's end: the destructors of its own variables, as the payload SDK's C library runs them (a pthread key's) ----
+struct Own {
+    void (*destroy)(void *);
+    void *object;
+    struct Own *before;
+};
+static pthread_key_t g_own;
+static void own_end(void *p)
+{
+    for (struct Own *o = p; o != NULL;) {
+        struct Own *const before = o->before;
+        o->destroy(o->object);
+        free(o);
+        o = before;
+    }
+}
+static void own_start(void) { pthread_key_create(&g_own, own_end); }
+int __cxa_thread_atexit_impl(void (*destroy)(void *), void *object, void *unused)
+{
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    (void)unused;
+    pthread_once(&once, own_start);
+    struct Own *const o = malloc(sizeof *o);
+    if (o == NULL) return -1;
+    *o = (struct Own){destroy, object, pthread_getspecific(g_own)};
+    return pthread_setspecific(g_own, o);
+}
+
 // ---- the pad ----
 static unsigned pressed(void)
 {

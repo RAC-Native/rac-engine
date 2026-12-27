@@ -1889,6 +1889,10 @@ void shutdown() {
     if (g_ctx.device != VK_NULL_HANDLE) {
         batch_submit(true, nullptr);
         vkDeviceWaitIdle(g_ctx.device);
+#if defined(__PROSPERO__)  // (the PS5: the launcher takes the process's place; the pipelines are kept, nothing else is taken down)
+        pipeline_cache_close();
+        return;
+#endif
         read_stage_free();
         for (auto fn : g_ctx.shutdown_callbacks) {
             if (fn != nullptr) fn();
