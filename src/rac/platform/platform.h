@@ -40,6 +40,10 @@ void coroutine_start(void (*entry)());
 void coroutine_resume();
 // On the coroutine: back to coroutine_resume's caller; the next resume continues from here.
 void coroutine_yield();
+#if defined(__WIIU__)
+// The coroutine's stack, [low, high), for a handler of the processor's faults or a look at how deep it went. False when there is none yet.
+bool coroutine_stack(std::uintptr_t& low, std::uintptr_t& high);
+#endif
 
 // ---- Fibers: any number of stacks on the calling thread (RAC_KNOB_FIBERS 1 only: rac2's kernel's EE threads) ----
 // The thread that calls fiber_switch first is the host fiber (fiber_host()). A fiber's `entry(arg)` must not return.

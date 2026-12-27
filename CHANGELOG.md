@@ -15,6 +15,9 @@ rises when a game has to change to follow (a header, a knob, a module's contract
   of its own while the game's thread goes on; whatever reaches that IOP next waits for it, so the game reads what it would have read on one
   thread (`<PREFIX>WIIU_IOP_TICK_CORE`: its core, 0 by default, -1 none). The audio thread's wait for the mirror is coreinit's own event. The
   threads that read the streams and the movies may go to another core (`<PREFIX>WIIU_IO_CORE`, 2 by default, as before).
+- **platform, the Wii U**: the files kept in memory (a level's sounds) stay kept: the EE memory's own 64 MB and their slack, committed at the
+  start, passed for a custom level's session and turned them off until the program ended. New `coroutine_stack`, for a port's handler of the
+  processor's faults.
 
 ## 0.1.31 (2026-12-27)
 
