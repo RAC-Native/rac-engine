@@ -78,6 +78,11 @@ std::string snd989_iop_net_trace_take();
 //   the same by its record. Empty when done, else why not (a bank of the host's not loaded here).
 std::vector<uint8_t> snd989_iop_net_table();
 std::string snd989_iop_net_reset(const std::vector<uint8_t>& table);
+#if defined(__WIIU__)
+// Host, network play in step with another machine: the game's streams wait for their bytes where they need them. The Wii U reads the
+// disc for them on a thread of its own (RAC1_STREAM_ASYNC), and what the game reads of a stream followed the card's speed.
+void snd989_streams_in_step(bool on);
+#endif
 
 // Host: a place in 5.1 / 7.1 that the game's pan does not give (src/game/ovl/sound.cpp's sound_frame): 1 positional at
 // `pan` degrees (a world sound the game plays with pan 0: the stereo mix keeps pan 0), 2 diffuse (an ambience bed at the

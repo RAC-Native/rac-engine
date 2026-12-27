@@ -237,11 +237,26 @@ std::shared_ptr<PartData> cache_request(uint32_t lsn, uint32_t offset) {
     return e;
 }
 
-// the part's header in (or its load failed): the stream can open it
+// (network play in step with another machine: snd989_streams_in_step)
+std::atomic<bool> g_in_step{false};
+bool quiet();
+
+// the part's first `n` bytes in (or its load failed). In step with another machine the game's own streams wait for them: a stream then
+// starts, ends and answers the game at the same step as on a machine that reads the disc at once (a scene waits for its voices, step
+// after step, until they play)
 // orig: (host)
-bool part_ready(const Part& p) {
-    return !p.data || p.data->loaded.load(std::memory_order_acquire) >= 0x30 || p.data->failed.load(std::memory_order_acquire);
+bool part_in(const Part& p, uint32_t n) {
+    if (!p.data) return true;
+    auto in = [&] { return p.data->loaded.load(std::memory_order_acquire) >= n || p.data->failed.load(std::memory_order_acquire); };
+    if (in()) return true;
+    if (!g_in_step.load(std::memory_order_relaxed) || quiet()) return false;
+    for (int ms = 0; ms < 10000 && !in(); ++ms) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return in();
 }
+
+// the part's header in: the stream can open it
+// orig: (host)
+bool part_ready(const Part& p) { return part_in(p, 0x30); }
 #else
 };
 
@@ -586,6 +601,7 @@ void fill_half_async(Stream& s, int h) {
                 }
             }
             const uint32_t a0 = at(s.cursor, 0), a1 = dst2 != nullptr ? at(s.cursor, 1) : a0;
+            if (!starved && !s.silent && s.cursor + 16 <= s.size) part_in(s.part, std::max(a0, a1) + 16);
             const uint32_t in = s.silent || s.cursor + 16 > s.size ? 0 : s.part.data->loaded.load(std::memory_order_acquire);
             if (starved) {
             } else if (s.cursor + 16 > s.size) {
@@ -964,6 +980,10 @@ void snd989_stream_hold(Snd989Streams* io, bool hold) {
         if (s.voice2) s.voice2->SetVolume(0, 0), s.voice2->SetPitch(0);
     }
 }
+
+#if defined(__WIIU__)
+void snd989_streams_in_step(bool on) { g_in_step.store(on, std::memory_order_relaxed); }
+#endif
 
 void snd989_stream_update(Snd989Streams* io) {
     Use use(io);

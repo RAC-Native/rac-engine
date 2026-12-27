@@ -35,6 +35,8 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 - **ps2, the Wii U** (group `vu1`, rac1's form): a VU1 start finds its port from the fingerprints of the MPGs that filled the micro memory,
   taken as they are copied, and does not read that memory again (`<PREFIX>PERF_VU1_LOOKUP`: 1, the default; 2 checks every answer; 3
   compares the images, as before; 0 hashes them).
+  `snd989_streams_in_step(true)`, for network play in step with another machine: the game's streams wait for their bytes where they
+  need them. Those threads read the disc beside the game, so the step at which a scene's voice started followed the card's speed.
 
 ## 0.1.31 (2026-12-27)
 
