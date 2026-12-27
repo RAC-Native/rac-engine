@@ -1079,6 +1079,9 @@ bool check_device(VkPhysicalDevice pd, const HasExt& has_ext, bool fake_missing)
     need(f.imageCubeArray == VK_TRUE, "imageCubeArray (the point lights' shadows)");
     need(f.multiDrawIndirect == VK_TRUE, "multiDrawIndirect");
     need(f.drawIndirectFirstInstance == VK_TRUE, "drawIndirectFirstInstance");
+#if defined(RAC_KNOB_VK_ROBUST_BUFFER_ACCESS) && RAC_KNOB_VK_ROBUST_BUFFER_ACCESS
+    need(f.robustBufferAccess == VK_TRUE, "robustBufferAccess");
+#endif
 #if !defined(__ANDROID__)
     need(f.shaderClipDistance == VK_TRUE, "shaderClipDistance");
     need(f.dualSrcBlend == VK_TRUE, "dualSrcBlend");
@@ -1894,6 +1897,9 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
     feat2.features.imageCubeArray = VK_TRUE;
     feat2.features.multiDrawIndirect = VK_TRUE;
     feat2.features.drawIndirectFirstInstance = VK_TRUE;
+#if defined(RAC_KNOB_VK_ROBUST_BUFFER_ACCESS) && RAC_KNOB_VK_ROBUST_BUFFER_ACCESS
+    feat2.features.robustBufferAccess = VK_TRUE;
+#endif
     feat2.features.depthClamp = VK_TRUE;
     feat2.features.depthBiasClamp = VK_TRUE;
     feat2.features.shaderClipDistance = g_ctx.has_clip_distance ? VK_TRUE : VK_FALSE;
