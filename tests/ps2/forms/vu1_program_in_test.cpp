@@ -10,6 +10,8 @@
 #include <random>
 #include <thread>
 #include <vector>
+#include <cstdint>
+#include <functional>
 
 using namespace t;
 

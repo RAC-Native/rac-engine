@@ -468,7 +468,8 @@ void RelayServer::on_datagram(const Address& from, const uint8_t* data, size_t s
         }
         const Client& a = me->second;
         const Client& b = clients_.at(dest->second);
-        if (a.code != b.code || a.id == b.id) {
+        // (two guests never talk but through the host: neither is told where the other is)
+        if (a.code != b.code || a.id == b.id || !(a.is_host || b.is_host)) {
             ++rejected_;
             return;
         }

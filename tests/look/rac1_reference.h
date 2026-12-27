@@ -11,6 +11,7 @@
 #include <mutex>
 #include <string>
 #include <vector>
+#include <cstdlib>
 namespace ref {
 struct UserLight {
     float pos[3] = {0.0f, 0.0f, 0.0f};

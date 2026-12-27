@@ -83,7 +83,7 @@ class Toy(Setup):
         if "broken" in toy:
             sys.exit("the toy does not build")
         with open(os.path.join(self.root, "engine", "CMakeLists.txt")) as f:
-            toy += f.read()
+            toy += "engine " + f.read().split()[2] + "\\n"
         os.makedirs(self.build, exist_ok=True)
         with open(self.program("toy"), "w") as f:
             f.write(toy)
@@ -135,7 +135,7 @@ def game_tree(engine_version, toy, more=None):
 def engine_tree(version):
     tree = {p.relative_to(ENGINE).as_posix(): p.read_bytes() for p in (ENGINE / "tools" / "rac_setup").rglob("*")
             if p.is_file() and "__pycache__" not in p.parts}
-    tree["CMakeLists.txt"] = f"engine {version}\n".encode()
+    tree["CMakeLists.txt"] = f"project(rac-engine VERSION {version} LANGUAGES CXX)\n".encode()
     tree[".gitignore"] = b"__pycache__/\n"
     tree[".gitattributes"] = b"* -text\n"
     return tree
@@ -246,6 +246,24 @@ class SystemTest(unittest.TestCase):
         for path, bad in ((r"C:\Games\Ratchet & Clank", "&"), (r"C:\a^b", "^"), (r"C:\a;b c", ";"), (r"C:\a(1)", "("),
                           (r"C:\My Games (1)\a, b=c", None), (r"C:\O'Neil\è", None)):
             self.assertEqual(system.bad_folder_char(path), bad, path)
+
+    @unittest.skipIf(system.WINDOWS or system.MACOS, "Linux's check")
+    def test_vulkan(self):
+        # (vulkan.pc without the headers is Arch's loader package; the headers without a loader do not link)
+        for header, pc, lib, want in ((0, 1, 0, False), (1, 0, 0, False), (0, 0, 1, False), (0, 1, 1, False), (1, 1, 0, True), (1, 0, 1, True)):
+            with tempfile.TemporaryDirectory() as t:
+                root = pathlib.Path(t)
+                for there, file in ((header, "include/vulkan/vulkan.h"), (lib, "lib/x86_64-linux-gnu/libvulkan.so")):
+                    if there:
+                        (root / file).parent.mkdir(parents=True)
+                        (root / file).touch()
+                with mock.patch.object(system, "prefixes", return_value=[root]), mock.patch.object(system, "pkg_config", return_value=bool(pc)):
+                    self.assertEqual(system.vulkan_ok(), want, (header, pc, lib))
+                    self.assertEqual(system.missing({"needs": ["vulkan"]}, "needs") == [], want)
+
+    def test_where_cmake_looks(self):
+        with mock.patch.dict(os.environ, {"PATH": os.pathsep.join(["/x/bin", "/y/tools"]), "VULKAN_SDK": "/sdk", "CMAKE_PREFIX_PATH": "/p"}):
+            self.assertEqual(system.prefixes(), [pathlib.Path(p) for p in ("/usr", "/usr/local", "/sdk", "/p", "/x")])
 
     def test_jobs(self):
         cores = os.cpu_count() or 1
@@ -509,6 +527,24 @@ class SetupTest(Folder):
         self.assertIn("up to date", self.run_setup("--check"))
         self.run_setup("--no-play")  # (the disc is remembered)
 
+    def test_another_engine_in_the_archive(self):
+        self.unpack(game_tree("1.0.0", "one\n"))
+        right = self.pages["/engine/1.0.0.zip"]
+        for tree, holds in ((engine_tree("1.1.0"), "v1.1.0"), ({**engine_tree("1.0.0"), "CMakeLists.txt": b"project(x)\n"}, "no version")):
+            self.pages["/engine/1.0.0.zip"] = zipped(tree, "rac-engine-x")
+            out = self.run_setup("--iso", str(self.iso), "--no-play", code=1)
+            self.assertIn("pins rac-engine v1.0.0", out)
+            self.assertIn(holds, out)
+            self.assertIn("RAC_SETUP_ENGINE_ZIP", out)
+            self.assertNotIn("the release this version of the game pins", out)
+            self.assertFalse((self.game / "engine").exists())
+        # one unpacked by an older setup, which marked it with the version it had asked for
+        self.unpack({**engine_tree("1.1.0"), ".setup-engine-commit": b"v1.0.0\n"}, self.game / "engine")
+        self.assertIn("rac-engine v1.1.0, this version of the game pins v1.0.0", self.run_setup("--check", code=10))
+        self.pages["/engine/1.0.0.zip"] = right
+        self.run_setup("--iso", str(self.iso), "--no-play")
+        self.assertEqual(self.program(), "one\nengine 1.0.0\n")
+
     def test_wrong_disc(self):
         self.unpack(game_tree("1.0.0", "one\n"))
         other = make_disc(self.tmp / "other.iso", boot="SCES_999.99")
@@ -574,7 +610,7 @@ class SetupTest(Folder):
         self.assertIn("putting the previous version back", out)
         self.assertEqual(update.zip_source_files(self.game), before)
         self.assertEqual(self.program(), "one\nengine 1.0.0\n")
-        self.assertEqual((self.game / "engine/CMakeLists.txt").read_text(), "engine 1.0.0\n")
+        self.assertEqual((self.game / "engine/CMakeLists.txt").read_bytes(), engine_tree("1.0.0")["CMakeLists.txt"])
         self.assertEqual(self.state(), state)
         self.publish(game_tree("1.1.0", "two\n", {"tools/removed-files.txt": "tools/older.py\n"}), "v3")
         self.run_setup("--update", "--no-play")
@@ -712,6 +748,13 @@ class SetupTest(Folder):
                                stdout=subprocess.PIPE)
             self.assertEqual(r.returncode, 0, r.stdout)
         script = self.game / "tools" / "windows" / "engine.ps1"
+        right, self.pages["/engine/1.0.0.zip"] = self.pages["/engine/1.0.0.zip"], self.pages["/engine/1.1.0.zip"]
+        r = subprocess.run([POWERSHELL, "-NoProfile", "-File", str(script)], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        for text in (b"pins rac-engine v1.0.0", b"holds v1.1.0", b"RAC_SETUP_ENGINE_ZIP"):
+            self.assertIn(text, r.stdout.replace(b"\r\n", b"").replace(b"\n", b""))
+        self.assertFalse((self.game / "engine").exists())
+        self.pages["/engine/1.0.0.zip"] = right
         for _ in range(2):
             r = subprocess.run([POWERSHELL, "-NoProfile", "-File", str(script)], env=self.env, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT)

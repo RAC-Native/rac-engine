@@ -27,16 +27,9 @@ float wv_high = 0.0;        /* how high the wave stands here, faded as its slope
 float wv_froth = 0.0;       /* and the foam lying here, 0..1 */
 vec3 wv_light = vec3(0.0);  /* the light on the waves, over everything under it */
 float wv_foam = 0.0;        /* and how much of what lies under their foam covers */
-/* the waves' slope (the height's gradient in world x, y) at a point; px the pixel's size in world units. A cubic B-spline over 4 x 4
-   heights: a slope with no corner at the cells' edges, whose lights would show them */
-vec2 wv_slope(vec2 p, float px) {
-    if (uWvBox.w <= 0.0) return vec2(0.0);
-    float side = float(textureSize(uWvMap, 0).x);
-    vec2 q = (p - uWvBox.xy) * uWvBox.z;
-    vec2 e = min(q, side - 1.0 - q) / side;
-    /* (faded at the grid's edge, and where a ring is finer than some four pixels: farther off it would only glitter) */
-    float w = uWvBox.w * smoothstep(0.02, 0.14, min(e.x, e.y)) * (1.0 - smoothstep(0.08, 0.3, px));
-    if (w <= 0.0) return vec2(0.0);
+/* the heights' gradient (a unit of the grid) and the height at q, in cells. A cubic B-spline over 4 x 4 heights: a slope with no
+   corner at the cells' edges, whose lights would show them */
+vec3 wv_tap(vec2 q, float side) {
     vec2 i = floor(q), f = q - i, g = 1.0 - f;
     vec4 a = textureGather(uWvMap, i / side), b = textureGather(uWvMap, (i + vec2(2.0, 0.0)) / side);
     vec4 c = textureGather(uWvMap, (i + vec2(0.0, 2.0)) / side), d = textureGather(uWvMap, (i + 2.0) / side);
@@ -46,10 +39,29 @@ vec2 wv_slope(vec2 p, float px) {
     vec4 sy = vec4(g.y * g.y * g.y, 4.0 + f.y * f.y * (3.0 * f.y - 6.0), 4.0 + g.y * g.y * (3.0 * g.y - 6.0), f.y * f.y * f.y) / 6.0;
     vec4 tx = vec4(-g.x * g.x, f.x * (3.0 * f.x - 4.0), g.x * (4.0 - 3.0 * g.x), f.x * f.x) * 0.5;
     vec4 ty = vec4(-g.y * g.y, f.y * (3.0 * f.y - 4.0), g.y * (4.0 - 3.0 * g.y), f.y * f.y) * 0.5;
-    wv_high = dot(sx, m * sy) * w;
+    return vec3(dot(tx, m * sy), dot(sx, m * ty), dot(sx, m * sy));
+}
+/* the waves' slope (the height's gradient in world x, y) at a point seen from V; px the pixel's size on the water in world units, the
+   longer way: seen flat it is a strip drawn out along the view. So the slope is the mean of three along the strip where it is long */
+vec2 wv_slope(vec2 p, vec3 V, float px) {
+    if (uWvBox.w <= 0.0) return vec2(0.0);
+    float side = float(textureSize(uWvMap, 0).x);
+    vec2 q = (p - uWvBox.xy) * uWvBox.z;
+    vec2 e = min(q, side - 1.0 - q) / side;
+    /* (faded at the grid's edge, and where a ring is finer than some four pixels - thirds of a strip -: farther off it would only glitter) */
+    float fine = px * max(abs(V.z), 1.0 / 3.0);
+    float w = uWvBox.w * smoothstep(0.02, 0.14, min(e.x, e.y)) * (1.0 - smoothstep(0.08, 0.3, fine));
+    if (w <= 0.0) return vec2(0.0);
+    vec3 g = wv_tap(q, side);
+    if (px > 0.05) {
+        vec2 d = V.xy * (px * uWvBox.z / (3.0 * max(length(V.xy), 1e-3)));
+        g = (g + wv_tap(q - d, side) + wv_tap(q + d, side)) / 3.0;
+    }
+    wv_high = g.z * w;
+    vec2 i = floor(q), f = q - i;
     vec4 fo = textureGather(uWvMap, (i + 1.0) / side, 1);
     wv_froth = mix(mix(fo.w, fo.z, f.x), mix(fo.x, fo.y, f.x), f.y) * min(w, 1.0);
-    vec2 s = vec2(dot(tx, m * sy), dot(sx, m * ty)) * (uWvBox.z * w);
+    vec2 s = g.xy * (uWvBox.z * w);
     return s / (1.0 + length(s));  /* (never steeper than 45 degrees) */
 }
 /* what lies under the point P seen from V through the surface Nw, in place of what is seen through a still one (N), which is how the

@@ -2,6 +2,7 @@
 #include <span>
 #include <string_view>
 #include <vector>
+#include <string>
 
 #include "sfxgrain.h"
 #include "soundbank.h"

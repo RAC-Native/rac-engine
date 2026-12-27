@@ -576,6 +576,11 @@ symmetric NAT facing a cone still works), tries the direct path once its probe i
 the path and its NAT mapping, and falls back to the relay after 3 s in which the peer acknowledged nothing sent on it. Old relays drop PEERINFO, and
 clients that do not punch never answer probes: everyone stays relayed, as before.
 
+**Only host and guest are introduced (2026-12-25).** The relay used to answer a guest that asked for another guest too, although
+two guests never talk but through the host. A listed game's code is public, so anyone with a changed client could collect the
+guests' addresses without joining the game. Now a PEERINFO between two guests is dropped. It is the relay's change alone: no
+client, older ones included, needs that answer. Host and guest still learn each other's address, whether or not they punch.
+
 Proof: `net_punch`, on the simulated network's NAT models (`LoopbackNetwork::create_behind_nat`): a host and a guest, each
 open or behind a full-cone, restricted, port-restricted or symmetric NAT, 25 pairs, 15 ms each way and 2% loss: 22 pairs go
 direct (the relay forwards nothing afterwards), the 3 that no punching can open (symmetric with port-restricted, either way

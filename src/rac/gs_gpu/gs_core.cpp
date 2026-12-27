@@ -44,6 +44,7 @@
 #include <bitset>
 #include <array>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>

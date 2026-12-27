@@ -15,6 +15,11 @@ inline constexpr int32_t kMaxJoints = 112;  // (what the scratchpad held of them
 // start of the scratchpad, where the skinning looks for them: give that as `out` in their place.
 int32_t pose_joints(uint32_t job, math::Mat4* out);
 
+// For callers preserving the original work buffer, pass its EE address as
+// it stood on entry. Keys for a longer skeleton can see links past the last
+// joint. The buffer is read only, and the two-argument form needs no buffer.
+int32_t pose_joints(uint32_t job, math::Mat4* out, uint32_t work);
+
 // Deadlocked, whose poses are made earlier, in the mobys' update: `count` matrices at `pose` (4 quadwords each) times the bind matrices at
 // `bind` (3 quadwords each, by columns)
 int32_t bind_pose(uint32_t pose, uint32_t bind, int32_t count, math::Mat4* out);

@@ -74,6 +74,9 @@ constexpr std::uint32_t cast_frag[] = {
 constexpr std::uint32_t cast_cutout_frag[] = {
 #include "scene_spv/cast_cutout_frag.inc"
 };
+constexpr std::uint32_t cast_kept_frag[] = {
+#include "scene_spv/cast_kept_frag.inc"
+};
 constexpr std::uint32_t shadow_vert[] = {
 #include "scene_spv/shadow_vert.inc"
 };
@@ -167,6 +170,7 @@ std::vector<gpu::ShaderBlob> scene_shaders(gpu::ShaderId first) {
         {s.cast + kCastTerrainVert, Vertex, world_terrain_cast_vert, sizeof world_terrain_cast_vert},
         {s.cast + kCastFrag, Fragment, cast_frag, sizeof cast_frag},
         {s.cast + kCastCutoutFrag, Fragment, cast_cutout_frag, sizeof cast_cutout_frag},
+        {s.cast + kCastKeptFrag, Fragment, cast_kept_frag, sizeof cast_kept_frag},
         {s.shadow + kShadowVert, Vertex, shadow_vert, sizeof shadow_vert},
         {s.shadow + kShadowCoverVert, Vertex, shadow_cover_vert, sizeof shadow_cover_vert},
         {s.shadow + kShadowFrag, Fragment, shadow_frag, sizeof shadow_frag},

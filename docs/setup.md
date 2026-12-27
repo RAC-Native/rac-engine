@@ -40,7 +40,8 @@ What always holds:
 
 `tools/engine_fetch.py` (in the game: it cannot be in the engine it fetches). In a git clone: `git submodule update`. In a folder without
 git, or a clone that git cannot update: GitHub's source zip of the release `RAC_GAME_ENGINE_VERSION` names, marked in
-`engine/.setup-engine-commit`; what was in `engine/` goes to `build/engine-previous`.
+`engine/.setup-engine-commit`; what was in `engine/` goes to `build/engine-previous`. The version is read from the engine's own
+`CMakeLists.txt`: an archive that holds another one stops the setup, and `engine/` stays as it was.
 
 ## An update
 

@@ -1,6 +1,7 @@
 #pragma once
 // rac1-native-game's Mods page as it was before it moved to rac::mods (src/game/enhance/mods_menu.cpp, dev 447ec65a): its words, a
 // row's value, the help, the step and the window's moves, copied as they are over a list of made-up mods, for the comparison.
+// One change since: the help begins with the mod's name, not its folder's (which the game cut when longer than a line).
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -70,11 +71,11 @@ inline std::string help_text(int i) {
     if (i < 0 || i >= mod_count()) return "";
     const ModInfo& m = mods_list()[static_cast<size_t>(i)];
     const char* const* t = texts();
-    if (!m.error.empty()) return font_safe(m.folder) + ": " + t[T_BROKEN_HELP];
+    if (!m.error.empty()) return font_safe(m.name) + ": " + t[T_BROKEN_HELP];
     if (i == g_confirm) return t[T_CONFIRM_HELP];
-    if (m.enabled && !m.level_wait.empty()) return font_safe(m.folder) + ": " + font_safe(m.level_wait);  // (the log's words)
-    if (m.enabled && !m.code_wait.empty()) return font_safe(m.folder) + ": " + font_safe(m.code_wait);
-    if (m.active && !m.code_error.empty()) return font_safe(m.folder) + ": " + font_safe(m.code_error);
+    if (m.enabled && !m.level_wait.empty()) return font_safe(m.name) + ": " + font_safe(m.level_wait);  // (the log's words)
+    if (m.enabled && !m.code_wait.empty()) return font_safe(m.name) + ": " + font_safe(m.code_wait);
+    if (m.active && !m.code_error.empty()) return font_safe(m.name) + ": " + font_safe(m.code_error);
     std::string s = m.code ? std::string(t[T_CODE]) : std::string();
     if (!m.description.empty()) s += (s.empty() ? "" : " ") + font_safe(m.description);
     std::string who;

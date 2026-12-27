@@ -3,6 +3,7 @@
 #pragma once
 #include <list>
 #include <memory>
+#include <array>
 
 #include "common/common_types.h"
 

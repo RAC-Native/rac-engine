@@ -1503,7 +1503,7 @@ void VkGpuDevice::begin_rendering(Image* mt, Image* md, const float* clear_rgba,
 }
 
 bool VkGpuDevice::begin_depth(Image* map, std::uint32_t layer, const float* clear) {
-    if (map == nullptr || map->kind != ImageKind::DepthLayers || layer >= map->layers) return false;
+    if (map == nullptr || (map->kind != ImageKind::DepthLayers && map->kind != ImageKind::Depth) || layer >= map->layers) return false;
     VImg& d = *vimg(map);
     const std::uint8_t key = joined_key({VK_FORMAT_UNDEFINED, kDepthFormat, VK_FORMAT_UNDEFINED});
     if (d.wrapped || key == 0) return false;

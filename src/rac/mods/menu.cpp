@@ -14,29 +14,29 @@ constexpr const char* kTexts[5][kWords] = {
      "The change applies at the next start.", "Its mod.json could not be read.", "Mods on", "Needs setup", "Contains code.", "Sure? Cross: on",
      "This mod contains code: a program of its own that runs on your computer, with your rights. Turn it on only if you trust "
      "where it comes from. Cross again turns it on, anything else does not.",
-     "It is for another game."},
+     "It is for another game.", "Needs a game"},
     {"Mods", "Les mods du dossier mods, activés ou non", "Oui", "Non", "Oui au redémarrage", "Non au redémarrage", "Non chargé", "par", "version",
      "Le changement s'applique au prochain démarrage.", "Son mod.json est illisible.", "Mods actifs", "Setup requis", "Contient du code.",
      "Sûr ? Croix : oui",
      "Ce mod contient du code : un programme à lui qui s'exécute sur ton ordinateur, avec tes droits. Ne l'active que si tu fais "
      "confiance à sa provenance. Croix encore une fois l'active, toute autre touche non.",
-     "Il est pour un autre jeu."},
+     "Il est pour un autre jeu.", "Jeu requis"},
     {"Mods", "Die Mods im Ordner mods, an oder aus", "An", "Aus", "An nach Neustart", "Aus nach Neustart", "Nicht geladen", "von", "Version",
      "Die Änderung gilt ab dem nächsten Start.", "Seine mod.json ist nicht lesbar.", "Mods an", "Setup nötig", "Enthält Code.", "Sicher? Kreuz: an",
      "Diese Mod enthält Code: ein eigenes Programm, das auf deinem Computer mit deinen Rechten läuft. Schalte sie nur ein, "
      "wenn du ihrer Herkunft vertraust. Noch einmal Kreuz schaltet sie ein, alles andere nicht.",
-     "Sie ist für ein anderes Spiel."},
+     "Sie ist für ein anderes Spiel.", "Spiel fehlt"},
     {"Mods", "Los mods de la carpeta mods, sí o no", "Sí", "No", "Sí al reiniciar", "No al reiniciar", "No cargado", "de", "versión",
      "El cambio se aplica al próximo inicio.", "Su mod.json no se puede leer.", "Mods activos", "Falta el setup", "Contiene código.",
      "¿Seguro? Cruz: sí",
      "Este mod contiene código: un programa propio que se ejecuta en tu ordenador, con tus permisos. Actívalo solo si confías "
      "en su origen. Cruz otra vez lo activa, cualquier otra cosa no.",
-     "Es para otro juego."},
+     "Es para otro juego.", "Falta un juego"},
     {"Mod", "Le mod nella cartella mods, attive o no", "Sì", "No", "Sì al riavvio", "No al riavvio", "Non caricata", "di", "versione",
      "La modifica vale dal prossimo avvio.", "Il suo mod.json non si legge.", "Mod attive", "Serve il setup", "Contiene codice.", "Sicuro? Croce: sì",
      "Questa mod contiene codice: un programma suo che gira sul tuo computer, con i tuoi permessi. Attivala solo se ti fidi "
      "della sua provenienza. Croce di nuovo la attiva, altro no.",
-     "È per un altro gioco."},
+     "È per un altro gioco.", "Serve un gioco"},
 };
 }  // namespace
 
@@ -81,7 +81,7 @@ std::string ascii(std::string_view s) {
 int LibrarySource::count() const { return static_cast<int>(library_.list().size()); }
 Item LibrarySource::item(int i) const {
     const Mod& m = library_.list()[static_cast<std::size_t>(i)];
-    return {m.folder, m.name, m.author, m.version, m.description, m.error, m.wait, m.run_error, m.code, m.enabled, m.active, m.other_game};
+    return {m.folder, m.name, m.author, m.version, m.description, m.error, m.wait, m.run_error, m.code, m.enabled, m.active, m.other_game, m.needs_game};
 }
 void LibrarySource::set_enabled(int i, bool on) { library_.set_enabled(static_cast<std::size_t>(i), on); }
 
@@ -90,7 +90,7 @@ RowState Menu::row_state(int i) const {
     const Item m = source_.item(i);
     if (!m.error.empty()) return RowState::kBroken;
     if (i == state_.confirm) return RowState::kConfirm;
-    if (m.enabled && !m.wait.empty()) return RowState::kSetup;
+    if (m.enabled && !m.wait.empty()) return m.needs_game ? RowState::kNeedsGame : RowState::kSetup;
     if (m.active && !m.run_error.empty()) return RowState::kBroken;
     if (m.enabled != m.active) return m.enabled ? RowState::kOnNext : RowState::kOffNext;
     return m.enabled ? RowState::kOn : RowState::kOff;
@@ -107,6 +107,7 @@ std::string Menu::value(int i, Lang lang) const {
         case RowState::kOffNext: return word(Word::kOffNext, lang);
         case RowState::kSetup: return word(Word::kSetup, lang);
         case RowState::kBroken: return word(Word::kBroken, lang);
+        case RowState::kNeedsGame: return word(Word::kNeedsGame, lang);
         case RowState::kConfirm: return word(Word::kConfirm, lang);
     }
     return "";
@@ -115,10 +116,12 @@ std::string Menu::value(int i, Lang lang) const {
 std::string Menu::help(int i, Lang lang) const {
     if (!there(i)) return "";
     const Item m = source_.item(i);
-    if (!m.error.empty()) return safe(m.folder) + ": " + word(m.other_game ? Word::kOtherGame : Word::kBrokenHelp, lang);
+    // (the name, not the folder: it breaks between its words where a folder too long for a line is cut)
+    const std::string name = safe(m.name.empty() ? m.folder : m.name);
+    if (!m.error.empty()) return name + ": " + word(m.other_game ? Word::kOtherGame : Word::kBrokenHelp, lang);
     if (i == state_.confirm) return word(Word::kConfirmHelp, lang);
-    if (m.enabled && !m.wait.empty()) return safe(m.folder) + ": " + safe(m.wait);  // (the log's words)
-    if (m.active && !m.run_error.empty()) return safe(m.folder) + ": " + safe(m.run_error);
+    if (m.enabled && !m.wait.empty()) return name + ": " + safe(m.wait);  // (the log's words)
+    if (m.active && !m.run_error.empty()) return name + ": " + safe(m.run_error);
     std::string s = m.code ? word(Word::kCode, lang) : "";
     if (!m.description.empty()) s += (s.empty() ? "" : " ") + safe(m.description);
     std::string who;

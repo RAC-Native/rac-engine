@@ -5,6 +5,80 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## Next
+
+**Moving a game from 0.1.29**: set `RAC_GAME_ENGINE_VERSION` and the `engine/` submodule to the new tag together; nothing a game
+calls today is renamed or removed (`Waves::near`, which RAC1's dev calls, is `Waves::touches` and keeps its old name too, below). RAC3 and Deadlocked then run
+`python3 engine/tools/rac_setup/game_files.py copy` once, so that their setup scripts read the engine's version from what was
+unpacked (`tools/rac_setup`). The new `logic` module (below) is opt-in: a game that does not name it in `RAC_GAME_MODULES` builds as
+before; the games' own PRs of the shared logic name it. RAC1, moving from 0.1.27, also takes 0.1.28's and 0.1.29's notes. RAC1, in the same PR that moves its pin: in
+`PageMods::item` (`src/game/enhance/mods_menu.cpp`) set the item's `needs_game` to `!m.borrow_wait.empty()`, so that a mod waiting
+for another game's textures says "Needs a game" (mods, below).
+
+**Known, to settle at or after the next release** (nothing changed for them yet):
+- *The MRP's depth scale* (owner: the engine, with RAC2's thread). `gs_gpu/gs_core.cpp` takes the GS's w as 16 a world unit
+  (`kMrpDepth / 16`, the ambient occlusion's `depth`); RAC2 found it is 32, from its levels' near plane, and fixes its sun's shadows on
+  its own side (RAC2 PR 108, `mrp::depth_scale`). Changing the engine's number would halve MXAO's and HBAO's reach in RAC2's picture,
+  which was judged as it is: it goes with a radius that keeps the look, and with RAC2's yes. RAC1 and RAC3 do not use this path;
+  Deadlocked uses gs_gpu, but its Ambient Occlusion row is still a later one, never on: it has to take the right number when it comes.
+
+- **level**, **scene**, **look**: what casts into the sun's maps, one code for the games (docs/native-level.md, "The sun's maps"). A game draws and
+  poses only what its view takes, so shadows made from its draws came and went with the camera. `level/casters.h` draws a level's own
+  geometry and its mobys into a game's maps, seen or not; `level/gc_casters.h` says which mobys the view leaves out and keeps the pose each was last
+  drawn with (`MobyRules::wears`: a moby in another class's model); `level::moby_source` makes a class from a setup's packets, for all games;
+  `scene/keep_casters.h` leaves out what no picture can tell; `scene/own_shadows.h` hides the game's own shadows while the sun's
+  are drawn. It is RAC2's code (its PRs 104, 108 and 114), with its 487 test pictures the same byte for byte. With this release:
+  RAC2 drops its copies; RAC3 casts through it in place of its own draws; RAC1 has its own way of keeping casters and changes nothing yet;
+  Deadlocked draws no sun shadows. A game that does not call it is unchanged.
+- **level**, **scene**: a map of the sun's may begin from one kept between frames, with what never moves of the level already in it
+  (`LevelCaster::keep`, `scene/kept_map.h`; docs/native-level.md, "The kept maps"): the same map, without the level's triangles every frame.
+  `Device::begin_depth` takes a `Depth` too. `scene_shader_ids` has one shader more, `cast_kept.frag`. Asked for by a game, by cascade; no game does
+  yet, and without it nothing changes.
+- **scene**: an instance with no `zone_groups` is hidden: `cull_casters` passes over it (a tie that a level's scripts hide one by one went on
+  casting, 122 of them on Maktar), and `cull_world` too, also in a view without zones. `GcLevel` already marks them so.
+- **build**: standard headers named where they are used, after `gs_core.cpp`'s `<climits>` (below): `<climits>` in Direct3D 12's
+  device, and other standard names in the collision, look and sound code and in the tests, which a newer compiler's library may
+  no longer bring in by itself. No change in what is built.
+- **logic** (new, opt-in): the first block of the shared game logic, a crate's behaviour for three games (docs/shared-logic.md):
+  `rac/logic/crate.h`, `crate_fields.h`, a view of a moby in `rac/moby/view.h`. Beside it, hooks a game may supply and need not:
+  collision on a copy of the level tree and the game's own contact storage (`query_tree`, `query_stamp`, `pose_key`,
+  `segment_vertices`; docs/shared-collision.md), `anim::pose_joints(job, out, work)`, `math::mem_copy_do_while`,
+  `point_in_polygon_xy`, `spring_step_bound`, `pose_count` / `set_pose_count`. Without them the same code as before.
+- **ui**: `rac/ui/sections.h`, a page of grids as data: each cell's box, the neighbour in a direction with the holes skipped, the
+  way in from another grid (docs/menu-pointer.md). RAC2's weapon menus are its first user. Header only; a game that does not
+  include it is unchanged.
+- **ps2** (group `iop`, both forms: all four games), **sound**: a spoken line whose place on the disc holds no VAG is half a second of
+  silence (one of Joba's in RAC2 is an AIFF file on the American disc). The play command answered 0, which the games take as "ask
+  again": asked for again without end, and whoever stops all the sound waited for that line for ever (RAC2 #118, Joba's arena). It
+  answers a handle, as the PS2's driver did, and the stream has started, has time left and is over as any other. A line that is on the
+  disc plays as before; nothing to change in a game.
+- **ps2** (group `iop`, rac3's form: RAC3, Deadlocked): `snd989_mirror_set_speed` and `snd989_mirror_left_out`, for a Game Speed over
+  x1.00: 60 vsyncs a second reach the sound, so the music and the voices keep their pitch and tempo. Not called, nothing changes.
+- **mods**: the Mods page's help begins with the mod's name, not its folder's, which a game's box cut when longer than a line; and a mod
+  that lacks another game says "Needs a game" instead of "Needs setup" (docs/mods-menu.md). A game says so with `Mod::needs_game`, set
+  by its `Config::check`, or `Item::needs_game` in a source of its own (RAC1's borrowed textures); without it the row is as before.
+- **setup**: the shared setup reads the engine's version from the unpacked engine (docs/setup.md).
+- **setup**: Vulkan's headers are asked for as well as its loader. On systems that pack them apart (Arch) a computer without the
+  headers passed the check, and the build failed later.
+- **gs_gpu**: `<climits>` included where `LONG_MAX` is used: some compilers' libraries do not bring it with the other headers.
+- **net**: the relay (`rac-net-server --relay`) no longer tells a guest where another guest is: it introduces only the host and a
+  guest, the two that talk directly. Nothing changes for players, of older versions too; whoever runs a relay rebuilds it.
+  docs/online.md 9.15.
+- **water**: rings far away on the water stay visible at a flat angle (`rac/look/water_glsl.h`; up to two more texture reads where a pixel
+  covers over 0.05 units of water). With no waves the picture is as before. The waves' step is faster, with the same numbers.
+  `Waves::near` is now `Waves::touches`, because `windows.h` defines `near` away. The old name still works where that header is not
+  included first; a game moves to the new one when it can.
+- **tools/checks**: `games_compile.py` compiles each game's dev against this checkout, with no disc, and says which game breaks and
+  where (README.md, docs/branches.md). To run before a change to a public header lands in dev.
+
+## 0.1.30 (2026-12-26)
+
+A corrective release on 0.1.25, made beside dev for RAC2 0.2.x only: it holds older code than 0.1.29, so no game on dev moves
+to it. RAC2 0.2.2 = 0.2.1 on this tag.
+
+- **gs_gpu**: `<climits>` included in `gs_core.cpp`, where `LONG_MAX` is used: a newer compiler's library no longer brings it with the
+  other headers, and RAC2 0.2.1 did not build there (launcher issue 37). Nothing else changes.
+
 ## 0.1.29 (2026-12-25)
 
 0.1.27's network fixes brought back into dev, Direct3D 12's faster draws, the look's leather, glass and shared material slots,

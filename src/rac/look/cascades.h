@@ -175,4 +175,20 @@ private:
     }
 };
 
+// A cascade as the box its casters are looked for in and drawn with (rac/scene/cast.h)
+inline scene::CastView cast_view(const Cascade& c) {
+    // (the rows of its matrix: the sun's axes over the half side, over the depth of the box; its third, toward the sun, goes down)
+    const float* m = c.clip.m;
+    const float deep = -0.5f * (c.side + c.back);
+    scene::CastView v;
+    v.right = {m[0] * c.side, m[4] * c.side, m[8] * c.side};
+    v.up = {m[1] * c.side, m[5] * c.side, m[9] * c.side};
+    v.to_sun = {m[2] * deep, m[6] * deep, m[10] * deep};
+    const auto at = [&](float r, float u, float s) { return r * c.middle.x + u * c.middle.y + s * c.middle.z; };
+    v.at = {at(v.right.x, v.up.x, v.to_sun.x), at(v.right.y, v.up.y, v.to_sun.y), at(v.right.z, v.up.z, v.to_sun.z)};
+    v.side = c.side, v.towards = c.back, v.away = c.side;
+    v.rows_up = true;
+    return v;
+}
+
 }  // namespace rac::look

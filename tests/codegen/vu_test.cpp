@@ -11,6 +11,7 @@
 #include <random>
 #include <string>
 #include <vector>
+#include <algorithm>
 
 namespace RAC_PS2_NS {
 namespace {

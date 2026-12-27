@@ -21,7 +21,9 @@ it keeps. What a mod may contain and how it is cooked is [modding.md](modding.md
 - Load order: the highest priority first, then the folder's name. The first one wins a conflict.
 - `mods.txt` in the game's config folder: `<folder> on`, `off` or `on-code`. A mod not listed is on, unless it contains code: that one waits for the
   player to turn it on and confirm it. A choice applies at the next start.
-- A mod that is chosen but cannot be on says why (`Mod::wait`): the row says "Needs setup", the help the reason.
+- A mod that is chosen but cannot be on says why (`Mod::wait`): the row says "Needs setup", the help the reason. When what is missing is another
+  game (`Mod::needs_game`, set by `Config::check`; `Item::needs_game` for a source of its own), the row says "Needs a game".
+- The help begins with the mod's name: a folder's, one word, was cut by a game's box when longer than a line.
 
 ## What a game does
 

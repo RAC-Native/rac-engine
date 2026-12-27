@@ -8,6 +8,7 @@
 #include <cstring>
 #include <limits>
 #include <random>
+#include <algorithm>
 
 using namespace rac::water;
 

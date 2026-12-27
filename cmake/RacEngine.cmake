@@ -218,6 +218,7 @@ function(rac_engine_scene_shaders glslc)
         "world.vert TERRAIN CAST"
         "cast.frag"
         "cast.frag CUTOUT"
+        "cast_kept.frag"
         "shadow.vert"
         "shadow.vert COVER"
         "shadow.frag"

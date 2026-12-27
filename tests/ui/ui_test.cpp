@@ -2,6 +2,7 @@
 #include <rac/ui/cursor.h>
 #include <rac/ui/focus.h>
 #include <rac/ui/menu.h>
+#include <rac/ui/sections.h>
 #include <rac/ui/pointer.h>
 
 #include <cmath>
@@ -24,6 +25,24 @@ Item choice(uint32_t owner, int index, Rect box) {
     i.index = index;
     i.box = box;
     return i;
+}
+
+void sections() {
+    Section grid{7, "tools", 3, 10, 20, 40, 30, .75f,
+                 {{1, true, true}, {}, {2, true, false}, {}, {3, true, true}}};
+    const Cursor first{7, 0, 0}, last{7, 0, 2}, lower{7, 1, 1};
+    CHECK(grid.rows() == 2 && !grid.find({7, 1, 2}) && !grid.find({8, 0, 0}));
+    CHECK(grid.step(first, 1, 0) == last && grid.step(first, -1, 0) == last);
+    CHECK(grid.step(first, 0, 1) == first && grid.enter(1, 3, first) == lower);
+    CHECK(grid.enter(5, 0, first) == first && !grid.find(last)->available);
+    int count = 0;
+    grid.each([&](Cursor at, const Cell& cell, Rect box) {
+        if (cell.focusable) ++count;
+        if (at == lower) CHECK(box.contains(50, 50) && !box.contains(70, 50));
+    });
+    CHECK(count == 3);
+    grid.cells.clear();
+    CHECK(grid.rows() == 0 && !grid.find(first) && grid.step(first, 1, 0) == first);
 }
 
 void mapping() {
@@ -245,6 +264,7 @@ void focus() {
 }  // namespace
 
 int main() {
+    sections();
     mapping();
     pointer();
     menu();

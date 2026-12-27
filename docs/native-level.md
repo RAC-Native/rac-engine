@@ -204,6 +204,31 @@ Compared with the game's own picture on level 2, the two pools put before the ca
 pictures are the game's. Where they take light (+0x34 not 0: (Cd - Cs) Ad + Cd) the two differ on purpose: the game's renderer has no blend
 factor 1 + Ad and leaves it 1 (its `gs_draw.cpp`, `blend_state`), so it only darkens; the engine's shader works the sum out.
 
+### The sun's maps
+
+A game draws, poses and sends only what its view takes. Shadows made from its draws then come and go as the camera turns, or as a thing passes
+its draw distance. `casters.h` draws the level and its mobys into the maps from the engine's own meshes instead, whether the view sees them or not.
+
+- **The models**, once a level: a `GcLevel` of its own through `make_casting` (what lets light through or gives its own is left out, the solid
+  ranges of a mesh become one draw), the mobys' classes through `casting_mobys`.
+- **A frame**, on the game's thread, only while `CastFrames::wanted()`: `GcLevel::refresh`; `GcMobyCasters::begin` before the mobys' pass, `drawn` and
+  `posed` from the game's draw and pose observers during it, `put` after it; then `CastFrames::put`. While `ready()` is false the game's own draws of
+  the world cast; from then on they need not.
+- **The maps**, on the drawing's thread: `LevelCaster::begin` once a frame in the game's command buffer, then `draw` inside each map's rendering, which
+  the game began (Vulkan, by `Device::begin_external` and `join_rendering`). The boxes are `look::CascadeFit`'s.
+- **The kept maps** (`LevelCaster::keep`, before a cascade's rendering, then `draw` with its number): what never moves of the level is drawn once into a map
+  1.25 times as wide, and each frame's map begins from it, in one draw, whatever stands in it. Both have the same texels and the boxes go by whole ones, so
+  it is the same map as drawn whole, to the depths' rounding (`tests/casters/kept_test.cpp`). It is drawn again when the box has left it, when the eye went a tenth
+  of the cascade's length (the details go by the distance), when something is hidden or shown, or moves for the first time. What the wind sways, what the game
+  ever moved and the mobys are drawn every time. It costs 4 bytes a texel (a map of 2048: 25 MB) and pays where the level's triangles
+  are the cost: a game asks for the cascades where measuring says so. One that keeps leaving soon is drawn less and less often, at least once in 31 maps.
+- **Which mobys.** One the game drew this frame casts from the game's draws; if those lack what the clipping cut off (`MobyRules::clipped`: RAC2's do,
+  RAC3's whole models do not), one across the view's edge is put here as well. The others stand in the pose they were last drawn with; one never drawn in
+  that of another of its class, and until there is one, what has joints casts nothing. Hidden, faded and broken ones do not cast. A game whose
+  mobys may wear another class's model (RAC3) says which by `MobyRules::wears`.
+- **The game's own shadows** (`scene/own_shadows.h`): `drawn(true)` with every frame that has the sun's, `hidden()` in every pass of the game's. In RAC1, RAC2 and
+  RAC3 the pass itself must still be called when the draw loop split its chain, with its count at 0: it closes the chain between the two halves.
+
 ### What is left to the game's path on purpose
 
 The lens flare (0x3f4068) and the screen effects (0x3f4fe0) are a few quads the game places on the screen itself. RAC3's own timing

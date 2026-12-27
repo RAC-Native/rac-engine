@@ -131,6 +131,7 @@ void library(const fs::path& root) {
     put(mods / "coded" / "mod.json", "{}");
     put(mods / "coded" / "plugin" / "a.cpp", "x");
     put(mods / fs::path(u8"città") / "mod.json", "{\"needs\": \"moon\"}");
+    put(mods / "needy-one" / "mod.json", "{\"name\": \"Needy One\", \"needs\": \"a game\"}");
     put(mods / "_dump" / "mod.json", "{}");
     put(mods / ".git" / "mod.json", "{}");
     put(mods / "readme.txt", "x");
@@ -142,7 +143,10 @@ void library(const fs::path& root) {
         c.about = "the mods on and off";
         c.game = "g3";
         c.code_subtree = "plugin";
-        c.check = [](const Mod&, const rac::net::Json& j) { return j["needs"].text() == "moon" ? std::string("needs the moon") : std::string(); };
+        c.check = [](Mod& m, const rac::net::Json& j) -> std::string {
+            m.needs_game = j["needs"].text() == "a game";
+            return m.needs_game ? "Needs Game Two" : j["needs"].text() == "moon" ? "needs the moon" : "";
+        };
         c.log = [&](const std::string& s) { log.push_back(s); };
         return c;
     };
@@ -150,7 +154,7 @@ void library(const fs::path& root) {
     l.find(config(prefs));
     std::string order;
     for (const Mod& m : l.list()) order += m.folder + (m.active ? "+ " : "- ");
-    CHECK(order == "top+ a+ b+ bare- broken- città- coded- half+ other- ");
+    CHECK(order == "top+ a+ b+ bare- broken- città- coded- half+ needy-one- other- ");
     CHECK(log.size() == l.list().size());
     auto at = [&](const Library& x, const std::string& f) {
         for (size_t i = 0; i < x.list().size(); ++i)
@@ -182,7 +186,16 @@ void library(const fs::path& root) {
     menu.step(static_cast<int>(at(l, "broken")));
     CHECK(menu.row_state(static_cast<int>(at(l, "broken"))) == RowState::kBroken);
     CHECK(menu.row_state(static_cast<int>(at(l, "città"))) == RowState::kSetup);
-    CHECK(get(prefs) == "# the mods on and off\n# (on-code: on, its code confirmed)\na on\nb off\ncittà on\ncoded on-code\ngone away off\nhalf on\ntop on\n");
+    CHECK(menu.value(static_cast<int>(at(l, "città")), Lang::kEn) == "Needs setup");
+    // another game is missing, not a build: the row says so, the help with the mod's name; turned off, neither does
+    const int needy = static_cast<int>(at(l, "needy-one"));
+    CHECK(!l.list()[at(l, "needy-one")].active && menu.row_state(needy) == RowState::kNeedsGame);
+    CHECK(menu.value(needy, Lang::kEn) == "Needs a game" && menu.value(needy, Lang::kIt) == "Serve un gioco");
+    CHECK(menu.help(needy, Lang::kEn) == "Needy One: Needs Game Two");
+    menu.step(needy);
+    CHECK(menu.row_state(needy) == RowState::kOff && menu.help(needy, Lang::kEn).empty());
+    menu.step(needy);
+    CHECK(get(prefs) == "# the mods on and off\n# (on-code: on, its code confirmed)\na on\nb off\ncittà on\ncoded on-code\ngone away off\nhalf on\nneedy-one on\ntop on\n");
     Library again;
     again.find(config(prefs));
     CHECK(again.list()[at(again, "coded")].active && !again.list()[at(again, "b")].active && !again.restart_pending());
@@ -205,10 +218,10 @@ void library(const fs::path& root) {
     put(root / "made" / "b" / "textures" / "x", "x");
     c.builds = root / "made";
     test.find(c);
-    CHECK(test.list().size() == 10 && test.list()[at(test, "gone")].active && test.list()[at(test, "gone")].dir.empty());
+    CHECK(test.list().size() == 11 && test.list()[at(test, "gone")].active && test.list()[at(test, "gone")].dir.empty());
     CHECK(!test.list()[at(test, "b")].dir.empty());
     LibrarySource found(test);  // (a mod of another game's says so, not that its mod.json is broken)
-    const Menu page(found, 10);
+    const Menu page(found, 11);
     CHECK(page.help(static_cast<int>(at(test, "other")), Lang::kEn) == "other: It is for another game.");
     CHECK(page.help(static_cast<int>(at(test, "broken")), Lang::kEn) == "broken: Its mod.json could not be read.");
     CHECK(notice(2, Lang::kIt) == "Mod attive: 2");

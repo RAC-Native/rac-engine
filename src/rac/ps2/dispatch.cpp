@@ -1,5 +1,6 @@
 // The dispatcher and the port's frontier (see dispatch.h, port_stubs.h).
 #include <rac/ps2/dispatch.h>
+#include <rac/ps2/dispatch_replace.h>
 
 #include <rac/ps2/ee_callback.h>
 #include <rac/ps2/ee_thread.h>
@@ -79,6 +80,17 @@ PortedFn ported_find(uint32_t addr) {
 void dispatch_register(uint32_t addr, PortedFn fn, int overlay) { registries()[overlay][addr] = fn; }
 
 void dispatch_register_tr(uint32_t addr, TrFn fn, int overlay, uint32_t xmask) { tr_registries()[overlay][addr] = TrEntry{fn, xmask}; }
+
+TrFn dispatch_replace_tr(uint32_t addr, int overlay, TrFn replacement) {
+    auto& all = tr_registries();
+    auto table = all.find(overlay);
+    if (table == all.end()) return nullptr;
+    auto entry = table->second.find(addr);
+    if (entry == table->second.end()) return nullptr;
+    const TrFn original = entry->second.fn;
+    entry->second.fn = replacement;
+    return original;
+}
 
 uint32_t dispatch_xmask(uint32_t addr) {
     const TrEntry* e = tr_find(addr);

@@ -65,6 +65,7 @@ struct Stream {
     std::deque<Part> queue;
     Part part;
     uint32_t rate = 0, pitch = 0, size = 0;  // the playing part's header
+    bool silent = false;                     // the part has no VAG: silence of that length (part_none)
     uint32_t cursor = 0;                     // its data bytes copied to the SPU buffer
     bool data_end = false;                   // the end block written
     std::vector<uint16_t> spu;               // the SPU buffer: two halves
@@ -193,6 +194,7 @@ bool part_open(Stream& s, const Part& p) {
         return false;
     }
     s.part = p;
+    s.silent = false;
     s.size = be32(h + 0xc);
     s.rate = be32(h + 0x10);
     s.pitch = static_cast<uint32_t>((uint64_t{s.rate << 12} * 0x057619f1u) >> 42);
@@ -204,6 +206,20 @@ bool part_open(Stream& s, const Part& p) {
                      s.rate != 0 ? static_cast<double>(samples) / s.rate : 0.0, p.loop ? ", looped" : "");
     }
     return true;
+}
+
+// A play whose place holds no VAG: half a second of silence, a stream like any other in all it answers (started, its times, playing,
+// over). The IRX answers the play with its handle and reads the header afterwards; 0 is only "no stream free", and to that the games
+// ask again at once (rac1's 0x2661d8), for ever when the answer cannot change (rac2 #118, Joba's arena). Nor may it be over within a
+// frame, before the game has asked whether it started: no line on the discs is, and rac2's asked for no line and no music after that.
+// orig: (none)
+void part_none(Stream& s, const Part& p) {
+    s.part = {p.lsn, p.offset, false};  // (over after once, looped or not)
+    s.silent = true;
+    s.rate = 48000, s.pitch = 0x1000;
+    s.size = s.rate / 2 / 28 * 16;
+    s.cursor = 0;
+    s.part_base = s.copied;
 }
 
 // One half of the SPU buffer filled with the next 16-byte ADPCM blocks: a part's end goes on to its loop or the queued
@@ -232,7 +248,8 @@ void fill_half(Stream& s, int h) {
                     break;
                 }
             }
-            if (s.cursor + 16 > s.size || !disc_bytes(uint64_t{s.part.lsn} * kSector + s.part.offset + 0x30 + s.cursor, blk, 16)) {
+            if (s.silent) std::memset(blk, 0, sizeof blk);
+            if (s.cursor + 16 > s.size || (!s.silent && !disc_bytes(uint64_t{s.part.lsn} * kSector + s.part.offset + 0x30 + s.cursor, blk, 16))) {
                 std::memset(blk, 0, sizeof blk);
                 blk[1] = 1;
                 s.data_end = true;
@@ -314,12 +331,10 @@ int32_t stream_play(snd::Player& p, const uint32_t* args) {
     s->data_end = false;
     s->played = s->copied = 0;
     s->queue.clear();
-    if (!part_open(*s, part)) {
-        s->handle = 0;
-        return 0;
-    }
+    const bool there = part_open(*s, part);
+    if (!there) part_none(*s, part);
     s->right.reset();
-    if (loc2 != 0) {
+    if (loc2 != 0 && there) {
         auto r = std::make_shared<Stream>();
         r->handle = s->handle;  // (for the log: it is not in the stream table, so never found by it)
         if (part_open(*r, {loc2, part.offset, part.loop})) s->right = r;

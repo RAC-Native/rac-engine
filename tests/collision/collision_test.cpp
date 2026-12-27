@@ -71,7 +71,54 @@ uint32_t pose_stand_in(uint32_t key, int32_t count, uint32_t to) {
 
 template <class Base>
 struct Layout : Base {
-    static uint32_t pose(uint32_t m, int32_t count, uint32_t to, uint32_t) { return pose_stand_in(ee_read<uint32_t>(m + Base::kPoseKey), count, to); }
+    static constexpr bool kPoseSavesCursor = Base::kGame == 1;
+    inline static std::vector<uint32_t> cursors;
+    static uint32_t pose(uint32_t m, int32_t count, uint32_t to, uint32_t cursor) {
+        if constexpr (kPoseSavesCursor) cursors.push_back(cursor);
+        return pose_stand_in(ee_read<uint32_t>(m + Base::kPoseKey), count, to);
+    }
+};
+
+// Hide both offsets from the query code while keeping the same fixture,
+// including the joint cache and the hashes of all four kinds of grid query.
+template <class G>
+struct WithAccessors : G {
+    static uint32_t query_stamp(uint32_t m) { return ee_read<uint32_t>(m + G::kStamp); }
+    static void set_query_stamp(uint32_t m, uint32_t v) { ee_write<uint32_t>(m + G::kStamp, v); }
+    static uint32_t pose_key(uint32_t m) { return ee_read<uint32_t>(m + G::kPoseKey); }
+
+    // A view whose cell may supply the already fetched words.
+    struct Tree {
+        uint32_t base;
+        uint32_t data[col::detail::ChunkBufs::kWords];
+        struct Cell {
+            uint32_t word;
+            const uint32_t* words;
+        };
+        Cell cell(int32_t x, int32_t y, int32_t z) {
+            const uint32_t w = col::detail::tree_cell(base, x, y, z);
+            if (!w || (x & 1)) return {w, nullptr};
+            const uint32_t src = (base + (w >> 8)) & ~15u;
+            for (uint32_t i = 0; i < (w & 255) * 4; ++i) data[i] = ee_read<uint32_t>(src + i * 4);
+            return {w, data};
+        }
+    };
+    static Tree tree(uint32_t address, bool used) { return Tree{used ? address : 0, {}}; }
+    static col::detail::Contact& contact_registers() {
+        static col::detail::Contact c;
+        return c;
+    }
+    template <class Place, class Transform>
+    static const col::vu::L3* segment_vertices(uint32_t, uint32_t, uint32_t bytes, const Place&, Transform transform) {
+        static col::vu::L3 cache[256];
+        if (bytes > sizeof(cache) / sizeof(*cache) * 8) return nullptr;
+        for (uint32_t i = 0; i < ((bytes + 15) & ~15u) / 8; ++i) cache[i] = transform(i);
+        return cache;
+    }
+
+private:
+    using G::kStamp;
+    using G::kPoseKey;
 };
 
 struct Originals {
@@ -280,10 +327,10 @@ uint64_t mix(uint64_t h, const void* p, size_t n) {
 constexpr uint64_t kExpected[5] = {0, 0x12a6eecbd7e7aac2ull, 0xbad61d7154337a0dull, 0xeba93a15e1d151daull, 0x144be04d3c3a395bull};
 constexpr uint32_t kCases = 4000;
 
-template <class B>
+template <class B, class Service = Layout<B>>
 int run(const char* image, uint32_t image_at, uint32_t cases, uint64_t seed) {
     using G = Layout<B>;
-    using C = col::Collide<G>;
+    using C = col::Collide<Service>;
     constexpr int kGame = G::kGame;
     constexpr const Originals& o = kOriginals[kGame];
     if (image != nullptr) {
@@ -316,10 +363,11 @@ int run(const char* image, uint32_t image_at, uint32_t cases, uint64_t seed) {
                                          {"triangles", tri_list, tri_size}, {"mesh list", kMeshList - 0x1000, 0x1000}, {"spr", 0x70000000u, 0x4000}};
     EeInterpreter ee;
     std::vector<std::pair<uint32_t, uint32_t>> log;
-    std::vector<std::array<uint32_t, 3>> poses, poses_mine;
+    std::vector<uint32_t> original_cursors;
     ee.set_write_log(&log);
     if (o.pose != 0)
         ee.set_hook(o.pose, [&](EeCpu& c) {
+            if constexpr (G::kPoseSavesCursor) original_cursors.push_back(c.r32(25));  // $t9 at the call
             pose_stand_in(ee_read<uint32_t>(c.r32(4) + G::kPoseKey), c.s32(5), c.r32(6));
             c.set32(7, 0x1234);
         });
@@ -363,6 +411,8 @@ int run(const char* image, uint32_t image_at, uint32_t cases, uint64_t seed) {
         State before, theirs;
         int32_t theirs_ret = 0;
         const uint32_t rec_at = with_rec ? kRec : 0;
+        original_cursors.clear();
+        G::cursors.clear();
         if (compare) {
             before = save(regions);
             log.clear();
@@ -410,6 +460,7 @@ int run(const char* image, uint32_t image_at, uint32_t cases, uint64_t seed) {
         ++compared;
         std::string why;
         if (ret != theirs_ret) why = " returns " + std::to_string(ret) + ", the original " + std::to_string(theirs_ret);
+        if (original_cursors != G::cursors) why += " different pose cursor ($t9)";
         for (size_t i = 0; i + 1 < regions.size(); ++i) {
             for (uint32_t b = 0; b < regions[i].size; b += 4) {
                 uint32_t x, y;
@@ -460,6 +511,8 @@ int main(int argc, char** argv) {
     const uint64_t seed = argc > 5 ? std::strtoull(argv[5], nullptr, 10) : 1;
     init_memory();
     ps2fpu::enter_ee_rounding();  // (as the games run this code)
+    if (game == 1 && argc == 3 && std::strcmp(argv[2], "--accessors") == 0)
+        return run<col::Rac1, WithAccessors<Layout<col::Rac1>>>(nullptr, 0, cases, seed);
     switch (game) {
     case 1: return run<col::Rac1>(image, at, cases, seed);
     case 2: return run<col::Rac2>(image, at, cases, seed);

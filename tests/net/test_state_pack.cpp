@@ -8,6 +8,7 @@
 
 #include <cstring>
 #include <random>
+#include <algorithm>
 
 #include "check.h"
 

@@ -59,8 +59,12 @@ public:
     std::array<float, 4> box(float strength) const;
     // The height at a point (0 outside the grid): for tests and tools
     float at(float x, float y) const;
-    // Whether a circle touches the grid
-    bool near(float x, float y, float radius) const;
+    // Whether a circle touches the grid (not `near`: windows.h defines that word away)
+    bool touches(float x, float y, float radius) const;
+#ifndef near
+    // (its name until 0.1.29, for the games that still say it)
+    bool near(float x, float y, float radius) const { return touches(x, y, radius); }
+#endif
     const WaveParams& params() const { return p_; }
 
 private:
