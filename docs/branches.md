@@ -9,6 +9,11 @@
 No other long-lived branch: `design/native`, `engine-1.0`, `integ/*`, `dl/native` and the like are retired (their content is on
 `dev`, or kept on a short-lived branch until it is merged or dropped).
 
+A change to what a game includes or calls (a public header, a CMake file, a module's sources) is compiled against every game before
+it lands: `python3 tools/checks/games_compile.py`, from the branch, with the games' clones beside this one. No disc is needed. It
+says which game breaks and where, and whether that game also breaks with the engine it pins. A name added to a header counts: a game may
+have the same one (RAC2 had its own `cast_view`, #145). Prefer to keep an old name beside the new one until the games have moved.
+
 ## Releases
 
 A release is an annotated tag `vX.Y.Z` on `dev`, with `project(rac-engine VERSION X.Y.Z)` in CMakeLists.txt and its entry in
