@@ -22,6 +22,9 @@ rises when a game has to change to follow (a header, a knob, a module's contract
   most. It was stopped in silence, and a game that waits seconds a call seems frozen. Nothing else changes.
 - **scene**, the Wii U: the lists the culling keeps from call to call are `static thread_local`, so a build that defines `thread_local` away (an
   .rpx has no thread-local memory) compiles them and keeps them: there, one thread at a time culls. Every other build is the same.
+- **facade** (`gpu_device.h`), **scene**: `Device::wrote(buffer, offset, size)`, which the world renderer and `FrameData` call after each write
+  of a mapped buffer: a GPU that reads in another byte order than the CPU writes in turns the bytes over there (`gx2`, below). Empty for
+  every other device, and last in the class, so the calls of the others stay where they were.
 
 ## 0.1.31 (2026-12-27)
 

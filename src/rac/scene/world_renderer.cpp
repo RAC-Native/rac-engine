@@ -90,7 +90,7 @@ struct WorldRenderer::Impl {
     template <class T>
     gpu::Buffer* make(gpu::BufferKind kind, std::span<const T> data) {
         gpu::Buffer* b = dev.make_buffer(kind, std::max<std::size_t>(data.size_bytes(), 16));
-        if (b != nullptr && !data.empty()) std::memcpy(b->ptr, data.data(), data.size_bytes());
+        if (b != nullptr && !data.empty()) std::memcpy(b->ptr, data.data(), data.size_bytes()), dev.wrote(b, 0, data.size_bytes());
         return b;
     }
     // Room for `n` more in the slot's list; what the frame already wrote stays where its draws read it
@@ -174,10 +174,12 @@ void WorldRenderer::begin_frame(int slot, std::span<const Relit> relit, const Wi
     for (gpu::Buffer*& b : s.old) r.drop(b);
     s.old.clear();
     if (s.colours != nullptr)
-        for (const auto& [at, n] : s.stale) std::memcpy(s.colours->ptr + std::size_t{4} * at, r.colours.data() + at, std::size_t{4} * n);
+        for (const auto& [at, n] : s.stale)
+            std::memcpy(s.colours->ptr + std::size_t{4} * at, r.colours.data() + at, std::size_t{4} * n), r.dev.wrote(s.colours, std::size_t{4} * at, std::size_t{4} * n);
     s.stale.clear();
     if (s.places != nullptr)
-        for (const std::uint32_t i : s.stale_places) std::memcpy(s.places->ptr + sizeof(Placement) * i, &r.places[i], sizeof(Placement));
+        for (const std::uint32_t i : s.stale_places)
+            std::memcpy(s.places->ptr + sizeof(Placement) * i, &r.places[i], sizeof(Placement)), r.dev.wrote(s.places, sizeof(Placement) * i, sizeof(Placement));
     s.stale_places.clear();
 }
 
@@ -221,6 +223,7 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
         }
     }
     r.used += list.items.size();
+    r.dev.wrote(s.seen, base * sizeof(Seen), list.items.size() * sizeof(Seen));
 
     gpu::Bindings b;
     b.buffers[1] = s.places, b.buffers[2] = s.colours, b.buffers[3] = s.seen, b.buffers[4] = r.stand_ins;
@@ -358,6 +361,7 @@ bool WorldRenderer::cast(const CastView& map, const View& view, const DrawList& 
         }
     }
     r.used += list.items.size();
+    r.dev.wrote(s.seen, base * sizeof(Seen), list.items.size() * sizeof(Seen));
 
     gpu::Bindings b;
     b.buffers[1] = s.places, b.buffers[2] = s.colours, b.buffers[3] = s.seen;
