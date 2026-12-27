@@ -7,6 +7,7 @@ the program is the computer's, the console's functions it calls are small stand-
 | File | |
 | --- | --- |
 | `toolchain.cmake`, `link.sh` | the build: a CMake toolchain file, `RAC_PS5_FAKE` set |
+| `names.c`, `once.cpp` | names this computer's C and C++ libraries have besides the console's |
 | `sce.c` | the console's functions: the pad (scripted), the sound (its time only), Vulkan's display (a window of X11), LoadExec (noted) |
 | `sandbox.c` | the refusals: loaded before the C library; `/app0` is a folder, every other path is not there |
 | `run.py` | a run: its own X11 display (Xvfb), the launcher's app folder seen by links, the refusals printed, pictures if asked |
@@ -30,7 +31,8 @@ and `RAC_PS5_LIBRARIES=<folder>/lib/libps5sdl.a` in the environment of the build
 ## What it knows of the console
 
 Found on a PS5 Pro, FW 14.40, in an app of ShadowMountPlus's: relative paths refused (EINVAL), `chdir` refused, the real path of a file
-not told, no other programs, a write to a file as slow as 0.7 ms, `MADV_DONTNEED` keeping a page's bytes. Taken from a test with
+not told, no other programs, a write to a file as slow as 0.7 ms, `MADV_DONTNEED` keeping a page's bytes.
+A thread's own variables (`thread_local`) are the compiler's emulated ones there and here (`../title/ps5_emutls.c`). Taken from a test with
 anonymous memory, and only supposed for files: 400 MB of `mmap`'s memory in all.
 
 What it does not know: the GPU and its driver, the speed, the real sound and pad, the system's own menus. A thing that passes here

@@ -11,7 +11,7 @@ rm -rf "$work"
 mkdir -p "$work"
 wraps=($(sed -n '/^for g in vfprintf/,/; do/p' "$layer/link.sh" | tr -d '\\\n' | sed 's/^for g in//;s/; do.*//'))
 units=("$here/sce.c")
-for u in ps5_log ps5_paths ps5_vulkan ps5_triggers; do [ ! -f "$layer/$u.c" ] || units+=("$layer/$u.c"); done
+for u in ps5_log ps5_paths ps5_vulkan ps5_triggers ps5_emutls; do [ ! -f "$layer/$u.c" ] || units+=("$layer/$u.c"); done
 if [ -f "$layer/ps5_paths.c" ]; then
     units+=("$here/names.c")
     wraps+=(fopen64 freopen64 stat64 lstat64 truncate64 open64 opendir openat openat64 _Exit)
@@ -26,8 +26,9 @@ fi
 flags=()
 for w in "${wraps[@]}"; do flags+=("-Wl,--wrap=$w"); done
 for u in "${units[@]}"; do
-    clang -std=gnu11 -O2 -g -w -fno-builtin -fno-omit-frame-pointer ${plain:-} ${VULKAN_HEADERS:+-I"$VULKAN_HEADERS"} -c "$u" -o "$work/$(basename "$u" .c).o"
+    clang -std=gnu11 -O2 -g -w -fno-builtin -fno-omit-frame-pointer ${plain:-} ${FAKE_DEFINES:-} ${VULKAN_HEADERS:+-I"$VULKAN_HEADERS"} -c "$u" -o "$work/$(basename "$u" .c).o"
 done
+clang++ -std=c++20 -O2 -w -femulated-tls -c "$here/once.cpp" -o "$work/once.o"
 # (the C++ library in the program: its files' calls are the program's own, as on the console)
 # shellcheck disable=SC2086
 clang++ -O2 -fuse-ld=lld -static-libstdc++ -static-libgcc "${flags[@]}" -o "$output" "$work"/*.o -Wl,--start-group "$@" ${RAC_PS5_LIBRARIES:-} -Wl,--end-group \
