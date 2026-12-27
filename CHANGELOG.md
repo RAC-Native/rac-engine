@@ -7,6 +7,9 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 
 ## Next
 
+- **safe_start**: the question's keys are no longer undone. Up is the first choice and Down the second (each was "the other one": told twice, or by
+  a stick at its threshold, it went back), and the mouse selects a choice when it comes onto it, not at each movement while it rests there.
+
 ## 0.1.33 (2026-12-27)
 
 A game that waits for the display no longer stops when its window is minimised or covered on Linux with X11; the ground close under the
