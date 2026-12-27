@@ -80,12 +80,19 @@ WorldClass shrub_class(const Ram& m, const GcTables& t, std::uint32_t cls) {
     k.cutout = t.shrub_cutout;
     return k;
 }
-void shrub_instance(const Ram& m, std::uint32_t at, WorldInstance& in) {
+// (what the game takes away while it plays -- RAC2's level 22: the signs and pylons broken in the fight -- it leaves in its lists, with
+// an alpha of 0 in all of its colours)
+bool shrub_gone(const Ram& m, std::uint32_t colours) {
+    for (std::uint32_t i = 0; i < 24; ++i)
+        if (m.u8(colours + 4 * i + 3) != 0) return false;
+    return true;
+}
+void shrub_instance(const Ram& m, const GcTables& t, std::uint32_t at, WorldInstance& in) {
     in.bounds = {m.vec3(at), m.f32(at + 12)};
     in.distance = m.f32(at + 0x10);
     in.far_switch = static_cast<float>(m.u8(at + 0x17));
     in.zone = kAlways;
-    in.zone_groups = (m.u8(at + 0x16) & 1) != 0 ? std::uint8_t{0} : std::uint8_t{0xff};
+    in.zone_groups = (m.u8(at + 0x16) & 1) != 0 || shrub_gone(m, m.u32(t.shrub_colours) + 0x60 * m.u16(at + 0x18)) ? std::uint8_t{0} : std::uint8_t{0xff};
 }
 // A chunk of the ground: its bounding sphere in 1024ths, +0x10 its data, +0x1e its colours there, +0x27 always the coarsest detail,
 // +0x38 its box's corners in the data in 16ths, +0x3a its zone's groups, +0x3b the zone
@@ -108,6 +115,11 @@ void chunk_instance(const Ram& m, std::uint32_t at, WorldInstance& in) {
 Placement tie_place(const Ram& m, const GcTables& t, std::uint32_t at) {
     const std::uint32_t place = m.u32(t.tie_places) + 0x40u * m.u16(at + 0x12);
     return {m.vec3(place), m.vec3(place + 0x10), m.vec3(place + 0x20), m.vec3(place + 0x30)};
+}
+Placement shrub_place(const Ram& m, const GcTables& t, std::uint32_t at) {
+    const std::uint32_t place = m.u32(t.shrub_places) + 0x40u * m.u16(at + 0x18);
+    const float scale = m.f32(place + 0x3c);
+    return {times(m.vec3(place), scale), times(m.vec3(place + 0x10), scale), times(m.vec3(place + 0x20), scale), m.vec3(place + 0x30)};
 }
 
 // Every class and instance, in the order of GcLevel::classes: `cls`(kind, number, address, class), then `each`(address, its class) for its
@@ -133,7 +145,7 @@ void walk(const Ram& m, const GcTables& t, C cls, I each) {
         const std::uint32_t at = m.u32(c + 0x18);
         for (std::uint32_t n = 0; n < k.instance_count; ++n) {
             WorldInstance in;
-            shrub_instance(m, at + 0x20 * n, in);
+            shrub_instance(m, t, at + 0x20 * n, in);
             each(kShrubs, at + 0x20 * n, in);
         }
     }
@@ -356,9 +368,9 @@ bool GcLevel::load(std::span<const std::uint8_t> memory, const GcTables& t, GcSo
                 tie_class_of_.push_back(kind_class);
             } else if (kind == kShrubs) {
                 const std::uint32_t own = m.u16(at + 0x18), place = m.u32(t.shrub_places) + 0x40 * own;
-                const float scale = m.f32(place + 0x3c), k = scale / 4096.0f;
+                const float k = m.f32(place + 0x3c) / 4096.0f;
                 const std::uint32_t size = m.u32(place + 0x2c);
-                p = {times(m.vec3(place), scale), times(m.vec3(place + 0x10), scale), times(m.vec3(place + 0x20), scale), m.vec3(place + 0x30)};
+                p = shrub_place(m, t, at);
                 s = {picture.x * static_cast<float>(size & 0xffff) * k, picture.y * static_cast<float>(size >> 16) * k, (m.u32(place + 0x1c) & 0xffffff) | 0x80000000u, 0};
                 in.phase = static_cast<std::uint16_t>(place & 511);
                 in.colours = colours.watch(memory, m.u32(t.shrub_colours) + 0x60 * own, 24, true);
@@ -400,8 +412,8 @@ void GcLevel::refresh(std::span<const std::uint8_t> memory, const GcTables& t) {
         [&](Kind kind, std::uint32_t at, WorldInstance in) {
             if (i >= instances.size()) return;
             in.phase = instances[i].phase, in.colours = instances[i].colours;
-            if (kind == kTies) {
-                const Placement now = tie_place(m, t, at);
+            if (kind == kTies || kind == kShrubs) {  // (RAC2 turns shrubs too: the rings on the floor of its level 2)
+                const Placement now = kind == kTies ? tie_place(m, t, at) : shrub_place(m, t, at);
                 if (std::memcmp(&now, &placements[i], sizeof now) != 0 || std::memcmp(&in.bounds, &instances[i].bounds, sizeof in.bounds) != 0) {
                     placements[i] = now;
                     const auto n = static_cast<std::uint32_t>(i);

@@ -106,7 +106,7 @@ public:
     std::size_t leave_unlit(scene::DrawList& list) const;
 
     scene::WorldLevel world() const { return {classes, instances, placements, model->boxes, 0}; }
-    // For the drawing (WorldFrames::put takes them): the ties moved since the last call; all that ever were since the load, where they are
+    // For the drawing (WorldFrames::put takes them): the ties and shrubs moved since the last call; all that ever were since the load, where they are
     std::vector<scene::Moved> take_moved();
     std::vector<scene::Moved> all_moved() const;
     std::int32_t tie_at(std::uint32_t record) const;  // an instance's record's address -> its number, in `colours` and in `instances`

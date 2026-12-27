@@ -11,8 +11,8 @@ layout(push_constant) uniform Push {
 layout(location = 0) in vec3 uvl;
 layout(location = 1) noperspective in vec4 colour;
 layout(location = 2) noperspective in float clear_;
-layout(location = 4) in vec2 picture;
-layout(location = 5) flat in vec3 tint;
+layout(location = 5) in vec2 picture;
+layout(location = 6) flat in vec3 tint;
 layout(location = 0) out vec4 pixel;
 void main() {
     float much = bands.w < 0.0 ? texture(tex, uvl).a * colour.a : bands.w;

@@ -108,6 +108,21 @@ void terrain() {
     check(d.visible == 9 && is(0, Part::Detail0, 0) && is(1, Part::Detail0, 1) && is(2, Part::Detail0, 1), "terrain: near");
     check(is(3, Part::Detail0, 1) && is(4, Part::Detail1, 1) && is(5, Part::Detail1, 1) && is(6, Part::Detail2, 0), "terrain: middle, far");
     check(is(7, Part::Detail2, 0) && is(8, Part::Detail2, 0) && !find(d, 9, Part::Detail2), "terrain: the last still reaching in, one always far, one gone");
+    // the one always far, a corner of its box behind the eye, then far beside the picture: detail 0; beside it by less: detail 2 again
+    Box& cut = L.boxes[8];
+    const auto far_one = [&](Vec3 centre, float radius, Vec3 corner) {
+        const Box was = cut;
+        const Sphere at = L.instances[8].bounds;
+        L.instances[8].bounds = {centre, radius}, cut.corner[0] = corner;
+        cull_world(L.view(), v, d);
+        cut = was, L.instances[8].bounds = at;
+    };
+    far_one({0, 0, 60}, 70, {0, 0, -1});
+    check(is(8, Part::Detail0, 1) && !find(d, 8, Part::Detail2), "terrain: one always far that the near plane cuts is drawn whole");
+    far_one({0, 0, 60}, 70, {4.1f * 10 * v.tan_x, 0, 10});
+    check(is(8, Part::Detail0, 1), "terrain: and one the drawing area's side cuts");
+    far_one({0, 0, 60}, 70, {3.9f * 10 * v.tan_x, 0, 10});
+    check(is(8, Part::Detail2, 0), "terrain: not one that only leaves the picture");
     // a chunk whose sphere reaches into the picture, its box beside it
     v.eye = {3, 0, 9.5f};
     v.tan_x = 0.3f;

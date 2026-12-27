@@ -21,15 +21,17 @@ layout(push_constant) uniform Push {
 #endif
 };
 layout(location = 0) in vec3 uvl;
-layout(location = 1) noperspective in vec4 colour;
+layout(location = 1) noperspective in vec4 colour_;
 layout(location = 2) noperspective in float clear_;
+layout(location = 3) in vec4 colour_there;
+layout(location = 4) in vec2 past;
 layout(location = 0) out vec4 pixel;
 #ifdef LIT
-layout(location = 3) in vec3 from_eye;
+layout(location = 5) in vec3 from_eye;
 layout(std430, binding = 6) readonly buffer Glows { Glow glows[]; };
 
 #ifdef OBJECT
-layout(location = 4) noperspective in vec3 unkeyed;  // the colour without its key light
+layout(location = 6) noperspective in vec3 unkeyed;  // the colour without its key light
 #endif
 
 vec3 share(vec3 n, vec3 to) {
@@ -65,6 +67,13 @@ vec3 glowing(vec3 c, vec3 own, vec3 t, vec2 g) {
 #endif
 
 void main() {
+    // A triangle cut before the eye: straight across the screen from a vertex behind it means nothing (the original cuts it first)
+#ifdef OBJECT
+    vec4 colour = colour_;  // (as `unkeyed`)
+#else
+    vec4 colour = past.x > 0.0 ? colour_there : colour_;
+#endif
+    float left = past.x > 0.0 ? past.y : clear_;
 #ifdef LIT
     float which = glow.x + floor(uvl.z + 0.5);
     Glow g = Glow(vec2(0.0), 0u, 0.0, 0.0, 0.0);
@@ -84,5 +93,8 @@ void main() {
 #elif defined(FRINGE)
     if (c.a >= fog_colour.w || c.a <= 0.0) discard;
 #endif
-    pixel = vec4(mix(fog_colour.rgb, min(c.rgb, 1.0), clear_), min(c.a, 1.0));
+    pixel = vec4(mix(fog_colour.rgb, min(c.rgb, 1.0), left), min(c.a, 1.0));
+#if !defined(CUTOUT) && !defined(FRINGE)
+    if (fog_colour.w < 0.0) pixel = vec4(pixel.rgb * (fog_colour.w == -16.0 ? pixel.a : -fog_colour.w), 0.0);  // (Surface::Add)
+#endif
 }
