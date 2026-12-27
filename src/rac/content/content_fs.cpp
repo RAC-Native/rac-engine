@@ -21,7 +21,7 @@ std::vector<std::pair<std::string, fs::path>> files_under(const fs::path& dir) {
     for (auto it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec);
          !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
         if (!it->is_regular_file(ec)) continue;
-        out.emplace_back(fs::relative(it->path(), dir, ec).generic_string(), it->path());
+        out.emplace_back(it->path().lexically_relative(dir).generic_string(), it->path());
     }
     std::sort(out.begin(), out.end());
     return out;
