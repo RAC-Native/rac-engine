@@ -995,6 +995,13 @@ void print_backtrace_frames(void* const* frames, int count) {
 void* memory_reserve(std::size_t bytes) {
     // (the whole range mapped at once, readable and writable: pages are given on first touch, zero-filled; MAP_NORESERVE:
     // no swap is set aside for the untouched part. memory_commit has nothing more to do)
+#if defined(__PROSPERO__)
+    // (the PS5: an app has about 400 MB of mmap's memory, its program included, and gigabytes of the heap's)
+    void* h = nullptr;
+    if (posix_memalign(&h, 1u << 16, bytes) != 0 || h == nullptr) return nullptr;
+    std::memset(h, 0, bytes);
+    return h;
+#endif
     void* p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     return p == MAP_FAILED ? nullptr : p;
 }
@@ -1005,9 +1012,8 @@ void memory_discard(void* base, std::size_t from, std::size_t to) {
     if (base == nullptr || to <= from) return;
 #if defined(__PROSPERO__)
     // (the PS5, FreeBSD's kernel: MADV_DONTNEED keeps a private page's bytes, where Linux gives zeros at the next touch, and
-    // zeros are what the callers want: mapped anew over them, else written)
-    if (mmap(static_cast<char*>(base) + from, to - from, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED)
-        std::memset(static_cast<char*>(base) + from, 0, to - from);
+    // zeros are what the callers want: written; the heap's memory besides, memory_reserve)
+    std::memset(static_cast<char*>(base) + from, 0, to - from);
 #elif defined(__APPLE__)
     // (macOS: MADV_FREE keeps the old bytes until the system takes the pages; zeros are wanted: mapped anew over them)
     mmap(static_cast<char*>(base) + from, to - from, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0);
@@ -1017,7 +1023,12 @@ void memory_discard(void* base, std::size_t from, std::size_t to) {
 }
 
 void memory_release(void* base, std::size_t bytes) {
+#if defined(__PROSPERO__)
+    (void)bytes;
+    std::free(base);
+#else
     if (base != nullptr) munmap(base, bytes);
+#endif
 }
 
 // ---- Processes and the environment (rac1's) ----

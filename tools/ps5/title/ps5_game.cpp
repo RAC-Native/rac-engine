@@ -108,6 +108,7 @@ int main() {
     mkdir(cache.c_str(), 0777);
     setenv("MESA_SHADER_CACHE_DIR", cache.c_str(), 1);
     if (getegid() != getgid()) (void)!setegid(getgid());  // (Mesa keeps no cache for a program whose two groups differ)
+    setenv(RAC_PS5_ENV "SESSION_RAM_MB", "64", 0);
     setenv(RAC_PS5_ENV "RENDERER", "vulkan", 0);
     setenv(RAC_PS5_ENV "FULLSCREEN", "1", 0);
     setenv(RAC_PS5_ENV "READ_ISO", "1", 0);  // (rac1: the disc read from its image, not from the files the setup extracts)
