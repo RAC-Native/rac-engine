@@ -36,7 +36,8 @@ rises when a game has to change to follow (a header, a knob, a module's contract
   taken as they are copied, and does not read that memory again (`<PREFIX>PERF_VU1_LOOKUP`: 1, the default; 2 checks every answer; 3
   compares the images, as before; 0 hashes them).
   `snd989_streams_in_step(true)`, for network play in step with another machine: the game's streams wait for their bytes where they
-  need them. Those threads read the disc beside the game, so the step at which a scene's voice started followed the card's speed.
+  need them. Those threads read the disc beside the game, so the step at which a scene's voice started followed the card's speed. A
+  stream that a net reset puts back plays on from that same step, its voice made before the next sounds', as on the other hosts.
 
 ## 0.1.31 (2026-12-27)
 

@@ -1168,25 +1168,23 @@ void snd989_stream_net_restore(Snd989Streams* io, snd::Player& p, const uint8_t*
             continue;
         }
         s.handle = n.handle, s.serial = static_cast<uint16_t>(n.serial), s.reverb = (n.flags & 4) != 0;
+        Part first{n.lsn, n.offset, (n.flags & 8) != 0};
 #if defined(__WIIU__)
-        if (stream_async()) {  // (its bytes from the cache, as stream_play's: the voice made in the update once the header is in, at the cursor)
-            Part first{n.lsn, n.offset, (n.flags & 8) != 0};
+        if (stream_async()) {  // (its bytes from the cache, as stream_play's)
             first.data = cache_request(n.lsn, n.offset);
             for (Part& q : s.queue) q.data = cache_request(q.lsn, q.offset);
-            s.voice.reset();
-            s.voice2.reset();
-            s.started = false;
-            s.data_end = false;
-            s.rate = s.size = s.cursor = 0;
-            s.part = first;
-            s.pending = true;
-            s.resume = n.cursor;
-            s.played = uint64_t{n.played_hi} << 32 | n.played_lo;
-            s.copied = uint64_t{n.copied_hi} << 32 | n.copied_lo;
-            continue;
+            // (the voice made in the update once the header is in, at the cursor; in step with another machine the header is in, waited for,
+            // and the voice made below, before the sounds of the game's next step, as there: the state lists the voices in their order)
+            if (!part_ready(first)) {
+                s.part = first;
+                s.pending = true;
+                s.resume = n.cursor;
+                s.played = uint64_t{n.played_hi} << 32 | n.played_lo;
+                s.copied = uint64_t{n.copied_hi} << 32 | n.copied_lo;
+                continue;
+            }
         }
 #endif
-        const Part first{n.lsn, n.offset, (n.flags & 8) != 0};
         if (!part_open(s, first)) part_none(s, first);
         s.cursor = n.cursor;
         s.played = uint64_t{n.played_hi} << 32 | n.played_lo;
