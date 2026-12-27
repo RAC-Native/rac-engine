@@ -67,7 +67,7 @@ struct View {
         Vec3 normal{0, 0, 1};
         float from = 0;
     } cut;
-    bool preserve_alpha = false;  // world draws on a target whose alpha belongs to a later pass
+    bool preserve_alpha = false;  // world and object draws on a target whose alpha belongs to a later pass
 };
 
 // ---- the world, fixed for a level ----
