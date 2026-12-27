@@ -108,3 +108,8 @@ sequence of 0xff uses a captured pose with a stride of 0x800. The second
 key always indexes the class table. The animation begins at kAnim and
 the level supplies the capture pool. Run `frames_test <game> <image>`
 to check both paths, including both keys referring to one sequence.
+
+Starting a transition (24f3e0 / 306e90 / 437108) copies key 1 to key 0 of
+a separate record, sets its target and rate, and may immediately advance
+it. Run `record_test <game> <image>` to check the record and the first call
+boundary. The step itself is still game code and runs in the game checks.
