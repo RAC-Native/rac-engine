@@ -86,7 +86,11 @@ const char* read_second(Bytes& in, std::size_t d, std::size_t e, std::size_t cls
         if (from % 0x50 != 0 || from / 0x50 >= textures) return "what a packet mirrors is not the class's";
         s.textures[k] = static_cast<std::uint8_t>(from / 0x50);
         const std::uint32_t mix = in.at<std::uint32_t>(regs + from + 0x40);  // (ALPHA; its constant in the next word)
-        if ((mix & 0xff) == 0x68) s.even = static_cast<float>(in.at<std::uint8_t>(regs + from + 0x44)) / 128.0f;
+        if ((mix & 0x3f) == 0x28 && (mix >> 6 & 3) != 0) {  // (the picture x FIX, + what is behind or, with D 2, + nothing)
+            s.even = static_cast<float>(in.at<std::uint8_t>(regs + from + 0x44)) / 128.0f;
+            s.replaces = (mix >> 6 & 3) == 2;
+        }
+        if ((mix & 0xff) == 0x20) s.even = 1.0f, s.replaces = true;  // (the picture as it is: what moves in the pipes of RAC2's level 26)
     }
     s.colour = 0;
     for (std::uint32_t k = 0; k < 4; ++k) s.colour |= (in.at<std::uint32_t>(q + 16 + 4 * k) & 0xff) << 8 * k;
@@ -174,6 +178,8 @@ TextureUse texture_use(std::span<const std::uint8_t> data, std::size_t at, std::
         const std::uint32_t value = in.at<std::uint32_t>(at), reg = in.at<std::uint8_t>(at + 8);
         if (reg == 0x08 || reg == 0x09) u.clamp = static_cast<std::uint8_t>(((value & 3) == 1 ? 1 : 0) | ((value >> 2 & 3) == 1 ? 2 : 0));
         if (reg == 0x42 || reg == 0x43) u.covers = (value & 3) == (value >> 2 & 3) && (value >> 6 & 3) == 0;  // ((A - A) x C + the source)
+        if ((reg == 0x42 || reg == 0x43) && (value & 0xff) == 0x68) u.adds = static_cast<float>(in.at<std::uint8_t>(at + 4)) / 128.0f;  // ((the source - 0) x FIX + what is behind)
+        if ((reg == 0x42 || reg == 0x43) && (value & 0xff) == 0x48) u.adds = -1.0f;  // (x its alpha)
         if (reg == 0x14 || reg == 0x15) u.levels = static_cast<std::uint8_t>((value >> 2 & 7) + 1);
     }
     return u;

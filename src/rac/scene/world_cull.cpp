@@ -45,6 +45,16 @@ struct Frustum {
         }
         return true;
     }
+    // Whether a corner of the box (in the world) is nearer than the near plane, or farther to a side than the GS could draw: four times
+    // the picture's half. The games draw such a chunk of the ground with the program that clips, and that one knows detail 0 alone
+    bool box_clipped(const Box& box) const {
+        constexpr float kGuard = 4.0f;
+        for (const Vec3& k : box.corner) {
+            const Vec3 e = to_view(k);
+            if (e.z < v.near_z || std::fabs(e.x) > kGuard * v.tan_x * e.z || std::fabs(e.y) > kGuard * v.tan_y * e.z) return true;
+        }
+        return false;
+    }
 };
 
 // Which of its details a thing at depth d is drawn in, and how far it is on its way to the next
@@ -55,10 +65,11 @@ void tie_detail(std::uint32_t i, float d, const float lod[3], const Put& put) {
     else if (d <= lod[1]) put(Part::Detail0, {i, (d - lod[0]) / (lod[1] - lod[0]), 1.0f});
     else put(Part::Detail1, {i, (d - lod[1]) / (lod[2] - lod[1]), 1.0f});
 }
-// (a chunk of the ground's: `from` .. `to` the depths it takes)
+// (a chunk of the ground's: `from` .. `to` the depths it takes, `clipped` Frustum::box_clipped)
 template <class Put>
-void chunk_detail(std::uint32_t i, bool far, float from, float to, const float lod[3], const Put& put) {
-    if (far || from >= lod[2]) put(Part::Detail2, {i, 0.0f, 1.0f});
+void chunk_detail(std::uint32_t i, bool far, bool clipped, float from, float to, const float lod[3], const Put& put) {
+    if (clipped) put(Part::Detail0, {i, to >= lod[0] ? 1.0f : 0.0f, 1.0f});
+    else if (far || from >= lod[2]) put(Part::Detail2, {i, 0.0f, 1.0f});
     else if (to >= lod[2] || from >= lod[1]) put(Part::Detail1, {i, 1.0f, 1.0f});  // (its vertices morph all along this stretch)
     else put(Part::Detail0, {i, to >= lod[0] ? 1.0f : 0.0f, 1.0f});
 }
@@ -100,9 +111,10 @@ void cull_world(const WorldLevel& level, const View& view, DrawList& out) {
             if (w == Frustum::Outside) continue;
             if (w == Frustum::Across && c.kind == WorldKind::Tie && f.box_outside(c.box, level.placements[i])) continue;
             if (terrain) {
-                if (w == Frustum::Across && f.box_outside(level.boxes[c.first_box + (i - c.first_instance)], Placement{})) continue;
+                const Box& box = level.boxes[c.first_box + (i - c.first_instance)];
+                if (w == Frustum::Across && f.box_outside(box, Placement{})) continue;
                 ++out.visible;
-                chunk_detail(i, in.far_switch != 0.0f, e.z - in.bounds.radius, e.z + in.bounds.radius, lod, put);
+                chunk_detail(i, in.far_switch != 0.0f, w == Frustum::Across && f.box_clipped(box), e.z - in.bounds.radius, e.z + in.bounds.radius, lod, put);
                 continue;
             }
             const float d = std::max(0.0f, e.z);
@@ -170,7 +182,9 @@ void cull_casters(const WorldLevel& level, const View& view, const CastView& map
             const Vec3 e = f.to_view(in.bounds.centre);
             const float away = std::sqrt(dot(e, e)), r = in.bounds.radius;
             if (c.kind == WorldKind::Terrain) {
-                chunk_detail(i, in.far_switch != 0.0f, away - r, away + r, lod, put);
+                const Frustum::Where w = f.sphere(e, r);  // (as the view draws it, or its own shadow would fall on it)
+                const bool clipped = w == Frustum::Across && f.box_clipped(level.boxes[c.first_box + (i - c.first_instance)]);
+                chunk_detail(i, in.far_switch != 0.0f, clipped, away - r, away + r, lod, put);
                 continue;
             }
             const bool zone = view.zones.empty() || (in.zone < view.zones.size() && (view.zones[in.zone] & in.zone_groups) != 0);

@@ -100,6 +100,10 @@ struct Hooks {
     // begin_frame starts its slot's memory again. Not called with a device that is not the facade's
     virtual void scene_prepare(std::uint32_t id, const SceneTarget& t) { (void)id, (void)t; }
     virtual void scene_draw(std::uint32_t id, const SceneTarget& t) { (void)id, (void)t; }
+    // Asked right after a marker's scene_prepare: the GS's Z of a point at w in that scene's projection, at_far + per_q / w. What follows
+    // finds its depth from its Z by it (the mobys, the EE's 3D), as it did by the ground's own vertices, which a drawn scene no longer
+    // sends. False: the last known stays
+    virtual bool scene_z(std::uint32_t id, double& at_far, double& per_q) { (void)id, (void)at_far, (void)per_q; return false; }
     // the frame's view and sun of a kLookMark (`id` without that bit); false: nothing is drawn for it
     virtual bool look_view(std::uint32_t id, LookView& out) { (void)id, (void)out; return false; }
     // the view's tangents (the MRP's ambient occlusion's projection; 0: unknown)
