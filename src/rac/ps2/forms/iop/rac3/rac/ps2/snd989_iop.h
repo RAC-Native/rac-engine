@@ -50,7 +50,7 @@ void snd989_set_sink(Snd989Sink sink);
 // (M20) What the game's IOP's vsync also renders for the sink: `channels` 6 / 8 the speakers' output (2: none), `hp` the float mix.
 void snd989_set_extras(int channels, bool hp);
 
-// Host knobs: the output's gain (0 mutes), the command trace (RAC3_SND_TRACE).
+// Host knobs: the output's gain (0 mutes), the command trace (RAC3_SND_TRACE; =2: with the questions about the streams).
 extern float g_snd989_gain;
 extern bool g_snd989_trace;
 int snd989_iop_active_sounds();
