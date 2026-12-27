@@ -15,6 +15,13 @@
 namespace rac::scene {
 namespace {
 
+// The Wii U's separate shader table uses vertex attributes, not the storage-buffer shaders.
+#if defined(__WIIU__)
+constexpr bool kPullIndices = false;
+#else
+constexpr bool kPullIndices = true;
+#endif
+
 struct Seen {  // world.vert's
     std::uint32_t instance, colours;
     float morph;
@@ -101,6 +108,21 @@ struct WorldRenderer::Impl {
         if (b != nullptr && !data.empty()) std::memcpy(b->ptr, data.data(), data.size_bytes()), dev.wrote(b, 0, data.size_bytes());
         return b;
     }
+    // NEAR addresses whole triangles with the first vertex number. Align just the ranges starting partway through a triple.
+    template <class R>
+    gpu::Buffer* index_buffer(std::span<const std::uint32_t> indices, std::vector<R>& ranges) {
+        std::vector<std::uint32_t> packed;
+        for (R& a : ranges) {
+            if (std::size_t{a.first_index} + a.index_count > indices.size()) return nullptr;
+            if (!kPullIndices || a.first_index % 3 == 0) continue;
+            if (packed.empty()) packed.assign(indices.begin(), indices.end());
+            while (packed.size() % 3 != 0) packed.push_back(0);
+            const auto part = indices.subspan(a.first_index, a.index_count);
+            a.first_index = static_cast<std::uint32_t>(packed.size());
+            packed.insert(packed.end(), part.begin(), part.end());
+        }
+        return make(gpu::BufferKind::Index, packed.empty() ? indices : std::span<const std::uint32_t>(packed));
+    }
     // Room for `n` more in the slot's list; what the frame already wrote stays where its draws read it
     bool room(std::size_t n) {
         Slot& s = slot[static_cast<std::size_t>(now)];
@@ -130,7 +152,7 @@ bool WorldRenderer::load(const WorldLevel& level, const WorldMeshes& m, std::str
     r.textures.assign(m.textures.begin(), m.textures.end());
     r.vertices = r.make(gpu::BufferKind::Storage, m.vertices);
     r.terrain = r.make(gpu::BufferKind::Storage, m.terrain);
-    r.indices = r.make(gpu::BufferKind::Index, m.indices);
+    r.indices = r.index_buffer(m.indices, r.ranges);
     static_assert(sizeof(Placement) == 48);  // (world.vert's Place)
     r.places.assign(level.placements.begin(), level.placements.end());
     r.places.resize(level.instances.size());
@@ -145,7 +167,7 @@ bool WorldRenderer::load(const WorldLevel& level, const WorldMeshes& m, std::str
     r.shines.assign(m.shines.begin(), m.shines.end());
     if (!r.shines.empty()) {
         r.shine_vertices = r.make(gpu::BufferKind::Storage, m.shine_vertices);
-        r.shine_indices = r.make(gpu::BufferKind::Index, m.shine_indices);
+        r.shine_indices = r.index_buffer(m.shine_indices, r.shine_ranges);
     }
     if (r.still != 0) {
         StillMeshes still;
@@ -247,6 +269,8 @@ void see(const WorldLevel& level, const std::vector<Placement>& places, const st
                 const float x = p.x - view.eye.x, y = p.y - view.eye.y, h = p.z - view.eye.z;
                 sway_of(wind, c, in.phase, x * x + y * y + h * h, sx, sy);
             }
+            // The ground has no wind. Keep its fog distances here too: a NEAR draw pushes the plane and vertex base in their place.
+            if (kind == WorldKind::Terrain) sx = push.fog[0], sy = push.fog[1];
             out[i] = {it.instance, in.colours, it.morph, unorm16(it.alpha) | unorm16(left) << 16, sx, sy};
         }
     }
@@ -351,6 +375,43 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
         std::memcpy(b.push + offsetof(ViewPush, glow), g, sizeof g);
     };
 
+    // Split only adjacent runs within a range: keep the order of the instances and of the mixed passes.
+    // The target may have set a different near plane since culling. Compare in view units, whatever the depth buffer stores.
+    const auto submit = [&](gpu::PipeKey k, gpu::Bindings& bindings, gpu::ShaderId near_vs, const gpu::Buffer* indices,
+                            IndexRange at, std::int32_t vertex_base, std::uint32_t first, std::uint32_t count, bool terrain, bool still) {
+        const gpu::ShaderId ordinary = k.vs;
+        const auto crossing = [&](std::uint32_t i) { return kPullIndices && list.items[i].nearest < view.near_z; };
+        for (std::uint32_t i = first; i < first + count;) {
+            const bool clip = crossing(i);
+            std::uint32_t end = i + 1;
+            while (end < first + count && crossing(end) == clip) ++end;
+            k.vs = clip ? near_vs : ordinary;
+            bindings.buffers[5] = clip ? indices : nullptr;
+            const auto instance = static_cast<std::uint32_t>(base) + i;
+            bool drawn;
+            if (clip) {
+                auto* fog = bindings.push + offsetof(ViewPush, fog);
+                std::memcpy(fog, &view.near_z, sizeof(float));
+                std::memcpy(fog + sizeof(float), &vertex_base, sizeof(vertex_base));
+                const std::uint32_t stride = terrain ? 18 : 6;  // world.vert's fan
+                drawn = r.dev.draw_instanced(k, bindings, nullptr, stride * (at.first_index / 3), stride * (at.index_count / 3), 0, instance, end - i);
+                std::memcpy(fog, push.fog, 2 * sizeof(float));
+            } else {
+                drawn = r.dev.draw_instanced(k, bindings, indices, at.first_index, at.index_count, vertex_base, instance, end - i);
+            }
+            if (drawn) {
+                ++r.stats.draws;
+                if (indices != r.shine_indices) r.stats.instances += end - i;
+                r.stats.still += still ? 1 : 0;
+                const std::uint64_t triangles = std::uint64_t{at.index_count} / 3 * (end - i);
+                r.stats.triangles += triangles;
+                r.stats.terrain_triangles += terrain ? triangles : 0;
+                r.stats.still_triangles += still ? triangles : 0;
+            } else ++r.stats.not_drawn;
+            i = end;
+        }
+    };
+
     // (what fades covers and hides as a cutout does, as long as there is enough of it left; not a stand-in, over what it stands for)
     const auto mixes = [](const Group& g, const Range& a) { return a.surface == Surface::Blend || (g.faded && g.part == Part::Far); };
     const bool stills = !r.still_ranges.empty() && !lit && !view.cut.on;
@@ -360,13 +421,21 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
         const bool blend = mixed || g.faded || a.surface == Surface::Cutout;
         gpu::PipeKey k;
         const bool terrain = r.level.classes[g.cls].kind == WorldKind::Terrain, whole = mixed || adds || (a.surface == Surface::Opaque && !g.faded);
+        gpu::ShaderId near_vs;
         if (lit) {
+            near_vs = r.lit + (terrain ? kNearLitTerrainVert : g.part == Part::Far ? kNearLitStandInVert : kNearLitWorldVert);
             k.vs = r.lit + (terrain ? kLitTerrainVert : g.part == Part::Far ? kLitStandInVert : kLitWorldVert);
             k.fs = r.lit + (whole ? kLitWorldFrag : fringe ? kLitWorldFringeFrag : kLitWorldCutoutFrag);
         } else {
-            if (view.cut.on) k.vs = r.cut + (terrain ? kCutTerrainVert : g.part == Part::Far ? kCutStandInVert : kCutWorldVert);
-            else k.vs = r.first + (terrain ? kTerrainVert : g.part == Part::Far ? kStandInVert : kWorldVert);
-            k.fs = r.first + (whole ? kWorldFrag : fringe ? kWorldFringeFrag : kWorldCutoutFrag);
+            if (view.cut.on) {
+                k.vs = r.cut + (terrain ? kCutTerrainVert : g.part == Part::Far ? kCutStandInVert : kCutWorldVert);
+                near_vs = r.cut + (terrain ? kNearCutTerrainVert : g.part == Part::Far ? kNearCutStandInVert : kNearCutWorldVert);
+            } else {
+                k.vs = r.first + (terrain ? kTerrainVert : g.part == Part::Far ? kStandInVert : kWorldVert);
+                near_vs = r.first + (terrain ? kNearTerrainVert : g.part == Part::Far ? kNearStandInVert : kNearWorldVert);
+            }
+            k.fs = r.first + (kPullIndices ? (whole ? kAffineFrag : fringe ? kAffineFringeFrag : kAffineCutoutFrag)
+                                           : (whole ? kWorldFrag : fringe ? kWorldFringeFrag : kWorldCutoutFrag));
         }
         IndexRange at{a.first_index, a.index_count};
         const bool still = stills && !terrain && g.part != Part::Far && !g.morphs && r.still_ranges[range].index_count != 0;
@@ -388,17 +457,7 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
         b.texture = t.image;
         b.sampler = t.sampler;
         glow_of(t);
-        if (!r.dev.draw_instanced(k, b, from, at.first_index, at.index_count, still ? 0 : a.vertex_base, static_cast<std::uint32_t>(base) + first, count)) {
-            ++r.stats.not_drawn;
-            return;
-        }
-        ++r.stats.draws;
-        r.stats.still += still ? 1 : 0;
-        r.stats.instances += count;
-        const std::uint64_t triangles = std::uint64_t{at.index_count} / 3 * count;
-        r.stats.triangles += triangles;
-        r.stats.terrain_triangles += terrain ? triangles : 0;
-        r.stats.still_triangles += still ? triangles : 0;
+        submit(k, b, near_vs, from, at, still ? 0 : a.vertex_base, first, count, terrain, still);
     };
     // what mirrors, over what of it covers (the same depth: only what is seen)
     const auto shine = [&] {
@@ -425,12 +484,7 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
                 k.src_a = 0, k.dst_a = 1;
                 s_b.texture = r.textures[a.texture].image, s_b.sampler = r.textures[a.texture].sampler;
                 s_b.frame = r.textures[a.picture].image, s_b.frame_sampler = r.textures[a.picture].sampler;
-                if (!r.dev.draw_instanced(k, s_b, r.shine_indices, a.first_index, a.index_count, 0, static_cast<std::uint32_t>(base) + g.first, g.count)) {
-                    ++r.stats.not_drawn;
-                    continue;
-                }
-                ++r.stats.draws;
-                r.stats.triangles += std::uint64_t{a.index_count} / 3 * g.count;
+                submit(k, s_b, r.shine + kNearShineVert, r.shine_indices, {a.first_index, a.index_count}, 0, g.first, g.count, false, false);
             }
         }
     };

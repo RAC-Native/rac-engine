@@ -12,7 +12,7 @@ scene() { glslc --target-env=vulkan1.2 -O "${@:3}" "$E/rac/scene/shaders/$1" -o 
 scene world.vert world.vert; scene world.frag world.frag; scene world.frag world_cutout.frag -DCUTOUT; scene world.frag world_fringe.frag -DFRINGE
 scene world.vert terrain.vert -DTERRAIN; scene world.vert stand_in.vert -DSTAND_IN
 mkdir "$W/cfg" "$W/one" "$W/two"; echo '#define RAC_GAME_ENV_PREFIX "RAC2_"' > "$W/cfg/rac_game_config.h"
-units=("$here/scene_marker.cpp" "$E"/rac/gs_gpu/{gs_core,gs_hooks,gs_facade_device}.cpp "$E"/rac/gs/{gs_replica,gs_raster}.cpp "$E"/rac/scene/{world_cull,world_renderer}.cpp)
+units=("$here/scene_marker.cpp" "$E"/rac/gs_gpu/{gs_core,gs_hooks,gs_facade_device}.cpp "$E"/rac/gs/{gs_replica,gs_raster}.cpp "$E"/rac/scene/{world_cull,world_renderer,world_still}.cpp)
 if [ -n "${DXC:-}" ]; then
     . "$here/../gpu_d3d12/build.sh"
     d3d12_program "$E/.." "$W/t.exe" "${units[@]}" -I"$W/cfg" -- "$W"/*.spv

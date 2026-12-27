@@ -140,8 +140,8 @@ int main(int argc, char** argv) {
         const char* name;
     } shaders[] = {{F::kVert, "gs.vert"},       {F::kFrag, "gs.frag"},     {F::kEarly, "gs_early.frag"}, {F::kFetch, "gs_fetch.frag"}, {F::kDst, "gs_dst.frag"},
                    {F::kMrpGs, "mrp_gs.vert"},  {F::kMrpGsz, "mrp_gsz.vert"},
-                   {kWorldFirst + kWorldVert, "world.vert"},   {kWorldFirst + kWorldFrag, "world.frag"}, {kWorldFirst + kWorldCutoutFrag, "world_cutout.frag"},
-                   {kWorldFirst + kWorldFringeFrag, "world_fringe.frag"}, {kWorldFirst + kTerrainVert, "terrain.vert"}, {kWorldFirst + kStandInVert, "stand_in.vert"}};
+                   {kWorldFirst + kWorldVert, "world.vert"},   {kWorldFirst + kAffineFrag, "world.frag"}, {kWorldFirst + kAffineCutoutFrag, "world_cutout.frag"},
+                   {kWorldFirst + kAffineFringeFrag, "world_fringe.frag"}, {kWorldFirst + kTerrainVert, "terrain.vert"}, {kWorldFirst + kStandInVert, "stand_in.vert"}};
     std::vector<std::vector<char>> spv;
     std::vector<gpu::ShaderBlob> blobs;
     spv.reserve(std::size(shaders));

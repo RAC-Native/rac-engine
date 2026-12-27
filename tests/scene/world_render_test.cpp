@@ -175,6 +175,96 @@ bool is(std::uint32_t c, int r, int g, int b, int tol = 2) {
 }
 void show(const char* what, std::uint32_t c) { std::printf("[world]   %s: %u %u %u\n", what, c & 255, c >> 8 & 255, c >> 16 & 255); }
 
+// A floor under the eye, in two triangles sharing the diagonal. One has one vertex left, the other two.
+// Red at the back edge, blue at the front. Both the colour and the fog of a new corner come from its edge.
+void near_floor(gpu::Device& dev) {
+    Bench t(dev, W, H);
+    View v;
+    v.near_z = 1, v.tan_y = 1;
+    v.fog_near = 1, v.fog_far = 4, v.fog_far_clear = 0.5f;
+    constexpr float height = 0.75f, far_z = 4;
+    for (float z : {-2.0f, 0.5f}) {
+        Made L;
+        L.terrain.resize(1);  // nonzero base and an index range starting off a multiple of three
+        Box box;
+        for (int i = 0; i < 4; ++i) {
+            Vec3 p{(i & 1) ? 4.0f : -4.0f, -height, (i & 2) ? far_z : z};
+            box.corner[i] = box.corner[i + 4] = p;
+            L.terrain.push_back({p, 0, 0, (i & 2) ? 0u : 1u});
+        }
+        L.boxes.push_back(box);
+        L.indices = {0, 0, 1, 3, 0, 3, 2};
+        L.ranges.push_back({1, 6, 1, 0, Surface::Cutout});
+        Mesh floor;
+        floor.part[0] = {0, 1};
+        L.add_class(WorldKind::Terrain, floor);
+        L.add({}, kRed, kBlue);
+        L.instances[0].bounds.radius = 6;
+        WorldRenderer r(dev, 1, 2);
+        const Texture tex[] = {{t.tex, {}, 0}};
+        std::string error;
+        if (!r.load(L.level(), {{}, L.terrain, L.indices, L.ranges, L.meshes, tex, {}, L.colours}, error)) return check(false, error.c_str());
+        r.set_cut(kCutFirst);
+        for (int pass = 0; pass < 3; ++pass) {
+            t.sun.on = pass == 1;
+            v.cut.on = pass == 2, v.cut.normal = {1, 0, 0};
+            t.frame(r, L.level(), v);
+            const float cut = (v.near_z - z) / (far_z - z);
+            bool ok = true;
+            for (unsigned y = 54; y < 78; ++y) {
+                const float down = (y + 0.5f) * 2 / H - 1;
+                const float screen = (down - height / far_z) / (height / v.near_z - height / far_z);
+                const float red = 1 - screen * (1 - cut);
+                const float clear = 0.5f + screen * (1 - cut) * 0.5f;
+                for (unsigned x = 1; x < W - 1; ++x) {
+                    std::uint32_t pixel;
+                    std::memcpy(&pixel, t.back->ptr + 4 * (y * W + x), 4);
+                    if (v.cut.on && x < W / 2) ok &= is(pixel, 0, 0, 0);
+                    else ok &= is(pixel, static_cast<int>(std::lround(255 * red * clear)), 0, static_cast<int>(std::lround(255 * (1 - red) * clear)), 1);
+                }
+            }
+            check(ok, v.cut.on ? "floor clipped by the near plane and the view's cut" : t.sun.on ? "lit floor at the near plane" :
+                      z < 0 ? "floor behind the eye: colour and fog after clipping" : "floor between the eye and the near plane");
+        }
+    }
+
+    // A wide triangle cut first by the left side of the GS area. In screen space the fan
+    // starts at C (1, 1/4), then BC (-4, 4), AB (-4, 1), A (-2, 1/2). The other diagonal
+    // would give a different colour over the visible floor.
+    Made L;
+    L.terrain = {{{-4, -1, 2}, 0, 0, 1}, {{-4, -1, -2}, 0, 0, 1}, {{4, -1, 4}, 0, 0, 0}};
+    Box box;
+    for (int i = 0; i < 8; ++i) box.corner[i] = L.terrain[i % 3].pos;
+    L.boxes.push_back(box);
+    L.indices = {0, 1, 2};
+    L.ranges.push_back({0, 3});
+    Mesh floor;
+    floor.part[0] = {0, 1};
+    L.add_class(WorldKind::Terrain, floor);
+    L.add({}, kRed, kBlue);
+    L.instances[0].bounds.radius = 6;
+    WorldRenderer r(dev, 1, 2);
+    const Texture tex[] = {{t.tex, {}, 0}};
+    std::string error;
+    if (!r.load(L.level(), {{}, L.terrain, L.indices, L.ranges, L.meshes, tex, {}, L.colours}, error)) return check(false, error.c_str());
+    v = View{};
+    v.near_z = 0.125f, v.tan_y = 1;
+    t.apart = true;
+    t.frame(r, L.level(), v);
+    bool ok = true;
+    for (unsigned y = 70; y < 82; ++y) {
+        for (unsigned x = 28; x < 56; ++x) {
+            const float c = ((x + 0.5f) * 2 / W - 1 + 4) / 5;
+            const float bc = ((y + 0.5f) * 2 / H - 1 - 1 + 0.75f * c) / 3;
+            const float red = c + 0.375f * bc;  // B to C meets x = -4z three eighths along the edge
+            std::uint32_t pixel;
+            std::memcpy(&pixel, t.back->ptr + 4 * (y * W + x), 4);
+            ok &= is(pixel, static_cast<int>(std::lround(255 * red)), 0, static_cast<int>(std::lround(255 * (1 - red))), 1);
+        }
+    }
+    check(ok, "the floor reaches the side of the GS drawing area before the near plane");
+}
+
 // A class's own threshold: what is as opaque as that covers, and hides a cutout drawn after it
 void own_cutout(gpu::Device& dev) {
     Bench t(dev, W, H);
@@ -268,7 +358,8 @@ void mirroring(gpu::Device& dev) {
         m.part[0] = L.quad(1, 0, Surface::Opaque);
         const auto v0 = static_cast<std::uint32_t>(over.size()), i0 = static_cast<std::uint32_t>(corners.size());
         for (std::size_t i = L.vertices.size() - 4; i < L.vertices.size(); ++i) {
-            const Vertex& v = L.vertices[i];
+            Vertex& v = L.vertices[i];
+            v.pos.z = 0.5f * v.pos.x;
             over.push_back({v.pos, v.morph, v.u, v.v, v.colours, v.layer, 0x3ffu, 0x80800000u});  // blue
         }
         for (std::uint32_t k : {0u, 1u, 3u, 0u, 3u, 2u}) corners.push_back(v0 + k);
@@ -278,6 +369,7 @@ void mirroring(gpu::Device& dev) {
         shine.part[0] = {static_cast<std::uint32_t>(ranges.size()) - 1, 1};
         shines.push_back(shine);
         L.add_class(WorldKind::Tie, m);
+        for (Vec3& p : L.classes.back().box.corner) p.z = 0.5f * p.x;
         L.add({x, 0, 10}, 0x40008000u, kWhite);  // green, half of its alpha
     };
     pane(-4, -1, false), pane(0, 0.25f, false), pane(4, 1, true);
@@ -295,6 +387,10 @@ void mirroring(gpu::Device& dev) {
         check(is(t.at_point(v, {-4, 0, 10}), 0, 255, 128), "a mirror by the alpha");
         check(is(t.at_point(v, {0, 0, 10}), 0, 255, 64), "a mirror, evenly");
         check(is(t.at_point(v, {4, 0, 10}), 0, 0, 255), "a mirror in place of what is under it");
+        v.near_z = 10;
+        t.frame(r, L.level(), v);
+        check(is(t.at_point(v, {-0.5f, 0, 9.75f}), 0, 0, 0) && is(t.at_point(v, {0.5f, 0, 10.25f}), 0, 255, 64),
+              "the clipped mirror and its surface agree in depth");
         dev.wait_idle();
     }
     dev.destroy(picture);
@@ -1709,7 +1805,33 @@ int main(int argc, char** argv) {
                             of = file(dir + "/lit_object.frag.spv"), oc = file(dir + "/lit_object_cutout.frag.spv"), og = file(dir + "/lit_object_fringe.frag.spv");
     const std::vector<char> dw = file(dir + "/cut_world.vert.spv"), dt = file(dir + "/cut_terrain.vert.spv"), di = file(dir + "/cut_stand_in.vert.spv"), dobj = file(dir + "/cut_object.vert.spv");
     const std::vector<char> mir = file(dir + "/shine_world.vert.spv"), mif = file(dir + "/shine.frag.spv");
+    const auto world_near_vert = file(dir + "/world_near.vert.spv");
+    const auto world_near_terrain_vert = file(dir + "/world_near_terrain.vert.spv");
+    const auto world_near_stand_in_vert = file(dir + "/world_near_stand_in.vert.spv");
+    const auto world_near_cut_vert = file(dir + "/world_near_cut.vert.spv");
+    const auto world_near_cut_terrain_vert = file(dir + "/world_near_cut_terrain.vert.spv");
+    const auto world_near_cut_stand_in_vert = file(dir + "/world_near_cut_stand_in.vert.spv");
+    const auto world_near_lit_vert = file(dir + "/world_near_lit.vert.spv");
+    const auto world_near_lit_terrain_vert = file(dir + "/world_near_lit_terrain.vert.spv");
+    const auto world_near_lit_stand_in_vert = file(dir + "/world_near_lit_stand_in.vert.spv");
+    const auto world_near_shine_vert = file(dir + "/world_near_shine.vert.spv");
+    const auto world_object_frag = file(dir + "/world_object.frag.spv");
+    const auto world_object_cutout_frag = file(dir + "/world_object_cutout.frag.spv");
+    const auto world_object_fringe_frag = file(dir + "/world_object_fringe.frag.spv");
     const gpu::ShaderBlob blobs[] = {{kShineFirst + kShineVert, gpu::ShaderStage::Vertex, mir.data(), mir.size()},
+                                     {1 + kNearWorldVert, gpu::ShaderStage::Vertex, world_near_vert.data(), world_near_vert.size()},
+                                     {1 + kNearTerrainVert, gpu::ShaderStage::Vertex, world_near_terrain_vert.data(), world_near_terrain_vert.size()},
+                                     {1 + kNearStandInVert, gpu::ShaderStage::Vertex, world_near_stand_in_vert.data(), world_near_stand_in_vert.size()},
+                                     {kCutFirst + kNearCutWorldVert, gpu::ShaderStage::Vertex, world_near_cut_vert.data(), world_near_cut_vert.size()},
+                                     {kCutFirst + kNearCutTerrainVert, gpu::ShaderStage::Vertex, world_near_cut_terrain_vert.data(), world_near_cut_terrain_vert.size()},
+                                     {kCutFirst + kNearCutStandInVert, gpu::ShaderStage::Vertex, world_near_cut_stand_in_vert.data(), world_near_cut_stand_in_vert.size()},
+                                     {kLitFirst + kNearLitWorldVert, gpu::ShaderStage::Vertex, world_near_lit_vert.data(), world_near_lit_vert.size()},
+                                     {kLitFirst + kNearLitTerrainVert, gpu::ShaderStage::Vertex, world_near_lit_terrain_vert.data(), world_near_lit_terrain_vert.size()},
+                                     {kLitFirst + kNearLitStandInVert, gpu::ShaderStage::Vertex, world_near_lit_stand_in_vert.data(), world_near_lit_stand_in_vert.size()},
+                                     {kShineFirst + kNearShineVert, gpu::ShaderStage::Vertex, world_near_shine_vert.data(), world_near_shine_vert.size()},
+                                     {1 + kWorldFrag, gpu::ShaderStage::Fragment, world_object_frag.data(), world_object_frag.size()},
+                                     {1 + kWorldCutoutFrag, gpu::ShaderStage::Fragment, world_object_cutout_frag.data(), world_object_cutout_frag.size()},
+                                     {1 + kWorldFringeFrag, gpu::ShaderStage::Fragment, world_object_fringe_frag.data(), world_object_fringe_frag.size()},
                                      {kShineFirst + kShineFrag, gpu::ShaderStage::Fragment, mif.data(), mif.size()},
                                      {kCutFirst + kCutWorldVert, gpu::ShaderStage::Vertex, dw.data(), dw.size()},
                                      {kCutFirst + kCutTerrainVert, gpu::ShaderStage::Vertex, dt.data(), dt.size()},
@@ -1729,10 +1851,10 @@ int main(int argc, char** argv) {
                                      {kLitFirst + kLitObjectCutoutFrag, gpu::ShaderStage::Fragment, oc.data(), oc.size()},
                                      {kLitFirst + kLitObjectFringeFrag, gpu::ShaderStage::Fragment, og.data(), og.size()},
                                      {1 + kWorldVert, gpu::ShaderStage::Vertex, vs.data(), vs.size()},
-                                     {1 + kWorldFrag, gpu::ShaderStage::Fragment, fs.data(), fs.size()},
-                                     {1 + kWorldCutoutFrag, gpu::ShaderStage::Fragment, cs.data(), cs.size()},
+                                     {1 + kAffineFrag, gpu::ShaderStage::Fragment, fs.data(), fs.size()},
+                                     {1 + kAffineCutoutFrag, gpu::ShaderStage::Fragment, cs.data(), cs.size()},
                                      {1 + kTerrainVert, gpu::ShaderStage::Vertex, ts.data(), ts.size()},
-                                     {1 + kWorldFringeFrag, gpu::ShaderStage::Fragment, gs.data(), gs.size()},
+                                     {1 + kAffineFringeFrag, gpu::ShaderStage::Fragment, gs.data(), gs.size()},
                                      {1 + kStandInVert, gpu::ShaderStage::Vertex, is.data(), is.size()},
                                      {kObjectVert, gpu::ShaderStage::Vertex, os.data(), os.size()},
                                      {kShadowFirst + kShadowVert, gpu::ShaderStage::Vertex, sv.data(), sv.size()},
@@ -1754,6 +1876,7 @@ int main(int argc, char** argv) {
     table.blobs = blobs, table.count = std::size(blobs);
     auto dev = gpu_test::make_device(vk);
     if (!dev || !dev->init(table, 2, error)) return std::printf("[world] the device: %s\n", error.c_str()), 1;
+    near_floor(*dev);
     own_cutout(*dev);
     plainer(*dev);
     adding(*dev);
