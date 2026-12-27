@@ -28,7 +28,7 @@ cc() { PS5_CLANG=$clang PS5_PAYLOAD_SDK=$sdk sh "$root/tooling/prospero-clang18"
 for unit in app_crt app_cpp_runtime; do
     cc -std=c++20 -O2 -fno-exceptions -fno-rtti -c "$native/$unit.cpp" -o "$work/$unit.o"
 done
-cc -O2 -c "$(dirname "$0")/gaps.c" -o "$work/gaps.o"
+for unit in gaps ps5_log ps5_paths; do cc -std=gnu11 -O2 -fno-builtin -fvisibility=hidden -c "$(dirname "$0")/$unit.c" -o "$work/$unit.o"; done
 
 # The recipe takes __emutls_get_address from the host's x86-64 compiler-rt, which macOS and ARM hosts lack: the SDK's own instead,
 # where the recipe looks for it.
@@ -49,14 +49,18 @@ for m in libSceAgc:agc libSceAgcDriver:agc_driver; do
 done
 
 gaps=(isatty link symlink readlink pathconf fork vfork setsid mkstemp in6addr_any)
-{ printf '{ local:'; printf ' %s;' "${gaps[@]}"; printf ' };\n'; } >"$work/gaps.map"
+{ printf '{ local:'; printf ' %s;' "${gaps[@]}"; printf ' __wrap_*; };\n'; } >"$work/gaps.map"
 gap_flags=(--version-script "$work/gaps.map")
 for g in "${gaps[@]}"; do gap_flags+=("--defsym=$g=rac_gap_$g"); done
+
+# The log written by a thread (ps5_log.c); the paths from the game's folder (ps5_paths.c)
+for g in vfprintf fprintf vprintf printf fwrite fputs fputc putc putchar puts perror \
+    fopen freopen stat lstat mkdir chmod truncate utimes utime realpath rmdir unlink remove open rename getcwd; do gap_flags+=("--wrap=$g"); done
 
 "$sdk/bin/prospero-lld" "${radv_linker_script[@]}" --eh-frame-hdr "${radv_link_flags[@]}" \
     "${gap_flags[@]}" --no-dynamic-linker \
     --version-script "$native/app-symbols.map" --exclude-libs=ALL -e _start -o "$work/pie.elf" \
-    "$work/app_crt.o" "$work/app_cpp_runtime.o" "$work/gaps.o" --start-group "${inputs[@]}" --end-group \
+    "$work/app_crt.o" "$work/app_cpp_runtime.o" "$work/gaps.o" "$work/ps5_log.o" "$work/ps5_paths.o" --start-group "${inputs[@]}" --end-group \
     "${stubs[@]}" "${radv_link_inputs[@]}" --as-needed "$sdk"/target/lib/*.so
 
 # An import that only a module no title loads would give (libkernel_sys, the browser's) is null on the console and stops the
