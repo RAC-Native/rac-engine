@@ -131,7 +131,8 @@ void message_show(const char* title, const std::string& text, const std::filesys
     const Words& w = words(language);
 #if defined(_WIN32)
     const std::wstring all = wide(text + "\n\n" + w.folder);
-    if (MessageBoxW(nullptr, all.c_str(), wide(title).c_str(), MB_YESNO | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST) != IDYES) return;
+    // (OK and Cancel, not Yes and No: Windows turns off the X, Escape and Alt+F4 of a box that has no Cancel)
+    if (MessageBoxW(nullptr, all.c_str(), wide(title).c_str(), MB_OKCANCEL | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST) != IDOK) return;
     const std::wstring args = L"/select,\"" + report.wstring() + L"\"";
     ShellExecuteW(nullptr, nullptr, L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
 #elif defined(__APPLE__)

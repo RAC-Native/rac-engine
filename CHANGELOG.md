@@ -7,6 +7,13 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 
 ## Next
 
+- **crash**, **safe_start** (new, opt-in): after a crash the next start asks whether to start normally or in safe mode, in place of
+  `vk_safety`'s silent OpenGL at every start (docs/crash-reports.md, "The next start"). `crash::last_run()` tells a crash from a normal end:
+  Alt+F4, the window's X and a log off are normal, also while loading. A game that calls neither is unchanged. RAC1 and RAC3 move to it in
+  their own PRs; `vk_safety` stays until both have, then goes. RAC2 and Deadlocked never had `vk_safety`.
+- **crash**: on Windows the crash message closes by its X, Escape and Alt+F4 too: it is an OK and Cancel box, as a Yes and No one takes none of
+  them.
+- **glyphs**: `Face::length` and `Face::write`, a line of free text in the games' lettering.
 - **net**, **screen**: who shares a screen and who watches it choose how good it is (docs/screen-share.md, "Quality"): from 320x180 at 15
   pictures a second to 1280x720 at 30, or 60, and *Automatic*, which follows the size it is shown at, the line and the processor. It was
   480x270 at 15. Through the relay it is 480x270 at 10 at most, inside the same 384 kbit/s for everybody. `ScreenShare::share_as`,
