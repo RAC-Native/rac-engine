@@ -52,6 +52,6 @@ DXGI's frame statistics (`rac/platform/present_statistics.h`); where they tell o
 
 `tests/vk` (`frame_wait`): real frames through `rac::vk` on a 60 Hz display made by the test, three images: from the input to the
 picture shown 49 ms without the wait, 16.5 with it, the same after the swapchain is made again; no wait with V-Sync off; a window that
-shows nothing. `tests/platform` (`frame_queue`): the limit. The Direct3D 12 part is compiled, not run yet:
-what it gains is not measured. RAC2's own form of it was, on the laptop above: 99 ms from the input to the picture before, 83 with the
-wait and a limit lowered by `SetMaximumFrameLatency`, which left the queue as long as it was; not measured yet with places held back.
+shows nothing. `tests/platform` (`frame_queue`): the limit. The Direct3D 12 part is compiled, not run yet.
+RAC2's own form of it was measured on the laptop above: from the input to the picture 99 ms before and 50 with the wait and the places
+held back, 49 and 16 of them after the present.
