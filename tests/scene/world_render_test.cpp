@@ -227,6 +227,42 @@ void near_floor(gpu::Device& dev) {
                       z < 0 ? "floor behind the eye: colour and fog after clipping" : "floor between the eye and the near plane");
         }
     }
+
+    // A wide triangle cut first by the left side of the GS area. In screen space the fan
+    // starts at C (1, 1/4), then BC (-4, 4), AB (-4, 1), A (-2, 1/2). The other diagonal
+    // would give a different colour over the visible floor.
+    Made L;
+    L.terrain = {{{-4, -1, 2}, 0, 0, 1}, {{-4, -1, -2}, 0, 0, 1}, {{4, -1, 4}, 0, 0, 0}};
+    Box box;
+    for (int i = 0; i < 8; ++i) box.corner[i] = L.terrain[i % 3].pos;
+    L.boxes.push_back(box);
+    L.indices = {0, 1, 2};
+    L.ranges.push_back({0, 3});
+    Mesh floor;
+    floor.part[0] = {0, 1};
+    L.add_class(WorldKind::Terrain, floor);
+    L.add({}, kRed, kBlue);
+    L.instances[0].bounds.radius = 6;
+    WorldRenderer r(dev, 1, 2);
+    const Texture tex[] = {{t.tex, {}, 0}};
+    std::string error;
+    if (!r.load(L.level(), {{}, L.terrain, L.indices, L.ranges, L.meshes, tex, {}, L.colours}, error)) return check(false, error.c_str());
+    v = View{};
+    v.near_z = 0.125f, v.tan_y = 1;
+    t.apart = true;
+    t.frame(r, L.level(), v);
+    bool ok = true;
+    for (unsigned y = 70; y < 82; ++y) {
+        for (unsigned x = 28; x < 56; ++x) {
+            const float c = ((x + 0.5f) * 2 / W - 1 + 4) / 5;
+            const float bc = ((y + 0.5f) * 2 / H - 1 - 1 + 0.75f * c) / 3;
+            const float red = c + 0.375f * bc;  // B to C meets x = -4z three eighths along the edge
+            std::uint32_t pixel;
+            std::memcpy(&pixel, t.back->ptr + 4 * (y * W + x), 4);
+            ok &= is(pixel, static_cast<int>(std::lround(255 * red)), 0, static_cast<int>(std::lround(255 * (1 - red))), 1);
+        }
+    }
+    check(ok, "the floor reaches the side of the GS drawing area before the near plane");
 }
 
 // A class's own threshold: what is as opaque as that covers, and hides a cutout drawn after it

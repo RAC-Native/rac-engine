@@ -7,7 +7,7 @@
 // TERRAIN: the ground's, whose vertices go one by one, each by its own depth, to the middle of two of the next detail's.
 // STAND_IN: a far shrub's picture, turned to the eye round the vertical. LIT: the pixels know where they are (light.glsl).
 // SHINE: what mirrors (scene::ShineVertex), drawn again at the same depth: where its second picture is looked up.
-// NEAR: six vertices per triangle, looked up in the same index buffer as the ordinary draw.
+// NEAR: two triangles per triangle (six on the ground), looked up in the same index buffer as the ordinary draw.
 // CUT: nothing under a plane (View::cut).
 // CAST (with TERRAIN): for a map of the sun's (rac/scene/cast.h): `clip` is the map's, `fog` gives the depth in the view.
 #ifdef TERRAIN
@@ -188,6 +188,68 @@ Corner corner(uint index, Seen s, Place p) {
 }
 
 #ifdef NEAR
+#ifdef TERRAIN
+// The ground's VU program clips to the sides of the GS drawing area too. A new corner even far
+// off screen changes a whole triangle's affine colour. Keep the polygon until all five cuts are done.
+// Each plane adds at most one corner: eight corners, or six triangles in the fan.
+const uint stride = 18u;
+struct CutPoint { vec4 pos; vec3 weight; };
+
+float side(vec4 p, int plane, float near_z) {
+    if (plane == 4) return p.w - near_z;
+    const float guard = 4.0;  // as in Frustum::box_clipped
+    return guard * p.w + ((plane & 1) == 0 ? 1.0 : -1.0) * p[plane / 2];
+}
+
+Corner ground(Corner a, Corner b, Corner c, float near_z, uint k) {
+    CutPoint points[8], next[8];
+    // The clipping program takes the strip's newest corner first. The first surviving
+    // corner anchors the fan, so changing this order changes the colour across a diagonal.
+    points[0] = CutPoint(c.pos, vec3(0, 0, 1));
+    points[1] = CutPoint(b.pos, vec3(0, 1, 0));
+    points[2] = CutPoint(a.pos, vec3(1, 0, 0));
+    int n = 3;
+    for (int plane = 0; plane < 5; ++plane) {
+        int count = 0;
+        for (int j = 0; j < n; ++j) {
+            CutPoint u = points[j], v = points[j + 1 == n ? 0 : j + 1];
+            float du = side(u.pos, plane, near_z), dv = side(v.pos, plane, near_z);
+            if (du >= 0.0) next[count++] = u;
+            if ((du >= 0.0 && dv >= 0.0) || (du <= 0.0 && dv <= 0.0)) continue;
+            // Keep the position itself: adjacent triangles have different barycentric bases.
+            CutPoint s = du > 0.0 ? u : v, e = du > 0.0 ? v : u;
+            float di = max(du, dv), t = di / (di - min(du, dv));
+            vec4 pos = s.pos + (e.pos - s.pos) * t;
+            if (plane == 4) pos.w = near_z;
+            next[count++] = CutPoint(pos, s.weight + (e.weight - s.weight) * t);
+        }
+        n = count;
+        if (n < 3) {
+            a.pos = vec4(0, 0, 0, 1);
+            return a;
+        }
+        for (int j = 0; j < n; ++j) points[j] = next[j];
+    }
+
+    // Swap each pair back to keep the input winding.
+    uint fan = k / 3u, slot = k % 3u;
+    CutPoint p = points[fan + 2u >= uint(n) || slot == 0u ? 0u : fan + 3u - slot];
+    vec3 w = p.weight;
+    a.pos = p.pos;
+    a.rgba = w.x * a.rgba + w.y * b.rgba + w.z * c.rgba;
+    a.tex = w.x * a.tex + w.y * b.tex + w.z * c.tex;
+    a.clear = w.x * a.clear + w.y * b.clear + w.z * c.clear;
+#ifdef CUT
+    a.distance = w.x * a.distance + w.y * b.distance + w.z * c.distance;
+#endif
+#ifdef LIT
+    a.eye = w.x * a.eye + w.y * b.eye + w.z * c.eye;
+#endif
+    return a;
+}
+#else
+const uint stride = 6u;
+
 // Always from inside to outside, even on an edge the next triangle walks the other way.
 Corner crossing(Corner a, Corner b, float z) {
     float t = (a.pos.w - z) / (a.pos.w - b.pos.w);
@@ -208,22 +270,27 @@ Corner crossing(Corner a, Corner b, float z) {
     return a;
 }
 
-// Walk AB, BC, CA in order. Each edge gives its start if inside, then its crossing if any.
-// The fan is 012, 023. Repeat corner zero for a missing fourth corner or for a discarded triangle.
+#endif
+
 Corner clipped(Seen s, Place p) {
-    uint i = uint(gl_VertexIndex) / 6u * 3u;
+    uint i = uint(gl_VertexIndex) / stride * 3u;
     uint base = floatBitsToUint(fog.y);
     Corner a = corner(base + indices[i], s, p);
     Corner b = corner(base + indices[i + 1u], s, p);
     Corner c = corner(base + indices[i + 2u], s, p);
     bool x = a.pos.w >= fog.x, y = b.pos.w >= fog.x, z = c.pos.w >= fog.x;
-    uint k = uint(gl_VertexIndex) % 6u;
+    uint k = uint(gl_VertexIndex) % stride;
     if (x && y && z) return k == 1u ? b : k == 2u ? c : a;
     if (!x && !y && !z) {
         a.pos = vec4(0.0, 0.0, 0.0, 1.0);
         return a;
     }
 
+#ifdef TERRAIN
+    return ground(a, b, c, fog.x, k);
+#else
+    // Walk AB, BC, CA in order. Each edge gives its start if inside, then its crossing if any.
+    // The fan is 012, 023. Collapse a missing fourth corner onto the first.
     uint n = k < 3u ? k : k == 3u ? 0u : k - 2u;
     if (n == 3u && int(x) + int(y) + int(z) == 1) n = 0u;
     if (x && n-- == 0u) return a;
@@ -232,6 +299,7 @@ Corner clipped(Seen s, Place p) {
     if (y != z && n-- == 0u) return y ? crossing(b, c, fog.x) : crossing(c, b, fog.x);
     if (z && n == 0u) return c;
     return z ? crossing(c, a, fog.x) : crossing(a, c, fog.x);
+#endif
 }
 #endif
 

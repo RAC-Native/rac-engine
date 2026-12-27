@@ -334,7 +334,9 @@ the dump, compares it with the disc and draws the frame outside the game.
   `LEVEL_UNLIT=1` draws them too, in the colours of no light.
 - For a chunk, tie or shrub reaching the near plane, the `NEAR` variants of `world.vert` read a triangle's three indices and
   clip it at `View::near_z` in view units, before the divide. They interpolate colour and fog along the cut edges, then straight
-  across the screen on the remaining triangle or pair. A chunk outside the GS's drawing area only at a side still takes detail 0
-  but needs no near cut. Objects keep their own fallback in `world.frag`.
+  across the screen. A tie or shrub gives at most two triangles. For ground crossing the near plane the original also cuts to
+  the sides of the GS drawing area (four times the picture's half). The strip's newest corner goes first into the clipper.
+  Keep that order when making the fan, since even an off-screen corner changes the colour along a diagonal. A chunk reaching
+  only a side still takes detail 0 and the ordinary indexed draw. Objects keep their own fallback in `world.frag`.
   `tests/scene/run_gpu.sh` checks a floor against the colours and fog computed on the CPU, both with vertices behind the eye and
   with them between the eye and the near plane. In a game, compare the floor in RAC2's level 14 at vsyncs 2700, 3000 and 3300.

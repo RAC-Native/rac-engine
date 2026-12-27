@@ -393,7 +393,8 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
                 auto* fog = bindings.push + offsetof(ViewPush, fog);
                 std::memcpy(fog, &view.near_z, sizeof(float));
                 std::memcpy(fog + sizeof(float), &vertex_base, sizeof(vertex_base));
-                drawn = r.dev.draw_instanced(k, bindings, nullptr, 2 * at.first_index, 6 * (at.index_count / 3), 0, instance, end - i);
+                const std::uint32_t stride = terrain ? 18 : 6;  // world.vert's fan
+                drawn = r.dev.draw_instanced(k, bindings, nullptr, stride * (at.first_index / 3), stride * (at.index_count / 3), 0, instance, end - i);
                 std::memcpy(fog, push.fog, 2 * sizeof(float));
             } else {
                 drawn = r.dev.draw_instanced(k, bindings, indices, at.first_index, at.index_count, vertex_base, instance, end - i);
