@@ -1,6 +1,6 @@
 // rac/scene/world_renderer.h: the world drawn natively on rac::gpu::Device (docs/native-engine.md, N2). A level's vertices,
 // indices, placements and colours go to the GPU once, at its load; a frame sends only the colours and the places that changed and, for each thing
-// the view draws (world_cull.h), 16 bytes. Same mesh, same draw: its instances go together.
+// the view draws (world_cull.h), 28 bytes. Same mesh, same draw: its instances go together.
 //
 // The caller owns the rendering: between Device::begin_rendering and end_rendering, its viewport set, its depth cleared to 0 (the
 // depth is reversed: 1 at the near plane, 0 at infinity, so far things keep their precision). One thread, the device's.
@@ -124,11 +124,17 @@ struct WorldMeshes {
 // The shaders this renderer needs in the device's table, from `first` on (its ids are the caller's to place)
 enum WorldShader : std::uint32_t {
     kWorldVert,        // world.vert
-    kWorldFrag,        // world.frag
-    kWorldCutoutFrag,  // world.frag, CUTOUT
-    kWorldFringeFrag,  // world.frag, FRINGE
+    kWorldFrag,        // world.frag, OBJECT (the three unlit shaders ObjectRenderer uses)
+    kWorldCutoutFrag,  // world.frag, OBJECT CUTOUT
+    kWorldFringeFrag,  // world.frag, OBJECT FRINGE
     kTerrainVert,      // world.vert, TERRAIN
     kStandInVert,      // world.vert, STAND_IN
+    kAffineFrag,       // world.frag
+    kAffineCutoutFrag,
+    kAffineFringeFrag,
+    kNearWorldVert,    // NEAR, in the same order as the CUT and LIT sets below
+    kNearTerrainVert,
+    kNearStandInVert,
     kWorldShaders
 };
 
@@ -138,6 +144,9 @@ enum CutShader : std::uint32_t {
     kCutTerrainVert,  // world.vert, TERRAIN
     kCutStandInVert,  // world.vert, STAND_IN
     kCutObjectVert,   // object.vert
+    kNearCutWorldVert,
+    kNearCutTerrainVert,
+    kNearCutStandInVert,
     kCutShaders
 };
 
@@ -145,6 +154,7 @@ enum CutShader : std::uint32_t {
 enum ShineShader : std::uint32_t {
     kShineVert,  // world.vert, SHINE
     kShineFrag,  // shine.frag
+    kNearShineVert,
     kShineShaders
 };
 

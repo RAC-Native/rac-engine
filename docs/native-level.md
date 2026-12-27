@@ -332,9 +332,9 @@ the dump, compares it with the disc and draws the frame outside the game.
 
 - A game that keeps the colours it lit leaves in the dump only what that frame lit: big ties seem missing (`leave_unlit`).
   `LEVEL_UNLIT=1` draws them too, in the colours of no light.
-- A triangle cut by the near plane has its colours and fog across the thing itself, not straight across the screen (`past` in
-  `world.vert`): from a vertex behind the eye that gave a floor too bright, or black on llvmpipe. The original cuts it first and
-  goes straight across what is left, so its colours are between the two: RAC2's level 8 agrees, level 14's floor is up to 18 of 255
-  too dark (it was up to 31 too bright). Exact would be to cut those few triangles before drawing them.
-  Level 2's frame 4500 has 92464 black pixels there and none on an AMD 890M (RADV). On that one the whole frame, sea included, takes
-  4.4 ms at 3840x1080, 0.9 of them on the CPU: one view, outside the game, the third frame.
+- For a chunk, tie or shrub reaching the near plane, the `NEAR` variants of `world.vert` read a triangle's three indices and
+  clip it at `View::near_z` in view units, before the divide. They interpolate colour and fog along the cut edges, then straight
+  across the screen on the remaining triangle or pair. A chunk outside the GS's drawing area only at a side still takes detail 0
+  but needs no near cut. Objects keep their own fallback in `world.frag`.
+  `tests/scene/run_gpu.sh` checks a floor against the colours and fog computed on the CPU, both with vertices behind the eye and
+  with them between the eye and the near plane. In a game, compare the floor in RAC2's level 14 at vsyncs 2700, 3000 and 3300.

@@ -118,9 +118,9 @@ void terrain() {
         cut = was, L.instances[8].bounds = at;
     };
     far_one({0, 0, 60}, 70, {0, 0, -1});
-    check(is(8, Part::Detail0, 1) && !find(d, 8, Part::Detail2), "terrain: one always far that the near plane cuts is drawn whole");
+    check(is(8, Part::Detail0, 1) && find(d, 8, Part::Detail0)->nearest == -1 && !find(d, 8, Part::Detail2), "terrain: one always far that the near plane cuts is drawn whole");
     far_one({0, 0, 60}, 70, {4.1f * 10 * v.tan_x, 0, 10});
-    check(is(8, Part::Detail0, 1), "terrain: and one the drawing area's side cuts");
+    check(is(8, Part::Detail0, 1) && find(d, 8, Part::Detail0)->nearest == 10, "terrain: a side alone changes detail without a near cut");
     far_one({0, 0, 60}, 70, {3.9f * 10 * v.tan_x, 0, 10});
     check(is(8, Part::Detail2, 0), "terrain: not one that only leaves the picture");
     // a chunk whose sphere reaches into the picture, its box beside it

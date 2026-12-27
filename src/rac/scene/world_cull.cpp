@@ -47,13 +47,17 @@ struct Frustum {
     }
     // Whether a corner of the box (in the world) is nearer than the near plane, or farther to a side than the GS could draw: four times
     // the picture's half. The games draw such a chunk of the ground with the program that clips, and that one knows detail 0 alone
-    bool box_clipped(const Box& box) const {
+    bool box_clipped(const Box& box, float* nearest = nullptr) const {
         constexpr float kGuard = 4.0f;
+        bool clipped = false;
+        if (nearest) *nearest = kNoLimit;
         for (const Vec3& k : box.corner) {
             const Vec3 e = to_view(k);
-            if (e.z < v.near_z || std::fabs(e.x) > kGuard * v.tan_x * e.z || std::fabs(e.y) > kGuard * v.tan_y * e.z) return true;
+            if (nearest) *nearest = std::min(*nearest, e.z);
+            clipped |= e.z < v.near_z || std::fabs(e.x) > kGuard * v.tan_x * e.z || std::fabs(e.y) > kGuard * v.tan_y * e.z;
+            if (clipped && !nearest) break;
         }
-        return false;
+        return clipped;
     }
 };
 
@@ -94,7 +98,11 @@ void cull_world(const WorldLevel& level, const View& view, DrawList& out) {
         const WorldClass& c = level.classes[ci];
         if (c.hidden) continue;
         for (auto& l : lists) l.clear();
-        const auto put = [](Part p, const Item& it) { lists[static_cast<std::size_t>(p) + (it.alpha < 1.0f ? 4 : 0)].push_back(it); };
+        float nearest = 0;
+        const auto put = [&](Part p, Item it) {
+            it.nearest = nearest;
+            lists[static_cast<std::size_t>(p) + (it.alpha < 1.0f ? 4 : 0)].push_back(it);
+        };
         const float lod[3] = {scaled(c.lod[0], view.lod_distance), scaled(c.lod[1], view.lod_distance), scaled(c.lod[2], view.lod_distance)};
 
         for (std::uint32_t i = c.first_instance; i < c.first_instance + c.instance_count; ++i) {
@@ -109,12 +117,14 @@ void cull_world(const WorldLevel& level, const View& view, DrawList& out) {
             if (e.z - (terrain ? in.bounds.radius : 0.0f) > limit) continue;  // (a chunk goes when all of it is too far)
             const Frustum::Where w = f.sphere(e, in.bounds.radius);
             if (w == Frustum::Outside) continue;
+            nearest = e.z - in.bounds.radius;
             if (w == Frustum::Across && c.kind == WorldKind::Tie && f.box_outside(c.box, level.placements[i])) continue;
             if (terrain) {
                 const Box& box = level.boxes[c.first_box + (i - c.first_instance)];
                 if (w == Frustum::Across && f.box_outside(box, Placement{})) continue;
                 ++out.visible;
-                chunk_detail(i, in.far_switch != 0.0f, w == Frustum::Across && f.box_clipped(box), e.z - in.bounds.radius, e.z + in.bounds.radius, lod, put);
+                const bool clipped = w == Frustum::Across && f.box_clipped(box, &nearest);
+                chunk_detail(i, in.far_switch != 0.0f, clipped, e.z - in.bounds.radius, e.z + in.bounds.radius, lod, put);
                 continue;
             }
             const float d = std::max(0.0f, e.z);

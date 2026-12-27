@@ -15,6 +15,7 @@ struct Item {
     std::uint32_t instance = 0;  // in WorldLevel::instances
     float morph = 0;             // (Tie) 0 its detail as it is .. 1 the next one's shape; (Terrain) 1: some of its vertices morph
     float alpha = 1;             // (Shrub) its fade
+    float nearest = 0;           // nearest depth of the bounds in this view, before the draw sets its near plane
     bool operator==(const Item&) const = default;
 };
 enum class Part : std::uint8_t {

@@ -7,6 +7,7 @@
 // TERRAIN: the ground's, whose vertices go one by one, each by its own depth, to the middle of two of the next detail's.
 // STAND_IN: a far shrub's picture, turned to the eye round the vertical. LIT: the pixels know where they are (light.glsl).
 // SHINE: what mirrors (scene::ShineVertex), drawn again at the same depth: where its second picture is looked up.
+// NEAR: six vertices per triangle, looked up in the same index buffer as the ordinary draw.
 // CUT: nothing under a plane (View::cut).
 // CAST (with TERRAIN): for a map of the sun's (rac/scene/cast.h): `clip` is the map's, `fog` gives the depth in the view.
 #ifdef TERRAIN
@@ -17,7 +18,7 @@ struct Vertex { float px, py, pz, dx, dy, dz, u, v; uint colours, layer, normal,
 struct Vertex { float px, py, pz, dx, dy, dz, u, v; uint colours, layer; };
 #endif
 struct Place { float m[12]; };
-struct Seen { uint instance, colours; float morph; uint alpha_clear; float sway_x, sway_y; };  // (alpha_clear: 16 bits each, its fade, what the fog leaves)
+struct Seen { uint instance, colours; float morph; uint alpha_clear; float sway_x, sway_y, near_z; };  // (alpha_clear: 16 bits each, its fade, what the fog leaves)
 struct StandIn { float width, height; uint colour, pad; };
 layout(std430, binding = 0) readonly buffer Vertices { Vertex vertices[]; };
 layout(std430, binding = 1) readonly buffer Places { Place places[]; };
@@ -25,6 +26,9 @@ layout(std430, binding = 2) readonly buffer Colours { uint colours[]; };
 layout(std430, binding = 3) readonly buffer SeenList { Seen seen[]; };
 #ifdef STAND_IN
 layout(std430, binding = 4) readonly buffer StandIns { StandIn stand_ins[]; };
+#endif
+#ifdef NEAR
+layout(std430, binding = 5) readonly buffer Indices { uint indices[]; };
 #endif
 layout(push_constant) uniform Push {
     mat4 clip;        // world to clip; clip w is the depth in the view
@@ -39,9 +43,6 @@ layout(push_constant) uniform Push {
 };
 #ifdef CUT
 out gl_PerVertex { vec4 gl_Position; float gl_ClipDistance[1]; };
-#define KEEP(at) gl_Position = clip * vec4(at, 1.0), gl_ClipDistance[0] = dot(cut, vec4(at, 1.0))
-#else
-#define KEEP(at) gl_Position = clip * vec4(at, 1.0)
 #endif
 vec2 moved(vec2 at, uint layer) {  // (scene::moved_layer)
     uint m = layer >> 11;
@@ -56,10 +57,8 @@ layout(location = 0) out vec3 uvl;
 layout(location = 1) noperspective out vec4 colour;
 layout(location = 2) noperspective out float clear_;
 // (what every one of these gives comes first, without a gap: Direct3D links by order, tools/d3d12/spirv_table.py's line_up)
-layout(location = 3) out vec4 colour_there;  // `colour` across the thing, for a triangle that is cut before the eye
-layout(location = 4) out vec2 past;          // over 0 in all of such a triangle; its `clear_`
 #ifdef LIT
-layout(location = 5) out vec3 from_eye;  // in the world
+layout(location = 3) out vec3 from_eye;  // in the world
 #endif
 
 vec3 place(Place p, vec3 v) {
@@ -67,8 +66,8 @@ vec3 place(Place p, vec3 v) {
            vec3(p.m[9], p.m[10], p.m[11]);
 }
 #ifdef SHINE
-layout(location = 5) out vec2 picture;
-layout(location = 6) flat out vec3 tint;
+layout(location = 3) out vec2 picture;
+layout(location = 4) flat out vec3 tint;
 vec2 mirrored(Vertex v, Place p, vec3 at) {
     int w = int(v.normal);
     if (how.y == 3.0) return moved(vec2(float((w << 16) >> 16), float(w >> 16)) / 4096.0, v.layer);
@@ -110,39 +109,45 @@ Point coarse(uint i, Place p, uint first) {  // a parent: on its own way to deta
     return t > 0.0 ? towards(at, middle(plain(vertices[v.parent_a], first), plain(vertices[v.parent_b], first)), t) : at;
 }
 #endif
-void main() {
-    Vertex v = vertices[gl_VertexIndex];
-    Seen s = seen[gl_InstanceIndex];
-    Place p = places[s.instance];
+struct Corner {
+    vec4 pos;
+    vec3 tex;
+    vec4 rgba;
+    float clear;
+#ifdef CUT
+    float distance;
+#endif
+#ifdef LIT
+    vec3 eye;
+#endif
+#ifdef SHINE
+    vec2 uv;
+    vec3 tint;
+#endif
+};
+
+Corner corner(uint index, Seen s, Place p) {
+    Vertex v = vertices[index];
+    Corner c;
 #ifdef TERRAIN
     Point at = plain(v, s.colours);
     if (s.morph > 0.0) {
         float t = gone(v, p);
         if (t > 0.0) at = towards(at, middle(coarse(v.parent_a, p, s.colours), coarse(v.parent_b, p, s.colours)), t);
     }
-    KEEP(place(p, at.pos));
-#ifdef LIT
-    from_eye = place(p, at.pos) - light.eye.xyz;
-#endif
-    colour = at.colour * (255.0 / 128.0);  // (the colours' 1.0 is 0x80)
+    vec3 world = place(p, at.pos);
+    c.rgba = at.colour * (255.0 / 128.0);  // (the colours' 1.0 is 0x80)
 #elif defined(STAND_IN)
     StandIn w = stand_ins[s.instance];
     vec2 to = normalize(place(p, vec3(0.0)) - bands.xyz).xy;
-    KEEP(place(p, vec3(0.0)) + vec3(to * v.px + vec2(to.y, -to.x) * v.py * w.width, v.pz * w.height));
-#ifdef LIT
-    from_eye = place(p, vec3(0.0)) + vec3(to * v.px + vec2(to.y, -to.x) * v.py * w.width, v.pz * w.height) - light.eye.xyz;
-#endif
-    colour = vec4(unpackUnorm4x8(w.colour).rgb * (255.0 / 128.0), 1.0);
+    vec3 world = place(p, vec3(0.0)) + vec3(to * v.px + vec2(to.y, -to.x) * v.py * w.width, v.pz * w.height);
+    c.rgba = vec4(unpackUnorm4x8(w.colour).rgb * (255.0 / 128.0), 1.0);
 #else
-    vec3 at = place(p, vec3(v.px, v.py, v.pz) + vec3(v.dx, v.dy, v.dz) * s.morph);
-    at.xy += vec2(s.sway_x, s.sway_y) * (at.z - p.m[11]);  // (the wind: by its height over its place)
-    KEEP(at);
-#ifdef LIT
-    from_eye = at - light.eye.xyz;
-#endif
+    vec3 world = place(p, vec3(v.px, v.py, v.pz) + vec3(v.dx, v.dy, v.dz) * s.morph);
+    world.xy += vec2(s.sway_x, s.sway_y) * (world.z - p.m[11]);  // (the wind: by its height over its place)
 #ifdef SHINE
-    picture = mirrored(v, p, at);
-    tint = unpackUnorm4x8(v.tint).rgb * (255.0 / 128.0);
+    c.uv = mirrored(v, p, world);
+    c.tint = unpackUnorm4x8(v.tint).rgb * (255.0 / 128.0);
 #endif
     bool stays = (v.colours & 0x80000000u) != 0u;
     vec4 own = unpackUnorm4x8(colours[s.colours + (v.colours & (stays ? 0x7fffffffu : 1023u))]);
@@ -151,22 +156,99 @@ void main() {
         vec4 b = unpackUnorm4x8(colours[s.colours + ((v.colours >> 20) & 1023u)]);
         own = mix(own, 0.5 * (a + b), s.morph);
     }
-    colour = own * (255.0 / 128.0);  // (the colours' 1.0 is 0x80)
+    c.rgba = own * (255.0 / 128.0);  // (the colours' 1.0 is 0x80)
+#endif
+    c.pos = clip * vec4(world, 1.0);
+#ifdef CUT
+    c.distance = dot(cut, vec4(world, 1.0));
+#endif
+#ifdef LIT
+    c.eye = world - light.eye.xyz;
 #endif
     vec2 alpha_clear = unpackUnorm2x16(s.alpha_clear);
-    colour.a *= alpha_clear.x;
+    c.rgba.a *= alpha_clear.x;
 #ifdef CAST
-    clear_ = 1.0;
+    c.clear = 1.0;
 #elif defined(TERRAIN)
-    clear_ = mix(fog.z, fog.w, clamp((gl_Position.w - fog.x) * fog.y, 0.0, 1.0));
+    c.clear = mix(fog.z, fog.w, clamp((c.pos.w - fog.x) * fog.y, 0.0, 1.0));
 #else
-    clear_ = alpha_clear.y;
+    c.clear = alpha_clear.y;
 #endif
 #if defined(TERRAIN) || defined(STAND_IN) || defined(SHINE)
-    uvl = vec3(v.u, v.v, float(v.layer & 2047u));
+    c.tex = vec3(v.u, v.v, float(v.layer & 2047u));
 #else
-    uvl = vec3(moved(vec2(v.u, v.v), v.layer), float(v.layer & 2047u));
+    c.tex = vec3(moved(vec2(v.u, v.v), v.layer), float(v.layer & 2047u));
 #endif
-    colour_there = colour;
-    past = vec2(gl_Position.w <= 0.0 ? 1.0 : 0.0, clear_);
+    return c;
+}
+
+#ifdef NEAR
+// Always from inside to outside, even on an edge the next triangle walks the other way.
+Corner crossing(Corner a, Corner b, float z) {
+    float t = (a.pos.w - z) / (a.pos.w - b.pos.w);
+    a.pos.xyz += (b.pos.xyz - a.pos.xyz) * t;
+    a.pos.w = z;
+    a.tex += (b.tex - a.tex) * t;
+    a.rgba += (b.rgba - a.rgba) * t;
+    a.clear += (b.clear - a.clear) * t;
+#ifdef CUT
+    a.distance += (b.distance - a.distance) * t;
+#endif
+#ifdef LIT
+    a.eye += (b.eye - a.eye) * t;
+#endif
+#ifdef SHINE
+    a.uv += (b.uv - a.uv) * t;
+#endif
+    return a;
+}
+
+// Walk AB, BC, CA in order. Each edge gives its start if inside, then its crossing if any.
+// The fan is 012, 023. Repeat corner zero for a missing fourth corner or for a discarded triangle.
+Corner clipped(Seen s, Place p) {
+    uint i = uint(gl_VertexIndex) / 6u * 3u;
+    Corner a = corner(indices[i], s, p);
+    Corner b = corner(indices[i + 1u], s, p);
+    Corner c = corner(indices[i + 2u], s, p);
+    bool x = a.pos.w >= s.near_z, y = b.pos.w >= s.near_z, z = c.pos.w >= s.near_z;
+    uint k = uint(gl_VertexIndex) % 6u;
+    if (x && y && z) return k == 1u ? b : k == 2u ? c : a;
+    if (!x && !y && !z) {
+        a.pos = vec4(0.0, 0.0, 0.0, 1.0);
+        return a;
+    }
+
+    uint n = k < 3u ? k : k == 3u ? 0u : k - 2u;
+    if (n == 3u && int(x) + int(y) + int(z) == 1) n = 0u;
+    if (x && n-- == 0u) return a;
+    if (x != y && n-- == 0u) return x ? crossing(a, b, s.near_z) : crossing(b, a, s.near_z);
+    if (y && n-- == 0u) return b;
+    if (y != z && n-- == 0u) return y ? crossing(b, c, s.near_z) : crossing(c, b, s.near_z);
+    if (z && n == 0u) return c;
+    return z ? crossing(c, a, s.near_z) : crossing(a, c, s.near_z);
+}
+#endif
+
+void main() {
+    Seen s = seen[gl_InstanceIndex];
+    Place p = places[s.instance];
+#ifdef NEAR
+    Corner c = clipped(s, p);
+#else
+    Corner c = corner(uint(gl_VertexIndex), s, p);
+#endif
+    gl_Position = c.pos;
+    uvl = c.tex;
+    colour = c.rgba;
+    clear_ = c.clear;
+#ifdef CUT
+    gl_ClipDistance[0] = c.distance;
+#endif
+#ifdef LIT
+    from_eye = c.eye;
+#endif
+#ifdef SHINE
+    picture = c.uv;
+    tint = c.tint;
+#endif
 }
