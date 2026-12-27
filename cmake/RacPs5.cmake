@@ -4,11 +4,11 @@
 set(RAC_PS5_TITLE_DIR ${CMAKE_CURRENT_LIST_DIR}/../tools/ps5/title)
 
 macro(rac_ps5_libraries)
-    add_library(volk STATIC ${RAC_PS5_TITLE_DIR}/ps5_volk.c)
+    add_library(volk STATIC ${volk_SOURCE_DIR}/volk.c)
     target_include_directories(volk SYSTEM PUBLIC ${volk_SOURCE_DIR} ${vulkan_headers_SOURCE_DIR}/include)
     target_compile_definitions(volk PUBLIC VK_NO_PROTOTYPES)
     add_library(glfw STATIC ${RAC_PS5_TITLE_DIR}/ps5_glfw.c)
-    set_source_files_properties(${RAC_PS5_TITLE_DIR}/ps5_volk.c ${RAC_PS5_TITLE_DIR}/ps5_glfw.c PROPERTIES COMPILE_OPTIONS "-w;-std=gnu11")
+    set_source_files_properties(${RAC_PS5_TITLE_DIR}/ps5_glfw.c PROPERTIES COMPILE_OPTIONS "-w;-std=gnu11")
     target_include_directories(glfw SYSTEM PUBLIC ${glfw_SOURCE_DIR}/include PRIVATE ${vulkan_headers_SOURCE_DIR}/include)
     target_compile_definitions(glfw PUBLIC GLFW_INCLUDE_NONE PRIVATE VK_NO_PROTOTYPES)
     add_library(miniaudio_headers INTERFACE)

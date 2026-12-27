@@ -4,6 +4,7 @@
 // the shaders' cache are in /app0/data/<id>. launch.txt there is the launcher's (the disc image), env.txt the player's own:
 // NAME=value a line. At the game's end the app becomes the launcher again. RAC_PS5_GAME: the id; RAC_PS5_ENV: the variables' prefix.
 #include <fcntl.h>
+#include <ps5platform/context.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/stat.h>
@@ -30,7 +31,15 @@ namespace {
 int g_log = STDERR_FILENO, g_status = 1;
 
 void put(const char* s) { (void)!write(g_log, s, std::strlen(s)); }  // (signal-safe)
-void on_signal(int sig, siginfo_t* info, void*) {
+const char* const g_back_after_stop[] = {"--from=" RAC_PS5_GAME, "--status=139", nullptr};
+void put_hex(const char* what, std::uintptr_t a) {
+    char s[17] = {};
+    for (int i = 15; i >= 0; --i, a >>= 4) s[i] = "0123456789abcdef"[a & 15];
+    put(what), put(s);
+}
+// The log's last lines: the signal, the address, where the program was (the instruction, against rac_game_main's own address), the
+// return addresses the frame pointers give; then the launcher instead of the console's error page
+void on_signal(int sig, siginfo_t* info, void* context) {
     static volatile sig_atomic_t dying = 0;
     if (dying++ == 0) {
         rac_ps5_log_crash();
@@ -40,7 +49,24 @@ void on_signal(int sig, siginfo_t* info, void*) {
         std::uintptr_t a = info != nullptr ? reinterpret_cast<std::uintptr_t>(info->si_addr) : 0;
         for (char* p = n + 8 + 15; p >= n + 8; --p, a >>= 4) *p = "0123456789abcdef"[a & 15];
         put(s);
+        const auto& m = static_cast<const ucontext_t*>(context)->uc_mcontext;
+        put_hex("the instruction ", static_cast<std::uintptr_t>(m.mc_rip));
+        put_hex("; rac_game_main ", reinterpret_cast<std::uintptr_t>(&rac_game_main));
+        put_hex("; the stack's top ", static_cast<std::uintptr_t>(m.mc_rsp)), put("\n");
         fsync(g_log);
+        const auto* bp = reinterpret_cast<const std::uintptr_t*>(m.mc_rbp);
+        const std::uintptr_t from = static_cast<std::uintptr_t>(m.mc_rsp);
+        for (int i = 0; i < 24; ++i) {  // (only up the same stack)
+            const auto at = reinterpret_cast<std::uintptr_t>(bp);
+            if (at < from || at > from + (16u << 20) || (at & 7) != 0) break;
+            put_hex(i == 0 ? "called from " : " ", bp[1]);
+            const auto* up = reinterpret_cast<const std::uintptr_t*>(bp[0]);
+            if (up <= bp) break;
+            bp = up;
+        }
+        put("\n");
+        fsync(g_log);
+        if (sceSystemServiceLoadExec("/app0/eboot.bin", g_back_after_stop) >= 0) sleep(10);  // (accepted: replaced a moment later)
     }
     signal(sig, SIG_DFL);
     raise(sig);
