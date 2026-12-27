@@ -113,7 +113,7 @@ GX2PrimitiveMode primitive_of(std::uint8_t topology) {
     }
 }
 // An attribute's format and the components it leaves out (0, 0, 1), by its variable's type; false: not one of these
-bool format_of(GX2ShaderVarType type, bool n16, GX2AttribFormat& format, std::uint32_t& mask) {
+bool format_of(GX2ShaderVarType type, bool n16, bool s16, GX2AttribFormat& format, std::uint32_t& mask) {
     constexpr auto kInt = GX2_ATTRIB_FLAG_INTEGER;
     int n = 0;
     switch (type) {
@@ -130,6 +130,10 @@ bool format_of(GX2ShaderVarType type, bool n16, GX2AttribFormat& format, std::ui
     if (n16) {  // (x the low half of the word)
         if (type != GX2_SHADER_VAR_TYPE_FLOAT2) return false;
         format = static_cast<GX2AttribFormat>(GX2_ATTRIB_TYPE_16_16);
+    }
+    if (s16) {
+        if (type != GX2_SHADER_VAR_TYPE_FLOAT2 && type != GX2_SHADER_VAR_TYPE_FLOAT4) return false;
+        format = static_cast<GX2AttribFormat>(GX2_ATTRIB_FLAG_SCALED | GX2_ATTRIB_FLAG_SIGNED | (n == 2 ? GX2_ATTRIB_TYPE_16_16 : GX2_ATTRIB_TYPE_16_16_16_16));
     }
     mask = GX2_SEL_MASK(GX2_SQ_SEL_X, n > 1 ? GX2_SQ_SEL_Y : GX2_SQ_SEL_0, n > 2 ? GX2_SQ_SEL_Z : GX2_SQ_SEL_0, n > 3 ? GX2_SQ_SEL_W : GX2_SQ_SEL_1);
     return true;
@@ -302,15 +306,16 @@ bool Gx2Device::attributes_of(Shader& sh, const char* what, std::string& error) 
         if (sh.stride[buffer] != 0 && (sh.stride[buffer] != stride || sh.by_instance[buffer] != by_instance))
             return error = std::string(what) + ": a buffer's attributes of two strides, or by vertex and by instance: " + v.name, false;
         GX2AttribStream& s = streams[n];
-        const bool n16 = std::strcmp(tail, "n16") == 0;
-        if (!format_of(v.type, n16, s.format, s.mask)) return error = std::string(what) + ": an attribute of no format of ours: " + v.name, false;
+        const bool n16 = std::strcmp(tail, "n16") == 0, s16 = std::strcmp(tail, "s16") == 0;
+        if (!format_of(v.type, n16, s16, s.format, s.mask)) return error = std::string(what) + ": an attribute of no format of ours: " + v.name, false;
         s.location = v.location;
         s.buffer = static_cast<std::uint32_t>(buffer);
         s.offset = static_cast<std::uint32_t>(offset);
         s.type = by_instance ? GX2_ATTRIB_INDEX_PER_INSTANCE : GX2_ATTRIB_INDEX_PER_VERTEX;
         s.aluDivisor = by_instance ? 1 : 0;
-        s.endianSwap = !tune_.cemu ? GX2_ENDIAN_SWAP_NONE : n16 ? GX2_ENDIAN_SWAP_8_IN_16 : GX2_ENDIAN_SWAP_8_IN_32;
-        if (tune_.cemu && n16) s.mask = GX2_SEL_MASK(GX2_SQ_SEL_Y, GX2_SQ_SEL_X, GX2_SQ_SEL_0, GX2_SQ_SEL_1);
+        s.endianSwap = !tune_.cemu ? GX2_ENDIAN_SWAP_NONE : n16 || s16 ? GX2_ENDIAN_SWAP_8_IN_16 : GX2_ENDIAN_SWAP_8_IN_32;
+        if (tune_.cemu && s16 && v.type == GX2_SHADER_VAR_TYPE_FLOAT4) s.mask = GX2_SEL_MASK(GX2_SQ_SEL_Y, GX2_SQ_SEL_X, GX2_SQ_SEL_W, GX2_SQ_SEL_Z);
+        else if (tune_.cemu && (n16 || s16)) s.mask = GX2_SEL_MASK(GX2_SQ_SEL_Y, GX2_SQ_SEL_X, GX2_SQ_SEL_0, GX2_SQ_SEL_1);
         sh.stride[buffer] = static_cast<std::uint16_t>(stride);
         sh.by_instance[buffer] = by_instance;
         ++n;

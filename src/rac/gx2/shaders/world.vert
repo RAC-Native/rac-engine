@@ -2,9 +2,12 @@
 // The world's vertices on the Wii U's GX2 (rac/gx2/gpu_gx2_device.h): rac/scene/shaders/world.vert's (which says what each thing is), written
 // for this GPU: the vertices and what is seen come as attributes (the fetch shader reads them; world.vert pulls some 30 words from storage
 // buffers, one texture fetch each), a place as three RGBA32F texels, the colours as RGBA8 ones. The same pictures. TERRAIN, STAND_IN: as there.
+// STILL: what morphs nowhere, from the smaller vertices of rac/scene/world_still.h; the same numbers in the end (measured on a console, a frame
+// of 950,000 triangles without its pixels: 6.9 ms from the others, 3.1 from these)
 //
 // The names are the device's contract (gpu_gx2_device.cpp): rac_v<B>_<stride>_<offset> an attribute by vertex of storage buffer B,
-// rac_i<B>_<stride>_<offset> by instance (its type the attribute's; _n16: two unorm of 16 bits), rac_buf_<B> the buffer's words (R32UI, 2048
+// rac_i<B>_<stride>_<offset> by instance (its type the attribute's; _n16: two unorm of 16 bits, _s16: of 16 bits with a sign, as the number they
+// are), rac_buf_<B> the buffer's words (R32UI, 2048
 // a row), rac_buf4u_<B> and rac_buf4f_<B> its words and its floats by four (512 a row), rac_buf8_<B> its bytes, 0..1, by four (2048 a row).
 // Not here: a texture that moves (scene::moved_layer), the lit, cut, cast and shining variants
 #extension GL_ARB_shader_bit_encoding : enable
@@ -26,6 +29,10 @@ in vec3 rac_v0_40_0;
 in vec2 rac_v0_40_24;
 in uvec2 rac_v0_40_32;
 uniform usampler2D rac_buf_4;
+#elif defined(STILL)
+in vec4 rac_v0_16_0_s16;  // where it is, in 1024ths; its layer
+in vec2 rac_v0_16_8_s16;  // u, v, in 4096ths
+in uint rac_v0_16_12;     // its colour
 #else
 in vec3 rac_v0_40_0;
 in vec3 rac_v0_40_12;   // what the next detail's shape adds
@@ -34,7 +41,9 @@ in uvec2 rac_v0_40_32;  // its colours, its layer
 #endif
 // (Seen: rac/scene/world_renderer.cpp)
 in uvec2 rac_i3_24_0;     // its instance, its first colour
+#ifndef STILL
 in float rac_i3_24_8;     // how far to the next detail
+#endif
 in vec2 rac_i3_24_12_n16; // its fade, what the fog leaves
 #if !defined(TERRAIN) && !defined(STAND_IN)
 in vec2 rac_i3_24_16;     // the wind's
@@ -124,6 +133,13 @@ void main() {
     gl_Position = clip * vec4(at, 1.0);
     colour = vec4(vec3(float(rgb & 255u), float((rgb >> 8u) & 255u), float((rgb >> 16u) & 255u)) * (1.0 / 128.0), 1.0);
     uvlc = vec4(rac_v0_40_24, float(rac_v0_40_32.y & 2047u), rac_i3_24_12_n16.y);
+#elif defined(STILL)
+    vec3 v = rac_v0_16_0_s16.xyz * (1.0 / 1024.0);
+    vec3 at = ax * v.x + ay * v.y + az * v.z + to;
+    at.xy += rac_i3_24_16 * (at.z - to.z);  // (the wind)
+    gl_Position = clip * vec4(at, 1.0);
+    colour = colour_at(rac_i3_24_0.y + rac_v0_16_12) * (255.0 / 128.0);
+    uvlc = vec4(rac_v0_16_8_s16 * (1.0 / 4096.0), rac_v0_16_0_s16.w, rac_i3_24_12_n16.y);
 #else
     float morph = rac_i3_24_8;
     vec3 v = rac_v0_40_0 + rac_v0_40_12 * morph;

@@ -266,13 +266,13 @@ endfunction()
 
 # rac_engine_scene_gx2_shaders(<glslcompiler> <out dir>): the native world's shaders for rac::gpu's GX2 device (rac/gx2/gpu_gx2_device.h) as
 # the target rac_scene_gx2_shaders: tools/gx2/gx2_shaders.py's .gsh files (world_vert, world_frag, world_cutout_frag, world_fringe_frag,
-# world_terrain_vert, world_stand_in_vert) in <out dir>, made again when a shader of the scene changes. CafeGLSL's glslcompiler runs on the
+# world_terrain_vert, world_stand_in_vert, world_still_vert) in <out dir>, made again when a shader of the scene changes. CafeGLSL's glslcompiler runs on the
 # build's machine; the game copies the files beside its data and hands them to the device (ShaderBlob::code: a file's bytes).
 function(rac_engine_scene_gx2_shaders glslc out)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     get_filename_component(_root ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/.. ABSOLUTE)
     file(GLOB _srcs CONFIGURE_DEPENDS ${_root}/src/rac/scene/shaders/* ${_root}/src/rac/gx2/shaders/*)
-    set(_names world_vert world_frag world_cutout_frag world_fringe_frag world_terrain_vert world_stand_in_vert)
+    set(_names world_vert world_frag world_cutout_frag world_fringe_frag world_terrain_vert world_stand_in_vert world_still_vert)
     set(_outs "")
     foreach(_n IN LISTS _names)
         list(APPEND _outs ${out}/${_n}.gsh)

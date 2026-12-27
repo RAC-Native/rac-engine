@@ -3,6 +3,7 @@
 #include <rac/scene/light.h>
 #include <rac/scene/view_push.h>
 #include <rac/scene/world_renderer.h>
+#include <rac/scene/world_still.h>
 
 #include <algorithm>
 #include <cmath>
@@ -44,6 +45,10 @@ struct WorldRenderer::Impl {
     int slots;
     gpu::Buffer *vertices = nullptr, *terrain = nullptr, *indices = nullptr, *stand_ins = nullptr;
     gpu::Buffer *shine_vertices = nullptr, *shine_indices = nullptr;
+    gpu::Buffer *still_vertices = nullptr, *still_indices = nullptr;
+    std::vector<IndexRange> still_ranges;
+    gpu::Buffer* step_indices[2] = {};  // the plainer shapes', the second in the small vertices
+    std::vector<IndexRange> step_ranges[2];
     struct Slot {
         gpu::Buffer *colours = nullptr, *places = nullptr, *seen = nullptr;
         std::vector<gpu::Buffer*> old;  // outgrown this frame: the draws already recorded still read them
@@ -64,7 +69,7 @@ struct WorldRenderer::Impl {
     std::vector<Mesh> shines;
     Wind wind;
     SunLight sun;
-    gpu::ShaderId lit = 0, cut = 0, shine = 0;
+    gpu::ShaderId lit = 0, cut = 0, shine = 0, still = 0;
     const gpu::Image* cascades = nullptr;
     std::vector<PointLight> points;
     std::vector<Glow> glows;
@@ -80,6 +85,8 @@ struct WorldRenderer::Impl {
     void clear() {
         dev.wait_idle();
         drop(vertices), drop(terrain), drop(indices), drop(stand_ins), drop(shine_vertices), drop(shine_indices);
+        drop(still_vertices), drop(still_indices), still_ranges.clear();
+        for (int i = 0; i < 2; ++i) drop(step_indices[i]), step_ranges[i].clear();
         for (Slot& s : slot) {
             drop(s.colours), drop(s.places), drop(s.seen);
             for (gpu::Buffer*& b : s.old) drop(b);
@@ -138,6 +145,17 @@ bool WorldRenderer::load(const WorldLevel& level, const WorldMeshes& m, std::str
         r.shine_vertices = r.make(gpu::BufferKind::Storage, m.shine_vertices);
         r.shine_indices = r.make(gpu::BufferKind::Index, m.shine_indices);
     }
+    if (r.still != 0) {
+        StillMeshes still;
+        still_meshes(level, m, still);
+        r.still_vertices = r.make(gpu::BufferKind::Storage, std::span<const StillVertex>(still.vertices));
+        r.still_indices = r.make(gpu::BufferKind::Index, std::span<const std::uint32_t>(still.indices));
+        if (r.still_vertices != nullptr && r.still_indices != nullptr) {  // (no memory: drawn as ever)
+            r.still_ranges = std::move(still.ranges);
+            if (!still.step_indices.empty()) set_steps(r.make(gpu::BufferKind::Index, std::span<const std::uint32_t>(still.step_indices)), std::move(still.steps), true);
+        }
+    }
+    if (r.still_ranges.empty() && !m.step_indices.empty()) set_steps(r.make(gpu::BufferKind::Index, m.step_indices), {m.step_ranges.begin(), m.step_ranges.end()}, false);
     bool ok = r.stand_ins != nullptr && r.vertices != nullptr && r.terrain != nullptr && r.indices != nullptr && (r.shines.empty() || (r.shine_vertices != nullptr && r.shine_indices != nullptr));
     for (Impl::Slot& s : r.slot) {
         s.colours = r.make(gpu::BufferKind::Storage, std::span<const std::uint32_t>(r.colours));
@@ -198,6 +216,15 @@ void WorldRenderer::set_light(const SunLight& sun, gpu::ShaderId lit, const gpu:
 
 void WorldRenderer::set_cut(gpu::ShaderId cut) { p_->cut = cut; }
 void WorldRenderer::set_shine(gpu::ShaderId shine) { p_->shine = shine; }
+void WorldRenderer::set_still(gpu::ShaderId still) { p_->still = still; }
+void WorldRenderer::set_steps(gpu::Buffer* indices, std::vector<IndexRange> ranges, bool still) {
+    Impl& r = *p_;
+    if (r.step_indices[still] != nullptr) r.dev.wait_idle();
+    r.drop(r.step_indices[still]);
+    r.step_ranges[still].clear();
+    if (indices == nullptr) return;  // (no memory: each in its own shape)
+    r.step_indices[still] = indices, r.step_ranges[still] = std::move(ranges);
+}
 
 namespace {
 // What the GPU is told of each thing of `list`
@@ -324,7 +351,9 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
 
     // (what fades covers and hides as a cutout does, as long as there is enough of it left; not a stand-in, over what it stands for)
     const auto mixes = [](const Group& g, const Range& a) { return a.surface == Surface::Blend || (g.faded && g.part == Part::Far); };
-    const auto draw = [&](const Group& g, const Range& a, std::uint32_t first, std::uint32_t count, int pass) {
+    const bool stills = !r.still_ranges.empty() && !lit && !view.cut.on;
+    const auto draw = [&](const Group& g, std::uint32_t range, std::uint32_t first, std::uint32_t count, int pass) {
+        const Range& a = r.ranges[range];
         const bool mixed = mixes(g, a), fringe = !mixed && pass == 2;
         const bool blend = mixed || g.faded || a.surface == Surface::Cutout;
         gpu::PipeKey k;
@@ -337,6 +366,15 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
             else k.vs = r.first + (terrain ? kTerrainVert : g.part == Part::Far ? kStandInVert : kWorldVert);
             k.fs = r.first + (whole ? kWorldFrag : fringe ? kWorldFringeFrag : kWorldCutoutFrag);
         }
+        IndexRange at{a.first_index, a.index_count};
+        const bool still = stills && !terrain && g.part != Part::Far && !g.morphs && r.still_ranges[range].index_count != 0;
+        gpu::Buffer* from = still ? r.still_indices : r.indices;
+        if (still) k.vs = r.still, at = r.still_ranges[range];
+        if (const std::size_t n = std::size_t{range} * kWorldSteps + g.step - 1; g.step != 0) {
+            if (n < r.step_ranges[still].size()) at = r.step_ranges[still][n], from = r.step_indices[still];  // (without its plainer shape: its own)
+            if (at.index_count == 0) return;
+        }
+        b.buffers[0] = terrain ? r.terrain : still ? r.still_vertices : r.vertices;
         k.depth_test = depth_test_of(view);
         k.depth_write = !mixed && !fringe;
         k.cull = a.two_sided ? 0 : back;
@@ -345,13 +383,17 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
         b.texture = t.image;
         b.sampler = t.sampler;
         glow_of(t);
-        if (!r.dev.draw_instanced(k, b, r.indices, a.first_index, a.index_count, a.vertex_base, static_cast<std::uint32_t>(base) + first, count)) {
+        if (!r.dev.draw_instanced(k, b, from, at.first_index, at.index_count, still ? 0 : a.vertex_base, static_cast<std::uint32_t>(base) + first, count)) {
             ++r.stats.not_drawn;
             return;
         }
         ++r.stats.draws;
+        r.stats.still += still ? 1 : 0;
         r.stats.instances += count;
-        r.stats.triangles += std::uint64_t{a.index_count} / 3 * count;
+        const std::uint64_t triangles = std::uint64_t{at.index_count} / 3 * count;
+        r.stats.triangles += triangles;
+        r.stats.terrain_triangles += terrain ? triangles : 0;
+        r.stats.still_triangles += still ? triangles : 0;
     };
     // what mirrors, over what of it covers (the same depth: only what is seen)
     const auto shine = [&] {
@@ -397,7 +439,6 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
             const WorldClass& c = r.level.classes[g.cls];
             const bool terrain = c.kind == WorldKind::Terrain;
             const auto part = static_cast<std::size_t>(g.part);
-            b.buffers[0] = terrain ? r.terrain : r.vertices;
             push.fog_colour[3] = c.cutout > 0 ? c.cutout : r.cutout;
             for (int d = 0; terrain && d < 2; ++d) {
                 const float from = c.lod[d] * view.lod_distance, to = c.lod[d + 1] * view.lod_distance;
@@ -415,8 +456,8 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
                     const Range& a = r.ranges[k];
                     const bool mixed = mixes(g, a), cutout = a.surface == Surface::Cutout;
                     if (g.faded && !mixed) {
-                        if (pass == 2) draw(g, a, at, each, 1), draw(g, a, at, each, 2);
-                    } else if (mixed ? pass == 2 : cutout ? pass >= 1 : pass == 0) draw(g, a, at, each, pass);
+                        if (pass == 2) draw(g, k, at, each, 1), draw(g, k, at, each, 2);
+                    } else if (mixed ? pass == 2 : cutout ? pass >= 1 : pass == 0) draw(g, k, at, each, pass);
                 }
             }
         };

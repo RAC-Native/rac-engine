@@ -147,6 +147,15 @@ after `cull_world`, and hands the result to `draw`, which copies it; a game that
 bands of depth, so that a GPU whose time is its pixels' shades less of what ends up hidden. It is for the caller to ask for: a list
 without it is drawn in the groups' order. `tests/scene/run_gpu.sh` has the same picture of as many draws both ways.
 
+**Small things in plainer shapes, 2026-12-27.** `world_steps` takes corners out of a tie's or a shrub's mesh, each going to one next to it
+with its triangles (half-edge collapses, the cheapest first enough), while every corner and edge's middle the mesh had stays within an
+error of the triangles that are left, in space and on the texture. The error is always against the mesh itself, not the last step's, so it
+does not add up. Eight steps, the first's error 1/128 of the thing's radius, each next one's twice that; a class says which it uses
+(`WorldClass::steps`: a step that saves less than a quarter is not worth a draw of its own) and `View::detail_error` how much of a
+pixel is allowed. What mirrors keeps its own shape (its mirror is drawn over it, at its depth), and what is on its way to another detail
+too. Half a pixel on RAC1's second Veldin, from where its far side is seen: 948,000 triangles to 307,000, the Wii U's GPU 7.5 ms to 4.9 for the
+world; 930 pixels of the 1080p picture differ. Working a level's shapes out takes 0.3 s on a PC, 4 s on one core of the console, beside the game.
+
 **N3, first version, 2026-12-13.** `rac/scene/object_renderer.h`: `cull_objects` chooses a view's objects (its frustum, their
 distances, the near or the far model) and `ObjectRenderer` draws them. The models go to the GPU once; a frame sends each object's
 record (160 bytes: its place, three lights, the ambient one) and its joints once, whatever the number of views. The vertex

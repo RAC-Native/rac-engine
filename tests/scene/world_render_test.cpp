@@ -9,6 +9,7 @@
 #include <rac/scene/ui_renderer.h>
 #include <rac/scene/sky_renderer.h>
 #include <rac/scene/world_renderer.h>
+#include <rac/scene/world_steps.h>
 
 #include "../gpu_vk/headless.h"
 #include "made_level.h"
@@ -199,6 +200,51 @@ void own_cutout(gpu::Device& dev) {
         show(own == 0 ? "half opaque, the level's threshold" : "half opaque, over its class's threshold", half);
         check(own == 0 ? is(half, 128, 127, 0) : is(half, 128, 0, 0), "a cutout's threshold, the level's or its class's");
         check(is(t.at_point(v, {4.5f, 0, 10}), 255, 255, 255), "what covers either way");
+    }
+}
+
+// A square of 128 triangles whose plainer shape has two (world_steps.h): given with the level, after it, and named but not there
+void plainer(gpu::Device& dev) {
+    Bench t(dev, W, H);
+    Made L;
+    for (int i = 0; i < 81; ++i) {
+        Vertex v;
+        v.pos = {static_cast<float>(i % 9) * 0.25f - 1, static_cast<float>(i / 9) * 0.25f - 1, 0};
+        v.u = static_cast<float>(i % 9) * 0.125f, v.v = static_cast<float>(i / 9) * 0.125f;
+        v.colours = vertex_colours(0, 1, 1);
+        L.vertices.push_back(v);
+    }
+    for (std::uint32_t i = 0; i < 64; ++i)
+        for (const std::uint32_t k : {0u, 1u, 10u, 0u, 10u, 9u}) L.indices.push_back(i / 8 * 9 + i % 8 + k);
+    L.ranges.push_back({0, 384, 0, 0, Surface::Opaque, true});
+    Mesh sheet;
+    sheet.part[0] = {0, 1};
+    L.add_class(WorldKind::Shrub, sheet);
+    L.add({0, 0, 10}, kRed, kRed);
+    const Texture tex[1] = {{t.tex, {}, 3}};
+    const WorldMeshes m{L.vertices, L.terrain, L.indices, L.ranges, L.meshes, tex, L.stand_ins, L.colours};
+    WorldSteps s;
+    check(world_steps(L.level(), m, s), "the plainer shapes");
+    View v;
+    v.tan_y = 0.6f, v.tan_x = 0.6f * kAspect;
+    std::vector<std::uint8_t> whole;
+    for (int way = 0; way < 4; ++way) {
+        if (way == 1) std::copy_n(s.shapes.begin(), kWorldSteps, L.classes[0].steps), v.detail_error = v.tan_x / static_cast<float>(W);
+        WorldMeshes with = m;
+        if (way == 1) with.step_indices = s.indices, with.step_ranges = s.ranges;
+        WorldRenderer r(dev, 1, 2);
+        std::string error;
+        check(r.load(L.level(), with, error), "a level with plainer shapes");
+        if (way == 2) {
+            const std::size_t bytes = s.indices.size() * sizeof(std::uint32_t);
+            gpu::Buffer* const b = dev.make_buffer(gpu::BufferKind::Index, bytes);
+            std::memcpy(b->ptr, s.indices.data(), bytes), dev.wrote(b, 0, bytes);
+            r.set_steps(b, s.ranges, false);
+        }
+        t.frame(r, L.level(), v);
+        if (way == 0) whole.assign(t.back->ptr, t.back->ptr + std::size_t{4} * W * H);
+        check(r.stats().triangles == (way == 0 || way == 3 ? 128u : 2u), "a thing's triangles, its own or its plainer shape's");
+        check(is(t.at_point(v, {0.2f, 0.1f, 10}), 255, 0, 0) && same(whole, t.back->ptr, 0), "the same picture in the plainer shape");
     }
 }
 
@@ -1609,6 +1655,7 @@ int main(int argc, char** argv) {
     auto dev = gpu_test::make_device(vk);
     if (!dev || !dev->init(table, 2, error)) return std::printf("[world] the device: %s\n", error.c_str()), 1;
     own_cutout(*dev);
+    plainer(*dev);
     pixels(*dev), pixels(*dev, true);
     objects(*dev);
     mirrored(*dev);

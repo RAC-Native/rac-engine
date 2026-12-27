@@ -260,7 +260,7 @@ once, on stderr. How the game's memory, state and tuning reach it is in the head
   on the other devices, turns over what was just written. The world renderer and `FrameData` call it; the scene's other renderers do
   not yet.
 - **The shaders** are .gsh files made by `tools/gx2/gx2_shaders.py` with CafeGLSL's `glslcompiler` (in a game's build
-  `rac_engine_scene_gx2_shaders`). The world's six are written for this GPU (`src/rac/gx2/shaders`) after the scene's own of the same
+  `rac_engine_scene_gx2_shaders`). The world's seven are written for this GPU (`src/rac/gx2/shaders`) after the scene's own of the same
   names, and the tool says so when one of those has changed since. `--converted` turns the scene's Vulkan GLSL into them instead: the
   same picture, four times dearer.
 - **Clip space** is GL's and the picture's first row is at the bottom: the view says so with its `DepthMap` and `rows_up`.

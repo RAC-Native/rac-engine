@@ -56,6 +56,7 @@ BLOB(world_cutout_frag);
 BLOB(world_fringe_frag);
 BLOB(world_terrain_vert);
 BLOB(world_stand_in_vert);
+BLOB(world_still_vert);
 
 using namespace rac::scene;
 using namespace made;
@@ -229,6 +230,7 @@ struct Stage {
 };
 
 bool g_cemu = false;  // Gx2Tuning::cemu
+constexpr gpu::ShaderId kStill = 40;  // (WorldRenderer::set_still)
 std::unique_ptr<gpu::Device> device(const rac::gx2::Gx2Tuning& tuning) {
     using gpu::ShaderStage;
     static const gpu::ShaderBlob blobs[] = {
@@ -237,7 +239,8 @@ std::unique_ptr<gpu::Device> device(const rac::gx2::Gx2Tuning& tuning) {
         {1 + kWorldCutoutFrag, ShaderStage::Fragment, blob_world_cutout_frag, static_cast<uint64_t>(blob_world_cutout_frag_end - blob_world_cutout_frag)},
         {1 + kWorldFringeFrag, ShaderStage::Fragment, blob_world_fringe_frag, static_cast<uint64_t>(blob_world_fringe_frag_end - blob_world_fringe_frag)},
         {1 + kTerrainVert, ShaderStage::Vertex, blob_world_terrain_vert, static_cast<uint64_t>(blob_world_terrain_vert_end - blob_world_terrain_vert)},
-        {1 + kStandInVert, ShaderStage::Vertex, blob_world_stand_in_vert, static_cast<uint64_t>(blob_world_stand_in_vert_end - blob_world_stand_in_vert)}};
+        {1 + kStandInVert, ShaderStage::Vertex, blob_world_stand_in_vert, static_cast<uint64_t>(blob_world_stand_in_vert_end - blob_world_stand_in_vert)},
+        {kStill, ShaderStage::Vertex, blob_world_still_vert, static_cast<uint64_t>(blob_world_still_vert_end - blob_world_still_vert)}};
     gpu::ShaderTable table;
     table.blobs = blobs, table.count = static_cast<uint32_t>(std::size(blobs));
     rac::gx2::Gx2Host host;
@@ -393,6 +396,11 @@ void pixels(Screen& s, gpu::Device& dev) {
     near.near_first = true;
     t.frame(r, L.level(), v, near);
     check(s.picture() == plain, "the nearest first: the same picture");
+    WorldRenderer small(dev, 1, 2);
+    small.set_still(kStill);
+    check(small.load(L.level(), meshes(L, tex), error), "the level in small vertices");
+    t.frame(small, L.level(), v);
+    check(s.picture() == plain && small.stats().still > 0, "from the small vertices: the same picture");
     View b = v;
     b.eye = {0, 0, 30}, b.forward = {0, 0, -1}, b.right = {-1, 0, 0};
     t.frame(r, L.level(), b);

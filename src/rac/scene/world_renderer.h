@@ -54,6 +54,10 @@ struct Range {
     Surface surface = Surface::Opaque;
     bool two_sided = true;
 };
+// Some of a range's triangles, or others in their place (its plainer shapes', world_steps.h)
+struct IndexRange {
+    std::uint32_t first_index = 0, index_count = 0;
+};
 struct Mesh {  // the ranges of each Part (an empty one is not drawn)
     struct Span {
         std::uint32_t first = 0, count = 0;
@@ -116,6 +120,8 @@ struct WorldMeshes {
     std::span<const ShineRange> shine_ranges = {};
     std::span<const Mesh> shines = {};  // by mesh (may stop short), each detail's in shine_ranges
     float cutout = 0.75f;  // the opacity from which a cutout's pixel covers (WorldClass::cutout: a class's own)
+    std::span<const std::uint32_t> step_indices = {};  // the plainer shapes (world_steps; these may be empty: WorldClass::steps are not read)
+    std::span<const IndexRange> step_ranges = {};       // kWorldSteps for each range
 };
 
 // The shaders this renderer needs in the device's table, from `first` on (its ids are the caller's to place)
@@ -149,7 +155,9 @@ class WorldRenderer {
 public:
     struct Stats {
         std::uint32_t draws = 0, instances = 0, not_drawn = 0;
+        std::uint32_t still = 0;  // of the draws (set_still)
         std::uint64_t triangles = 0;
+        std::uint64_t terrain_triangles = 0, still_triangles = 0;  // of them
     };
     WorldRenderer(gpu::Device& device, gpu::ShaderId first, int slots);
     ~WorldRenderer();
@@ -174,6 +182,12 @@ public:
     void set_cut(gpu::ShaderId cut);
     // Where the device's table has ShineShader's: once. Without it nothing mirrors. (Nor in a view with a cut)
     void set_shine(gpu::ShaderId shine);
+    // Where the device's table has a shader for world_still.h's vertices (GX2's world.vert, STILL): once, before load, which then makes them too:
+    // the groups that morph nowhere are drawn from those. Without it every one as ever. (Nor the lit ones, nor in a view with a cut)
+    void set_still(gpu::ShaderId still);
+    // The level's plainer shapes, worked out after it was loaded (world_steps.h; load's own are WorldMeshes::step_*): an index buffer, this renderer's from here on, and in
+    // it kWorldSteps for each range. `still`: from the small vertices (StillMeshes::steps). Before the classes name them (WorldClass::steps)
+    void set_steps(gpu::Buffer* indices, std::vector<IndexRange> ranges, bool still);
     // What `list` holds (cull_world of the loaded level and this view). Once per view of the frame. False: out of memory, or a view
     // with a cut without its shaders
     // `between`: after what covers and before what mixes with what is behind it (the sky's place: rac/scene/sky_renderer.h)

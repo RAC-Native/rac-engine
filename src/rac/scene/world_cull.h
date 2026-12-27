@@ -26,6 +26,8 @@ struct Group {
     Part part = Part::Detail0;
     bool faded = false;          // some alpha under 1: drawn after every opaque group
     std::uint32_t first = 0, count = 0;  // in DrawList::items
+    bool morphs = false;         // some Item::morph over 0
+    std::uint8_t step = 0;       // the shape of its class's it is drawn in: 0 the part's own, n the n'th plainer (WorldClass::steps; Detail0 alone)
     bool operator==(const Group&) const = default;
 };
 // The opaque groups first, then the faded ones; each in the classes' order, its items in the instances' order

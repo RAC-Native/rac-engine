@@ -5,10 +5,10 @@
   gx2_shaders.py --glslc <CafeGLSL's bin/glslcompiler> --out <dir> [--keep] [--converted] [NAME ...]
 
 NAME: the build's name of a shader (world_vert, world_terrain_vert, world_cutout_frag ... as rac_engine_scene_shaders names its
-SPIR-V; none: the world's six). Each is compiled alone (-vs or -ps) into <dir>/<name>.gsh; --keep writes the GLSL given to the compiler
+SPIR-V; none: the world's seven). Each is compiled alone (-vs or -ps) into <dir>/<name>.gsh; --keep writes the GLSL given to the compiler
 beside it (<name>.vert / <name>.frag).
 
-The world's six are written for this GPU (src/rac/gx2/shaders: what is said there and in world.vert's head), after the scene's own of the
+The world's seven are written for this GPU (src/rac/gx2/shaders: what is said there and in world.vert's head), after the scene's own of the
 same names; when one of those changes (FOLLOWS, their sums) the tool says so: look at what changed, bring it over, write the new sum.
 --converted: the scene's Vulkan GLSL itself, turned as below, which draws the same picture four times dearer (for comparing).
 
@@ -49,10 +49,11 @@ SHADERS = {
     "world_fringe_frag": ("world.frag", ["FRINGE"]),
     "world_terrain_vert": ("world.vert", ["TERRAIN"]),
     "world_stand_in_vert": ("world.vert", ["STAND_IN"]),
+    "world_still_vert": ("world.vert", ["STILL"]),  # (this GPU's alone: world_still.h)
 }
 # the scene's shaders the ones of OWN were written after: sha256's first 16 digits
 FOLLOWS = {"world.vert": "4c26b70a3e31f418", "world.frag": "ad511613aa21ebbd"}
-WORLD = ["world_vert", "world_frag", "world_cutout_frag", "world_fringe_frag", "world_terrain_vert", "world_stand_in_vert"]
+WORLD = ["world_vert", "world_frag", "world_cutout_frag", "world_fringe_frag", "world_terrain_vert", "world_stand_in_vert", "world_still_vert"]
 
 EXT = ("#version 330 core\n#extension GL_ARB_shading_language_packing : enable\n#extension GL_ARB_shader_bit_encoding : enable\n"
        "#extension GL_ARB_gpu_shader5 : enable\n")

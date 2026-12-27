@@ -29,6 +29,15 @@ rises when a game has to change to follow (a header, a knob, a module's contract
   thread before it draws it; `draw` takes what `prepare` made. Not called, the frame is made as before.
 - **scene**: `WorldRenderer::near_first`, for a GPU whose time is its pixels': a list's opaque things and cutouts drawn from the nearest on
   (`DrawList::covering`), in bands of depth. A list it was not called on is drawn in the order it had.
+- **facade** (`scene.h`), **scene**: plainer shapes for a level's ties and shrubs where they are small in the picture. `world_steps`
+  (`world_steps.h`) makes up to eight of each from its mesh, with fewer of its own corners: no point of a shape, nor of its texture, is
+  farther than a known error from where it was. A view that asks for them (`View::detail_error`, 0 by default) draws each thing in the
+  plainest one whose error is under so much of a pixel at its depth. With no limit on the distances most of a level's triangles are in
+  things two pixels wide: on RAC1's second Veldin half a pixel leaves 307,000 of 948,000 in the heaviest view. They may be given with the
+  level or after it (`WorldRenderer::set_steps`), so a game can work them out while the level is played.
+- **scene**, for a GPU whose time is its vertices': `WorldRenderer::set_still`, a vertex shader for what of a list is on its way to no other
+  detail, from vertices of 16 bytes in place of 40 (`world_still.h`), each number in them the one there was. `gx2` has the shader
+  (`world_still_vert`). Not called: as before. `WorldRenderer::Stats` tells the terrain's triangles and these apart.
 - **gx2** (new, opt-in): `rac::gpu::Device` on the Wii U's GX2, for the native world renderer: built on CafeOS with
   `RAC_KNOB_GX2_GPU_DEVICE 1`, its header alone elsewhere. Its shaders: `tools/gx2/gx2_shaders.py`, or `rac_engine_scene_gx2_shaders` in a
   game's build. `tests/gx2` is a program for the console that looks at its pixels (docs/gpu-device.md, 6d).

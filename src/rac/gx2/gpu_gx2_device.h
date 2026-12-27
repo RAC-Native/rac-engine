@@ -7,7 +7,8 @@
 // written for this GPU (src/rac/gx2/shaders) or from the scene's Vulkan GLSL. What a shader reads is said by its names, B a binding of the
 // draw's buffers (Bindings::buffers):
 //   rac_v<B>_<stride>_<offset>, rac_i<B>_...  an attribute of buffer B's elements, by vertex / by instance (its type the shader's; _n16: two
-//                    unorm of 16 bits): the fetch shader reads it, draw_instanced's vbase and first_inst are the GPU's own
+//                    unorm of 16 bits; _s16: two or four of 16 bits with a sign, as the number they are): the fetch shader reads it,
+//                    draw_instanced's vbase and first_inst are the GPU's own
 //   rac_buf_<B>      buffer B's words, an R32UI texture of kBufferRow a row (texelFetch); rac_buf4f_<B> the same memory by four floats
 //                    (RGBA32F, a quarter as many a row), rac_buf4u_<B> by four words (RGBA32UI, the same rows); rac_buf8_<B> by four
 //                    bytes, 0 .. 1 (RGBA8, kBufferRow a row)

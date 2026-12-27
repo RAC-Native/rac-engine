@@ -4,6 +4,7 @@
 #include <rac/scene/world_cull.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace rac::scene {
@@ -63,13 +64,21 @@ void chunk_detail(std::uint32_t i, bool far, float from, float to, const float l
     else put(Part::Detail0, {i, to >= lod[0] ? 1.0f : 0.0f, 1.0f});
 }
 
-constexpr std::size_t kLists = 8;  // a class's lists: its parts, opaque then faded
+// The shape a thing is drawn in: the plainest that is no farther from its own than the view allows where its nearest point is
+std::uint8_t step_of(const WorldClass& c, const View& view, float depth, float radius) {
+    const float allowed = view.detail_error * (depth - radius), first = kWorldStep * radius;
+    if (!(allowed >= first) || !(first > 0.0f)) return 0;
+    const std::uint32_t twice = (std::bit_cast<std::uint32_t>(allowed / first) >> 23) - 127;  // (how many times the first step's error doubles)
+    return c.steps[std::min(twice, kWorldSteps - 1)];
+}
+
+constexpr std::size_t kLists = 8;  // a class's lists: its parts, opaque then faded; then the plainer shapes of its first
 constexpr float kFade = 8.0f;  // the depth a shrub and its stand-in cross over, and a shrub fades out over (its stand-in alone: twice that)
 
 }  // namespace
 
 void cull_world(const WorldLevel& level, const View& view, DrawList& out) {
-    static thread_local std::vector<Item> lists[kLists];  // (static, as every one here: a Wii U build defines thread_local away)
+    static thread_local std::vector<Item> lists[kLists + kWorldSteps];  // (static, as every one here: a Wii U build defines thread_local away)
     static thread_local std::vector<Item> faded_items;
     static thread_local std::vector<Group> faded;
     out.items.clear();
@@ -85,7 +94,14 @@ void cull_world(const WorldLevel& level, const View& view, DrawList& out) {
         const WorldClass& c = level.classes[ci];
         if (c.hidden) continue;
         for (auto& l : lists) l.clear();
-        const auto put = [](Part p, const Item& it) { lists[static_cast<std::size_t>(p) + (it.alpha < 1.0f ? 4 : 0)].push_back(it); };
+        bool morphs[kLists + kWorldSteps] = {};
+        std::uint8_t step = 0;  // (the one at hand's)
+        const auto put = [&morphs, &step](Part p, const Item& it) {
+            std::size_t k = static_cast<std::size_t>(p) + (it.alpha < 1.0f ? 4 : 0);
+            if (k == 0 && step != 0 && !(it.morph > 0.0f)) k = kLists + step - 1;
+            morphs[k] |= it.morph > 0.0f;
+            lists[k].push_back(it);
+        };
         const float lod[3] = {scaled(c.lod[0], view.lod_distance), scaled(c.lod[1], view.lod_distance), scaled(c.lod[2], view.lod_distance)};
 
         for (std::uint32_t i = c.first_instance; i < c.first_instance + c.instance_count; ++i) {
@@ -108,6 +124,7 @@ void cull_world(const WorldLevel& level, const View& view, DrawList& out) {
                 continue;
             }
             const float d = std::max(0.0f, e.z);
+            step = view.detail_error > 0.0f ? step_of(c, view, e.z, in.bounds.radius) : std::uint8_t{0};
             if (c.kind == WorldKind::Tie) {
                 ++out.visible;
                 tie_detail(i, d, lod, put);
@@ -132,12 +149,14 @@ void cull_world(const WorldLevel& level, const View& view, DrawList& out) {
             if (far_alpha > 0.0f) put(Part::Far, {i, 0.0f, far_alpha});
         }
 
-        for (std::size_t k = 0; k < kLists; ++k) {
+        for (std::size_t k = 0; k < kLists + kWorldSteps; ++k) {
             if (lists[k].empty()) continue;
-            std::vector<Item>& items = k < 4 ? out.items : faded_items;
-            Group g{ci, static_cast<Part>(k & 3), k >= 4, static_cast<std::uint32_t>(items.size()), static_cast<std::uint32_t>(lists[k].size())};
+            const bool fades = k >= 4 && k < kLists;
+            std::vector<Item>& items = fades ? faded_items : out.items;
+            const Part part = k < kLists ? static_cast<Part>(k & 3) : Part::Detail0;
+            Group g{ci, part, fades, static_cast<std::uint32_t>(items.size()), static_cast<std::uint32_t>(lists[k].size()), morphs[k], static_cast<std::uint8_t>(k < kLists ? 0 : k - kLists + 1)};
             items.insert(items.end(), lists[k].begin(), lists[k].end());
-            (k < 4 ? out.groups : faded).push_back(g);
+            (fades ? faded : out.groups).push_back(g);
         }
     }
     const auto base = static_cast<std::uint32_t>(out.items.size());
@@ -160,7 +179,11 @@ void cull_casters(const WorldLevel& level, const View& view, const CastView& map
         const WorldClass& c = level.classes[ci];
         if (c.hidden) continue;
         for (auto& l : lists) l.clear();
-        const auto put = [](Part p, const Item& it) { lists[static_cast<std::size_t>(p)].push_back(it); };
+        bool morphs[3] = {};
+        const auto put = [&morphs](Part p, const Item& it) {
+            morphs[static_cast<std::size_t>(p)] |= it.morph > 0.0f;
+            lists[static_cast<std::size_t>(p)].push_back(it);
+        };
         const float lod[3] = {scaled(c.lod[0], view.lod_distance), scaled(c.lod[1], view.lod_distance), scaled(c.lod[2], view.lod_distance)};
         for (std::uint32_t i = c.first_instance; i < c.first_instance + c.instance_count; ++i) {
             const WorldInstance& in = level.instances[i];
@@ -183,7 +206,7 @@ void cull_casters(const WorldLevel& level, const View& view, const CastView& map
         }
         for (std::size_t k = 0; k < 3; ++k) {
             if (lists[k].empty()) continue;
-            out.groups.push_back({ci, static_cast<Part>(k), false, static_cast<std::uint32_t>(out.items.size()), static_cast<std::uint32_t>(lists[k].size())});
+            out.groups.push_back({ci, static_cast<Part>(k), false, static_cast<std::uint32_t>(out.items.size()), static_cast<std::uint32_t>(lists[k].size()), morphs[k]});
             out.items.insert(out.items.end(), lists[k].begin(), lists[k].end());
         }
     }
