@@ -7,6 +7,8 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 
 ## Next
 
+- **safe_start**: the question's keys are no longer undone. Up is the first choice and Down the second (each was "the other one": told twice, or by
+  a stick at its threshold, it went back), and the mouse selects a choice when it comes onto it, not at each movement while it rests there.
 - **vk**: on Linux with X11 (and XWayland) and Mesa's drivers, a present that takes more than 100 ms to be shown no longer stops the game with
   "the graphics driver stopped the GPU's work" (0.1.32, in a game that waits for the display: docs/input-delay.md). Mesa says
   VK_ERROR_DEVICE_LOST there when a wait for a present runs out of time. `poll_presents` no longer forgets the presents not shown yet for the

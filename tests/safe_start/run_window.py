@@ -18,9 +18,9 @@ for name in ("zenity", "kdialog"):  # (the crash's own message: nobody there to 
     os.chmod(pathlib.Path(scratch, name), 0o755)
 failed = 0
 # (held for the whole run: Xvfb starts over when its last client leaves, and a program that starts just then finds no display)
-held = ctypes.CDLL("libX11.so.6")
-held.XOpenDisplay.restype = ctypes.c_void_p
-connection = held.XOpenDisplay(None)
+xlib = ctypes.CDLL("libX11.so.6")
+xlib.XOpenDisplay.restype = ctypes.c_void_p
+connection = xlib.XOpenDisplay(None)
 
 
 def x(*args):
@@ -123,7 +123,19 @@ def shot(w):
     x("key", "space")
 
 
+def held(w):
+    """Down held while the mouse, on the first choice, moves by a pixel"""
+    x("mousemove", "--window", w, 480, 270)
+    time.sleep(0.2)
+    x("keydown", "Down")
+    time.sleep(0.1)
+    x("mousemove_relative", 1, 0)
+    time.sleep(0.6)
+    x("keyup", "Down", "key", "Return")
+
+
 answer("the keyboard: down, space", shot, "safe")
+answer("the keyboard: down held, the mouse resting on the other choice", held, "safe")
 answer("the mouse: Safe mode", lambda w: click(w, 400, 380), "safe")
 answer("the mouse: Start normally", lambda w: click(w, 400, 260), "normal")
 answer("the question closed", close, "left", again=True)
