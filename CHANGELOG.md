@@ -20,6 +20,8 @@ rises when a game has to change to follow (a header, a knob, a module's contract
   processor's faults.
 - **ps2** (group `vu0`, all four games): a VU0 micro program stopped at 50 million steps says so on stderr, with its place, eight times at
   most. It was stopped in silence, and a game that waits seconds a call seems frozen. Nothing else changes.
+- **scene**, the Wii U: the lists the culling keeps from call to call are `static thread_local`, so a build that defines `thread_local` away (an
+  .rpx has no thread-local memory) compiles them and keeps them: there, one thread at a time culls. Every other build is the same.
 
 ## 0.1.31 (2026-12-27)
 

@@ -69,9 +69,9 @@ constexpr float kFade = 8.0f;  // the depth a shrub and its stand-in cross over,
 }  // namespace
 
 void cull_world(const WorldLevel& level, const View& view, DrawList& out) {
-    thread_local std::vector<Item> lists[kLists];
-    thread_local std::vector<Item> faded_items;
-    thread_local std::vector<Group> faded;
+    static thread_local std::vector<Item> lists[kLists];  // (static, as every one here: a Wii U build defines thread_local away)
+    static thread_local std::vector<Item> faded_items;
+    static thread_local std::vector<Group> faded;
     out.items.clear();
     out.groups.clear();
     out.tested = out.visible = 0;
@@ -147,7 +147,7 @@ void cull_world(const WorldLevel& level, const View& view, DrawList& out) {
 }
 
 void cull_casters(const WorldLevel& level, const View& view, const CastView& map, DrawList& out) {
-    thread_local std::vector<Item> lists[3];
+    static thread_local std::vector<Item> lists[3];
     out.items.clear();
     out.groups.clear();
     out.tested = out.visible = 0;
