@@ -55,10 +55,11 @@ invariant gl_Position;
 layout(location = 0) out vec3 uvl;
 layout(location = 1) noperspective out vec4 colour;
 layout(location = 2) noperspective out float clear_;
-layout(location = 6) out vec4 colour_there;  // `colour` across the thing, for a triangle that is cut before the eye
-layout(location = 7) out vec2 past;          // over 0 in all of such a triangle; its `clear_`
+// (what every one of these gives comes first, without a gap: Direct3D links by order, tools/d3d12/spirv_table.py's line_up)
+layout(location = 3) out vec4 colour_there;  // `colour` across the thing, for a triangle that is cut before the eye
+layout(location = 4) out vec2 past;          // over 0 in all of such a triangle; its `clear_`
 #ifdef LIT
-layout(location = 3) out vec3 from_eye;  // in the world
+layout(location = 5) out vec3 from_eye;  // in the world
 #endif
 
 vec3 place(Place p, vec3 v) {
@@ -66,8 +67,8 @@ vec3 place(Place p, vec3 v) {
            vec3(p.m[9], p.m[10], p.m[11]);
 }
 #ifdef SHINE
-layout(location = 4) out vec2 picture;
-layout(location = 5) flat out vec3 tint;
+layout(location = 5) out vec2 picture;
+layout(location = 6) flat out vec3 tint;
 vec2 mirrored(Vertex v, Place p, vec3 at) {
     int w = int(v.normal);
     if (how.y == 3.0) return moved(vec2(float((w << 16) >> 16), float(w >> 16)) / 4096.0, v.layer);

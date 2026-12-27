@@ -23,15 +23,15 @@ layout(push_constant) uniform Push {
 layout(location = 0) in vec3 uvl;
 layout(location = 1) noperspective in vec4 colour_;
 layout(location = 2) noperspective in float clear_;
-layout(location = 6) in vec4 colour_there;
-layout(location = 7) in vec2 past;
+layout(location = 3) in vec4 colour_there;
+layout(location = 4) in vec2 past;
 layout(location = 0) out vec4 pixel;
 #ifdef LIT
-layout(location = 3) in vec3 from_eye;
+layout(location = 5) in vec3 from_eye;
 layout(std430, binding = 6) readonly buffer Glows { Glow glows[]; };
 
 #ifdef OBJECT
-layout(location = 4) noperspective in vec3 unkeyed;  // the colour without its key light
+layout(location = 6) noperspective in vec3 unkeyed;  // the colour without its key light
 #endif
 
 vec3 share(vec3 n, vec3 to) {

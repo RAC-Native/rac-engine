@@ -34,11 +34,12 @@ out gl_PerVertex { vec4 gl_Position; float gl_ClipDistance[1]; };
 layout(location = 0) out vec3 uvl;
 layout(location = 1) noperspective out vec4 colour;
 layout(location = 2) noperspective out float clear_;
-layout(location = 6) out vec4 colour_there;  // `colour` across the thing, for a triangle that is cut before the eye
-layout(location = 7) out vec2 past;          // over 0 in all of such a triangle; its `clear_`
+// (what every one of these gives comes first, without a gap: Direct3D links by order, tools/d3d12/spirv_table.py's line_up)
+layout(location = 3) out vec4 colour_there;  // `colour` across the thing, for a triangle that is cut before the eye
+layout(location = 4) out vec2 past;          // over 0 in all of such a triangle; its `clear_`
 #ifdef LIT
-layout(location = 3) out vec3 from_eye;  // in the world
-layout(location = 4) noperspective out vec3 unkeyed;  // the colour without the first light's
+layout(location = 5) out vec3 from_eye;  // in the world
+layout(location = 6) noperspective out vec3 unkeyed;  // the colour without the first light's
 #endif
 
 vec3 turn(Place p, vec3 v) { return vec3(p.m[0], p.m[1], p.m[2]) * v.x + vec3(p.m[3], p.m[4], p.m[5]) * v.y + vec3(p.m[6], p.m[7], p.m[8]) * v.z; }
