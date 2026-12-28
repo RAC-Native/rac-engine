@@ -310,6 +310,7 @@ int32_t Collide<G>::segment(const float start[3], const float end[3], uint32_t f
         lists.set(out, 0xffffffffu);
     }
     const uint32_t mobys = rw(G::at(G::kMobysPtr));
+    const auto extra = G::extra_targets(Query::Segment, flags, rec != nullptr);
     Joints joints;
     joints.bufs = &bufs;
     for (uint32_t ce = kMerged;; ce += 4) {
@@ -319,8 +320,9 @@ int32_t Collide<G>::segment(const float start[3], const float end[3], uint32_t f
         uint32_t id = (rh(cell) << 5) + grid + 0x4000;
         const uint32_t last = id + cell_count(cell) * 2;
         lists.set(ce, last);
-        for (; id != last; id += 2) {
-            const uint32_t m = (rh(id) << 8) + mobys;
+        CellTargets targets{id, last, mobys, extra};
+        uint32_t m;
+        while (targets.next(m)) {
             if (m == ignore) continue;
             const uint32_t col = rw(m + G::kCollision);
             if ((flags & 9) != 0 && (rh(m + 0x34) & 0x4000) == 0) continue;
@@ -459,7 +461,7 @@ int32_t Collide<G>::segment(const float start[3], const float end[3], uint32_t f
     put(h.tri[1], c.b);
     put(h.tri[2], c.c);
     G::store_hit(G::at(G::kHit), h, kHitMoby | kHitFlags | kHitPoint | kHitNormal | kHitTri);
-    if (obj == 0 || rec == nullptr || (rh(obj + 0x34) & 0x4000) == 0) return 1;
+    if (obj == 0 || rec == nullptr || (rh(obj + 0x34) & 0x4000) == 0 || G::consume_contact(obj, rec)) return 1;
     uint32_t index;
     if constexpr (kGame >= 3) {
         index = rec[10];
@@ -1023,7 +1025,7 @@ int32_t Collide<G>::mobys_in_sphere(const float pos[3], float radius, uint32_t f
         if (!touched && rw(col + 4) != 0) touched = !each_primitive(Query::MobysInSphere, joints, m, col, flags, [&](uint32_t rc, int32_t type) { return !primitive_hit(rc, type); });
         if (touched) G::list_put(mobys, count++, m);
         return true;
-    });
+    }, G::extra_targets(Query::MobysInSphere, flags, rec != nullptr));
     G::list_put(mobys, count, 0);
     Hit h;
     h.moby = G::list_get(mobys, 0);
@@ -1033,7 +1035,8 @@ int32_t Collide<G>::mobys_in_sphere(const float pos[3], float radius, uint32_t f
     if (rec != nullptr) {
         for (uint32_t i = 0; i < count; ++i) {
             const uint32_t m = G::list_get(mobys, i);
-            if ((rh(m + 0x34) & 0x4000) != 0) leave_contact(m, kZero, 1.0f, rec, 0, kGame <= 2);
+            if ((rh(m + 0x34) & 0x4000) != 0 && !G::consume_contact(m, rec))
+                leave_contact(m, kZero, 1.0f, rec, 0, kGame <= 2);
         }
     }
     return static_cast<int32_t>(count);

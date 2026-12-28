@@ -501,6 +501,54 @@ int run(const char* image, uint32_t image_at, uint32_t cases, uint64_t seed) {
     return bad != 0 ? 1 : 0;
 }
 
+// A host-owned target has no grid id. Include it once even when the query
+// spans several cells, and let the host handle the hit before the ring does.
+struct ExtraTarget : Layout<col::Rac1> {
+    inline static constexpr uint32_t objects[] = {kMobys};
+    inline static unsigned calls = 0;
+    inline static bool consume = true;
+    static std::span<const uint32_t> extra_targets(col::Query query, uint32_t, bool record) {
+        if (query == col::Query::Segment && !record) return {};
+        return objects;
+    }
+    static bool consume_contact(uint32_t m, const uint32_t* rec) {
+        if (m == kMobys && rec[5] == 8) ++calls;
+        return consume;
+    }
+};
+
+int extra_target_test() {
+    using G = ExtraTarget;
+    using C = col::Collide<G>;
+    const float p[] = {32, 32, 32}, start[] = {29, 32, 32}, end[] = {35, 32, 32};
+    uint32_t record[12]{};
+    record[5] = 8;
+    w32(G::kMobysPtr, kMobys);
+    for (unsigned i = 0; i < 3; ++i) {
+        wfl(kMobys + i * 4, p[i] * 1024);
+        wfl(kMobys + 0x10 + i * 4, p[i]);
+        wfl(kMobys + 0xc0 + i * 20, 1);
+    }
+    wfl(kMobys + 0xc, 2048);
+    wfl(kMobys + 0x2c, 1);
+    w16(kMobys + 0x34, 0x4000);
+    w8(kMobys + G::kContactSlot, 255);
+    w32(kMobys + G::kCollision, kData);
+    w32(kData + 4, 32);
+    w8(kData + 0x10, 1);
+    w16(kData + 0x12, 0x8003);
+    wfl(kData + 0x2c, 1024);
+    if (C::segment(start, end, 1, 0, nullptr) || C::segment(start, end, 1, kMobys, record)) return 1;
+    if (C::segment(start, end, 1, 0, record) != 1 || G::calls != 1) return 2;
+    if (C::mobys_in_sphere(p, 2, 0, kMobys, record) != 0 || G::calls != 1) return 3;
+    if (C::mobys_in_sphere(p, 2, 0, 0, record) != 1 || G::calls != 2) return 4;
+    if (ee_read<uint32_t>(G::kHit + 0x14) || ee_read<uint8_t>(kMobys + G::kContactSlot) != 255) return 5;
+    G::consume = false;
+    if (C::segment(start, end, 1, 0, record) != 1 || G::calls != 3) return 6;
+    if (C::mobys_in_sphere(p, 2, 0, 0, record) != 1 || G::calls != 4) return 7;
+    return ee_read<uint32_t>(G::kHit + 0x14) == 2 && ee_read<uint8_t>(kMobys + G::kContactSlot) == 1 ? 0 : 8;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -511,6 +559,7 @@ int main(int argc, char** argv) {
     const uint64_t seed = argc > 5 ? std::strtoull(argv[5], nullptr, 10) : 1;
     init_memory();
     ps2fpu::enter_ee_rounding();  // (as the games run this code)
+    if (game == 1 && argc == 3 && std::strcmp(argv[2], "--extra-target") == 0) return extra_target_test();
     if (game == 1 && argc == 3 && std::strcmp(argv[2], "--accessors") == 0)
         return run<col::Rac1, WithAccessors<Layout<col::Rac1>>>(nullptr, 0, cases, seed);
     switch (game) {

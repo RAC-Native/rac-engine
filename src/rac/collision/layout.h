@@ -6,6 +6,7 @@
 #include <rac/ps2/ee_memory.h>
 
 #include <cstdint>
+#include <span>
 
 namespace RAC_PS2_NS::collision {
 
@@ -28,6 +29,10 @@ struct Hooks {
     // as the cache entry's second word, which nothing reads)
     static uint32_t pose(uint32_t /*moby*/, int32_t /*count*/, uint32_t /*to*/, uint32_t /*cursor*/) { return 0; }
     static void on_query(Query) {}
+    // Host objects without their own grid id are tested after the cell's ids.
+    static std::span<const uint32_t> extra_targets(Query, uint32_t, bool) { return {}; }
+    // A hit handled by the host still counts, but leaves no contact in the ring.
+    static bool consume_contact(uint32_t, const uint32_t*) { return false; }
     // the hit's parts, at the hit block `b`
     static void store_hit(uint32_t b, const Hit& h, uint32_t parts) {
         const auto quad = [](uint32_t a, const float v[4]) {
