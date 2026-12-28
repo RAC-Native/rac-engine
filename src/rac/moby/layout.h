@@ -22,6 +22,7 @@ struct Hooks {
 //   kGroups     a list a group, u16 mobys, the last with bit 15; kLastGroup its highest number
 //   kWalk       a walk through a group: +0 the place in the list, +4 u16 the moby, +8 its address
 struct Rac1 : Hooks {
+    static constexpr bool kMarkEmptyTranslation = false;
     static constexpr int kGame = 1;
     static constexpr bool kRefreshSequenceRoot = false, kResetBlendTime = false;
     using Trig = math::Trig<math::Programs::First>;
@@ -35,6 +36,7 @@ struct Rac1 : Hooks {
     static constexpr bool kMirrorKept = true;  // flag 0x8000 turns row 1 of a matrix kept by flag 0x100 too
 };
 struct Rac2 : Hooks {
+    static constexpr bool kMarkEmptyTranslation = false;
     static constexpr int kGame = 2;
     static constexpr bool kRefreshSequenceRoot = true, kResetBlendTime = false;
     using Trig = math::Trig<math::Programs::First>;
@@ -47,6 +49,7 @@ struct Rac2 : Hooks {
     static constexpr bool kMirrorKept = false;
 };
 struct Rac3 : Rac2 {
+    static constexpr bool kMarkEmptyTranslation = true;  // 43b310, a packed zero becomes 1
     static constexpr int kGame = 3;
     static constexpr bool kResetBlendTime = true;
     using Trig = math::Trig<math::Programs::Second>;

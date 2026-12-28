@@ -24,6 +24,8 @@ addresses; here it is one template on a description of the game (`layout.h`). It
 | `moby_chain_matrices` | 253fa0 | 30c158 | 43ce28 | - |
 | `moby_joint_positions_local` | 253e48 | 30c000 | 43ccd0 | - |
 | `moby_pose_matrices_masked` | 254108 | 30c2c0 | 43cf90 (EE test only) | - |
+| `moby_pose_eval` | 254b58 | 30cd20 | 43d9d8 (EE test only) | - |
+| `moby_pose_capture` | 251ce8 | 309e40 | 43aaf8 (EE test only) | - |
 | `place_by_matrix` | - | - | - | 58aed0 (58e0d8 jumps to it) |
 
 They are in every level's overlay at its own address: `tools/codegen/xmatch.py` or the folded levels' table gives the others.
@@ -139,3 +141,11 @@ The temporary links and the DMA tags are part of the result. The host
 can start a DMA chain from its tags or supply a direct transfer per block.
 Run `masked_test <game> <image>` to compare the scratchpad and tag memory
 against the original. The third layout is covered by the EE test only.
+
+The local evaluator and capture encoder use the same key interpolation.
+Evaluation ignores scales whose high bits are clear. Capture keeps their
+type, optionally skips layers or overrides and writes a packed key into
+a level slot. The third layout replaces an empty translation with 1.
+Run `masked_test <game> <image> eval` and `masked_test <game> <image> capture`
+to compare the scratchpad, frame slot and guard bytes. Both routines expect
+at least one joint and completed transfers with nonzero end markers.

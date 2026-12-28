@@ -1,3 +1,4 @@
+#include <rac/moby/capture.h>
 #include <rac/moby/layout.h>
 #include <rac/moby/masked.h>
 #include <rac/ps2/ee_interpreter.h>
@@ -24,6 +25,16 @@ std::string disc_boot_elf_path() { return {}; }
 uint32_t hw_read32(uint32_t) { return 0; } // (every transfer is over)
 void hw_write32(uint32_t a, uint32_t v) { // the one channel these routines use:
                                           // memory to the scratchpad
+  if (a >= 0x1000d000 && a < 0x1000d100) {
+    static uint32_t dma[64];
+    dma[(a - 0x1000d000) / 4] = v;
+    if (a == 0x1000d000 && (v & 0x100)) {
+      for (unsigned i = 0; i < dma[8] * 16; i += 8)
+        ee_write<uint64_t>(dma[4] + i,
+                           ee_read<uint64_t>(kSpr + ((dma[32] + i) & 0x3fff)));
+    }
+    return;
+  }
   if (a < kToSpr || a >= kToSpr + 0x100)
     return;
   g_dma[(a - kToSpr) / 4] = v;
@@ -69,8 +80,8 @@ struct Inputs {
     }
   }
 
-  void make(int i, uint32_t anim) {
-    const unsigned n = (i % 23 == 0) ? 0 : (1 + word() % 52);
+  void make(int i, uint32_t anim, bool local = false) {
+    const unsigned n = (!local && i % 23 == 0) ? 0 : (1 + word() % 52);
     ee_write(object + 0x24, cls);
     ee_write<uint8_t>(cls + 8, n);
     if (!n)
@@ -86,6 +97,15 @@ struct Inputs {
     ee_write(anim + 4, i % 3 == 0 ? 0.0f : (i % 3 == 1 ? 1.0f : weight()));
     key(frame1, n);
     key(frame2, n);
+    if (local) {
+      // The EE spins on the final nonzero doubleword of the bind pose
+      // and the low doubleword of each final key quadword.
+      ee_write(bind + n * 16 - 4, kSpr);
+      for (auto f : {frame1, frame2}) {
+        auto p = f + ee_read<uint16_t>(f + 6) * 16;
+        ee_write(p, ee_read<uint32_t>(p) | 1u);
+      }
+    }
     ee_write(anim + 0x18, frame1);
     ee_write(anim + 0x1c, (i & 8) ? frame1 : frame2);
     ee_write(anim + 0x10, (i & 2) ? layers : 0u);
@@ -121,7 +141,7 @@ struct Inputs {
 
 struct Memory {
   std::array<uint8_t, 0x4000> spr;
-  std::array<uint8_t, 0x50> dma;
+  std::array<uint8_t, 0x820> dma;
   void read(uint32_t tags) {
     std::memcpy(spr.data(), ee_ram_ptr(kSpr), spr.size());
     std::memcpy(dma.data(), ee_ram_ptr(tags - 16), dma.size());
@@ -149,33 +169,49 @@ struct ChainTransfer {
 };
 
 template <class G>
-int compare(EeInterpreter &ee, uint32_t entry, uint32_t tags) {
+int compare(EeInterpreter &ee, uint32_t entry, uint32_t tags,
+            bool local = false, bool capture = false) {
   Inputs gen;
   Memory before, actual, expected;
   int bad = 0;
   for (int i = 0; i < 4096; ++i) {
-    gen.make(i, object + G::kAnim);
+    gen.make(i, object + G::kAnim, local);
+    const uint32_t flags = (i & 15) | ((i << 2) & 0x300);
+    const uint32_t slot = tags + (capture ? (flags & 15) * 0x800 : 0);
     for (auto &b : before.dma)
       b = gen.word();
     for (auto &b : before.spr)
       b = gen.word();
-    before.write(tags);
-    moby::moby_pose_matrices_masked(
-        moby::Moby<G>(object), mask, tags,
-        [](uint32_t off, uint32_t from, uint32_t n) { to_spr(from, n, off); });
-    actual.read(tags);
-    before.write(tags);
-    {
+    before.write(slot);
+    if (capture)
+      moby::moby_pose_capture(
+          moby::Moby<G>(object), flags, tags,
+          [](uint32_t off, uint32_t from, uint32_t n) { to_spr(from, n, off); },
+          [](uint32_t to, uint32_t off, uint32_t n) {
+            std::memcpy(ee_ram_ptr(to), ee_ram_ptr(kSpr + off), n * 16);
+          });
+    else if (local)
+      moby::moby_pose_eval(moby::Moby<G>(object),
+                           [](uint32_t off, uint32_t from, uint32_t n) {
+                             to_spr(from, n, off);
+                           });
+    else
+      moby::moby_pose_matrices_masked(moby::Moby<G>(object), mask, tags,
+                                      [](uint32_t off, uint32_t from,
+                                         uint32_t n) { to_spr(from, n, off); });
+    actual.read(slot);
+    before.write(slot);
+    if (!local) {
       moby::moby_pose_matrices_masked(moby::Moby<G>(object), mask, tags,
                                       ChainTransfer{});
-      expected.read(tags);
+      expected.read(slot);
       if (expected.spr != actual.spr || expected.dma != actual.dma)
         return std::fprintf(stderr, "case %d DMA chain differs\n", i), 1;
-      before.write(tags);
+      before.write(slot);
     }
-    if (!ee.call(entry, {object, mask}))
+    if (!ee.call(entry, {object, capture ? flags : mask}))
       return std::fprintf(stderr, "%s\n", ee.error().c_str()), 2;
-    expected.read(tags);
+    expected.read(slot);
     if (actual.spr != expected.spr || actual.dma != expected.dma) {
       if (++bad <= 4) {
         for (unsigned j = 0; j < actual.spr.size(); ++j)
@@ -185,7 +221,7 @@ int compare(EeInterpreter &ee, uint32_t entry, uint32_t tags) {
             break;
           }
         if (actual.dma != expected.dma)
-          std::fprintf(stderr, "case %d tags differ\n", i);
+          std::fprintf(stderr, "case %d DMA output differs\n", i);
       }
     }
   }
@@ -205,7 +241,7 @@ int main(int argc, char **argv) {
         [](uint32_t off, uint32_t from, uint32_t n) { to_spr(from, n, off); });
     return ee_read<uint32_t>(object + 0x5004) != bind;
   }
-  if (argc != 3)
+  if (argc != 3 && argc != 4)
     return 2;
   std::ifstream f(argv[2], std::ios::binary);
   std::vector<char> image((std::istreambuf_iterator<char>(f)), {});
@@ -213,6 +249,32 @@ int main(int argc, char **argv) {
     return 2;
   std::memcpy(ee_ram_ptr(0x100000), image.data(), image.size());
   EeInterpreter ee;
+  if (argc == 4) {
+    if (std::string(argv[3]) == "capture") {
+      switch (std::atoi(argv[1])) {
+      case 1:
+        return compare<moby::Rac1>(ee, 0x251ce8, 0x18ecc0, true, true);
+      case 2:
+        return compare<moby::Rac2>(ee, 0x309e40, 0x1d1fc0, true, true);
+      case 3:
+        return compare<moby::Rac3>(ee, 0x43aaf8, 0x1f4bc0, true, true);
+      default:
+        return 2;
+      }
+    }
+    if (std::string(argv[3]) != "eval")
+      return 2;
+    switch (std::atoi(argv[1])) {
+    case 1:
+      return compare<moby::Rac1>(ee, 0x254b58, 0x196f00, true);
+    case 2:
+      return compare<moby::Rac2>(ee, 0x30cd20, 0x1da1c0, true);
+    case 3:
+      return compare<moby::Rac3>(ee, 0x43d9d8, 0x1fcdc0, true);
+    default:
+      return 2;
+    }
+  }
   switch (std::atoi(argv[1])) {
   case 1:
     return compare<moby::Rac1>(ee, 0x254108, 0x196f00);
