@@ -57,3 +57,7 @@ add_test(NAME moby_chains COMMAND chains_test)
 add_executable(masked_test masked_test.cpp)
 target_link_libraries(masked_test PRIVATE rac::moby)
 add_test(NAME moby_masked COMMAND masked_test)
+
+add_executable(retire_test retire_test.cpp)
+target_link_libraries(retire_test PRIVATE rac::moby)
+add_test(NAME moby_retire COMMAND retire_test)

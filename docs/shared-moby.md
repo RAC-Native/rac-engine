@@ -28,6 +28,7 @@ addresses; here it is one template on a description of the game (`layout.h`). It
 | `moby_pose_capture` | 251ce8 | 309e40 | 43aaf8 (EE test only) | - |
 | `moby_pose_blend` | 252990 | 30ab00 | 43b7d0 (EE test only) | - |
 | `moby_pose_matrices` | 2531e0 | 30b358 | 43c028 (EE test only) | - |
+| `moby_retire` | 24eb68 | 306250 | 436220 | - |
 | `place_by_matrix` | - | - | - | 58aed0 (58e0d8 jumps to it) |
 
 They are in every level's overlay at its own address: `tools/codegen/xmatch.py` or the folded levels' table gives the others.
@@ -161,3 +162,9 @@ The full matrix evaluator takes the caller's two saved quadwords and
 the count of joints requested. Run `masked_test <game> <image> matrices`
 to compare matrices, compact translations, the optional destination,
 the saved registers in the scratchpad and the halfword used by collision.
+
+Retirement marks the slot reserved or reusable after two frames. A layout
+provides the width and position of the reuse frame and whether dynamic
+slots release their pool allocation and detach their nodes first.
+Run `retire_test <game> <image>` to check the record, the callee sequence,
+the pool bounds and the original frame spills at the call boundary.

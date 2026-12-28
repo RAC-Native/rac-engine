@@ -22,6 +22,9 @@ struct Hooks {
 //   kGroups     a list a group, u16 mobys, the last with bit 15; kLastGroup its highest number
 //   kWalk       a walk through a group: +0 the place in the list, +4 u16 the moby, +8 its address
 struct Rac1 : Hooks {
+    using ReuseWord = uint64_t;
+    static constexpr uint32_t kReuseFrame = 0x38;  // 24ebb0
+    static constexpr bool kReclaimOnRetire = false;
     static constexpr bool kMarkEmptyTranslation = false;
     static constexpr int kGame = 1;
     static constexpr bool kRefreshSequenceRoot = false, kResetBlendTime = false;
@@ -36,6 +39,9 @@ struct Rac1 : Hooks {
     static constexpr bool kMirrorKept = true;  // flag 0x8000 turns row 1 of a matrix kept by flag 0x100 too
 };
 struct Rac2 : Hooks {
+    using ReuseWord = uint32_t;
+    static constexpr uint32_t kReuseFrame = 0xa0;  // 306298
+    static constexpr bool kReclaimOnRetire = false;
     static constexpr bool kMarkEmptyTranslation = false;
     static constexpr int kGame = 2;
     static constexpr bool kRefreshSequenceRoot = true, kResetBlendTime = false;
@@ -49,6 +55,8 @@ struct Rac2 : Hooks {
     static constexpr bool kMirrorKept = false;
 };
 struct Rac3 : Rac2 {
+    static constexpr uint32_t kAllocation = 0x68;  // 436250
+    static constexpr bool kReclaimOnRetire = true;  // 436250..4362b4
     static constexpr bool kMarkEmptyTranslation = true;  // 43b310, a packed zero becomes 1
     static constexpr int kGame = 3;
     static constexpr bool kResetBlendTime = true;
