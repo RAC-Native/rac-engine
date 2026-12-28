@@ -61,3 +61,7 @@ add_test(NAME moby_masked COMMAND masked_test)
 add_executable(retire_test retire_test.cpp)
 target_link_libraries(retire_test PRIVATE rac::moby)
 add_test(NAME moby_retire COMMAND retire_test)
+
+add_executable(init_test init_test.cpp)
+target_link_libraries(init_test PRIVATE rac::moby)
+add_test(NAME moby_init COMMAND init_test)
