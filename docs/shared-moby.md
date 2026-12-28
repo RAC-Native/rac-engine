@@ -27,6 +27,7 @@ addresses; here it is one template on a description of the game (`layout.h`). It
 | `moby_pose_eval` | 254b58 | 30cd20 | 43d9d8 (EE test only) | - |
 | `moby_pose_capture` | 251ce8 | 309e40 | 43aaf8 (EE test only) | - |
 | `moby_pose_blend` | 252990 | 30ab00 | 43b7d0 (EE test only) | - |
+| `moby_pose_matrices` | 2531e0 | 30b358 | 43c028 (EE test only) | - |
 | `place_by_matrix` | - | - | - | 58aed0 (58e0d8 jumps to it) |
 
 They are in every level's overlay at its own address: `tools/codegen/xmatch.py` or the folded levels' table gives the others.
@@ -155,3 +156,8 @@ Layer blending maps the selected joints to a compact palette of rotations,
 scales and translations. The source keys can also name unselected joints.
 Run `masked_test <game> <image> blend` to compare the scratchpad, packed
 layer and guard bytes.
+
+The full matrix evaluator takes the caller's two saved quadwords and
+the count of joints requested. Run `masked_test <game> <image> matrices`
+to compare matrices, compact translations, the optional destination,
+the saved registers in the scratchpad and the halfword used by collision.

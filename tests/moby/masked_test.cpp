@@ -1,3 +1,4 @@
+#include <rac/moby/matrices.h>
 #include <rac/moby/blend.h>
 #include <rac/moby/capture.h>
 #include <rac/moby/layout.h>
@@ -286,6 +287,60 @@ int compare_blend(EeInterpreter &ee, uint32_t entry, bool discard = false) {
   return bad != 0;
 }
 } // namespace
+namespace {
+template <class G> int compare_matrices(EeInterpreter &ee, uint32_t entry) {
+  Inputs gen;
+  Memory before, actual, expected;
+  int bad = 0;
+  constexpr uint32_t slot = object + 0x8000;
+  for (int i = 0; i < 4096; ++i) {
+    gen.make(i, object + G::kAnim, true);
+    const auto joints = ee_read<uint8_t>(cls + 8);
+    const unsigned n = (i & 16) ? joints : 1 + gen.word() % joints;
+    for (unsigned j = 0; j < n; ++j)
+      ee_write(bind + 16 * j + 12, kSpr + gen.word() % (j + 1) * 64);
+    const int32_t out = (i % 5 == 1) ? -1 : (i % 5 == 2 ? 0 : int32_t(slot));
+    for (auto &b : before.dma)
+      b = gen.word();
+    for (auto &b : before.spr)
+      b = gen.word();
+    before.write(slot);
+    uint64_t saved[4]{};
+    for (auto &word : saved)
+      word = (uint64_t(gen.word()) << 32) | gen.word();
+    ee.cpu().gpr[24].lo = saved[0];
+    ee.cpu().gpr[24].hi = saved[1];
+    ee.cpu().gpr[25].lo = saved[2];
+    ee.cpu().gpr[25].hi = saved[3];
+    auto next = moby::moby_pose_matrices(
+        moby::Moby<G>(object), n, out, saved,
+        [](uint32_t off, uint32_t from, uint32_t n) { to_spr(from, n, off); });
+    actual.read(slot);
+    before.write(slot);
+    if (!ee.call(entry, {object, n, uint32_t(out)}))
+      return std::fprintf(stderr, "%s\n", ee.error().c_str()), 2;
+    expected.read(slot);
+    if (actual.spr != expected.spr || actual.dma != expected.dma ||
+        next != ee.cpu().r32(7)) {
+      if (++bad < 5) {
+        for (size_t j = 0; j < actual.spr.size(); ++j)
+          if (actual.spr[j] != expected.spr[j]) {
+            std::fprintf(stderr, "case %d SPR+%zx differs (%x vs %x)\n", i, j,
+                         actual.spr[j], expected.spr[j]);
+            break;
+          }
+        if (actual.dma != expected.dma)
+          std::fprintf(stderr, "case %d destination differs\n", i);
+        if (next != ee.cpu().r32(7))
+          std::fprintf(stderr, "case %d a3 differs (%x vs %x)\n", i, next,
+                       ee.cpu().r32(7));
+      }
+    }
+  }
+  std::printf("%06x: %d of 4096 differ\n", entry, bad);
+  return bad != 0;
+}
+} // namespace
 int main(int argc, char **argv) {
   init_memory();
   ps2fpu::enter_ee_rounding();
@@ -314,6 +369,18 @@ int main(int argc, char **argv) {
     case 3:
       if (int rc = compare_blend(ee, 0x43b7d0)) return rc;
       return compare_blend(ee, 0x43b7d0, true);
+    default:
+      return 2;
+    }
+  }
+  if (argc == 4 && std::string(argv[3]) == "matrices") {
+    switch (std::atoi(argv[1])) {
+    case 1:
+      return compare_matrices<moby::Rac1>(ee, 0x2531e0);
+    case 2:
+      return compare_matrices<moby::Rac2>(ee, 0x30b358);
+    case 3:
+      return compare_matrices<moby::Rac3>(ee, 0x43c028);
     default:
       return 2;
     }
