@@ -119,3 +119,9 @@ the same frame selector. Only the third layout clears the elapsed word.
 The two later layouts also refresh the root from the selected sequence.
 Run `selection_test <game> <image>` to cover clamping, empty sequences,
 saved poses and the nested frame selection.
+
+Joint chains use a single mask, evaluated once per request. The terminal joints
+select either full matrices (253fa0 / 30c158 / 43ce28) or the translations
+alone (253e48 / 30c000 / 43ccd0). The game supplies its level's mask and
+the masked pose evaluator. Run `chains_test <game> <image>` to check the
+mask at the call boundary and the output with a known scratchpad.

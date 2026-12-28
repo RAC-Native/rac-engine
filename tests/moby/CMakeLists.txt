@@ -49,3 +49,7 @@ add_test(NAME moby_record COMMAND record_test)
 add_executable(selection_test selection_test.cpp)
 target_link_libraries(selection_test PRIVATE rac::moby)
 add_test(NAME moby_selection COMMAND selection_test)
+
+add_executable(chains_test chains_test.cpp)
+target_link_libraries(chains_test PRIVATE rac::moby)
+add_test(NAME moby_chains COMMAND chains_test)
