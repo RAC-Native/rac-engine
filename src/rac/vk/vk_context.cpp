@@ -291,7 +291,7 @@ bool fail(InitFailure why, std::string text) {
 
 // orig: (host) testing: <PREFIX>VK_FAIL=<word>[,<word>...] holds `word` (fake failures, the games' docs/vulkan.md#when-vulkan-cannot-start):
 // loader (no loader), check (every device fails the check), first (the best-scored device fails it), lost (a lost device at
-// the 120th frame), refused (every submit refused from the 120th frame on); crash is the safety net's (rac/vk/vk_safety.cpp)
+// the 120th frame), refused (every submit refused from the 120th frame on)
 bool fake_failure(const char* word) {
     const char* e = std::getenv(RAC_ENV("VK_FAIL"));
     if (e == nullptr) return false;

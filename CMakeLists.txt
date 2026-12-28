@@ -49,7 +49,7 @@ rac_engine_check_game()
 rac_engine_write_config()
 
 # One directory per module, include as <rac/<module>/...>, target rac::<module>. Dependencies point downwards only.
-# core (env.h) and pad have code since stage A0 (DESIGN.md section 8); audio, platform, io and vk_safety since A1;
+# core (env.h) and pad have code since stage A0 (DESIGN.md section 8); audio, platform and io since A1;
 # profiler, jobs and vk since A2; verify since A3; the others are still empty. The game's own targets used: glad, glfw
 # (profiler), volk, glfw, imgui (vk), m3 (script).
 set(RAC_ENGINE_MODULES
@@ -65,7 +65,6 @@ set(RAC_ENGINE_MODULES
     profiler_view  # (opt-in: the Profiler tab with Dear ImGui)
     look      # the modern renderer's look: the occlusion, the sun's rays, the light files, the lights and materials (docs/graphics.md; opt-in, below)
     jobs      # stage A2
-    vk_safety # stage A1 (the Vulkan safety net; in src/rac/vk)
     vk        # stage A2 (the device context)
     vk_gpu_device # rac::gpu::Device on Vulkan on the game's own device (in src/rac/vk/gpu_device; opt-in, below)
     d3d12_gpu_device # rac::gpu::Device on Direct3D 12 on the game's own device (in src/rac/d3d12; Windows, opt-in, below)
@@ -122,8 +121,7 @@ set(RAC_ENGINE_NEEDS_borrow platform io games formats content)
 set(RAC_ENGINE_NEEDS_profiler platform)
 set(RAC_ENGINE_NEEDS_jobs profiler)
 set(RAC_ENGINE_NEEDS_profiler_view profiler platform)  # (and the game's imgui target)
-set(RAC_ENGINE_NEEDS_vk_safety platform)
-set(RAC_ENGINE_NEEDS_vk profiler vk_safety)
+set(RAC_ENGINE_NEEDS_vk profiler platform)
 set(RAC_ENGINE_NEEDS_verify platform)
 list(APPEND RAC_ENGINE_OPT_IN_MODULES kept)
 set(RAC_ENGINE_NEEDS_kept platform)
@@ -163,9 +161,7 @@ set(RAC_ENGINE_NEEDS_content platform)  # (cook_tools: run_quiet, python_program
 rac_engine_choose_modules(RAC_ENGINE_CHOSEN)
 rac_engine_check_float_options(${RAC_ENGINE_CHOSEN})
 foreach(_rac_m IN LISTS RAC_ENGINE_CHOSEN)
-    if(_rac_m STREQUAL "vk_safety")
-        add_subdirectory(src/rac/vk/safety)
-    elseif(_rac_m STREQUAL "profiler_view")
+    if(_rac_m STREQUAL "profiler_view")
         add_subdirectory(src/rac/profiler/view)
     elseif(_rac_m STREQUAL "vk_gpu_device")
         add_subdirectory(src/rac/vk/gpu_device)

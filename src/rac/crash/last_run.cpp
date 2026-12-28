@@ -39,7 +39,7 @@ LastRun last_run() {
     const std::filesystem::path config = platform::config_dir();
     if (config.empty()) return LastRun::kClosed;
     std::error_code ec;
-    // (the Vulkan safety net's markers, rac/vk/vk_safety.h: they stayed until the Renderer row was chosen again, so an old one says nothing)
+    // (the markers of the Vulkan safety net, gone since: they stayed until the Renderer row was chosen again, so an old one says nothing)
     for (const char* old : {"vk_start_pending", "vk_failed"}) std::filesystem::remove(config / old, ec);
 
     LastRun last = LastRun::kClosed;

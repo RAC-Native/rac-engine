@@ -27,7 +27,7 @@ set(RAC_KNOB_WIN32_THREAD_LIST 1)
 set(RAC_KNOB_VK_RAY_TRACING 0)
 set(RAC_KNOB_VK_GLFW 0)
 set(RAC_KNOB_VK_IMGUI 0)
-set(RAC_GAME_MODULES core platform profiler vk_safety vk)
+set(RAC_GAME_MODULES core platform profiler vk)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../.. engine)
 
 enable_testing()
