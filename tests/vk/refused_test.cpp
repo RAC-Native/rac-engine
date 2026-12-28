@@ -2,7 +2,6 @@
 // hook, and nothing waits for ever, presents or submits after it. The refusal is made here: volk's vkQueueSubmit replaced.
 //   refused_test <where: none|frame|part|flush|upload|upload_waited|read|timed> <once|always> <headless|window>
 #include <rac/vk/vk_context.h>
-#include <rac/vk/vk_safety.h>
 
 #include <cstdio>
 #include <cstdlib>

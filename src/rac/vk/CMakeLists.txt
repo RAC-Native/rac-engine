@@ -1,5 +1,4 @@
 # src/rac/vk: Vulkan.
-# Stage A1: the renderer's safety net, rac/vk/vk_safety.{h,cpp}: the module vk_safety (safety/CMakeLists.txt), which rac::vk links.
 # Stage A2: the device context, rac/vk/vk_context.{h,cpp} (namespace rac::vk), from rac3-native-game 1805d9d (what rac1's has beyond it:
 # docs/compat.md). Env (RAC_ENV): VK_FAIL, VK_VALIDATION (1 the layer; testing: 2 its errors by where they come from, 3 and two hazards
 # planted), VK_DEPTH_DRAW (testing: 1 a depth is never blitted, always drawn), VK_BEGIN_BARRIER, VK_PIPELINE_CACHE, VK_NO_PRESENT_WAIT, PERF_WORLD_DYN, PERF_VK_STATE_CACHE, PERF_COPY_BARRIERS, PERF_READ_STAGE,
@@ -82,4 +81,4 @@ if(WIN32 AND RAC_KNOB_VK_D3D12)
 else()
     list(APPEND _rac_vk_sources vk_backend.cpp)
 endif()
-rac_engine_add_module(vk SOURCES ${_rac_vk_sources} PRIVATE_DEPS rac::core rac::profiler ${_rac_vk_private} DEPS rac::vk_safety rac::platform volk)
+rac_engine_add_module(vk SOURCES ${_rac_vk_sources} PRIVATE_DEPS rac::core rac::profiler ${_rac_vk_private} DEPS rac::platform volk)

@@ -7,6 +7,9 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 
 ## Next
 
+- **vk_safety** is gone (the markers that sent every start to OpenGL after a bad one): RAC1 and RAC3 ask with `safe_start` instead since 0.1.32.
+  A game that still names `vk_safety` in `RAC_GAME_MODULES` takes the name out; `vk` no longer brings it. `<PREFIX>VK_MARKERS` and
+  `<PREFIX>VK_FAIL=crash` went with it.
 - **safe_start**: the question's keys are no longer undone. Up is the first choice and Down the second (each was "the other one": told twice, or by
   a stick at its threshold, it went back), and the mouse selects a choice when it comes onto it, not at each movement while it rests there.
 

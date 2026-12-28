@@ -100,7 +100,7 @@ int main(int argc, char** argv) {
 A game that did not end properly asks one question at its next start, before its own window: start normally, or in safe mode
 (OpenGL, 4:3, a low resolution, no added effect, for that start only). It never changes the renderer by itself.
 
-It replaces `vk_safety`, which sent every start to OpenGL once a start on Vulkan or Direct3D 12 had not reached its 600th frame, until
+It replaced `vk_safety`, which sent every start to OpenGL once a start on Vulkan or Direct3D 12 had not reached its 600th frame, until
 the player chose the renderer again.
 
 **How the last run ended** is `last_run()`. Each run keeps a small locked file, `<settings folder>/running/<time>-<pid>.run`, with a word in

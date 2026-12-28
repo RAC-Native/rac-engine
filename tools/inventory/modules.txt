@@ -6,7 +6,6 @@ jobs            src/jobs                                        src/jobs
 profiler        src/profiler                                    src/profiler
 sample_prof     src/host/sample_prof.cpp,src/host/sample_prof.h src/_devtools/sample_prof.cpp,src/_devtools/sample_prof.h
 vk_context      runtime/vk                                      runtime/vk
-vk_safety       src/host/vk_safety.cpp,src/host/vk_safety.h     src/host/vk_safety.cpp,src/host/vk_safety.h
 pad_hw          src/host/dualsense.cpp,src/host/dualsense.h,src/host/rumble.cpp,src/host/rumble.h src/host/dualsense.cpp,src/host/dualsense.h,src/host/rumble.cpp,src/host/rumble.h
 audio_limiter   src/host/audio_limiter.h                        src/host/audio_limiter.h
 audio_out       src/host/audio_out.cpp                          src/host/audio_out.cpp,src/host/audio_out.h

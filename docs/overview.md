@@ -61,7 +61,7 @@ point downwards only; `core` is every module's.
 | `pad` | rumble, the DualSense's output report and Bluetooth input (`net` adds the players' light bars) | | yes | | yes | |
 | `profiler` | the frame profiler, the sampling profiler, the stall dump, with the game's zones | | yes | yes | yes | |
 | `jobs` | the job pool | | yes | | yes | |
-| `vk_safety`, `vk` | the Vulkan safety net (fall back to OpenGL after a failed run), superseded by `safe_start` ([crash-reports.md](crash-reports.md)) and removed once RAC1 and RAC3 have moved; the Vulkan device context (instance, device, swapchain, frames, GPU choice), optionally with Direct3D 12 beside it on Windows ([d3d12.md](d3d12.md)) | | yes | | yes | |
+| `vk` | the Vulkan device context (instance, device, swapchain, frames, GPU choice), optionally with Direct3D 12 beside it on Windows ([d3d12.md](d3d12.md)) | | yes | | yes | |
 | `vk_gpu_device`, `mtl`, `d3d12_gpu_device` | `rac::gpu::Device` (the GPU device facade, [gpu-device.md](gpu-device.md)) on Vulkan, on Metal and on Direct3D 12 ([d3d12.md](d3d12.md), section 6) | yes | | optional | | |
 | `gx2` | the same on the Wii U's GX2, for the native world renderer ([gpu-device.md](gpu-device.md), section 6d) | yes | its Wii U port | | | |
 | `verify` | the behaviour trace's file, the bridge guard's core | | yes | | yes | |
@@ -99,7 +99,7 @@ no emulated memory and no recompiled code in any game.
 
 - **The games draw their own frames today.** rac1's MRP (`src/game/render/`), rac2's and rac3's MRPs read the game's PS2
   draw lists and draw them with modern GPU code on OpenGL, Vulkan or Metal. The engine gives them the **Vulkan device**
-  (`vk`), the **safety net** (`vk_safety`) and, for rac2, the **GPU device facade** (`rac::gpu::Device`, Vulkan or Metal).
+  (`vk`) and, for rac2, the **GPU device facade** (`rac::gpu::Device`, Vulkan or Metal).
 - **The GS** (the PS2's graphics chip): rac1 and rac3 keep a replica as the faithful reference, in `ps2`'s `gs_emu` forms;
   rac2 draws through the engine's `gs` and `gs_gpu` (the replica's work on the GPU, [gs.md](gs.md) section 10).
 - **Next**: `rac::scene`, the shared native scene renderer (world, objects, sky, shadows, effects, UI), fed by host data

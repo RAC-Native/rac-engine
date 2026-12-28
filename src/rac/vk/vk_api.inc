@@ -29,8 +29,8 @@ std::string device_name();
 void set_gpu_choice(const std::string& name, const std::string& uuid);
 // The host's hook called once when nothing more can be drawn, with where it was seen: the device is lost (VK_ERROR_DEVICE_LOST), or
 // the driver refused a submit twice, out of memory ("refused: " before the place; Vulkan only). The calls below stay safe after it and
-// none waits for ever, but the picture stays as it was: the host notes it for the next start (vk_safety::device_lost) or closes the
-// game with a message. It is called from inside the call that failed: set a flag there, and close in the main loop
+// none waits for ever, but the picture stays as it was: the host closes the game with a
+// message (rac::crash). It is called from inside the call that failed: set a flag there, and close in the main loop
 void set_device_lost_hook(void (*fn)(const char* where));
 void shutdown();
 bool is_active();
