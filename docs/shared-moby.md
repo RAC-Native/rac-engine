@@ -18,6 +18,10 @@ addresses; here it is one template on a description of the game (`layout.h`). It
 | `moby_set_color_hi` | 2502f0 | 307ec8 | 438908 | - |
 | `moby_get_color_hi` | 250320 | 307ef8 | 438938 | - |
 | `palette_blend` | 250350 | 307f28 | 438968 | - |
+| `moby_chain_world_one` | 24f728 | 3072f0 | 437600 | - |
+| `moby_chain_point` | 24f7c8 | 307390 | 437698 | - |
+| `moby_joint_positions` | 24f850 | 307418 | 437780 | - |
+| `moby_chain_world` | 24f8f0 | 3074b8 | 437818 | - |
 | `moby_anim_time` | 24edc8 | 306448 | - | - |
 | `moby_sphere_gap` | 250430 | L8 31f288 | L18 44aa78 (EE) | - |
 | `moby_anim_frames` | 24ebc0 | 3062a8 | 436350 | - |
@@ -193,3 +197,9 @@ The signed sphere separation uses the first vector of each object.
 `gap_test <game> <image>` checks the same address twice as well as two
 different objects, including the vector flags, Q and the accumulator.
 The reference images are levels 0, 8 and 18, respectively.
+
+`world_test <game> <image>` supplies local joints at the pose call and
+runs the original transforms. The single matrix scales before rotation.
+The list takes the basis first and scales after rotation. The third
+layout adds the position inline. The test compares the output, the
+input buffers and the stack, including the temporary basis or joint.

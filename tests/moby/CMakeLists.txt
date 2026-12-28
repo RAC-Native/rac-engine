@@ -77,3 +77,7 @@ add_test(NAME moby_anim_time COMMAND anim_time_test)
 add_executable(gap_test gap_test.cpp)
 target_link_libraries(gap_test PRIVATE rac::moby)
 add_test(NAME moby_sphere_gap COMMAND gap_test)
+
+add_executable(world_test world_test.cpp)
+target_link_libraries(world_test PRIVATE rac::moby)
+add_test(NAME moby_world COMMAND world_test)
