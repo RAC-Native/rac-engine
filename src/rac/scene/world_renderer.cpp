@@ -448,6 +448,7 @@ bool WorldRenderer::draw(const View& view, const DrawList& list, const std::func
         b.buffers[0] = terrain ? r.terrain : still ? r.still_vertices : r.vertices;
         k.depth_test = depth_test_of(view);
         k.depth_write = !mixed && !fringe && !(adds && !a.hides);
+        if (view.preserve_alpha) k.write_mask = 0x7;
         k.cull = a.two_sided ? 0 : back;
         if (adds) k.blend = 1, k.src = 1, k.dst = 1, k.src_a = 0, k.dst_a = 1;
         else if (blend) mix_by_alpha(k, view);
