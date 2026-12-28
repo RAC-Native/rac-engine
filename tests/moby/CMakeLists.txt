@@ -81,3 +81,11 @@ add_test(NAME moby_sphere_gap COMMAND gap_test)
 add_executable(world_test world_test.cpp)
 target_link_libraries(world_test PRIVATE rac::moby)
 add_test(NAME moby_world COMMAND world_test)
+
+add_executable(flag_test flag_test.cpp)
+target_link_libraries(flag_test PRIVATE rac::moby)
+add_test(NAME moby_coll_flag8 COMMAND flag_test)
+
+add_executable(lookup_test lookup_test.cpp)
+target_link_libraries(lookup_test PRIVATE rac::moby)
+add_test(NAME moby_take_hit COMMAND lookup_test)
