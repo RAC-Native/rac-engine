@@ -28,6 +28,8 @@ addresses; here it is one template on a description of the game (`layout.h`). It
 | `moby_pose_capture` | 251ce8 | 309e40 | 43aaf8 (EE test only) | - |
 | `moby_pose_blend` | 252990 | 30ab00 | 43b7d0 (EE test only) | - |
 | `moby_pose_matrices` | 2531e0 | 30b358 | 43c028 (EE test only) | - |
+| `moby_free_slots_count` | 24e7a8 | 305e58 | 435de0 | - |
+| `moby_spawn` | 24e838 | 305ee8 | 435e70 | - |
 | `moby_init` | 24e930 | 305fe0 | 435f98 | - |
 | `moby_retire` | 24eb68 | 306250 | 436220 | - |
 | `place_by_matrix` | - | - | - | 58aed0 (58e0d8 jumps to it) |
@@ -175,3 +177,9 @@ require an ID match and supply a fallback update. Whole-record clearing
 and the pose key go through the host when it mirrors fields outside RAM.
 `init_test <game> <image>` checks the record at the frame selector and on
 return, including absent models, mismatched IDs and optional sequences.
+
+The slot scan respects the reuse deadline, including equality. Counting
+treats the tail after a reusable end marker as available. Spawning claims
+one slot, advances its marker when needed and clears its private variables.
+`spawn_test <game> <image>` checks both scans with empty, full and sparse
+lists, delayed reuse, allocation failure and both kinds of private storage.

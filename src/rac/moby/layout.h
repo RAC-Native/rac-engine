@@ -22,6 +22,7 @@ struct Hooks {
 //   kGroups     a list a group, u16 mobys, the last with bit 15; kLastGroup its highest number
 //   kWalk       a walk through a group: +0 the place in the list, +4 u16 the moby, +8 its address
 struct Rac1 : Hooks {
+    static constexpr uint32_t kVariables = 0x78, kFixedBytes = 0x80;  // 24e8d8
     static constexpr bool kValidateClassId = false, kInheritClassFlags = false;  // 24ea04
     static constexpr uint32_t kClassData = 0x90, kAttachments = 0x84;  // 24ea7c
     using ReuseWord = uint64_t;
@@ -41,6 +42,7 @@ struct Rac1 : Hooks {
     static constexpr bool kMirrorKept = true;  // flag 0x8000 turns row 1 of a matrix kept by flag 0x100 too
 };
 struct Rac2 : Hooks {
+    static constexpr uint32_t kVariables = 0x68, kFixedBytes = 0x80;  // 305f88
     static constexpr bool kValidateClassId = true, kInheritClassFlags = false;  // 3060a4
     static constexpr uint32_t kClassData = 0x78, kAttachments = 0x70;  // 306174
     using ReuseWord = uint32_t;
@@ -59,6 +61,7 @@ struct Rac2 : Hooks {
     static constexpr bool kMirrorKept = false;
 };
 struct Rac3 : Rac2 {
+    static constexpr uint32_t kFixedBytes = 0;  // 435edc: allocation size supplied by the caller
     static constexpr bool kInheritClassFlags = true;  // 436200
     static constexpr uint32_t kAllocation = 0x68;  // 436250
     static constexpr bool kReclaimOnRetire = true;  // 436250..4362b4
