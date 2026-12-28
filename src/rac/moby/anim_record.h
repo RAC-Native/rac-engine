@@ -10,6 +10,11 @@ class AnimationRecord {
   public:
     explicit AnimationRecord(uint32_t address) : ea_(address) {}
     uint32_t address() const { return ea_; }
+    auto count() const { return Ref<uint16_t>(ea_ + 2); }
+    auto indices() const { return Ref<uint32_t>(ea_ + 0x0c); }
+    auto output() const { return Ref<uint32_t>(ea_ + 0x10); }
+    auto class_record() const { return Ref<uint32_t>(ea_ + 0x14); }
+    auto frame(unsigned i) const { return Ref<uint32_t>(ea_ + 0x38 + 4 * i); }
     auto key(unsigned i) const { return Ref<uint8_t>(ea_ + 0x20 + i); }
     auto sequence(unsigned i) const { return Ref<uint8_t>(ea_ + 0x22 + i); }
     auto time() const { return Ref<float>(ea_ + 0x24); }

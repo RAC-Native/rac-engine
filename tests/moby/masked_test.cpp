@@ -1,3 +1,4 @@
+#include <rac/moby/blend.h>
 #include <rac/moby/capture.h>
 #include <rac/moby/layout.h>
 #include <rac/moby/masked.h>
@@ -14,6 +15,7 @@
 
 namespace RAC_PS2_NS {
 namespace {
+uint32_t g_stores;
 uint32_t g_dma[0x100 / 4];
 constexpr uint32_t kSpr = 0x70000000u, kToSpr = 0x1000d400u;
 void to_spr(uint32_t from, uint32_t qwc, uint32_t &at) {
@@ -23,12 +25,12 @@ void to_spr(uint32_t from, uint32_t qwc, uint32_t &at) {
 } // namespace
 std::string disc_boot_elf_path() { return {}; }
 uint32_t hw_read32(uint32_t) { return 0; } // (every transfer is over)
-void hw_write32(uint32_t a, uint32_t v) { // the one channel these routines use:
-                                          // memory to the scratchpad
+void hw_write32(uint32_t a, uint32_t v) {
   if (a >= 0x1000d000 && a < 0x1000d100) {
     static uint32_t dma[64];
     dma[(a - 0x1000d000) / 4] = v;
     if (a == 0x1000d000 && (v & 0x100)) {
+      ++g_stores;
       for (unsigned i = 0; i < dma[8] * 16; i += 8)
         ee_write<uint64_t>(dma[4] + i,
                            ee_read<uint64_t>(kSpr + ((dma[32] + i) & 0x3fff)));
@@ -230,6 +232,60 @@ int compare(EeInterpreter &ee, uint32_t entry, uint32_t tags,
 }
 } // namespace
 
+namespace {
+int compare_blend(EeInterpreter &ee, uint32_t entry, bool discard = false) {
+  Inputs gen;
+  Memory before, actual, expected;
+  int bad = 0;
+  constexpr uint32_t slot = object + 0x8000, ids = object + 0x6000;
+  for (int i = 0; i < 4096; ++i) {
+    gen.make(i, object + 0x20, true);
+    const auto joints = ee_read<uint8_t>(cls + 8);
+    const unsigned n = 1 + gen.word() % std::min<unsigned>(joints, 40);
+    unsigned start = gen.word() % joints;
+    for (unsigned j = 0; j < n; ++j)
+      ee_write<uint8_t>(ids + j, (j + start) % joints);
+    ee_write<uint16_t>(object + 2, n);
+    ee_write(object + 12, ids);
+    ee_write(object + 16, discard ? 0u : slot);
+    ee_write(object + 20, cls);
+    ee_write(object + 36, i % 3 == 0 ? 0.0f : gen.weight());
+    for (auto &b : before.dma)
+      b = gen.word();
+    for (auto &b : before.spr)
+      b = gen.word();
+    before.write(slot);
+    moby::moby_pose_blend(
+        moby::AnimationRecord(object),
+        [](uint32_t off, uint32_t from, uint32_t n) { to_spr(from, n, off); },
+        [](uint32_t to, uint32_t off, uint32_t n) {
+          if (to == 0) return; // the store hook can discard the DMA at 43bee0
+          std::memcpy(ee_ram_ptr(to), ee_ram_ptr(kSpr + off), n * 16);
+        });
+    actual.read(slot);
+    before.write(slot);
+    g_stores = 0;
+    if (!ee.call(entry, {object}))
+      return std::fprintf(stderr, "%s\n", ee.error().c_str()), 2;
+    if (g_stores != unsigned(!discard))
+      return std::fprintf(stderr, "case %d DMA count differs\n",i),1;
+    expected.read(slot);
+    if (actual.spr != expected.spr || actual.dma != expected.dma) {
+      if (++bad < 5) {
+        for (size_t j = 0; j < actual.spr.size(); ++j)
+          if (actual.spr[j] != expected.spr[j]) {
+            std::fprintf(stderr, "case %d SPR+%zx differs\n", i, j);
+            break;
+          }
+        if (actual.dma != expected.dma)
+          std::fprintf(stderr, "case %d destination differs\n", i);
+      }
+    }
+  }
+  std::printf("%06x: %d of 4096 differ\n", entry, bad);
+  return bad != 0;
+}
+} // namespace
 int main(int argc, char **argv) {
   init_memory();
   ps2fpu::enter_ee_rounding();
@@ -249,6 +305,19 @@ int main(int argc, char **argv) {
     return 2;
   std::memcpy(ee_ram_ptr(0x100000), image.data(), image.size());
   EeInterpreter ee;
+  if (argc == 4 && std::string(argv[3]) == "blend") {
+    switch (std::atoi(argv[1])) {
+    case 1:
+      return compare_blend(ee, 0x252990);
+    case 2:
+      return compare_blend(ee, 0x30ab00);
+    case 3:
+      if (int rc = compare_blend(ee, 0x43b7d0)) return rc;
+      return compare_blend(ee, 0x43b7d0, true);
+    default:
+      return 2;
+    }
+  }
   if (argc == 4) {
     if (std::string(argv[3]) == "capture") {
       switch (std::atoi(argv[1])) {
