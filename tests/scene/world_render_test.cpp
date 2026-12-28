@@ -9,8 +9,10 @@
 #include <rac/scene/ui_renderer.h>
 #include <rac/scene/sky_renderer.h>
 #include <rac/scene/world_renderer.h>
+#include <rac/scene/world_steps.h>
 
 #include "../gpu_vk/headless.h"
+#include "made_level.h"
 
 #include <chrono>
 #include <cmath>
@@ -20,6 +22,7 @@
 #include <iterator>
 
 using namespace rac::scene;
+using namespace made;
 namespace gpu = rac::gpu;
 
 namespace {
@@ -32,65 +35,9 @@ std::vector<char> file(const std::string& p) {
     std::ifstream f(p, std::ios::binary);
     return {std::istreambuf_iterator<char>(f), {}};
 }
-constexpr gpu::ShaderId kLitFirst = 80, kCastFirst = 96, kCutFirst = 112;
+constexpr gpu::ShaderId kLitFirst = 80, kCastFirst = 96, kCutFirst = 112, kShineFirst = 120;
 constexpr std::uint32_t W = 160, H = 90;
 constexpr float kAspect = static_cast<float>(W) / static_cast<float>(H);
-constexpr std::uint32_t kWhite = 0x80808080u, kRed = 0x80000080u, kGreen = 0x80008000u, kBlue = 0x80800000u;
-
-struct Made {
-    std::vector<WorldClass> classes;
-    std::vector<WorldInstance> instances;
-    std::vector<Placement> places;
-    std::vector<Box> boxes;
-    std::vector<Vertex> vertices;
-    std::vector<TerrainVertex> terrain;
-    std::vector<StandIn> stand_ins;
-    std::vector<std::uint32_t> indices, colours;
-    std::vector<Range> ranges;
-    std::vector<Mesh> meshes;
-    std::uint32_t generation = 1;
-    WorldLevel level() const { return {classes, instances, places, boxes, generation}; }
-
-    // A square of side 2 half, facing the view (z its depth); in `layer`, its morph moving it by `by`
-    Mesh::Span quad(float half, std::uint32_t layer, Surface s, Vec3 by = {}, Vec3 at = {}) {
-        const auto v0 = static_cast<std::int32_t>(vertices.size());
-        const auto i0 = static_cast<std::uint32_t>(indices.size());
-        for (int i = 0; i < 4; ++i) {
-            Vertex v;
-            v.pos = {at.x + ((i & 1) ? half : -half), at.y + ((i & 2) ? half : -half), at.z};
-            v.morph = by;
-            v.u = (i & 1) ? 1.0f : 0.0f, v.v = (i & 2) ? 1.0f : 0.0f;
-            v.colours = vertex_colours(0, 1, 1);
-            v.layer = layer;
-            vertices.push_back(v);
-        }
-        for (std::uint32_t k : {0u, 1u, 3u, 0u, 3u, 2u}) indices.push_back(k);
-        ranges.push_back({i0, 6, v0, 0, s, true});
-        return {static_cast<std::uint32_t>(ranges.size()) - 1, 1};
-    }
-    WorldClass& add_class(WorldKind k, const Mesh& m) {
-        WorldClass c;
-        c.kind = k;
-        c.first_instance = static_cast<std::uint32_t>(instances.size());
-        c.mesh = static_cast<std::uint32_t>(meshes.size());
-        c.lod[0] = 20, c.lod[1] = 40, c.lod[2] = 80;
-        for (int i = 0; i < 8; ++i) c.box.corner[i] = {(i & 1) ? 1.0f : -1.0f, (i & 2) ? 1.0f : -1.0f, (i & 4) ? 0.1f : -0.1f};
-        meshes.push_back(m);
-        return classes.emplace_back(c);
-    }
-    void add(Vec3 at, std::uint32_t own, std::uint32_t far) {
-        ++classes.back().instance_count;
-        Placement p;
-        p.pos = at;
-        places.push_back(p);
-        WorldInstance in;
-        in.bounds = {at, 1.5f};
-        in.distance = 200;
-        in.colours = static_cast<std::uint32_t>(colours.size());
-        colours.push_back(own), colours.push_back(far);
-        instances.push_back(in);
-    }
-};
 
 struct Bench {
     gpu::Device& dev;
@@ -99,6 +46,8 @@ struct Bench {
     std::uint32_t w, h;
     int at = 0;
     SunLight sun;  // (frame, objects: handed to the renderer when it is on)
+    bool apart = false;  // (frame: worked out before its slot is waited for, as on another thread)
+    bool near_first = false;  // (frame)
     const gpu::Image* cascades = nullptr;
     std::vector<PointLight> points;
     std::vector<Glow> glows;
@@ -124,7 +73,12 @@ struct Bench {
     // The view's picture, on the next slot
     void frame(WorldRenderer& r, const WorldLevel& level, const View& v, std::span<const Relit> relit = {}, bool read = true, const Wind& wind = {}, std::span<const Moved> moved = {}) {
         static DrawList list;
+        static std::vector<std::uint32_t> seen;
+        seen.clear();
+        if (apart) r.change(relit, wind, moved), relit = {}, moved = {};
         cull_world(level, v, list);
+        if (near_first) r.near_first(v, list);
+        if (apart) r.prepare(v, list, seen);
         dev.wait_slot(at);
         dev.begin_slot(at);
         r.begin_frame(at, relit, wind, moved);
@@ -134,7 +88,7 @@ struct Bench {
         dev.begin_rendering(target, depth, clear, &far);
         dev.set_viewport(0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1);
         dev.set_scissor({0, 0, w, h});
-        if (!r.draw(v, list)) check(false, "draw");
+        if (!r.draw(v, list, {}, seen)) check(false, "draw");
         dev.end_rendering();
         dev.pass_end();
         if (read) dev.read_image(target, back, 0);
@@ -221,6 +175,96 @@ bool is(std::uint32_t c, int r, int g, int b, int tol = 2) {
 }
 void show(const char* what, std::uint32_t c) { std::printf("[world]   %s: %u %u %u\n", what, c & 255, c >> 8 & 255, c >> 16 & 255); }
 
+// A floor under the eye, in two triangles sharing the diagonal. One has one vertex left, the other two.
+// Red at the back edge, blue at the front. Both the colour and the fog of a new corner come from its edge.
+void near_floor(gpu::Device& dev) {
+    Bench t(dev, W, H);
+    View v;
+    v.near_z = 1, v.tan_y = 1;
+    v.fog_near = 1, v.fog_far = 4, v.fog_far_clear = 0.5f;
+    constexpr float height = 0.75f, far_z = 4;
+    for (float z : {-2.0f, 0.5f}) {
+        Made L;
+        L.terrain.resize(1);  // nonzero base and an index range starting off a multiple of three
+        Box box;
+        for (int i = 0; i < 4; ++i) {
+            Vec3 p{(i & 1) ? 4.0f : -4.0f, -height, (i & 2) ? far_z : z};
+            box.corner[i] = box.corner[i + 4] = p;
+            L.terrain.push_back({p, 0, 0, (i & 2) ? 0u : 1u});
+        }
+        L.boxes.push_back(box);
+        L.indices = {0, 0, 1, 3, 0, 3, 2};
+        L.ranges.push_back({1, 6, 1, 0, Surface::Cutout});
+        Mesh floor;
+        floor.part[0] = {0, 1};
+        L.add_class(WorldKind::Terrain, floor);
+        L.add({}, kRed, kBlue);
+        L.instances[0].bounds.radius = 6;
+        WorldRenderer r(dev, 1, 2);
+        const Texture tex[] = {{t.tex, {}, 0}};
+        std::string error;
+        if (!r.load(L.level(), {{}, L.terrain, L.indices, L.ranges, L.meshes, tex, {}, L.colours}, error)) return check(false, error.c_str());
+        r.set_cut(kCutFirst);
+        for (int pass = 0; pass < 3; ++pass) {
+            t.sun.on = pass == 1;
+            v.cut.on = pass == 2, v.cut.normal = {1, 0, 0};
+            t.frame(r, L.level(), v);
+            const float cut = (v.near_z - z) / (far_z - z);
+            bool ok = true;
+            for (unsigned y = 54; y < 78; ++y) {
+                const float down = (y + 0.5f) * 2 / H - 1;
+                const float screen = (down - height / far_z) / (height / v.near_z - height / far_z);
+                const float red = 1 - screen * (1 - cut);
+                const float clear = 0.5f + screen * (1 - cut) * 0.5f;
+                for (unsigned x = 1; x < W - 1; ++x) {
+                    std::uint32_t pixel;
+                    std::memcpy(&pixel, t.back->ptr + 4 * (y * W + x), 4);
+                    if (v.cut.on && x < W / 2) ok &= is(pixel, 0, 0, 0);
+                    else ok &= is(pixel, static_cast<int>(std::lround(255 * red * clear)), 0, static_cast<int>(std::lround(255 * (1 - red) * clear)), 1);
+                }
+            }
+            check(ok, v.cut.on ? "floor clipped by the near plane and the view's cut" : t.sun.on ? "lit floor at the near plane" :
+                      z < 0 ? "floor behind the eye: colour and fog after clipping" : "floor between the eye and the near plane");
+        }
+    }
+
+    // A wide triangle cut first by the left side of the GS area. In screen space the fan
+    // starts at C (1, 1/4), then BC (-4, 4), AB (-4, 1), A (-2, 1/2). The other diagonal
+    // would give a different colour over the visible floor.
+    Made L;
+    L.terrain = {{{-4, -1, 2}, 0, 0, 1}, {{-4, -1, -2}, 0, 0, 1}, {{4, -1, 4}, 0, 0, 0}};
+    Box box;
+    for (int i = 0; i < 8; ++i) box.corner[i] = L.terrain[i % 3].pos;
+    L.boxes.push_back(box);
+    L.indices = {0, 1, 2};
+    L.ranges.push_back({0, 3});
+    Mesh floor;
+    floor.part[0] = {0, 1};
+    L.add_class(WorldKind::Terrain, floor);
+    L.add({}, kRed, kBlue);
+    L.instances[0].bounds.radius = 6;
+    WorldRenderer r(dev, 1, 2);
+    const Texture tex[] = {{t.tex, {}, 0}};
+    std::string error;
+    if (!r.load(L.level(), {{}, L.terrain, L.indices, L.ranges, L.meshes, tex, {}, L.colours}, error)) return check(false, error.c_str());
+    v = View{};
+    v.near_z = 0.125f, v.tan_y = 1;
+    t.apart = true;
+    t.frame(r, L.level(), v);
+    bool ok = true;
+    for (unsigned y = 70; y < 82; ++y) {
+        for (unsigned x = 28; x < 56; ++x) {
+            const float c = ((x + 0.5f) * 2 / W - 1 + 4) / 5;
+            const float bc = ((y + 0.5f) * 2 / H - 1 - 1 + 0.75f * c) / 3;
+            const float red = c + 0.375f * bc;  // B to C meets x = -4z three eighths along the edge
+            std::uint32_t pixel;
+            std::memcpy(&pixel, t.back->ptr + 4 * (y * W + x), 4);
+            ok &= is(pixel, static_cast<int>(std::lround(255 * red)), 0, static_cast<int>(std::lround(255 * (1 - red))), 1);
+        }
+    }
+    check(ok, "the floor reaches the side of the GS drawing area before the near plane");
+}
+
 // A class's own threshold: what is as opaque as that covers, and hides a cutout drawn after it
 void own_cutout(gpu::Device& dev) {
     Bench t(dev, W, H);
@@ -249,79 +293,160 @@ void own_cutout(gpu::Device& dev) {
     }
 }
 
-void pixels(gpu::Device& dev) {
+// A surface that adds: over what covers behind it, wherever that is in the list; it hides what is mixed behind it
+void adding(gpu::Device& dev) {
     Bench t(dev, W, H);
     Made L;
-    Mesh tie;  // three details of three sizes, the first moving right by 4 as it morphs
-    tie.part[0] = L.quad(1, 0, Surface::Opaque, {4, 0, 0});
-    tie.part[1] = L.quad(1, 0, Surface::Opaque);
-    tie.part[2] = L.quad(1, 0, Surface::Opaque);
-    L.add_class(WorldKind::Tie, tie);
-    L.add({0, 0, 10}, kRed, kWhite);
-    L.add({0, 0, 15}, kGreen, kWhite);   // behind the first
-    L.add({-5, 0, 15}, kGreen, kWhite);
-    L.add({0, 12, 30}, kRed, kBlue);     // halfway from detail 0 to 1
-    Mesh cut;
-    cut.part[0] = L.quad(1, 1, Surface::Cutout);
-    L.add_class(WorldKind::Shrub, cut);
-    L.add({5, 0, 10}, kWhite, kWhite);
-    // (behind it, a green thing at depth 14 whose middle the half opaque part's lower half shows)
-    Mesh small;
-    small.part[0] = L.quad(1, 0, Surface::Opaque);
-    L.add_class(WorldKind::Shrub, small);
-    L.add({7.7f, -0.6f, 14}, kGreen, kGreen);
-    // a far shrub's picture: from its place 2 wide (by 3) and 1 high (by 2), across the way to the eye
-    Mesh far;
-    far.part[3] = L.quad(1, 0, Surface::Opaque);
-    for (int i = 0; i < 4; ++i) {
-        Vertex& q = L.vertices[L.vertices.size() - 4 + static_cast<std::size_t>(i)];
-        q.pos = {0, (i & 1) ? 1.0f : -1.0f, (i & 2) ? 1.0f : 0.0f};
-    }
-    L.add_class(WorldKind::Shrub, far).has_far = true;
-    L.add({-30, 10, 60}, kRed, kRed);
-    L.stand_ins.resize(L.instances.size());
-    L.stand_ins.back() = {3, 2, kBlue, 0};
+    Mesh pane;
+    pane.part[0] = L.quad(1, 0, Surface::Add);
+    L.ranges.back().adds = 0.5f;
+    L.add_class(WorldKind::Tie, pane);
+    L.add({0, 0, 10}, 0x00000080u, kWhite);  // red, its alpha 0: it does not count
+    L.add({5, 0, 10}, 0x00000080u, kWhite);
+    Mesh wall;
+    wall.part[0] = L.quad(1, 0, Surface::Opaque);
+    L.add_class(WorldKind::Tie, wall);
+    L.add({0, 0, 14}, kGreen, kWhite);
+    L.add({-5, 0, 14}, kGreen, kWhite);
+    Mesh thin;  // a quarter of it, by its alpha
+    thin.part[0] = L.quad(1, 0, Surface::Add);
+    L.ranges.back().adds = -1;
+    L.add_class(WorldKind::Tie, thin);
+    L.add({-3.6f, 0, 10}, 0x20000080u, kWhite);
+    Mesh open;  // it hides nothing
+    open.part[0] = L.quad(1, 0, Surface::Add);
+    L.ranges.back().adds = 0.5f, L.ranges.back().hides = false;
+    L.add_class(WorldKind::Tie, open);
+    L.add({5, 3, 10}, 0x00000080u, kWhite);
     Mesh glass;
     glass.part[0] = L.quad(1, 0, Surface::Blend);
     L.add_class(WorldKind::Shrub, glass);
-    L.add({-4, 1.2f, 12}, 0x40000080u, kWhite);  // half red before the green one
-    Mesh fades;  // a near side, then a far one, which is drawn after it
-    fades.part[0] = L.quad(1, 0, Surface::Opaque);
-    L.quad(1, 1, Surface::Opaque, {}, {0, 0, 1});
-    fades.part[0].count = 2;
-    L.add_class(WorldKind::Shrub, fades);
-    L.add({-8, -4, 20}, kWhite, kWhite);
-    L.instances.back().distance = 27.5f;
-    // one chunk: a square at depth 30, its vertices of detail 0 halfway to others 4 higher, which are of detail 1 and, at depth
-    // 60, halfway to others 2 to the right. So the square is drawn 2 higher and 0.5 to the right
-    Mesh ground;
+    L.add({7, 0, 14}, 0x40008000u, kWhite);
+    L.add({7, 4.2f, 14}, 0x40008000u, kWhite);
+    const Texture tex[1] = {{t.tex, {}, 3}};
+    WorldRenderer r(dev, 1, 2);
+    std::string error;
+    const WorldMeshes m{L.vertices, L.terrain, L.indices, L.ranges, L.meshes, tex, L.stand_ins, L.colours};
+    check(r.load(L.level(), m, error), "a pane that adds on the GPU");
+    View v;
+    v.tan_y = 0.6f, v.tan_x = 0.6f * kAspect;
+    t.frame(r, L.level(), v);
+    show("half red over green", t.at_point(v, {0, 0, 10}));
+    show("half red over what is mixed", t.at_point(v, {5, 0, 10}));
+    check(is(t.at_point(v, {0, 0, 10}), 128, 255, 0), "what adds, over what covers behind it");
+    check(is(t.at_point(v, {5, 0, 10}), 128, 0, 0), "what adds hides what is mixed behind it");
+    check(is(t.at_point(v, {-3.6f, 0, 10}), 64, 255, 0), "what adds by its alpha");
+    check(is(t.at_point(v, {5, 3, 10}), 64, 128, 0), "what adds and hides nothing: what is mixed behind it, over it");
+}
+
+// What mirrors, over what it is on: added by its alpha, added evenly, put in its place
+void mirroring(gpu::Device& dev) {
+    Bench t(dev, W, H);
+    gpu::Image* picture = dev.make_image(gpu::ImageKind::Texture, 2, 2, 1, 1);  // (white)
+    dev.begin_slot(0);
+    dev.upload_image(picture, 0, 0, t.staging, 0);
+    dev.sample(picture);
+    dev.submit_slot(0);
+    dev.wait_slot(0);
+    Made L;
+    std::vector<ShineVertex> over;
+    std::vector<std::uint32_t> corners;
+    std::vector<ShineRange> ranges;
+    std::vector<Mesh> shines;
+    const auto pane = [&](float x, float even, bool replaces) {
+        Mesh m, shine;
+        m.part[0] = L.quad(1, 0, Surface::Opaque);
+        const auto v0 = static_cast<std::uint32_t>(over.size()), i0 = static_cast<std::uint32_t>(corners.size());
+        for (std::size_t i = L.vertices.size() - 4; i < L.vertices.size(); ++i) {
+            Vertex& v = L.vertices[i];
+            v.pos.z = 0.5f * v.pos.x;
+            over.push_back({v.pos, v.morph, v.u, v.v, v.colours, v.layer, 0x3ffu, 0x80800000u});  // blue
+        }
+        for (std::uint32_t k : {0u, 1u, 3u, 0u, 3u, 2u}) corners.push_back(v0 + k);
+        ShineRange r;
+        r.first_index = i0, r.index_count = 6, r.texture = 0, r.picture = 1, r.mirror = Mirror::Facing, r.even = even, r.replaces = replaces;
+        ranges.push_back(r);
+        shine.part[0] = {static_cast<std::uint32_t>(ranges.size()) - 1, 1};
+        shines.push_back(shine);
+        L.add_class(WorldKind::Tie, m);
+        for (Vec3& p : L.classes.back().box.corner) p.z = 0.5f * p.x;
+        L.add({x, 0, 10}, 0x40008000u, kWhite);  // green, half of its alpha
+    };
+    pane(-4, -1, false), pane(0, 0.25f, false), pane(4, 1, true);
+    const Texture tex[2] = {{t.tex, {}, 3}, {picture, {}, 3}};
+    WorldMeshes m{L.vertices, L.terrain, L.indices, L.ranges, L.meshes, tex, L.stand_ins, L.colours};
+    m.shine_vertices = over, m.shine_indices = corners, m.shine_ranges = ranges, m.shines = shines;
+    std::string error;
     {
-        const auto i0 = static_cast<std::uint32_t>(L.indices.size());
-        const auto corner = [&](int i, Vec3 by, std::uint32_t detail, std::uint32_t parent) {
-            TerrainVertex q;
-            q.pos = {((i & 1) ? 1.0f : -1.0f) + by.x, -10 + ((i & 2) ? 1.0f : -1.0f) + by.y, by.z};
-            q.detail = detail, q.parents[0] = q.parents[1] = parent;
-            L.terrain.push_back(q);
-        };
-        for (int i = 0; i < 4; ++i) corner(i, {0, 0, 30}, 0, 4 + static_cast<std::uint32_t>(i));
-        for (int i = 0; i < 4; ++i) corner(i, {0, 4, 60}, 1, 8 + static_cast<std::uint32_t>(i));
-        for (int i = 0; i < 4; ++i) corner(i, {2, 4, 60}, 2, 0);
-        for (std::uint32_t k : {0u, 1u, 3u, 0u, 3u, 2u}) L.indices.push_back(k);
-        L.ranges.push_back({i0, 6, 0, 0, Surface::Opaque, true});
-        ground.part[0] = {static_cast<std::uint32_t>(L.ranges.size()) - 1, 1};
+        WorldRenderer r(dev, 1, 2);
+        r.set_shine(kShineFirst);
+        check(r.load(L.level(), m, error), "what mirrors on the GPU");
+        View v;
+        v.tan_y = 0.6f, v.tan_x = 0.6f * kAspect;
+        t.frame(r, L.level(), v);
+        check(is(t.at_point(v, {-4, 0, 10}), 0, 255, 128), "a mirror by the alpha");
+        check(is(t.at_point(v, {0, 0, 10}), 0, 255, 64), "a mirror, evenly");
+        check(is(t.at_point(v, {4, 0, 10}), 0, 0, 255), "a mirror in place of what is under it");
+        v.near_z = 10;
+        t.frame(r, L.level(), v);
+        check(is(t.at_point(v, {-0.5f, 0, 9.75f}), 0, 0, 0) && is(t.at_point(v, {0.5f, 0, 10.25f}), 0, 255, 64),
+              "the clipped mirror and its surface agree in depth");
+        dev.wait_idle();
     }
-    L.add_class(WorldKind::Terrain, ground);
-    L.add({0, 0, 0}, kBlue, kBlue);
-    L.instances.back().bounds = {{0, -10, 30}, 2};
-    L.boxes.push_back({});
-    for (int i = 0; i < 8; ++i) L.boxes[0].corner[i] = {(i & 1) ? 1.0f : -1.0f, (i & 2) ? -7.0f : -11.0f, (i & 4) ? 30.1f : 29.9f};
-    Mesh rich;  // its colour is one of many, and halfway to the next detail still its own
-    rich.part[0] = L.quad(1, 0, Surface::Opaque);
-    for (std::size_t i = L.vertices.size() - 4; i < L.vertices.size(); ++i) L.vertices[i].colours = vertex_colour(1500);
-    L.add_class(WorldKind::Tie, rich);
-    L.add({15, 10, 30}, kRed, kRed);
-    L.colours.resize(L.instances.back().colours + 1501, kGreen);
-    L.colours.back() = kBlue;
+    dev.destroy(picture);
+}
+
+// A square of 128 triangles whose plainer shape has two (world_steps.h): given with the level, after it, and named but not there
+void plainer(gpu::Device& dev) {
+    Bench t(dev, W, H);
+    Made L;
+    for (int i = 0; i < 81; ++i) {
+        Vertex v;
+        v.pos = {static_cast<float>(i % 9) * 0.25f - 1, static_cast<float>(i / 9) * 0.25f - 1, 0};
+        v.u = static_cast<float>(i % 9) * 0.125f, v.v = static_cast<float>(i / 9) * 0.125f;
+        v.colours = vertex_colours(0, 1, 1);
+        L.vertices.push_back(v);
+    }
+    for (std::uint32_t i = 0; i < 64; ++i)
+        for (const std::uint32_t k : {0u, 1u, 10u, 0u, 10u, 9u}) L.indices.push_back(i / 8 * 9 + i % 8 + k);
+    L.ranges.push_back({0, 384, 0, 0, Surface::Opaque, true});
+    Mesh sheet;
+    sheet.part[0] = {0, 1};
+    L.add_class(WorldKind::Shrub, sheet);
+    L.add({0, 0, 10}, kRed, kRed);
+    const Texture tex[1] = {{t.tex, {}, 3}};
+    const WorldMeshes m{L.vertices, L.terrain, L.indices, L.ranges, L.meshes, tex, L.stand_ins, L.colours};
+    WorldSteps s;
+    check(world_steps(L.level(), m, s), "the plainer shapes");
+    View v;
+    v.tan_y = 0.6f, v.tan_x = 0.6f * kAspect;
+    std::vector<std::uint8_t> whole;
+    for (int way = 0; way < 4; ++way) {
+        if (way == 1) std::copy_n(s.shapes.begin(), kWorldSteps, L.classes[0].steps), v.detail_error = v.tan_x / static_cast<float>(W);
+        WorldMeshes with = m;
+        if (way == 1) with.step_indices = s.indices, with.step_ranges = s.ranges;
+        WorldRenderer r(dev, 1, 2);
+        std::string error;
+        check(r.load(L.level(), with, error), "a level with plainer shapes");
+        if (way == 2) {
+            const std::size_t bytes = s.indices.size() * sizeof(std::uint32_t);
+            gpu::Buffer* const b = dev.make_buffer(gpu::BufferKind::Index, bytes);
+            std::memcpy(b->ptr, s.indices.data(), bytes), dev.wrote(b, 0, bytes);
+            r.set_steps(b, s.ranges, false);
+        }
+        t.frame(r, L.level(), v);
+        if (way == 0) whole.assign(t.back->ptr, t.back->ptr + std::size_t{4} * W * H);
+        check(r.stats().triangles == (way == 0 || way == 3 ? 128u : 2u), "a thing's triangles, its own or its plainer shape's");
+        check(is(t.at_point(v, {0.2f, 0.1f, 10}), 255, 0, 0) && same(whole, t.back->ptr, 0), "the same picture in the plainer shape");
+    }
+}
+
+void pixels(gpu::Device& dev, bool apart = false) {
+    if (apart) std::printf("[world] the same, each frame worked out apart from its drawing\n");
+    Bench t(dev, W, H);
+    t.apart = apart;
+    Made L;
+    pixel_level(L);
 
     const Texture tex[1] = {{t.tex, {}, 3}};
     WorldRenderer r(dev, 1, 2);
@@ -370,8 +495,40 @@ void pixels(gpu::Device& dev) {
     t.frame(r, L.level(), b);
     check(is(t.at_point(b, {0, 0, 15}), 0, 255, 0), "from behind, the other one is in front");
 
-    // the sun in the place of the colours' key light. What faces the view has the normal 0, 0, -1
     const auto picture = [&] { return std::vector<std::uint8_t>(t.back->ptr, t.back->ptr + t.back->size); };
+    for (const View& w : {v, o, b}) {  // what covers from the nearest on: the same picture of as many draws
+        t.frame(r, L.level(), w);
+        const std::vector<std::uint8_t> plain = picture();
+        const std::uint32_t draws = r.stats().draws;
+        t.near_first = true;
+        t.frame(r, L.level(), w);
+        check(same(plain, t.back->ptr, 0) && r.stats().draws == draws && r.stats().not_drawn == 0, "the nearest first: the same picture");
+        t.near_first = false;
+        DrawList l;
+        cull_world(L.level(), w, l);
+        const DrawList was = l;
+        r.near_first(w, l);
+        const auto nearest = [&](const Item& i) {
+            const auto& k = L.instances[i.instance].bounds;
+            return (k.centre.x - w.eye.x) * w.forward.x + (k.centre.y - w.eye.y) * w.forward.y + (k.centre.z - w.eye.z) * w.forward.z - k.radius;
+        };
+        bool ordered = !l.covering.empty();
+        std::size_t whole = 0, chunks = 0;
+        std::vector<int> times(l.groups.size());
+        for (const DrawList::Run& u : l.covering) {
+            ++times[u.group];
+            const Group& g = l.groups[u.group];
+            const bool ground = L.classes[g.cls].kind == WorldKind::Terrain;
+            for (std::uint32_t i = 1; ground && i < u.count; ++i) ordered &= nearest(l.items[l.covering_chunks[u.first + i - 1]]) <= nearest(l.items[l.covering_chunks[u.first + i]]);
+            for (std::uint32_t i = 1; g.cls == 0 && i < g.count; ++i) ordered &= nearest(l.items[g.first + i - 1]) <= nearest(l.items[g.first + i]);
+            whole += ground ? 0 : 1, chunks += ground ? u.count : 0;
+        }
+        for (std::size_t i = 0; i < times.size(); ++i)
+            ordered &= l.groups[i].faded ? times[i] == 0 : L.classes[l.groups[i].cls].kind == WorldKind::Terrain ? times[i] >= 1 : times[i] == 1;
+        check(ordered && whole > 1 && chunks == l.covering_chunks.size() && was.groups == l.groups && compare(was, l).same == was.items.size(), "each group once, its nearest first");
+    }
+
+    // the sun in the place of the colours' key light. What faces the view has the normal 0, 0, -1
     for (const View& w : {v, o, b}) {
         t.sun = {};
         t.frame(r, L.level(), w);
@@ -879,33 +1036,7 @@ void bench(gpu::Device& dev) {
     constexpr std::uint32_t w = 5120, h = 1440;
     Bench t(dev, w, h);
     Made L;
-    for (int c = 0; c < 100; ++c) {
-        Mesh m;
-        for (int d = 0; d < 3; ++d) {  // a class: some 400, 200, 100 triangles
-            const int n = d == 0 ? 14 : d == 1 ? 10 : 7;
-            const auto v0 = static_cast<std::int32_t>(L.vertices.size());
-            const auto i0 = static_cast<std::uint32_t>(L.indices.size());
-            for (int y = 0; y <= n; ++y)
-                for (int x = 0; x <= n; ++x) {
-                    const float a = 6.2831853f * static_cast<float>(x) / static_cast<float>(n), e = 3.1415927f * static_cast<float>(y) / static_cast<float>(n);
-                    Vertex vt;
-                    vt.pos = {2 * std::cos(a) * std::sin(e), 2 * std::cos(e), 2 * std::sin(a) * std::sin(e)};
-                    vt.colours = vertex_colours(0, 1, 1);
-                    L.vertices.push_back(vt);
-                }
-            for (int y = 0; y < n; ++y)
-                for (int x = 0; x < n; ++x) {
-                    const auto k = static_cast<std::uint32_t>(y * (n + 1) + x), o = static_cast<std::uint32_t>(n + 1);
-                    for (std::uint32_t i : {k, k + 1, k + o, k + 1, k + o + 1, k + o}) L.indices.push_back(i);
-                }
-            L.ranges.push_back({i0, static_cast<std::uint32_t>(L.indices.size()) - i0, v0, 0, Surface::Opaque, true});
-            m.part[d] = {static_cast<std::uint32_t>(L.ranges.size()) - 1, 1};
-        }
-        L.add_class(WorldKind::Tie, m);
-        for (int i = 0; i < 60; ++i) L.add({static_cast<float>((i * 37 + c * 11) % 200) - 100, static_cast<float>((i * 53 + c * 7) % 60) - 30, static_cast<float>((i * 29 + c * 17) % 180)}, kWhite, kRed);
-    }
-    for (auto& c : L.classes)
-        for (auto& k : c.box.corner) k = {k.x * 2, k.y * 2, k.z * 20};
+    crowd_level(L);
     const Texture tex[1] = {{t.tex, {}}};
     WorldRenderer r(dev, 1, 2);
     std::string error;
@@ -1340,12 +1471,20 @@ void effects(gpu::Device& dev) {
         dev.wait_slot(0);
         dev.begin_slot(0);
         world.begin_frame(0, {});
-        if (!r.begin_frame(0, q)) check(false, "begin_frame");
+        const std::span<const EffectQuad> all{q};
+        if (!r.begin_frame(0, reversed ? all.first(3) : all)) check(false, "begin_frame");
         const float clear[4] = {0, 0, 0, 1}, far = reversed ? 0.0f : 1.0f;
         dev.begin_rendering(t.target, t.depth, clear, &far);
         dev.set_viewport(0, 0, static_cast<float>(W), static_cast<float>(H), 0, 1);
         dev.set_scissor({0, 0, W, H});
-        if (!world.draw(view, list) || !r.draw(view, 0, 3) || !r.draw(view, 3)) check(false, "draw");
+        if (!world.draw(view, list) || !r.draw(view, 0, 3)) check(false, "first effects");
+        std::uint32_t first = 3;
+        if (reversed) {
+            const std::vector<EffectQuad> overflow(512);
+            check(!r.append(overflow, first), "a full slot declines more effects");
+            check(r.append(all.subspan(3), first) && first == 3, "the next draw follows the first three effects");
+        }
+        if (!r.draw(view, first)) check(false, "remaining effects");
         dev.end_rendering();
         dev.read_image(t.target, t.back, 0);
         dev.submit_slot(0);
@@ -1658,7 +1797,7 @@ int main(int argc, char** argv) {
     const std::string dir = argv[1];
     gpu_test::Headless vk;
     std::string error;
-    if (!vk.init(std::atoi(argv[2]), error)) return std::printf("[world] no Vulkan device: %s\n", error.c_str()), 2;
+    if (!vk.init(std::atoi(argv[2]), error)) return std::printf("[world] no device: %s\n", error.c_str()), 2;
     std::printf("[world] on %s\n", vk.name.c_str());
     const std::vector<char> vs = file(dir + "/world.vert.spv"), fs = file(dir + "/world.frag.spv"), cs = file(dir + "/world_cutout.frag.spv"),
                             gs = file(dir + "/world_fringe.frag.spv"), ts = file(dir + "/terrain.vert.spv"), is = file(dir + "/stand_in.vert.spv"),
@@ -1673,7 +1812,36 @@ int main(int argc, char** argv) {
                             ct = file(dir + "/cast_terrain.vert.spv"), cf = file(dir + "/cast.frag.spv"), cc = file(dir + "/cast_cutout.frag.spv"),
                             of = file(dir + "/lit_object.frag.spv"), oc = file(dir + "/lit_object_cutout.frag.spv"), og = file(dir + "/lit_object_fringe.frag.spv");
     const std::vector<char> dw = file(dir + "/cut_world.vert.spv"), dt = file(dir + "/cut_terrain.vert.spv"), di = file(dir + "/cut_stand_in.vert.spv"), dobj = file(dir + "/cut_object.vert.spv");
-    const gpu::ShaderBlob blobs[] = {{kCutFirst + kCutWorldVert, gpu::ShaderStage::Vertex, dw.data(), dw.size()},
+    const std::vector<char> mir = file(dir + "/shine_world.vert.spv"), mif = file(dir + "/shine.frag.spv");
+    const auto world_near_vert = file(dir + "/world_near.vert.spv");
+    const auto world_near_terrain_vert = file(dir + "/world_near_terrain.vert.spv");
+    const auto world_near_stand_in_vert = file(dir + "/world_near_stand_in.vert.spv");
+    const auto world_near_cut_vert = file(dir + "/world_near_cut.vert.spv");
+    const auto world_near_cut_terrain_vert = file(dir + "/world_near_cut_terrain.vert.spv");
+    const auto world_near_cut_stand_in_vert = file(dir + "/world_near_cut_stand_in.vert.spv");
+    const auto world_near_lit_vert = file(dir + "/world_near_lit.vert.spv");
+    const auto world_near_lit_terrain_vert = file(dir + "/world_near_lit_terrain.vert.spv");
+    const auto world_near_lit_stand_in_vert = file(dir + "/world_near_lit_stand_in.vert.spv");
+    const auto world_near_shine_vert = file(dir + "/world_near_shine.vert.spv");
+    const auto world_object_frag = file(dir + "/world_object.frag.spv");
+    const auto world_object_cutout_frag = file(dir + "/world_object_cutout.frag.spv");
+    const auto world_object_fringe_frag = file(dir + "/world_object_fringe.frag.spv");
+    const gpu::ShaderBlob blobs[] = {{kShineFirst + kShineVert, gpu::ShaderStage::Vertex, mir.data(), mir.size()},
+                                     {1 + kNearWorldVert, gpu::ShaderStage::Vertex, world_near_vert.data(), world_near_vert.size()},
+                                     {1 + kNearTerrainVert, gpu::ShaderStage::Vertex, world_near_terrain_vert.data(), world_near_terrain_vert.size()},
+                                     {1 + kNearStandInVert, gpu::ShaderStage::Vertex, world_near_stand_in_vert.data(), world_near_stand_in_vert.size()},
+                                     {kCutFirst + kNearCutWorldVert, gpu::ShaderStage::Vertex, world_near_cut_vert.data(), world_near_cut_vert.size()},
+                                     {kCutFirst + kNearCutTerrainVert, gpu::ShaderStage::Vertex, world_near_cut_terrain_vert.data(), world_near_cut_terrain_vert.size()},
+                                     {kCutFirst + kNearCutStandInVert, gpu::ShaderStage::Vertex, world_near_cut_stand_in_vert.data(), world_near_cut_stand_in_vert.size()},
+                                     {kLitFirst + kNearLitWorldVert, gpu::ShaderStage::Vertex, world_near_lit_vert.data(), world_near_lit_vert.size()},
+                                     {kLitFirst + kNearLitTerrainVert, gpu::ShaderStage::Vertex, world_near_lit_terrain_vert.data(), world_near_lit_terrain_vert.size()},
+                                     {kLitFirst + kNearLitStandInVert, gpu::ShaderStage::Vertex, world_near_lit_stand_in_vert.data(), world_near_lit_stand_in_vert.size()},
+                                     {kShineFirst + kNearShineVert, gpu::ShaderStage::Vertex, world_near_shine_vert.data(), world_near_shine_vert.size()},
+                                     {1 + kWorldFrag, gpu::ShaderStage::Fragment, world_object_frag.data(), world_object_frag.size()},
+                                     {1 + kWorldCutoutFrag, gpu::ShaderStage::Fragment, world_object_cutout_frag.data(), world_object_cutout_frag.size()},
+                                     {1 + kWorldFringeFrag, gpu::ShaderStage::Fragment, world_object_fringe_frag.data(), world_object_fringe_frag.size()},
+                                     {kShineFirst + kShineFrag, gpu::ShaderStage::Fragment, mif.data(), mif.size()},
+                                     {kCutFirst + kCutWorldVert, gpu::ShaderStage::Vertex, dw.data(), dw.size()},
                                      {kCutFirst + kCutTerrainVert, gpu::ShaderStage::Vertex, dt.data(), dt.size()},
                                      {kCutFirst + kCutStandInVert, gpu::ShaderStage::Vertex, di.data(), di.size()},
                                      {kCutFirst + kCutObjectVert, gpu::ShaderStage::Vertex, dobj.data(), dobj.size()},
@@ -1691,10 +1859,10 @@ int main(int argc, char** argv) {
                                      {kLitFirst + kLitObjectCutoutFrag, gpu::ShaderStage::Fragment, oc.data(), oc.size()},
                                      {kLitFirst + kLitObjectFringeFrag, gpu::ShaderStage::Fragment, og.data(), og.size()},
                                      {1 + kWorldVert, gpu::ShaderStage::Vertex, vs.data(), vs.size()},
-                                     {1 + kWorldFrag, gpu::ShaderStage::Fragment, fs.data(), fs.size()},
-                                     {1 + kWorldCutoutFrag, gpu::ShaderStage::Fragment, cs.data(), cs.size()},
+                                     {1 + kAffineFrag, gpu::ShaderStage::Fragment, fs.data(), fs.size()},
+                                     {1 + kAffineCutoutFrag, gpu::ShaderStage::Fragment, cs.data(), cs.size()},
                                      {1 + kTerrainVert, gpu::ShaderStage::Vertex, ts.data(), ts.size()},
-                                     {1 + kWorldFringeFrag, gpu::ShaderStage::Fragment, gs.data(), gs.size()},
+                                     {1 + kAffineFringeFrag, gpu::ShaderStage::Fragment, gs.data(), gs.size()},
                                      {1 + kStandInVert, gpu::ShaderStage::Vertex, is.data(), is.size()},
                                      {kObjectVert, gpu::ShaderStage::Vertex, os.data(), os.size()},
                                      {kShadowFirst + kShadowVert, gpu::ShaderStage::Vertex, sv.data(), sv.size()},
@@ -1714,10 +1882,14 @@ int main(int argc, char** argv) {
                                      {kUiFirst + kUiFrag, gpu::ShaderStage::Fragment, ip.data(), ip.size()}};
     gpu::ShaderTable table;
     table.blobs = blobs, table.count = std::size(blobs);
-    auto dev = rac::vk::create_gpu_device(vk.c);
+    auto dev = gpu_test::make_device(vk);
     if (!dev || !dev->init(table, 2, error)) return std::printf("[world] the device: %s\n", error.c_str()), 1;
+    near_floor(*dev);
     own_cutout(*dev);
-    pixels(*dev);
+    plainer(*dev);
+    adding(*dev);
+    mirroring(*dev);
+    pixels(*dev), pixels(*dev, true);
     objects(*dev);
     mirrored(*dev);
     casting(*dev);

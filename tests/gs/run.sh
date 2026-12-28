@@ -37,3 +37,5 @@ done
 nice $CXX $opts -Wall -Wextra -I"$engine/src" -I"$w/cfg" -I"$w/rac2" -I"$w/rac2/src" -c "$here/g2_replica.cpp" -o "$w/g2.o"
 nice $CXX -o "$w/g2" "$w/g2.o" $objs "$w/rac2_stubs.o" -lpthread
 "$w/g2" "$scenes" "$seeds"
+# (a decode by its address too: rac2's ids, as they were)
+RAC2_TEX_CONTENT_AT=1 "$w/g2" "$scenes" "$seeds"

@@ -590,6 +590,43 @@ uint64_t code_hash(const uint64_t* words, uint32_t n) {
     return h;
 }
 
+#if defined(RAC_PS2_VU1_PROGRAM_MEMO) && RAC_PS2_VU1_PROGRAM_MEMO
+namespace {
+bool code_is(size_t ri, const uint64_t* words);
+}
+// (RAC_KNOB_VU1_PROGRAM_MEMO) the answer kept until a micro memory is written or a port registered (g_micro_gen), per thread and micro
+// memory: a scene walker asks at every start of its private VU1. Then code_is, not a hash: the other thread's MPGs end the answer too
+ProgramFn program_in(const uint64_t* micro, const char** name, uint64_t* hash) {
+    struct Memo {
+        const uint64_t* micro = nullptr;
+        uint64_t gen = 0;
+        const Registered* port = nullptr;
+    };
+    thread_local Memo memo[4];
+    thread_local unsigned next = 0;
+    const uint64_t gen = g_micro_gen.load(std::memory_order_relaxed);
+    const Memo* known = nullptr;
+    for (const Memo& e : memo)
+        if (e.gen == gen && e.micro == micro) {
+            known = &e;
+            break;
+        }
+    if (known == nullptr) {
+        const Registered* found = nullptr;
+        for (size_t ri = 0; ri < registry().size() && found == nullptr; ++ri) {
+            const Registered& r = registry()[ri];
+            if (r.addr + r.n <= 2048 && code_is(ri, micro + r.addr)) found = &r;
+        }
+        Memo& e = memo[next++ & 3];
+        e = Memo{micro, gen, found};
+        known = &e;
+    }
+    if (known->port == nullptr) return nullptr;
+    if (name != nullptr) *name = known->port->name;
+    if (hash != nullptr) *hash = known->port->hash;
+    return known->port->fn;
+}
+#else
 ProgramFn program_in(const uint64_t* micro, const char** name, uint64_t* hash) {
     for (const Registered& r : registry()) {
         if (r.addr + r.n > 2048) continue;
@@ -601,6 +638,7 @@ ProgramFn program_in(const uint64_t* micro, const char** name, uint64_t* hash) {
     }
     return nullptr;
 }
+#endif
 
 void register_program(uint32_t addr, uint32_t n, uint64_t hash, ProgramFn fn, const char* name) {
     registry().push_back({addr, n, hash, fn, name});

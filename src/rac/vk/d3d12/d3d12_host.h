@@ -36,6 +36,14 @@ struct ShaderInfo {
 void set_shaders(std::vector<ShaderInfo> shaders);
 bool have_shaders();
 
+// The shaders the game cannot draw without, by name (before init): init makes a pipeline of each and fails when this machine's
+// driver refuses one, so that the game starts Vulkan instead of drawing nothing. A few: each is compiled by the driver at the start
+// (and kept in its cache for the game's own). None by default
+void set_start_shaders(std::vector<const char*> names);
+// (testing, after init) a pipeline of every compute shader, and of every vertex shader with each fragment shader of its family (kMrpw..., or
+// any, when it has none) that it feeds: a line each on stdout, and how many were refused
+int check_every_pipeline();
+
 // The HWND of the game's window (the opaque handle given to rac::vk::init_window), for a game without GLFW (RAC_KNOB_VK_GLFW 0: SDL3's
 // SDL_PROP_WINDOW_WIN32_HWND_POINTER); the window's size comes from the game's rac::vk::WindowSystem. With GLFW: not used.
 void set_window_hwnd(void* (*hwnd)(void* window));

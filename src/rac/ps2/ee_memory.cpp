@@ -65,7 +65,23 @@ namespace {
 // orig: (host) the game's: <PREFIX>BRIDGE_GUARD read, rac::verify's guard set up; true when it is on
 bool bridge_guard_init();
 
+#if defined(RAC_PS2_EE_DIRECT) && RAC_PS2_EE_DIRECT
+// (the direct form: the scratchpad and the RAM at their fixed places, the game's port's memory - ee_direct_spr, ee_direct_ram)
+namespace {
+struct FixedSpr {
+    static constexpr size_t kBytes = 16 * 1024 + EE_SLACK;
+    u8* at = nullptr;
+    bool empty() const { return at == nullptr; }
+    u8* data() const { return at; }
+    size_t size() const { return empty() ? 0 : kBytes; }
+    u8* begin() const { return at; }
+    u8* end() const { return at + size(); }
+};
+}  // namespace
+static FixedSpr g_scratchpad_buffer;
+#else
 static std::vector<u8> g_scratchpad_buffer;
+#endif
 
 // The RAM: one reserved block, as large as a custom-level session may grow it (ee_session_ram_max), of which the first
 // g_ram_size bytes are usable: 64 MB (the PS2's 32 MB and the host's areas above them, rac1's runtime/level/host_layout.h), more
@@ -123,7 +139,7 @@ void fast_path_update() {
     set(ee_detail::g_mirror_mask, session ? RAM_SIZE - 1u : g_host_classes ? RAM_BASE_SIZE - 1u : 0x01FFFFFFu);
 }
 // `why`'s reason for the inline paths to be off set or cleared
-void fast_path_off(unsigned why, bool off) {
+[[maybe_unused]] void fast_path_off(unsigned why, bool off) {
     g_fast_off = off ? g_fast_off | why : g_fast_off & ~why;
     fast_path_update();
 }
@@ -161,9 +177,18 @@ void ee_host_area_classes(bool on) {
 void init_memory() {
     if (RAM_SIZE == 0) {
         g_ram_reserved = ee_session_ram_max();
+#if defined(RAC_PS2_EE_DIRECT) && RAC_PS2_EE_DIRECT
+        g_ram_block = ee_direct_ram(g_ram_reserved + EE_SLACK);
+        if (g_ram_block != ee_detail::direct(0) || !::rac::platform::memory_commit(g_ram_block, RAM_BASE_SIZE + EE_SLACK)) {
+            g_ram_block = nullptr;
+            throw std::runtime_error("EE memory: its fixed place could not be had");
+        }
+        std::memset(g_ram_block, 0, RAM_BASE_SIZE + EE_SLACK);  // (the rest when a session's memory is on: ee_session_memory)
+#else
         g_ram_block = static_cast<u8*>(::rac::platform::memory_reserve(g_ram_reserved + EE_SLACK));
         if (g_ram_block == nullptr || !::rac::platform::memory_commit(g_ram_block, RAM_BASE_SIZE + EE_SLACK))
             throw std::runtime_error("EE memory: the address space could not be reserved");
+#endif
         RAM_SIZE = RAM_BASE_SIZE;
         
         // Load the base ELF PT_LOAD segment if available
@@ -202,32 +227,52 @@ void init_memory() {
         }
     }
     if (g_scratchpad_buffer.empty()) {
+#if defined(RAC_PS2_EE_DIRECT) && RAC_PS2_EE_DIRECT
+        g_scratchpad_buffer.at = ee_direct_spr(FixedSpr::kBytes);
+        if (g_scratchpad_buffer.at != ee_detail::direct(SCRATCHPAD_START)) {
+            g_scratchpad_buffer.at = nullptr;
+            throw std::runtime_error("EE memory: the scratchpad's fixed place could not be had");
+        }
+        std::memset(g_scratchpad_buffer.data(), 0, g_scratchpad_buffer.size());
+#else
         g_scratchpad_buffer.resize(SCRATCHPAD_SIZE + EE_SLACK, 0);
+#endif
     }
     static bool guard_read = false;  // (<PREFIX>BRIDGE_GUARD, read once)
     if (!guard_read) {
         guard_read = true;
         g_guard_on = bridge_guard_init();
         if (g_guard_on) g_fast_off |= FAST_OFF_GUARD;
+#if defined(RAC_PS2_EE_DIRECT) && RAC_PS2_EE_DIRECT
+        if (g_guard_on) std::fprintf(stderr, "[EE Memory] the bridge guard sees the slow path alone in this build: the accesses are direct\n");
+#endif
     }
     fast_path_update();
 }
 
 void shutdown_memory() {
+#if !(defined(RAC_PS2_EE_DIRECT) && RAC_PS2_EE_DIRECT)
     ::rac::platform::memory_release(g_ram_block, g_ram_reserved + EE_SLACK);
+#endif
     g_ram_block = nullptr;
     g_ram_reserved = 0;
     RAM_SIZE = 0;
+#if defined(RAC_PS2_EE_DIRECT) && RAC_PS2_EE_DIRECT
+    g_scratchpad_buffer.at = nullptr;  // (the port's, as the RAM: there until the program ends)
+#else
     g_scratchpad_buffer.clear();
     g_scratchpad_buffer.shrink_to_fit();
+#endif
     fast_path_update();
 }
 
 bool g_ee_null_is_ram = false;
 bool g_ee_oob_is_zero = false;
 
+#if !(defined(RAC_PS2_EE_DIRECT) && RAC_PS2_EE_DIRECT)
 // The journal: while on, the first access to each 4 KB page of RAM (and the page after it: an access through a
 // pointer may run past the page's end) saves the page; the scratchpad is saved whole when it starts.
+// (The direct form's, whose accesses nobody sees, is another: below.)
 namespace {
 constexpr u32 JPAGE = 4096;
 bool g_journal_on = false;
@@ -330,6 +375,7 @@ size_t ee_journal_restore() {
     g_journal_pages.clear();
     return n;
 }
+#endif
 
 namespace {
 // the runs of bytes where `a` (before) and `b` (after) differ, at EE address `base`
@@ -355,6 +401,164 @@ void byte_runs(const u8* a, const u8* b, size_t n, u32 base, std::vector<EeByteR
 }
 }  // namespace
 
+#if defined(RAC_PS2_EE_DIRECT) && RAC_PS2_EE_DIRECT
+// ---- The direct form's journal ----
+// The accessors tell it nothing: it keeps the ranges it is told of (ee_journal_note), the RAM's and the scratchpad's, each as it was when
+// told, no byte twice. Its end puts them back (restore) or hands over what changed in them (commit), and looks at nothing else.
+// (testing) <PREFIX>WIIU_JCHECK=1, or =n for about one journal in n: the whole memory copied at the begin and compared at the end; a word
+// that changed and that nobody told of is printed, then treated as told (the run goes on as it should). Slow: 1.1 s a journal on a Wii U.
+namespace {
+constexpr bool g_frame_on = false;
+inline void journal_touch(u32, u32) {}
+
+struct Noted {
+    u32 at = 0, end = 0;  // [at, end) of EE memory
+    size_t from = 0;      // where its bytes are in g_noted_bytes
+};
+bool g_journal_on = false;
+std::vector<Noted> g_noted;
+std::vector<u8> g_noted_bytes;
+u32 g_noted_top = 0;  // (the highest end of them: a range past it needs no search)
+u32 g_unsaved_lo = 0, g_unsaved_hi = 0;  // (ee_journal_unsaved's range, the check's alone here: nothing is kept that nobody told of)
+
+// [lo, hi), its bytes at `bytes`, kept but for what g_noted's entries from the i-th on have already
+void note(u32 lo, u32 hi, const u8* bytes, size_t i = 0) {
+    if (lo >= g_noted_top) i = g_noted.size();
+    for (; i < g_noted.size() && lo < hi; ++i) {
+        const Noted n = g_noted[i];
+        if (hi <= n.at || n.end <= lo) continue;
+        if (lo < n.at) note(lo, n.at, bytes, i + 1);
+        if (hi <= n.end) return;
+        bytes += n.end - lo;
+        lo = n.end;
+    }
+    if (lo >= hi) return;
+    if (hi > g_noted_top) g_noted_top = hi;
+    g_noted.push_back({lo, hi, g_noted_bytes.size()});
+    g_noted_bytes.insert(g_noted_bytes.end(), bytes, bytes + (hi - lo));
+}
+
+// the check
+std::vector<u8> g_check_ram, g_check_spr;
+bool g_check_on = false;
+const void* g_check_by = nullptr;  // (who began the journal)
+u64 g_checked = 0, g_checked_bad = 0;
+int check_every() {
+    static const int n = std::getenv(RAC_ENV("WIIU_JCHECK")) != nullptr ? std::atoi(std::getenv(RAC_ENV("WIIU_JCHECK"))) : 0;
+    return n;
+}
+void check_begin(const void* by) {
+    static u32 pick = 0x2545f491u;  // (a random pick, not every n-th journal: a frame has the same few each time)
+    pick ^= pick << 13, pick ^= pick >> 17, pick ^= pick << 5;
+    if (pick % static_cast<u32>(check_every()) != 0) return;
+    g_check_ram.assign(g_ram_block, g_ram_block + RAM_SIZE);
+    g_check_spr.assign(g_scratchpad_buffer.begin(), g_scratchpad_buffer.end());
+    g_check_by = by;
+    g_check_on = true;
+}
+size_t check_part(const u8* before, const u8* now, size_t size, u32 base) {
+    static std::vector<u32> printed;  // (each address once, the first 64)
+    size_t bad = 0;
+    for (size_t b = 0; b + 256 <= size; b += 256) {
+        if (std::memcmp(before + b, now + b, 256) == 0) continue;
+        for (size_t o = b; o < b + 256; o += 4) {
+            u32 was, is;
+            std::memcpy(&was, before + o, 4);
+            std::memcpy(&is, now + o, 4);
+            if (was == is) continue;
+            const u32 at = base + static_cast<u32>(o);
+            if (at >= g_unsaved_lo && at < g_unsaved_hi) continue;
+            if (std::any_of(g_noted.begin(), g_noted.end(), [at](const Noted& n) { return at >= n.at && at < n.end; })) continue;
+            ++bad;
+            if (printed.size() < 64 && std::find(printed.begin(), printed.end(), at) == printed.end()) {
+                printed.push_back(at);
+                std::fprintf(stderr, "[ee journal] %08x written (%08x -> %08x) and nobody told (the journal begun by %p; ee_journal_begin is at %p)\n", at, was, is,
+                             g_check_by, reinterpret_cast<const void*>(&ee_journal_begin));
+            }
+            note(at, at + 4, before + o);
+        }
+    }
+    return bad;
+}
+void check_end() {
+    g_check_on = false;
+    const size_t bad = check_part(g_check_ram.data(), g_ram_block, RAM_SIZE, 0) +
+                       check_part(g_check_spr.data(), g_scratchpad_buffer.data(), SCRATCHPAD_SIZE, SCRATCHPAD_START);
+    if (bad != 0) ++g_checked_bad;
+    if (++g_checked % 100 == 1 || (bad != 0 && g_checked_bad <= 8))
+        std::fprintf(stderr, "[ee journal] %llu journals checked, %llu with writes nobody told of (this one: %zu words)\n",
+                     static_cast<unsigned long long>(g_checked), static_cast<unsigned long long>(g_checked_bad), bad);
+}
+}  // namespace
+
+void ee_journal_unsaved(u32 lo, u32 hi) {
+    g_unsaved_lo = lo;
+    g_unsaved_hi = hi;
+}
+
+void ee_journal_begin() {
+    if (g_journal_on || RAM_SIZE == 0) return;
+    g_noted.clear();
+    g_noted_bytes.clear();
+    g_noted_top = 0;
+    g_journal_on = true;
+    if (__builtin_expect(check_every() > 0, 0)) check_begin(__builtin_return_address(0));
+}
+
+// orig: (host) see ee_memory.h
+void ee_journal_note(u32 vaddr, u32 size) {
+    if (!g_journal_on || size == 0) return;
+    const bool ram = vaddr < RAM_SIZE && size <= RAM_SIZE - vaddr;
+    const bool spr = vaddr - SCRATCHPAD_START < SCRATCHPAD_SIZE && size <= SCRATCHPAD_SIZE - (vaddr - SCRATCHPAD_START);
+    if (!ram && !spr) {
+        static int printed = 0;
+        if (printed++ < 8) std::fprintf(stderr, "[ee journal] told of %u bytes at %08x: no memory, left out\n", size, vaddr);
+        return;
+    }
+    note(vaddr, vaddr + size, ee_detail::direct(vaddr));
+}
+void ee_journal_note_all() {
+    ee_journal_note(0, RAM_SIZE);
+    ee_journal_note(SCRATCHPAD_START, SCRATCHPAD_SIZE);
+}
+
+size_t ee_journal_restore() {
+    if (!g_journal_on) return 0;
+    if (g_check_on) check_end();
+    g_journal_on = false;
+    for (const Noted& n : g_noted) std::memcpy(ee_detail::direct(n.at), g_noted_bytes.data() + n.from, n.end - n.at);
+    const size_t n = g_noted.size();
+    g_noted.clear();
+    return n;
+}
+
+size_t ee_journal_commit(std::vector<EeByteRun>& out) {
+    if (!g_journal_on) return 0;
+    if (g_check_on) check_end();
+    g_journal_on = false;
+    const size_t n0 = out.size();
+    for (const Noted& n : g_noted) byte_runs(g_noted_bytes.data() + n.from, ee_detail::direct(n.at), n.end - n.at, n.at, out);
+    g_noted.clear();
+    return out.size() - n0;
+}
+
+bool ee_journal_active() { return g_journal_on; }
+
+// The frame layer (ee_journal.h) keeps every page a game frame writes: here nothing sees them and nobody could tell. It never starts, and
+// says so: its users find it not on, and no record at the cut.
+void ee_frame_journal_start() {
+    static u64 asked = 0;
+    if (asked++ % 3600 == 0)
+        std::fprintf(stderr,
+                     "[ee journal] NOT STARTED: a journal of whole game frames (a second view, a drawing apart, a player's own menu) sees no write in this build, whose EE "
+                     "memory is direct (RAC_KNOB_EE_DIRECT_BASE): what they write stays (asked %llu times)\n",
+                     static_cast<unsigned long long>(asked));
+}
+bool ee_frame_journal_cut(EeFrameRecord&) { return false; }
+void ee_frame_journal_stop() {}
+bool ee_frame_journal_on() { return false; }
+u64 ee_frame_journal_barriers() { return 0; }
+#else
 size_t ee_journal_commit(std::vector<EeByteRun>& out) {
     if (!g_journal_on) return 0;
     g_journal_on = false;
@@ -413,6 +617,7 @@ void ee_frame_journal_stop() {
 
 bool ee_frame_journal_on() { return g_frame_on; }
 u64 ee_frame_journal_barriers() { return g_frame_barriers; }
+#endif
 
 // (out of line: the bridge guard's caller is its return address, and its frame the start of the walk to the caller)
 [[gnu::noinline]] void* ee_ram_ptr_slow(u32 vaddr, bool journal, u32 size) {
@@ -488,6 +693,15 @@ u32 ee_mirror_phys(u32 vaddr) {
     return phys < std::max<u32>(0x10000000u, RAM_SIZE) ? phys & (RAM_SIZE - 1u) : 0xffffffffu;
 }
 
+#if defined(RAC_PS2_EE_DIRECT) && RAC_PS2_EE_DIRECT
+// orig: (host) see ee_memory.h (ee_ram_ptr_slow's rule for the addresses that are neither the RAM nor the scratchpad)
+u8* ee_direct_fold(u32 vaddr) {
+    // (0x30000000.. too, the PS2's uncached accelerated RAM: ee_mirror_phys has no rule for it, and ee_ram_ptr_slow throws)
+    const u32 phys = (vaddr >> 28) != 0x7 ? ee_mirror_phys((vaddr >> 28) == 0x3 ? vaddr & 0x0fffffffu : vaddr) : 0xffffffffu;
+    return phys != 0xffffffffu ? g_ram_block + phys : nullptr;
+}
+#endif
+
 namespace {
 u8* g_aside = nullptr;  // (the block not in place; its pages cost memory once touched, as the RAM's)
 u32 g_aside_size = 0;
@@ -496,17 +710,43 @@ std::vector<u8> g_aside_spr;
 // orig: (host) see ee_memory.h
 bool ee_ram_aside_take() {
     if (RAM_SIZE == 0 || g_journal_on || g_frame_on) return false;
+#if defined(RAC_PS2_EE_DIRECT) && RAC_PS2_EE_DIRECT
+    if (g_aside != nullptr && g_aside_size != RAM_SIZE) {  // (a block as large as the RAM is, all of it memory at once)
+        ::rac::platform::memory_release(g_aside, g_aside_size + EE_SLACK);
+        g_aside = nullptr;
+    }
+    if (g_aside == nullptr) g_aside = static_cast<u8*>(::rac::platform::memory_reserve(RAM_SIZE + EE_SLACK));
+#else
     if (g_aside == nullptr) g_aside = static_cast<u8*>(::rac::platform::memory_reserve(g_ram_reserved + EE_SLACK));
+#endif
     if (g_aside == nullptr || !::rac::platform::memory_commit(g_aside, RAM_SIZE + EE_SLACK)) return false;
     std::memcpy(g_aside, g_ram_block, RAM_SIZE);
     g_aside_size = RAM_SIZE;
+#if defined(RAC_PS2_EE_DIRECT) && RAC_PS2_EE_DIRECT
+    g_aside_spr.assign(g_scratchpad_buffer.begin(), g_scratchpad_buffer.end());
+#else
     g_aside_spr = g_scratchpad_buffer;
+#endif
     return true;
 }
 // orig: (host) see ee_memory.h (the scratchpad by its bytes: pointers to its buffer are kept elsewhere)
 bool ee_ram_aside_swap() {
     if (g_aside == nullptr || g_aside_size != RAM_SIZE || g_journal_on || g_frame_on) return false;
+#if defined(RAC_PS2_EE_DIRECT) && RAC_PS2_EE_DIRECT
+    {  // (the RAM stays at its fixed place: the bytes change places - the whole of both, 0.8 s on a Wii U)
+        typedef double Pair __attribute__((may_alias));
+        Pair* const a = reinterpret_cast<Pair*>(g_ram_block);
+        Pair* const b = reinterpret_cast<Pair*>(g_aside);
+        for (size_t i = 0; i < RAM_SIZE / sizeof(Pair); i += 4) {
+            const double a0 = a[i], a1 = a[i + 1], a2 = a[i + 2], a3 = a[i + 3];
+            const double b0 = b[i], b1 = b[i + 1], b2 = b[i + 2], b3 = b[i + 3];
+            a[i] = b0, a[i + 1] = b1, a[i + 2] = b2, a[i + 3] = b3;
+            b[i] = a0, b[i + 1] = a1, b[i + 2] = a2, b[i + 3] = a3;
+        }
+    }
+#else
     std::swap(g_ram_block, g_aside);
+#endif
     std::swap_ranges(g_scratchpad_buffer.begin(), g_scratchpad_buffer.end(), g_aside_spr.begin());
     fast_path_update();
     return true;
@@ -521,13 +761,18 @@ bool ee_session_memory(u32 bytes) {
     if (bytes == RAM_SIZE) return true;
     if (bytes > RAM_SIZE) {
         if (!::rac::platform::memory_commit(g_ram_block, bytes + EE_SLACK)) return false;
+#if defined(RAC_PS2_EE_DIRECT) && RAC_PS2_EE_DIRECT
+        std::memset(g_ram_block + RAM_SIZE, 0, bytes - RAM_SIZE + EE_SLACK);  // (the port's memory: whatever it held)
+#else
         std::memset(g_ram_block + RAM_SIZE, 0, EE_SLACK);  // (the end's slack is RAM from now on)
+#endif
     } else {
         ::rac::platform::memory_discard(g_ram_block, bytes, RAM_SIZE + EE_SLACK);  // (zeros when a session's memory is on again)
         if (!::rac::platform::memory_commit(g_ram_block, bytes + EE_SLACK)) throw std::runtime_error("EE memory: the RAM's end could not be given back");
     }
     std::fprintf(stderr, "[EE Memory] %u MB (%s)\n", bytes >> 20, bytes > RAM_BASE_SIZE ? "a session's memory" : "as the original");
     RAM_SIZE = bytes;
+#if !(defined(RAC_PS2_EE_DIRECT) && RAC_PS2_EE_DIRECT)  // (the direct form's journal has no table of pages)
     if (!g_journal_seen.empty()) {  // (the journal's page table: one entry a page, and the one past the last set)
         g_journal_seen.assign(RAM_SIZE / JPAGE + 1, 0);
         g_journal_seen.back() = 1;
@@ -542,6 +787,7 @@ bool ee_session_memory(u32 bytes) {
         ++g_frame_barriers;
     }
     jseen_update();
+#endif
     fast_path_update();
     return true;
 }

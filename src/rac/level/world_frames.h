@@ -26,6 +26,7 @@ struct WorldFrame {
     scene::DrawList list;
     ColourTable::Changes changes;
     std::vector<scene::Moved> moved;
+    scene::Wind wind;  // the cull's wind, captured with this camera and draw list
 };
 
 class WorldFrames {

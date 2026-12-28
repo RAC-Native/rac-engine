@@ -333,6 +333,142 @@ bool port_matches(const Registered& r, size_t index, const uint64_t* micro) {
     im.match = code_hash(w, r.n) == r.hash;
     return im.match;
 }
+#if defined(__WIIU__)
+// ((2026-12-27) the same answer without reading the micro memory at all: comparing an image was ~13 KB of memory a start, ~0.9 ms a frame of
+// the Wii U's chain reader. The MPGs' fingerprints, taken as their instructions are copied, make the key of a port's range; a key met
+// before has its answer kept, a new one is looked up as above. RAC1_PERF_VU1_LOOKUP: 1 this way (the default), 2 every answer checked
+// against the range's hash, 3 the images compared, 0 the ranges hashed)
+// orig: (host)
+int lookup_mode() {
+    static const int m = [] {
+        const char* e = std::getenv(RAC_ENV("PERF_VU1_LOOKUP"));
+        return e == nullptr ? 1 : std::atoi(e);
+    }();
+    return m;
+}
+inline uint32_t turn(uint32_t x, int n) { return x << n | x >> (32 - n); }
+// one word into a fingerprint: a one-to-one map of the state, for any word
+inline void take(uint32_t& a, uint32_t& b, uint32_t w) {
+    a = turn(a ^ w, 7) + b;
+    b = turn(b, 13) ^ a;
+}
+
+// orig: (host) an MPG: its instructions copied and known from here on by their fingerprint
+void micro_load(Vu1& vu, uint32_t at, uint32_t n, const uint8_t* data) {
+    uint32_t a = 0x243f6a88u, b = 0x85a308d3u;
+    for (uint32_t i = 0; i < n; ++i) {  // (an instruction's low word first, as EE memory holds it on any host)
+        const uint32_t lo = r32(data + 8 * i), hi = r32(data + 8 * i + 4);
+        vu.micro[(at + i) & 0x7ff] = lo | static_cast<uint64_t>(hi) << 32;
+        take(a, b, lo);
+        take(a, b, hi);
+    }
+    MicroMap& m = vu.map;
+    ++m.gen;
+    const uint32_t lo = at & 0x7ff, hi = lo + n;
+    if (hi > 0x800u) {  // (past the memory's end, back from its start: never seen)
+        m.count = 0;
+        return;
+    }
+    MicroMap::Piece out[2 * MicroMap::kPieces + 1];
+    uint32_t k = 0;
+    bool in = false;
+    auto put_in = [&] {
+        if (!in) out[k++] = MicroMap::Piece{static_cast<uint16_t>(lo), static_cast<uint16_t>(hi), static_cast<uint16_t>(lo), static_cast<uint16_t>(n), {a, b}};
+        in = true;
+    };
+    for (uint32_t i = 0; i < m.count; ++i) {
+        const MicroMap::Piece& p = m.pieces[i];
+        if (p.lo < lo) {
+            out[k] = p;
+            if (p.hi > lo) out[k].hi = static_cast<uint16_t>(lo);
+            ++k;
+        }
+        if (p.hi > hi) {
+            put_in();
+            out[k] = p;
+            if (p.lo < hi) out[k].lo = static_cast<uint16_t>(hi);
+            ++k;
+        }
+    }
+    put_in();
+    if (k > MicroMap::kPieces) {  // (more pieces than are kept: this one alone)
+        out[0] = MicroMap::Piece{static_cast<uint16_t>(lo), static_cast<uint16_t>(hi), static_cast<uint16_t>(lo), static_cast<uint16_t>(n), {a, b}};
+        k = 1;
+    }
+    std::memcpy(m.pieces, out, k * sizeof out[0]);
+    m.count = k;
+}
+
+// orig: (host) what [at, at + n) of the micro memory holds as one 64-bit key; false: some of it is not known
+bool range_key(const MicroMap& m, uint32_t at, uint32_t n, uint64_t& key) {
+    const uint32_t end = at + n;
+    uint32_t a = 0x13198a2eu, b = 0x03707344u;
+    for (uint32_t i = 0; i < m.count && at < end; ++i) {
+        const MicroMap::Piece& p = m.pieces[i];
+        if (p.hi <= at) continue;
+        if (p.lo > at) return false;
+        const uint32_t to = std::min<uint32_t>(p.hi, end);
+        take(a, b, at << 16 | to);
+        take(a, b, static_cast<uint32_t>(p.at) << 16 | p.n);
+        take(a, b, p.f[0]);
+        take(a, b, p.f[1]);
+        at = to;
+    }
+    key = static_cast<uint64_t>(a) << 32 | b;
+    return at >= end;
+}
+
+struct Answers {  // a port's: the last keys of its range, and whether it was the port
+    static constexpr uint32_t kKept = 16;
+    uint64_t key[kKept];
+    bool match[kKept];
+    uint32_t n = 0, next = 0;
+};
+
+// orig: (host) port_matches from the key of the port's range
+bool range_matches(const Registered& r, size_t index, const Vu1& vu) {
+    uint64_t key = 0;
+    if (!range_key(vu.map, r.addr, r.n, key)) return port_matches(r, index, vu.micro.data());
+    static ::rac::platform::PerThread<std::vector<Answers>> per_thread;
+    std::vector<Answers>& all = per_thread.get();
+    if (all.size() < registry().size()) all.resize(registry().size());
+    Answers& a = all[index];
+    for (uint32_t k = 0; k < a.n; ++k) {
+        if (a.key[k] != key) continue;
+        ++g_lookup_stats.reused;
+        if (__builtin_expect(lookup_mode() == 2, 0)) {
+            static std::atomic<uint32_t> checked{0}, wrong{0};
+            if ((code_hash(vu.micro.data() + r.addr, r.n) == r.hash) != a.match[k]) ++wrong;
+            if (const uint32_t c = ++checked; c == 200 || c % 5000 == 0)
+                std::printf("[vu1] the ports' lookups by the MPGs' fingerprints: %u answers checked against the micro memory, %u wrong\n", c, wrong.load());
+        }
+        return a.match[k];
+    }
+    const bool match = port_matches(r, index, vu.micro.data());
+    const uint32_t k = a.next++ % Answers::kKept;
+    a.key[k] = key;
+    a.match[k] = match;
+    a.n = std::min(a.n + 1, Answers::kKept);
+    return match;
+}
+
+// orig: (host) the port of the code the start at `start` runs (null: none)
+const Registered* port_of(Vu1& vu, uint32_t start) {
+    MicroMap& m = vu.map;
+    const auto& reg = registry();
+    const uint32_t ports = static_cast<uint32_t>(reg.size());
+    for (const MicroMap::Start& e : m.starts)
+        if (e.gen == m.gen && e.start == start && e.ports == ports) return static_cast<const Registered*>(e.port);
+    ++g_lookup_stats.misses;
+    const Registered* found = nullptr;
+    for (size_t i = 0; i < reg.size() && found == nullptr; ++i) {
+        const Registered& r = reg[i];
+        if (start >= r.addr && start < r.addr + r.n && r.addr + r.n <= vu.micro.size() && range_matches(r, i, vu)) found = &r;
+    }
+    m.starts[m.next++ % MicroMap::kStarts] = MicroMap::Start{m.gen, start, ports, found};
+    return found;
+}
+#endif
 }  // namespace
 #if defined(__WIIU__)
 
@@ -570,7 +706,17 @@ void start_program(Vu1& vu, uint32_t start, const KickSink& kick) {
         bool hit = false;
         const bool cached = lookup_cache_on();
         // (the generation read once for the start, not once per memo entry; RAC1_PERF_VU1_LOOKUP=0: as before)
+#if defined(__WIIU__)
+        const bool pieces = lookup_mode() == 1 || lookup_mode() == 2;
+        if (pieces) {
+            found = port_of(vu, start);
+            hit = true;
+        }
+        const uint64_t gen0 = pieces ? 0 : g_micro_gen.load(std::memory_order_relaxed);
+        if (!pieces)
+#else
         const uint64_t gen0 = g_micro_gen.load(std::memory_order_relaxed);
+#endif
         for (const Memo& e : memo)
             if (e.gen == (cached ? gen0 : g_micro_gen.load(std::memory_order_relaxed)) && e.start == start) {
                 found = e.port;
@@ -689,8 +835,7 @@ bool vif1_command(Vu1& vu, uint32_t code, const uint8_t* data, const KickSink& k
         }
         if (trace_on()) std::fprintf(stderr, "[VU1] MPG at %03x n %u hash %016llx\n", imm, n, static_cast<unsigned long long>(code_hash(reinterpret_cast<const uint64_t*>(data), n)));
 #if defined(__WIIU__)
-        for (uint32_t i = 0; i < n; ++i)  // (an instruction's low word first, as EE memory holds it on any host)
-            vu.micro[(imm + i) & 0x7ff] = r32(data + 8 * i) | static_cast<uint64_t>(r32(data + 8 * i + 4)) << 32;
+        micro_load(vu, imm, n, data);
 #else
         for (uint32_t i = 0; i < n; ++i) std::memcpy(&vu.micro[(imm + i) & 0x7ff], data + 8 * i, 8);
 #endif

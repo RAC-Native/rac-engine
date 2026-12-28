@@ -102,6 +102,7 @@ void Presence::set(uint8_t room, int32_t level, uint8_t state, const std::vector
 bool Presence::on_event(const SessionEvent& e) {
     if (host_ && (e.kind == SessionEvent::Kind::kMemberLeft)) {
         if (valid()) host_remove(e.member);
+        asks_.left(e.member);
         return false;
     }
     if (host_ && (e.kind == SessionEvent::Kind::kMemberJoined || e.kind == SessionEvent::Kind::kRosterChanged)) {
@@ -123,7 +124,7 @@ bool Presence::on_event(const SessionEvent& e) {
         }
         host_put(x);
     } else if (host_ && e.type == kAsk) {
-        send_table(e.member);
+        if (asks_.ask(e.member, now_)) send_table(e.member);
     } else if (!host_ && e.member == kHostMember && e.type == kTable) {
         const uint32_t version = r.u32();
         const uint8_t n = r.u8();
@@ -151,7 +152,7 @@ bool Presence::on_event(const SessionEvent& e) {
 }
 
 void Presence::update(uint64_t now_us) {
-    (void)now_us;
+    now_ = now_us;
     if (!valid() || session_.ended()) return;
     const uint8_t me = session_.member();
     if (me == kNoMember) return;
@@ -162,6 +163,7 @@ void Presence::update(uint64_t now_us) {
     if (host_) {
         if (own_dirty_) host_put(own_);
         own_dirty_ = false;
+        asks_.due(now_, [this](uint8_t member) { send_table(member); });
         if (!table_dirty_) return;
         send_table(kAllMembers);
         table_dirty_ = false;

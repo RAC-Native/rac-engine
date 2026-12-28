@@ -23,6 +23,24 @@ constexpr std::uint32_t world_terrain_vert[] = {
 constexpr std::uint32_t world_stand_in_vert[] = {
 #include "scene_spv/world_stand_in_vert.inc"
 };
+constexpr std::uint32_t world_near_vert[] = {
+#include "scene_spv/world_near_vert.inc"
+};
+constexpr std::uint32_t world_near_terrain_vert[] = {
+#include "scene_spv/world_near_terrain_vert.inc"
+};
+constexpr std::uint32_t world_near_stand_in_vert[] = {
+#include "scene_spv/world_near_stand_in_vert.inc"
+};
+constexpr std::uint32_t world_object_frag[] = {
+#include "scene_spv/world_object_frag.inc"
+};
+constexpr std::uint32_t world_object_cutout_frag[] = {
+#include "scene_spv/world_object_cutout_frag.inc"
+};
+constexpr std::uint32_t world_object_fringe_frag[] = {
+#include "scene_spv/world_object_fringe_frag.inc"
+};
 constexpr std::uint32_t world_cut_vert[] = {
 #include "scene_spv/world_cut_vert.inc"
 };
@@ -31,6 +49,15 @@ constexpr std::uint32_t world_cut_terrain_vert[] = {
 };
 constexpr std::uint32_t world_cut_stand_in_vert[] = {
 #include "scene_spv/world_cut_stand_in_vert.inc"
+};
+constexpr std::uint32_t world_near_cut_vert[] = {
+#include "scene_spv/world_near_cut_vert.inc"
+};
+constexpr std::uint32_t world_near_cut_terrain_vert[] = {
+#include "scene_spv/world_near_cut_terrain_vert.inc"
+};
+constexpr std::uint32_t world_near_cut_stand_in_vert[] = {
+#include "scene_spv/world_near_cut_stand_in_vert.inc"
 };
 constexpr std::uint32_t object_cut_vert[] = {
 #include "scene_spv/object_cut_vert.inc"
@@ -43,6 +70,15 @@ constexpr std::uint32_t world_lit_terrain_vert[] = {
 };
 constexpr std::uint32_t world_lit_stand_in_vert[] = {
 #include "scene_spv/world_lit_stand_in_vert.inc"
+};
+constexpr std::uint32_t world_near_lit_vert[] = {
+#include "scene_spv/world_near_lit_vert.inc"
+};
+constexpr std::uint32_t world_near_lit_terrain_vert[] = {
+#include "scene_spv/world_near_lit_terrain_vert.inc"
+};
+constexpr std::uint32_t world_near_lit_stand_in_vert[] = {
+#include "scene_spv/world_near_lit_stand_in_vert.inc"
 };
 constexpr std::uint32_t world_lit_frag[] = {
 #include "scene_spv/world_lit_frag.inc"
@@ -73,6 +109,9 @@ constexpr std::uint32_t cast_frag[] = {
 };
 constexpr std::uint32_t cast_cutout_frag[] = {
 #include "scene_spv/cast_cutout_frag.inc"
+};
+constexpr std::uint32_t cast_kept_frag[] = {
+#include "scene_spv/cast_kept_frag.inc"
 };
 constexpr std::uint32_t shadow_vert[] = {
 #include "scene_spv/shadow_vert.inc"
@@ -134,6 +173,9 @@ constexpr std::uint32_t object_vert[] = {
 constexpr std::uint32_t world_shine_vert[] = {
 #include "scene_spv/world_shine_vert.inc"
 };
+constexpr std::uint32_t world_near_shine_vert[] = {
+#include "scene_spv/world_near_shine_vert.inc"
+};
 constexpr std::uint32_t shine_frag[] = {
 #include "scene_spv/shine_frag.inc"
 };
@@ -145,18 +187,30 @@ std::vector<gpu::ShaderBlob> scene_shaders(gpu::ShaderId first) {
     const SceneShaders s = scene_shader_ids(first);
     return {
         {s.world + kWorldVert, Vertex, world_vert, sizeof world_vert},
-        {s.world + kWorldFrag, Fragment, world_frag, sizeof world_frag},
-        {s.world + kWorldCutoutFrag, Fragment, world_cutout_frag, sizeof world_cutout_frag},
-        {s.world + kWorldFringeFrag, Fragment, world_fringe_frag, sizeof world_fringe_frag},
+        {s.world + kAffineFrag, Fragment, world_frag, sizeof world_frag},
+        {s.world + kAffineCutoutFrag, Fragment, world_cutout_frag, sizeof world_cutout_frag},
+        {s.world + kAffineFringeFrag, Fragment, world_fringe_frag, sizeof world_fringe_frag},
         {s.world + kTerrainVert, Vertex, world_terrain_vert, sizeof world_terrain_vert},
         {s.world + kStandInVert, Vertex, world_stand_in_vert, sizeof world_stand_in_vert},
+        {s.world + kNearWorldVert, Vertex, world_near_vert, sizeof world_near_vert},
+        {s.world + kNearTerrainVert, Vertex, world_near_terrain_vert, sizeof world_near_terrain_vert},
+        {s.world + kNearStandInVert, Vertex, world_near_stand_in_vert, sizeof world_near_stand_in_vert},
+        {s.world + kWorldFrag, Fragment, world_object_frag, sizeof world_object_frag},
+        {s.world + kWorldCutoutFrag, Fragment, world_object_cutout_frag, sizeof world_object_cutout_frag},
+        {s.world + kWorldFringeFrag, Fragment, world_object_fringe_frag, sizeof world_object_fringe_frag},
         {s.cut + kCutWorldVert, Vertex, world_cut_vert, sizeof world_cut_vert},
         {s.cut + kCutTerrainVert, Vertex, world_cut_terrain_vert, sizeof world_cut_terrain_vert},
         {s.cut + kCutStandInVert, Vertex, world_cut_stand_in_vert, sizeof world_cut_stand_in_vert},
+        {s.cut + kNearCutWorldVert, Vertex, world_near_cut_vert, sizeof world_near_cut_vert},
+        {s.cut + kNearCutTerrainVert, Vertex, world_near_cut_terrain_vert, sizeof world_near_cut_terrain_vert},
+        {s.cut + kNearCutStandInVert, Vertex, world_near_cut_stand_in_vert, sizeof world_near_cut_stand_in_vert},
         {s.cut + kCutObjectVert, Vertex, object_cut_vert, sizeof object_cut_vert},
         {s.lit + kLitWorldVert, Vertex, world_lit_vert, sizeof world_lit_vert},
         {s.lit + kLitTerrainVert, Vertex, world_lit_terrain_vert, sizeof world_lit_terrain_vert},
         {s.lit + kLitStandInVert, Vertex, world_lit_stand_in_vert, sizeof world_lit_stand_in_vert},
+        {s.lit + kNearLitWorldVert, Vertex, world_near_lit_vert, sizeof world_near_lit_vert},
+        {s.lit + kNearLitTerrainVert, Vertex, world_near_lit_terrain_vert, sizeof world_near_lit_terrain_vert},
+        {s.lit + kNearLitStandInVert, Vertex, world_near_lit_stand_in_vert, sizeof world_near_lit_stand_in_vert},
         {s.lit + kLitWorldFrag, Fragment, world_lit_frag, sizeof world_lit_frag},
         {s.lit + kLitWorldCutoutFrag, Fragment, world_lit_cutout_frag, sizeof world_lit_cutout_frag},
         {s.lit + kLitWorldFringeFrag, Fragment, world_lit_fringe_frag, sizeof world_lit_fringe_frag},
@@ -167,6 +221,7 @@ std::vector<gpu::ShaderBlob> scene_shaders(gpu::ShaderId first) {
         {s.cast + kCastTerrainVert, Vertex, world_terrain_cast_vert, sizeof world_terrain_cast_vert},
         {s.cast + kCastFrag, Fragment, cast_frag, sizeof cast_frag},
         {s.cast + kCastCutoutFrag, Fragment, cast_cutout_frag, sizeof cast_cutout_frag},
+        {s.cast + kCastKeptFrag, Fragment, cast_kept_frag, sizeof cast_kept_frag},
         {s.shadow + kShadowVert, Vertex, shadow_vert, sizeof shadow_vert},
         {s.shadow + kShadowCoverVert, Vertex, shadow_cover_vert, sizeof shadow_cover_vert},
         {s.shadow + kShadowFrag, Fragment, shadow_frag, sizeof shadow_frag},
@@ -187,6 +242,7 @@ std::vector<gpu::ShaderBlob> scene_shaders(gpu::ShaderId first) {
         {s.ui + kUiFrag, Fragment, ui_frag, sizeof ui_frag},
         {s.object, Vertex, object_vert, sizeof object_vert},
         {s.shine + kShineVert, Vertex, world_shine_vert, sizeof world_shine_vert},
+        {s.shine + kNearShineVert, Vertex, world_near_shine_vert, sizeof world_near_shine_vert},
         {s.shine + kShineFrag, Fragment, shine_frag, sizeof shine_frag},
     };
 }

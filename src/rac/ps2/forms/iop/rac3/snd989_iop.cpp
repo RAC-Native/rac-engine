@@ -107,6 +107,14 @@ std::atomic<int> g_extra_channels{2};
 std::atomic<bool> g_extra_hp{false};
 
 bool trace() { return g_snd989_trace; }
+// (testing) RAC3_SND_TRACE=2: with the questions about the streams and their answers
+bool trace_asks() {
+    static const bool on = [] {
+        const char* e = std::getenv(RAC_ENV("SND_TRACE"));
+        return e != nullptr && std::atoi(e) >= 2;
+    }();
+    return on;
+}
 // (testing) RAC3_MIRROR_CATCHUP=0: the mirror as before (a refused sound kept, its streams played on alone)
 bool mirror_catch_up() {
     static const bool on = [] {
@@ -130,7 +138,12 @@ int32_t command(Iop& io, uint32_t id, const uint32_t* a) {
     {  // the VAG streams (snd989_stream): their commands and those on a stream handle
         std::scoped_lock lock(io.render_lock);
         int32_t r = 0;
-        if (snd989_stream_command(io.streams, p, id, a, r)) return r;
+        if (snd989_stream_command(io.streams, p, id, a, r)) {
+            // (what the game asks a stream again and again: playing, played / length / left, started)
+            if (trace_asks() && !io.mirror && (id == 0x19 || (id >= 0x30 && id <= 0x32) || id == 0x4f))
+                std::fprintf(stderr, "[989snd] v%llu ask 0x%x %08x -> %d\n", static_cast<unsigned long long>(g_vsyncs), id, a[0], r);
+            return r;
+        }
         if (id == 0x16 || id == 0x17) snd989_stream_group_pause(io.streams, a[0], id == 0x16);
     }
     auto s = [&](int i) { return static_cast<int32_t>(a[i]); };
@@ -222,6 +235,8 @@ struct Record {
     std::condition_variable cv;
     std::deque<Op> ops;
     int vsyncs = 0;  // the Vsync ops queued
+    std::atomic<double> speed{1.0};      // (snd989_mirror_set_speed)
+    std::atomic<uint64_t> left_out{0};   // the vsyncs not queued for it
     // the audio thread's counters
     uint64_t rendered = 0, alone = 0, verify_equal = 0, verify_differ = 0, verify_first_differ = 0;
     bool verify = std::getenv(RAC_ENV("IOP_VERIFY")) != nullptr;
@@ -234,6 +249,20 @@ void record(Op&& op) {
         g_rec.ops.push_back(std::move(op));
     }
     g_rec.cv.notify_one();
+}
+
+// orig: (none) with the game over x1.00, whether this vsync of the game (its thread) is not queued: as many as leave 60 a second
+bool vsync_left_out() {
+    static double owed = 0.0;
+    const double speed = g_rec.speed.load(std::memory_order_relaxed);
+    if (speed <= 1.0) {
+        owed = 0.0;
+        return false;
+    }
+    owed += 1.0 - 1.0 / speed;
+    if (owed < 1.0) return false;
+    owed -= 1.0;
+    return true;
 }
 
 // The mirror's command: the game's handles translated to its own (equal until it ran alone). The commands that only
@@ -700,7 +729,10 @@ void snd989_iop_vsync() {
     if (heard) movie_hw_audio_add(pcm, movie, movie_frames, gl, gr);
     movie_add_extras(mp, ch, fp, fmp, movie, movie_frames, gl, gr);
     if (g_sink != nullptr) g_sink(Snd989Out{pcm, mp, ch > 2 ? ch : 2, fp, fmp}, kFrames);
-    if (g_rec.on.load(std::memory_order_relaxed)) {
+    if (!g_rec.on.load(std::memory_order_relaxed)) return;
+    if (vsync_left_out() && movie_frames == 0 && !g_rec.verify) {
+        g_rec.left_out.fetch_add(1, std::memory_order_relaxed);
+    } else {
         Op op = op_of(Op::Vsync);
         if (movie_frames > 0) op.movie.assign(movie, movie + movie_frames * 2);
         op.gl = gl;
@@ -732,6 +764,9 @@ void snd989_mirror_disable() {
 }
 
 bool snd989_mirror_enabled() { return g_rec.on.load(std::memory_order_relaxed); }
+
+void snd989_mirror_set_speed(double speed) { g_rec.speed.store(speed, std::memory_order_relaxed); }
+uint64_t snd989_mirror_left_out() { return g_rec.left_out.load(std::memory_order_relaxed); }
 
 int snd989_mirror_queued() {
     std::scoped_lock lock(g_rec.m);

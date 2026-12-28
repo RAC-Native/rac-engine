@@ -84,6 +84,10 @@ public:
     // The MRP's ambient occlusion (Options > Graphics > Ambient Occlusion, docs/mrp-ao.md), from any thread: 0 off, 1 MXAO, 2 MXAO 1/2;
     // its intensity in percent (RAC2_AO / RAC2_AO_INTENSITY win)
     virtual void set_ambient_occlusion(int mode, int intensity) { (void)mode, (void)intensity; }
+    // The sun's rays and its shadows over the MRP's 3D (docs/graphics.md), from any thread: 0 off, 1 Low, 2 Medium, 3 High. The game
+    // sends its view and sun with a mark (gs_hooks.h's kLookMark); a device without them draws none (RAC2_SUN_RAYS / RAC2_SUN_SHADOWS win)
+    virtual void set_sun_rays(int level) { (void)level; }
+    virtual void set_sun_shadows(int level) { (void)level; }
 };
 
 // (the debug tools' Rendering tab, src/_devtools) the Vulkan GS's counts over its last 60 vsyncs, published at every 60th

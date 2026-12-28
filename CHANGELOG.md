@@ -5,6 +5,318 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## Next
+
+## 0.1.35 (2026-12-28)
+
+A corrective release on 0.1.30, made beside dev for RAC2 0.2.x only: it is 0.1.30 (0.1.25 with `<climits>`) with the one fix below, and
+does **not** hold what 0.1.26 to 0.1.29 and 0.1.31 to 0.1.34 brought. No game on dev moves to it. RAC2 0.2.3 = 0.2.2 on this tag.
+
+- **ps2** (group `iop`, both forms), **sound**: a spoken line whose place on the disc holds no VAG is a silent line of half a second. The play
+  command answered 0, which the games take as "ask again": asked for again without end, and whoever stops all the sound waited for that
+  line for ever, a freeze on a black screen (RAC2 #118, Joba's arena; the sound lost in the Insomniac Museum, RAC2 #42). It answers a
+  handle, as the PS2's driver did, and the stream is started, held and over as any other. A line that is on the disc plays as before.
+  The same change as in 0.1.31.
+
+## 0.1.34 (2026-12-28)
+
+A game can draw its own world into the GS's current frame, among the GS's draws, without the MRP (Deadlocked's native world); and the keys of
+the question after a crash hold their choice. What a game has to call is opt-in.
+
+**Moving a game from 0.1.33**: set `RAC_GAME_ENGINE_VERSION` and the `engine/` submodule to the new tag together; nothing a game calls
+is renamed or removed. A game that does not turn `scene_frame()` on draws as with 0.1.33.
+
+**Known, not settled in this release**:
+- `scene_frame()` was run with Deadlocked on Linux and Vulkan only. On Windows this version was compiled with MinGW-w64, not run.
+- with it on, Deadlocked's picture still differs from the GS's in places, most at the sides of an ultrawide view, and Catacrom at 32:9 and 2x
+  still takes more than 16.7 ms a frame.
+
+- **gs_gpu**: `GsDeviceExtras::scene_frame()` (false by default; `RAC_GS_SCENE_FRAME` says the header has it): a scene's marker (`kScene`) outside
+  the MRP is drawn into the FRAME and ZBUF in force there, the widened view's margins included. `SceneTarget::z_max` is the largest Z of that
+  buffer, and its `near_z` is 0: the game gives the GS's own depth.
+- **scene**: `View::Depth::affine_reversed`, a GS's Z (scale + offset / depth) with the reversed comparison; `View::preserve_alpha`, the world and
+  the objects leave the target's alpha as it is; `EffectRenderer::append`, more quads after `begin_frame`, between two draws of the GS.
+- **level**: `WorldFrame::wind`, the wind kept with a frame's camera and list; `renderer()` of the particles' drawer.
+- **safe_start**: the question's keys are no longer undone. Up is the first choice and Down the second (each was "the other one": told twice, or by
+  a stick at its threshold, it went back), and the mouse selects a choice when it comes onto it, not at each movement while it rests there.
+
+## 0.1.33 (2026-12-27)
+
+A game that waits for the display no longer stops when its window is minimised or covered on Linux with X11; the ground close under the
+camera in its right colours in the native world renderer; and what RAC1's Wii U port needs of the engine. What a game has to call is opt-in.
+
+**Moving a game from 0.1.32**: set `RAC_GAME_ENGINE_VERSION` and the `engine/` submodule to the new tag together; nothing a game calls
+is renamed or removed. A game that calls `wait_frame` should come here from 0.1.32: that release has the first fault below.
+
+**Known, not settled in this release**:
+- in full screen at 3840x2400 on Vulkan the wait for the display (0.1.32) still does not help; the delay there is 0.1.31's.
+- the ground's cut at the near plane is checked on Direct3D 12 by its pictures, on two GPUs, without the debug layer.
+- on Windows this version was compiled with MinGW-w64 only, not on a Windows machine.
+
+- **scene**: the triangles the near plane cuts are cut before they are drawn, as the original cuts them (docs/native-level.md): the ground under
+  the camera has its colours and fog, in place of up to 18 of 255 too dark (0.1.32). In RAC2's level 14 the pixels that differ from the
+  game's own picture by more than 8 go from 20 to 25 % to 5 %, as many as RAC2's Classic draw has. The renderer has more shaders of its own
+  (`rac_engine_scene_shaders` makes them). RAC2 is the only game whose picture can change today.
+- **vk**: on Linux with X11 (and XWayland) and Mesa's drivers, a present that takes more than 100 ms to be shown no longer stops the game with
+  "the graphics driver stopped the GPU's work" (0.1.32, in a game that waits for the display: docs/input-delay.md). Mesa says
+  VK_ERROR_DEVICE_LOST there when a wait for a present runs out of time. `poll_presents` no longer forgets the presents not shown yet for the
+  same reason.
+- **ps2, the Wii U** (group `ee_memory`): `RAC_KNOB_EE_DIRECT_BASE`, the EE's RAM and scratchpad at a fixed place of the host's address
+  space: an access is one load or store, nothing tested (docs/a5.md, "The direct form"). The game's port gives the memory and the handler of
+  the processor's faults, and code under a journal says what it is about to write (`ee_journal_note`: nothing in every other form). 0, or
+  unset: the same code as before.
+- **ps2, the Wii U** (groups `iop`, rac1's form, and `movie`): `snd989_iop_tick_state_start` advances the state of the game's IOP on a thread
+  of its own while the game's thread goes on; whatever reaches that IOP next waits for it, so the game reads what it would have read on one
+  thread (`<PREFIX>WIIU_IOP_TICK_CORE`: its core, 0 by default, -1 none). The audio thread's wait for the mirror is coreinit's own event. The
+  threads that read the streams and the movies may go to another core (`<PREFIX>WIIU_IO_CORE`, 2 by default, as before).
+- **platform, the Wii U**: the files kept in memory (a level's sounds) stay kept: the EE memory's own 64 MB and their slack, committed at the
+  start, passed for a custom level's session and turned them off until the program ended. New `coroutine_stack`, for a port's handler of the
+  processor's faults.
+- **ps2** (group `vu0`, all four games): a VU0 micro program stopped at 50 million steps says so on stderr, with its place, eight times at
+  most. It was stopped in silence, and a game that waits seconds a call seems frozen. Nothing else changes.
+- **scene**, the Wii U: the lists the culling keeps from call to call are `static thread_local`, so a build that defines `thread_local` away (an
+  .rpx has no thread-local memory) compiles them and keeps them: there, one thread at a time culls. Every other build is the same.
+- **facade** (`gpu_device.h`), **scene**: `Device::wrote(buffer, offset, size)`, which the world renderer and `FrameData` call after each write
+  of a mapped buffer: a GPU that reads in another byte order than the CPU writes in turns the bytes over there (`gx2`, below). Empty for
+  every other device, and last in the class, so the calls of the others stay where they were.
+- **scene**: `WorldRenderer::change` and `prepare`, the CPU's part of `begin_frame` and `draw`, for a game that works a frame out on another
+  thread before it draws it; `draw` takes what `prepare` made. Not called, the frame is made as before.
+- **scene**: `WorldRenderer::near_first`, for a GPU whose time is its pixels': a list's opaque things and cutouts drawn from the nearest on
+  (`DrawList::covering`), in bands of depth. A list it was not called on is drawn in the order it had.
+- **facade** (`scene.h`), **scene**: plainer shapes for a level's ties and shrubs where they are small in the picture. `world_steps`
+  (`world_steps.h`) makes up to eight of each from its mesh, with fewer of its own corners: no point of a shape, nor of its texture, is
+  farther than a known error from where it was. A view that asks for them (`View::detail_error`, 0 by default) draws each thing in the
+  plainest one whose error is under so much of a pixel at its depth. With no limit on the distances most of a level's triangles are in
+  things two pixels wide: on RAC1's second Veldin half a pixel leaves 307,000 of 948,000 in the heaviest view. They may be given with the
+  level or after it (`WorldRenderer::set_steps`), so a game can work them out while the level is played.
+- **scene**, for a GPU whose time is its vertices': `WorldRenderer::set_still`, a vertex shader for what of a list is on its way to no other
+  detail, from vertices of 16 bytes in place of 40 (`world_still.h`), each number in them the one there was. `gx2` has the shader
+  (`world_still_vert`). Not called: as before. `WorldRenderer::Stats` tells the terrain's triangles and these apart.
+- **gx2** (new, opt-in): `rac::gpu::Device` on the Wii U's GX2, for the native world renderer: built on CafeOS with
+  `RAC_KNOB_GX2_GPU_DEVICE 1`, its header alone elsewhere. Its shaders: `tools/gx2/gx2_shaders.py`, or `rac_engine_scene_gx2_shaders` in a
+  game's build. `tests/gx2` is a program for the console that looks at its pixels (docs/gpu-device.md, 6d).
+- **ps2, the Wii U** (group `vu1`, rac1's form): a VU1 start finds its port from the fingerprints of the MPGs that filled the micro memory,
+  taken as they are copied, and does not read that memory again (`<PREFIX>PERF_VU1_LOOKUP`: 1, the default; 2 checks every answer; 3
+  compares the images, as before; 0 hashes them).
+  `snd989_streams_in_step(true)`, for network play in step with another machine: the game's streams wait for their bytes where they
+  need them. Those threads read the disc beside the game, so the step at which a scene's voice started followed the card's speed. A
+  stream that a net reset puts back plays on from that same step, its voice made before the next sounds', as on the other hosts.
+
+## 0.1.32 (2026-12-27)
+
+With V-Sync on, less delay from the input to its picture; a question after a crash in place of a silent OpenGL; shared screens as good as
+both sides choose, and one game chat for the games; what RAC2's levels showed against the game's own picture. What a game has to call is opt-in.
+
+**Moving a game from 0.1.31**: set `RAC_GAME_ENGINE_VERSION` and the `engine/` submodule to the new tag together; nothing a game calls
+today is renamed or removed. From 0.1.29, do what 0.1.31 below asks too.
+
+**Known, not settled in this release**: in full screen at 3840x2400 on Vulkan the wait for the display (platform, below) does not help yet;
+the delay there is 0.1.31's.
+
+- **scene**, **level**: what drawing RAC2's levels showed against the game's own picture. Triangles the near plane cuts have their colours
+  and fog across the thing, not straight across the screen; ties that add their picture to what is behind (`Surface::Add`), and those whose
+  second picture takes the first's place (`ShineRange::replaces`); shrubs the game moves are followed and those it hides are not drawn; a
+  chunk the near plane or the drawing area cuts is drawn in detail 0, also among what casts. RAC2 is the only game whose picture can
+  change today. Level 14's floor is still up to 18 of 255 too dark.
+- **gs**: `Hooks::scene_z`, the Z a scene's projection gives, for what the EE draws in 3D with it.
+- **platform**, **vk** (opt-in): with V-Sync on the loop may wait for the display before it reads the input, with as few of the
+  game's frames in the queue as keep it smooth: 1 or 2 at 60 Hz (docs/input-delay.md). A 60 Hz display showed each picture several refreshes late: in RAC2, on a laptop, 133 ms from the
+  input to its picture, 50 with this (Direct3D 12: 99 and 50). New `rac/platform/frame_wait.h` (`FrameWait`), `frame_queue.h`, `present_statistics.h`,
+  `queue_places.h`, `rac/vk/frame_wait_display.h`; `rac::vk` has
+  `limits_queue`, `wait_frame`, `time_shown`, `take_shown_times`. A game that calls none of it presents as before. RAC1's Metal backend
+  (`RAC_GAME_VK_APPLE_SOURCES`) defines those four when RAC1 takes it.
+- **crash**, **safe_start** (new, opt-in): after a crash the next start asks whether to start normally or in safe mode, in place of
+  `vk_safety`'s silent OpenGL at every start (docs/crash-reports.md, "The next start"). `crash::last_run()` tells a crash from a normal end:
+  Alt+F4, the window's X and a log off are normal, also while loading. A game that calls neither is unchanged. RAC1 and RAC3 move to it in
+  their own PRs; `vk_safety` stays until both have, then goes. RAC2 and Deadlocked never had `vk_safety`.
+- **crash**: on Windows the crash message closes by its X, Escape and Alt+F4 too: it is an OK and Cancel box, as a Yes and No one takes none of
+  them.
+- **glyphs**: `Face::length` and `Face::write`, a line of free text in the games' lettering.
+- **net**, **screen**: who shares a screen and who watches it choose how good it is (docs/screen-share.md, "Quality"): from 320x180 at 15
+  pictures a second to 1280x720 at 30, or 60, and *Automatic*, which follows the size it is shown at, the line and the processor. It was
+  480x270 at 15. Through the relay it is 480x270 at 10 at most, inside the same 384 kbit/s for everybody. `ScreenShare::share_as`,
+  `watch_as`, `shown`, `upload_limit`, `sending`, `coming`; pictures are decoded on a thread of their own. A member with 0.1.29 plays, shares and
+  watches as it did. A game reads the screen at the size `ScreenFeed::size` says and asks `claim` where it asked `due`; the old way
+  still works, no better than before.
+- **ui**: the game chat (`rac/ui/game_chat.h`, docs/game-chat.md), for every game: the players as tiles beside the game with their screens in
+  them, one of them large, the choices and the settings line; and `rac/screen/place_vk.h`, `place_gl.h`, which put the finished picture in a part
+  of the screen. It is in the `net` module; a game that does not use it is unchanged.
+
+## 0.1.31 (2026-12-27)
+
+A spoken line that is not on the disc no longer stops the sound, network play between players of different languages, what casts into
+the sun's maps shared by the games, and the first block of the shared game logic. Everything a game has to call is opt-in.
+
+**Moving a game from 0.1.29**: set `RAC_GAME_ENGINE_VERSION` and the `engine/` submodule to the new tag together; nothing a game
+calls today is renamed or removed (`Waves::near`, which RAC1's dev calls, is `Waves::touches` and keeps its old name too, below). RAC3 and Deadlocked then run
+`python3 engine/tools/rac_setup/game_files.py copy` once, so that their setup scripts read the engine's version from what was
+unpacked (`tools/rac_setup`). The new `logic` module (below) is opt-in: a game that does not name it in `RAC_GAME_MODULES` builds as
+before; the games' own PRs of the shared logic name it. RAC1, in the same PR that moves its pin: in
+`PageMods::item` (`src/game/enhance/mods_menu.cpp`) set the item's `needs_game` to `!m.borrow_wait.empty()`, so that a mod waiting
+for another game's textures says "Needs a game" (mods, below).
+
+**Known, not settled in this release** (nothing changed for them yet):
+- *The MRP's depth scale* (owner: the engine, with RAC2's thread). `gs_gpu/gs_core.cpp` takes the GS's w as 16 a world unit
+  (`kMrpDepth / 16`, the ambient occlusion's `depth`); RAC2 found it is 32, from its levels' near plane, and fixes its sun's shadows on
+  its own side (RAC2 PR 108, `mrp::depth_scale`). Changing the engine's number would halve MXAO's and HBAO's reach in RAC2's picture,
+  which was judged as it is: it goes with a radius that keeps the look, and with RAC2's yes. RAC1 and RAC3 do not use this path;
+  Deadlocked uses gs_gpu, but its Ambient Occlusion row is still a later one, never on: it has to take the right number when it comes.
+
+- **level**, **scene**, **look**: what casts into the sun's maps, one code for the games (docs/native-level.md, "The sun's maps"). A game draws and
+  poses only what its view takes, so shadows made from its draws came and went with the camera. `level/casters.h` draws a level's own
+  geometry and its mobys into a game's maps, seen or not; `level/gc_casters.h` says which mobys the view leaves out and keeps the pose each was last
+  drawn with (`MobyRules::wears`: a moby in another class's model); `level::moby_source` makes a class from a setup's packets, for all games;
+  `scene/keep_casters.h` leaves out what no picture can tell; `scene/own_shadows.h` hides the game's own shadows while the sun's
+  are drawn. It is RAC2's code (its PRs 104, 108 and 114), with its 487 test pictures the same byte for byte. With this release:
+  RAC2 drops its copies; RAC3 casts through it in place of its own draws; RAC1 has its own way of keeping casters and changes nothing yet;
+  Deadlocked draws no sun shadows. A game that does not call it is unchanged.
+- **level**, **scene**: a map of the sun's may begin from one kept between frames, with what never moves of the level already in it
+  (`LevelCaster::keep`, `scene/kept_map.h`; docs/native-level.md, "The kept maps"): the same map, without the level's triangles every frame.
+  `Device::begin_depth` takes a `Depth` too. `scene_shader_ids` has one shader more, `cast_kept.frag`. Asked for by a game, by cascade; no game does
+  yet, and without it nothing changes.
+- **scene**: an instance with no `zone_groups` is hidden: `cull_casters` passes over it (a tie that a level's scripts hide one by one went on
+  casting, 122 of them on Maktar), and `cull_world` too, also in a view without zones. `GcLevel` already marks them so.
+- **build**: standard headers named where they are used, after `gs_core.cpp`'s `<climits>` (below): `<climits>` in Direct3D 12's
+  device, and other standard names in the collision, look and sound code and in the tests, which a newer compiler's library may
+  no longer bring in by itself. No change in what is built.
+- **logic** (new, opt-in): the first block of the shared game logic, a crate's behaviour for three games (docs/shared-logic.md):
+  `rac/logic/crate.h`, `crate_fields.h`, a view of a moby in `rac/moby/view.h`. Beside it, hooks a game may supply and need not:
+  collision on a copy of the level tree and the game's own contact storage (`query_tree`, `query_stamp`, `pose_key`,
+  `segment_vertices`; docs/shared-collision.md), `anim::pose_joints(job, out, work)`, `math::mem_copy_do_while`,
+  `point_in_polygon_xy`, `spring_step_bound`, `pose_count` / `set_pose_count`. Without them the same code as before.
+- **ui**: `rac/ui/sections.h`, a page of grids as data: each cell's box, the neighbour in a direction with the holes skipped, the
+  way in from another grid (docs/menu-pointer.md). RAC2's weapon menus are its first user. Header only; a game that does not
+  include it is unchanged.
+- **ps2** (group `iop`, both forms: all four games), **sound**: a spoken line whose place on the disc holds no VAG is half a second of
+  silence (one of Joba's in RAC2 is an AIFF file on the American disc). The play command answered 0, which the games take as "ask
+  again": asked for again without end, and whoever stops all the sound waited for that line for ever (RAC2 #118, Joba's arena). It
+  answers a handle, as the PS2's driver did, and the stream has started, has time left and is over as any other. A line that is on the
+  disc plays as before; nothing to change in a game.
+- **ps2** (group `iop`, rac1's form: RAC1): `snd989_own_line(lsn, own)` names the line to be heard in place of a stream's, for players of
+  different languages in one session. Only what the speakers play takes it: the driver's answers and the state sent over the network stay the
+  session's. Not called, nothing changes.
+- **ps2** (group `iop`, rac3's form: RAC3, Deadlocked): `snd989_mirror_set_speed` and `snd989_mirror_left_out`, for a Game Speed over
+  x1.00: 60 vsyncs a second reach the sound, so the music and the voices keep their pitch and tempo. Not called, nothing changes.
+- **mods**: the Mods page's help begins with the mod's name, not its folder's, which a game's box cut when longer than a line; and a mod
+  that lacks another game says "Needs a game" instead of "Needs setup" (docs/mods-menu.md). A game says so with `Mod::needs_game`, set
+  by its `Config::check`, or `Item::needs_game` in a source of its own (RAC1's borrowed textures); without it the row is as before.
+- **setup**: the shared setup reads the engine's version from the unpacked engine (docs/setup.md).
+- **setup**: Vulkan's headers are asked for as well as its loader. On systems that pack them apart (Arch) a computer without the
+  headers passed the check, and the build failed later.
+- **gs_gpu**: `<climits>` included where `LONG_MAX` is used: some compilers' libraries do not bring it with the other headers.
+- **net**: the relay (`rac-net-server --relay`) no longer tells a guest where another guest is: it introduces only the host and a
+  guest, the two that talk directly. Nothing changes for players, of older versions too; whoever runs a relay rebuilds it.
+  docs/online.md 9.15.
+- **water**: rings far away on the water stay visible at a flat angle (`rac/look/water_glsl.h`; up to two more texture reads where a pixel
+  covers over 0.05 units of water). With no waves the picture is as before. The waves' step is faster, with the same numbers.
+  `Waves::near` is now `Waves::touches`, because `windows.h` defines `near` away. The old name still works where that header is not
+  included first; a game moves to the new one when it can.
+- **tools/checks**: `games_compile.py` compiles each game's dev against this checkout, with no disc, and says which game breaks and
+  where (README.md, docs/branches.md). To run before a change to a public header lands in dev.
+
+## 0.1.30 (2026-12-26)
+
+A corrective release on 0.1.25, made beside dev for RAC2 0.2.x only: it holds older code than 0.1.29, so no game on dev moves
+to it. RAC2 0.2.2 = 0.2.1 on this tag.
+
+- **gs_gpu**: `<climits>` included in `gs_core.cpp`, where `LONG_MAX` is used: a newer compiler's library no longer brings it with the
+  other headers, and RAC2 0.2.1 did not build there (launcher issue 37). Nothing else changes.
+
+## 0.1.29 (2026-12-25)
+
+0.1.27's network fixes brought back into dev, Direct3D 12's faster draws, the look's leather, glass and shared material slots,
+and textures held once in the GS replica. Checked with the engine's tests, RAC1's and RAC3's short runs; RAC2 with the engine's
+tests only.
+
+- **net**: 0.1.27 (below), a release made beside dev, is merged. 0.1.28 was made without it.
+- **vk** (Direct3D 12, `RAC_D3D12`): less work for the CPU at each draw: a descriptor set keeps its table, and root parameters, push
+  constants, vertex and index buffers are set when they change (docs/d3d12.md, section 1). Fixed: with a ring full in a frame's
+  middle the draws after it were lost until the renderer bound everything again. The upload ring full: more memory for that frame,
+  no wait. New testing knob `<PREFIX>D3D12_RINGS`. Vulkan is not touched.
+  A GPU chosen that cannot run Direct3D 12 is kept: the game starts Vulkan on it, where it took another GPU before.
+- **look**: a moby's metal line may end with `leather <roughness> <strength>`: with the light per pixel on, the texture's dark
+  texels of little colour (hide, straps, rubber) get a sheen broken up by the painted creases, the rest stays the line's metal. For one texture that holds fur,
+  cloth and leather together. A line without it, or the light per pixel off: the same numbers in the table as before.
+- **look**: a new material, `glass <strength> <roughness>`, for a moby's half-transparent texture: with the light per pixel on it
+  reflects the sky and the ground, has the sun's glint and lets less through at grazing angles. The game calls `sh_glass` after
+  `sh_material` in its mobys' shader; without the call, or with the light per pixel off, the texture stays as it was.
+- **gs**: a texture that a game loads again at another address of the GS's memory is held once, in the replica and in the GPU's memory
+  (docs/gs.md 16). RAC2 loads its textures into a ring of slots, and each slot kept a copy. `Gs::textures_held`: what the caches hold.
+- **look**: `share_slots` (material_table.h): surfaces with the same type and numbers share one slot of the materials' table, so a
+  level's limit is 254 different looks, no more 254 lines. A game takes it up on its own: its `list` goes to `fill_material_table`,
+  its `slot` to the draws. Nothing changes for one that does not. `same_look` (look.h).
+
+## 0.1.28 (2026-12-25)
+
+Shared in this release: the shared look (sun, rays, shadows, water, FXAA, lettering and pad icons), the options' modules
+(settings, bug fixes, progress, mods, crash reports, kept settings, PS2 card transfer, the earlier games' saves and discs),
+screen sharing, audio output, Direct3D 12's draws, the GS caches' limits and the shared setup. Every new module is opt-in:
+a game that changes nothing builds and plays as with 0.1.26.
+
+- **tools/cook**: `textures.py` reads and writes RAC2's texture tables. They have the name and the version of the other games' and
+  another layout, so `export` stopped with a Python error on every one of them. `textures.json` names the layout (`layout`); a folder
+  exported before has none and stays what it was. A file that is not a table, or a damaged one, is refused in one line.
+- **net**: who may join by address. A lobby's host answers an address on the internet only with `LobbyConfig::by_address`
+  (new, false; `LobbyModel::set_by_address` while hosting), over IPv4 and IPv6; without it such a datagram gets no answer.
+  Codes, the online list and the home network work as before, with players of 0.1.25 and 0.1.26 too. **What changes for a
+  player**: a host who forwarded a port by hand to be joined by address turns it on; a game needs a row for it.
+  `LobbyEnd::ask_for_code`: joining an address on the internet, nothing answered. `EndpointConfig::hear`: whom a listening
+  endpoint hears (unset: everybody, as before; rac-net-server too). `UdpTransport::at_home`. docs/online.md 9.34.
+
+The sun's shadows and rays shared: RAC1's, for RAC1 and RAC2.
+- **look**: new headers `sun.h`, `cascades.h`, `rays.h`, `shadow_glsl.h`, transcribed from RAC1 (docs/graphics.md, G1b-2 and G4-1). `glsl.h`: the rays'
+  mask takes a game's own test of the sky, `RAC_LOOK_RAYS_NEAR`; without it nothing changes. `LookGlsl.cmake` writes the bodies of
+  every `*glsl.h`.
+- **gs_gpu**: `set_sun_rays`, `set_sun_shadows`, `Hooks::look_view` and the marker `kLookMark`; `GsDevice::sun_rays`, `sun_shadows`,
+  `casters_forget` (defaults: nothing drawn). Off, the default: the same draws as before.
+- **screen**, **net**: the players' screens shown to each other (docs/screen-share.md): `rac/screen/codec.h`, a small video codec for
+  a network that loses packets; `rac/screen/windows.h`, the windows they are shown in; `rac/screen/grab_vk.h` and `grab_gl.h`, the
+  finished picture read without waiting for the GPU; `rac/net/screen_share.h`, who shares and who watches, with limits for the relay
+  and the host. Capability `engine.screen`, never required: a build without it joins and plays as before. A game that does not use
+  it changes nothing.
+- **water** (new, opt-in): water that reacts (docs/water.md). `Waves`: a square of heights around the view moved by the wave equation,
+  one step a game tick; `Surface`: how high a game's own water stands; `Bodies`: what moves through it, a wake from what walks, a ring
+  from what falls in or shoots through. No graphics, and drawing only: no simulation may read it. tests/water.
+- **look**: `rac/look/water_glsl.h` (`kMatWaves`), the waves on the shared materials' water: their slope in its ripples, what lies
+  under bent through them (index 1.33), the water less clear at a flat angle, light on their crests
+  and foam where they are steep, so that dark water shows them too. Only in a shader that defines `RAC_LOOK_WAVES`; without
+  it the materials' text compiles to what it did (RAC1: 51 of its 55 Vulkan shaders the same, byte for byte; the other four are the
+  seas', which define it).
+
+## 0.1.27 (2026-12-24)
+
+The net module alone, on top of 0.1.26: who may join by address, the places of a session, removed players.
+
+- **net**: who may join by address. A lobby's host answers an address on the internet only with `LobbyConfig::by_address`
+  (new, false; `LobbyModel::set_by_address` while hosting), over IPv4 and IPv6; without it such a datagram gets no answer.
+  Codes, the online list and the home network work as before, with players of 0.1.25 and 0.1.26 too. **What changes for a
+  player**: a host who forwarded a port by hand to be joined by address turns it on; a game needs a row for it.
+  `LobbyEnd::ask_for_code`: joining an address on the internet, nothing answered. `EndpointConfig::hear`: whom a listening
+  endpoint hears (unset: everybody, as before; rac-net-server too). `UdpTransport::at_home`. docs/online.md 9.34.
+- **net**: the places of a session. A connection takes a player's place when it joins, not before
+  (`EndpointConfig::spare_peers`). In a game on the online list (`Session::set_listed`, called by GameLobby) a second machine
+  from one address is told "full" where that address would have more than half of the places. A relay counts a session's
+  guests by address too (`RelayConfig::max_per_source_in_session`, 16 of 64). `Address::network`, `Transport::source`.
+- **net**: a player removed in the lobby (`LobbyModel::kick`, `Session::kick(member, true)`) stays out for ten minutes.
+  **What changes for a player**: others behind the same router cannot come in meanwhile (those already in stay). A machine
+  the game itself drops may come back, as before.
+- **net**: names, and a chat log's title, are cut between characters. Chat and Presence send their whole table to a member at
+  most once a second. A relayed peer silent for a minute is forgotten.
+- Nothing changes on the wire: plays with 0.1.24, 0.1.25 and 0.1.26 (`rac-net-play`, both ways, lockstep and rollback).
+  `net_fuzz_readers`: the readers on made-up bytes.
+
+## 0.1.26 (2026-12-24)
+
+The game's own check of the other side, with the reason of a refusal.
+
+- **net**: `EndpointConfig::vet` and `LobbyConfig::vet` (passed through `session_config`): the game's check of the other
+  side's Hello on both sides of a connection that negotiated: a host's before it accepts a guest (refused with
+  `Reason::kRejected` and the vet's text as the detail), a guest's when the host's ACCEPT arrives (the connection dropped
+  the same way). Empty: nothing changes. RAC1 uses it to keep PAL 1.00 and PAL 2.00 apart outside Separate (both are
+  "other" to the handshake). tests/net/test_endpoint.cpp: both sides.
+- The five descriptions' objects against 0.1.25: RAC2's and Deadlocked's the same, byte for byte; RAC1's (Linux and
+  Windows) and RAC3's differ only in the net module and ui/mp.cpp (the configs' layout).
+
 ## 0.1.25 (2026-12-23)
 
 The occlusion's bodies shared with RAC2, ghosts on the GPU, and the fold on several processes.

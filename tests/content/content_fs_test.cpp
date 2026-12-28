@@ -105,6 +105,49 @@ static void own_rules(const fs::path& root) {
     fs::remove_all(root);
 }
 
+// The mods' list as a game keeps it (a mod turned off, another priority, a file added), and files that are links
+static void changes_and_links(const fs::path& root) {
+    fs::remove_all(root);
+    put(root / "a/textures/one.png", "a");
+    put(root / "b/textures/one.png", "b");
+    put(root / "store/big.png", "linked");
+    ContentFs cfs;
+    cfs.set_base(root / "assets");
+    const auto from = [&](const char* rel) { return cfs.resolve("textures", rel).from ? cfs.resolve("textures", rel).from->name : std::string(); };
+    cfs.add_mount({"a", root / "a", 0});
+    cfs.add_mount({"b", root / "b", 0});
+    CHECK(from("one.png") == "a");
+    cfs.add_mount({"b", root / "b", 1});  // (the same name again: instead of the first, not beside it)
+    CHECK(cfs.mounts().size() == 2 && from("one.png") == "b" && cfs.list("textures").size() == 1);
+    put(root / "a/textures/two.png", "a");
+    CHECK(from("two.png").empty());  // (each mount is read once)
+    cfs.clear_mounts();
+    CHECK(cfs.mounts().empty() && from("one.png").empty() && cfs.list("textures").empty());
+    cfs.add_mount({"a", root / "a", 0});
+    CHECK(from("two.png") == "a");
+    cfs.set_policy("textures", Policy::kDeny);
+    CHECK(from("two.png").empty() && cfs.list("textures").empty());
+    cfs.set_policy("textures", Policy::kReplace);  // (set again: the last holds)
+    CHECK(from("two.png") == "a" && cfs.policy_of("textures", "two.png") == Policy::kReplace);
+
+    // a file of the mod that is a link to one elsewhere, and a mod's folder that is a link
+    std::error_code ec;
+    fs::create_directories(root / "c/textures/sub");
+    fs::create_symlink(fs::absolute(root / "store/big.png"), root / "c/textures/sub/big.png", ec);
+    if (!ec) fs::create_directory_symlink(fs::absolute(root / "c"), root / "d", ec);
+    if (ec) {
+        std::printf("content_fs: no links here (%s): not checked\n", ec.message().c_str());
+    } else {
+        for (const char* mod : {"c", "d"}) {
+            cfs.clear_mounts();
+            cfs.add_mount({mod, root / mod, 0});
+            const auto list = cfs.list("textures");
+            CHECK(list.size() == 1 && list[0].first == "sub/big.png" && from("sub/big.png") == mod);
+        }
+    }
+    fs::remove_all(root);
+}
+
 // Random sets of mods, each compared with rac1's lookups
 static void against_rac1(const fs::path& root, unsigned seed) {
     std::mt19937 rng(seed);
@@ -170,6 +213,7 @@ static void against_rac1(const fs::path& root, unsigned seed) {
 int main(int argc, char** argv) {
     const fs::path root = argc > 1 ? fs::path(argv[1]) : fs::temp_directory_path() / "rac_content_test";
     own_rules(root);
+    changes_and_links(root);
     for (unsigned seed = 1; seed <= 200; ++seed) against_rac1(root, seed);
     if (g_fail == 0) std::printf("content_fs: all checks passed (own rules; 200 random sets of mods against rac1's lookups)\n");
     return g_fail == 0 ? 0 : 1;

@@ -45,6 +45,10 @@
 #include <mutex>
 #include <set>
 #include <vector>
+#if defined(__WIIU__)
+#include <coreinit/event.h>
+#include <coreinit/thread.h>
+#endif
 
 namespace RAC_PS2_NS {
 
@@ -75,18 +79,50 @@ struct Iop {
     Snd989Streams* streams = nullptr;
     std::mutex render_lock;  // the player's lifetime against the renders
     std::map<uint32_t, uint32_t> handles;  // the mirror: the game's sound / stream handles -> its own
+    uint32_t own_line = 0, own_line_group = 0;  // the mirror: its last stream heard as another (snd989_own_line)
     std::map<uint32_t, uint64_t> bank_hash;  // the game's: each bank's bytes' hash (FNV-1a 64), by its handle (network play)
 };
+#if defined(__WIIU__)
+// The state's tick beside the game's thread (snd989_iop_tick_state_start): a thread of its own runs it, and whatever reaches the game's
+// IOP next - every access goes through game() - waits for it first: the same calls in the same order as on one thread.
+struct StateTick {
+    OSThread th __attribute__((aligned(16)));
+    OSEvent go, done;                  // (`done` stays signalled until the next start: any number of waits)
+    std::atomic<bool> pending{false};  // (a tick given and not ended yet)
+    int made = 0;                      // (0 not made yet, 1 its thread runs, -1 none: the ticks on the caller's thread)
+    int frames = 0;
+    double fpscr = 0.0;                // (the caller's rounding, the EE's)
+    alignas(16) uint8_t stack[64 * 1024];
+};
+StateTick g_tick;
+Iop& game_now() {
+    static Iop i(false);
+    return i;
+}
+Iop& game() {
+    if (g_tick.pending.load(std::memory_order_acquire)) OSWaitEvent(&g_tick.done);
+    return game_now();
+}
+#else
 Iop& game() {
     static Iop i(false);
     return i;
 }
+#endif
 Iop& mirror() {
     static Iop i(true);
     return i;
 }
 
 bool trace() { return g_snd989_trace; }
+// (testing) RAC1_SND_TRACE=2: with the questions about the streams and their answers
+bool trace_asks() {
+    static const bool on = [] {
+        const char* e = std::getenv(RAC_ENV("SND_TRACE"));
+        return e != nullptr && std::atoi(e) >= 2;
+    }();
+    return on;
+}
 // (rac3's form, 477194c) RAC1_MIRROR_CATCHUP=1: the mirror after playing alone (a refused sound stopped, its streams held still
 // while alone, the handles of sounds that are over dropped first). Off by default until rac1's tests have run it.
 bool mirror_catch_up() {
@@ -126,7 +162,12 @@ int32_t command_of(Iop& io, uint32_t id, const uint32_t* a) {
     {  // the VAG streams (snd989_stream): their commands and those on a stream handle
         std::scoped_lock lock(io.render_lock);
         int32_t r = 0;
-        if (snd989_stream_command(io.streams, p, id, a, r)) return r;
+        if (snd989_stream_command(io.streams, p, id, a, r)) {
+            // (what the game asks a stream again and again: playing, played / length / left, started)
+            if (trace_asks() && !io.mirror && (id == 0x19 || (id >= 0x30 && id <= 0x32) || id == 0x4f))
+                std::fprintf(stderr, "[989snd] ask 0x%x %08x -> %d\n", id, a[0], r);
+            return r;
+        }
         if (id == 0x09) snd989_stream_master_volume(io.streams, a[0], static_cast<int32_t>(a[1]));
         if (id == 0x16 || id == 0x17) snd989_stream_group_pause(io.streams, a[0], id == 0x16);
     }
@@ -194,11 +235,18 @@ struct Op {
     std::vector<int16_t> game_pcm;  // Vsync, RAC1_IOP_VERIFY: the game's mix
     std::vector<std::pair<uint32_t, uint32_t>> rekey;  // NetReset: the game's bank handles, before -> after
     std::vector<uint8_t> streams;                      // NetReset: the streams that go on (snd989_stream_net_state)
+    bool own_line = false;                             // Cmd 0x2c: heard as another stream (snd989_own_line)
 };
 struct Record {
     std::atomic<bool> on{false};
     std::mutex m;
     std::condition_variable cv;
+#if defined(__WIIU__)
+    // (coreinit's own event for the audio thread's wait: wut's condition_variable times out through an alarm whose callback reads the
+    // waiter's stack, and an emulator whose alarms run on any core has them race)
+    OSEvent ev;
+    Record() { OSInitEvent(&ev, FALSE, OS_EVENT_MODE_AUTO); }
+#endif
     std::deque<Op> ops;
     int vsyncs = 0;  // the Vsync ops queued
     // the audio thread's counters
@@ -212,7 +260,11 @@ void record(Op&& op) {
         if (op.kind == Op::Vsync) ++g_rec.vsyncs;
         g_rec.ops.push_back(std::move(op));
     }
+#if defined(__WIIU__)
+    OSSignalEvent(&g_rec.ev);
+#else
     g_rec.cv.notify_one();
+#endif
 }
 
 // The mirror's command: the game's handles translated to its own (equal until it ran alone). The commands that only
@@ -238,7 +290,14 @@ void mirror_command(Op& op) {
         break;
     default: break;
     }
+    if (op.id == 0x2c && m.own_line != 0 && queued_to == 0 && w[4] == m.own_line_group) {
+        // (an own line longer than the session's, still heard when the next one starts)
+        uint32_t stop[kArgWords] = {m.own_line};
+        command(m, 0x2f, stop);
+        m.own_line = 0;
+    }
     const int32_t r = command(m, op.id, w);
+    if (op.own_line && snd989_is_stream_handle(static_cast<uint32_t>(r))) m.own_line = static_cast<uint32_t>(r), m.own_line_group = w[4];
     const uint32_t gr = static_cast<uint32_t>(op.reply), mr = static_cast<uint32_t>(r);
     if (op.id == 0x11 && gr != 0) m.handles[gr] = mr;
     // (mirror_catch_up) a sound the game's IOP did not start (its reply 0: the sound's instance limit, its older instances still
@@ -290,6 +349,7 @@ void mirror_apply(Op& op) {
         m.player->StopAllSounds();
         if (m.streams != nullptr) snd989_stream_net_restore(m.streams, *m.player, op.streams.data(), op.streams.size());
         m.handles.clear();
+        m.own_line = op.w[0], m.own_line_group = op.w[1];
         break;
     }
     case Op::Place: {
@@ -439,6 +499,15 @@ int32_t menu_command(Iop& io, uint32_t id, Op& op) {
     }
 }
 
+// The streams heard as others (snd989_own_line): disc sector -> disc sector
+std::mutex g_own_lines_m;
+std::map<uint32_t, uint32_t> g_own_lines;
+uint32_t own_line_of(uint32_t lsn) {
+    std::scoped_lock lock(g_own_lines_m);
+    const auto it = g_own_lines.find(lsn);
+    return it != g_own_lines.end() ? it->second : lsn;
+}
+
 // The command server: 0x4d a batch (word 0 the count, then u16 id, u16 size, the data padded
 // to words), its replies [-1, results..., -1]; any other function one command, reply [-1, r, -1].
 void cmd_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint32_t rsize) {
@@ -471,6 +540,11 @@ void cmd_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint
         if (id == 0x09 && op.w[0] < std::size(g_own_volume))  // (the mirror's: this machine's own part of it)
             op.w[1] = static_cast<uint32_t>(static_cast<float>(static_cast<int32_t>(op.w[1])) * g_own_volume[op.w[0]]);
         if (id == 0x11 || id == 0x21) own_take(id, op.w);  // (the mirror's: this machine's own listener's volume and pan)
+        if (id == 0x2c && rec) {
+            const uint32_t own = own_line_of(op.w[0]);
+            op.own_line = own != op.w[0];
+            op.w[0] = own;
+        }
         if (rec) record(std::move(op));
         if (id == 0x11) host_play_done(bank, sound, static_cast<uint32_t>(r));  // (after its record: the mirror's handle known)
         return r;
@@ -587,6 +661,14 @@ void snd989_own_playback(bool active, bool mono) {
 // orig: (host) see snd989_iop.h
 void snd989_own_volume(uint32_t group, float part) {
     if (group < std::size(g_own_volume)) g_own_volume[group] = part;
+}
+
+// orig: (none) — host, see snd989_iop.h
+void snd989_own_line(uint32_t lsn, uint32_t own) {
+    std::scoped_lock lock(g_own_lines_m);
+    if (lsn == 0) g_own_lines.clear();
+    else if (own == 0 || own == lsn) g_own_lines.erase(lsn);
+    else g_own_lines[lsn] = own;
 }
 
 // orig: (host) see snd989_iop.h
@@ -720,6 +802,7 @@ std::string snd989_iop_net_reset(const std::vector<uint8_t>& wire) {
         Op op{Op::NetReset};
         op.rekey = std::move(rekey);
         op.streams = streams;
+        op.w[0] = snd989_stream_net_lines(op.streams, own_line_of, op.w[1]);
         record(std::move(op));
     }
     return {};
@@ -806,6 +889,54 @@ void snd989_iop_tick_state(int frames) {
     if (io.player) io.player->TickState(frames);
 }
 
+namespace {
+// orig: (host) the thread of the state's ticks
+int state_tick_main(int, const char**) {
+    snd::RandUseGame();
+    for (;;) {
+        OSWaitEvent(&g_tick.go);
+        __asm__ volatile("mtfsf 0xff,%0" : : "f"(g_tick.fpscr));
+        {
+            Iop& io = game_now();
+            std::scoped_lock lock(io.render_lock);
+            if (io.player) io.player->TickState(g_tick.frames);
+        }
+        g_tick.pending.store(false, std::memory_order_release);
+        OSSignalEvent(&g_tick.done);
+    }
+    return 0;
+}
+
+// RAC1_WIIU_IOP_TICK_CORE: the core of the ticks' thread (0 by default: the longest frames are shorter than with 1, the host's main
+// thread's); -1: none, the ticks on the caller's
+void state_tick_make() {
+    const char* e = std::getenv(RAC_ENV("WIIU_IOP_TICK_CORE"));
+    const int core = e != nullptr ? std::atoi(e) : 0;
+    g_tick.made = -1;
+    if (core < 0 || core > 2) return;
+    OSInitEvent(&g_tick.go, FALSE, OS_EVENT_MODE_AUTO);
+    OSInitEvent(&g_tick.done, TRUE, OS_EVENT_MODE_MANUAL);
+    if (!OSCreateThread(&g_tick.th, state_tick_main, 0, nullptr, g_tick.stack + sizeof(g_tick.stack), sizeof(g_tick.stack), 13,
+                        static_cast<OSThreadAttributes>(OS_THREAD_ATTRIB_AFFINITY_CPU0 << core)))
+        return;
+    OSSetThreadName(&g_tick.th, "IOP state");
+    OSResumeThread(&g_tick.th);
+    g_tick.made = 1;
+}
+}  // namespace
+
+// orig: (host) see snd989_iop.h
+void snd989_iop_tick_state_start(int frames) {
+    if (g_tick.made == 0) state_tick_make();
+    if (g_tick.made < 0) return snd989_iop_tick_state(frames);
+    OSWaitEvent(&g_tick.done);  // (the tick before, and its signal: a late one would pass for this tick's)
+    g_tick.frames = frames;
+    __asm__ volatile("mffs %0" : "=f"(g_tick.fpscr));
+    OSResetEvent(&g_tick.done);
+    g_tick.pending.store(true, std::memory_order_release);
+    OSSignalEvent(&g_tick.go);
+}
+
 #endif
 void snd989_movie_add_multi(int16_t* multi, int channels, const int16_t* movie, int movie_frames, float gl, float gr) {
     movie_add_multi(multi, channels, movie, movie_frames, gl, gr);
@@ -860,8 +991,14 @@ int snd989_mirror_queued() {
 }
 
 bool snd989_mirror_wait(double ms) {
+#if defined(__WIIU__)
+    if (snd989_mirror_queued() > 0) return true;
+    OSWaitEventWithTimeout(&g_rec.ev, static_cast<OSTime>(ms * 1.0e6));  // (nanoseconds)
+    return snd989_mirror_queued() > 0;
+#else
     std::unique_lock lock(g_rec.m);
     return g_rec.cv.wait_for(lock, std::chrono::duration<double, std::milli>(ms), [] { return g_rec.vsyncs > 0; });
+#endif
 }
 
 // orig: (host) ADR 0013: the mirror's next vsync

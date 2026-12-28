@@ -14,8 +14,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -38,6 +40,10 @@ void coroutine_start(void (*entry)());
 void coroutine_resume();
 // On the coroutine: back to coroutine_resume's caller; the next resume continues from here.
 void coroutine_yield();
+#if defined(__WIIU__)
+// The coroutine's stack, [low, high), for a handler of the processor's faults or a look at how deep it went. False when there is none yet.
+bool coroutine_stack(std::uintptr_t& low, std::uintptr_t& high);
+#endif
 
 // ---- Fibers: any number of stacks on the calling thread (RAC_KNOB_FIBERS 1 only: rac2's kernel's EE threads) ----
 // The thread that calls fiber_switch first is the host fiber (fiber_host()). A fiber's `entry(arg)` must not return.
@@ -169,6 +175,17 @@ std::vector<std::string> environment_names(const char* prefix);
 void unset_environment(const char* name);
 // Sets a variable in the environment (the child processes started after it see it too).
 void set_environment(const char* name, const std::string& value);
+// A variable that holds a path; none when it is not set or empty. On Windows read as the system keeps it (wide characters), so a
+// folder with an accent is right whatever the program's code page. (Inline: no game's object changes until it calls it.)
+inline std::optional<std::filesystem::path> environment_path(const char* name) {
+#if defined(_WIN32)
+    const wchar_t* v = _wgetenv(std::filesystem::path(name).c_str());
+#else
+    const char* v = std::getenv(name);
+#endif
+    if (v == nullptr || *v == 0) return std::nullopt;
+    return std::filesystem::path(v);
+}
 
 // ---- Threads, time ----
 

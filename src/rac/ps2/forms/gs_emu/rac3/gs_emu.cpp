@@ -11,7 +11,17 @@
 
 #include <algorithm>
 #include <atomic>
+#if defined(__x86_64__) || defined(__i386__)
 #include <immintrin.h>
+#define RAC_PS2_GS_T8_SIMD 1
+#define RAC_PS2_GS_T8_TARGET __attribute__((target("ssse3,sse4.1")))
+#elif defined(__aarch64__)
+#include <sse2neon.h>  // (the game's, on its include path, as ee_regs.h's: SSSE3's and SSE4.1's byte shuffle and blend on NEON)
+#define RAC_PS2_GS_T8_SIMD 1
+#define RAC_PS2_GS_T8_TARGET
+#else
+#define RAC_PS2_GS_T8_SIMD 0  // (T8 uploads a pixel at a time, the same bytes)
+#endif
 #include <condition_variable>
 #include <exception>
 #include <mutex>
@@ -204,6 +214,7 @@ inline uint32_t c16_rgba(uint32_t v, uint32_t ta0, uint32_t ta1, uint32_t aem) {
     if (aem && (v & 0x7fff) == 0 && !(v & 0x8000)) a = 0;
     return r | (g << 8) | (b << 16) | (a << 24);
 }
+#if RAC_PS2_GS_T8_SIMD
 // orig: (none)
 // (host, M37) a T8 upload's row: 16 pixels from a multiple of 16 lie in one block's row, which is a fixed 16 of the 64 bytes of one of
 // the block's four columns (PIX8: rows 4c .. 4c + 3 interleaved in column c). Per row of a block and quarter of its column: which of the
@@ -235,8 +246,8 @@ const T8Shuffle& t8_shuffle() {
 // (host, M37) upload_rows' T8 pixels of one row's run (run pixels from x0 = sx + xx, their bytes p): a block row's 16 at a time with
 // byte shuffles (SSSE3 / SSE4.1: the CPU's, t8_simd), the others a pixel at a time; the memory, [lo, hi) and the count of changed
 // pixels as the pixel by pixel loop leaves them
-__attribute__((target("ssse3,sse4.1"))) void t8_run_simd(uint8_t* m, uint32_t base, uint32_t y, uint32_t x0, const uint8_t* p, uint32_t run,
-                                                         const uint32_t* row, uint32_t& lo, uint32_t& hi, uint64_t& nchg) {
+RAC_PS2_GS_T8_TARGET void t8_run_simd(uint8_t* m, uint32_t base, uint32_t y, uint32_t x0, const uint8_t* p, uint32_t run,
+                                      const uint32_t* row, uint32_t& lo, uint32_t& hi, uint64_t& nchg) {
     const T8Shuffle& sh = t8_shuffle();
     const uint32_t r = y & 15;
     uint32_t k = 0;
@@ -274,13 +285,18 @@ __attribute__((target("ssse3,sse4.1"))) void t8_run_simd(uint8_t* m, uint32_t ba
         ++k;
     }
 }
-// (M37) RAC3_PERF_UPLOAD_T8: 1 (default) T8 uploads by t8_run_simd where the CPU has SSE4.1, 0 a pixel at a time (as before), 2 (testing)
+#endif  // RAC_PS2_GS_T8_SIMD
+// (M37) RAC3_PERF_UPLOAD_T8: 1 (default) T8 uploads by t8_run_simd where the CPU has SSE4.1 (AArch64: always), 0 a pixel at a time (as before), 2 (testing)
 // both from the same memory, compared (memory, [lo, hi), counts: [gs uploadt8] at the first difference and at exit)
 int upload_t8_mode() {
     static const int m = [] {
         const char* e = std::getenv(RAC_ENV("PERF_UPLOAD_T8"));
         const int v = e == nullptr ? 1 : std::atoi(e);
+#if defined(__x86_64__) || defined(__i386__)
         return v != 0 && !(__builtin_cpu_supports("ssse3") && __builtin_cpu_supports("sse4.1")) ? 0 : v;
+#else
+        return RAC_PS2_GS_T8_SIMD ? v : 0;
+#endif
     }();
     return m;
 }
@@ -305,10 +321,12 @@ void upload_rows(uint8_t* m, uint32_t dbp, uint32_t dbw, uint32_t sx, uint32_t s
         else if (PSM == CT16S) row = &t.ct16s[(y & 63) << 6], base = dbp * 256 + (y >> 6) * ppr * 8192;
         else if (PSM == T8) row = &t.t8[(y & 63) << 7], base = dbp * 256 + (y >> 6) * ppr * 8192;
         else row = &t.t4[(y & 127) << 7], base = dbp * 512 + (y >> 7) * ppr * 16384;
+#if RAC_PS2_GS_T8_SIMD
         if (PSM == T8 && simd) {
             t8_run_simd(m, base, y, sx + xx, p + i, run, row, lo, hi, nchg);
             i += run;
         } else
+#endif
         for (uint32_t k = 0; k < run; ++k, ++i) {
             const uint32_t x = (sx + xx + k) % 2048;
             if (PSM == CT32) {
@@ -824,9 +842,56 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
     return img;
 }
 
+// orig: (none)
+// (host) what the snapshot holds now, counted (after each decode or remake)
+void Gs::snap_count(TexSnap& s) {
+    size_t n = s.bytes.capacity() + s.runs.capacity() * sizeof s.runs[0];
+    if (s.img != nullptr) n += s.img->px.size() * 4;
+    for (const TexSnap::Spare& sp : s.spares) n += sp.img->px.size() * 4 + sp.blocks.capacity() * 4;
+    tex_snaps_held_ += n - s.held;
+    s.held = n;
+}
+
+namespace {
+// (testing) a cache's limit: the environment's, else `def`
+size_t budget(const char* env, size_t def) {
+    const char* e = std::getenv(env);
+    const long long v = e != nullptr ? std::atoll(e) : 0;
+    return v > 0 ? static_cast<size_t>(v) : def;
+}
+}  // namespace
+
+// orig: (none)
+// (host) called before a lookup adds a snapshot: past 512 MB (RAC_ENV("TEX_SNAPS_MB"), testing) or 65536 snapshots (RAC_ENV("TEX_SNAPS")),
+// the least recently used ones forgotten down to half of both. The images are shared: a primitive keeps the one it sampled, and a
+// texture that comes again is decoded again from the memory, as its first time. A snapshot known already may still grow (its earlier
+// images) past the limit, until the next one is added. The 512 MB are a ceiling chosen by hand, not a measured level's use: they count
+// the earlier images and the memory's bytes too, which rac::gs's 32 M texels (snap_take) do not
+void Gs::snaps_trim() {
+    static const size_t kBytes = budget(RAC_ENV("TEX_SNAPS_MB"), 512) << 20, kMost = budget(RAC_ENV("TEX_SNAPS"), 65536);
+    if (tex_snaps_held_ <= kBytes && tex_snaps_.size() < kMost) return;
+    std::vector<std::pair<uint64_t, std::pair<uint64_t, uint64_t>>> order;  // (last use, key)
+    order.reserve(tex_snaps_.size());
+    for (const auto& [k, s] : tex_snaps_) order.emplace_back(s.last, k);
+    std::sort(order.begin(), order.end());
+    for (const auto& [last, k] : order) {
+        if (tex_snaps_held_ <= kBytes / 2 && tex_snaps_.size() <= kMost / 2) break;
+        const auto it = tex_snaps_.find(k);
+        tex_snaps_held_ -= it->second.held;
+        tex_snaps_.erase(it);
+    }
+}
+
 std::shared_ptr<const TexImage> Gs::texture_find(uint64_t tex0, uint64_t texa) {
     ++tex_stats_.lookups;
-    TexSnap& s = tex_snaps_[{tex0 & 0x1fffffffffffffffull, texa}];  // CLD not part of the image
+    const std::pair<uint64_t, uint64_t> key{tex0 & 0x1fffffffffffffffull, texa};  // CLD not part of the image
+    auto at = tex_snaps_.find(key);
+    if (at == tex_snaps_.end()) {
+        snaps_trim();
+        at = tex_snaps_.try_emplace(key).first;
+    }
+    TexSnap& s = at->second;
+    s.last = ++tex_snaps_use_;
     if (s.img != nullptr) {
         if (s.gen == gen_) {
             find_kept_ = true;  // (testing: RAC3_TEX_VERIFY checks the others)
@@ -850,6 +915,7 @@ std::shared_ptr<const TexImage> Gs::texture_find(uint64_t tex0, uint64_t texa) {
                 s.img = ct32_remake(tex0, s);
                 for (const auto& r : s.runs)  // (rd_blocks_ cleared)
                     for (uint32_t b = r.first; b < r.first + r.second; ++b) rd_blocks_[b >> 6] = 0;
+                snap_count(s);
             }
             s.gen = gen_;
             wr_open_ = false;
@@ -884,6 +950,7 @@ std::shared_ptr<const TexImage> Gs::texture_find(uint64_t tex0, uint64_t texa) {
     s.img = img;
     s.own = img;  // (M37: a decode starts the kept images again)
     s.spares.clear();
+    snap_count(s);
     return img;
 }
 
@@ -978,7 +1045,11 @@ inline void prefetch_prims(const std::vector<Primitive>& l) {
     const size_t k = l.size() + prim_prefetch();
     if (prim_prefetch() == 0 || k >= l.capacity()) return;
     const char* at = reinterpret_cast<const char*>(l.data()) + k * sizeof(Primitive);
+#if defined(__x86_64__) || defined(__i386__)
     for (size_t o = 0; o < sizeof(Primitive); o += 64) __asm__ volatile("prefetchw %0" : : "m"(at[o]));
+#else
+    for (size_t o = 0; o < sizeof(Primitive); o += 64) __builtin_prefetch(at + o, 1);
+#endif
 }
 }  // namespace
 
@@ -990,12 +1061,35 @@ static uint64_t mip_tex0(uint64_t tex0, uint64_t miptbp1, uint32_t lv) {
     return (tex0 & ~((0x3fffull) | (0x3full << 14) | (0xfull << 26) | (0xfull << 30))) | tbp | (tbw << 14) | (ntw << 26) | (nth << 30);
 }
 
+// orig: (none)
+// (host) called before a picture is added: past 16 M texels (64 MB; RAC_ENV("TEX_ABSENT_PX"), testing) or 4096 pictures, the least
+// recently used forgotten down to half of both. One made of an image decoded again since is never asked for again, that image's id
+// gone. The pictures are shared, as the snapshots' images
+void Gs::absent_trim() {
+    static const size_t kPx = budget(RAC_ENV("TEX_ABSENT_PX"), 16u << 20), kMost = 4096;
+    if (absent_px_ <= kPx && absent_.size() < kMost) return;
+    std::vector<std::pair<uint64_t, std::pair<uint64_t, uint64_t>>> order;  // (last use, key)
+    order.reserve(absent_.size());
+    for (const auto& [k, a] : absent_) order.emplace_back(a.last, k);
+    std::sort(order.begin(), order.end());
+    for (const auto& [last, k] : order) {
+        if (absent_px_ <= kPx / 2 && absent_.size() <= kMost / 2) break;
+        const auto it = absent_.find(k);
+        absent_px_ -= it->second.img->px.size();
+        absent_.erase(it);
+    }
+}
+
 // orig: (none) (host, Deadlocked's; see gs_emu.h set_absent_levels)
 std::shared_ptr<const TexImage> Gs::absent_level(const std::shared_ptr<const TexImage>& next, uint64_t tex0) {
     const int w = 1 << std::min(10u, bits(tex0, 26, 4)), h = 1 << std::min(10u, bits(tex0, 30, 4));
-    if (absent_.size() > 4096) absent_.clear();
-    std::shared_ptr<const TexImage>& e = absent_[{next->id, static_cast<uint64_t>(w) << 32 | static_cast<uint64_t>(h)}];
-    if (e != nullptr) return e;
+    const std::pair<uint64_t, uint64_t> key{next->id, static_cast<uint64_t>(w) << 32 | static_cast<uint64_t>(h)};
+    ++absent_uses_;
+    if (const auto it = absent_.find(key); it != absent_.end()) {
+        it->second.last = absent_uses_;
+        return it->second.img;
+    }
+    absent_trim();
     auto img = std::make_shared<TexImage>();
     img->id = ++tex_ids_;
     img->w = w;
@@ -1006,11 +1100,13 @@ std::shared_ptr<const TexImage> Gs::absent_level(const std::shared_ptr<const Tex
         const uint32_t* row = &next->px[static_cast<size_t>(y * next->h / h) * next->w];
         for (int x = 0; x < w; ++x) img->px[static_cast<size_t>(y) * w + x] = row[x * next->w / w];
     }
-    e = img;
-    return e;
+    absent_px_ += img->px.size();
+    absent_.emplace(key, AbsentPic{img, absent_uses_});
+    return img;
 }
 
 void Gs::vertex_kick(const Vertex& vin, bool draw) {
+    if (no_queue_) return;  // (set_state_only: no primitive, so no vertex kept for one)
     const uint64_t prim = bits(regs_[0x1a], 0, 1) ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
     const int ctx = bits(prim, 9, 1);
     const uint64_t off = regs_[0x18 + ctx];

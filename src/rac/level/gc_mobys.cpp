@@ -26,6 +26,35 @@ bool moby_sources(const formats::LevelCore& core, std::vector<MobySource>& out, 
     return out.size() != before;
 }
 
+bool moby_source(std::uint32_t name, const MobyPackets& c, const Remap& textures, MobySource& out, std::string& error) {
+    if (c.high == 0) return error = "no mesh of its own", false;
+    // (as an armor's file: a header with the counts and the packets' table, 16 bytes a packet)
+    std::vector<std::uint8_t> file(16 + 16 * c.packets.size());
+    const auto put = [&](std::size_t at, auto v) { std::memcpy(file.data() + at, &v, sizeof v); };
+    const auto add = [&](std::span<const std::uint8_t> bytes) {
+        const auto at = static_cast<std::uint32_t>(file.size());
+        file.insert(file.end(), bytes.begin(), bytes.end());
+        file.resize((file.size() + 15) & ~std::size_t{15});
+        return at;
+    };
+    put(0, c.high), put(1, c.low), put(4, std::uint32_t{16});
+    std::size_t entry = 16;
+    for (const std::uint8_t lod : {0, 1})
+        for (const MobyPackets::Packet& p : c.packets) {
+            if (p.lod != lod) continue;
+            const std::uint32_t vif = add(p.vif), vertices = add(p.vertices);
+            put(entry, vif), put(entry + 4, static_cast<std::uint16_t>((p.vif.size() + 15) / 16));
+            put(entry + 8, vertices), put(entry + 12, static_cast<std::uint8_t>((p.vertices.size() + 15) / 16));
+            entry += 16;
+        }
+    if (entry != 16 + 16 * (std::size_t{c.high} + c.low)) return error = "packets missing", false;
+    out = {};
+    if (!formats::read_moby_mesh(file, out.shape, error)) return false;
+    out.name = name, out.textures = textures;
+    out.shape.joints = c.joints, out.shape.scale = c.scale, out.shape.bounds = c.bounds;
+    return true;
+}
+
 std::shared_ptr<const MobyModels> make_moby_models(std::span<const MobySource> sources, std::shared_ptr<const OwnTextures> textures) {
     auto made = std::make_shared<MobyModels>();
     MobyModels& m = *made;

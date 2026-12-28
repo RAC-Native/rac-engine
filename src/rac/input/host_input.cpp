@@ -362,6 +362,11 @@ Bindings load_or_create(const std::string& path) {
     std::ifstream f(path);
     if (!f) {
         const Bindings d = default_bindings();
+        std::error_code ec;
+        if (std::filesystem::exists(path, ec) || ec) {  // (there but unreadable: the player's bindings are not overwritten)
+            std::fprintf(stderr, "[controls] cannot read %s: the default controls for now, the file is left as it is\n", path.c_str());
+            return d;
+        }
         if (save(d, path)) std::printf("[controls] wrote the default controls to %s\n", path.c_str());
         return d;
     }
@@ -998,9 +1003,9 @@ bool Remapper::frame(Bindings& b, const HostState& s) {
         done();
         return true;
     }
-    rebind(b, r.controls[step_], device_, in, &swapped_);  // a group's directions in turn: up, down, left, right
+    group_[step_] = in;  // a group's directions in turn: up, down, left, right
     if (++step_ == 4) {
-        done();
+        bind_group(group_);
         return true;
     }
     armed_ = false;

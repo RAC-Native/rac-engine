@@ -23,7 +23,8 @@
 //   CHALLENGE(13)  relay -> client: u64 nonce, u64 bucket, u64 cookie          (REGISTER or JOIN again, the two after its fields)
 //   FORWARD   (6)  client -> relay: u32 to id, the datagram
 //   DELIVER   (7)  relay -> client: u32 from id, the datagram
-// Hole punching (online.md 9.15): a direct path between two clients, the relay the fallback.
+// Hole punching (online.md 9.15): a direct path between the host and a guest, the relay the fallback. The relay introduces
+// only these two: a guest that asks for another guest gets no answer, so guests do not learn each other's address from it.
 //   PEERINFO  (8)  client -> relay: u32 peer id, padded to 256 bytes
 //   PEER      (9)  relay -> both:   u32 the other's id, its public address (u8 family, 16 bytes, u16 port), u64 token
 //   PROBE    (10)  client -> client: u32 from id, u32 to id, u64 token     (both send: each opens its own NAT)
@@ -73,8 +74,10 @@ public:
     void set_punching(bool on) { punching_ = on; }
     bool direct(const Address& peer) const;
     size_t direct_peers() const;
+    size_t known_peers() const { return peers_.size(); }  // (tests)
     uint64_t fallbacks() const { return fallbacks_; }
-    Address peer_public_address(const Address& peer) const;  // as the relay reported it (tests)
+    Address peer_public_address(const Address& peer) const;  // as the relay reported it
+    Address source(const Address& peer) const override;
 
 private:
     enum class State { kStarting, kReady, kFailed };
@@ -90,6 +93,7 @@ private:
         uint64_t rest_until = 0;  // a path broke or proved nothing: no probe is listened to before this
         uint64_t asked = 0, probing_since = 0, last_probe = 0;
         uint64_t last_arrived = 0;  // by the direct path
+        uint64_t heard = 0;         // by any path
     };
     void ask(uint32_t peer);
     void probe(uint32_t peer, Peer& p, uint8_t kind);
@@ -117,6 +121,7 @@ struct RelayConfig {
     size_t max_sessions = 4096;
     size_t max_clients = 64;  // per session, the host included
     size_t max_per_source = 0;  // clients at once from one IPv4 address or IPv6 /64 (players behind one router share it); 0: no limit
+    size_t max_per_source_in_session = 16;  // of max_clients, the guests from one such source; 0: no limit
     size_t max_wrong_codes = 30;  // a minute, from one such source; then its JOINs wait for the next. 0: no limit
     uint64_t seed = 0;        // 0: codes from the OS's random source
 };

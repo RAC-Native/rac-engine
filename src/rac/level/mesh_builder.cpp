@@ -84,8 +84,8 @@ std::uint16_t MeshBuilder::use(std::uint32_t array, std::uint8_t clamp) {
 Mesh::Span MeshBuilder::end_part() {
     Mesh::Span s{static_cast<std::uint32_t>(ranges.size()), 0};
     for (const auto& [key, v] : part_) {
-        const auto [array, clamp, covers] = key;
-        ranges.push_back({static_cast<std::uint32_t>(indices.size()), static_cast<std::uint32_t>(v.size()), 0, use(static_cast<std::uint32_t>(array), clamp), covers ? Surface::Opaque : Surface::Cutout, true});
+        const auto [array, clamp, covers, adds] = key;
+        ranges.push_back({static_cast<std::uint32_t>(indices.size()), static_cast<std::uint32_t>(v.size()), 0, use(static_cast<std::uint32_t>(array), clamp), adds != 0 ? Surface::Add : covers ? Surface::Opaque : Surface::Cutout, true, adds != 0 ? adds : 1.0f, adds == 0 || covers});
         indices.insert(indices.end(), v.begin(), v.end());
         ++s.count;
     }
@@ -95,14 +95,14 @@ Mesh::Span MeshBuilder::end_part() {
 
 template <class Strip, class V>
 void MeshBuilder::strip(const Strip& s, const Place& at, std::uint8_t clamp, V vertex) {
-    std::vector<std::uint32_t>* to = at.array >= 0 ? &part_[{at.array, clamp, at.opaque}] : nullptr;
+    std::vector<std::uint32_t>* to = at.array >= 0 ? &part_[{at.array, clamp, at.opaque, at.adds}] : nullptr;
     for (std::size_t i = 2; i < s.vertices.size(); ++i) {
         const std::uint16_t a = s.vertices[i - 2], b = s.vertices[i - 1], c = s.vertices[i];
         if (a == b || b == c || a == c) continue;
         if (to == nullptr) ++left_out;
         else to->insert(to->end(), {vertex(a), vertex(b), vertex(c)});
     }
-    if (to != nullptr && to->empty()) part_.erase({at.array, clamp, at.opaque});
+    if (to != nullptr && to->empty()) part_.erase({at.array, clamp, at.opaque, at.adds});
 }
 
 Mesh MeshBuilder::tie(const formats::TieClass& c, const Remap& remap) {
@@ -118,6 +118,7 @@ Mesh MeshBuilder::tie(const formats::TieClass& c, const Remap& remap) {
             for (const formats::TieStrip& s : p.strips) {
                 Place at = place(kTies, local(remap, s.texture));
                 at.opaque = at.opaque || (s.texture < c.textures.size() && c.textures[s.texture].covers);
+                at.adds = s.texture < c.textures.size() ? c.textures[s.texture].adds : 0.0f;
                 strip(s, at, s.texture < c.textures.size() ? c.textures[s.texture].clamp : std::uint8_t{0}, [&](std::uint16_t i) {
                     const auto [it, fresh] = made.insert({{i, at.layer}, static_cast<std::uint32_t>(vertices.size())});
                     if (!fresh) return it->second;
@@ -149,7 +150,7 @@ Mesh MeshBuilder::shine(const formats::TieClass& c, const Remap& remap) {
         std::vector<std::uint32_t> indices;
     };
     for (std::size_t d = 0; d < 3; ++d) {
-        std::map<std::tuple<std::uint16_t, std::uint16_t, std::uint8_t, float>, Part> parts;
+        std::map<std::tuple<std::uint16_t, std::uint16_t, std::uint8_t, float, bool>, Part> parts;
         std::size_t word = 0;
         for (const formats::TiePacket& p : c.details[d]) {
             const formats::TieSecond& q = p.second;
@@ -168,8 +169,8 @@ Mesh MeshBuilder::shine(const formats::TieClass& c, const Remap& remap) {
                 range.texture = use(static_cast<std::uint32_t>(at.array), clamp(s.texture));
                 range.picture = use(static_cast<std::uint32_t>(picture->second), clamp(q.textures[s.slot]));
                 range.mirror = q.mirror == formats::TieMirror::Facing ? scene::Mirror::Facing : q.mirror == formats::TieMirror::Round ? scene::Mirror::Round : by_matrix ? scene::Mirror::Moving : scene::Mirror::Normals;
-                range.even = q.even, range.scale = facing_scale, range.offset = facing_offset;
-                Part& part = parts[{range.texture, range.picture, static_cast<std::uint8_t>(range.mirror), range.even}];
+                range.even = q.even, range.replaces = q.replaces, range.scale = facing_scale, range.offset = facing_offset;
+                Part& part = parts[{range.texture, range.picture, static_cast<std::uint8_t>(range.mirror), range.even, range.replaces}];
                 part.range = range;
                 const auto vertex = [&](std::uint16_t i) {
                     const auto [it, fresh] = made.insert({{i, at.layer}, static_cast<std::uint32_t>(shine_vertices.size())});
@@ -281,7 +282,7 @@ Mesh::Span MeshBuilder::picture(std::uint32_t index, const std::array<std::array
         v.layer = at.layer;
         vertices.push_back(v);
     }
-    part_[{at.array, std::uint8_t{3}, at.opaque}] = {first, first + 1, first + 2, first + 1, first + 3, first + 2};
+    part_[{at.array, std::uint8_t{3}, at.opaque, at.adds}] = {first, first + 1, first + 2, first + 1, first + 3, first + 2};
     return end_part();
 }
 
@@ -295,7 +296,7 @@ Mesh::Span MeshBuilder::moby(const formats::MobyDetail& d, const Remap& remap, s
             left_out += p.indices.size() / 3;
             continue;
         }
-        std::vector<std::uint32_t>& to = part_[{at.array, p.use.clamp, at.opaque}];
+        std::vector<std::uint32_t>& to = part_[{at.array, p.use.clamp, at.opaque, at.adds}];
         for (const std::uint32_t i : p.indices) {
             const auto [it, fresh] = made.insert({{i, at.layer}, static_cast<std::uint32_t>(objects.size())});
             if (fresh) {
@@ -313,7 +314,7 @@ Mesh::Span MeshBuilder::moby(const formats::MobyDetail& d, const Remap& remap, s
             }
             to.push_back(it->second);
         }
-        if (to.empty()) part_.erase({at.array, p.use.clamp, at.opaque});
+        if (to.empty()) part_.erase({at.array, p.use.clamp, at.opaque, at.adds});
     }
     return end_part();
 }
@@ -327,38 +328,46 @@ std::uint32_t MeshBuilder::mips_of(std::uint32_t w, std::uint32_t h) {
 void MeshBuilder::texels(std::size_t array, const Textures& all, std::vector<std::uint32_t>& out) const {
     const Array& a = arrays[array];
     const std::uint32_t mips = mips_of(a.w, a.h);
-    out.clear();
+    std::size_t size = 0;  // (a layer's)
+    for (std::uint32_t l = 0; l < mips; ++l) size += std::size_t{a.w >> l} * (a.h >> l);
+    out.resize(size * a.layers.size());
+    std::uint32_t* to = out.data();
     for (const Layer& layer : a.layers) {
         if (layer.kind == kKinds) {
-            for (std::uint32_t l = 0; l < mips; ++l) out.insert(out.end(), std::size_t{a.w >> l} * (a.h >> l), 0xff808080u);
+            to = std::fill_n(to, size, 0xff808080u);
             continue;
         }
         const formats::Texture& t = all[layer.kind][layer.index];
         const auto known = levels_[layer.kind].find(layer.index);
         const std::uint32_t own = known != levels_[layer.kind].end() ? known->second : kMips;  // (what the files have past them is another texture's)
-        std::size_t above = 0;
+        std::array<std::uint32_t, 256> colour;
+        for (std::uint32_t i = 0; i < 256; ++i) {
+            const std::uint32_t p = formats::palette_colour(t, i);
+            colour[i] = (p & 0xffffff) | std::min(255u, (p >> 24) * 2) << 24;
+        }
+        const std::uint32_t* above = to;
         for (std::uint32_t l = 0; l < mips; ++l) {
             const std::uint32_t w = a.w >> l, h = a.h >> l;
-            const std::size_t at = out.size(), count = std::size_t{w} * h;
+            const std::size_t count = std::size_t{w} * h;
             if (l < own && l < t.mips.size() && t.mips[l].size() >= count) {
-                for (std::size_t q = 0; q < count; ++q) {
-                    const std::uint32_t p = formats::palette_colour(t, t.mips[l][q]);
-                    out.push_back((p & 0xffffff) | std::min(255u, (p >> 24) * 2) << 24);
-                }
-            } else {  // (the one above by halves)
+                const std::uint8_t* from = t.mips[l].data();
+                for (std::size_t q = 0; q < count; ++q) to[q] = colour[from[q]];
+            } else {  // (the one above by halves: four texels' mean, two of its bytes at a time)
                 const std::uint32_t row = a.w >> (l - 1);
-                for (std::uint32_t y = 0; y < h; ++y)
+                constexpr std::uint32_t kEven = 0x00ff00ffu, kHalf = 0x00020002u;
+                for (std::uint32_t y = 0; y < h; ++y) {
+                    const std::uint32_t *p = above + std::size_t{2 * y} * row, *q = p + row;
+                    std::uint32_t* line = to + std::size_t{y} * w;
                     for (std::uint32_t x = 0; x < w; ++x) {
-                        std::uint32_t mean = 0;
-                        for (std::uint32_t c = 0; c < 32; c += 8) {
-                            std::uint32_t sum = 2;
-                            for (std::uint32_t q = 0; q < 4; ++q) sum += out[above + (2 * y + (q >> 1)) * row + 2 * x + (q & 1)] >> c & 255;
-                            mean |= sum / 4 << c;
-                        }
-                        out.push_back(mean);
+                        const std::uint32_t i = p[2 * x], j = p[2 * x + 1], k = q[2 * x], m = q[2 * x + 1];
+                        const std::uint32_t rb = (i & kEven) + (j & kEven) + (k & kEven) + (m & kEven) + kHalf;
+                        const std::uint32_t ga = (i >> 8 & kEven) + (j >> 8 & kEven) + (k >> 8 & kEven) + (m >> 8 & kEven) + kHalf;
+                        line[x] = (rb >> 2 & kEven) | (ga >> 2 & kEven) << 8;
                     }
+                }
             }
-            above = at;
+            above = to;
+            to += count;
         }
     }
 }

@@ -13,8 +13,10 @@
 #   rac/net/presence.h    Presence: the session's directory of who is where (room, level, state), kept by the host
 #   rac/net/chat.h        Chat: the members' text chat through the host, the last lines for who joins later; ChatBox: its field and fading
 #   rac/net/chat_archive.h ChatArchive: the host keeps a copy of the chat on a network server (optional, for testers)
+#   rac/net/screen_share.h ScreenShare: a member's screen shown to those who ask, through the host (docs/screen-share.md);
+#                         rac/screen: its picture codec, the windows, the screen read back
 #   rac/ui/mp.h           rac::ui::mp: the multiplayer pages' models (browser, room, chat pane, pad keyboard, toasts, Painter),
-#                         built here with the net module (src/rac/ui/mp.cpp; docs/mp-ui.md)
+#                         built here with the net module (src/rac/ui/mp.cpp; docs/mp-ui.md); rac/ui/game_chat.h beside it (docs/game-chat.md)
 #   rac/net/start_gate.h  StartGate: after a lobby's start, the game held until every member has loaded
 #   rac/net/text_pad.h    TextPad: an on-screen keyboard's keys, cursor and text, for codes, addresses and names
 #   rac/net/pad_record.h  the N0 pad record: one player's input for one tick, 15 bytes (online-n0.md)
@@ -39,7 +41,7 @@
 enable_language(C)
 rac_engine_add_module(net SOURCES protocol.cpp loopback.cpp udp.cpp crypto.cpp endpoint.cpp session.cpp lockstep.cpp
     relay.cpp lan.cpp dedicated.cpp rollback.cpp code.cpp lobby.cpp progress.cpp presence.cpp
-    pad_record.cpp start_gate.cpp text_pad.cpp state_sync.cpp state_pack.cpp directory.cpp https.cpp json.cpp host_key.cpp game_lobby.cpp chat.cpp chat_archive.cpp ../ui/mp.cpp
+    pad_record.cpp start_gate.cpp text_pad.cpp state_sync.cpp state_pack.cpp directory.cpp https.cpp json.cpp host_key.cpp game_lobby.cpp chat.cpp chat_archive.cpp ../ui/mp.cpp ../ui/game_chat.cpp screen_share.cpp ../screen/codec.cpp ../screen/windows.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/monocypher/monocypher.c)
 if(WIN32)
     target_link_libraries(rac_net PRIVATE ws2_32 bcrypt winhttp crypt32)

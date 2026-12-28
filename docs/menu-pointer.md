@@ -13,6 +13,7 @@ cursor are the same work four times.
 | The window's mapping to the menu's canvas: HiDPI, bars, a 4:3 menu in a wide window (`Mapping`) | Where its frame is in the window |
 | The items under the pointer and what it does to them: choose, confirm, back, scroll, drag (`menu.h`) | Registers each item's box where it draws it; turns the answer into its own selection and pad presses |
 | When the pointer sleeps and wakes, when the cursor shows | When a menu is open |
+| A page of grids (`sections.h`): each cell's box, the neighbour in a direction with the holes skipped, the way in from another grid | Its lists, which cells can be chosen, and which grid lies beside which |
 | The cursor's picture, drawn in colours (`cursor.h`) | Its colours |
 
 Nothing in `rac::ui` knows a window library, a renderer or a game address: rac1 and rac3 use GLFW, rac2 SDL3.

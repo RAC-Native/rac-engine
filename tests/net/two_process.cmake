@@ -13,8 +13,8 @@ set(h ${DIR}/host_${MODE}.txt)
 set(g ${DIR}/guest_${MODE}.txt)
 file(REMOVE ${h} ${g})
 execute_process(
-    COMMAND ${PLAY} --host --port ${PORT} --players 2 --mode ${MODE} --ticks 300 --seed 11 --out ${h} --timeout 60
-    COMMAND ${PLAY} --join 127.0.0.1:${PORT} --mode ${MODE} --ticks 300 --seed 22 --out ${g} --timeout 60
+    COMMAND ${PLAY} --local --host --port ${PORT} --players 2 --mode ${MODE} --ticks 300 --seed 11 --out ${h} --timeout 60
+    COMMAND ${PLAY} --local --join 127.0.0.1:${PORT} --mode ${MODE} --ticks 300 --seed 22 --out ${g} --timeout 60
     RESULTS_VARIABLE results
     OUTPUT_VARIABLE out
     ERROR_VARIABLE err

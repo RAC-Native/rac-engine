@@ -177,6 +177,23 @@ void test_lines_always_refused() {  // a log opened, every line refused: asked a
     CHECK(all_kept(logs, 1));
 }
 
+void test_long_title() {  // cut at the server's limits, between two characters
+    Logs logs;
+    HostChat c;
+    uint64_t now = kSecond;
+    ChatArchiveConfig cfg = config(logs);
+    cfg.title = std::string(47, 't') + "\xc3\xa8 mine";
+    cfg.build = std::string(62, 'b') + "\xe2\x82\xac";
+    cfg.mode = std::string(40, 'm');
+    ChatArchive a(std::move(cfg));
+    run(a, c, now, 3);
+    Json j;
+    CHECK(Json::parse(logs.asked[0].body, j));
+    CHECK(j["title"].text() == std::string(47, 't'));
+    CHECK(j["build"].text() == std::string(62, 'b'));
+    CHECK(j["mode"].text() == std::string(32, 'm'));
+}
+
 void test_off() {
     Logs logs;
     logs.on = false;
@@ -214,6 +231,7 @@ int main() {
     test_order_and_batches();
     test_server_away_then_restarted();
     test_lines_always_refused();
+    test_long_title();
     test_off();
     return finish("net_chat_archive");
 }

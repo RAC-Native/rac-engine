@@ -4,6 +4,7 @@
 #include <rac/scene/world_cull.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace rac::scene {
@@ -45,6 +46,20 @@ struct Frustum {
         }
         return true;
     }
+    // Whether a corner of the box (in the world) is nearer than the near plane, or farther to a side than the GS could draw: four times
+    // the picture's half. The games draw such a chunk of the ground with the program that clips, and that one knows detail 0 alone
+    bool box_clipped(const Box& box, float* nearest = nullptr) const {
+        constexpr float kGuard = 4.0f;
+        bool clipped = false;
+        if (nearest) *nearest = kNoLimit;
+        for (const Vec3& k : box.corner) {
+            const Vec3 e = to_view(k);
+            if (nearest) *nearest = std::min(*nearest, e.z);
+            clipped |= e.z < v.near_z || std::fabs(e.x) > kGuard * v.tan_x * e.z || std::fabs(e.y) > kGuard * v.tan_y * e.z;
+            if (clipped && !nearest) break;
+        }
+        return clipped;
+    }
 };
 
 // Which of its details a thing at depth d is drawn in, and how far it is on its way to the next
@@ -55,25 +70,36 @@ void tie_detail(std::uint32_t i, float d, const float lod[3], const Put& put) {
     else if (d <= lod[1]) put(Part::Detail0, {i, (d - lod[0]) / (lod[1] - lod[0]), 1.0f});
     else put(Part::Detail1, {i, (d - lod[1]) / (lod[2] - lod[1]), 1.0f});
 }
-// (a chunk of the ground's: `from` .. `to` the depths it takes)
+// (a chunk of the ground's: `from` .. `to` the depths it takes, `clipped` Frustum::box_clipped)
 template <class Put>
-void chunk_detail(std::uint32_t i, bool far, float from, float to, const float lod[3], const Put& put) {
-    if (far || from >= lod[2]) put(Part::Detail2, {i, 0.0f, 1.0f});
+void chunk_detail(std::uint32_t i, bool far, bool clipped, float from, float to, const float lod[3], const Put& put) {
+    if (clipped) put(Part::Detail0, {i, to >= lod[0] ? 1.0f : 0.0f, 1.0f});
+    else if (far || from >= lod[2]) put(Part::Detail2, {i, 0.0f, 1.0f});
     else if (to >= lod[2] || from >= lod[1]) put(Part::Detail1, {i, 1.0f, 1.0f});  // (its vertices morph all along this stretch)
     else put(Part::Detail0, {i, to >= lod[0] ? 1.0f : 0.0f, 1.0f});
 }
 
-constexpr std::size_t kLists = 8;  // a class's lists: its parts, opaque then faded
+// The shape a thing is drawn in: the plainest that is no farther from its own than the view allows where its nearest point is
+std::uint8_t step_of(const WorldClass& c, const View& view, float depth, float radius) {
+    const float allowed = view.detail_error * (depth - radius), first = kWorldStep * radius;
+    if (!(allowed >= first) || !(first > 0.0f)) return 0;
+    const std::uint32_t twice = (std::bit_cast<std::uint32_t>(allowed / first) >> 23) - 127;  // (how many times the first step's error doubles)
+    return c.steps[std::min(twice, kWorldSteps - 1)];
+}
+
+constexpr std::size_t kLists = 8;  // a class's lists: its parts, opaque then faded; then the plainer shapes of its first
 constexpr float kFade = 8.0f;  // the depth a shrub and its stand-in cross over, and a shrub fades out over (its stand-in alone: twice that)
 
 }  // namespace
 
 void cull_world(const WorldLevel& level, const View& view, DrawList& out) {
-    thread_local std::vector<Item> lists[kLists];
-    thread_local std::vector<Item> faded_items;
-    thread_local std::vector<Group> faded;
+    static thread_local std::vector<Item> lists[kLists + kWorldSteps];  // (static, as every one here: a Wii U build defines thread_local away)
+    static thread_local std::vector<Item> faded_items;
+    static thread_local std::vector<Group> faded;
     out.items.clear();
     out.groups.clear();
+    out.covering.clear();
+    out.covering_chunks.clear();
     out.tested = out.visible = 0;
     faded_items.clear();
     faded.clear();
@@ -83,12 +109,22 @@ void cull_world(const WorldLevel& level, const View& view, DrawList& out) {
         const WorldClass& c = level.classes[ci];
         if (c.hidden) continue;
         for (auto& l : lists) l.clear();
-        const auto put = [](Part p, const Item& it) { lists[static_cast<std::size_t>(p) + (it.alpha < 1.0f ? 4 : 0)].push_back(it); };
+        float nearest = 0;
+        bool morphs[kLists + kWorldSteps] = {};
+        std::uint8_t step = 0;  // (the one at hand's)
+        const auto put = [&](Part p, Item it) {
+            it.nearest = nearest;
+            std::size_t k = static_cast<std::size_t>(p) + (it.alpha < 1.0f ? 4 : 0);
+            if (k == 0 && step != 0 && !(it.morph > 0.0f)) k = kLists + step - 1;
+            morphs[k] |= it.morph > 0.0f;
+            lists[k].push_back(it);
+        };
         const float lod[3] = {scaled(c.lod[0], view.lod_distance), scaled(c.lod[1], view.lod_distance), scaled(c.lod[2], view.lod_distance)};
 
         for (std::uint32_t i = c.first_instance; i < c.first_instance + c.instance_count; ++i) {
             const WorldInstance& in = level.instances[i];
             ++out.tested;
+            if (in.zone_groups == 0) continue;
             if (!view.zones.empty() && (in.zone >= view.zones.size() || (view.zones[in.zone] & in.zone_groups) == 0)) continue;
             if (cut_away(view, in.bounds)) continue;
             const Vec3 e = f.to_view(in.bounds.centre);
@@ -97,14 +133,18 @@ void cull_world(const WorldLevel& level, const View& view, DrawList& out) {
             if (e.z - (terrain ? in.bounds.radius : 0.0f) > limit) continue;  // (a chunk goes when all of it is too far)
             const Frustum::Where w = f.sphere(e, in.bounds.radius);
             if (w == Frustum::Outside) continue;
+            nearest = e.z - in.bounds.radius;
             if (w == Frustum::Across && c.kind == WorldKind::Tie && f.box_outside(c.box, level.placements[i])) continue;
             if (terrain) {
-                if (w == Frustum::Across && f.box_outside(level.boxes[c.first_box + (i - c.first_instance)], Placement{})) continue;
+                const Box& box = level.boxes[c.first_box + (i - c.first_instance)];
+                if (w == Frustum::Across && f.box_outside(box, Placement{})) continue;
                 ++out.visible;
-                chunk_detail(i, in.far_switch != 0.0f, e.z - in.bounds.radius, e.z + in.bounds.radius, lod, put);
+                const bool clipped = w == Frustum::Across && f.box_clipped(box, &nearest);
+                chunk_detail(i, in.far_switch != 0.0f, clipped, e.z - in.bounds.radius, e.z + in.bounds.radius, lod, put);
                 continue;
             }
             const float d = std::max(0.0f, e.z);
+            step = view.detail_error > 0.0f ? step_of(c, view, e.z, in.bounds.radius) : std::uint8_t{0};
             if (c.kind == WorldKind::Tie) {
                 ++out.visible;
                 tie_detail(i, d, lod, put);
@@ -129,12 +169,14 @@ void cull_world(const WorldLevel& level, const View& view, DrawList& out) {
             if (far_alpha > 0.0f) put(Part::Far, {i, 0.0f, far_alpha});
         }
 
-        for (std::size_t k = 0; k < kLists; ++k) {
+        for (std::size_t k = 0; k < kLists + kWorldSteps; ++k) {
             if (lists[k].empty()) continue;
-            std::vector<Item>& items = k < 4 ? out.items : faded_items;
-            Group g{ci, static_cast<Part>(k & 3), k >= 4, static_cast<std::uint32_t>(items.size()), static_cast<std::uint32_t>(lists[k].size())};
+            const bool fades = k >= 4 && k < kLists;
+            std::vector<Item>& items = fades ? faded_items : out.items;
+            const Part part = k < kLists ? static_cast<Part>(k & 3) : Part::Detail0;
+            Group g{ci, part, fades, static_cast<std::uint32_t>(items.size()), static_cast<std::uint32_t>(lists[k].size()), morphs[k], static_cast<std::uint8_t>(k < kLists ? 0 : k - kLists + 1)};
             items.insert(items.end(), lists[k].begin(), lists[k].end());
-            (k < 4 ? out.groups : faded).push_back(g);
+            (fades ? faded : out.groups).push_back(g);
         }
     }
     const auto base = static_cast<std::uint32_t>(out.items.size());
@@ -146,21 +188,27 @@ void cull_world(const WorldLevel& level, const View& view, DrawList& out) {
 }
 
 void cull_casters(const WorldLevel& level, const View& view, const CastView& map, DrawList& out) {
-    thread_local std::vector<Item> lists[3];
+    static thread_local std::vector<Item> lists[3];
     out.items.clear();
     out.groups.clear();
+    out.covering.clear();
+    out.covering_chunks.clear();
     out.tested = out.visible = 0;
     const Frustum f(view);
     for (std::uint32_t ci = 0; ci < level.classes.size(); ++ci) {
         const WorldClass& c = level.classes[ci];
         if (c.hidden) continue;
         for (auto& l : lists) l.clear();
-        const auto put = [](Part p, const Item& it) { lists[static_cast<std::size_t>(p)].push_back(it); };
+        bool morphs[3] = {};
+        const auto put = [&morphs](Part p, const Item& it) {
+            morphs[static_cast<std::size_t>(p)] |= it.morph > 0.0f;
+            lists[static_cast<std::size_t>(p)].push_back(it);
+        };
         const float lod[3] = {scaled(c.lod[0], view.lod_distance), scaled(c.lod[1], view.lod_distance), scaled(c.lod[2], view.lod_distance)};
         for (std::uint32_t i = c.first_instance; i < c.first_instance + c.instance_count; ++i) {
             const WorldInstance& in = level.instances[i];
             ++out.tested;
-            if (!casts(map, in.bounds)) continue;
+            if (in.zone_groups == 0 || !casts(map, in.bounds)) continue;
             ++out.visible;
             if (c.kind == WorldKind::Shrub) {
                 put(Part::Detail0, {i, 0.0f, 1.0f});
@@ -169,7 +217,9 @@ void cull_casters(const WorldLevel& level, const View& view, const CastView& map
             const Vec3 e = f.to_view(in.bounds.centre);
             const float away = std::sqrt(dot(e, e)), r = in.bounds.radius;
             if (c.kind == WorldKind::Terrain) {
-                chunk_detail(i, in.far_switch != 0.0f, away - r, away + r, lod, put);
+                const Frustum::Where w = f.sphere(e, r);  // (as the view draws it, or its own shadow would fall on it)
+                const bool clipped = w == Frustum::Across && f.box_clipped(level.boxes[c.first_box + (i - c.first_instance)]);
+                chunk_detail(i, in.far_switch != 0.0f, clipped, away - r, away + r, lod, put);
                 continue;
             }
             const bool zone = view.zones.empty() || (in.zone < view.zones.size() && (view.zones[in.zone] & in.zone_groups) != 0);
@@ -178,7 +228,7 @@ void cull_casters(const WorldLevel& level, const View& view, const CastView& map
         }
         for (std::size_t k = 0; k < 3; ++k) {
             if (lists[k].empty()) continue;
-            out.groups.push_back({ci, static_cast<Part>(k), false, static_cast<std::uint32_t>(out.items.size()), static_cast<std::uint32_t>(lists[k].size())});
+            out.groups.push_back({ci, static_cast<Part>(k), false, static_cast<std::uint32_t>(out.items.size()), static_cast<std::uint32_t>(lists[k].size()), morphs[k]});
             out.items.insert(out.items.end(), lists[k].begin(), lists[k].end());
         }
     }

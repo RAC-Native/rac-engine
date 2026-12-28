@@ -16,6 +16,7 @@ is still in RAC1's files although it is nobody's in particular. State of 17 Dece
 | the lobby as a state machine (host, join, rows, start) | `lobby.h` |
 | **a game's lobby: open to friends, the lobby before the game, the online list, the start together, joining again** | `game_lobby.h` (new; RAC1 plays on it) |
 | the players' text chat | `chat.h` (section 2b) |
+| a player's screen shown to the others | `screen_share.h` ([screen-share.md](screen-share.md)) |
 | the on-screen keyboard's keys and text | `text_pad.h` |
 
 ## 2. The lobby: `GameLobbyHooks`

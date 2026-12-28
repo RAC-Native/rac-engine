@@ -2,6 +2,7 @@
 // the RGBA words, the test's own format: the game's PNG reader is the game's.
 #include <rac/skin/skin.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -80,6 +81,72 @@ static void test_parse() {
     CHECK(!matrix("[1,0,0,0, 0,1,0,0, 0,0,1,0]", R"(,"sat":0.5)") && matrix("[1,0,0,0, 0,1,0,0, 0,0,1,0]", R"(,"region":2)"));
     Skin any;
     CHECK(parse_skin(R"({"game":"*","textures":{"00112233445566aa":"a.png"}})", any, e) && any.for_game("dl"));
+}
+
+// skin.json is a file anybody writes: escapes, numbers no colour has, cut short or altered anywhere
+static void test_json() {
+    const auto name = [](const std::string& text, std::string& out) {
+        Skin k;
+        std::string err;
+        const bool ok = parse_skin(R"({"name":")" + text + R"(","textures":{"00112233445566aa":"a.png"}})", k, err);
+        CHECK(ok || !err.empty());
+        out = k.name;
+        return ok;
+    };
+    std::string n;
+    CHECK(name(R"(a\"b\\c\/d\n\t\r\b\f)", n) && n == "a\"b\\c/d\n\t\r\b\f");
+    CHECK(name(R"(\u0041\u00e8\u20AC\ud83d\ude00!)", n) && n == "A\xc3\xa8\xe2\x82\xac\xf0\x9f\x98\x80!");
+    CHECK(name("\xc3\xa8", n) && n == "\xc3\xa8");  // (as it is)
+    for (const char* bad : {R"(\x)", R"(\u12)", R"(\u12g4)", R"(\ud83d)", R"(\ud83dx)", R"(\ud83d\u0041)", R"(\ude00)", "a\nb", "\\"}) CHECK(!name(bad, n));
+
+    const Image orig = noise(4, 4, 11);
+    // what parses can be applied: no number of a recolour gives a colour that is none
+    for (const char* number : {"0", "-0", "360", "-360", "719.999", "-1e-30", "1e8", "-1e8", "1e9", "1e10", "1e38", "1e39", "-1e39", "1e308", "1e999", "-1e999"})
+        for (const char* what : {"hue", "sat", "value", "region"}) {
+            Skin k;
+            std::string err;
+            Image out;
+            if (!parse_skin(std::string(R"({"slot_default":)") + number + R"(,"textures":{"00112233445566aa":{"recolour":[{")" + what + "\":" + number + "}]}}}", k, err)) {
+                CHECK(!err.empty() && std::fabs(std::strtod(number, nullptr)) > 1e9);
+                continue;
+            }
+            CHECK(std::fabs(std::strtod(number, nullptr)) <= 1e9 && apply(k.textures[0], &orig, {}, out, err) && out.rgba.size() == 16);
+            for (std::size_t i = 0; i < out.rgba.size(); ++i) CHECK(out.rgba[i] >> 24 == orig.rgba[i] >> 24);
+        }
+
+    const std::string whole = R"({"name":"\u00e8","author":null,"game":["rac1","*"],"slot_default":2,"other":[true,false,{"a":[]}],"textures":{)"
+                              R"("00112233445566aa":{"scale":2,"filter":"bilinear","mask":"m","diff":"d","recolour":[{"region":1,"hue":20.5,"sat":1.2},)"
+                              R"({"region":2,"matrix":[1,0,0,0,0,1,0,0,0,0,1,0.5]},{"colour":"FF8800"}],"overlay":[{"file":"a","blend":"add","opacity":0.5,"region":1}]}}})";
+    Skin s;
+    std::string e;
+    CHECK(parse_skin(whole, s, e) && s.name == "\xc3\xa8" && s.slot_default == 2);
+    for (std::size_t i = 0; i < whole.size(); ++i) {
+        Skin k;
+        CHECK(!parse_skin(std::string_view(whole).substr(0, i), k, e));  // (cut: never a skin)
+    }
+    CHECK(!parse_skin(std::string(100000, '['), s, e) && !parse_skin(R"({"a":)" + std::string(100000, '{'), s, e));
+    RecipeImages files;
+    files.mask = noise(8, 8, 12), files.diff = noise(8, 8, 13), files.layers = {noise(8, 8, 14)};
+    for (auto& px : files.mask.rgba) px &= 3;
+    std::uint64_t seed = 15;
+    int kept = 0;
+    for (int round = 0; round < 20000; ++round) {
+        std::string t = whole;
+        for (int c = 0; c < 1 + round % 3; ++c) {
+            seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+            const std::size_t at = (seed >> 33) % t.size();
+            const char* put = "0123456789eE+-.,:\"\\[]{}u\0x";
+            if (round & 1) t[at] = put[(seed >> 20) % 26];
+            else t.erase(at, 1 + (seed >> 20) % 4);
+        }
+        Skin k;
+        if (!parse_skin(t, k, e)) continue;
+        for (const TextureRecipe& r : k.textures) {
+            Image out;
+            kept += apply(r, &orig, files, out, e);
+        }
+    }
+    CHECK(kept > 100);
 }
 
 static void test_recipes() {
@@ -307,6 +374,7 @@ static void test_layers() {
 int main(int argc, char** argv) {
     const fs::path scratch = argc > 1 ? fs::path(argv[1]) : fs::temp_directory_path() / "rac_skin_test";
     test_parse();
+    test_json();
     test_layers();
     test_recipes();
     test_assign();

@@ -1,0 +1,27 @@
+# tests/ps2_card: rac::ps2_card (docs/ps2-card.md) with cards made here, no game data:
+#   cmake -S tests/ps2_card -B <build dir> && cmake --build <build dir> && ctest --test-dir <build dir>
+cmake_minimum_required(VERSION 3.24)
+project(rac-engine-ps2-card-test LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_compile_options(-Wall -Wextra -Wpedantic)
+
+set(RAC_GAME_ID 1)
+set(RAC_GAME_NAME cardtest)
+set(RAC_GAME_APP_NAME cardtest)
+set(RAC_GAME_ENV_PREFIX RAC9_)
+set(RAC_GAME_NAMESPACE cardtest)
+set(RAC_GAME_ENGINE_API 0)
+set(RAC_GAME_MODULES ps2_card)
+set(RAC_KNOB_COROUTINE 0)          # (platform, which ps2_card needs: a stand-in game, rac3's forms)
+set(RAC_KNOB_WIN32_THREAD_LIST 0)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../.. engine)
+
+enable_testing()
+foreach(t ps2_card_test transfer_test)
+    add_executable(${t} ${t}.cpp)
+    target_link_libraries(${t} PRIVATE rac::ps2_card rac::platform)
+    target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../net)
+endforeach()
+add_test(NAME ps2_card COMMAND ps2_card_test --tmp ${CMAKE_CURRENT_BINARY_DIR}/scratch_card)
+add_test(NAME transfer COMMAND transfer_test ${CMAKE_CURRENT_BINARY_DIR}/scratch_transfer)

@@ -46,7 +46,7 @@ execute_process(COMMAND ${WASM_CC} --target=wasm32 -nostdlib -Wl,--no-entry -x c
 if(_wasm_cc_rc EQUAL 0)
     set(_plugin ${CMAKE_CURRENT_BINARY_DIR}/plugin.wasm)
     add_custom_command(OUTPUT ${_plugin}
-        COMMAND ${WASM_CC} --target=wasm32 -O2 -nostdlib -Wl,--no-entry -Wl,--export-dynamic
+        COMMAND ${WASM_CC} --target=wasm32 -O2 -nostdlib -fno-builtin -Wl,--no-entry -Wl,--export-dynamic
                 -I ${CMAKE_CURRENT_SOURCE_DIR}/../../sdk/wasm -o ${_plugin} ${CMAKE_CURRENT_SOURCE_DIR}/plugin.c
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/plugin.c ${CMAKE_CURRENT_SOURCE_DIR}/../../sdk/wasm/rac1_mod_wasm.h)
     add_custom_target(script_plugin ALL DEPENDS ${_plugin})

@@ -6,7 +6,7 @@
 
 namespace rac::formats {
 
-bool write_textures(const std::string& path, const std::vector<Texture>& textures, std::string& error) {
+std::vector<std::uint8_t> textures_bytes(const std::vector<Texture>& textures) {
     std::vector<std::uint8_t> b;
     auto put = [&](const void* p, std::size_t n) {
         const auto* c = static_cast<const std::uint8_t*>(p);
@@ -27,6 +27,11 @@ bool write_textures(const std::string& path, const std::vector<Texture>& texture
             put(m.data(), m.size());
         }
     }
+    return b;
+}
+
+bool write_textures(const std::string& path, const std::vector<Texture>& textures, std::string& error) {
+    const std::vector<std::uint8_t> b = textures_bytes(textures);
     std::FILE* f = std::fopen(path.c_str(), "wb");
     if (f == nullptr) {
         error = "cannot write " + path;

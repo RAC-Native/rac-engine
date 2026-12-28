@@ -617,6 +617,53 @@ depth. What is drawn before and after hides it and is hidden by it. Off unless a
 - The depth: 0.125 / w, so `View::near_z` is `SceneTarget::near_z` and `View::depth` the renderers' own (reversed).
 - The viewport is the GS's: around (2048, 2048), half a pixel on as its vertices are. Not the whole target, which has rows no game shows.
 - A world no longer sent to the GS no longer feeds the fit of the GS's Z to 1 / w (`mrp_fit_`), by which the mobys' and the EE's 3D find
-  their depth: under 64 samples in a frame the last fit stays. To be looked at when a game's world is drawn this way.
+  their depth: under 64 samples in a frame the last fit stays, which on a level with another projection is wrong (RAC2's level 0: -480
+  where the ground's vertices gave -143, and glass came out in front of its frame). The game says it instead: `scene_z`, asked at each marker.
+
+A marker whose `group` has `kLookMark` is no scene: it asks for the sun's shadows and rays there (docs/graphics.md, G4), on any device
+that has them.
 
 `tests/gs/run_scene_marker.sh`: a square of WorldRenderer's among the GS's triangles, at the GS's size and at twice that.
+
+## 16. What the caches hold (2026-12-24)
+
+Every cache of the replica and of the core has a bound; none grows with the time played or the levels visited. What may be freed is
+free by construction: the replica's images are shared (`std::shared_ptr`), so a primitive keeps the one it sampled whatever the cache
+forgets; the core destroys a GPU image only once the last submission that used it has completed (its serial).
+
+| Cache | Bound |
+|---|---|
+| replica, decodes by content (`tex_content_`), one for each texture wherever it is loaded, and by TEX0 (`tex_snaps_`) | 32 M texels each; the TEX0s themselves 65536 (`RAC_ENV("TEX_SNAPS")`), then the least recently used half forgotten but for a note of what they read and their image's id (`tex_notes_`, 65536, emptied when full) |
+| replica, levels stood in for (`absent_`, `set_absent_levels`) | 16 M texels (`RAC_ENV("TEX_ABSENT_PX")`) or 4096 images, then the least recently used half |
+| core, textures (`texs_`) | unused for 240 serials: to the pool, or destroyed; past 1 GB of them and the pool (`RAC_ENV("TEX_MB")`) the oldest unused for 8 go too |
+| core, the pool of freed textures (`tex_pool_`) | 512 images; one no texture took for 3600 serials destroyed (`RAC_ENV("TEX_POOL_AGE")`) |
+| core, pictures (`present_`, `old_pictures_`) | 8 a ring; another size's destroyed when no one holds them and the GPU is done |
+| core, ties' templates (`tie_tpl_`, rac2's MRP) | 64 MB, emptied when full (the device idle); `tie_refs_`, a few bytes for each template of the game's, stays |
+| core, a slot's staging and vertex buffers | the most one frame needed: kept, not growing |
+
+`RAC_ENV("GPU_STATS")` prints the core's ("memory:"), `RAC_ENV("TEX_STATS")` the replica's. The switches are for testing: a
+small value makes the caches forget all the time, and the picture must not change. `tests/gs/run_caches.sh` does that on a headless
+device.
+
+**A texture loaded again elsewhere is the same one (2026-12-25).** RC2 loads its textures into a ring of slots: a texture comes back at
+another TBP0, its CLUT at another CBP. The content's key had the TEX0 in it, so each place made a decode and a GPU texture of its own, up to
+the 32 M texels (Endako, the camera turning for 15 minutes: 5,270 decodes held, 164 MB). The key now has TEX0's formats and sizes, TEXA
+and the bytes read, and where each range starts counted from its base: a swizzled address is the base plus an offset that the place does not
+change. A TEX0 never seen is still decoded once, its range not known before; the decode is then compared texel for texel with the one held
+and dropped if it is the same. An image that several TEX0s have is not named as replaced (`TexImage::prev`) when one of them is loaded with
+something else: the core would free a texture still drawn and upload it again. It ages out instead. `RAC_ENV("TEX_CONTENT_AT")=1` (testing):
+by address, as before. `run_caches.sh`'s ring: 40 textures over 200 slots, 40 in the core (200 before), the same pictures.
+
+**A limit costs time, never the picture.** When the device refuses a target, a depth buffer, a texture or a slot's buffer, the core gives
+back what the GPU is done with and asks again (`make_room`): the other slots' submissions waited for, their discarded images, the pool,
+the textures no draw still to come holds. A target, asked for before its primitive's textures, may also have the current slot
+submitted and the staging buffers dropped. `rac::gpu`'s Vulkan device returns the texture blocks with nothing in them before it says
+no. If that is not enough, it is not tried again until the next vsync, and said once in a thousand times. Targets themselves are never
+given up for room: a scale whose targets alone do not fit is still a picture with holes.
+
+A level stood in for has an id made of what it is made from: forgotten and made again it is the same texture to the core. With a count
+of its own it was a new one each time, and 240 serials of them filled the device's memory or its descriptors. A TEX0 forgotten and asked
+for again needs the same care: by its note its decode is found again by content, with the id it had, and when the memory has changed the
+new decode names the one it replaces (`TexImage::prev`), which the core then frees at the next vsync. Without the note, a game that uses
+more TEX0s a frame than the replica may hold gave the core a new texture at every lookup, freed only by the sweep (15,000 of them with
+`TEX_SNAPS` 64, where 433 are in use).

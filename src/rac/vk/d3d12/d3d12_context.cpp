@@ -4,6 +4,9 @@
 #include <rac/vk/d3d12/d3d12_internal.h>
 #include <rac/vk/d3d12/d3d12_host.h>
 #include <rac/core/env.h>
+#include <rac/platform/frame_wait.h>
+#include <rac/platform/present_statistics.h>
+#include <rac/platform/queue_places.h>
 #include <rac/profiler/host_profiler.h>
 
 #include "rac_game_config.h"
@@ -54,6 +57,7 @@ constexpr uint32_t kRtvHeapSize = 4096;
 constexpr uint32_t kDsvHeapSize = 1024;
 constexpr uint32_t kScratchViews = 64;        // (render target / depth views used once, at record time)
 constexpr uint64_t kUploadRingSize = 96ull << 20;  // (the per-frame data: vertices, uniforms, uploads)
+constexpr uint64_t kSpillSize = 8ull << 20;        // (at least, each buffer of a frame's data past the ring's end)
 constexpr uint64_t kBatchChunk = 8ull << 20;
 constexpr uint64_t kBatchMaxBytes = 128ull << 20;
 constexpr uint32_t kSwapBuffers = 3;
@@ -166,6 +170,8 @@ struct Ctx {
 
     IDXGISwapChain3* swap = nullptr;
     HANDLE swap_wait = nullptr;
+    platform::QueuePlaces places;  // (its count)
+    bool swap_waited = false;   // (wait_queue: this frame's wait done)
     uint32_t swap_w = 0, swap_h = 0;
     ID3D12Resource* backbuf[kSwapBuffers] = {};
     int bb_rtv[kSwapBuffers] = {-1, -1, -1};
@@ -206,6 +212,9 @@ struct Ctx {
 
     Res* ring = nullptr;
     FencedRing up_ring;
+    Res* spill = nullptr;  // (a frame's data when the ring is full: buffers of their own, kept until the frame is submitted)
+    uint64_t spill_used = 0;
+    std::vector<Res*> spills;
     std::deque<std::pair<uint64_t, std::function<void()>>> dead;
     std::vector<Fixup> fixups;
     std::vector<D3D12_RESOURCE_BARRIER> barriers;
@@ -216,6 +225,7 @@ struct Ctx {
     bool scaled_active = false;
     std::vector<Slot> stack;
     bool rendering = false;
+    uint64_t target_held_at = 0;  // (state_changes() when the target's images were in their states)
     uint64_t pass_id = 1;  // (render_pass_id: one more each time the target is set on the list)
     int vp[4] = {0, 0, 1, 1};
     float vp_min = 0.0f, vp_max = 1.0f;
@@ -244,6 +254,9 @@ struct Ctx {
     bool present_feedback = false;
     std::vector<UINT> present_pending;
     std::vector<std::chrono::steady_clock::time_point> present_shown;
+    double timed_input = 0.0;     // (time_shown, for the next present; 0: not timed)
+    platform::PresentStatistics statistics;  // (the presents timed)
+    int untimed = 0;              // (the presents timed since one was shown)
     uint64_t last_gpu_frame = 0;
     // what the device can do
     bool has_rt = false, has_vrs = false;
@@ -277,6 +290,8 @@ HWND hwnd_of(GLFWwindow* window) {
 #endif
 }
 
+}  // namespace
+
 void report_info_queue() {
     if (g->info == nullptr) return;
     const UINT64 n = g->info->GetNumStoredMessages();
@@ -292,6 +307,18 @@ void report_info_queue() {
     }
     g->info->ClearStoredMessages();
 }
+
+std::string hr_text(HRESULT hr) {
+    char code[16], words[256] = {};
+    std::snprintf(code, sizeof code, "0x%08lx", static_cast<unsigned long>(hr));
+    DWORD n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, static_cast<DWORD>(hr),
+                             MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), words, sizeof words, nullptr);
+    if (n == 0) n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, static_cast<DWORD>(hr), 0, words, sizeof words, nullptr);
+    while (n > 0 && (words[n - 1] == '\n' || words[n - 1] == '\r' || words[n - 1] == ' ' || words[n - 1] == '.')) words[--n] = 0;
+    return n > 0 ? std::string(code) + ", " + words : code;
+}
+
+namespace {
 
 // the device removed: said once, with its reason and DRED's last operations and page fault
 void check_removed(HRESULT hr, const char* where) {
@@ -349,11 +376,12 @@ void run_completed() {
 }
 
 // the queue's work so far signalled: its value (the rings' parts and the deferred destroys wait for it)
-uint64_t signal() {
+// (`frame_goes_on`: submitted in a frame's middle. What the frame wrote in the upload ring is still drawn from until its end)
+uint64_t signal(bool frame_goes_on = false) {
     const uint64_t v = g->fence_next++;
     check_removed(g->queue->Signal(g->fence, v), "Signal");
     g->srv_ring.mark(v);
-    g->up_ring.mark(v);
+    if (!frame_goes_on) g->up_ring.mark(v);
     return v;
 }
 
@@ -454,6 +482,7 @@ void set_window_hwnd(void* (*hwnd)(void* window)) { g_hwnd_of = hwnd; }
 #endif
 
 ID3D12Device5* device() { return g->dev; }
+vk::RingAlloc staging(uint64_t bytes) { return stage_alloc(bytes); }
 bool in_frame() { return g->in_frame; }
 VkCommandBuffer frame_token() { return reinterpret_cast<VkCommandBuffer>(uintptr_t{0x1001}); }
 VkCommandBuffer batch_token() { return reinterpret_cast<VkCommandBuffer>(uintptr_t{0x1002}); }
@@ -714,7 +743,10 @@ D3D12_RESOURCE_STATES target_state(D3D12_RESOURCE_STATES cur, D3D12_RESOURCE_STA
     return s;
 }
 
+uint64_t g_state_changes = 1, g_ring_waits = 0, g_ring_spills = 0;
+
 void barrier(Res* r, UINT sub, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {
+    ++g_state_changes;
     D3D12_RESOURCE_BARRIER b{};
     b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     b.Transition.pResource = r->r;
@@ -724,6 +756,10 @@ void barrier(Res* r, UINT sub, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STAT
     g->barriers.push_back(b);
 }
 }  // namespace
+
+uint64_t state_changes() { return g_state_changes; }
+uint64_t ring_waits() { return g_ring_waits; }
+uint64_t ring_spills() { return g_ring_spills; }
 
 // The states: a resource whose subresources are all in one state (`uniform`, the state in st[0]) is checked and moved whole, in
 // one barrier; the first use of one of its subresources alone gives each its own entry, until a whole use brings them together
@@ -784,6 +820,7 @@ void alloc_descriptors(uint32_t n, D3D12_CPU_DESCRIPTOR_HANDLE* cpu, D3D12_GPU_D
     uint64_t at = g->srv_ring.alloc(n, 1);
     if (at == ~0ull) {  // (the ring full: the work so far submitted and waited for)
         log_once("srv-ring-full", "the descriptor ring was full: the frame's work so far waited for");
+        ++g_ring_waits;
         vk::d3d12::flush_cmd();
         if (!g->in_frame) batch_submit(true);
         wait_value(g->fence_next - 1);
@@ -813,6 +850,7 @@ D3D12_GPU_DESCRIPTOR_HANDLE sampler_table(const std::vector<Sampler*>& samps) {
             log_once("samp-heap-full", "the sampler heap is full: tables reused from its start");
             g->samp_tables = 0;
             g->samp_cache.clear();
+            sampler_tables_moved();
         }
         start = g->samp_tables;
         g->samp_tables += static_cast<uint32_t>(key.size());
@@ -951,6 +989,7 @@ void begin_rendering(const RenderTarget& rt, bool clear_color, const float rgba[
                      uint32_t stencil_val) {
     ID3D12GraphicsCommandList4* l = g->flist;
     target_states(l, rt);
+    g->target_held_at = 0;
     flush_barriers(l);
     D3D12_CPU_DESCRIPTOR_HANDLE rtv{}, dsv{};
     View* c = rt.color_view != VK_NULL_HANDLE ? view_of(rt.color_view) : nullptr;
@@ -1023,7 +1062,10 @@ bool create_swapchain(int w, int h) {
     sc1->QueryInterface(IID_PPV_ARGS(&g->swap));
     sc1->Release();
     g->factory->MakeWindowAssociation(g->hwnd, DXGI_MWA_NO_ALT_ENTER);
+    UINT most = 1;  // (a waitable swapchain's own)
     g->swap->SetMaximumFrameLatency(kFramesInFlight);
+    g->swap->GetMaximumFrameLatency(&most);
+    g->places.start(static_cast<int>(most));
     g->swap_wait = g->swap->GetFrameLatencyWaitableObject();
     g->swap_w = static_cast<uint32_t>(w);
     g->swap_h = static_cast<uint32_t>(h);
@@ -1037,6 +1079,7 @@ void resize_swapchain(int w, int h) {
     DXGI_SWAP_CHAIN_DESC1 sd{};
     g->swap->GetDesc1(&sd);
     check_removed(g->swap->ResizeBuffers(kSwapBuffers, static_cast<UINT>(w), static_cast<UINT>(h), g->swap_fmt, sd.Flags), "ResizeBuffers");
+    g->statistics.reset();
     g->swap_w = static_cast<uint32_t>(w);
     g->swap_h = static_cast<uint32_t>(h);
     acquire_backbuffers();
@@ -1070,7 +1113,8 @@ void create_fallback_textures() {
     batch_submit(true);
 }
 
-// testing: <PREFIX>D3D12_FAIL=<word>[,<word>...] (as <PREFIX>VK_FAIL): device (no device passes), lost (a removed device at the 120th frame)
+// testing: <PREFIX>D3D12_FAIL=<word>[,<word>...] (as <PREFIX>VK_FAIL): device (no device passes), pipeline (the start's
+// shaders refused), lost (a removed device at the 120th frame)
 bool fake_failure(const char* word) {
     const char* e = std::getenv(RAC_ENV("D3D12_FAIL"));
     if (e == nullptr) return false;
@@ -1104,8 +1148,30 @@ std::string check_device(ID3D12Device5* dev) {
     need(o1.Int64ShaderOps != FALSE, "64-bit integers in shaders");
     D3D12_FEATURE_DATA_D3D12_OPTIONS3 o3{};
     dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS3, &o3, sizeof o3);
-    need(o3.BarycentricsSupported != FALSE, "barycentrics (the flat inputs from the last vertex)");
+    need(o3.BarycentricsSupported != FALSE || !shaders_have_flat_inputs(), "barycentrics (the flat inputs from the last vertex)");
     return miss;
+}
+
+// what the shaders lean on, for the log: a driver that refuses one is read beside this
+std::string features_text(ID3D12Device5* dev) {
+    D3D12_FEATURE_DATA_SHADER_MODEL sm{D3D_SHADER_MODEL_6_6};
+    dev->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &sm, sizeof sm);
+    D3D12_FEATURE_DATA_ROOT_SIGNATURE rs{D3D_ROOT_SIGNATURE_VERSION_1_1};
+    if (FAILED(dev->CheckFeatureSupport(D3D12_FEATURE_ROOT_SIGNATURE, &rs, sizeof rs))) rs.HighestVersion = D3D_ROOT_SIGNATURE_VERSION_1_0;
+    D3D12_FEATURE_DATA_D3D12_OPTIONS o{};
+    dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &o, sizeof o);
+    D3D12_FEATURE_DATA_D3D12_OPTIONS1 o1{};
+    dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &o1, sizeof o1);
+    D3D12_FEATURE_DATA_D3D12_OPTIONS3 o3{};
+    dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS3, &o3, sizeof o3);
+    D3D12_FEATURE_DATA_D3D12_OPTIONS4 o4{};
+    dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS4, &o4, sizeof o4);
+    char b[512];
+    std::snprintf(b, sizeof b, "shader model %d.%d, root signature 1.%d, binding tier %d, waves %s (%u to %u lanes), 64-bit integers %s, 16-bit types %s, doubles %s, barycentrics %s",
+                  sm.HighestShaderModel >> 4, sm.HighestShaderModel & 15, rs.HighestVersion == D3D_ROOT_SIGNATURE_VERSION_1_1 ? 1 : 0, static_cast<int>(o.ResourceBindingTier),
+                  o1.WaveOps ? "yes" : "no", o1.WaveLaneCountMin, o1.WaveLaneCountMax, o1.Int64ShaderOps ? "yes" : "no", o4.Native16BitShaderOpsSupported ? "yes" : "no",
+                  o.DoublePrecisionFloatShaderOps ? "yes" : "no", o3.BarycentricsSupported ? "yes" : "no");
+    return b;
 }
 
 std::string adapter_text(const DXGI_ADAPTER_DESC1& ad) {
@@ -1274,8 +1340,11 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
     IDXGIAdapter1* const wanted = want_found ? list.front() : nullptr;
 #endif
     std::string why_not;
+    // (the GPU asked for that cannot run this renderer: no other one is taken in its place. The game starts Vulkan, which has the same
+    // choice and may well run there)
+    bool choice_refused = false;
     for (IDXGIAdapter1* a : list) {
-        if (g->dev != nullptr) {
+        if (g->dev != nullptr || choice_refused) {
             a->Release();
             continue;
         }
@@ -1283,17 +1352,27 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
         a->GetDesc1(&ad);
         const std::string name_text = adapter_text(ad);
         const char* name = name_text.c_str();
+#if RAC_KNOB_VK_GPU_CHOICE
+        const bool asked_for = a == wanted;
+#else
+        const bool asked_for = false;
+#endif
         ID3D12Device5* dev = nullptr;
         if (FAILED(D3D12CreateDevice(a, D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&dev)))) {
             std::printf("[d3d12] %s: no Direct3D 12 at feature level 12_0\n", name);
+            if (asked_for) {
+                why_not = name_text + ", the graphics device chosen, has no Direct3D 12 at feature level 12_0";
+                choice_refused = true;
+            }
             a->Release();
             continue;
         }
         std::string miss = check_device(dev);
-        if (fake_failure("device")) miss = RAC_ENV("D3D12_FAIL") "=device, a test";
-        if (!miss.empty()) {
-            std::printf("[d3d12] %s cannot run the Direct3D 12 renderer: missing %s\n", name, miss.c_str());
-            why_not = std::string(name) + " lacks " + miss;
+        const bool fake = fake_failure("device") || (asked_for && fake_failure("chosen"));
+        if (fake || !miss.empty()) {
+            std::printf("[d3d12] %s cannot run the Direct3D 12 renderer: %s%s\n", name, fake ? "" : "missing ", fake ? RAC_ENV("D3D12_FAIL") ", a test" : miss.c_str());
+            why_not = fake ? "no device taken (" RAC_ENV("D3D12_FAIL") ", a test)" : name_text + (asked_for ? ", the graphics device chosen, lacks " : " lacks ") + miss;
+            choice_refused = asked_for;
             dev->Release();
             a->Release();
             continue;
@@ -1315,7 +1394,6 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
 #if RAC_KNOB_VK_GPU_CHOICE
     if (want.empty()) std::fprintf(stderr, "[gpu] Automatic (the high-performance one first): %s\n", g->adapter_name.c_str());
     else if (!want_found) std::fprintf(stderr, "[gpu] '%s' not found (not connected), Automatic instead: %s\n", want.c_str(), g->adapter_name.c_str());
-    else if (g->adapter != wanted) std::fprintf(stderr, "[gpu] '%s' cannot run the Direct3D 12 renderer, Automatic instead: %s\n", want.c_str(), g->adapter_name.c_str());
     else std::fprintf(stderr, "[gpu] '%s': %s\n", want.c_str(), g->adapter_name.c_str());
 #endif
     if (dbg > 0 && SUCCEEDED(g->dev->QueryInterface(IID_PPV_ARGS(&g->info)))) {
@@ -1371,11 +1449,29 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
     g->active = true;
     g->ring = create_buffer_res(kUploadRingSize, true, true, "frame ring (vertices, uniforms, uploads)");  // (cached system memory: the indirect draws' commands are read back from it by the CPU, slow from write-combined memory)
     g->up_ring.size = g->ring->size;
+    if (const char* small = std::getenv(RAC_ENV("D3D12_RINGS")); small != nullptr) {  // (testing: "<KB>,<descriptors>", both rings that small)
+        unsigned long long kb = 0, views = 0;
+        if (std::sscanf(small, "%llu,%llu", &kb, &views) == 2 && kb != 0 && views != 0) {
+            g->up_ring.size = std::min<uint64_t>(kb << 10, g->up_ring.size);
+            g->srv_ring.size = std::min<uint64_t>(std::max(views, 256ull), g->srv_ring.size);
+        }
+    }
     g->null_samp = reinterpret_cast<Sampler*>(get_sampler(VK_FILTER_NEAREST, VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
                                                           VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE));
     install_commands();
     install_rt_commands();
     prof_install(true);
+
+    std::printf("[d3d12] %s\n", features_text(g->dev).c_str());
+    // (before the swapchain: the window is still as it was for the renderer that takes over)
+    std::string refused;
+    if (fake_failure("pipeline")) refused = "cannot make a pipeline (" RAC_ENV("D3D12_FAIL") "=pipeline, a test)";
+    if (!refused.empty() || !start_shaders_work(refused)) {
+        report_info_queue();
+        const std::string text = g->adapter_name + " " + refused;
+        vk::d3d12::shutdown();
+        return fail(InitFailure::kOther, text);
+    }
 
     if (!headless && g->hwnd != nullptr) {
         int w = 0, h = 0;
@@ -1517,8 +1613,15 @@ double last_fence_wait_ms() { return g != nullptr ? g->last_fence_ms : 0.0; }
 void set_force_fifo(bool on) {
     if (g != nullptr) g->force_fifo = on;
 }
+// (QPC, the steady clock's own on Windows)
+static std::chrono::steady_clock::time_point qpc_time(LARGE_INTEGER t) {
+    LARGE_INTEGER f{};
+    QueryPerformanceFrequency(&f);
+    return std::chrono::steady_clock::time_point(std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+        std::chrono::duration<double>(static_cast<double>(t.QuadPart) / static_cast<double>(f.QuadPart))));
+}
 // The presents' feedback (the frame extrapolation's): each present's number (IDXGISwapChain::GetLastPresentCount after it), and
-// from DXGI's frame statistics the last one shown and the vblank's time (QPC, the steady clock's own on Windows) when it was
+// from DXGI's frame statistics the last one shown and the vblank's time when it was
 bool present_feedback_supported() { return g != nullptr && g->swap != nullptr; }
 void set_present_feedback(bool on) {
     if (g == nullptr) return;
@@ -1529,10 +1632,7 @@ void poll_presents() {
     if (g == nullptr || !g->present_feedback || g->swap == nullptr || g->present_pending.empty()) return;
     DXGI_FRAME_STATISTICS st{};
     if (FAILED(g->swap->GetFrameStatistics(&st))) return;  // (none yet, or disjoint: asked again next time)
-    LARGE_INTEGER f{};
-    QueryPerformanceFrequency(&f);
-    const auto shown = std::chrono::steady_clock::time_point(std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-        std::chrono::duration<double>(static_cast<double>(st.SyncQPCTime.QuadPart) / static_cast<double>(f.QuadPart))));
+    const auto shown = qpc_time(st.SyncQPCTime);
     size_t done = 0;
     while (done < g->present_pending.size() && g->present_pending[done] <= st.PresentCount) {
         g->present_shown.push_back(shown);
@@ -1545,6 +1645,40 @@ void take_present_times(std::vector<std::chrono::steady_clock::time_point>& out)
     if (g == nullptr) return;
     out.insert(out.end(), g->present_shown.begin(), g->present_shown.end());
     g->present_shown.clear();
+}
+
+// The wait for the queue in front of the display, once for each present: fewer than `max_queued` left to show
+static void wait_queue(int max_queued, DWORD give_up_ms) {
+    if (g->swap_wait == nullptr || g->swap_waited) return;
+    g->places.wait(max_queued, [&] { return WaitForSingleObjectEx(g->swap_wait, give_up_ms, FALSE) == WAIT_OBJECT_0; });
+    g->swap_waited = true;
+}
+bool limits_queue() { return g != nullptr && g->swap_wait != nullptr && (g->vsync || g->force_fifo); }
+void wait_frame(int max_queued) {
+    if (!limits_queue() || g->in_frame) return;
+    RAC_PROF_ZONE(kPresent);
+    wait_queue(max_queued, 100);  // (100 ms: a window that shows nothing)
+}
+static double steady_ms(std::chrono::steady_clock::time_point t) { return std::chrono::duration<double, std::milli>(t.time_since_epoch()).count(); }
+bool time_shown(double input_ms) {
+    if (g == nullptr || g->swap == nullptr) return false;
+    g->timed_input = input_ms;
+    return true;
+}
+void take_shown_times(std::vector<platform::FrameShown>& out) {
+    if (g == nullptr || g->swap == nullptr) return;
+    DXGI_FRAME_STATISTICS st{};
+    const HRESULT hr = g->swap->GetFrameStatistics(&st);
+    const size_t before = out.size();
+    if (SUCCEEDED(hr)) g->statistics.sample({st.PresentCount, st.PresentRefreshCount, st.SyncRefreshCount, steady_ms(qpc_time(st.SyncQPCTime))}, out);
+    else if (hr == DXGI_ERROR_FRAME_STATISTICS_DISJOINT) g->statistics.reset();  // (the first call, a change of the window's mode)
+    if (out.size() != before) g->untimed = 0;
+    else if (++g->untimed == 300) {  // (said once: the [latency] line only tells that there are none)
+        UINT last = 0;
+        g->swap->GetLastPresentCount(&last);
+        std::fprintf(stderr, "[latency] DXGI's frame statistics tell of none of the presents: 0x%08lx, the last shown %u, the last presented %u\n",
+                     static_cast<unsigned long>(hr), st.PresentCount, last);
+    }
 }
 
 static void begin_frame_on(bool view, int win_w, int win_h, float r, float gg, float b, float a) {
@@ -1561,7 +1695,7 @@ static void begin_frame_on(bool view, int win_w, int win_h, float r, float gg, f
     {
         RAC_PROF_ZONE(kPresent);
         const auto t0 = std::chrono::steady_clock::now();
-        if (!view && g->swap_wait != nullptr) WaitForSingleObjectEx(g->swap_wait, 1000, TRUE);
+        if (!view) wait_queue(kFramesInFlight, 1000);
         wait_value(f.value);
         g->last_fence_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     }
@@ -1671,12 +1805,22 @@ void end_frame() {
     }
     flush_barriers(l);
     execute(l);
+    for (Res* r : g->spills) retire_res(r);  // (freed once the GPU is past this frame)
+    g->spills.clear();
+    g->spill = nullptr;
     if (shown) {
         const bool sync = g->vsync || g->force_fifo;
+        const double presented_at = steady_ms(std::chrono::steady_clock::now());
+        g->swap_waited = false;
+        g->places.presented();
         const HRESULT hr = g->swap->Present(sync ? 1 : 0, !sync && g->tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
         check_removed(hr, "Present");
         UINT count = 0;
-        if (g->present_feedback && SUCCEEDED(hr) && SUCCEEDED(g->swap->GetLastPresentCount(&count))) g->present_pending.push_back(count);
+        if ((g->present_feedback || g->timed_input > 0.0) && SUCCEEDED(hr) && SUCCEEDED(g->swap->GetLastPresentCount(&count))) {
+            if (g->present_feedback) g->present_pending.push_back(count);
+            if (g->timed_input > 0.0) g->statistics.presented(count, g->timed_input, presented_at, sync);
+        }
+        g->timed_input = 0.0;
     }
     g->frames[g->frame_idx].value = signal();
     if (g->frame_num == 120 && fake_failure("lost")) check_removed(DXGI_ERROR_DEVICE_REMOVED, RAC_ENV("D3D12_FAIL") "=lost, a test");
@@ -1691,13 +1835,13 @@ void flush_cmd() {
     if (!is_active() || !g->in_frame) return;
     flush_barriers(g->flist);
     execute(g->flist);
-    wait_value(signal());
+    wait_value(signal(true));
     auto& f = g->frames[g->frame_idx];
     // (the list begun again on the same allocator: its commands so far have run)
     f.alloc->Reset();
     g->flist->Reset(f.alloc, nullptr);
     set_heaps(g->flist);
-    reset_draw_state();
+    reset_list_state();
     g->rendering = false;
 }
 
@@ -1707,10 +1851,10 @@ void submit_split() {
     if (!is_active() || !g->in_frame) return;
     flush_barriers(g->flist);
     execute(g->flist);
-    signal();
+    signal(true);
     g->flist->Reset(g->frames[g->frame_idx].alloc, nullptr);
     set_heaps(g->flist);
-    reset_draw_state();
+    reset_list_state();
     g->rendering = false;
 }
 
@@ -1905,7 +2049,10 @@ void ensure_rendering() {
         const Slot now = s;
         s.clear_color = s.clear_depth = s.clear_stencil = false;
         begin_rendering(now, now.clear_color, now.rgba, now.clear_depth, now.depth_val, now.clear_stencil, now.stencil_val);
-    } else target_states(g->flist, g->stack.back());  // (a draw's own reads may have moved one of them: put back)
+    } else if (const uint64_t now = state_changes(); g->target_held_at != now) {
+        target_states(g->flist, g->stack.back());  // (a draw's own reads may have moved one of them: put back)
+        if (state_changes() == now) g->target_held_at = now;
+    }
 }
 
 void end_rendering() {
@@ -2036,10 +2183,25 @@ RingAlloc alloc_ring(VkDeviceSize size, VkDeviceSize alignment) {
     size = std::max<VkDeviceSize>(size, 16);
     alignment = std::max<VkDeviceSize>(alignment, 16);
     uint64_t at = g->up_ring.alloc(size, alignment);
+    if (at == ~0ull && g->in_frame) {
+        // (the ring full inside a frame: as Vulkan's, more memory for the rest of it. The ring's own cannot be waited for: what this
+        // frame wrote there is drawn from until its end)
+        log_once("ring-spill", "the frame ring was full: more memory for the rest of the frame");
+        ++g_ring_spills;
+        uint64_t from = (g->spill_used + alignment - 1) / alignment * alignment;
+        if (g->spill == nullptr || from + size > g->spill->size) {
+            Res* r = create_buffer_res(std::max<uint64_t>(size, kSpillSize), true, true, "frame ring overflow");
+            if (r == nullptr) return RingAlloc{};
+            g->spills.push_back(r);
+            g->spill = r;
+            from = 0;
+        }
+        g->spill_used = from + size;
+        return RingAlloc{reinterpret_cast<VkBuffer>(g->spill), from, static_cast<uint8_t*>(g->spill->mapped) + from};
+    }
     if (at == ~0ull && size <= g->up_ring.size / 4) {  // (the ring full: the work so far submitted and waited for)
-        log_once("ring-full", "the frame ring was full: the work so far waited for");
-        if (g->in_frame) flush_cmd();
-        else batch_submit(true);
+        log_once("ring-full", "the frame ring was full between frames (uploads): the work so far waited for");
+        batch_submit(true);
         wait_value(g->fence_next - 1);
         at = g->up_ring.alloc(size, alignment);
     }
@@ -2387,11 +2549,12 @@ VkPipeline create_compute_pipeline(VkPipelineLayout, VkShaderModule cs) {
     p->cs = reinterpret_cast<const ShaderInfo*>(cs);
     p->rs = root_sig_for(p->cs, nullptr);
     if (p->cs != nullptr && p->rs != nullptr) {
-        D3D12_COMPUTE_PIPELINE_STATE_DESC d{};
-        d.pRootSignature = p->rs->rs;
-        d.CS = {p->cs->dxil, p->cs->dxil_size};
-        if (FAILED(g->dev->CreateComputePipelineState(&d, IID_PPV_ARGS(&p->cpso))))
-            std::fprintf(stderr, "[d3d12] the compute pipeline of %s could not be made\n", p->cs->name);
+        HRESULT hr = S_OK;
+        p->cpso = make_compute_pso(*p->cs, *p->rs, &hr);
+        if (FAILED(hr)) {
+            std::fprintf(stderr, "[d3d12] the compute pipeline of %s could not be made: %s\n", p->cs->name, hr_text(hr).c_str());
+            report_info_queue();
+        }
     }
     return reinterpret_cast<VkPipeline>(p);
 }

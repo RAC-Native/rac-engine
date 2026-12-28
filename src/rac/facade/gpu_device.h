@@ -198,11 +198,16 @@ struct Bindings {
     // again (rac2's CLUT, uploaded once a slot); 0 none: copied each draw
     std::uint64_t inline_id = 0;
     float blend_const = 0.0f;           // the blend's constant factor
+    // (PipeKey::reads_target, a device with Caps::dst_read_copies) the target's pixels the draw can touch, at least: what is copied
+    // before it. w 0: the whole scissor
+    Rect reach;
 };
 
 // ---- what a device can do ----
 struct Caps {
     bool dst_read = false;        // a draw reads its target's pixel (PipeKey::reads_target)
+    bool dst_read_copies = false; // (dst_read) from a copy of the target the device makes before each such draw (Direct3D 12): worth a
+                                  // Bindings::reach
     bool indexed = true;          // draw_indexed
     bool instanced = false;       // draw_instanced
     bool indirect = false;        // draw_indirect
@@ -245,7 +250,8 @@ public:
     virtual std::uint64_t submit_slot(int slot) = 0;  // (the microseconds spent waiting for the queue)
     virtual void wait_idle() = 0;
     // Recording into a command buffer the caller owns (the window's frame: rac1 / rac3's rac::vk renderers) instead of a slot's,
-    // until end_external; nothing is submitted. `slot` names the per-slot memory (inline data, descriptors) to use
+    // until end_external; nothing is submitted. `slot` names the per-slot memory (inline data, descriptors) to use, from its
+    // start with `fresh`: the first time in a recording of native_cmd. Without it the same recording goes on
     virtual void begin_external(const void* native_cmd, int slot, bool fresh) = 0;
     virtual void end_external() = 0;
 
@@ -277,7 +283,7 @@ public:
     // Into `target` (and `depth`, or none); a clear each when its pointer is not null, else kept
     virtual void begin_rendering(Image* target, Image* depth, const float* clear_rgba, const float* clear_depth) = 0;
     virtual void end_rendering() = 0;
-    // (Caps::shadow_maps) Into a layer of a DepthLayers of this device's own, depths alone, until end_rendering; the pipelines have
+    // (Caps::shadow_maps) Into a layer of a DepthLayers, or a Depth, of this device's own, depths alone, until end_rendering; the pipelines have
     // PipeKey::write_mask 0. False: this device cannot, and nothing was begun
     virtual bool begin_depth(Image* /*map*/, std::uint32_t /*layer*/, const float* /*clear*/) { return false; }
     // (between begin_external and end_external) The rendering the caller began itself in its command buffer, into its own images
@@ -319,6 +325,11 @@ public:
     virtual void set_gpu_time(GpuTimeFn /*fn*/, void* /*user*/) {}
     virtual void pass_begin(int /*lane*/, const char* /*name*/) {}
     virtual void pass_end() {}
+
+    // ---- a GPU that reads in another byte order than the CPU writes in (GX2: rac/gx2/gpu_gx2_device.h) ----
+    // The CPU wrote these bytes of a mapped buffer, `ptr + off` on: called once after each write, for the bytes written, before a draw
+    // reads them. Nothing on the other devices
+    virtual void wrote(Buffer* /*b*/, std::uint64_t /*off*/, std::uint64_t /*size*/) {}
 };
 
 }  // namespace rac::gpu

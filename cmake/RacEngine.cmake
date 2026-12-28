@@ -218,6 +218,7 @@ function(rac_engine_scene_shaders glslc)
         "world.vert TERRAIN CAST"
         "cast.frag"
         "cast.frag CUTOUT"
+        "cast_kept.frag"
         "shadow.vert"
         "shadow.vert COVER"
         "shadow.frag"
@@ -235,6 +236,19 @@ function(rac_engine_scene_shaders glslc)
         "ui.frag"
         "object.vert"
         "world.vert SHINE"
+        "world.vert NEAR"
+        "world.vert NEAR TERRAIN"
+        "world.vert NEAR STAND_IN"
+        "world.vert NEAR CUT"
+        "world.vert NEAR CUT TERRAIN"
+        "world.vert NEAR CUT STAND_IN"
+        "world.vert NEAR LIT"
+        "world.vert NEAR LIT TERRAIN"
+        "world.vert NEAR LIT STAND_IN"
+        "world.vert NEAR SHINE"
+        "world.frag OBJECT"
+        "world.frag OBJECT CUTOUT"
+        "world.frag OBJECT FRINGE"
         "shine.frag"
         "movie.vert"
         "movie.frag CONVERT"
@@ -259,5 +273,26 @@ function(rac_engine_scene_shaders glslc)
     add_library(rac_scene_shaders STATIC ${_src}/rac/scene/shaders.cpp ${_incs})
     target_include_directories(rac_scene_shaders PRIVATE ${_to})
     target_link_libraries(rac_scene_shaders PUBLIC rac::scene)
+    set_property(TARGET rac_scene_shaders PROPERTY RAC_SPIRV_FILES ${_incs})  # (rac_d3d12_gpu_shaders reads it)
     add_library(rac::scene_shaders ALIAS rac_scene_shaders)
+endfunction()
+
+# rac_engine_scene_gx2_shaders(<glslcompiler> <out dir>): the native world's shaders for rac::gpu's GX2 device (rac/gx2/gpu_gx2_device.h) as
+# the target rac_scene_gx2_shaders: tools/gx2/gx2_shaders.py's .gsh files (world_vert, world_frag, world_cutout_frag, world_fringe_frag,
+# world_terrain_vert, world_stand_in_vert, world_still_vert) in <out dir>, made again when a shader of the scene changes. CafeGLSL's glslcompiler runs on the
+# build's machine; the game copies the files beside its data and hands them to the device (ShaderBlob::code: a file's bytes).
+function(rac_engine_scene_gx2_shaders glslc out)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    get_filename_component(_root ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/.. ABSOLUTE)
+    file(GLOB _srcs CONFIGURE_DEPENDS ${_root}/src/rac/scene/shaders/* ${_root}/src/rac/gx2/shaders/*)
+    set(_names world_vert world_frag world_cutout_frag world_fringe_frag world_terrain_vert world_stand_in_vert world_still_vert)
+    set(_outs "")
+    foreach(_n IN LISTS _names)
+        list(APPEND _outs ${out}/${_n}.gsh)
+    endforeach()
+    add_custom_command(OUTPUT ${_outs}
+        COMMAND ${Python3_EXECUTABLE} ${_root}/tools/gx2/gx2_shaders.py --glslc ${glslc} --out ${out} ${_names}
+        DEPENDS ${_srcs} ${_root}/tools/gx2/gx2_shaders.py
+        COMMENT "rac-engine: the native world's GX2 shaders (CafeGLSL)" VERBATIM)
+    add_custom_target(rac_scene_gx2_shaders ALL DEPENDS ${_outs})
 endfunction()

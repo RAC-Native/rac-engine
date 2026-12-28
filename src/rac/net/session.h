@@ -120,7 +120,12 @@ public:
     // host only, in the lobby
     bool set_settings(const std::vector<uint8_t>& settings);
     bool start(uint64_t seed);  // false unless every member is ready (the host's own readiness included)
-    bool kick(uint8_t member);
+    // keep_out: the player's own choice (the lobby's Remove): who comes from the same address (an IPv6 /64) is refused with
+    // kKicked for ten minutes; those already in stay. Without it (a game that drops a machine) that one may come back
+    bool kick(uint8_t member, bool keep_out = false);
+    // the host: the game is on a public list. A second machine from one address is then refused (kSessionFull) where that
+    // address would have more than half of the places
+    void set_listed(bool listed) { listed_ = listed; }
 
     // a game message (type >= kFirstGameMessageType; a service's, 16 .. 31, as lockstep.h's) to one member or kAllMembers; a guest's to another guest goes through
     // the host (kSequenced is then delivered as kUnreliable: a relayed message has the relay's type)
@@ -150,6 +155,7 @@ private:
         PeerId peer = kNoPeer;
         bool joined = false;
         uint64_t since = 0;  // connected
+        Address source;      // Session::source_of: empty until known
         bool ready = false;
         std::vector<std::string> names, looks;
     };
@@ -161,6 +167,16 @@ private:
     void broadcast_roster();
     void send_engine(PeerId peer, uint32_t type, const std::vector<uint8_t>& body);
     Member* member_by_peer(PeerId peer);
+    Address source_of(PeerId peer) const;
+    Reason refused(const Member& m, size_t players) const;  // by where it comes from: kKicked, kSessionFull, or kNone
+    void trim_waiting(uint64_t now);
+    struct KeptOut {
+        Address source;
+        uint64_t until;
+    };
+    std::vector<KeptOut> kept_out_;
+    bool listed_ = false;
+    uint64_t now_ = 0;  // the last update's
     void end(Reason reason, const std::string& detail = {});
 
     std::unique_ptr<Endpoint> endpoint_;

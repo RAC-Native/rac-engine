@@ -1,4 +1,6 @@
 #pragma once
+
+#include <array>
 #include "sound_handler.h"
 #include "vagvoice.h"
 

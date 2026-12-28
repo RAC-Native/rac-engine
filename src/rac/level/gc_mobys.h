@@ -42,6 +42,19 @@ struct MobySource {
 };
 // From the level's classes; those of other files (armors, gadgets) added by the game to `sources`. False only when none is read
 bool moby_sources(const formats::LevelCore& core, std::vector<MobySource>& out, std::vector<std::string>& left_out);
+// From the asset a game's setup made of a class: its packets apart, their bytes as the class has them
+struct MobyPackets {
+    struct Packet {
+        std::uint8_t lod = 0;  // 0 high, 1 low; the others are not read
+        std::span<const std::uint8_t> vif, vertices;
+    };
+    std::uint8_t high = 0, low = 0;  // how many the class has
+    std::vector<Packet> packets;
+    std::uint32_t joints = 0;
+    float scale = 0;
+    std::array<float, 4> bounds{};
+};
+bool moby_source(std::uint32_t name, const MobyPackets& c, const Remap& textures, MobySource& out, std::string& error);
 std::shared_ptr<const MobyModels> make_moby_models(std::span<const MobySource> sources, std::shared_ptr<const OwnTextures> textures);
 
 // Where a game keeps what is not at the same place in all: in a moby its scale and its class's number, in a skinning record the eight rows

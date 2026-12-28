@@ -8,6 +8,7 @@
 #include "rac/control/feel.h"
 #include "rac/control/lock.h"
 #include "rac/control/menu.h"
+#include "rac/control/quick_tap.h"
 #include "rac/control/remap.h"
 #include "rac/control/shot.h"
 #include "rac/control/style.h"
@@ -293,6 +294,64 @@ int main() {
         in.allowed = false;
         f = lock.step(s, in, t);
         CHECK(!f.active && f.ended);
+    }
+    {  // Tap Triangle: the short press and the hold, the last items (rac1's tests/unit/quick_tap_test.cpp)
+        using A = QuickTap::Action;
+        QuickTap q;
+        auto all = [](uint32_t) { return true; };
+        for (int n = 1; n <= 16; ++n) {
+            for (int i = 0; i < n; ++i) CHECK(q.update(i == 0, true, false) == (i == 8 ? A::kHold : A::kWait));
+            CHECK(q.update(false, false, true) == (n < 9 ? A::kTap : A::kWait));
+        }
+        q.update(true, true, false);
+        CHECK(q.update(false, false, false) == A::kWait);
+        CHECK(q.update(false, false, true) == A::kWait);
+        q.observe(1);
+        CHECK(q.choose(3, all) == 0);
+        q.observe(2);
+        q.observe(3);
+        for (uint32_t i : {2, 1, 3, 2, 1, 3}) {
+            CHECK(q.choose(3, all) == i);
+            q.observe(i);
+        }
+        for (uint32_t i : {2, 3, 2, 3}) {
+            CHECK(q.choose(2, all) == i);
+            q.observe(i);
+        }
+        CHECK(q.choose(3, [](uint32_t i) { return i != 2; }) == 1);
+        q.observe(1);
+        CHECK(q.choose(3, all) == 3);
+        q.observe(4);
+        CHECK(q.choose(3, all) == 1);
+        CHECK(q.choose(3, [](uint32_t) { return false; }) == 0);
+    }
+    {  // the tap of a ring that opens on the press
+        // held for `hold` ticks, the ring open from tick `from` for `len` ticks, a place chosen from tick `pick`, the item asked for
+        // changed at tick `ask`: how many taps, over 100 ticks
+        auto taps = [](RingTap& r, int hold, int from, int len, int pick = 1000, int ask = 1000) {
+            int n = 0;
+            for (int t = 0; t < 100; ++t) n += r.step(t < hold, t >= from && t < from + len, t >= pick, t >= ask ? 7u : 3u);
+            return n;
+        };
+        RingTap r;
+        CHECK(taps(r, 4, 1, 7) == 1);       // the ring lingers after the release (RAC2's)
+        CHECK(taps(r, 4, 0, 4) == 1);       // closed with it
+        CHECK(taps(r, 2, 6, 2) == 1);       // opened after it (the pause first)
+        CHECK(taps(r, 8, 1, 9) == 1);
+        CHECK(taps(r, 9, 1, 12) == 0);      // a hold
+        CHECK(taps(r, 40, 1, 45) == 0);
+        CHECK(taps(r, 4, 200, 0) == 0);     // no ring: a vendor's press
+        CHECK(taps(r, 4, 80, 5) == 0);      // a ring much later is not this press's
+        CHECK(taps(r, 6, 1, 9, 4) == 0);    // a quick flick to a place: the ring's own choice
+        CHECK(taps(r, 6, 1, 9, 1000, 9) == 0);  // the ring took an item as it closed
+        CHECK(taps(r, 4, 1, 7) == 1);       // and none of it stays
+        // two taps in a row, the second before the ring has closed: one tap, the last press's
+        int n = 0;
+        for (int t = 0; t < 60; ++t) n += r.step(t < 3 || (t >= 5 && t < 8), t >= 1 && t < 12, false, 3);
+        CHECK(n == 1);
+        r.items.observe(5);
+        r.reset();
+        CHECK(r.items.recent[0] == 0);
     }
     return finish("control");
 }

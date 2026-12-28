@@ -43,7 +43,7 @@ void cull_objects(std::span<const Object> objects, const View& view, ObjectList&
         bool mixed;
         float depth;
     };
-    thread_local std::vector<Kept> kept;
+    static thread_local std::vector<Kept> kept;
     kept.clear();
     out.items.clear();
     out.groups.clear();
@@ -81,7 +81,7 @@ void cull_casters(std::span<const Object> objects, const View& view, const CastV
         std::uint32_t object, model;
         std::uint8_t part;
     };
-    thread_local std::vector<Kept> kept;
+    static thread_local std::vector<Kept> kept;
     kept.clear();
     out.items.clear();
     out.groups.clear();
@@ -303,6 +303,7 @@ bool ObjectRenderer::draw(const View& view, const ObjectList& list, bool mark) {
                 key.depth_test = depth_test_of(view);
                 // (a mixed object hides its own far side, as the original's: only what its textures let through does not cover)
                 key.depth_write = hides && !blend && !fringe && !(g.mixed && cutout && !in_order);
+                if (view.preserve_alpha) key.write_mask = 0x7;
                 key.cull = a.two_sided ? 0 : back;
                 if (mark) key.stencil = gpu::kStencilMark;
                 if (pass != 0) mix_by_alpha(key, view);

@@ -25,6 +25,11 @@ else
 fi
 rm -rf "${w:?}/rac2" "${w:?}/spv" "${w:?}/fsh" && mkdir -p "$w/rac2" "$w/spv" "$w/o"
 git -C "$rac2" archive "$commit" runtime src | tar -x -C "$w/rac2"
+# (rac2_facade_device.cpp compiles the engine's device against rac2's gs_core.h: a rac2 from before the AO's other modes has a GsAo
+# without `shader`, engine 0.1.25's. The copy gets it, MXAO: the one it had)
+for f in $(grep -rl '^struct GsAo {' "$w/rac2/src" || true); do
+    sed -n '/^struct GsAo {/,/^};/p' "$f" | grep -q '\bshader\b' || sed -i 's/^struct GsAo {/&\n    int shader = 5;/' "$f"
+done
 for f in "$w"/rac2/src/render/vk/shaders/*.vert "$w"/rac2/src/render/vk/shaders/*.frag "$w"/rac2/src/render/vk/shaders/*.comp; do
     glslc --target-env=vulkan1.2 -O -mfmt=num "$f" -o "$w/spv/$(basename "$f").spv.inc"
 done

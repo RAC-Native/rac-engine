@@ -49,7 +49,8 @@ extern StartHook g_start_hook;
 void register_program(uint32_t addr, uint32_t n, uint64_t hash, ProgramFn fn, const char* name);
 uint64_t code_hash(const uint64_t* words, uint32_t n);
 // (host) the registered port whose code the micro memory `micro` (2048 instructions) holds from its address, nullptr: none (`name`
-// its name then)
+// its name then). With RAC_KNOB_VU1_PROGRAM_MEMO the answer for `micro` is kept until the next MPG (vif1_command) of any VU1 or the
+// next register_program: a micro memory is then written by vif1_command alone (not copied over, not freed and made again)
 ProgramFn program_in(const uint64_t* micro, const char** name = nullptr, uint64_t* hash = nullptr);
 // Testing (RAC3_VU_FALLBACK=1): the program starts no port ran (on the interpreter: no port, or RAC3_VU1_INTERP), per start and micro image (stderr).
 void fallback_report();

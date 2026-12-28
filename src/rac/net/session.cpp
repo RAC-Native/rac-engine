@@ -5,9 +5,14 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "chat.h"
+
 namespace rac::net {
 
 namespace {
+constexpr size_t kWaitingPlaces = 16;           // peers connected that have not sent their JOIN: past these one gives its place (trim_waiting)
+constexpr uint64_t kKeptOutUs = 600'000'000;    // a player removed by the host
+constexpr size_t kMaxKeptOut = 256;
 constexpr uint64_t kJoinWithinUs = 10'000'000;  // a peer connected this long that has not sent its JOIN gives its place back
 
 enum : uint32_t {
@@ -24,6 +29,13 @@ enum : uint32_t {
     kLooks = 12,         // guest -> host (engine.session 4): u8 count, looks, by local index
 };
 
+// a player's name as every machine shows it: one clean line (chat_text), cut between two characters. A machine of an earlier
+// version may send one cut inside a character
+std::string name_text(std::string_view name) {
+    std::string out = chat_text(name, kMaxNameSize);
+    return out.empty() && !name.empty() ? "?" : out;
+}
+
 std::string look_at(const std::vector<std::string>& looks, size_t i) {
     return i < looks.size() ? looks[i].substr(0, kMaxLookSize) : std::string();
 }
@@ -36,7 +48,7 @@ void write_players(Writer& w, const std::vector<std::string>& names, const std::
 }
 bool read_players(Reader& r, std::vector<std::string>& names, std::vector<std::string>& looks) {
     const uint8_t count = r.u8();
-    for (uint8_t i = 0; i < count && r.ok(); ++i) names.push_back(r.str(kMaxNameSize));
+    for (uint8_t i = 0; i < count && r.ok(); ++i) names.push_back(name_text(r.str(kMaxNameSize)));
     if (r.left() > 0)
         for (uint8_t i = 0; i < count && r.ok(); ++i) looks.push_back(r.str(kMaxLookSize));
     return r.ok() && count != 0;
@@ -76,7 +88,7 @@ bool read_roster(Reader& r, Roster& out) {
         p.member = r.u8();
         p.local_index = r.u8();
         p.ready = r.u8() != 0;
-        p.name = r.str(kMaxNameSize);
+        p.name = name_text(r.str(kMaxNameSize));
         if (p.slot >= kMaxPlayers || (taken >> p.slot & 1) || p.member >= kAllMembers) return false;
         taken |= uint64_t{1} << p.slot;
         x.players.push_back(std::move(p));
@@ -115,13 +127,15 @@ Session::Session(std::unique_ptr<Transport> transport, SessionConfig config, boo
         for (const Capability& c : ec.hello.capabilities) p = p || c.id == kCapabilityStatePack;
         if (!p) ec.hello.capabilities.push_back({kCapabilityStatePack, 1, false});
     }
-    if (host) ec.max_peers = std::min<size_t>(ec.max_peers, config_.max_players);
+    if (host) {
+        ec.max_peers = std::min<size_t>(ec.max_peers, config_.max_players);
+        ec.spare_peers = kWaitingPlaces + 1;  // (the players' places are taken by a JOIN, not by a connection)
+    }
     endpoint_ = std::make_unique<Endpoint>(std::move(transport), std::move(ec));
     if (config_.local_names.empty() && !host) error_ = "a guest needs one local player at least";
     if (config_.local_names.size() > config_.max_players && host) error_ = "more local players than max_players";
     if (config_.max_players == 0 || config_.max_players > kMaxPlayers) error_ = "max_players is 1 .. 64";
-    for (std::string& n : config_.local_names)
-        if (n.size() > kMaxNameSize) n.resize(kMaxNameSize);
+    for (std::string& n : config_.local_names) n = name_text(n);
     if (host) {
         member_ = kHostMember;
         roster_.max_players = config_.max_players;
@@ -256,8 +270,7 @@ bool Session::can_change_local_players() const {
 bool Session::set_local_players(std::vector<std::string> names) {
     if (!can_change_local_players() || names.size() > config_.max_players || names.size() > 255) return false;
     if (!host_ && names.empty()) return false;
-    for (std::string& n : names)
-        if (n.size() > kMaxNameSize) n.resize(kMaxNameSize);
+    for (std::string& n : names) n = name_text(n);
     const size_t mine = roster_.of_member(member_).size();
     if (roster_.players.size() - mine + names.size() > roster_.max_players) return false;
     config_.local_names = std::move(names);
@@ -348,10 +361,53 @@ Address Session::address_of(uint8_t member) const {
     return peer == kNoPeer ? Address{} : endpoint_->address(peer);
 }
 
-bool Session::kick(uint8_t member) {
+// who a guest counts as, for the limits per address; empty while the relay has not said it
+Address Session::source_of(PeerId peer) const {
+    const Address a = endpoint_->transport().source(endpoint_->address(peer));
+    if (a.family == Address::Family::kIpv4 && a.bytes[0] == 127) return a;  // (this machine's own copies: each its own)
+    return a.network();
+}
+
+Reason Session::refused(const Member& m, size_t players) const {
+    if (!m.source.valid()) return Reason::kNone;
+    for (const KeptOut& k : kept_out_)
+        if (k.source == m.source && now_ < k.until) return Reason::kKicked;
+    if (!listed_ || players == 0) return Reason::kNone;
+    size_t others = 0;
+    for (const Member& o : members_)
+        if (o.joined && o.id != m.id && o.source == m.source) others += o.names.size();
+    return others != 0 && others + players > (config_.max_players + 1u) / 2 ? Reason::kSessionFull : Reason::kNone;
+}
+
+// too many peers without a JOIN: the oldest of the address with the most of them goes, so one that only connects pushes out
+// its own and not a player on the way in
+void Session::trim_waiting(uint64_t now) {
+    const Member* out = nullptr;
+    size_t waiting = 0, most = 0;
+    for (const Member& m : members_) {
+        if (m.joined) continue;
+        ++waiting;
+        const size_t same = static_cast<size_t>(
+            std::count_if(members_.begin(), members_.end(), [&](const Member& o) { return !o.joined && o.source == m.source; }));
+        if (same > most) {
+            most = same;
+            out = &m;
+        }
+    }
+    if (waiting <= kWaitingPlaces) return;
+    const PeerId peer = out->peer;
+    members_.erase(members_.begin() + (out - members_.data()));  // (now: the next event may be another connection)
+    endpoint_->disconnect(peer, now, Reason::kSessionFull);
+}
+
+bool Session::kick(uint8_t member, bool keep_out) {
     if (!host_) return false;
     for (const Member& m : members_)
         if (m.id == member) {
+            if (keep_out && m.source.valid()) {
+                if (kept_out_.size() >= kMaxKeptOut) kept_out_.erase(kept_out_.begin());
+                kept_out_.push_back({m.source, now_ + kKeptOutUs});
+            }
             endpoint_->disconnect(m.peer, 0, Reason::kKicked);  // (the kDisconnected event removes it)
             return true;
         }
@@ -448,6 +504,7 @@ bool Session::poll(SessionEvent& out) {
 
 void Session::update(uint64_t now) {
     if (ended_) return;
+    now_ = now;
     endpoint_->update(now);
     Event e;
     while (endpoint_->poll(e)) {
@@ -462,6 +519,11 @@ void Session::update(uint64_t now) {
                     Member m;
                     m.peer = e.peer;
                     m.since = now;
+                    m.source = source_of(e.peer);
+                    if (const Reason no = refused(m, 0); no != Reason::kNone) {
+                        endpoint_->disconnect(e.peer, now, no);
+                        break;
+                    }
                     // the lowest free member number
                     for (uint8_t id = 1; id < kNoMember - 1; ++id) {
                         bool taken = false;
@@ -472,6 +534,7 @@ void Session::update(uint64_t now) {
                         }
                     }
                     members_.push_back(std::move(m));
+                    trim_waiting(now);
                 } else if (e.peer == host_peer_) {
                     std::vector<uint8_t> body;
                     Writer w(body);
@@ -505,10 +568,16 @@ void Session::update(uint64_t now) {
         }
         if (ended_) return;
     }
-    std::vector<PeerId> idle;  // (closed outside the loop: disconnect() comes back as an event, which forgets the member)
-    for (const Member& m : members_)
-        if (!m.joined && now - m.since > kJoinWithinUs) idle.push_back(m.peer);
-    for (const PeerId p : idle) endpoint_->disconnect(p, 0);
+    std::vector<std::pair<PeerId, Reason>> out;  // (closed outside the loop: disconnect() comes back as an event, which forgets the member)
+    for (Member& m : members_) {
+        if (!m.joined && now - m.since > kJoinWithinUs) {
+            out.emplace_back(m.peer, Reason::kRemoteClose);
+        } else if (!m.source.valid()) {  // (a relay says it a moment after the first datagram)
+            m.source = source_of(m.peer);
+            if (const Reason no = refused(m, m.joined ? m.names.size() : 0); no != Reason::kNone) out.emplace_back(m.peer, no);
+        }
+    }
+    for (const auto& [peer, why] : out) endpoint_->disconnect(peer, now, why);
     endpoint_->send_now(now);  // (what the host passed on between two guests: not a frame later)
 }
 
@@ -547,6 +616,11 @@ void Session::host_message(Member& m, const Event& e) {
                 endpoint_->disconnect(m.peer, 0, Reason::kSessionFull);  // (full: the guest is told so)
                 return;
             }
+            if (!m.source.valid()) m.source = source_of(m.peer);
+            if (const Reason no = refused(m, count); no != Reason::kNone) {
+                endpoint_->disconnect(m.peer, 0, no);
+                return;
+            }
             const bool running = roster_.phase == Roster::Phase::kRunning;
             if (running && !drop_in_ok(m.peer)) {  // (a member without drop-in came in meanwhile)
                 endpoint_->disconnect(m.peer, 0, Reason::kSessionRunning);
@@ -582,6 +656,7 @@ void Session::host_message(Member& m, const Event& e) {
             size_t others = 0;
             for (const SessionPlayer& p : roster_.players) others += p.member != m.id ? 1 : 0;
             if (others + count > config_.max_players) return;  // (does not fit: the guest sees no change)
+            if (refused(m, count) == Reason::kSessionFull) return;
             m.names = std::move(names);
             m.looks = std::move(looks);
             m.ready = false;

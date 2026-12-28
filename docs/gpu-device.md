@@ -249,6 +249,30 @@ run):
 For Deadlocked: keep `state_ok`'s refusal as the default (it is exact, through the GS core), and use the copy where the MRP's
 own drawing matters more than one copy per run. That is the game's choice.
 
+## 6d. The GX2 device, for the Wii U (2026-12-27)
+
+`src/rac/gx2/gpu_gx2_device.{h,cpp}`, the opt-in module `gx2`: built on CafeOS (devkitPPC and wut) with `RAC_KNOB_GX2_GPU_DEVICE 1`,
+its header alone elsewhere. It has what the native world renderer asks for: buffers, texture arrays with their mips, pipelines, indexed
+instanced draws, and the game's own target and depth joined (`begin_external` with a `Gx2Target`). The rest is refused, each thing
+once, on stderr. How the game's memory, state and tuning reach it is in the header.
+
+- **The byte order.** The CPU writes big-endian words and the GPU reads little-endian ones. `Device::wrote(buffer, offset, size)`, empty
+  on the other devices, turns over what was just written. The world renderer and `FrameData` call it; the scene's other renderers do
+  not yet.
+- **The shaders** are .gsh files made by `tools/gx2/gx2_shaders.py` with CafeGLSL's `glslcompiler` (in a game's build
+  `rac_engine_scene_gx2_shaders`). The world's seven are written for this GPU (`src/rac/gx2/shaders`) after the scene's own of the same
+  names, and the tool says so when one of those has changed since. `--converted` turns the scene's Vulkan GLSL into them instead: the
+  same picture, four times dearer.
+- **Clip space** is GL's and the picture's first row is at the bottom: the view says so with its `DepthMap` and `rows_up`.
+- **Not there yet:** the scene's lit, cut, cast and shining variants, what adds its light (`Surface::Add`), the colour of a triangle cut
+  before the eye taken across the thing (`colour_there` in the scene's `world.vert`), compute, indirect draws, images of its own to draw into, the
+  stencil and the depth bias.
+
+`tests/gx2/build.sh <glslcompiler> <out dir>` makes a program for a Wii U (for Cemu 2.6 with `CEMU=1`) that draws the level of
+`tests/scene/made_level.h`, looks at the pixels the Vulkan test looks at, then times layers of pixels, things and ground. On a console
+(2026-12-27) its 38 checks passed; eight layers that cover all of a 1920x1080 picture took 7.6 ms from the farthest on and 4.4 ms with
+`near_first`.
+
 ## 7. What is left before a game uses it
 
 1. Review this sketch with rac2 and Deadlocked: do the PipeKey and Bindings fields cover each game's draws? Compare against
@@ -286,7 +310,9 @@ rac2's is 1. The key's size is the same (it takes a byte of `pad`). Self-test 15
 - **(6) The CLUT.** `Bindings::inline_id`: an id the game gives with the same bytes; given again in the same slot (Vulkan) or the same
   rendering (Metal), the device binds the first copy instead of copying again. 0: copied each draw, as before.
 - **(8) `reads_target`.** Documented on `draw`: a by-region barrier (colour attachment writes before input attachment reads) before
-  each such draw, the same for rac2's Fetch and Dst pipelines; primitives of one draw that overlap still race.
+  each such draw, the same for rac2's Fetch and Dst pipelines; primitives of one draw that overlap still race. Direct3D 12 copies the
+  target before each such draw instead (`Caps::dst_read_copies`), inside the scissor and `Bindings::reach`, the pixels the caller says
+  the draw can touch: `rac::gs_gpu`'s facade works it out from the vertices.
 - **(9) A one-layer `Texture` as a 2D image.** Already so for binding 9 (`Bindings::frame`, above); binding 8 stays an array
   (layer 0 of a one-layer texture is the same texels: `texture(tex, vec3(uv, 0))`).
 - **(12) A failed draw.** `draw*` already return false; the reasons are said once on stderr.

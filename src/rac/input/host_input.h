@@ -251,6 +251,7 @@ public:
 
 private:
     int row_ = -1, step_ = 0, frames_ = 0;
+    HostInput group_[4];     // a group on the keyboard: the directions pressed so far, bound together at the last (cancelled: none is)
     int wait_ = 0;           // the frames waited for everything to be let go
     Device device_ = Device::kPad;
     bool armed_ = false;     // everything let go since the start (or the last step)

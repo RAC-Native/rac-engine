@@ -196,6 +196,20 @@ void test_refused() {
     CHECK(w.m[0].p->table().empty());
 }
 
+// the table, asked for again and again: the first ask answered at once, then one a second
+void test_asks() {
+    World w(3);
+    w.lobby(1);
+    w.settle(60);
+    const uint64_t before = w.m[0].p->stats().tables_sent;
+    for (int f = 0; f < 180; ++f) {
+        for (int i = 0; i < 20; ++i) w.m[1].session->send(kHostMember, Channel::kReliable, 30, nullptr, 0);
+        w.frame();
+    }
+    const uint64_t sent = w.m[0].p->stats().tables_sent - before;
+    CHECK(sent >= 2 && sent <= 4);
+}
+
 void test_needs_capability() {
     LoopbackNetwork net(1);
     auto s = Session::host(net.create(), config({"H"}, 1, false));
@@ -207,6 +221,7 @@ void test_needs_capability() {
 
 int main() {
     test_needs_capability();
+    test_asks();
     test_refused();
     test_directory(41, false);
     test_directory(42, false);

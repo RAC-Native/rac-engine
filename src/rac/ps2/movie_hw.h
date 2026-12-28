@@ -58,7 +58,8 @@ bool movie_hw_video_ended();
 extern float g_movie_volume;
 
 // The sound, interleaved 48 kHz stereo s16, in two halves (ADR 0013: also for the host's IOP mirror): the next `frames`
-// raw samples of the track taken (the frames there were, 0 when no movie), then added to `out` (added, clamped), scaled
+// raw samples of the track taken (the frames there were, 0 when no movie; with RAC_KNOB_MOVIE_CLOSE_FADE the 5 ms faded out
+// after a close in mid-sound), then added to `out` (added, clamped), scaled
 // by the SPU2 voices' volumes (`gain_left` / `gain_right`: the left and right channels' voices, snd989_movie_gain, as the
 // IRX sets them) times g_movie_volume.
 int movie_hw_audio_take(int16_t* dst, int frames);

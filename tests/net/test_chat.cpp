@@ -118,6 +118,25 @@ void test_flood_and_without() {
     CHECK(w.m[0].chat->stats().refused == 2 && w.m[1].chat->stats().refused == 1 && w.m[0].chat->lines().size() == 8);
 }
 
+// the lines kept, asked for again and again: the first ask answered at once, then one a second
+void test_asks() {
+    World w;
+    w.add("Ratchet");
+    w.add("Clank");
+    w.run(100);
+    for (int i = 0; i < 25; ++i) w.m[0].chat->say("line " + std::to_string(i));
+    w.run(120);
+    const uint64_t before = w.net.sent();
+    for (int s = 0; s < 3; ++s) {
+        for (int i = 0; i < 1000; ++i) w.m[1].session->send(kHostMember, Channel::kReliable, 34, nullptr, 0);
+        w.run(60);
+    }
+    CHECK(w.net.sent() - before < 1500);
+    CHECK(w.m[1].chat->lines().size() == kChatKept && w.m[0].chat->say("still here"));
+    w.run(30);
+    CHECK(w.m[1].chat->lines().back().text == "still here");
+}
+
 void test_text() {
     CHECK(chat_text("  ciao \n") == "ciao" && chat_text("a\nb\x01\x7f") == "a b" && chat_text("\x1b[31mred") == "[31mred");
     CHECK(chat_text("perch\xc3\xa9 \xe2\x82\xac \xf0\x9f\x98\x80") == "perch\xc3\xa9 \xe2\x82\xac \xf0\x9f\x98\x80");
@@ -179,6 +198,7 @@ int main() {
     test_text();
     test_lines();
     test_flood_and_without();
+    test_asks();
     test_box();
     return finish("chat");
 }

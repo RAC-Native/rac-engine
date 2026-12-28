@@ -75,6 +75,8 @@ Device* device_open(const std::string& guid, int nth);
 // the report for `s` (a DualShock 4: its motors and light bar only) written when it differs from the last one
 bool device_write(Device* d, const State& s, bool now = false);  // (`now`: as write's)
 void device_close(Device* d);
+// whether its device is still open (null: the one of open / write / close): a write closes a pad found gone
+bool device_open_still(const Device* d);
 // its light bar's colour before the game took it
 void device_neutral(const Device* d, uint8_t& r, uint8_t& g, uint8_t& b);
 

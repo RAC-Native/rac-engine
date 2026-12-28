@@ -36,7 +36,9 @@ struct PrimMarks {
     std::uint32_t fx_id = 0;
 };
 
-// Where a scene of the game's own renderer (rac/scene) goes: the picture of the MRP's 3D at its place in the GS's order. The marker is
+// Where a scene of the game's own renderer (rac/scene) goes: the picture of the MRP's 3D at its place in the GS's order.
+// With GsDeviceExtras::scene_frame() outside the MRP, the marker also needs ZBUF. The game supplies its GS depth transform
+// (near_z here is zero). The viewport includes the margins, as does a full-width scissor. The marker is
 // a gs::Primitive of type kScene: `group` the game's id, `st` the state in force there (FRAME, SCISSOR, XYOFFSET), no vertices
 constexpr int kScene = 100;  // (far from the games' own markers: RAC1's 7 to 10, RAC3's 11)
 struct SceneTarget {
@@ -52,6 +54,23 @@ struct SceneTarget {
     std::uint32_t clip_w = 0, clip_h = 0;
     float near_z = 0.125f;               // its depth is this over the GS's w: scene::View::near_z, View::Depth reversed (the view's
                                          // depth in another unit than w: near_z in that unit)
+    float z_max = 4294967295.0f;  // the largest GS Z for this frame, from ZBUF.PSM
+};
+
+// The look's mark (docs/graphics.md): a primitive of type kScene whose `group` has kLookMark, where a frame's solid 3D is all drawn and its
+// effects are not yet: the core asks the game for the frame's view and sun under that number, and draws the sun's shadows there
+// (set_sun_shadows) and its rays once the 3D is over (set_sun_rays). A game sends it only while one of them is on
+constexpr std::uint32_t kLookMark = 0x80000000u;
+struct LookView {
+    // the view the frame's 3D was drawn with: its axes in the world (unit; `down` toward the picture's lower rows) and its eye; its
+    // tangents are view_tan_x() and view_tan_y() where they are 0 here
+    float right[3] = {1, 0, 0}, down[3] = {0, 0, -1}, ahead[3] = {0, 1, 0}, eye[3] = {};
+    float tan_x = 0, tan_y = 0;
+    float fog_near = 0, fog_far = 0, clear_near = 1, clear_far = 1;  // what the fog leaves of a colour at two distances (far <= near: no fog)
+    float to[3] = {0, 0, 1};                                         // toward the sun, unit
+    float weight = 0;                                                // its shadows' and rays': 0 none .. 1 (rac/look/sun.h)
+    float key[3] = {}, away = 0;                                     // its light as the level's sets hold it, and for the faces turned away
+    float rays = 1, shadows = 0.7f;                                  // how strong each is on this level
 };
 
 struct Hooks {
@@ -84,6 +103,12 @@ struct Hooks {
     // begin_frame starts its slot's memory again. Not called with a device that is not the facade's
     virtual void scene_prepare(std::uint32_t id, const SceneTarget& t) { (void)id, (void)t; }
     virtual void scene_draw(std::uint32_t id, const SceneTarget& t) { (void)id, (void)t; }
+    // Asked right after a marker's scene_prepare: the GS's Z of a point at w in that scene's projection, at_far + per_q / w. What follows
+    // finds its depth from its Z by it (the mobys, the EE's 3D), as it did by the ground's own vertices, which a drawn scene no longer
+    // sends. False: the last known stays
+    virtual bool scene_z(std::uint32_t id, double& at_far, double& per_q) { (void)id, (void)at_far, (void)per_q; return false; }
+    // the frame's view and sun of a kLookMark (`id` without that bit); false: nothing is drawn for it
+    virtual bool look_view(std::uint32_t id, LookView& out) { (void)id, (void)out; return false; }
     // the view's tangents (the MRP's ambient occlusion's projection; 0: unknown)
     virtual float view_tan_x() { return 0.0f; }
     virtual float view_tan_y() { return 0.0f; }

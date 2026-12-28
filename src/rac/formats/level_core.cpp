@@ -1,6 +1,7 @@
 // See level_core.h. After rac2-native-game's src/formats/level_core.cpp.
 #include <rac/formats/level_core.h>
 
+#include <algorithm>
 #include <cstring>
 
 namespace rac::formats {
@@ -31,8 +32,9 @@ bool parse_level_core(LevelCore& out, std::uint32_t stored, std::string& error) 
         return false;
     }
     {
-        const std::uint32_t n = read_u32(ix, 0), at = read_u32(ix, 4);
-        for (std::uint32_t i = 0; i < n && at + 16 * (i + 1) <= ix.size(); ++i) {
+        const std::uint32_t n = read_u32(ix, 0);
+        const std::size_t at = read_u32(ix, 4);  // (size_t: a damaged table's place and length do not wrap)
+        for (std::uint32_t i = 0; i < n && at + std::size_t{16} * (i + 1) <= ix.size(); ++i) {
             GsRamEntry e;
             e.psm = read_u32(ix, at + 16 * i);
             const std::uint32_t wh = read_u32(ix, at + 16 * i + 4);
@@ -48,8 +50,9 @@ bool parse_level_core(LevelCore& out, std::uint32_t stored, std::string& error) 
     out.sky = read_u32(ix, 0x10);
     out.collision = read_u32(ix, 0x14);
     auto classes = [&](std::size_t field, std::uint32_t size, std::vector<ClassRecord>& v) {
-        const std::uint32_t n = read_u32(ix, field), at = read_u32(ix, field + 4);
-        for (std::uint32_t i = 0; i < n && at + size * (i + 1) <= ix.size(); ++i) {
+        const std::uint32_t n = read_u32(ix, field);
+        const std::size_t at = read_u32(ix, field + 4);
+        for (std::uint32_t i = 0; i < n && at + std::size_t{size} * (i + 1) <= ix.size(); ++i) {
             const std::size_t r = at + static_cast<std::size_t>(size) * i;
             ClassRecord c;
             c.offset = read_u32(ix, r);
@@ -66,8 +69,9 @@ bool parse_level_core(LevelCore& out, std::uint32_t stored, std::string& error) 
     classes(0x28, 48, out.shrub_classes);
     for (int k = 0; k < static_cast<int>(TextureKind::Count); ++k) {
         const std::size_t field = 0x30 + 8 * static_cast<std::size_t>(k);
-        const std::uint32_t n = read_u32(ix, field), at = read_u32(ix, field + 4);
-        for (std::uint32_t i = 0; i < n && at + 16 * (i + 1) <= ix.size(); ++i) {
+        const std::uint32_t n = read_u32(ix, field);
+        const std::size_t at = read_u32(ix, field + 4);
+        for (std::uint32_t i = 0; i < n && at + std::size_t{16} * (i + 1) <= ix.size(); ++i) {
             TextureRecord t;
             t.texels = read_u32(ix, at + 16 * i);
             const std::uint32_t wh = read_u32(ix, at + 16 * i + 4), p = read_u32(ix, at + 16 * i + 8), m = read_u32(ix, at + 16 * i + 12);
@@ -93,7 +97,7 @@ std::vector<std::uint8_t> in_rows(const std::uint8_t* texels, std::size_t w, std
     for (std::size_t y = 0; y < h; ++y) {
         const std::size_t block = (y & ~std::size_t{15}) * w, column = ((((y & ~std::size_t{3}) >> 1) + (y & 1)) & 7) * w * 2, swap = ((y + 2) >> 2 & 1) * 4;
         for (std::size_t x = 0; x < w; ++x)
-            out[y * w + x] = texels[block + (x & ~std::size_t{15}) * 2 + column + ((x + swap) & 3) * 4 + (y >> 1 & 1) + (x >> 2 & 2)];
+            out[y * w + x] = texels[block + (x & ~std::size_t{15}) * 2 + column + ((x + swap) & 7) * 4 + (y >> 1 & 1) + (x >> 2 & 2)];
     }
     return out;
 }
@@ -114,8 +118,8 @@ bool decode_texture(const LevelCore& core, const TextureRecord& t, Texture& out,
     }
     std::memcpy(out.palette.data(), core.gs_ram.data() + pal, 1024);
     if (t.levels == 0) return true;  // (its texels elsewhere)
-    if (t.levels > 3) {
-        error = "a texture with more than three mips";
+    if (t.levels > 4) {
+        error = "a texture with more than four mips";
         return false;
     }
     // mips 0 and 1: core_data
@@ -128,14 +132,14 @@ bool decode_texture(const LevelCore& core, const TextureRecord& t, Texture& out,
     const auto* d = core.data.data() + at;
     out.mips.push_back(in_rows(d, w, h, core.texels));
     if (n1 != 0) out.mips.push_back(in_rows(d + n0, w / 2, h / 2, core.texels));
-    // mip 2: the gs_ram entry at its page (T8, a quarter of the size)
-    if (t.levels >= 3) {
-        const std::size_t off = static_cast<std::size_t>(t.mip2) * 256, mw = w / 4, mh = h / 4;
-        for (const GsRamEntry& e : core.gs_ram_table) {
-            if (e.offset != off || e.psm != 0x13 || e.width != mw || e.height != mh || off + mw * mh > core.gs_ram.size()) continue;
-            out.mips.emplace_back(core.gs_ram.data() + off, core.gs_ram.data() + off + mw * mh);
-            break;
-        }
+    // mips 2 and 3: the gs_ram entry at each one's page (T8, a quarter and an eighth of the size)
+    const std::uint16_t pages[] = {t.mip2, t.word3_hi};
+    for (std::uint32_t m = 2; m < t.levels && out.mips.size() == m; ++m) {
+        const std::size_t off = static_cast<std::size_t>(pages[m - 2]) * 256, mw = w >> m, mh = h >> m;
+        if (mw == 0 || mh == 0 || off + mw * mh > core.gs_ram.size()) break;
+        const bool listed = std::any_of(core.gs_ram_table.begin(), core.gs_ram_table.end(),
+                                        [&](const GsRamEntry& e) { return e.offset == off && e.psm == 0x13 && e.width == mw && e.height == mh; });
+        if (listed || (core.mips_by_page && off != 0)) out.mips.emplace_back(core.gs_ram.data() + off, core.gs_ram.data() + off + mw * mh);
     }
     return true;
 }

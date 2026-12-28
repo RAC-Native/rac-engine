@@ -55,7 +55,9 @@ Level 33 of RAC3 has 798 triangles whose texture is 255: the game draws them wit
 ## What ties mirror
 
 A packet with a nonzero +0x0b in its entry is drawn a second time over itself: another of the class's textures, looked up by the
-vertices' normals, its light added as much as the alpha the first time left (`Cs x Ad + Cd`; a few by a constant). The first time covers
+vertices' normals, its light added as much as the alpha the first time left (`Cs x Ad + Cd`; a few by a constant). In RAC2 some
+pictures take the place of what the first time drew (`ShineRange::replaces`): level 10's, ALPHA 0xa8, and what moves in the pipes of
+level 26, ALPHA 0x20. The first time covers
 whatever its alpha is (its ALPHA gives the source as it is): the alpha there only says how much is mirrored, so it is never a cutout.
 
 `MeshBuilder::shine` makes it, `LevelDrawer` loads it, and the world's renderer draws it once it has the shaders:
@@ -69,6 +71,13 @@ at the same depth, with both textures: the target's alpha is neither needed nor 
 | 4, RAC3 | the way from the eye to the vertex, in the thing's axes, the whole sphere in a disc of 0.48 | 4 |
 | neither, RAC3 | its own places, moved by a matrix (below) | 93: 7 classes of levels 7, 8 and 27 |
 | 1, RAC2 | the normal in the view, by two floats at `GcTables::tie_mirror` (level 1: 1ad3f0) | not counted |
+
+RAC2's checked on level 22: the matrix is the one the game's code uses, `(normal in the view) x 0.48 + 0.5`.
+
+**A tie may only add its light** (`Cs x FIX + Cd`, ALPHA 0x68: the fronts of level 22's towers, half of theirs over the lit panels behind;
+or `Cs x As + Cd`, 0x48: the screens of level 9's buildings):
+`TextureUse::adds`, then `scene::Surface::Add`. It is drawn after all that covers and before what mirrors, and writes its depth when its texture
+is opaque (`Range::hides`): under the pass's AREF the GS writes the colour alone, and the water drawn after level 9's panels covers them.
 
 Checked: every normal's length on every level, and on level 2 of RAC3 how much light a window gets (the game's shot 114 137 87, the
 engine's 108 136 84, without 80 105 57).
@@ -93,6 +102,9 @@ Checked with level 1's dump changed to use a matrix: by the identity the picture
 repeat. No dump of a level that really uses them has been tried.
 
 **RAC2 must set `tie_mirror`**: it is also what says the entries are RAC2's, whose bits mean other things. Read with no RAC2 data so far.
+
+**A game hides a shrub with its colours**: all 24 alphas at 0 (RAC2's signs and pylons once broken: 12 of level 22's 290 in its giant
+fight, none on levels 0 and 14). Such a one, or one whose record's +0x16 has bit 1, is in no zone group: neither drawn nor cast.
 
 **RAC2 sets `shrub_cutout` to 0.25**: its shrubs' pass tests alpha >= 0x20 of 0x80 (TEST 5320b: under it the colour alone is written), and
 what it draws later, its ground included, covers the pixels that left no depth. With the renderer's own 0.75 the thin lines of level 2's
@@ -191,6 +203,31 @@ the second one adds its light (or takes it) by that alpha. Here that is one draw
 Compared with the game's own picture on level 2, the two pools put before the camera and their data changed four ways: the place and the
 pictures are the game's. Where they take light (+0x34 not 0: (Cd - Cs) Ad + Cd) the two differ on purpose: the game's renderer has no blend
 factor 1 + Ad and leaves it 1 (its `gs_draw.cpp`, `blend_state`), so it only darkens; the engine's shader works the sum out.
+
+### The sun's maps
+
+A game draws, poses and sends only what its view takes. Shadows made from its draws then come and go as the camera turns, or as a thing passes
+its draw distance. `casters.h` draws the level and its mobys into the maps from the engine's own meshes instead, whether the view sees them or not.
+
+- **The models**, once a level: a `GcLevel` of its own through `make_casting` (what lets light through or gives its own is left out, the solid
+  ranges of a mesh become one draw), the mobys' classes through `casting_mobys`.
+- **A frame**, on the game's thread, only while `CastFrames::wanted()`: `GcLevel::refresh`; `GcMobyCasters::begin` before the mobys' pass, `drawn` and
+  `posed` from the game's draw and pose observers during it, `put` after it; then `CastFrames::put`. While `ready()` is false the game's own draws of
+  the world cast; from then on they need not.
+- **The maps**, on the drawing's thread: `LevelCaster::begin` once a frame in the game's command buffer, then `draw` inside each map's rendering, which
+  the game began (Vulkan, by `Device::begin_external` and `join_rendering`). The boxes are `look::CascadeFit`'s.
+- **The kept maps** (`LevelCaster::keep`, before a cascade's rendering, then `draw` with its number): what never moves of the level is drawn once into a map
+  1.25 times as wide, and each frame's map begins from it, in one draw, whatever stands in it. Both have the same texels and the boxes go by whole ones, so
+  it is the same map as drawn whole, to the depths' rounding (`tests/casters/kept_test.cpp`). It is drawn again when the box has left it, when the eye went a tenth
+  of the cascade's length (the details go by the distance), when something is hidden or shown, or moves for the first time. What the wind sways, what the game
+  ever moved and the mobys are drawn every time. It costs 4 bytes a texel (a map of 2048: 25 MB) and pays where the level's triangles
+  are the cost: a game asks for the cascades where measuring says so. One that keeps leaving soon is drawn less and less often, at least once in 31 maps.
+- **Which mobys.** One the game drew this frame casts from the game's draws; if those lack what the clipping cut off (`MobyRules::clipped`: RAC2's do,
+  RAC3's whole models do not), one across the view's edge is put here as well. The others stand in the pose they were last drawn with; one never drawn in
+  that of another of its class, and until there is one, what has joints casts nothing. Hidden, faded and broken ones do not cast. A game whose
+  mobys may wear another class's model (RAC3) says which by `MobyRules::wears`.
+- **The game's own shadows** (`scene/own_shadows.h`): `drawn(true)` with every frame that has the sun's, `hidden()` in every pass of the game's. In RAC1, RAC2 and
+  RAC3 the pass itself must still be called when the draw loop split its chain, with its count at 0: it closes the chain between the two halves.
 
 ### What is left to the game's path on purpose
 
@@ -295,6 +332,11 @@ the dump, compares it with the disc and draws the frame outside the game.
 
 - A game that keeps the colours it lit leaves in the dump only what that frame lit: big ties seem missing (`leave_unlit`).
   `LEVEL_UNLIT=1` draws them too, in the colours of no light.
-- On llvmpipe a triangle of the ground cut by the near plane or the picture's corner can come out black (`noperspective`): not the geometry.
-  Level 2's frame 4500 has 92464 black pixels there and none on an AMD 890M (RADV). On that one the whole frame, sea included, takes
-  4.4 ms at 3840x1080, 0.9 of them on the CPU: one view, outside the game, the third frame.
+- For a chunk, tie or shrub reaching the near plane, the `NEAR` variants of `world.vert` read a triangle's three indices and
+  clip it at `View::near_z` in view units, before the divide. They interpolate colour and fog along the cut edges, then straight
+  across the screen. A tie or shrub gives at most two triangles. For ground crossing the near plane the original also cuts to
+  the sides of the GS drawing area (four times the picture's half). The strip's newest corner goes first into the clipper.
+  Keep that order when making the fan, since even an off-screen corner changes the colour along a diagonal. A chunk reaching
+  only a side still takes detail 0 and the ordinary indexed draw. Objects keep their own fallback in `world.frag`.
+  `tests/scene/run_gpu.sh` checks a floor against the colours and fog computed on the CPU, both with vertices behind the eye and
+  with them between the eye and the near plane. In a game, compare the floor in RAC2's level 14 at vsyncs 2700, 3000 and 3300.

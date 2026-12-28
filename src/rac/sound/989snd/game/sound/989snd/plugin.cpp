@@ -1,6 +1,7 @@
 #include "plugin.h"
 
 #include <cstring>
+#include <string_view>
 
 #include "common/log/log.h"
 

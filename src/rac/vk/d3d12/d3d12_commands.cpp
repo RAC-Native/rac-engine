@@ -13,6 +13,7 @@
 #include <string>
 #include <unordered_map>
 #include <tuple>
+#include <iterator>
 
 namespace rac::d3d12 {
 
@@ -26,6 +27,13 @@ std::vector<ShaderInfo>& table() {
 
 void set_shaders(std::vector<ShaderInfo> shaders) { table() = std::move(shaders); }
 bool have_shaders() { return !table().empty(); }
+bool shaders_have_flat_inputs() {
+    for (const ShaderInfo& s : table())
+        if (s.flat) return true;
+    return false;
+}
+
+const std::vector<ShaderInfo>& shaders() { return table(); }
 
 const ShaderInfo* shader_of(const void* spirv) {
     for (const ShaderInfo& s : table())
@@ -62,8 +70,8 @@ ID3D12RootSignature* serialize(const D3D12_ROOT_SIGNATURE_DESC& d, const char* w
     ID3D12RootSignature* rs = nullptr;
     if (FAILED(D3D12SerializeRootSignature(&d, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err))) {
         std::fprintf(stderr, "[d3d12] root signature of %s: %s\n", what, err != nullptr ? static_cast<const char*>(err->GetBufferPointer()) : "?");
-    } else if (FAILED(device()->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&rs)))) {
-        std::fprintf(stderr, "[d3d12] root signature of %s could not be made\n", what);
+    } else if (const HRESULT hr = device()->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&rs)); FAILED(hr)) {
+        std::fprintf(stderr, "[d3d12] root signature of %s could not be made: %s\n", what, hr_text(hr).c_str());
     }
     if (blob != nullptr) blob->Release();
     if (err != nullptr) err->Release();
@@ -239,43 +247,63 @@ void write_srv(D3D12_CPU_DESCRIPTOR_HANDLE h, ViewKind vkind, View* v, uint32_t)
 
 // ==== the draw state of the list recording ====
 namespace {
+constexpr uint32_t kPushWords = 32;  // (the push constants: 128 bytes)
+constexpr uint32_t kRootParams = 10;  // (root_sig_for: the two of constants, two tables a set)
+
+// (a view table's key: what each of its slots holds, by the objects' addresses: a set's contents live as long as the list records)
+using ViewKey = std::vector<uint64_t>;
+struct ViewKeyHash {
+    size_t operator()(const ViewKey& k) const {
+        uint64_t h = 0x9e3779b97f4a7c15ull;
+        for (const uint64_t v : k) {
+            h = (h ^ v) * 0xff51afd7ed558ccdull;
+            h ^= h >> 32;
+        }
+        return static_cast<size_t>(h);
+    }
+};
 
 struct DrawState {
+    // ---- what Vulkan's commands bound ----
     Pipe* gpipe = nullptr;
     Pipe* cpipe = nullptr;
     DescSet* gsets[4] = {};
     DescSet* csets[4] = {};
-    uint8_t push[128] = {};
-    bool push_dirty = true;
-    // (what is set on the list: re-set when it changes)
-    ID3D12RootSignature* g_rs = nullptr;
-    ID3D12RootSignature* c_rs = nullptr;
-    ID3D12PipelineState* pso = nullptr;
+    uint32_t push[kPushWords] = {};
     Res* vb[16] = {};
     uint64_t vb_off[16] = {};
     Res* ib = nullptr;
     uint64_t ib_off = 0;
     VkIndexType ib_type = VK_INDEX_TYPE_UINT16;
-    bool uav_written = false;
-    uint32_t rate = 1;  // (the shading rate set on the list: <PREFIX>RT_RES=2's 2x2)
     float bc[4] = {0, 0, 0, 0};  // (vkCmdSetBlendConstants' constants)
-    float bc_set[4] = {-1, -1, -1, -1};  // (the blend factor set on the list)
-    // a set's tables as last made on this list (the same set, version and root signature table: made again only when one changes)
-    struct Bound {
-        const void* table = nullptr;
-        const DescSet* set = nullptr;
-        uint64_t version = 0;
-        D3D12_GPU_DESCRIPTOR_HANDLE views{}, samps{};
-        std::vector<std::tuple<Res*, D3D12_RESOURCE_STATES, int>> uses;  // (the states its resources need, put in again each time)
-        bool valid = false;
-    } bound[2][4];
+    struct Since {  // (vkCmdSetViewport's and vkCmdSetScissor's since the target was set)
+        D3D12_VIEWPORT vp{};
+        D3D12_RECT sc{};
+        bool has_vp = false, has_sc = false;
+    } since;
+
+    // ---- what is set on the list: set again when it changes ----
+    struct OnList {
+        uint64_t list = 0;  // (its number)
+        ID3D12RootSignature* g_rs = nullptr;
+        ID3D12RootSignature* c_rs = nullptr;
+        ID3D12PipelineState* pso = nullptr;
+        uint32_t push_lo = 0, push_hi = kPushWords;  // (the push constants' words not on the list yet; with a new root signature all)
+        uint32_t vinfo[2] = {};
+        bool have_vinfo = false;
+        D3D12_GPU_DESCRIPTOR_HANDLE groot[kRootParams]{}, croot[kRootParams]{};  // (the tables, by root parameter)
+        D3D12_VERTEX_BUFFER_VIEW vbv[16]{};
+        uint32_t nvb = 0;
+        D3D12_INDEX_BUFFER_VIEW ibv{};
+        bool uav_written = true;  // (what the lists before wrote is not known: a barrier the first time)
+        uint32_t rate = 1;        // (the shading rate set on the list: <PREFIX>RT_RES=2's 2x2)
+        float bc[4] = {-1, -1, -1, -1};
+    } on;
     // the view tables made on this list by what they hold (another set with the same resources: the same table)
-    struct Made {
-        D3D12_GPU_DESCRIPTOR_HANDLE views{};
-        std::vector<std::tuple<Res*, D3D12_RESOURCE_STATES, int>> uses;
-    };
-    std::unordered_map<std::string, Made> made;
+    std::unordered_map<ViewKey, ViewTable, ViewKeyHash> made;
+    ViewKey key;  // (being looked for: its memory kept)
 } st;
+uint64_t g_lists = 0;  // (the lists begun)
 
 ID3D12GraphicsCommandList4* L(VkCommandBuffer cb) { return list_of(cb); }
 
@@ -340,11 +368,10 @@ D3D12_DEPTH_STENCILOP_DESC stencil_face(const VkStencilOpState& s) {
     return {stencil_op(s.failOp), stencil_op(s.depthFailOp), stencil_op(s.passOp), compare_func(s.compareOp)};
 }
 
-// the pipeline state for the current target's formats
-ID3D12PipelineState* pso_for(Pipe* p, DXGI_FORMAT rtv, DXGI_FORMAT dsv) {
-    const uint64_t key = (static_cast<uint64_t>(rtv) << 32) | static_cast<uint64_t>(dsv);
-    for (const auto& [k, s] : p->psos)
-        if (k == key) return s;
+}  // namespace
+
+ID3D12PipelineState* make_pso(const Pipe& pipe, DXGI_FORMAT rtv, DXGI_FORMAT dsv, HRESULT* why) {
+    const Pipe* p = &pipe;
     const vk::GraphicsPipelineDesc& d = p->desc;
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
     pd.pRootSignature = p->rs->rs;
@@ -413,9 +440,33 @@ ID3D12PipelineState* pso_for(Pipe* p, DXGI_FORMAT rtv, DXGI_FORMAT dsv) {
     }
     pd.SampleDesc.Count = 1;
     ID3D12PipelineState* pso = nullptr;
-    if (FAILED(device()->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&pso))))
-        std::fprintf(stderr, "[d3d12] the pipeline of %s / %s (formats %d / %d) could not be made\n", p->vs != nullptr ? p->vs->name : "-",
-                     p->fs != nullptr ? p->fs->name : "-", static_cast<int>(rtv), static_cast<int>(dsv));
+    *why = device()->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&pso));
+    return pso;
+}
+
+ID3D12PipelineState* make_compute_pso(const ShaderInfo& cs, const RootSig& rs, HRESULT* why) {
+    D3D12_COMPUTE_PIPELINE_STATE_DESC d{};
+    d.pRootSignature = rs.rs;
+    d.CS = {cs.dxil, cs.dxil_size};
+    ID3D12PipelineState* pso = nullptr;
+    *why = device()->CreateComputePipelineState(&d, IID_PPV_ARGS(&pso));
+    return pso;
+}
+
+namespace {
+
+// the pipeline state for the current target's formats
+ID3D12PipelineState* pso_for(Pipe* p, DXGI_FORMAT rtv, DXGI_FORMAT dsv) {
+    const uint64_t key = (static_cast<uint64_t>(rtv) << 32) | static_cast<uint64_t>(dsv);
+    for (const auto& [k, s] : p->psos)
+        if (k == key) return s;
+    HRESULT hr = S_OK;
+    ID3D12PipelineState* pso = make_pso(*p, rtv, dsv, &hr);
+    if (FAILED(hr)) {
+        std::fprintf(stderr, "[d3d12] the pipeline of %s / %s (formats %d / %d) could not be made: %s\n", p->vs != nullptr ? p->vs->name : "-",
+                     p->fs != nullptr ? p->fs->name : "-", static_cast<int>(rtv), static_cast<int>(dsv), hr_text(hr).c_str());
+        report_info_queue();
+    }
     p->psos.emplace_back(key, pso);
     return pso;
 }
@@ -439,204 +490,197 @@ D3D12_RESOURCE_STATES read_state(bool compute) {
 struct Stats {
     bool on = std::getenv(RAC_ENV("D3D12_STATS")) != nullptr;
     uint64_t draws = 0, binds = 0, bind_hits = 0, views = 0;
+    uint64_t waits = 0, spills = 0;  // (at the last print)
     double t_target = 0, t_pso = 0, t_bind = 0, t_rest = 0, t_draw = 0, t_update = 0;
     uint64_t updates = 0;
     uint64_t last_frame = 0;
 } g_stats;
 double now_us() {
-    LARGE_INTEGER c, f;
+    static const double us = [] {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        return 1.0e6 / static_cast<double>(f.QuadPart);
+    }();
+    LARGE_INTEGER c;
     QueryPerformanceCounter(&c);
-    QueryPerformanceFrequency(&f);
-    return static_cast<double>(c.QuadPart) * 1.0e6 / static_cast<double>(f.QuadPart);
+    return static_cast<double>(c.QuadPart) * us;
 }
+// (the clock is read for one draw in 16, counted as 16: read for each, it was a sixth of what it measured)
+constexpr uint32_t kTimed = 16;
+struct DrawTimer {
+    static inline uint32_t n = 0;
+    bool timed = g_stats.on && n++ % kTimed == 0;
+    double t0 = timed ? now_us() : 0.0;
+    ~DrawTimer() {
+        if (timed) g_stats.t_draw += (now_us() - t0) * kTimed;
+    }
+};
 void stats_frame() {
     const uint64_t fr = vk::d3d12::frame_number();
     if (!g_stats.on || fr / 600 == g_stats.last_frame / 600) return;
     const double n = static_cast<double>(fr - g_stats.last_frame);
     std::printf("[d3d12 stats] frames %llu..%llu, a frame: %.0f draws, %.0f set binds (%.0f%% cached), %.0f views made; ms: target %.3f, "
-                "pso %.3f, sets %.3f, rest %.3f, draw shims in all %.3f, descriptor updates %.3f (%.0f)\n",
+                "pso %.3f, sets %.3f, rest %.3f, draw shims in all %.3f, descriptor updates %.3f (%.0f); in all of them: the descriptor ring waited for %llu times, the frame "
+                "ring spilled %llu times\n",
                 static_cast<unsigned long long>(g_stats.last_frame), static_cast<unsigned long long>(fr), g_stats.draws / n, g_stats.binds / n,
                 g_stats.binds > 0 ? 100.0 * static_cast<double>(g_stats.bind_hits) / static_cast<double>(g_stats.binds) : 0.0, g_stats.views / n,
                 g_stats.t_target / n / 1000.0, g_stats.t_pso / n / 1000.0, g_stats.t_bind / n / 1000.0, g_stats.t_rest / n / 1000.0,
-                g_stats.t_draw / n / 1000.0, g_stats.t_update / n / 1000.0, g_stats.updates / n);
+                g_stats.t_draw / n / 1000.0, g_stats.t_update / n / 1000.0, g_stats.updates / n,
+                static_cast<unsigned long long>(ring_waits() - g_stats.waits), static_cast<unsigned long long>(ring_spills() - g_stats.spills));
     const bool on = g_stats.on;
     g_stats = Stats{};
     g_stats.on = on;
+    g_stats.waits = ring_waits();
+    g_stats.spills = ring_spills();
     g_stats.last_frame = fr;
 }
 
-// a set's table made from what the set holds, for the pipeline's root signature; the states its resources need put in
-void bind_set(ID3D12GraphicsCommandList4* l, const RootSig::Table& t, DescSet* s, bool compute, int idx) {
-    DrawState::Bound& bd = st.bound[compute ? 1 : 0][idx];
-    if (g_stats.on) ++g_stats.binds;
-    if (bd.valid && bd.table == &t && bd.set == s && (s == nullptr || bd.version == s->version)) {
-        if (g_stats.on) ++g_stats.bind_hits;
-        for (const auto& [r, state, sub] : bd.uses) {
-            use(l, r, state, sub);
-            if (state == D3D12_RESOURCE_STATE_UNORDERED_ACCESS) st.uav_written = true;
-        }
-        if (t.view_param >= 0) {
-            if (compute) l->SetComputeRootDescriptorTable(static_cast<UINT>(t.view_param), bd.views);
-            else l->SetGraphicsRootDescriptorTable(static_cast<UINT>(t.view_param), bd.views);
-        }
-        if (t.samp_param >= 0) {
-            if (compute) l->SetComputeRootDescriptorTable(static_cast<UINT>(t.samp_param), bd.samps);
-            else l->SetGraphicsRootDescriptorTable(static_cast<UINT>(t.samp_param), bd.samps);
-        }
-        return;
+// the root parameter's table, when it is not that one already
+void set_table(ID3D12GraphicsCommandList4* l, bool compute, int param, D3D12_GPU_DESCRIPTOR_HANDLE h) {
+    D3D12_GPU_DESCRIPTOR_HANDLE& now = (compute ? st.on.croot : st.on.groot)[param];
+    if (now.ptr == h.ptr) return;
+    now = h;
+    if (compute) l->SetComputeRootDescriptorTable(static_cast<UINT>(param), h);
+    else l->SetGraphicsRootDescriptorTable(static_cast<UINT>(param), h);
+}
+
+// the table of what the set holds for these slots: found, or made
+ViewTable* view_table(const RootSig::Table& t, const DescSet* s, bool compute) {
+    ViewKey& key = st.key;
+    key.clear();
+    key.push_back(reinterpret_cast<uintptr_t>(&t) | (compute ? 1u : 0u));
+    for (const RootSig::Slot& slot : t.views) {
+        const Desc* d = s != nullptr ? s->find(slot.binding) : nullptr;
+        key.push_back(d != nullptr ? 1 : 0);
+        if (d == nullptr) continue;
+        for (const uint64_t v : {uint64_t{reinterpret_cast<uintptr_t>(d->buf)}, d->off, d->range, uint64_t{reinterpret_cast<uintptr_t>(d->accel)}}) key.push_back(v);
+        for (uint32_t i = 0; i < slot.count; ++i) key.push_back(i < d->views.size() ? reinterpret_cast<uintptr_t>(d->views[i]) : 0);
     }
-    bd = DrawState::Bound{};
-    auto use_r = [&](Res* r, D3D12_RESOURCE_STATES state, int sub) {
-        use(l, r, state, sub);
-        bd.uses.emplace_back(r, state, sub);
+    if (const auto it = st.made.find(key); it != st.made.end()) return &it->second;
+
+    D3D12_CPU_DESCRIPTOR_HANDLE cpu{};
+    D3D12_GPU_DESCRIPTOR_HANDLE gpu{};
+    alloc_descriptors(t.nviews, &cpu, &gpu);  // (a full ring begins the list again: st.made emptied, the key kept)
+    if (g_stats.on) g_stats.views += t.nviews;
+    ViewTable& made = st.made[key];
+    made.at = gpu;
+    const auto need = [&made](Res* r, D3D12_RESOURCE_STATES state, int sub) {
+        made.uses.push_back({r, state, sub});
+        if (state == D3D12_RESOURCE_STATE_UNORDERED_ACCESS) made.writes = true;
     };
-    // the table's key: what each slot holds (by the objects' addresses: a set's contents live as long as the list records)
-    std::string key;
-    if (t.view_param >= 0) {
-        key.reserve(16 + t.views.size() * 40);
-        auto put = [&key](const void* p, size_t n) { key.append(static_cast<const char*>(p), n); };
-        const void* tp = &t;
-        put(&tp, sizeof tp);
-        put(&compute, sizeof compute);
-        for (const RootSig::Slot& slot : t.views) {
-            const Desc* d = nullptr;
-            if (s != nullptr) {
-                auto it = s->d.find(slot.binding);
-                if (it != s->d.end()) d = &it->second;
-            }
-            if (d == nullptr) {
-                key.push_back('-');
-                continue;
-            }
-            put(&d->buf, sizeof d->buf);
-            put(&d->off, sizeof d->off);
-            put(&d->range, sizeof d->range);
-            put(&d->accel, sizeof d->accel);
-            for (uint32_t i = 0; i < slot.count; ++i) {
-                const View* v = i < d->views.size() ? d->views[i] : nullptr;
-                put(&v, sizeof v);
-            }
-        }
-        auto it = st.made.find(key);
-        if (it != st.made.end()) {
-            for (const auto& [r, state, sub] : it->second.uses) {
-                use_r(r, state, sub);
-                if (state == D3D12_RESOURCE_STATE_UNORDERED_ACCESS) st.uav_written = true;
-            }
-            if (compute) l->SetComputeRootDescriptorTable(static_cast<UINT>(t.view_param), it->second.views);
-            else l->SetGraphicsRootDescriptorTable(static_cast<UINT>(t.view_param), it->second.views);
-            bd.views = it->second.views;
-            key.clear();  // (found: not made again)
-        }
-    }
-    if (t.view_param >= 0 && !key.empty()) {
-        D3D12_CPU_DESCRIPTOR_HANDLE cpu{};
-        D3D12_GPU_DESCRIPTOR_HANDLE gpu{};
-        alloc_descriptors(t.nviews, &cpu, &gpu);
-        if (g_stats.on) g_stats.views += t.nviews;
-        const uint32_t inc = descriptor_size();
-        for (const RootSig::Slot& slot : t.views) {
-            const Desc* d = nullptr;
-            if (s != nullptr) {
-                auto it = s->d.find(slot.binding);
-                if (it != s->d.end()) d = &it->second;
-            }
-            for (uint32_t i = 0; i < slot.count; ++i) {
-                D3D12_CPU_DESCRIPTOR_HANDLE h{cpu.ptr + static_cast<SIZE_T>(slot.offset + i) * inc};
-                if (slot.kind == kCbv && d != nullptr && d->buf != nullptr) {
-                    Res* b = d->buf;
-                    const uint64_t range = d->range == VK_WHOLE_SIZE ? b->size - d->off : d->range;
-                    D3D12_CONSTANT_BUFFER_VIEW_DESC c{b->va + d->off, static_cast<UINT>(std::min<uint64_t>((range + 255) & ~uint64_t{255}, b->size - d->off))};
-                    if ((d->off & 255) != 0) log_once("cbv-align", "a uniform buffer at an offset not a multiple of 256 (%llu)", static_cast<unsigned long long>(d->off));
-                    device()->CreateConstantBufferView(&c, h);
-                    use_r(b, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, -1);
-                } else if ((slot.kind == kSrv || slot.kind == kUav) && slot.view == kRawBuffer && d != nullptr && d->buf != nullptr) {
-                    Res* b = d->buf;
-                    const uint64_t range = d->range == VK_WHOLE_SIZE ? b->size - d->off : d->range;
-                    if ((d->off & 15) != 0) log_once("raw-align", "a storage buffer at an offset not a multiple of 16 (%llu)", static_cast<unsigned long long>(d->off));
-                    if (slot.kind == kSrv) {
-                        D3D12_SHADER_RESOURCE_VIEW_DESC v{};
-                        v.Format = DXGI_FORMAT_R32_TYPELESS;
-                        v.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
-                        v.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-                        v.Buffer.FirstElement = d->off / 4;
-                        v.Buffer.NumElements = static_cast<UINT>(range / 4);
-                        v.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
-                        device()->CreateShaderResourceView(b->r, &v, h);
-                        use_r(b, read_state(compute), -1);
-                    } else {
-                        D3D12_UNORDERED_ACCESS_VIEW_DESC v{};
-                        v.Format = DXGI_FORMAT_R32_TYPELESS;
-                        v.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-                        v.Buffer.FirstElement = d->off / 4;
-                        v.Buffer.NumElements = static_cast<UINT>(range / 4);
-                        v.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
-                        device()->CreateUnorderedAccessView(b->r, nullptr, &v, h);
-                        use_r(b, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, -1);
-                        st.uav_written = true;
-                    }
-                } else if (slot.kind == kSrv && slot.view == kAccel && d != nullptr && d->accel != nullptr) {
+    const uint32_t inc = descriptor_size();
+    for (const RootSig::Slot& slot : t.views) {
+        const Desc* d = s != nullptr ? s->find(slot.binding) : nullptr;
+        for (uint32_t i = 0; i < slot.count; ++i) {
+            D3D12_CPU_DESCRIPTOR_HANDLE h{cpu.ptr + static_cast<SIZE_T>(slot.offset + i) * inc};
+            if (slot.kind == kCbv && d != nullptr && d->buf != nullptr) {
+                Res* b = d->buf;
+                const uint64_t range = d->range == VK_WHOLE_SIZE ? b->size - d->off : d->range;
+                D3D12_CONSTANT_BUFFER_VIEW_DESC c{b->va + d->off, static_cast<UINT>(std::min<uint64_t>((range + 255) & ~uint64_t{255}, b->size - d->off))};
+                if ((d->off & 255) != 0) log_once("cbv-align", "a uniform buffer at an offset not a multiple of 256 (%llu)", static_cast<unsigned long long>(d->off));
+                device()->CreateConstantBufferView(&c, h);
+                need(b, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, -1);
+            } else if ((slot.kind == kSrv || slot.kind == kUav) && slot.view == kRawBuffer && d != nullptr && d->buf != nullptr) {
+                Res* b = d->buf;
+                const uint64_t range = d->range == VK_WHOLE_SIZE ? b->size - d->off : d->range;
+                if ((d->off & 15) != 0) log_once("raw-align", "a storage buffer at an offset not a multiple of 16 (%llu)", static_cast<unsigned long long>(d->off));
+                if (slot.kind == kSrv) {
                     D3D12_SHADER_RESOURCE_VIEW_DESC v{};
-                    v.ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE;
+                    v.Format = DXGI_FORMAT_R32_TYPELESS;
+                    v.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
                     v.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-                    v.RaytracingAccelerationStructure.Location = d->accel->va();
-                    device()->CreateShaderResourceView(nullptr, &v, h);
-                } else if (slot.kind == kSrv && d != nullptr && i < d->views.size() && d->views[i] != nullptr) {
-                    View* v = d->views[i];
-                    write_srv(h, slot.view, v);
-                    const D3D12_RESOURCE_STATES rs = read_state(compute) | (v->res->depth ? D3D12_RESOURCE_STATE_DEPTH_READ : D3D12_RESOURCE_STATE_COMMON);
-                    if (v->base_mip == 0 && v->mips >= v->res->mips && v->base_layer == 0 && v->layers >= v->res->layers) {
-                        use_r(v->res, rs, -1);  // (the whole image: one check, one barrier)
-                    } else {
-                        for (uint32_t m = 0; m < v->mips; ++m)
-                            for (uint32_t a = 0; a < std::max(1u, v->layers); ++a)
-                                for (uint32_t p = 0; p < v->res->planes; ++p)
-                                    use_r(v->res, rs, static_cast<int>(v->res->sub(v->base_mip + m, v->base_layer + a, p)));
-                    }
+                    v.Buffer.FirstElement = d->off / 4;
+                    v.Buffer.NumElements = static_cast<UINT>(range / 4);
+                    v.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
+                    device()->CreateShaderResourceView(b->r, &v, h);
+                    need(b, read_state(compute), -1);
                 } else {
-                    write_null(h, slot.kind, slot.view);
+                    D3D12_UNORDERED_ACCESS_VIEW_DESC v{};
+                    v.Format = DXGI_FORMAT_R32_TYPELESS;
+                    v.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+                    v.Buffer.FirstElement = d->off / 4;
+                    v.Buffer.NumElements = static_cast<UINT>(range / 4);
+                    v.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+                    device()->CreateUnorderedAccessView(b->r, nullptr, &v, h);
+                    need(b, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, -1);
                 }
+            } else if (slot.kind == kSrv && slot.view == kAccel && d != nullptr && d->accel != nullptr) {
+                D3D12_SHADER_RESOURCE_VIEW_DESC v{};
+                v.ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE;
+                v.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+                v.RaytracingAccelerationStructure.Location = d->accel->va();
+                device()->CreateShaderResourceView(nullptr, &v, h);
+            } else if (slot.kind == kSrv && d != nullptr && i < d->views.size() && d->views[i] != nullptr) {
+                View* v = d->views[i];
+                write_srv(h, slot.view, v);
+                const D3D12_RESOURCE_STATES rs = read_state(compute) | (v->res->depth ? D3D12_RESOURCE_STATE_DEPTH_READ : D3D12_RESOURCE_STATE_COMMON);
+                if (v->base_mip == 0 && v->mips >= v->res->mips && v->base_layer == 0 && v->layers >= v->res->layers) {
+                    need(v->res, rs, -1);  // (the whole image: one check, one barrier)
+                } else {
+                    for (uint32_t m = 0; m < v->mips; ++m)
+                        for (uint32_t a = 0; a < std::max(1u, v->layers); ++a)
+                            for (uint32_t p = 0; p < v->res->planes; ++p)
+                                need(v->res, rs, static_cast<int>(v->res->sub(v->base_mip + m, v->base_layer + a, p)));
+                }
+            } else {
+                write_null(h, slot.kind, slot.view);
             }
         }
-        if (compute) l->SetComputeRootDescriptorTable(static_cast<UINT>(t.view_param), gpu);
-        else l->SetGraphicsRootDescriptorTable(static_cast<UINT>(t.view_param), gpu);
-        bd.views = gpu;
-        st.made.emplace(std::move(key), DrawState::Made{gpu, bd.uses});
     }
-    if (t.samp_param >= 0) {
-        std::vector<Sampler*> samps(t.nsamps, nullptr);
-        for (const RootSig::Slot& slot : t.samps) {
-            const Desc* d = nullptr;
-            if (s != nullptr) {
-                auto it = s->d.find(slot.binding);
-                if (it != s->d.end()) d = &it->second;
-            }
-            for (uint32_t i = 0; i < slot.count; ++i)
-                samps[slot.offset + i] = d != nullptr && i < d->samps.size() ? d->samps[i] : nullptr;
+    return &made;
+}
+
+D3D12_GPU_DESCRIPTOR_HANDLE samplers_of(const RootSig::Table& t, const DescSet* s) {
+    static std::vector<Sampler*> samps;
+    samps.assign(t.nsamps, nullptr);
+    for (const RootSig::Slot& slot : t.samps)
+        if (const Desc* d = s != nullptr ? s->find(slot.binding) : nullptr)
+            for (uint32_t i = 0; i < slot.count && i < d->samps.size(); ++i) samps[slot.offset + i] = d->samps[i];
+    return sampler_table(samps);
+}
+
+// a set bound for the pipeline's root signature: its tables, the states its resources need put in. False: the list
+// was begun again meanwhile (the descriptor ring full), nothing more to be set on it before its root signature
+bool bind_set(ID3D12GraphicsCommandList4* l, const RootSig::Table& t, DescSet* s, bool compute) {
+    if (g_stats.on) ++g_stats.binds;
+    if (t.view_param < 0 && t.samp_param < 0) {
+        if (g_stats.on) ++g_stats.bind_hits;
+        return true;
+    }
+    static DescSet none;  // (no set bound: the tables of nothing)
+    if (s == nullptr) s = &none;
+    DescSet::Bound* b = nullptr;
+    for (DescSet::Bound& e : s->bound)
+        if (e.table == &t && e.compute == compute && e.list == st.on.list && e.version == s->version) b = &e;
+    if (b == nullptr) {
+        const uint64_t list = st.on.list;
+        ViewTable* views = t.view_param >= 0 ? view_table(t, s, compute) : nullptr;
+        b = &s->bound[s->bound_next++ % std::size(s->bound)];
+        *b = {&t, compute, st.on.list, s->version, views, t.samp_param >= 0 ? samplers_of(t, s) : D3D12_GPU_DESCRIPTOR_HANDLE{}};
+        if (st.on.list != list) return false;
+    } else if (g_stats.on) {
+        ++g_stats.bind_hits;
+    }
+    if (ViewTable* v = b->views) {
+        if (const uint64_t now = state_changes(); v->held_at != now) {
+            for (const ViewTable::Use& u : v->uses) use(l, u.r, u.state, u.sub);
+            if (state_changes() == now) v->held_at = now;  // (none moved: all hold)
         }
-        const D3D12_GPU_DESCRIPTOR_HANDLE h = sampler_table(samps);
-        if (compute) l->SetComputeRootDescriptorTable(static_cast<UINT>(t.samp_param), h);
-        else l->SetGraphicsRootDescriptorTable(static_cast<UINT>(t.samp_param), h);
-        bd.samps = h;
+        if (v->writes) st.on.uav_written = true;
+        set_table(l, compute, t.view_param, v->at);
     }
-    bd.table = &t;
-    bd.set = s;
-    bd.version = s != nullptr ? s->version : 0;
-    bd.valid = true;
+    if (t.samp_param >= 0) set_table(l, compute, t.samp_param, b->samps);
+    return true;
 }
 
 // before a draw: the target set, the pipeline for its formats, the root signature, the sets' tables, the push constants,
 // the vertex and index buffers, every state they need
-bool prepare_draw(ID3D12GraphicsCommandList4* l, uint32_t first_vertex_base, uint32_t first_instance) {
+enum class Set { kDone, kNot, kMoved };  // (kMoved: the list begun again meanwhile, all of it to be set again)
+Set set_draw(ID3D12GraphicsCommandList4* l, bool timed, uint32_t first_vertex_base, uint32_t first_instance) {
     Pipe* p = st.gpipe;
-    if (p == nullptr || p->rs == nullptr || p->rs->rs == nullptr) return false;
-    const double t0 = g_stats.on ? now_us() : 0.0;
-    if (g_stats.on) {
-        stats_frame();
-        ++g_stats.draws;
-    }
+    const double t0 = timed ? now_us() : 0.0;
     vk::d3d12::ensure_rendering();
-    const double t1 = g_stats.on ? now_us() : 0.0;
+    const double t1 = timed ? now_us() : 0.0;
     const RenderTarget& rt = vk::d3d12::current_target();
     const View* cv = rt.color_view != VK_NULL_HANDLE ? reinterpret_cast<const View*>(rt.color_view) : nullptr;
     const View* dv = rt.depth_view != VK_NULL_HANDLE ? reinterpret_cast<const View*>(rt.depth_view)
@@ -645,16 +689,19 @@ bool prepare_draw(ID3D12GraphicsCommandList4* l, uint32_t first_vertex_base, uin
     const DXGI_FORMAT rtv = cv != nullptr ? dxgi_format(cv->res->vkfmt) : DXGI_FORMAT_UNKNOWN;
     const DXGI_FORMAT dsv = dv != nullptr ? dxgi_format(dv->res->vkfmt) : DXGI_FORMAT_UNKNOWN;
     ID3D12PipelineState* pso = pso_for(p, rtv, dsv);
-    if (pso == nullptr) return false;
-    const double t2 = g_stats.on ? now_us() : 0.0;
-    if (st.g_rs != p->rs->rs) {
+    if (pso == nullptr) return Set::kNot;
+    const double t2 = timed ? now_us() : 0.0;
+    if (st.on.g_rs != p->rs->rs) {  // (its parameters are all to set again)
         l->SetGraphicsRootSignature(p->rs->rs);
-        st.g_rs = p->rs->rs;
-        st.push_dirty = true;
+        st.on.g_rs = p->rs->rs;
+        st.on.push_lo = 0;
+        st.on.push_hi = kPushWords;
+        st.on.have_vinfo = false;
+        for (D3D12_GPU_DESCRIPTOR_HANDLE& h : st.on.groot) h.ptr = 0;
     }
-    if (st.pso != pso) {
+    if (st.on.pso != pso) {
         l->SetPipelineState(pso);
-        st.pso = pso;
+        st.on.pso = pso;
         l->IASetPrimitiveTopology(topology(p->desc.topology));
         if (p->desc.stencil_test) l->OMSetStencilRef(p->desc.stencil_front.reference);
     }
@@ -666,29 +713,35 @@ bool prepare_draw(ID3D12GraphicsCommandList4* l, uint32_t first_vertex_base, uin
         const bool alpha_only = d.blend_enable && (is_ca(d.src_color_blend) || is_ca(d.dst_color_blend));
         float f[4] = {st.bc[0], st.bc[1], st.bc[2], st.bc[3]};
         if (alpha_only) f[0] = f[1] = f[2] = st.bc[3];
-        if (std::memcmp(f, st.bc_set, sizeof f) != 0) {
+        if (std::memcmp(f, st.on.bc, sizeof f) != 0) {
             l->OMSetBlendFactor(f);
-            std::memcpy(st.bc_set, f, sizeof f);
+            std::memcpy(st.on.bc, f, sizeof f);
         }
     }
     const uint32_t rate = p->desc.shading_rate > 1 && vk::d3d12::has_shading_rate() ? 2u : 1u;
-    if (rate != st.rate) {  // (Vulkan's per-pipeline fragment shading rate: Direct3D 12's per-draw one)
+    if (rate != st.on.rate) {  // (Vulkan's per-pipeline fragment shading rate: Direct3D 12's per-draw one)
         ID3D12GraphicsCommandList5* l5 = nullptr;
         if (SUCCEEDED(l->QueryInterface(IID_PPV_ARGS(&l5)))) {
             l5->RSSetShadingRate(rate == 2 ? D3D12_SHADING_RATE_2X2 : D3D12_SHADING_RATE_1X1, nullptr);
             l5->Release();
         }
-        st.rate = rate;
+        st.on.rate = rate;
     }
-    if (st.push_dirty) {
-        l->SetGraphicsRoot32BitConstants(0, 32, st.push, 0);
-        st.push_dirty = false;
+    if (st.on.push_lo < st.on.push_hi) {
+        l->SetGraphicsRoot32BitConstants(0, st.on.push_hi - st.on.push_lo, st.push + st.on.push_lo, st.on.push_lo);
+        st.on.push_lo = kPushWords;
+        st.on.push_hi = 0;
     }
     const uint32_t vinfo[2] = {first_vertex_base, first_instance};
-    l->SetGraphicsRoot32BitConstants(1, 2, vinfo, 0);
-    const double t3 = g_stats.on ? now_us() : 0.0;
-    for (uint32_t s = 0; s < 4; ++s) bind_set(l, p->rs->sets[s], st.gsets[s], false, static_cast<int>(s));
-    const double t4 = g_stats.on ? now_us() : 0.0;
+    if (!st.on.have_vinfo || std::memcmp(vinfo, st.on.vinfo, sizeof vinfo) != 0) {
+        l->SetGraphicsRoot32BitConstants(1, 2, vinfo, 0);
+        std::memcpy(st.on.vinfo, vinfo, sizeof vinfo);
+        st.on.have_vinfo = true;
+    }
+    const double t3 = timed ? now_us() : 0.0;
+    for (uint32_t s = 0; s < 4; ++s)
+        if (!bind_set(l, p->rs->sets[s], st.gsets[s], false)) return Set::kMoved;
+    const double t4 = timed ? now_us() : 0.0;
     D3D12_VERTEX_BUFFER_VIEW vbv[16]{};
     uint32_t nvb = 0;
     for (uint32_t i = 0; i < 16; ++i) {
@@ -697,38 +750,83 @@ bool prepare_draw(ID3D12GraphicsCommandList4* l, uint32_t first_vertex_base, uin
         use(l, st.vb[i], D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
         nvb = i + 1;
     }
-    if (nvb > 0) l->IASetVertexBuffers(0, nvb, vbv);
+    if (nvb > 0 && (nvb > st.on.nvb || std::memcmp(vbv, st.on.vbv, nvb * sizeof vbv[0]) != 0)) {
+        l->IASetVertexBuffers(0, nvb, vbv);
+        std::memcpy(st.on.vbv, vbv, nvb * sizeof vbv[0]);
+        st.on.nvb = std::max(st.on.nvb, nvb);
+    }
     // (the target's states again: a set's read of one of its images earlier in this draw's preparation is a feedback the
     // Vulkan code does not make; put back so the draw writes it)
     vk::d3d12::ensure_rendering();
     flush_barriers(l);
-    if (g_stats.on) {
+    if (timed) {
         const double t5 = now_us();
-        g_stats.t_target += t1 - t0;
-        g_stats.t_pso += t2 - t1;
-        g_stats.t_bind += t4 - t3;
-        g_stats.t_rest += (t3 - t2) + (t5 - t4);
+        g_stats.t_target += (t1 - t0) * kTimed;
+        g_stats.t_pso += (t2 - t1) * kTimed;
+        g_stats.t_bind += (t4 - t3) * kTimed;
+        g_stats.t_rest += ((t3 - t2) + (t5 - t4)) * kTimed;
     }
-    return true;
+    return Set::kDone;
+}
+
+void set_indices(ID3D12GraphicsCommandList4* l) {
+    use(l, st.ib, D3D12_RESOURCE_STATE_INDEX_BUFFER);
+    const D3D12_INDEX_BUFFER_VIEW v{st.ib->va + st.ib_off, static_cast<UINT>(st.ib->size - st.ib_off),
+                                    st.ib_type == VK_INDEX_TYPE_UINT32 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT};
+    D3D12_INDEX_BUFFER_VIEW& now = st.on.ibv;
+    if (now.BufferLocation == v.BufferLocation && now.SizeInBytes == v.SizeInBytes && now.Format == v.Format) return;
+    now = v;
+    l->IASetIndexBuffer(&v);
+}
+
+bool prepare_draw(ID3D12GraphicsCommandList4* l, bool timed, uint32_t first_vertex_base, uint32_t first_instance) {
+    const Pipe* p = st.gpipe;
+    if (p == nullptr || p->rs == nullptr || p->rs->rs == nullptr) return false;
+    if (g_stats.on) {
+        stats_frame();
+        ++g_stats.draws;
+    }
+    for (int tries = 0; tries < 3; ++tries) {
+        if (tries > 0) {  // (what the renderer set since its target was, which the target begun again puts back to its start)
+            const DrawState::Since was = st.since;
+            float bc[4];
+            std::memcpy(bc, st.bc, sizeof bc);
+            vk::d3d12::ensure_rendering();
+            std::memcpy(st.bc, bc, sizeof bc);
+            st.since = was;
+            if (was.has_vp) l->RSSetViewports(1, &was.vp);
+            if (was.has_sc) l->RSSetScissorRects(1, &was.sc);
+        }
+        const Set done = set_draw(l, timed, first_vertex_base, first_instance);
+        if (done != Set::kMoved) return done == Set::kDone;
+    }
+    log_once("ring-small", "a draw's descriptors do not fit in the ring: not drawn");
+    return false;
 }
 
 bool prepare_dispatch(ID3D12GraphicsCommandList4* l) {
     Pipe* p = st.cpipe;
     if (p == nullptr || p->cpso == nullptr) return false;
-    if (st.c_rs != p->rs->rs) {
-        l->SetComputeRootSignature(p->rs->rs);
-        st.c_rs = p->rs->rs;
-        st.push_dirty = true;
+    for (int tries = 0; tries < 3; ++tries) {
+        if (st.on.c_rs != p->rs->rs) {
+            l->SetComputeRootSignature(p->rs->rs);
+            st.on.c_rs = p->rs->rs;
+            for (D3D12_GPU_DESCRIPTOR_HANDLE& h : st.on.croot) h.ptr = 0;
+        }
+        l->SetPipelineState(p->cpso);
+        st.on.pso = p->cpso;
+        l->SetComputeRoot32BitConstants(0, kPushWords, st.push, 0);
+        if (st.on.uav_written) uav_barrier(l);  // (the work before may have written what this reads)
+        st.on.uav_written = false;
+        bool moved = false;
+        for (uint32_t s = 0; s < 4 && !moved; ++s) moved = !bind_set(l, p->rs->sets[s], st.csets[s], true);
+        if (moved) continue;
+        flush_barriers(l);
+        st.on.uav_written = true;
+        return true;
     }
-    l->SetPipelineState(p->cpso);
-    st.pso = p->cpso;
-    l->SetComputeRoot32BitConstants(0, 32, st.push, 0);
-    if (st.uav_written) uav_barrier(l);  // (the work before may have written what this reads)
-    st.uav_written = false;
-    for (uint32_t s = 0; s < 4; ++s) bind_set(l, p->rs->sets[s], st.csets[s], true, static_cast<int>(s));
-    flush_barriers(l);
-    st.uav_written = true;
-    return true;
+    log_once("ring-small", "a dispatch's descriptors do not fit in the ring: not run");
+    return false;
 }
 
 // ==== the Vulkan commands ====
@@ -744,9 +842,16 @@ VKAPI_ATTR void VKAPI_CALL cmd_bind_descriptor_sets(VkCommandBuffer, VkPipelineB
     }
 }
 VKAPI_ATTR void VKAPI_CALL cmd_push_constants(VkCommandBuffer, VkPipelineLayout, VkShaderStageFlags, uint32_t offset, uint32_t size, const void* data) {
-    if (offset + size > sizeof st.push) return;
-    std::memcpy(st.push + offset, data, size);
-    st.push_dirty = true;
+    if (offset % 4 != 0 || size % 4 != 0 || offset + size > sizeof st.push) return;
+    const auto* in = static_cast<const uint8_t*>(data);
+    uint32_t lo = offset / 4, hi = (offset + size) / 4;
+    const auto same = [&](uint32_t w) { return std::memcmp(st.push + w, in + (w * 4 - offset), 4) == 0; };
+    while (lo < hi && same(lo)) ++lo;
+    while (hi > lo && same(hi - 1)) --hi;
+    if (lo == hi) return;  // (what is there already)
+    std::memcpy(st.push + lo, in + (lo * 4 - offset), (hi - lo) * 4);
+    st.on.push_lo = std::min(st.on.push_lo, lo);
+    st.on.push_hi = std::max(st.on.push_hi, hi);
 }
 // testing: <PREFIX>D3D12_TRACE=<shader name> prints the draws whose vertex or fragment shader it is (the first 40)
 void trace_draw(const char* what, uint32_t n, uint32_t first) {
@@ -765,60 +870,113 @@ void trace_draw(const char* what, uint32_t n, uint32_t first) {
                 "%d/%d mask %x; push %08x %08x %08x %08x; main colour %p\n",
                 static_cast<unsigned long long>(vk::d3d12::frame_number()), what, n, first, vp[0], vp[1], vp[2], vp[3], rt.width, rt.height,
                 reinterpret_cast<void*>(rt.color_view), reinterpret_cast<void*>(rt.depth_view), d.depth_test, d.depth_write, d.depth_compare,
-                d.depth_clamp, d.blend_enable, d.src_color_blend, d.dst_color_blend, d.color_write_mask, reinterpret_cast<const uint32_t*>(st.push)[0],
-                reinterpret_cast<const uint32_t*>(st.push)[5], reinterpret_cast<const uint32_t*>(st.push)[16], reinterpret_cast<const uint32_t*>(st.push)[17],
+                d.depth_clamp, d.blend_enable, d.src_color_blend, d.dst_color_blend, d.color_write_mask, st.push[0],
+                st.push[5], st.push[16], st.push[17],
                 reinterpret_cast<void*>(vk::d3d12::main_color_image().view));
 }
 
 VKAPI_ATTR void VKAPI_CALL cmd_draw(VkCommandBuffer cb, uint32_t vc, uint32_t ic, uint32_t fv, uint32_t fi) {
-    struct T { double t0 = g_stats.on ? now_us() : 0.0; ~T() { if (g_stats.on) g_stats.t_draw += now_us() - t0; } } timer_;
+    const DrawTimer timer;
     ID3D12GraphicsCommandList4* l = L(cb);
     trace_draw("draw", vc, fv);
-    if (!prepare_draw(l, 0, fi)) return;
+    if (!prepare_draw(l, timer.timed, fv, fi)) return;  // (SV_VertexID starts at 0, Vulkan's gl_VertexIndex at the first vertex)
     l->DrawInstanced(vc, ic, fv, fi);
 }
 VKAPI_ATTR void VKAPI_CALL cmd_draw_indexed(VkCommandBuffer cb, uint32_t n, uint32_t ic, uint32_t first, int32_t vo, uint32_t fi) {
-    struct T { double t0 = g_stats.on ? now_us() : 0.0; ~T() { if (g_stats.on) g_stats.t_draw += now_us() - t0; } } timer_;
+    const DrawTimer timer;
     ID3D12GraphicsCommandList4* l = L(cb);
-    if (st.ib == nullptr || !prepare_draw(l, static_cast<uint32_t>(vo), fi)) return;
-    D3D12_INDEX_BUFFER_VIEW ibv{st.ib->va + st.ib_off, static_cast<UINT>(st.ib->size - st.ib_off),
-                                st.ib_type == VK_INDEX_TYPE_UINT32 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT};
-    use(l, st.ib, D3D12_RESOURCE_STATE_INDEX_BUFFER);
+    if (st.ib == nullptr || !prepare_draw(l, timer.timed, static_cast<uint32_t>(vo), fi)) return;
+    set_indices(l);
     flush_barriers(l);
-    l->IASetIndexBuffer(&ibv);
     l->DrawIndexedInstanced(n, ic, first, vo, fi);
 }
 // The indirect draws: the commands are in a buffer the CPU wrote (the frame's ring); each one is copied into the ring as Direct3D 12's
 // ExecuteIndirect arguments with its base vertex and first instance in front, which the command signature writes into the root
 // constants SPIRV-Cross reads (SV_VertexID / SV_InstanceID start at 0 where Vulkan's gl_VertexIndex / gl_InstanceIndex do not).
-// One ExecuteIndirect for the whole call, as Vulkan's one vkCmdDrawIndexedIndirect.
+// One ExecuteIndirect for the whole call, as Vulkan's one vkCmdDrawIndirect or vkCmdDrawIndexedIndirect.
 struct IndirectArgs {
     uint32_t base_vertex, base_instance;
     D3D12_DRAW_INDEXED_ARGUMENTS draw;
 };
 static_assert(sizeof(IndirectArgs) == 28);
+struct IndirectArgsPlain {
+    uint32_t base_vertex, base_instance;
+    D3D12_DRAW_ARGUMENTS draw;
+};
+static_assert(sizeof(IndirectArgsPlain) == 24);
 
-ID3D12CommandSignature* indexed_signature(RootSig* rs) {
-    if (rs->indexed_sig != nullptr) return rs->indexed_sig;
+ID3D12CommandSignature* draw_signature(RootSig* rs, bool indexed) {
+    ID3D12CommandSignature*& sig = indexed ? rs->indexed_sig : rs->draw_sig;
+    if (sig != nullptr) return sig;
     D3D12_INDIRECT_ARGUMENT_DESC a[2]{};
     a[0].Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
     a[0].Constant.RootParameterIndex = 1;
     a[0].Constant.DestOffsetIn32BitValues = 0;
     a[0].Constant.Num32BitValuesToSet = 2;
-    a[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
+    a[1].Type = indexed ? D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED : D3D12_INDIRECT_ARGUMENT_TYPE_DRAW;
     D3D12_COMMAND_SIGNATURE_DESC d{};
-    d.ByteStride = sizeof(IndirectArgs);
+    d.ByteStride = indexed ? sizeof(IndirectArgs) : sizeof(IndirectArgsPlain);
     d.NumArgumentDescs = 2;
     d.pArgumentDescs = a;
-    if (FAILED(device()->CreateCommandSignature(&d, rs->rs, IID_PPV_ARGS(&rs->indexed_sig)))) {
+    if (FAILED(device()->CreateCommandSignature(&d, rs->rs, IID_PPV_ARGS(&sig)))) {
         log_once("cmdsig", "the indirect draws' command signature could not be made: drawn one by one");
-        rs->indexed_sig = nullptr;
+        sig = nullptr;
     }
-    return rs->indexed_sig;
+    return sig;
+}
+bool no_execute_indirect() {
+    static const bool no_ei = std::getenv(RAC_ENV("D3D12_NO_EI")) != nullptr;  // (testing: the commands drawn one by one)
+    return no_ei;
+}
+
+VKAPI_ATTR void VKAPI_CALL cmd_draw_indirect(VkCommandBuffer cb, VkBuffer b, VkDeviceSize off, uint32_t n, uint32_t stride) {
+    const DrawTimer timer;
+    const Res* r = reinterpret_cast<const Res*>(b);
+    if (r == nullptr || r->mapped == nullptr) {
+        log_once("indirect-gpu", "an indirect draw from a buffer the CPU cannot read: skipped");
+        return;
+    }
+    if (n == 0) return;
+    if (off + static_cast<uint64_t>(n - 1) * stride + sizeof(VkDrawIndirectCommand) > r->size) {
+        log_once("indirect-end", "indirect draws past the end of their buffer: skipped");
+        return;
+    }
+    ID3D12GraphicsCommandList4* l = L(cb);
+    const vk::RingAlloc args = vk::d3d12::alloc_ring(static_cast<VkDeviceSize>(n) * sizeof(IndirectArgsPlain), 16);
+    if (args.ptr == nullptr) return;
+    auto* out = static_cast<IndirectArgsPlain*>(args.ptr);
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < n; ++i) {
+        VkDrawIndirectCommand c{};
+        std::memcpy(&c, static_cast<const uint8_t*>(r->mapped) + off + static_cast<uint64_t>(i) * stride, sizeof c);
+        if (c.vertexCount == 0 || c.instanceCount == 0) continue;
+        out[count++] = IndirectArgsPlain{c.firstVertex, c.firstInstance, {c.vertexCount, c.instanceCount, c.firstVertex, c.firstInstance}};
+    }
+    if (count == 0) return;
+    trace_draw("draws", count, out[0].base_vertex);
+    if (!prepare_draw(l, timer.timed, out[0].base_vertex, out[0].base_instance)) return;
+    if (count == 1) {  // (one: drawn as itself)
+        l->DrawInstanced(out[0].draw.VertexCountPerInstance, out[0].draw.InstanceCount, out[0].draw.StartVertexLocation, out[0].draw.StartInstanceLocation);
+        return;
+    }
+    if (ID3D12CommandSignature* sig = no_execute_indirect() ? nullptr : draw_signature(st.gpipe->rs, false)) {
+        Res* ar = reinterpret_cast<Res*>(args.buffer);
+        use(l, ar, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+        flush_barriers(l);
+        l->ExecuteIndirect(sig, count, ar->r, args.offset, nullptr, 0);
+        st.on.have_vinfo = false;  // (the root constants the signature wrote: set again at the next draw)
+        return;
+    }
+    st.on.have_vinfo = false;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t vinfo[2] = {out[i].base_vertex, out[i].base_instance};
+        l->SetGraphicsRoot32BitConstants(1, 2, vinfo, 0);
+        l->DrawInstanced(out[i].draw.VertexCountPerInstance, out[i].draw.InstanceCount, out[i].draw.StartVertexLocation, out[i].draw.StartInstanceLocation);
+    }
 }
 
 VKAPI_ATTR void VKAPI_CALL cmd_draw_indexed_indirect(VkCommandBuffer cb, VkBuffer b, VkDeviceSize off, uint32_t n, uint32_t stride) {
-    struct T { double t0 = g_stats.on ? now_us() : 0.0; ~T() { if (g_stats.on) g_stats.t_draw += now_us() - t0; } } timer_;
+    const DrawTimer timer;
     Res* r = reinterpret_cast<Res*>(b);
     if (r == nullptr || r->mapped == nullptr) {
         log_once("indirect-gpu", "an indirect draw from a buffer the CPU cannot read: skipped");
@@ -826,8 +984,6 @@ VKAPI_ATTR void VKAPI_CALL cmd_draw_indexed_indirect(VkCommandBuffer cb, VkBuffe
     }
     ID3D12GraphicsCommandList4* l = L(cb);
     if (st.ib == nullptr || n == 0) return;
-    const D3D12_INDEX_BUFFER_VIEW ibv{st.ib->va + st.ib_off, static_cast<UINT>(st.ib->size - st.ib_off),
-                                      st.ib_type == VK_INDEX_TYPE_UINT32 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT};
     const vk::RingAlloc args = vk::d3d12::alloc_ring(static_cast<VkDeviceSize>(n) * sizeof(IndirectArgs), 16);
     if (args.ptr == nullptr) return;
     auto* out = static_cast<IndirectArgs*>(args.ptr);
@@ -845,18 +1001,17 @@ VKAPI_ATTR void VKAPI_CALL cmd_draw_indexed_indirect(VkCommandBuffer cb, VkBuffe
                                     {c.indexCount, c.instanceCount, c.firstIndex, c.vertexOffset, c.firstInstance}};
     }
     if (count == 0) return;
-    if (!prepare_draw(l, out[0].base_vertex, out[0].base_instance)) return;
-    use(l, st.ib, D3D12_RESOURCE_STATE_INDEX_BUFFER);
+    if (!prepare_draw(l, timer.timed, out[0].base_vertex, out[0].base_instance)) return;
+    set_indices(l);
     Res* ar = reinterpret_cast<Res*>(args.buffer);
     use(l, ar, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
     flush_barriers(l);
-    l->IASetIndexBuffer(&ibv);
-    static const bool no_ei = std::getenv(RAC_ENV("D3D12_NO_EI")) != nullptr;  // (testing: the commands drawn one by one)
-    if (ID3D12CommandSignature* sig = no_ei ? nullptr : indexed_signature(st.gpipe->rs)) {
+    if (ID3D12CommandSignature* sig = no_execute_indirect() ? nullptr : draw_signature(st.gpipe->rs, true)) {
         l->ExecuteIndirect(sig, count, ar->r, args.offset, nullptr, 0);
-        st.push_dirty = true;  // (the root constants the signature wrote: set again at the next draw)
+        st.on.have_vinfo = false;  // (the root constants the signature wrote: set again at the next draw)
         return;
     }
+    st.on.have_vinfo = false;
     for (uint32_t i = 0; i < count; ++i) {
         const uint32_t vinfo[2] = {out[i].base_vertex, out[i].base_instance};
         l->SetGraphicsRoot32BitConstants(1, 2, vinfo, 0);
@@ -881,26 +1036,35 @@ VKAPI_ATTR void VKAPI_CALL cmd_set_scissor(VkCommandBuffer cb, uint32_t, uint32_
     D3D12_RECT rc{r[0].offset.x, r[0].offset.y, static_cast<LONG>(r[0].offset.x + static_cast<int32_t>(r[0].extent.width)),
                   static_cast<LONG>(r[0].offset.y + static_cast<int32_t>(r[0].extent.height))};
     L(cb)->RSSetScissorRects(1, &rc);
+    st.since.sc = rc;
+    st.since.has_sc = true;
 }
 VKAPI_ATTR void VKAPI_CALL cmd_set_viewport(VkCommandBuffer cb, uint32_t, uint32_t n, const VkViewport* v) {
     if (n == 0) return;
     D3D12_VIEWPORT vp{v[0].x, v[0].y, v[0].width, v[0].height, v[0].minDepth, v[0].maxDepth};
     L(cb)->RSSetViewports(1, &vp);
+    st.since.vp = vp;
+    st.since.has_vp = true;
+}
+// (nothing written since the last one: none needed, the dispatch after it asks for none of its own)
+void uav_seen(ID3D12GraphicsCommandList4* l) {
+    if (!st.on.uav_written) return;
+    uav_barrier(l);
+    st.on.uav_written = false;
 }
 // (a barrier: the layer puts in the transitions itself; what it adds is that UAV writes before are seen after)
 VKAPI_ATTR void VKAPI_CALL cmd_pipeline_barrier(VkCommandBuffer cb, VkPipelineStageFlags, VkPipelineStageFlags, VkDependencyFlags, uint32_t,
                                                 const VkMemoryBarrier*, uint32_t, const VkBufferMemoryBarrier*, uint32_t, const VkImageMemoryBarrier*) {
-    uav_barrier(L(cb));
+    uav_seen(L(cb));
 }
-VKAPI_ATTR void VKAPI_CALL cmd_pipeline_barrier2(VkCommandBuffer cb, const VkDependencyInfo*) { uav_barrier(L(cb)); }
+VKAPI_ATTR void VKAPI_CALL cmd_pipeline_barrier2(VkCommandBuffer cb, const VkDependencyInfo*) { uav_seen(L(cb)); }
 
 VKAPI_ATTR void VKAPI_CALL cmd_dispatch(VkCommandBuffer cb, uint32_t x, uint32_t y, uint32_t z) {
     ID3D12GraphicsCommandList4* l = L(cb);
     if (!prepare_dispatch(l)) return;
     l->Dispatch(x, y, z);
     vk::d3d12::end_rendering();  // (the graphics state set again at the next draw)
-    st.pso = nullptr;
-    st.g_rs = nullptr;
+    st.on.pso = nullptr;  // (the root signatures of the two are apart: the graphics one stays)
 }
 
 VKAPI_ATTR void VKAPI_CALL cmd_copy_buffer(VkCommandBuffer cb, VkBuffer src, VkBuffer dst, uint32_t n, const VkBufferCopy* r) {
@@ -941,7 +1105,7 @@ VKAPI_ATTR void VKAPI_CALL cmd_fill_buffer(VkCommandBuffer cb, VkBuffer b, VkDev
     flush_barriers(l);
     const UINT vals[4] = {data, data, data, data};
     l->ClearUnorderedAccessViewUint(gpu, c, r->r, vals, 0, nullptr);
-    st.uav_written = true;
+    st.on.uav_written = true;
 }
 
 // a copy of image rows into a buffer: Direct3D 12 wants rows 256-byte aligned; when they are not, through a staging buffer of its
@@ -964,12 +1128,17 @@ VKAPI_ATTR void VKAPI_CALL cmd_copy_image_to_buffer(VkCommandBuffer cb, VkImage 
         }
         const uint32_t w = c.imageExtent.width, h = c.imageExtent.height;
         const uint32_t row_bytes = w * bpp;
-        const uint32_t pitch = (row_bytes + 255) & ~255u;
+        // (Direct3D 12 copies a depth image's subresources whole: a part of one is taken out of the staging buffer)
+        const uint32_t sub_w = std::max(1u, im->w >> c.imageSubresource.mipLevel), sub_h = std::max(1u, im->h >> c.imageSubresource.mipLevel);
+        const bool depth_part = im->depth && (c.imageOffset.x != 0 || c.imageOffset.y != 0 || w != sub_w || h != sub_h);
+        const uint32_t copy_w = depth_part ? sub_w : w, copy_h = depth_part ? sub_h : h;
+        const uint32_t pitch = (copy_w * bpp + 255) & ~255u;
         Res* target = b;
         uint64_t target_off = c.bufferOffset;
         Res* stage = nullptr;
-        if (pitch != row_bytes || (c.bufferOffset & 511) != 0) {
-            stage = create_buffer_res(static_cast<uint64_t>(pitch) * h, true, true, "staging, readbacks");
+        if (depth_part || pitch != row_bytes || (c.bufferOffset & 511) != 0) {
+            stage = create_buffer_res(static_cast<uint64_t>(pitch) * copy_h, true, true, "staging, readbacks");
+            if (stage == nullptr) continue;
             target = stage;
             target_off = 0;
         }
@@ -980,11 +1149,103 @@ VKAPI_ATTR void VKAPI_CALL cmd_copy_image_to_buffer(VkCommandBuffer cb, VkImage 
         s.SubresourceIndex = sub;
         D3D12_TEXTURE_COPY_LOCATION d{target->r, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}};
         d.PlacedFootprint.Offset = target_off;
-        d.PlacedFootprint.Footprint = {ff, w, h, 1, pitch};
+        d.PlacedFootprint.Footprint = {ff, copy_w, copy_h, 1, pitch};
         D3D12_BOX box{static_cast<UINT>(c.imageOffset.x), static_cast<UINT>(c.imageOffset.y), 0, static_cast<UINT>(c.imageOffset.x) + w,
                       static_cast<UINT>(c.imageOffset.y) + h, 1};
-        l->CopyTextureRegion(&d, 0, 0, 0, &s, &box);
-        if (stage != nullptr) add_fixup(stage, 0, pitch, row_bytes, h, b, c.bufferOffset);
+        l->CopyTextureRegion(&d, 0, 0, 0, &s, im->depth ? nullptr : &box);
+        const uint64_t part_off = depth_part ? static_cast<uint64_t>(c.imageOffset.y) * pitch + static_cast<uint64_t>(c.imageOffset.x) * bpp : 0;
+        if (stage != nullptr) add_fixup(stage, part_off, pitch, row_bytes, h, b, c.bufferOffset);
+    }
+    vk::d3d12::end_rendering();
+}
+
+// Buffer rows into an image. Direct3D 12 wants rows 256-byte aligned and each region at a multiple of 512: a region that is so already is
+// copied from where it is, the others go through staging with their rows spread out by the CPU (the source is memory the CPU
+// wrote, the frame's ring: one it cannot read is skipped)
+VKAPI_ATTR void VKAPI_CALL cmd_copy_buffer_to_image(VkCommandBuffer cb, VkBuffer buf, VkImage img, VkImageLayout, uint32_t n, const VkBufferImageCopy* r) {
+    Res* b = reinterpret_cast<Res*>(buf);
+    Res* im = reinterpret_cast<Res*>(img);
+    if (b == nullptr || im == nullptr || n == 0) return;
+    if (im->depth) {
+        log_once("upload-depth", "a buffer copied into a depth image: skipped");
+        return;
+    }
+    const uint32_t bpp = format_bytes(im->vkfmt);
+    struct Part {
+        uint32_t w, h, layers, row_bytes, src_pitch, pitch;
+        uint64_t layer_bytes, staged;  // (a layer's bytes in the source; where its rows are in the staging, ~0 when copied from the source)
+    };
+    std::vector<Part> parts(n);
+    uint64_t total = 0;
+    for (uint32_t i = 0; i < n; ++i) {
+        const VkBufferImageCopy& c = r[i];
+        Part& p = parts[i];
+        p.w = c.imageExtent.width;
+        p.h = c.imageExtent.height;
+        p.layers = std::max(1u, c.imageSubresource.layerCount);
+        p.row_bytes = p.w * bpp;
+        p.src_pitch = (c.bufferRowLength != 0 ? c.bufferRowLength : p.w) * bpp;
+        p.layer_bytes = static_cast<uint64_t>(p.src_pitch) * (c.bufferImageHeight != 0 ? c.bufferImageHeight : p.h);
+        p.pitch = p.src_pitch;
+        p.staged = ~0ull;
+        if (p.w == 0 || p.h == 0) continue;
+        const uint64_t end = c.bufferOffset + p.layer_bytes * (p.layers - 1) + static_cast<uint64_t>(p.src_pitch) * (p.h - 1) + p.row_bytes;
+        if (end > b->size) {
+            log_once("upload-end", "rows for an image past the end of their buffer: skipped");
+            p.w = 0;
+            continue;
+        }
+        const bool as_is = (p.src_pitch & (D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1u)) == 0 && (c.bufferOffset & (D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1u)) == 0 &&
+                           (p.layers == 1 || (p.layer_bytes & (D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1u)) == 0);
+        if (as_is) continue;
+        if (b->mapped == nullptr) {
+            log_once("upload-gpu", "rows for an image, not as Direct3D 12 wants them, in a buffer the CPU cannot read: skipped");
+            p.w = 0;
+            continue;
+        }
+        p.pitch = (p.row_bytes + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1u) & ~(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1u);
+        p.staged = total;
+        const uint64_t layer = (static_cast<uint64_t>(p.pitch) * p.h + D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1) / D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT *
+                               D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
+        total += layer * p.layers;
+    }
+    vk::RingAlloc stage{};
+    if (total != 0) {
+        stage = staging(total);
+        if (stage.ptr == nullptr) return;
+    }
+    ID3D12GraphicsCommandList4* l = L(cb);  // (after the staging: a full ring submits the list and opens another)
+    use(l, b, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    Res* sr = reinterpret_cast<Res*>(stage.buffer);
+    if (sr != nullptr) use(l, sr, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    for (uint32_t i = 0; i < n; ++i)
+        if (parts[i].w != 0 && parts[i].h != 0)
+            for (uint32_t k = 0; k < parts[i].layers; ++k)
+                use(l, im, D3D12_RESOURCE_STATE_COPY_DEST, static_cast<int>(im->sub(r[i].imageSubresource.mipLevel, r[i].imageSubresource.baseArrayLayer + k, 0)));
+    flush_barriers(l);
+    for (uint32_t i = 0; i < n; ++i) {
+        const VkBufferImageCopy& c = r[i];
+        const Part& p = parts[i];
+        if (p.w == 0 || p.h == 0) continue;
+        for (uint32_t k = 0; k < p.layers; ++k) {
+            const uint64_t from = c.bufferOffset + p.layer_bytes * k;
+            D3D12_TEXTURE_COPY_LOCATION s{b->r, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}};
+            s.PlacedFootprint.Offset = from;
+            if (p.staged != ~0ull) {
+                const uint64_t layer = (static_cast<uint64_t>(p.pitch) * p.h + D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1) / D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT *
+                                       D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
+                const uint64_t at = p.staged + layer * k;
+                for (uint32_t row = 0; row < p.h; ++row)
+                    std::memcpy(static_cast<uint8_t*>(stage.ptr) + at + static_cast<uint64_t>(row) * p.pitch,
+                                static_cast<const uint8_t*>(b->mapped) + from + static_cast<uint64_t>(row) * p.src_pitch, p.row_bytes);
+                s.pResource = sr->r;
+                s.PlacedFootprint.Offset = stage.offset + at;
+            }
+            s.PlacedFootprint.Footprint = {dxgi_format(im->vkfmt), p.w, p.h, 1, p.pitch};
+            D3D12_TEXTURE_COPY_LOCATION d{im->r, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}};
+            d.SubresourceIndex = im->sub(c.imageSubresource.mipLevel, c.imageSubresource.baseArrayLayer + k, 0);
+            l->CopyTextureRegion(&d, static_cast<UINT>(c.imageOffset.x), static_cast<UINT>(c.imageOffset.y), 0, &s, nullptr);
+        }
     }
     vk::d3d12::end_rendering();
 }
@@ -1096,8 +1357,9 @@ VKAPI_ATTR void VKAPI_CALL update_descriptor_sets(VkDevice, uint32_t n, const Vk
     for (uint32_t i = 0; i < n; ++i) {
         auto* s = reinterpret_cast<DescSet*>(w[i].dstSet);
         if (s == nullptr) continue;
-        ++s->version;
-        Desc& d = s->d[w[i].dstBinding];
+        static uint64_t versions = 0;
+        s->version = ++versions;
+        Desc& d = s->at(w[i].dstBinding);
         d.type = w[i].descriptorType;
         if (w[i].descriptorType == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR) {
             for (const VkBaseInStructure* x = static_cast<const VkBaseInStructure*>(w[i].pNext); x != nullptr; x = x->pNext)
@@ -1242,13 +1504,24 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL get_instance_proc_addr(VkInstance, cons
 }  // namespace
 
 void reset_draw_state() {
+    auto made = std::move(st.made);  // (their memory kept)
+    auto key = std::move(st.key);
     st = DrawState{};
+    st.made = std::move(made);
+    st.key = std::move(key);
+    reset_list_state();
 }
+void reset_list_state() {
+    st.made.clear();
+    st.on = DrawState::OnList{};
+    st.on.list = ++g_lists;
+}
+void sampler_tables_moved() { st.on.list = ++g_lists; }
 
 // (a target begun: Vulkan's blend constants set to 0, as vk_context.cpp's begin_rendering_internal does)
 void blend_constants_reset() {
     std::memset(st.bc, 0, sizeof st.bc);
-    for (float& x : st.bc_set) x = -1.0f;
+    st.since = {};
 }
 
 void destroy_pipe(Pipe* p) {
@@ -1384,9 +1657,8 @@ void blit(ID3D12GraphicsCommandList4* l, Res* src, uint32_t src_mip, uint32_t sr
     l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     l->DrawInstanced(4, 1, 0, 0);
     // (the draw state set again at the next draw)
-    st.g_rs = nullptr;
-    st.pso = nullptr;
-    st.push_dirty = true;
+    st.on.g_rs = nullptr;
+    st.on.pso = nullptr;
     begin_target_on(l);
 }
 
@@ -1396,6 +1668,7 @@ void install_commands() {
     vkCmdPushConstants = cmd_push_constants;
     vkCmdDraw = cmd_draw;
     vkCmdDrawIndexed = cmd_draw_indexed;
+    vkCmdDrawIndirect = cmd_draw_indirect;
     vkCmdDrawIndexedIndirect = cmd_draw_indexed_indirect;
     vkCmdBindVertexBuffers = cmd_bind_vertex_buffers;
     vkCmdBindIndexBuffer = cmd_bind_index_buffer;
@@ -1405,6 +1678,7 @@ void install_commands() {
     vkCmdPipelineBarrier = cmd_pipeline_barrier;
     vkCmdPipelineBarrier2 = cmd_pipeline_barrier2;
     vkCmdCopyImageToBuffer = cmd_copy_image_to_buffer;
+    vkCmdCopyBufferToImage = cmd_copy_buffer_to_image;
     vkCmdCopyImage = cmd_copy_image;
     vkCmdBlitImage = cmd_blit_image;
     vkCmdFillBuffer = cmd_fill_buffer;

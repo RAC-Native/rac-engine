@@ -10,7 +10,8 @@ CMake side, which checks the games' values (cmake/RacEngine.cmake). The shared f
 R1BGUARD, are let through where those files are written and read (FORMATS_IN), and nowhere else. A ps2 group's forms,
 src/rac/ps2/forms/<group>/<form>/, are left out too: each is one game's code taken whole (docs/a5.md, "Groups"), game-named
 by design (its include guards, its env variables and messages the game's users already know); the engine's shared code that
-chooses between them names no game. Read only; needs nothing but Python 3.
+chooses between them names no game. src/rac/games/ is left out as well: it finds the other games on the player's computer, so
+their names are its data (docs/other-games.md), and no other module may hold a list of them. Read only; needs nothing but Python 3.
 """
 import os
 import re
@@ -25,6 +26,7 @@ NAME = re.compile(r"\b(?:rac|RAC|Rac)[0-9]|\bR[0-9]B[A-Z]|RAC_GAME_ID\s*[=!<>]")
 # only in the module and the tools that write and read those files.
 FORMATS = re.compile(r"\b(?:R1BT|R1BD|R1BGUARD)\b")
 FORMS = os.path.join("src", "rac", "ps2", "forms", "")  # (its <group>/<form>/ directories: one game's code each)
+GAMES = os.path.join("src", "rac", "games", "")  # (the list of the games: their names, folders and discs)
 FORMATS_IN = tuple(os.path.join(*d, "") for d in (("src", "rac", "verify"), ("tools", "behav_trace"), ("tools", "bridge")))
 
 
@@ -82,7 +84,7 @@ def files():
 
 hits = 0
 for rel in files():
-    if rel in ALLOWED or (rel.startswith(FORMS) and rel[len(FORMS):].count(os.sep) >= 2):
+    if rel in ALLOWED or (rel.startswith(FORMS) and rel[len(FORMS):].count(os.sep) >= 2) or rel.startswith(GAMES):
         continue
     text = open(os.path.join(ROOT, rel), encoding="utf-8", errors="replace").read()
     if rel.endswith((".h", ".hpp", ".cpp", ".cc", ".c", ".S", ".in", ".def")):

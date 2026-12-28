@@ -5,8 +5,10 @@
 //
 // What a head must give besides its declarations:
 //   kAoBlurBody, kAoBlurSepBody   RAC_LOOK_STENCIL_UV, where vUv is in the stencil (OpenGL: vUv)
-//   kRaysMaskBody                 RAC_LOOK_SRC_UV, where vUv is in the depth and the colour (OpenGL: vUv)
+//   kRaysMaskBody                 RAC_LOOK_SRC_UV, where vUv is in the depth and the colour (OpenGL: vUv); RAC_LOOK_RAYS_NEAR(d) may say
+//                                 which depths are not the sky (left out: under 1)
 //   kRaysBlurBody                 uTaps (int), a uniform or a macro, and RAC_LOOK_ASPECT, the view's width / height (OpenGL: uAspect)
+//   kFxaaBody                     nothing: a function, rac_look_fxaa, over a sampler2D called uColor (or RAC_LOOK_FXAA_TEX)
 //   kMxaoPyrBody                  out vec4 FragPyr, after kMxaoCommon; kMxaoBody: out float FragAo, after kMxaoCommon
 // tools/look_glsl.py reads the same strings for a game's shader generator (Python).
 #ifndef RAC_LOOK_GLSL_H
@@ -464,10 +466,13 @@ void main() {
 )glsl";
 
 inline constexpr const char* kRaysMaskBody = R"glsl(
+#ifndef RAC_LOOK_RAYS_NEAR
+#define RAC_LOOK_RAYS_NEAR(d) ((d) < 1.0)  // (a depth that is not the sky)
+#endif
 void main() {
     vec2 suv = RAC_LOOK_SRC_UV;  // (where the view is in the depth and the colour: the whole of them in OpenGL)
     float d = texture(uDepth, suv).r;
-    if (d < 1.0) { FragColor = vec4(0.0); return; }
+    if (RAC_LOOK_RAYS_NEAR(d)) { FragColor = vec4(0.0); return; }
     vec3 c = texture(uColor, suv).rgb;
     vec2 v = (vUv - uSun) * uAspect;
     float k = exp(-dot(v, v) * 6.0);  // (the sky near the sun)
@@ -529,6 +534,36 @@ void main() {
 
 inline constexpr const char* kRaysAddBody = R"glsl(
 void main() { FragColor = vec4(uCap * (1.0 - exp(-texture(uRays, vUv).rgb * uK / uCap)), 0.0); }  // (blended as a screen)
+)glsl";
+
+// FXAA (Timothy Lottes' FXAA, the compact form), from rac2-native-game's src/render/vk/shaders/picture.frag, its maths unchanged:
+// the edges found on the picture's own pixel grid and smoothed along their direction. rac_look_fxaa(uv, 1 / the picture's size)
+// is the pixel's colour. The picture is sampled with a linear filter, clamped at its edges. A head may define RAC_LOOK_FXAA_TEX(uv)
+// (a picture that is a part of its image: the uv mapped and clamped inside it)
+inline constexpr const char* kFxaaBody = R"glsl(
+#ifndef RAC_LOOK_FXAA_TEX
+#define RAC_LOOK_FXAA_TEX(uv) texture(uColor, uv).rgb
+#endif
+vec3 rac_look_fxaa(vec2 p, vec2 texel) {
+    const vec3 kLuma = vec3(0.299, 0.587, 0.114);
+    const float kSpanMax = 8.0, kReduceMul = 1.0 / 8.0, kReduceMin = 1.0 / 128.0;
+    vec3 nw = RAC_LOOK_FXAA_TEX(p + vec2(-1.0, -1.0) * texel);
+    vec3 ne = RAC_LOOK_FXAA_TEX(p + vec2(1.0, -1.0) * texel);
+    vec3 sw = RAC_LOOK_FXAA_TEX(p + vec2(-1.0, 1.0) * texel);
+    vec3 se = RAC_LOOK_FXAA_TEX(p + vec2(1.0, 1.0) * texel);
+    vec3 m = RAC_LOOK_FXAA_TEX(p);
+    float l_nw = dot(nw, kLuma), l_ne = dot(ne, kLuma), l_sw = dot(sw, kLuma), l_se = dot(se, kLuma), l_m = dot(m, kLuma);
+    float l_min = min(l_m, min(min(l_nw, l_ne), min(l_sw, l_se)));
+    float l_max = max(l_m, max(max(l_nw, l_ne), max(l_sw, l_se)));
+    vec2 dir = vec2(-((l_nw + l_ne) - (l_sw + l_se)), (l_nw + l_sw) - (l_ne + l_se));
+    float reduce = max((l_nw + l_ne + l_sw + l_se) * (0.25 * kReduceMul), kReduceMin);
+    float rcp_min = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
+    dir = clamp(dir * rcp_min, vec2(-kSpanMax), vec2(kSpanMax)) * texel;
+    vec3 a = 0.5 * (RAC_LOOK_FXAA_TEX(p + dir * (1.0 / 3.0 - 0.5)) + RAC_LOOK_FXAA_TEX(p + dir * (2.0 / 3.0 - 0.5)));
+    vec3 b = a * 0.5 + 0.25 * (RAC_LOOK_FXAA_TEX(p + dir * -0.5) + RAC_LOOK_FXAA_TEX(p + dir * 0.5));
+    float l_b = dot(b, kLuma);
+    return (l_b < l_min || l_b > l_max) ? a : b;
+}
 )glsl";
 
 }  // namespace rac::look::glsl

@@ -20,7 +20,14 @@ CASES = [
     "name\ttab\n",
     "sky 0 # trailing comment\n",
     "end\n",                                      # an `end` with no block: a line
-    "name A\r\nname B\r\n",                       # CRLF: kept whole
+    "name A\r\nname B\r\n",                       # CRLF
+    "name A\r\nname B",
+    "name A\nname B\r",                           # a CR that ends no line: kept whole
+    "\r\n",
+    "# c\r\n\r\n  \r\nname  two spaces\r\nsection s r\r\n  world q\r\nend\r\nmoby 1\r\n",
+    "a 1\r\nb 2\nc 3\r\nsection s\n  d 4\r\nend\nname  B\n",  # both
+    "a 1\nsection s\r\n  d 4\nend\r\nb 2\n",
+    "a 1\r\r\nb 2\n",
     "name.fr Arène de Daino\n",
 ]
 
@@ -37,5 +44,14 @@ assert doc["entries"][1] == {"key": "moby", "args": ["1"], "indent": ""}, doc
 # an edit through the structure: a moved object
 doc["entries"][1]["args"] = ["2"]
 assert ls.write(doc) == "section s r\n  world q\nend\nmoby 2\n"
+# Windows' line ends: the same entries, a new line with the document's own end, a file with both each line as it was
+win = ls.parse("section s r\r\n  world q\r\nend\r\nmoby 1\r\n")
+assert win.pop("eol") == "\r\n" and win == ls.parse("section s r\n  world q\nend\nmoby 1\n"), win
+win["eol"] = "\r\n"
+win["entries"].append({"key": "moby", "args": ["3"], "indent": ""})
+assert ls.write(win) == "section s r\r\n  world q\r\nend\r\nmoby 1\r\nmoby 3\r\n"
+both = ls.parse("a 1\r\nb 2\nc 3\r\n")
+both["entries"][1]["args"] = ["4"]
+assert ls.write(both) == "a 1\r\nb 4\nc 3\r\n"
 print("level_source: all cases passed" if fail == 0 else f"level_source: {fail} failed")
 sys.exit(1 if fail else 0)

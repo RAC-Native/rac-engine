@@ -443,16 +443,21 @@ void drain() {
     vuprof::Scope prof(0);
     FbScope fb(v.run);
     const uint64_t i0 = v.run.pipe().issued;
+    uint64_t n = 0;
 #if RAC_KNOB_VU0_RAC2
-    for (uint64_t n = 0; n < 50'000'000 && step_once(v); ++n) {
+    for (; n < 50'000'000 && step_once(v); ++n) {
     }
     v.run.finish();
     dump_flush();
 #else
-    for (uint64_t n = 0; n < 50'000'000 && v.run.step(); ++n) {
+    for (; n < 50'000'000 && v.run.step(); ++n) {
     }
     v.run.finish();
 #endif
+    if (n == 50'000'000) {  // (a wrong program in the micro memory, or a wait on the EE that nothing ends: seconds a call, a game that seems stopped)
+        static int told = 0;
+        if (told++ < 8) std::fprintf(stderr, "[vu0] a micro program did not end in 50 million steps (at %03x): stopped\n", v.run.pc());
+    }
     prof.insns = v.run.pipe().issued - i0;
     fb.done(v.run);
 }

@@ -184,8 +184,11 @@ void cache_load_chunk(PartData& e) {
 
 // orig: (host) the IRX's reader thread (0x116e8), as the host's I/O thread
 void cache_thread() {
-#if defined(__WIIU__)  // (core 2, the IOP's mirror's, below its priority; the reads wait on the SD card, not the core)
-    OSSetThreadAffinity(OSGetCurrentThread(), OS_THREAD_ATTRIB_AFFINITY_CPU2);
+#if defined(__WIIU__)  // (RAC1_WIIU_IO_CORE, 2 by default: the game's update's core, above its priority; the reads wait on the SD card, not
+                       // the core. Not the host's main thread's: a load's loop there waits for the header without giving the core up)
+    const char* const io = std::getenv(RAC_ENV("WIIU_IO_CORE"));
+    const int core = io != nullptr ? std::atoi(io) : 2;
+    OSSetThreadAffinity(OSGetCurrentThread(), static_cast<OSThreadAttributes>(OS_THREAD_ATTRIB_AFFINITY_CPU0 << (core >= 0 && core <= 2 ? core : 2)));
     OSSetThreadPriority(OSGetCurrentThread(), 24);
     std::printf("[989snd] the streams' I/O thread on core %u\n", OSGetCoreId());
 #endif
@@ -234,11 +237,26 @@ std::shared_ptr<PartData> cache_request(uint32_t lsn, uint32_t offset) {
     return e;
 }
 
-// the part's header in (or its load failed): the stream can open it
+// (network play in step with another machine: snd989_streams_in_step)
+std::atomic<bool> g_in_step{false};
+bool quiet();
+
+// the part's first `n` bytes in (or its load failed). In step with another machine the game's own streams wait for them: a stream then
+// starts, ends and answers the game at the same step as on a machine that reads the disc at once (a scene waits for its voices, step
+// after step, until they play)
 // orig: (host)
-bool part_ready(const Part& p) {
-    return !p.data || p.data->loaded.load(std::memory_order_acquire) >= 0x30 || p.data->failed.load(std::memory_order_acquire);
+bool part_in(const Part& p, uint32_t n) {
+    if (!p.data) return true;
+    auto in = [&] { return p.data->loaded.load(std::memory_order_acquire) >= n || p.data->failed.load(std::memory_order_acquire); };
+    if (in()) return true;
+    if (!g_in_step.load(std::memory_order_relaxed) || quiet()) return false;
+    for (int ms = 0; ms < 10000 && !in(); ++ms) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return in();
 }
+
+// the part's header in: the stream can open it
+// orig: (host)
+bool part_ready(const Part& p) { return part_in(p, 0x30); }
 #else
 };
 
@@ -261,6 +279,7 @@ struct Stream {
     std::deque<Part> queue;
     Part part;
     uint32_t rate = 0, pitch = 0, size = 0;  // the playing part's header
+    bool silent = false;                     // (host) the part has no VAG: silence of that length (part_none)
     int part_channels = 1;                   // (host) its channels (2: a stereo VAG)
     int channels = 1;                        // (host) the stream's voices: its first part's channels
     uint32_t cursor = 0;                     // its data bytes copied to the SPU buffer
@@ -452,6 +471,7 @@ bool part_open(Stream& s, const Part& p) {
         return false;
     }
     s.part = p;
+    s.silent = false;
     s.size = be32(h + 0xc);
     s.rate = be32(h + 0x10);
     s.part_channels = h[0x1e] == 2 ? 2 : 1;
@@ -464,6 +484,21 @@ bool part_open(Stream& s, const Part& p) {
                      s.rate != 0 ? static_cast<double>(samples) / s.rate : 0.0, p.loop ? ", looped" : "", s.part_channels == 2 ? ", stereo" : "");
     }
     return true;
+}
+
+// A play whose place holds no VAG: half a second of silence, a stream like any other in all it answers (started, its times, playing,
+// over). The IRX answers the play with its handle and reads the header afterwards; 0 is only "no stream free", and to that the games
+// ask again at once (rac1's 0x2661d8), for ever when the answer cannot change (rac2 #118, Joba's arena). Nor may it be over within a
+// frame, before the game has asked whether it started: no line on the discs is, and rac2's asked for no line and no music after that.
+// orig: (host)
+void part_none(Stream& s, const Part& p) {
+    s.part = p;
+    s.part.loop = false;  // (over after once, looped or not)
+    s.silent = true;
+    s.rate = 48000, s.pitch = 0x1000;
+    s.size = s.rate / 2 / 28 * 16;
+    s.cursor = 0;
+    s.part_channels = 1;
 }
 
 // One half of the SPU buffer filled with the next 16-byte ADPCM blocks: a part's end goes on to
@@ -500,8 +535,9 @@ void fill_half(Stream& s, int h) {
                     break;
                 }
             }
-            if (s.cursor + 16 > s.size || !disc_bytes(at(s.cursor, 0), blk, 16) ||
-                (dst2 != nullptr && !disc_bytes(at(s.cursor, 1), blk2, 16))) {
+            if (s.silent) std::memset(blk, 0, sizeof blk), std::memset(blk2, 0, sizeof blk2);
+            if (s.cursor + 16 > s.size || (!s.silent && (!disc_bytes(at(s.cursor, 0), blk, 16) ||
+                (dst2 != nullptr && !disc_bytes(at(s.cursor, 1), blk2, 16))))) {
                 std::memset(blk, 0, sizeof blk);
                 blk[1] = 1;
                 s.data_end = true;
@@ -565,12 +601,17 @@ void fill_half_async(Stream& s, int h) {
                 }
             }
             const uint32_t a0 = at(s.cursor, 0), a1 = dst2 != nullptr ? at(s.cursor, 1) : a0;
-            const uint32_t in = s.cursor + 16 > s.size ? 0 : s.part.data->loaded.load(std::memory_order_acquire);
+            if (!starved && !s.silent && s.cursor + 16 <= s.size) part_in(s.part, std::max(a0, a1) + 16);
+            const uint32_t in = s.silent || s.cursor + 16 > s.size ? 0 : s.part.data->loaded.load(std::memory_order_acquire);
             if (starved) {
             } else if (s.cursor + 16 > s.size) {
                 blk[1] = 1;
                 s.data_end = true;
                 end_block = true;
+            } else if (s.silent) {
+                s.cursor += 16;
+                s.copied += 16;
+                data += 16;
             } else if (std::max(a0, a1) + 16 <= in) {
                 std::memcpy(blk, s.part.data->bytes.data() + a0, 16);
                 std::memcpy(blk2, s.part.data->bytes.data() + a1, 16);
@@ -738,10 +779,7 @@ int32_t stream_play(snd::Player& p, const uint32_t* args) {
         s->part = first;
         s->pending = !part_ready(first);
         if (!s->pending) {
-            if (!part_open(*s, first)) {
-                stream_free(*s, "no VAGp header");
-                return 0;
-            }
+            if (!part_open(*s, first)) part_none(*s, first);
             stream_start(p, *s);
         }
         if (!quiet()) std::fprintf(stderr, "[989snd] stream %08x play: sector 0x%x vol %d pan %d group %d flags %x%s%s\n", s->handle, loc1, s->vol, s->pan,
@@ -749,10 +787,7 @@ int32_t stream_play(snd::Player& p, const uint32_t* args) {
         return static_cast<int32_t>(s->handle);
     }
 #endif
-    if (!part_open(*s, part)) {
-        s->handle = 0;
-        return 0;
-    }
+    if (!part_open(*s, part)) part_none(*s, part);
 #if defined(__WIIU__)
 #else
     s->reverb = (flags & 2) != 0;
@@ -946,6 +981,10 @@ void snd989_stream_hold(Snd989Streams* io, bool hold) {
     }
 }
 
+#if defined(__WIIU__)
+void snd989_streams_in_step(bool on) { g_in_step.store(on, std::memory_order_relaxed); }
+#endif
+
 void snd989_stream_update(Snd989Streams* io) {
     Use use(io);
     if (const float g = g_dialog_gain.load(std::memory_order_relaxed); g != st().dialog_gain) {  // (host: its voices follow)
@@ -957,10 +996,7 @@ void snd989_stream_update(Snd989Streams* io) {
 #if defined(__WIIU__)
         if (s.handle != 0 && s.pending && part_ready(s.part) && st().player != nullptr) {  // (async) its header in: the start finished
             s.pending = false;
-            if (!part_open(s, s.part)) {
-                stream_free(s, "no VAGp header");
-                continue;
-            }
+            if (!part_open(s, s.part)) part_none(s, s.part);
             if (s.resume != 0) {  // (a net reset's stream: on from where the host's was)
                 s.cursor = s.resume < s.size ? s.resume & ~15u : 0;
                 s.resume = 0;
@@ -1062,6 +1098,29 @@ void snd989_stream_net_state(Snd989Streams* io, std::vector<uint8_t>& out) {
     }
 }
 
+// orig: (none) — host, network play: see snd989_stream.h
+uint32_t snd989_stream_net_lines(std::vector<uint8_t>& state, uint32_t (*line)(uint32_t lsn), uint32_t& group) {
+    uint32_t handle = 0;
+    for (size_t at = 0; at + sizeof(NetStream) <= state.size();) {
+        NetStream n;
+        std::memcpy(&n, state.data() + at, sizeof n);
+        if (const uint32_t own = line(n.lsn); own != n.lsn) {
+            n.lsn = own;
+            handle = n.handle;
+            group = static_cast<uint32_t>(n.group);
+            std::memcpy(state.data() + at, &n, sizeof n);
+        }
+        at += sizeof n;
+        for (uint32_t q = 0; q < n.queued && at + 12 <= state.size(); ++q, at += 12) {
+            uint32_t lsn;
+            std::memcpy(&lsn, state.data() + at, sizeof lsn);
+            lsn = line(lsn);
+            std::memcpy(state.data() + at, &lsn, sizeof lsn);
+        }
+    }
+    return handle;
+}
+
 // The network's reset (snd989_iop_net_reset, Player::NetReset): every stream stopped and freed but those of `state`, which
 // go on from their place; the system left up with as many slots of the same buffer size (command 0x2a's), its status word
 // kept. snd989_stream_reset (the IOP's stop) takes the system down: a reset machine then answered no stream play
@@ -1109,29 +1168,24 @@ void snd989_stream_net_restore(Snd989Streams* io, snd::Player& p, const uint8_t*
             continue;
         }
         s.handle = n.handle, s.serial = static_cast<uint16_t>(n.serial), s.reverb = (n.flags & 4) != 0;
+        Part first{n.lsn, n.offset, (n.flags & 8) != 0};
 #if defined(__WIIU__)
-        if (stream_async()) {  // (its bytes from the cache, as stream_play's: the voice made in the update once the header is in, at the cursor)
-            Part first{n.lsn, n.offset, (n.flags & 8) != 0};
+        if (stream_async()) {  // (its bytes from the cache, as stream_play's)
             first.data = cache_request(n.lsn, n.offset);
             for (Part& q : s.queue) q.data = cache_request(q.lsn, q.offset);
-            s.voice.reset();
-            s.voice2.reset();
-            s.started = false;
-            s.data_end = false;
-            s.rate = s.size = s.cursor = 0;
-            s.part = first;
-            s.pending = true;
-            s.resume = n.cursor;
-            s.played = uint64_t{n.played_hi} << 32 | n.played_lo;
-            s.copied = uint64_t{n.copied_hi} << 32 | n.copied_lo;
-            continue;
+            // (the voice made in the update once the header is in, at the cursor; in step with another machine the header is in, waited for,
+            // and the voice made below, before the sounds of the game's next step, as there: the state lists the voices in their order)
+            if (!part_ready(first)) {
+                s.part = first;
+                s.pending = true;
+                s.resume = n.cursor;
+                s.played = uint64_t{n.played_hi} << 32 | n.played_lo;
+                s.copied = uint64_t{n.copied_hi} << 32 | n.copied_lo;
+                continue;
+            }
         }
 #endif
-        if (!part_open(s, {n.lsn, n.offset, (n.flags & 8) != 0})) {
-            s.handle = 0;
-            s.queue.clear();
-            continue;
-        }
+        if (!part_open(s, first)) part_none(s, first);
         s.cursor = n.cursor;
         s.played = uint64_t{n.played_hi} << 32 | n.played_lo;
         s.copied = uint64_t{n.copied_hi} << 32 | n.copied_lo;

@@ -79,6 +79,10 @@ Marker found(std::string* why) {
     if (!g_on) return Marker::kNone;
     std::string text;
     if (read_marker("vk_failed", &text)) {
+        if (text.rfind("refused: ", 0) == 0) {  // (vk_context.cpp's submit_work)
+            *why = "the graphics driver refused the GPU's work during the last Vulkan run (out of memory, at " + text.substr(9) + ")";
+            return Marker::kDeviceLost;
+        }
         *why = "the graphics driver stopped the GPU during the last Vulkan run (VK_ERROR_DEVICE_LOST" + (text.empty() ? std::string() : ", at " + text) + ")";
         return Marker::kDeviceLost;
     }

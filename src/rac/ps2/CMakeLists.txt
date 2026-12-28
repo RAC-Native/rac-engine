@@ -168,6 +168,16 @@ if("movie" IN_LIST _ps2_seen)
         target_link_libraries(rac_ps2 PRIVATE ffmpeg_avcodec)
         target_compile_definitions(rac_ps2 PRIVATE RAC_PS2_MOVIE_AVCODEC=1)
     endif()
+#   RAC_KNOB_MOVIE_CLOSE_FADE  0 / 1  a movie closed in mid-sound (skipped): its next 5 ms faded to 0 after the close, not cut (a
+#                                   click). Unset: 0. PRIVATE: the .cpp only (Deadlocked's)
+    if(DEFINED RAC_KNOB_MOVIE_CLOSE_FADE)
+        if(NOT "${RAC_KNOB_MOVIE_CLOSE_FADE}" MATCHES "^[01]$")
+            message(FATAL_ERROR "rac-engine: RAC_KNOB_MOVIE_CLOSE_FADE is 0 or 1; it is '${RAC_KNOB_MOVIE_CLOSE_FADE}'.")
+        endif()
+        if(RAC_KNOB_MOVIE_CLOSE_FADE)
+            target_compile_definitions(rac_ps2 PRIVATE RAC_PS2_MOVIE_CLOSE_FADE=1)
+        endif()
+    endif()
 endif()
 # A form's other modules: its needs.txt, one module a line (the engine's CMakeLists.txt adds them; linked PRIVATE here). rac1's
 # gs_emu: profiler (its GS chain worker's zones, the game's RAC_GAME_PROFILER_ZONES)
@@ -206,6 +216,20 @@ if(DEFINED RAC_KNOB_EE_WORDS_BE)
         target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_EE_WORDS_BE=1)
     endif()
 endif()
+#   RAC_KNOB_EE_DIRECT_BASE 0 / an address, in decimal as every knob (rac1's Wii U: 939524096, 0x38000000)   the RAM and the scratchpad at
+#                                  a fixed place of the host's address space, the PS2's address a at a + this: the accessors one load or
+#                                  store each, nothing tested, and a journal that keeps what it is told of (ee_memory.h, "The direct
+#                                  form"). With EE_SESSION 1 and EE_WORDS_BE 1; the game's port gives the memory (ee_direct_ram,
+#                                  ee_direct_spr) and handles the faults
+if(RAC_KNOB_EE_DIRECT_BASE)
+    if(NOT "${RAC_KNOB_EE_DIRECT_BASE}" MATCHES "^[0-9]+$")
+        message(FATAL_ERROR "rac-engine: RAC_KNOB_EE_DIRECT_BASE is 0 or an address in decimal; it is '${RAC_KNOB_EE_DIRECT_BASE}'.")
+    endif()
+    if(NOT RAC_KNOB_EE_SESSION OR NOT RAC_KNOB_EE_WORDS_BE)
+        message(FATAL_ERROR "rac-engine: RAC_KNOB_EE_DIRECT_BASE needs RAC_KNOB_EE_SESSION 1 and RAC_KNOB_EE_WORDS_BE 1.")
+    endif()
+    target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_EE_DIRECT_BASE=${RAC_KNOB_EE_DIRECT_BASE})
+endif()
 if(DEFINED RAC_KNOB_EE_ACCESSORS)
     if(NOT "${RAC_KNOB_EE_ACCESSORS}" MATCHES "^[012]$")
         message(FATAL_ERROR "rac-engine: RAC_KNOB_EE_ACCESSORS is 0, 1 or 2; it is '${RAC_KNOB_EE_ACCESSORS}'.")
@@ -237,8 +261,8 @@ if(DEFINED RAC_KNOB_EE_INTERP)
         target_compile_definitions(rac_ps2 PUBLIC RAC_PS2_EE_INTERP=1)
     endif()
 endif()
-# ee_interpreter.cpp's MMI halfword ops on rac3's side (PCGTH, PADDSH, PSUBSH, PCEQH, PADDUH, PSUBUH, PMFHL.LH; Deadlocked's
-# port has them, docs/deadlocked.md): RAC_KNOB_EE_MMI_HALF 0 / 1, unset 0 (rac1's and rac3's objects unchanged). PRIVATE: the
+# ee_interpreter.cpp's MMI halfword ops on rac3's side (PCGTH, PADDSH, PSUBSH, PCEQH, PADDUH, PSUBUH, PMFHL.LH, PMADDH, PINTEH;
+# Deadlocked's port has them, docs/deadlocked.md): RAC_KNOB_EE_MMI_HALF 0 / 1, unset 0 (rac1's and rac3's objects unchanged). PRIVATE: the
 # .cpp only
 if(DEFINED RAC_KNOB_EE_MMI_HALF)
     if(NOT "${RAC_KNOB_EE_MMI_HALF}" MATCHES "^[01]$")
@@ -246,6 +270,16 @@ if(DEFINED RAC_KNOB_EE_MMI_HALF)
     endif()
     if(RAC_KNOB_EE_MMI_HALF)
         target_compile_definitions(rac_ps2 PRIVATE RAC_PS2_EE_MMI_HALF=1)
+    endif()
+endif()
+# RAC_KNOB_VU1_PROGRAM_MEMO 0 / 1 (group vu1=rac3; unset 0): vu1::program_in's answer kept until the micro memory is written, not looked
+# up at each call (vu1.h's condition: vif1_command alone writes it). PRIVATE: the .cpp only (Deadlocked's scene walker)
+if(DEFINED RAC_KNOB_VU1_PROGRAM_MEMO)
+    if(NOT "${RAC_KNOB_VU1_PROGRAM_MEMO}" MATCHES "^[01]$")
+        message(FATAL_ERROR "rac-engine: RAC_KNOB_VU1_PROGRAM_MEMO is 0 or 1; it is '${RAC_KNOB_VU1_PROGRAM_MEMO}'.")
+    endif()
+    if(RAC_KNOB_VU1_PROGRAM_MEMO)
+        target_compile_definitions(rac_ps2 PRIVATE RAC_PS2_VU1_PROGRAM_MEMO=1)
     endif()
 endif()
 if(DEFINED RAC_KNOB_VU_INTERP AND NOT "${RAC_KNOB_VU_INTERP}" MATCHES "^[01]$")

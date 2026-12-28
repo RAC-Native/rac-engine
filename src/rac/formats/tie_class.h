@@ -21,6 +21,7 @@ struct TextureUse {
     std::uint8_t clamp = 0;   // bit 0: across, bit 1: down
     std::uint8_t levels = 4;  // how many of its mips are its own
     bool covers = false;      // drawn as it is, whatever its alpha says (in what mirrors: how much)
+    float adds = 0;           // not 0: so much of its light added to what is behind; under 0: as much as its alpha says
 };
 struct TieVertex {
     std::array<std::int16_t, 3> pos{};    // in 1024ths of the placement's unit
@@ -45,6 +46,7 @@ struct TieSecond {
     TieMirror mirror = TieMirror::None;
     std::array<std::uint8_t, 4> textures{};  // the class's local one in place of each of the packet's (TieStrip::slot)
     float even = -1;                         // how much of it is added; under 0: as much as the first time left in the picture's alpha
+    bool replaces = false;  // (with even) that is all there is to see: nothing of the first time's is left
     std::uint32_t colour = 0xffffffff;       // of all of it: R G B A, 0x80 = 1.0
     std::uint8_t matrix = 0;
     std::vector<std::uint32_t> normals;      // the vertices': x and y in 1024ths of 11 bits each, z in 512ths of 10, all with a sign;

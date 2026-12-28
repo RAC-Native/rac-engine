@@ -852,6 +852,18 @@ void device_neutral(const Device* d, uint8_t& r, uint8_t& g, uint8_t& b) {
     b = d->neutral[2];
 }
 
+// orig: (host) (dualsense.h)
+bool device_open_still(const Device* d) {
+    [[maybe_unused]] const Device& v = d != nullptr ? *d : g_dev;
+#if defined(__linux__)
+    return v.fake != nullptr || v.fd >= 0;
+#elif defined(_WIN32)
+    return v.fake != nullptr || v.h != INVALID_HANDLE_VALUE;
+#else
+    return false;
+#endif
+}
+
 #if !defined(_WIN32)
 // orig: (host) (dualsense.h): Windows only
 bool input_poll(const std::string&, Input&) { return false; }

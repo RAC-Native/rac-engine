@@ -2,6 +2,9 @@
 // rac/collision/collide_impl.h: collide.h's queries (included by it). The operations keep the original's order: a float sum made in
 // another order is another number, and the games' physics stand on these.
 
+#include <cstdint>
+#include <bit>
+
 namespace RAC_PS2_NS::collision {
 
 template <class G>

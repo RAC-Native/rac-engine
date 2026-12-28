@@ -15,6 +15,7 @@ enum CastShader : std::uint32_t {
     kCastTerrainVert,  // world.vert, TERRAIN and CAST
     kCastFrag,         // cast.frag
     kCastCutoutFrag,   // cast.frag, CUTOUT
+    kCastKeptFrag,     // cast_kept.frag, with shadow.vert COVER
     kCastShaders
 };
 

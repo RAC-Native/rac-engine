@@ -173,6 +173,32 @@ void test_refusals() {
         ev = drain(b);
         CHECK(ev.size() == 1 && ev[0].reason == Reason::kFull);
     }
+    {  // the vet hook: a host refuses with the game's detail; a guest drops a host its own check refuses, with its detail
+        World w;
+        EndpointConfig sc = server_config();
+        sc.vet = [](const Hello& h) { return h.build == "pal-1" ? std::string("disc:pal-1") : std::string(); };
+        Endpoint server(w.net.create(), sc);
+        EndpointConfig pc = client_config(5);
+        pc.hello.build = "pal-1";
+        Endpoint pal(w.net.create(), pc);
+        EndpointConfig fc = client_config(6);
+        fc.vet = [](const Hello& h) { return h.build == server_config().hello.build ? std::string("host:no") : std::string(); };
+        Endpoint fussy(w.net.create(), fc);
+        Endpoint fine(w.net.create(), client_config(7));
+        w.eps = {&server, &pal, &fussy, &fine};
+        pal.connect(server.transport().local_address(), w.now);
+        w.step(20);
+        auto ev = drain(pal);
+        CHECK(ev.size() == 1 && ev[0].reason == Reason::kRejected && ev[0].detail == "disc:pal-1");
+        fussy.connect(server.transport().local_address(), w.now);
+        w.step(20);
+        ev = drain(fussy);
+        CHECK(!ev.empty() && ev.back().reason == Reason::kRejected && ev.back().detail == "host:no");
+        CHECK(fussy.peers().empty());
+        PeerId sp;
+        connect_pair(w, server, fine, sp);
+        CHECK(sp != kNoPeer);
+    }
     {  // a client of protocol 2: refused by version, read from the frozen prefix
         World w;
         Endpoint server(w.net.create(), server_config());
@@ -771,6 +797,53 @@ void test_encrypted() {
 
 }  // namespace
 
+// a connected address that starts a new session: once a second, however many it asks for; its last one comes in
+void test_new_sessions() {
+    World w;
+    Endpoint server(w.net.create(), server_config());
+    auto wire = std::make_shared<std::unique_ptr<Transport>>(w.net.create());
+    struct Shared final : Transport {  // one address, several clients after one another
+        std::shared_ptr<std::unique_ptr<Transport>> t;
+        bool send(const Address& to, const uint8_t* d, size_t n) override { return (*t)->send(to, d, n); }
+        int receive(Address& from, uint8_t* b, size_t n) override { return (*t)->receive(from, b, n); }
+        Address local_address() const override { return (*t)->local_address(); }
+    };
+    size_t sessions = 0;
+    std::unique_ptr<Endpoint> client;
+    PeerId p = kNoPeer;
+    const auto step = [&] {
+        w.step();
+        client->update(w.now);
+        for (const Event& e : drain(server)) sessions += e.kind == Event::Kind::kConnected;
+        drain(*client);
+    };
+    w.eps = {&server};
+    for (uint64_t i = 0; i < 60; ++i) {  // (four frames each: about four seconds)
+        auto t = std::make_unique<Shared>();
+        t->t = wire;
+        client = std::make_unique<Endpoint>(std::move(t), client_config(100 + i));
+        p = client->connect(server.transport().local_address(), w.now);
+        for (int f = 0; f < 4; ++f) step();
+    }
+    CHECK(sessions >= 3 && sessions <= 6);
+    for (int f = 0; f < 120; ++f) step();
+    CHECK(client->connected(p) && server.peers().size() == 1);
+}
+
+// an update takes so many datagrams: what is left waits for the next one
+void test_many_datagrams() {
+    World w;
+    Endpoint server(w.net.create(), server_config());
+    auto stranger = w.net.create();
+    const uint8_t junk[4] = {1, 2, 3, 4};
+    for (size_t i = 0; i < kMaxDatagramsAnUpdate + 100; ++i) stranger->send(server.transport().local_address(), junk, sizeof junk);
+    w.eps = {&server};
+    w.step();
+    CHECK(server.rejected_datagrams() == kMaxDatagramsAnUpdate);
+    w.step();
+    CHECK(server.rejected_datagrams() == kMaxDatagramsAnUpdate + 100);
+}
+
 int main() {
     test_connect();
     test_refusals();
@@ -805,5 +878,7 @@ int main() {
     // (with a peer from before engine.cumulative_ack: the packet acks alone, as before)
     test_block_to_slow_receiver(90, 131'916, 100, 16'000, 0.05, 10'000'000, 16'000, true);
     test_block_to_slow_receiver(91, 2u << 20, 100, 33'000, 0.05, 60'000'000, 16'000, true);
+    test_new_sessions();
+    test_many_datagrams();
     return finish("net_endpoint");
 }

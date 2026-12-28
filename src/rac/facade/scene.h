@@ -43,11 +43,15 @@ struct View {
     struct Depth {
         bool reversed = true;
         float scale = 0, offset = 0;
+        bool affine_reversed = false;  // use scale + offset / depth also with reversed comparisons (GS Z / 2^32)
     } depth;
     bool rows_up = false;  // the picture's first row is its lowest (the same: another renderer's)
     // the player's options: 1 the original's distances; 0: no limit
     float draw_distance = 1.0f;
     float lod_distance = 1.0f;
+    // how far from its own a thing's shape may be, for each unit of depth (half a pixel: tan_x / the picture's width): it is drawn in the plainest of its class's that
+    // is no farther (WorldClass::steps). 0: always its own
+    float detail_error = 0;
     // the zones seen from here (the level's own visibility), a byte of 8 groups each; empty: all of them
     std::span<const std::uint8_t> zones;
     // the fog: how much of a thing's own colour is left, falling in a line from fog_near to fog_far (1, 1: no fog)
@@ -63,6 +67,7 @@ struct View {
         Vec3 normal{0, 0, 1};
         float from = 0;
     } cut;
+    bool preserve_alpha = false;  // world and object draws on a target whose alpha belongs to a later pass
 };
 
 // ---- the world, fixed for a level ----
@@ -74,6 +79,9 @@ enum class WorldKind : std::uint8_t {
 struct Box {
     Vec3 corner[8];
 };
+// The plainer shapes of a class (WorldSteps): the first one's error is at most kWorldStep of the radius of the thing's bounds, each next one's twice that
+constexpr std::uint32_t kWorldSteps = 8;
+constexpr float kWorldStep = 1.0f / 128;
 struct WorldClass {
     WorldKind kind = WorldKind::Tie;
     bool hidden = false;
@@ -88,14 +96,17 @@ struct WorldClass {
     std::uint32_t first_box = 0;         // (Terrain) its chunks' boxes, in the world: WorldLevel::boxes from here on
     std::uint32_t mesh = 0;              // the renderer's, from the level's load (Terrain: its first chunk's)
     float cutout = 0;                    // the opacity from which its cutouts' pixels cover; 0: the level's (WorldMeshes::cutout)
+    std::uint8_t steps[kWorldSteps] = {};  // (Tie, Shrub) the shape drawn where each step's error is allowed (View::detail_error): 0 its own, n the n'th plainer
 };
 // What the decision reads of an instance: 32 bytes, apart from its placement
 struct WorldInstance {
     Sphere bounds;                       // in the world
     float distance = 0;                  // its draw distance
     float far_switch = 0;                // (Shrub with has_far) the depth where the stand-in starts to replace it; 0: always it.
-                                         // (Terrain) not 0: drawn in detail 2 whatever its depth
-    std::uint8_t zone = 0, zone_groups = 0xff;  // seen when View::zones[zone] has one of the groups
+                                         // (Terrain) not 0: drawn in detail 2 whatever its depth, in detail 0 where the near plane
+                                         // or the GS's drawing area (four times the picture) cuts its box
+    std::uint8_t zone = 0, zone_groups = 0xff;  // seen when View::zones[zone] has one of the groups; none of its own: hidden (a level's
+                                         // scripts do it one by one), it neither shows nor casts
     std::uint16_t phase = 0;             // (its class sways) its own, so that no two move together: 0 .. 511
     std::uint32_t colours = 0;           // its first colour in the level's table (kept on the GPU; Frame::relit says what changed)
 };

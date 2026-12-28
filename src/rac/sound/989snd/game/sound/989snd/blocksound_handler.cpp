@@ -2,6 +2,7 @@
 
 #include <random>
 #include <stdexcept>
+#include <algorithm>
 
 #include "util.h"
 
