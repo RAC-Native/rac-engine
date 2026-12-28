@@ -53,3 +53,7 @@ add_test(NAME moby_selection COMMAND selection_test)
 add_executable(chains_test chains_test.cpp)
 target_link_libraries(chains_test PRIVATE rac::moby)
 add_test(NAME moby_chains COMMAND chains_test)
+
+add_executable(masked_test masked_test.cpp)
+target_link_libraries(masked_test PRIVATE rac::moby)
+add_test(NAME moby_masked COMMAND masked_test)

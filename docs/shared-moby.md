@@ -17,6 +17,13 @@ addresses; here it is one template on a description of the game (`layout.h`). It
 | `moby_set_color_packed` | 2502d0 | 307ea8 | 4388e8 | - |
 | `moby_set_color_hi` | 2502f0 | 307ec8 | 438908 | - |
 | `moby_get_color_hi` | 250320 | 307ef8 | 438938 | - |
+| `palette_blend` | 250350 | 307f28 | 438968 | - |
+| `moby_anim_frames` | 24ebc0 | 3062a8 | 436350 | - |
+| `moby_anim_rec_start` | 24f3e0 | 306e90 | 437108 | - |
+| `moby_set_anim` | 2577c8 | 310060 | 441ba0 | - |
+| `moby_chain_matrices` | 253fa0 | 30c158 | 43ce28 | - |
+| `moby_joint_positions_local` | 253e48 | 30c000 | 43ccd0 | - |
+| `moby_pose_matrices_masked` | 254108 | 30c2c0 | 43cf90 (EE test only) | - |
 | `place_by_matrix` | - | - | - | 58aed0 (58e0d8 jumps to it) |
 
 They are in every level's overlay at its own address: `tools/codegen/xmatch.py` or the folded levels' table gives the others.
@@ -125,3 +132,10 @@ select either full matrices (253fa0 / 30c158 / 43ce28) or the translations
 alone (253e48 / 30c000 / 43ccd0). The game supplies its level's mask and
 the masked pose evaluator. Run `chains_test <game> <image>` to check the
 mask at the call boundary and the output with a known scratchpad.
+
+Masked joint matrices (254108 / 30c2c0) start from the two live keys,
+apply layers and overrides, then visit the flagged joints in order.
+The temporary links and the DMA tags are part of the result. The host
+can start a DMA chain from its tags or supply a direct transfer per block.
+Run `masked_test <game> <image>` to compare the scratchpad and tag memory
+against the original. The third layout is covered by the EE test only.

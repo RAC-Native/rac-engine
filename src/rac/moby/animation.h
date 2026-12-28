@@ -16,6 +16,8 @@ template <class G> class Animation {
     auto elapsed() const { return Ref<float>(base() + 4); }
     auto time() const { return Ref<float>(base() + 0x0c); }
     auto playback() const { return Ref<uint8_t>(base() + 0x20); }
+    auto layers() const { return Ref<uint32_t>(base() + 0x10); }
+    auto overrides() const { return Ref<uint32_t>(base() + 0x14); }
     auto frame(unsigned i) const { return Ref<uint32_t>(base() + 0x18 + 4 * i); }
     auto root() const { return Ref<uint8_t>(base() + 0x2c); }
     auto flags() const { return Ref<uint8_t>(base() + 0x2e); }
