@@ -18,24 +18,25 @@ namespace detail {
 
 struct Asked {
     Question* question;
-    bool chosen = false, moved = false;
+    bool chosen = false;
 };
 
-// What the pads hold now, all of them: up or down, and the button that chooses. A pad without a mapping: its hat, its first stick, any button
-inline void pads_held(bool& direction, bool& choose) {
-    direction = choose = false;
+// What the pads hold now, all of them: up (-1) or down (1), and the button that chooses. A pad without a mapping: its hat, its first stick, any button
+inline void pads_held(int& way, bool& choose) {
+    way = 0, choose = false;
+    const auto hold = [&](bool up, bool down) { way = up == down ? way : up ? -1 : 1; };
     for (int j = 0; j <= GLFW_JOYSTICK_LAST; ++j) {
         if (GLFWgamepadstate s; glfwGetGamepadState(j, &s) == GLFW_TRUE) {
             const float y = s.axes[GLFW_GAMEPAD_AXIS_LEFT_Y];
-            direction = direction || s.buttons[GLFW_GAMEPAD_BUTTON_DPAD_UP] != 0 || s.buttons[GLFW_GAMEPAD_BUTTON_DPAD_DOWN] != 0 || y > 0.6f || y < -0.6f;
+            hold(s.buttons[GLFW_GAMEPAD_BUTTON_DPAD_UP] != 0 || y < -0.6f, s.buttons[GLFW_GAMEPAD_BUTTON_DPAD_DOWN] != 0 || y > 0.6f);
             choose = choose || s.buttons[GLFW_GAMEPAD_BUTTON_A] != 0 || s.buttons[GLFW_GAMEPAD_BUTTON_START] != 0;
         } else if (glfwJoystickPresent(j)) {
             int hats = 0, axes = 0, buttons = 0;
             const unsigned char* hat = glfwGetJoystickHats(j, &hats);
             const float* axis = glfwGetJoystickAxes(j, &axes);
             const unsigned char* button = glfwGetJoystickButtons(j, &buttons);
-            for (int i = 0; i < hats; ++i) direction = direction || (hat[i] & (GLFW_HAT_UP | GLFW_HAT_DOWN)) != 0;
-            if (axes > 1) direction = direction || axis[1] > 0.6f || axis[1] < -0.6f;
+            for (int i = 0; i < hats; ++i) hold((hat[i] & GLFW_HAT_UP) != 0, (hat[i] & GLFW_HAT_DOWN) != 0);
+            if (axes > 1) hold(axis[1] < -0.6f, axis[1] > 0.6f);
             for (int i = 0; i < buttons - 4 * hats; ++i) choose = choose || button[i] != 0;  // (GLFW lists the hats' directions after the buttons)
         }
     }
@@ -69,22 +70,27 @@ inline bool window(Question& q, const char* title, Answer& answer) {
         glfwSetKeyCallback(w, [](GLFWwindow* win, int key, int, int action, int mods) {
             if (action != GLFW_PRESS || (mods & (GLFW_MOD_ALT | GLFW_MOD_CONTROL | GLFW_MOD_SUPER)) != 0) return;
             Asked& a = *static_cast<Asked*>(glfwGetWindowUserPointer(win));
-            if (key == GLFW_KEY_UP || key == GLFW_KEY_DOWN || key == GLFW_KEY_W || key == GLFW_KEY_S || key == GLFW_KEY_TAB) a.moved = true;
+            if (key == GLFW_KEY_UP || key == GLFW_KEY_W) a.question->move(-1);
+            if (key == GLFW_KEY_DOWN || key == GLFW_KEY_S) a.question->move(1);
+            if (key == GLFW_KEY_TAB) a.question->move(0);
             if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER || key == GLFW_KEY_SPACE) a.chosen = true;
         });
-        const auto point = [](GLFWwindow* win, double x, double y) {
+        glfwSetCursorPosCallback(w, [](GLFWwindow* win, double x, double y) {
             int ww = 0, wh = 0;
             glfwGetWindowSize(win, &ww, &wh);
-            return static_cast<Asked*>(glfwGetWindowUserPointer(win))->question->point(x, y, ww, wh);
-        };
-        static const auto s_point = point;  // (GLFW's callbacks take no capture)
-        glfwSetCursorPosCallback(w, [](GLFWwindow* win, double x, double y) { s_point(win, x, y); });
+            static_cast<Asked*>(glfwGetWindowUserPointer(win))->question->hover(x, y, ww, wh);
+        });
         glfwSetMouseButtonCallback(w, [](GLFWwindow* win, int button, int action, int) {
             double x = 0, y = 0;
+            int ww = 0, wh = 0;
             glfwGetCursorPos(win, &x, &y);
-            if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS && s_point(win, x, y)) static_cast<Asked*>(glfwGetWindowUserPointer(win))->chosen = true;
+            glfwGetWindowSize(win, &ww, &wh);
+            Asked& a = *static_cast<Asked*>(glfwGetWindowUserPointer(win));
+            if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS && a.question->point(x, y, ww, wh)) a.chosen = true;
         });
-        bool direction = true, choose = true;  // (what is held as the window opens is not an answer)
+        int way = 0;
+        bool choose = false;
+        pads_held(way, choose);  // (what is held as the window opens is not an answer)
         glfwShowWindow(w);
         glfwFocusWindow(w);
         while (!glfwWindowShouldClose(w) && !asked.chosen) {
@@ -99,11 +105,12 @@ inline bool window(Question& q, const char* title, Answer& answer) {
                 glfwSwapBuffers(w);
             }
             glfwWaitEventsTimeout(1.0 / 60);
-            bool d = false, c = false;
-            pads_held(d, c);
-            if ((d && !direction) || asked.moved) q.move();
+            int to = 0;
+            bool c = false;
+            pads_held(to, c);
+            if (to != 0 && to != way) q.move(to);
             if (c && !choose) asked.chosen = true;
-            direction = d, choose = c, asked.moved = false;
+            way = to, choose = c;
         }
         answer = asked.chosen ? q.selected() : Answer::kLeft;
     }

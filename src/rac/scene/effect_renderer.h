@@ -38,6 +38,9 @@ public:
     void textures(std::span<const EffectTexture> all);
     // Before a frame's draws, its slot already waited for. False: out of memory, nothing to draw this frame
     bool begin_frame(int slot, std::span<const EffectQuad> quads);
+    // After begin_frame, record more quads interleaved with GS draws. False
+    // if empty or out of room. Earlier draws keep their buffer and offsets.
+    bool append(std::span<const EffectQuad> quads, std::uint32_t& first);
     // The quads [first, first + count) of the frame's
     bool draw(const View& view, std::uint32_t first = 0, std::uint32_t count = ~0u);
 

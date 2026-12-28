@@ -28,6 +28,9 @@ enum LitShader : std::uint32_t {
     kLitObjectFrag,        // world.frag, OBJECT
     kLitObjectCutoutFrag,  // world.frag, OBJECT CUTOUT
     kLitObjectFringeFrag,  // world.frag, OBJECT FRINGE
+    kNearLitWorldVert,
+    kNearLitTerrainVert,
+    kNearLitStandInVert,
     kLitShaders
 };
 

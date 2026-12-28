@@ -23,8 +23,12 @@ public:
     ~Question();
 
     Answer selected() const { return selected_; }
-    void move() { selected_ = selected_ == Answer::kNormal ? Answer::kSafe : Answer::kNormal; }  // (up or down: there are two)
-    // The mouse at x, y of a w x h picture: the choice under it selected. False: none there
+    // Up (below 0) is the first choice and down (above 0) the second, so that a key or a stick told twice does not go back; 0: the other one
+    void move(int way) { selected_ = way < 0 || (way == 0 && selected_ == Answer::kSafe) ? Answer::kNormal : Answer::kSafe; }
+    // The mouse moved to x, y of a w x h picture: a choice it comes onto is selected. One it rests on is not again, or the slightest
+    // movement would undo what the keys chose
+    void hover(double x, double y, int w, int h);
+    // The mouse pressed there: the choice under it selected. False: none there
     bool point(double x, double y, int w, int h);
     // Pixels 0xAABBGGRR, rows from the top. True: drawn (false: the picture is still the one for this size)
     bool draw(int w, int h);
@@ -34,7 +38,7 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
     Answer selected_ = Answer::kNormal, drawn_ = Answer::kLeft;
-    int w_ = 0, h_ = 0;
+    int w_ = 0, h_ = 0, over_ = -1;  // (over_: the choice the mouse is on)
     std::vector<uint32_t> pixels_;
 };
 

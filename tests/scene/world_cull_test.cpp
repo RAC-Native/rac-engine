@@ -1,5 +1,6 @@
 // tests/scene/world_cull_test.cpp: rac/scene/world_cull.h on made-up levels. run.sh builds and runs it.
 #include <rac/scene/world_cull.h>
+#include <rac/scene/view_push.h>
 
 #include <chrono>
 #include <cmath>
@@ -118,9 +119,9 @@ void terrain() {
         cut = was, L.instances[8].bounds = at;
     };
     far_one({0, 0, 60}, 70, {0, 0, -1});
-    check(is(8, Part::Detail0, 1) && !find(d, 8, Part::Detail2), "terrain: one always far that the near plane cuts is drawn whole");
+    check(is(8, Part::Detail0, 1) && find(d, 8, Part::Detail0)->nearest == -1 && !find(d, 8, Part::Detail2), "terrain: one always far that the near plane cuts is drawn whole");
     far_one({0, 0, 60}, 70, {4.1f * 10 * v.tan_x, 0, 10});
-    check(is(8, Part::Detail0, 1), "terrain: and one the drawing area's side cuts");
+    check(is(8, Part::Detail0, 1) && find(d, 8, Part::Detail0)->nearest == 10, "terrain: a side alone changes detail without a near cut");
     far_one({0, 0, 60}, 70, {3.9f * 10 * v.tan_x, 0, 10});
     check(is(8, Part::Detail2, 0), "terrain: not one that only leaves the picture");
     // a chunk whose sphere reaches into the picture, its box beside it
@@ -238,6 +239,17 @@ void casters() {
 }
 
 int main() {
+    View v;
+    v.forward = {0, 0, 1};
+    v.near_z = 0.25f;
+    v.depth.scale = -0.01f, v.depth.offset = 0.03f;
+    auto p = view_push(v);
+    check(p.clip[10] == 0 && p.clip[14] == v.near_z, "default reciprocal depth");
+    v.depth.affine_reversed = true;
+    p = view_push(v);
+    check(p.clip[10] == v.depth.scale && p.clip[14] == v.depth.offset && depth_test_of(v) == 7, "GS depth");
+    v.depth.reversed = false;
+    check(depth_test_of(v) == 4, "forward depth");
     casters();
     details();
     shrubs();

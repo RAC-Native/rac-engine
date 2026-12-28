@@ -7,6 +7,45 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 
 ## Next
 
+## 0.1.34 (2026-12-28)
+
+A game can draw its own world into the GS's current frame, among the GS's draws, without the MRP (Deadlocked's native world); and the keys of
+the question after a crash hold their choice. What a game has to call is opt-in.
+
+**Moving a game from 0.1.33**: set `RAC_GAME_ENGINE_VERSION` and the `engine/` submodule to the new tag together; nothing a game calls
+is renamed or removed. A game that does not turn `scene_frame()` on draws as with 0.1.33.
+
+**Known, not settled in this release**:
+- `scene_frame()` was run with Deadlocked on Linux and Vulkan only. On Windows this version was compiled with MinGW-w64, not run.
+- with it on, Deadlocked's picture still differs from the GS's in places, most at the sides of an ultrawide view, and Catacrom at 32:9 and 2x
+  still takes more than 16.7 ms a frame.
+
+- **gs_gpu**: `GsDeviceExtras::scene_frame()` (false by default; `RAC_GS_SCENE_FRAME` says the header has it): a scene's marker (`kScene`) outside
+  the MRP is drawn into the FRAME and ZBUF in force there, the widened view's margins included. `SceneTarget::z_max` is the largest Z of that
+  buffer, and its `near_z` is 0: the game gives the GS's own depth.
+- **scene**: `View::Depth::affine_reversed`, a GS's Z (scale + offset / depth) with the reversed comparison; `View::preserve_alpha`, the world and
+  the objects leave the target's alpha as it is; `EffectRenderer::append`, more quads after `begin_frame`, between two draws of the GS.
+- **level**: `WorldFrame::wind`, the wind kept with a frame's camera and list; `renderer()` of the particles' drawer.
+- **safe_start**: the question's keys are no longer undone. Up is the first choice and Down the second (each was "the other one": told twice, or by
+  a stick at its threshold, it went back), and the mouse selects a choice when it comes onto it, not at each movement while it rests there.
+
+## 0.1.33 (2026-12-27)
+
+A game that waits for the display no longer stops when its window is minimised or covered on Linux with X11; the ground close under the
+camera in its right colours in the native world renderer; and what RAC1's Wii U port needs of the engine. What a game has to call is opt-in.
+
+**Moving a game from 0.1.32**: set `RAC_GAME_ENGINE_VERSION` and the `engine/` submodule to the new tag together; nothing a game calls
+is renamed or removed. A game that calls `wait_frame` should come here from 0.1.32: that release has the first fault below.
+
+**Known, not settled in this release**:
+- in full screen at 3840x2400 on Vulkan the wait for the display (0.1.32) still does not help; the delay there is 0.1.31's.
+- the ground's cut at the near plane is checked on Direct3D 12 by its pictures, on two GPUs, without the debug layer.
+- on Windows this version was compiled with MinGW-w64 only, not on a Windows machine.
+
+- **scene**: the triangles the near plane cuts are cut before they are drawn, as the original cuts them (docs/native-level.md): the ground under
+  the camera has its colours and fog, in place of up to 18 of 255 too dark (0.1.32). In RAC2's level 14 the pixels that differ from the
+  game's own picture by more than 8 go from 20 to 25 % to 5 %, as many as RAC2's Classic draw has. The renderer has more shaders of its own
+  (`rac_engine_scene_shaders` makes them). RAC2 is the only game whose picture can change today.
 - **vk**: on Linux with X11 (and XWayland) and Mesa's drivers, a present that takes more than 100 ms to be shown no longer stops the game with
   "the graphics driver stopped the GPU's work" (0.1.32, in a game that waits for the display: docs/input-delay.md). Mesa says
   VK_ERROR_DEVICE_LOST there when a wait for a present runs out of time. `poll_presents` no longer forgets the presents not shown yet for the

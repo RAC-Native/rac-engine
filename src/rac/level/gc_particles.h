@@ -47,6 +47,7 @@ public:
     // As LevelDrawer::begin_frame
     bool begin_frame(int slot, const std::shared_ptr<const ParticleTextures>& textures, std::span<const scene::EffectQuad> quads, std::string& error);
     bool draw(const scene::View& view) { return renderer_.draw(view); }  // after all that covers
+    scene::EffectRenderer& renderer() { return renderer_; }
 
 private:
     gpu::Device& device_;

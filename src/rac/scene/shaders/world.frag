@@ -23,11 +23,18 @@ layout(push_constant) uniform Push {
 layout(location = 0) in vec3 uvl;
 layout(location = 1) noperspective in vec4 colour_;
 layout(location = 2) noperspective in float clear_;
+#ifdef OBJECT
+// Objects still use the perspective fallback when a vertex is behind the eye.
 layout(location = 3) in vec4 colour_there;
 layout(location = 4) in vec2 past;
+#endif
 layout(location = 0) out vec4 pixel;
 #ifdef LIT
+#ifdef OBJECT
 layout(location = 5) in vec3 from_eye;
+#else
+layout(location = 3) in vec3 from_eye;
+#endif
 layout(std430, binding = 6) readonly buffer Glows { Glow glows[]; };
 
 #ifdef OBJECT
@@ -67,13 +74,16 @@ vec3 glowing(vec3 c, vec3 own, vec3 t, vec2 g) {
 #endif
 
 void main() {
-    // A triangle cut before the eye: straight across the screen from a vertex behind it means nothing (the original cuts it first)
-#ifdef OBJECT
-    vec4 colour = colour_;  // (as `unkeyed`)
-#else
+#if defined(OBJECT) && !defined(LIT)
     vec4 colour = past.x > 0.0 ? colour_there : colour_;
+#else
+    vec4 colour = colour_;
 #endif
+#ifdef OBJECT
     float left = past.x > 0.0 ? past.y : clear_;
+#else
+    float left = clear_;
+#endif
 #ifdef LIT
     float which = glow.x + floor(uvl.z + 0.5);
     Glow g = Glow(vec2(0.0), 0u, 0.0, 0.0, 0.0);

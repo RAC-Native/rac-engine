@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string_view>
+#include <utility>
 
 namespace rac::safe_start {
 namespace {
@@ -82,17 +83,26 @@ struct Fit {
     Fit(int w, int h) : k(std::min(static_cast<float>(w) / Question::kWidth, static_cast<float>(h) / Question::kHeight)),
                         x((static_cast<float>(w) - k * Question::kWidth) / 2), y((static_cast<float>(h) - k * Question::kHeight) / 2) {}
 };
-}  // namespace
 
-bool Question::point(double x, double y, int w, int h) {
-    if (w <= 0 || h <= 0) return false;
+// The choice at x, y of a w x h picture, -1 for none
+int choice_at(double x, double y, int w, int h) {
+    if (w <= 0 || h <= 0) return -1;
     const Fit f(w, h);
     for (int i = 0; i < 2; ++i)
-        if (kChoices[i].holds((x - f.x) / f.k, (y - f.y) / f.k)) {
-            selected_ = static_cast<Answer>(i);
-            return true;
-        }
-    return false;
+        if (kChoices[i].holds((x - f.x) / f.k, (y - f.y) / f.k)) return i;
+    return -1;
+}
+}  // namespace
+
+void Question::hover(double x, double y, int w, int h) {
+    const int was = std::exchange(over_, choice_at(x, y, w, h));
+    if (over_ >= 0 && over_ != was) selected_ = static_cast<Answer>(over_);
+}
+
+bool Question::point(double x, double y, int w, int h) {
+    const int i = choice_at(x, y, w, h);
+    if (i >= 0) selected_ = static_cast<Answer>(i);
+    return i >= 0;
 }
 
 bool Question::draw(int w, int h) {
