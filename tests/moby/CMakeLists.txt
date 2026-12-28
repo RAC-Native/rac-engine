@@ -69,3 +69,7 @@ add_test(NAME moby_init COMMAND init_test)
 add_executable(spawn_test spawn_test.cpp)
 target_link_libraries(spawn_test PRIVATE rac::moby)
 add_test(NAME moby_spawn COMMAND spawn_test)
+
+add_executable(anim_time_test anim_time_test.cpp)
+target_link_libraries(anim_time_test PRIVATE rac::moby)
+add_test(NAME moby_anim_time COMMAND anim_time_test)

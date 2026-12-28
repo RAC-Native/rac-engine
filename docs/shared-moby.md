@@ -18,6 +18,7 @@ addresses; here it is one template on a description of the game (`layout.h`). It
 | `moby_set_color_hi` | 2502f0 | 307ec8 | 438908 | - |
 | `moby_get_color_hi` | 250320 | 307ef8 | 438938 | - |
 | `palette_blend` | 250350 | 307f28 | 438968 | - |
+| `moby_anim_time` | 24edc8 | 306448 | - | - |
 | `moby_anim_frames` | 24ebc0 | 3062a8 | 436350 | - |
 | `moby_anim_rec_start` | 24f3e0 | 306e90 | 437108 | - |
 | `moby_set_anim` | 2577c8 | 310060 | 441ba0 | - |
@@ -183,3 +184,6 @@ treats the tail after a reusable end marker as available. Spawning claims
 one slot, advances its marker when needed and clears its private variables.
 `spawn_test <game> <image>` checks both scans with empty, full and sparse
 lists, delayed reuse, allocation failure and both kinds of private storage.
+
+`anim_time_test <game> <image>` checks the signed sample time, frame
+selection, sequence changes and wrap, including the original stack saves.
