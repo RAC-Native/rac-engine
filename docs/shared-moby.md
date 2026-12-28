@@ -19,6 +19,7 @@ addresses; here it is one template on a description of the game (`layout.h`). It
 | `moby_get_color_hi` | 250320 | 307ef8 | 438938 | - |
 | `palette_blend` | 250350 | 307f28 | 438968 | - |
 | `moby_anim_time` | 24edc8 | 306448 | - | - |
+| `moby_sphere_gap` | 250430 | L8 31f288 | L18 44aa78 (EE) | - |
 | `moby_anim_frames` | 24ebc0 | 3062a8 | 436350 | - |
 | `moby_anim_rec_start` | 24f3e0 | 306e90 | 437108 | - |
 | `moby_set_anim` | 2577c8 | 310060 | 441ba0 | - |
@@ -187,3 +188,8 @@ lists, delayed reuse, allocation failure and both kinds of private storage.
 
 `anim_time_test <game> <image>` checks the signed sample time, frame
 selection, sequence changes and wrap, including the original stack saves.
+
+The signed sphere separation uses the first vector of each object.
+`gap_test <game> <image>` checks the same address twice as well as two
+different objects, including the vector flags, Q and the accumulator.
+The reference images are levels 0, 8 and 18, respectively.
