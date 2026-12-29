@@ -1,13 +1,12 @@
+#include "cases.h"
 #include <rac/moby/layout.h>
 #include <rac/moby/lookup.h>
-#include <rac/ps2/ee_interpreter.h>
 #include <rac/ps2/ps2_fpu.h>
 
 #include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <string>
 #include <vector>
 
@@ -20,12 +19,13 @@ void hw_write32(uint32_t, uint32_t) {}
 using namespace RAC_PS2_NS;
 namespace {
 constexpr uint32_t object = 0x1800000;
-template <class G> int compare(EeInterpreter& ee, uint32_t entry, moby::HitRing ring) {
+template <class G> int compare(EeInterpreter& ee, Fingerprint* hash, uint32_t entry, moby::HitRing ring) {
     const moby::Moby<G> m(object);
     uint64_t seed = 9077;
     auto word = [&]() -> uint32_t { return (seed = seed * 6364136223846793005ull + 1) >> 32; };
     int bad = 0;
     unsigned branches = 0;
+    if (hash) std::memset(ee_ram_ptr(ring.entries), 0, 4096);
     for (unsigned i = 0; i < 4096; ++i) {
         for (unsigned j = 0; j < 256; j += 4) ee_write(object + j, word());
         const uint32_t slot = word() & 63;
@@ -41,6 +41,13 @@ template <class G> int compare(EeInterpreter& ee, uint32_t entry, moby::HitRing 
         std::memcpy(hits.data(), ee_ram_ptr(ring.entries), hits.size());
         const auto result = moby::moby_take_hit(m, ring, mask, keep);
         std::memcpy(expected.data(), ee_ram_ptr(object), expected.size());
+        if (hash) {
+            if (std::memcmp(hits.data(), ee_ram_ptr(ring.entries), hits.size())) return 1;
+            hash->add(expected, result.match, result.candidate, result.owner);
+            hash->bytes(ee_ram_ptr(addr), 64);
+            branches |= 1u << (i % 5);
+            continue;
+        }
         std::memcpy(ee_ram_ptr(object), before.data(), before.size());
         if (!ee.call(entry, {object, mask, keep, 0})) return std::fprintf(stderr, "%s\n", ee.error().c_str()), 2;
         if (result.match != ee.cpu().r32(2) || result.candidate != ee.cpu().r32(3) ||
@@ -51,10 +58,19 @@ template <class G> int compare(EeInterpreter& ee, uint32_t entry, moby::HitRing 
         else
             branches |= 1u << (i % 5);
     }
-    std::printf("%06x: %d of 4096 differ\n", entry, bad);
+    if (!hash) std::printf("%06x: %d of 4096 differ\n", entry, bad);
     return bad || branches != 31;
 }
 } // namespace
+static int exercise(EeInterpreter& ee, int g, Fingerprint* hash) {
+    switch (g) {
+    case 1: return compare<moby::Rac1>(ee, hash, 0x25a420, {0x178100, 0x173e54});
+    case 2: return compare<moby::Rac2>(ee, hash, 0x312b68, {0x1c3b80, 0x1bf914});
+    case 3: return compare<moby::Rac3>(ee, hash, 0x444358, {0x1eed00, 0x1eaa94});
+    default: return 2;
+    }
+}
+
 int main(int argc, char** argv) {
     init_memory();
     if (argc == 1) {
@@ -64,20 +80,8 @@ int main(int argc, char** argv) {
         ee_write(ring.entries + 0x38, object);
         ee_write(ring.entries + 0x24, 4u);
         if (moby::moby_take_hit(m, ring, 4, false).match != ring.entries) return 1;
-        return moby::moby_take_hit(m, ring, 2, false).match || ring.index(m) != 255;
+        if (moby::moby_take_hit(m, ring, 2, false).match || ring.index(m) != 255) return 1;
     }
-    if (argc != 3)
-        return 2;
-    std::ifstream f(argv[2], std::ios::binary);
-    std::vector<char> image((std::istreambuf_iterator<char>(f)), {});
-    if (image.empty() || image.size() > object - 0x100000)
-        return 2;
-    std::memcpy(ee_ram_ptr(0x100000), image.data(), image.size());
-    EeInterpreter ee;
-    switch (std::atoi(argv[1])) {
-    case 1: return compare<moby::Rac1>(ee, 0x25a420, {0x178100, 0x173e54});
-    case 2: return compare<moby::Rac2>(ee, 0x312b68, {0x1c3b80, 0x1bf914});
-    case 3: return compare<moby::Rac3>(ee, 0x444358, {0x1eed00, 0x1eaa94});
-    default: return 2;
-    }
+    constexpr uint64_t expected[] = {0x7e241620c3ba9ca5, 0xd3abaefb14ec85ef, 0x3bf952a9b7672d8f};
+    return run_cases(argc, argv, expected, exercise);
 }

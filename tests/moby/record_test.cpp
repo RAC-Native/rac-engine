@@ -1,13 +1,12 @@
+#include "cases.h"
 #include <rac/moby/anim_record.h>
 #include <rac/moby/layout.h>
 #include <rac/ps2/ps2_fpu.h>
-#include <rac/ps2/ee_interpreter.h>
 
 #include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <string>
 #include <vector>
 
@@ -21,7 +20,7 @@ using namespace RAC_PS2_NS;
 
 constexpr uint32_t object = 0x1800000;
 
-template <class G> int compare(EeInterpreter& ee, uint32_t entry, uint32_t step_addr) {
+template <class G> int compare(EeInterpreter& ee, Fingerprint* hash, uint32_t entry, uint32_t step_addr) {
     constexpr uint32_t record = object + 0x100, sp = object + 0x200;
     using Area = std::array<uint8_t, sp - object>;
     const moby::Moby<G> m(object);
@@ -57,6 +56,11 @@ template <class G> int compare(EeInterpreter& ee, uint32_t entry, uint32_t step_
         });
         Area native;
         std::memcpy(native.data(), ram, native.size());
+        if (hash) {
+            if (bad || advanced != (step != 0)) return 1;
+            hash->add(native, actual.sequence, actual.key, actual.rate, advanced);
+            continue;
+        }
         std::memcpy(ram, initial.data(), initial.size());
         if (!ee.call(entry, {object, record, set, frame, uint32_t(frames), step}))
             return std::fprintf(stderr, "%s\n", ee.error().c_str()), 2;
@@ -65,8 +69,17 @@ template <class G> int compare(EeInterpreter& ee, uint32_t entry, uint32_t step_
             if (++failures <= 2) std::fprintf(stderr, "%06x case %d step %x duration %d\n", entry, i, step, frames);
         }
     }
-    std::printf("%06x: %d of 8192 differ (4096 steps)\n", entry, failures);
+    if (!hash) std::printf("%06x: %d of 8192 differ (4096 steps)\n", entry, failures);
     return failures != 0;
+}
+
+static int exercise(EeInterpreter& ee, int g, Fingerprint* hash) {
+    switch (g) {
+        case 1: return compare<moby::Rac1>(ee, hash, 0x24f3e0, 0x24f190);
+        case 2: return compare<moby::Rac2>(ee, hash, 0x306e90, 0x306b40);
+        case 3: return compare<moby::Rac3>(ee, hash, 0x437108, 0x436d30);
+        default: return 2;
+    }
 }
 
 int main(int argc, char** argv) {
@@ -76,18 +89,8 @@ int main(int argc, char** argv) {
         const moby::Moby<moby::Rac2> m(object);
         const moby::AnimationRecord r(object + 0x100);
         moby::moby_anim_rec_start(m, r, 4, 3, 5, false, [](auto, auto) { std::abort(); });
-        return r.sequence(1) != 4 || r.key(1) != 3 || r.speed() != 1.0f;
+        if (r.sequence(1) != 4 || r.key(1) != 3 || r.speed() != 1.0f) return 1;
     }
-    if (argc != 3) return 2;
-    std::ifstream f(argv[2], std::ios::binary);
-    std::vector<char> image((std::istreambuf_iterator<char>(f)), {});
-    if (image.empty() || image.size() > object - 0x100000) return 2;
-    std::memcpy(ee_ram_ptr(0x100000), image.data(), image.size());
-    EeInterpreter ee;
-    switch (std::atoi(argv[1])) {
-        case 1: return compare<moby::Rac1>(ee, 0x24f3e0, 0x24f190);
-        case 2: return compare<moby::Rac2>(ee, 0x306e90, 0x306b40);
-        case 3: return compare<moby::Rac3>(ee, 0x437108, 0x436d30);
-        default: return 2;
-    }
+    constexpr uint64_t expected[] = {0x8cbae3ac98cedd52, 0xb2f003d54be88929, 0xb2f003d54be88929};
+    return run_cases(argc, argv, expected, exercise);
 }
