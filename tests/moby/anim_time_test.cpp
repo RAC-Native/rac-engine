@@ -36,7 +36,7 @@ template <class G> int compare(EeInterpreter& ee, Fingerprint* hash, uint32_t en
         a.sequence(0) = i & 1 ? 0xff : word() % 64;
         a.sequence(1) = i & 2 ? 0x80 : uint8_t(a.sequence(0));
         a.key(0) = word() % 250 + 2;
-        a.key(1) = uint8_t(a.key(0)) + (i & 4 ? -1 : 1);
+        a.key(1) = uint8_t(a.key(0)) + (i % 13 == 0 ? 0 : i & 4 ? -1 : 1); // (the same key: an animation of one frame)
         a.elapsed() = i % 5 == 0 ? (i & 1 ? -0.f : 0.f) : float(int32_t(word())) * (1.f / 1073741824.f);
         if (i % 7 == 0)
             ee_write<int16_t>(first + 4, -32768);
@@ -101,6 +101,6 @@ int main(int argc, char** argv) {
         ee_write<int16_t>(first + 4, -16);
         if (moby::moby_anim_time(m).value != -1.f) return 1;
     }
-    constexpr uint64_t expected[] = {0x3d27e2c48e2ccfa1, 0x3d27e2c48e2ccfa1};
+    constexpr uint64_t expected[] = {0xd3966eb10fbd7d5f, 0xd3966eb10fbd7d5f};
     return run_cases(argc, argv, expected, exercise);
 }
