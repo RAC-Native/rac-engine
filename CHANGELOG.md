@@ -22,6 +22,8 @@ is renamed or removed.
   then leaves no contact in the ring (`consume_contact`). The defaults are what the queries did.
 - **logic**: the crate's timed flash writes its colour here, through the shared setter: a game's `flash()` is no longer called, and one that
   has to know gives `colour_written()`.
+- **anim**: `pose_joints` leaves the pose alone for an override (or a channel's joint) that names no joint yet, address 0. It took it for
+  joint 0 and turned the whole model by it; the original writes at address 0 and draws the model as it is. In RAC2 and RAC3 since 0.1.0.
 - **tools/checks**: `games_compile.py` compiles RAC1 at `-O1`: at `-O0` one of its native VU1 programs takes more memory than the PC has.
 
 ## 0.1.35 (2026-12-28)

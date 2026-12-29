@@ -54,8 +54,9 @@ struct Rows {
     V4 r[4];
 };
 
-// a joint's number from its place in the scratchpad
-inline uint32_t index(uint32_t place) { return (place >> 6) & 0xffu; }
+// A joint's number from its place in the scratchpad; past every joint for a place elsewhere. An override whose joint is not set yet
+// names address 0: the original writes there and the pose stays as it is.
+inline uint32_t index(uint32_t place) { return (place >> 14) == (0x70000000u >> 14) ? (place >> 6) & 0xffu : ~0u; }
 
 inline V4 xyz(V4 v, V4 w) { return V4{v[0], v[1], v[2], w[3]}; }
 inline float sum(V4 v) { return ((v[0] + v[1]) + v[2]) + v[3]; }
@@ -263,7 +264,7 @@ int32_t pose_joints(uint32_t job, Mat4* out, uint32_t work) {
     const Rows none{{V4{1.0f, 0.0f, 0.0f, 0.0f}, V4{0.0f, 1.0f, 0.0f, 0.0f}, V4{0.0f, 0.0f, 1.0f, 0.0f}, V4{0.0f, 0.0f, 0.0f, 1.0f}}};
     for (int32_t i = 0; i < count; ++i) {
         const uint32_t up = p.joint[i].parent, parent = index(up);
-        const Rows own = matrix(p.joint[i]), &over = up != 0 && static_cast<int32_t>(parent) < i ? m[parent] : none;
+        const Rows own = matrix(p.joint[i]), &over = up != 0 && parent < static_cast<uint32_t>(i) ? m[parent] : none;
         for (int k = 0; k < 3; ++k) m[i].r[k] = rotate(over, own.r[k]);
         m[i].r[3] = transform(over, own.r[3]);
     }
