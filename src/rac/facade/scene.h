@@ -348,6 +348,7 @@ enum class Material : std::uint32_t {
     Wet,    // a: how wet; b: how rough
     Lava,   // a: how bright, b: how much that pulses; c: the brightness of its texture's from which it shines. It flows
     Mud,    // a: how wet; b: how much it moves
+    Puddle, Water, Quicksand, Grass, Glass,  // look::material_params, preserving the original four numbers
 };
 // .. and whether it shines by itself: no darker than the level's own colours make it, times `strength`
 struct Glow {

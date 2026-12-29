@@ -1,5 +1,6 @@
 // tests/look/material_test.cpp: the slots' table of the materials (rac/look/material_table.h).
 #include <rac/look/material_table.h>
+#include <rac/look/scene.h>
 
 #include <cmath>
 #include <cstdio>
@@ -32,6 +33,26 @@ int main() {
         line("material tfrag 0 tex 9 grass 0.05 18 0.6"),                // 6
         line("material moby 12 tex 1 metal 1 0.4  leather 0.42 0.9"),    // 7
     };
+    {
+        using M = rac::scene::Material;
+        const M types[] = {M::Plain, M::Metal, M::Wet, M::Puddle, M::Lava, M::Water, M::Mud, M::Quicksand, M::Grass, M::Glass};
+        for (int i = 0; i < MAT_COUNT; ++i) {
+            Surface s;
+            s.type = i;
+            check(scene_glow(s, true, false).material == types[i], "file to scene material");
+        }
+        auto g = scene_glow(L[3], true, false);
+        check(g.material == M::Lava && g.a == 1.3f && g.b == 0.15f && g.c == 0.4f && !g.strength, "detail only");
+        g = scene_glow(L[4], false, true);
+        check(g.material == M::Plain && g.strength == 2 && g.from == 0.1f, "glow only");
+        g = scene_glow(L[0], false, true);
+        check(g.material == M::Plain && g.strength == 1.5f && g.from == 0.25f, "emissive without detail");
+        const auto e = std::get<Emit>(parse_line("emit tie 1 1 2 3 1 0.5 0 2 6 0 0.5 aim 1 0 0 60"));
+        const auto p = emitter_light(e, {{0, 3, 0}, {-3, 0, 0}, {0, 0, 3}, {4, 5, 6}}, 0);
+        check(p.at.x == 2 && p.at.y == 6 && p.at.z == 9, "offset follows rotation without scale");
+        check(p.colour.x == 2 && p.colour.y == 1 && p.radius == 6 && p.down == 0.5f, "point parameters");
+        check(p.aim.y == 1 && std::abs(p.cone - 0.5f) < 1e-5f, "aim follows rotation");
+    }
     MatOptions off;
     MatOptions low;
     low.surface_detail = 1;

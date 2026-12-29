@@ -52,7 +52,7 @@ SHADERS = {
     "world_still_vert": ("world.vert", ["STILL"]),  # (this GPU's alone: world_still.h)
 }
 # the scene's shaders the ones of OWN were written after: sha256's first 16 digits
-FOLLOWS = {"world.vert": "5b0f235aeb00caf1", "world.frag": "c9fb2999b07b2d30"}
+FOLLOWS = {"world.vert": "5b0f235aeb00caf1", "world.frag": "a4132bd74af14ebe"}
 WORLD = ["world_vert", "world_frag", "world_cutout_frag", "world_fringe_frag", "world_terrain_vert", "world_stand_in_vert", "world_still_vert"]
 
 EXT = ("#version 330 core\n#extension GL_ARB_shading_language_packing : enable\n#extension GL_ARB_shader_bit_encoding : enable\n"

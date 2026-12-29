@@ -130,6 +130,7 @@ vec3 sm_rain(vec3 n, vec3 P, float t, float k) {
 }
 /* the specular of the sun (where it is not in shadow) and of the point lights of the pixel's tile: Blinn-Phong with an exponent from a
    GGX-like roughness, energy-normalised, Schlick's Fresnel */
+#ifndef RAC_LOOK_SCENE
 vec3 sm_spec(vec3 N, vec3 V, float rough, vec3 F0) {
     float r = clamp(rough, 0.03, 1.0);
     float pw = clamp(2.0 / (r * r * r * r) - 2.0, 1.0, 4096.0);
@@ -174,6 +175,7 @@ vec3 sm_spec(vec3 N, vec3 V, float rough, vec3 F0) {
     }
     return sum;
 }
+#endif
 /* what a reflection sees where nothing is found: the level's sky above, its shade below, softer with the roughness */
 vec3 sm_env(vec3 R, float rough) {
     float up = clamp(R.z * (2.0 - rough) + 0.25, 0.0, 1.0);
@@ -540,7 +542,7 @@ vec3 sm_material(vec3 lit, vec3 orig, vec3 tex, vec3 light, uint s, int ty) {
    the ground and the sun's glint are added over it, and it lets less through at grazing angles, as glass does; a texel of full or no
    alpha (the frame, a hole) stays. m.x its strength, m.y the glint's roughness */
 vec4 sh_glass(vec4 o, uint s) {
-#if defined(SH_MOBY) && defined(SH_PIXEL)
+#if defined(RAC_LOOK_SCENE) || (defined(SH_MOBY) && defined(SH_PIXEL))
     if (sm_type(s) != 9) return o;
     float a = clamp(o.a * (255.0 / 128.0), 0.0, 1.0), k = uMat[s].x * smoothstep(0.0, 0.1, a) * (1.0 - smoothstep(0.9, 1.0, a));
     if (k <= 0.0) return o;

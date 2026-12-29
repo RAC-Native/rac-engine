@@ -5,7 +5,10 @@ struct PointLight {
     vec4 aim;     // where it shines to; w: 2 + its cone's cosine, 0: every way
 };
 const ivec2 kTiles = ivec2(32, 18);
-layout(std430, binding = 7) readonly buffer Points {
+#ifndef RAC_POINTS_SET
+#define RAC_POINTS_SET
+#endif
+layout(std430, RAC_POINTS_SET binding = 7) readonly buffer Points {
     vec4 across, up, ahead;  // a thing's place in the picture, from the eye; ahead.w: how many, the first, light its colour
     uvec4 tiles[kTiles.x * kTiles.y];  // the lights that may reach it, a bit each
     PointLight points[];

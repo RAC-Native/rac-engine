@@ -4507,6 +4507,14 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     k.pipe = pkey | ez | (simple ? kGsPipeSimple : 0u) | (mask1 << 13);
     if (two && simple) k2.pipe |= kGsPipeSimple;  // (AFAIL's other half: the same texture)
 
+#if RAC_GS_GPU_MRP
+    if (simple && mrp_3d && mrp_moby) {
+        const auto slot = static_cast<std::uint32_t>(hooks().moby_material(p, tie ? tie_of(p) : nullptr));
+        k.push.mip |= slot << 16;
+        if (two) k2.push.mip |= slot << 16;
+    }
+#endif
+
     // (what casts the sun's shadows: the solid 3D -- its first half only, where the alpha test has two)
     if (mrp_3d && !p.clip && k.dwrite != 0u && k.cmp != kGsAlways && k.cmp != kGsNever && !fetch && !dstread && (k.pad >> 2) == 0 && shadows_level() != 0)
         k.pipe |= kGsPipeCast;

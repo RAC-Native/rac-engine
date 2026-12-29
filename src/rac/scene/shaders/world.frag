@@ -65,12 +65,6 @@ vec3 lit(vec3 c) {
     }
     return light.texel.w == 0.0 ? c : c + points_light(from_eye, n);
 }
-// What shines by itself: no darker than the level's own colours make it (`own`)
-vec3 glowing(vec3 c, vec3 own, vec3 t, vec2 g) {
-    if (g.x <= 0.0) return c;
-    float much = g.y > 0.0 ? smoothstep(g.y - 0.04, g.y + 0.04, max(t.r, max(t.g, t.b))) : 1.0;
-    return mix(c, max(c, own * g.x), much);
-}
 #endif
 
 void main() {
@@ -88,12 +82,12 @@ void main() {
     float which = glow.x + floor(uvl.z + 0.5);
     Glow g = Glow(vec2(0.0), 0u, 0.0, 0.0, 0.0);
     if (which < glow.y) g = glows[uint(which)];
-    vec4 t = texture(tex, vec3(flowing(uvl.xy, light.eye.xyz + from_eye, g), uvl.z));
+    scene_material(g, from_eye);
+    vec4 t = texture(tex, vec3(sh_mat_uv(uvl.xy, 1u), uvl.z));
     vec3 l = lit(colour.rgb);
     vec4 c = t * vec4(l, colour.a);
     vec3 own = t.rgb * colour.rgb;
-    if (g.material != 0u && face != vec3(0.0)) c.rgb = made_of(g, c.rgb, own, t.rgb, l, from_eye, face, seen);
-    c.rgb = glowing(c.rgb, own, t.rgb, g.shine);
+    c = scene_shade(c, own, t.rgb, l, face, seen);
 #else
     vec4 t = texture(tex, uvl);
     vec4 c = t * colour;

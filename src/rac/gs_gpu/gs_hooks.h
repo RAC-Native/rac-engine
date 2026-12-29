@@ -114,6 +114,9 @@ struct Hooks {
     virtual float view_tan_y() { return 0.0f; }
 #if RAC_GS_GPU_MRP
     // ---- the MRP's records, read by the game's code (the module needs the game's types, never its symbols: docs/gs-g6.md 0c) ----
+    // A native object's material in the game's fragment shader. Zero keeps the ordinary pipeline.
+    // 1 .. 255 a surface, 256 point lights only. The upper half of the mip word is free.
+    virtual std::uint16_t moby_material(const gs::Primitive&, const mrp::TieDraw*) { return 0; }
     // a tie's (or moby's) triangles: group `group`'s, at XYOFFSET `xyoffset`, flat or not; null: none
     virtual void tie_triangles(const mrp::TieDraw& d, std::uint32_t group, std::uint64_t xyoffset, bool flat, std::vector<gs::Vertex>& out) {
         (void)d, (void)group, (void)xyoffset, (void)flat;
