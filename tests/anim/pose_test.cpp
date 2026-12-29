@@ -160,6 +160,52 @@ void make(Random& r, uint32_t fixed = 0) {
         put(l + 0x10, rotation(r)), put(l + 0x20, point(r, 2.0f, 1.0f)), put(l + 0x30, point(r, 100.0f, 1.0f));
     }
 }
+// Some of the job's layers and channels' joints are not set yet (address 0). `drop`: those layers out of the list instead, which has to
+// give the same pose. Returns how many.
+int loosen(uint32_t mask, bool drop) {
+    int loose = 0;
+    for (uint32_t from = kJob + 12, l = ee_read<uint32_t>(from); l != 0; l = ee_read<uint32_t>(l + 8), mask >>= 1) {
+        if ((mask & 1) == 0) {
+            from = l + 8;
+            continue;
+        }
+        ++loose;
+        if (drop) ee_write<uint32_t>(from, ee_read<uint32_t>(l + 8));
+        else ee_write<uint32_t>(l + 4, 0), from = l + 8;
+    }
+    return loose;
+}
+void loosen_channels(Random& r) {
+    for (uint32_t c = ee_read<uint32_t>(kJob + 8); c != 0; c = ee_read<uint32_t>(c + 0x1c))
+        for (uint32_t k = 0; k < ee_read<uint16_t>(c + 2); ++k)
+            if (r.chance(20)) ee_write<uint32_t>(ee_read<uint32_t>(c + 0x10) + k * 0x30 + 0x2c, 0);
+}
+// Overrides without a joint: 500 jobs against the same ones without those layers; with the original too, their matrices against its own.
+int loose_joints(int g, EeInterpreter* ee, uint32_t at, uint32_t gp) {
+    static math::Mat4 with[anim::kMaxJoints], without[anim::kMaxJoints];
+    const auto* spr = reinterpret_cast<const math::Mat4*>(ee_ram_ptr(kSpr));
+    int wrong = 0, jobs = 0;
+    Random r{77};
+    while (jobs < 500) {
+        make(r);
+        const uint32_t mask = r.next();
+        const bool channels = r.chance(50);
+        if (channels && ee != nullptr) loosen_channels(r);
+        if (ee_read<int16_t>(kJob + 0x10) == 0 || loosen(mask, false) == 0) continue;
+        ++jobs;
+        const int32_t n = anim::pose_joints(kJob, with);
+        const size_t bytes = static_cast<size_t>(n) * sizeof(math::Mat4);
+        bool same = true;
+        if (ee != nullptr) {
+            if (!ee->call(at, {kJob, kWork}, gp)) return std::printf("the original stopped: %s\n", ee->error().c_str()), 1;
+            same = std::memcmp(spr, with, bytes) == 0;
+        }
+        loosen(mask, true);
+        anim::pose_joints(kJob, without);
+        if (!same || std::memcmp(with, without, bytes) != 0) ++wrong;
+    }
+    return std::printf("game %d: %d of %d poses with an override without a joint are wrong\n", g, wrong, jobs), wrong != 0;
+}
 // Deadlocked's: matrices made already, and the bind ones by columns
 void make_bind(Random& r) {
     const uint32_t n = r.chance(3) ? 0 : 1 + r.below(r.chance(10) ? 112 : 24);
@@ -191,6 +237,7 @@ void send_vu0(uint32_t mpg) {  // the program at `mpg` (its VIF code, then its w
 
 int main(int argc, char** argv) {
     init_memory();
+    g_ee_null_is_ram = true;  // (as in the games: address 0 is memory)
     ps2fpu::enter_ee_rounding();  // (as the games run this code)
     if (argc > 1 && std::strcmp(argv[1], "speed") == 0) {
         Random r{5};
@@ -255,6 +302,7 @@ int main(int argc, char** argv) {
             if (a != b) std::printf("   joint %zu row %zu lane %zu: %08x, the original's %08x\n", i / 16, i / 4 % 4, i % 4, a, b), ++shown;
         }
     }
+    if (g != 4 && loose_joints(g, original ? &ee : nullptr, kAt[g], kGp[g]) != 0) return 1;
     std::printf("game %d: hash 0x%016" PRIx64 "\n", g, hash);
     if (original) return std::printf("game %d: %d of %d poses differ from the original's\n", g, wrong, cases), wrong != 0;
     if (hash != kExpected[g]) return std::printf("expected 0x%016" PRIx64 "\n", kExpected[g]), 1;
