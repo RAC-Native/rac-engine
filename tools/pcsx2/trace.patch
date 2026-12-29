@@ -1,0 +1,48 @@
+diff --git a/src/rac/gs/gs_replica.cpp b/src/rac/gs/gs_replica.cpp
+index f56f867..e2f7d43 100644
+--- a/src/rac/gs/gs_replica.cpp
++++ b/src/rac/gs/gs_replica.cpp
+@@ -5,2 +5,3 @@
+ #include <rac/gs/gs_replica.h>
++#include "../../../tools/pcsx2/trace.h"
+
+@@ -690,2 +691,3 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
+                      (unsigned long long)(tex_snaps_px_ >> 20), absent_.size(), (unsigned long long)(absent_px_ >> 20));
++    pack_probe::capture(*this, tex0, texa);
+     auto img = new_tex_image();
+@@ -1066,2 +1068,3 @@ void Gs::packed_tris(const uint8_t* q, uint32_t nloop) {
+             p.tex = mip && absent_base_ ? std::move(absent_base_) : texture_at_kick(p.st.tex0, p.st.texa);
++            pack_probe::capture(*this, p.st.tex0, p.st.texa, &p.st.clamp);
+             ++tex_n;
+@@ -1166,2 +1169,3 @@ void Gs::kick_textures(Primitive& p, bool frame_hook) {
+     if (bits(s.prim, 4, 1) == 0) return;
++    pack_probe::capture(*this, s.tex0, s.texa, &s.clamp);
+     if (mipmapped(s)) {
+diff --git a/src/rac/ps2/forms/gs_emu/rac1/gs_emu.cpp b/src/rac/ps2/forms/gs_emu/rac1/gs_emu.cpp
+index 2052895..034361e 100644
+--- a/src/rac/ps2/forms/gs_emu/rac1/gs_emu.cpp
++++ b/src/rac/ps2/forms/gs_emu/rac1/gs_emu.cpp
+@@ -5,2 +5,3 @@
+ #include <rac/ps2/gs_emu.h>
++#include "../../../../../../tools/pcsx2/trace.h"
+
+@@ -144,2 +145,3 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
+             }
++            pack_probe::capture(mem_, s.tex0, s.texa, &s.clamp);
+             p.tex = mem_.texture_at_kick(s.tex0, s.texa);
+@@ -406,2 +408,3 @@ void Gs::vu1_before(void* vu_p, uint32_t start, uint64_t hash) {
+         if (field(prim, 4, 1) != 0) {
++            pack_probe::capture(mem_, s.tex0, s.texa, &s.clamp);
+             tex = mem_.texture_at_kick(s.tex0, s.texa);
+diff --git a/src/rac/ps2/forms/gs_emu/rac1/gs_memory.cpp b/src/rac/ps2/forms/gs_emu/rac1/gs_memory.cpp
+index 9bff4ba..df33742 100644
+--- a/src/rac/ps2/forms/gs_emu/rac1/gs_memory.cpp
++++ b/src/rac/ps2/forms/gs_emu/rac1/gs_memory.cpp
+@@ -5,2 +5,3 @@
+ #include <rac/ps2/gs_memory.h>
++#include "../../../../../../tools/pcsx2/trace.h"
+ #include <rac/core/env.h>
+@@ -507,2 +508,3 @@ std::shared_ptr<const TexImage> LocalMemory::texture_at_kick(uint64_t tex0, uint
+     const int w = 1 << std::min(10u, field(tex0, 26, 4)), h = 1 << std::min(10u, field(tex0, 30, 4));
++    pack_probe::capture(*this, tex0, texa);
+     dec_.resize(static_cast<size_t>(w) * h);

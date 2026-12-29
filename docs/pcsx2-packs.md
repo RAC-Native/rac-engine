@@ -1,0 +1,232 @@
+# PCSX2 texture packs — feasibility and proposed design
+
+**Decision requested.** Preserve original indexed sources and the draw state, and resolve replacements by
+exact name at the renderer boundary. Both games reproduce most names in the local samples. Much of that
+coverage requires the right mip range. A filename match alone cannot tell us whether the player sees the
+image, or whether the replacement file decodes correctly.
+
+This study adds diagnostic tools only. Implementation awaits approval and the RAC3 world, Deadlocked
+renderer and near-floor changes on dev. No new runtime dependency, setting, image or pack is included.
+
+## Measurements
+
+The [census](../tools/pcsx2/README.md) compares normalized keys, including palette and format. The main
+comparison uses matching disc serials. It tries every contiguous range of stored, correctly sized levels.
+The three counts below are **distinct pack keys**. Each column excludes keys already found on its left.
+A lower start includes both single levels and chains beginning below level zero.
+
+| Game and disc | Pack files | Base alone | More with chain from base | More with lower start | All full-surface candidates |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| RAC1 SCUS-97199 | 11,412 DDS | 1,739 | 1,758 | 5,798 | **9,295 (81.45%)** |
+| RAC2 SCES-51607 | 5,345 PNG | 988 | 1,101 | 2,364 | **4,453 (83.31%)** |
+
+RAC1 includes 88 MRPTs (world, moby, flight, title and armor) plus the sky, billboard, particle and
+effect records from 19 extracted levels. RAC2 includes 177 MRPTs and 27 MRPS skies from a separate
+PAL export. A control on the usual US RAC2 data gave 4,452. On RAC1, comparing just MRPT files gave
+9,117 for US and 8,950 for PAL 2.00. The regional controls added no different matching names.
+
+### Where a match came from
+
+Here the unit is **one source record**, including repeats between levels. Base, chain and lower classify
+each record once, in that order. The four remaining columns explain misses. Pixels means an index
+stream hash exists somewhere but the complete key fails (different CLUT, bits or region). CLUT means
+only the palette is known. Neither means the pack contains neither component. Empty means no usable mip.
+A shared palette can cover many unrelated images. The last column counts distinct full keys found in
+each kind, including multiple mip ranges. The same key can occur in more than one kind.
+
+| RAC1 | Records | Base | Chain | Lower | Pixels | CLUT | Neither | Empty | Keys |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Terrain | 1,690 | 819 | 31 | 92 | 3 | 17 | 728 | 0 | 3,310 |
+| Ties | 2,671 | 1,199 | 228 | 350 | 5 | 18 | 871 | 0 | 5,380 |
+| Shrubs | 1,032 | 598 | 72 | 87 | 1 | 4 | 270 | 0 | 2,207 |
+| Mobys | 3,882 | 2,584 | 198 | 347 | 29 | 17 | 707 | 0 | 3,436 |
+| Armor | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 5 |
+| Billboards | 83 | 37 | 0 | 0 | 0 | 21 | 25 | 0 | 22 |
+| Sky | 102 | 61 | 0 | 0 | 1 | 0 | 40 | 0 | 39 |
+| Particles | 948 | 870 | 0 | 0 | 0 | 2 | 76 | 0 | 73 |
+| Effects including sheets | 1,057 | 616 | 0 | 0 | 19 | 28 | 394 | 0 | 46 |
+
+| RAC2 | Records | Base | Chain | Lower | Pixels | CLUT | Neither | Empty | Keys |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Terrain | 1,595 | 352 | 291 | 398 | 0 | 463 | 91 | 0 | 1,524 |
+| Ties | 2,606 | 499 | 491 | 667 | 2 | 639 | 308 | 0 | 2,293 |
+| Shrubs | 573 | 97 | 99 | 157 | 2 | 112 | 106 | 0 | 476 |
+| Mobys | 4,718 | 785 | 587 | 722 | 37 | 936 | 1,489 | 162 | 1,916 |
+| Armor | 35 | 0 | 0 | 0 | 0 | 7 | 28 | 0 | 0 |
+| Sky | 149 | 24 | 0 | 0 | 0 | 0 | 125 | 0 | 17 |
+| Particles | 2,336 | 713 | 0 | 0 | 7 | 162 | 1,454 | 0 | 38 |
+| Effects including sheets | 1,984 | 384 | 0 | 0 | 5 | 54 | 1,541 | 0 | 32 |
+
+The missing RAC2 mobys are six entries in each level with no local image. Armor PIF2 extraction keeps
+only the base in RAC2. No complete armor key matched. Check the original uploads, palette changes and
+extra mips before concluding that these pictures are absent from the pack. Other unknowns include
+content never dumped, pack selection, animated transfers and emulator settings. Filenames cannot
+distinguish these causes. A source may never be drawn. A class can also limit how many mips belong
+to it (`MeshBuilder::note`). The table is a search over possible names, not an instruction to substitute
+whichever one happens to match.
+
+The pack-side remainder before looking at regions and live GS data is disjoint by type.
+
+| Pack | T8 whole | T8 regions | T8H | CT32 whole | CT32 region |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| RAC1 | 1,839 | 178 | 83 | 16 | 1 |
+| RAC2 | 659 | 209 | 21 | 3 | 0 |
+
+### Original interface regions
+
+All indexed region names in these samples specify a 256×128 T8 source and a 17×17 or 25×17 window.
+The three RAC1 effect sheets and six distinct PAL RAC2 sheets allow an independent check. Searching
+all fully contained windows with the correct palette produced the following **additional** names.
+
+| Original data | 17×17 | 25×17 | All contained regions | Whole plus regions |
+| --- | ---: | ---: | ---: | ---: |
+| RAC1 US | 160 | 9 | 169 of 178 | **9,464 of 11,412 (82.93%)** |
+| RAC2 PAL | 100 | 9 | 109 of 209 | **4,562 of 5,345 (85.35%)** |
+| RAC2 US control | 71 | 5 | 76 of 209 | 4,528 of 5,345 (84.71%) |
+
+These totals describe reproducible names on disc, including possible mip ranges. A matching window
+does not establish the actual origin of a draw. Some regions may cross the sheet edge or use another
+palette. Check GS state at the draw instead of scanning windows during play. The separate RAC1 direct
+512×448 region resembles a screen-sized copy and remains unclassified. HD text and icons are excluded
+from the proposed feature even when an underlying sheet has a match.
+
+### Live samples
+
+The optional instrumentation logs single-level GS identities and T8 regions. Each cell below counts
+distinct matched names over distinct names seen by that probe. Native tables bypass the GS, so a lower
+count on the modern renderer is expected. These are small scripted samples, separate from the census.
+Both diagnostic builds use the games' original engine pin 934b780. Only names and aggregate statistics
+are needed for comparison.
+
+| Game and sample | GS path | Modern path |
+| --- | ---: | ---: |
+| RAC1 US, Veldin 660 frames | 25 / 46 | 4 / 5 |
+| RAC1 US, pause input 500 frames | 30 / 51 | 4 / 5 |
+| RAC1 US, title and menu 500 frames | 179 / 299 | 6 / 7 |
+| RAC2 US, level 1 and pause input 4,100 vsyncs | 89 / 1,713 | 90 / 923 |
+
+Across these six RAC1 runs 201 of 340 different names matched. Four were absent from the static
+comparison. No actual region hit was observed in those samples. The offline window test is useful even
+when a port emits different CLAMP state or handles a draw itself.
+Of 139 misses, 136 were whole T8 and three CT32. For 124 misses, an offline record at that same
+starting level has a longer chain that matches. The trace cannot confirm which chain PCSX2 would use.
+
+RAC2 used the US executable and the PAL pack. Both paths ran `rac2-boot` with `RAC2_WARP=1` and
+the contents of `tools/test/pad_pause_map.txt` as `RAC2_PAD_SCRIPT`. Together they matched **90 of
+1,843** distinct names. These included 72 whole T8 and 18 of 68 regions. Three whole names were
+additional to the US offline result. Those three and one region were additional to the PAL result.
+Of the other names, 1,689 were whole T8, 50 regions, 12 T8H and two CT32. Of the 1,689, only eight
+shared a pixel hash with the pack and 1,492 were 128×128 or 64×64. Just 38 misses had a matching
+longer chain in the US tables at the same starting level. The rest need further investigation.
+In particular, record the effective mip selection, upload history and active CLUT on the same draws
+before interpreting the much higher offline coverage as replacement coverage. Counts include transient
+GS decodes and omit native draws that never need one. Neither metric measures screen area.
+
+## Format findings
+
+Read against PCSX2 revision `1ea747fccc0cda0cf609b26b0ece8639674e0eee`. The prototype uses the
+engine's own address layout and readers and the system xxHash library. It contains no PCSX2 code.
+
+* [Names and scanning](https://github.com/PCSX2/pcsx2/blob/1ea747fccc0cda0cf609b26b0ece8639674e0eee/pcsx2/GS/Renderers/HW/GSTextureReplacements.cpp).
+  Hashes are unsigned hex without required leading zeros. Order is texture, optional palette, optional
+  `rWxH` (decimal), eight hex digits of flags, separated by hyphens. Older `r<hex>` encodes signed
+  16-bit min X, exclusive max X, min Y, exclusive max Y, low to high. Subtract the bounds. A zero
+  extent means the corresponding axis was unrestricted. Ignore retired TCC bit 14. Bits 0–5 are PSM,
+  6–9 TW and 10–13 TH (log2 dimensions). Bits 15–22, 23 and 24–31 are TA0, AEM and TA1. Keep TEXA
+  bits only for non-paletted formats with a nonzero GS format class. A dump's `-mipN` suffix does not
+  provide a separate replacement key.
+* [Source hash](https://github.com/PCSX2/pcsx2/blob/1ea747fccc0cda0cf609b26b0ece8639674e0eee/pcsx2/GS/Renderers/HW/GSTextureCache.cpp#L9278-L9441).
+  Use one unseeded XXH3-64 stream. Feed the effective base then successive selected mips, without
+  headers, alignment, palette bytes or intermediary digests. The effective base can itself be a mip.
+  Walk the covering block rectangle left to right then top to bottom. For each block read its 256
+  bytes in GS storage order, with address computed from TBP, TBW and PSM. No gaps between blocks.
+  Common full-mask blocks are CT32 8×8, T8 16×16, T4 32×16. A flat row dump, whole physical pages and
+  the final RGBA buffer all generally produce different hashes.
+* [Format masks](https://github.com/PCSX2/pcsx2/blob/1ea747fccc0cda0cf609b26b0ece8639674e0eee/pcsx2/GS/GSLocalMemory.cpp).
+  Use expanded rows when either dimension is smaller than a block, the format mask is partial
+  (including CT16, CT24 and high-byte indices), max X is positive or min Y is positive. Hash one byte
+  per palette index including unpacked T4, or four bytes per direct pixel after GS expansion. Skip
+  pitch padding. A Y-only crop starting at zero can still use whole blocks. In the pinned source,
+  the expanded-row start adds the horizontal inset in **bytes** even for direct colour. Test this
+  quirk separately for unaligned direct regions. The diagnostic only attempts T8 regions.
+* [Regions](https://github.com/PCSX2/pcsx2/blob/1ea747fccc0cda0cf609b26b0ece8639674e0eee/pcsx2/GS/Renderers/HW/GSTextureCache.cpp#L9169-L9255).
+  Per axis, region clamp uses inclusive endpoints when ordered and narrower than the nominal size
+  or extending beyond it. Region repeat with nonzero mask spans from FIX to (MASK OR FIX) inclusive
+  if narrower, or equal with nonzero FIX. For each mip shift the origin and extent separately, keeping
+  active axes at least one pixel. The name encodes extents only. Origin determines bytes and UV mapping.
+* [Palette](https://github.com/PCSX2/pcsx2/blob/1ea747fccc0cda0cf609b26b0ece8639674e0eee/pcsx2/GS/GSClut.cpp).
+  Independently hash all 16 or 256 active expanded RGBA words in index order, little-endian, including
+  unused entries. Keep GS alpha. For the common T8 CSM1 CT32 upload swap palette index bits 3 and 4
+  once. A T4 palette uses its 16 selected entries. A T8 CT32 CSA offset advances groups of 16, clamping
+  the group to 15. CSM2 addresses come from TEXCLUT. Respect CLD and the current CLUT contents.
+  For 16-bit colours shift each five-bit channel left three, choose TA1 for the high bit and TA0
+  otherwise, clearing alpha for a zero word with AEM. CT24 uses TA0 with the same black exception.
+  A palette hash is part of an indexed match. A palette-free probe is insufficient to select artwork.
+* [Loaders](https://github.com/PCSX2/pcsx2/blob/1ea747fccc0cda0cf609b26b0ece8639674e0eee/pcsx2/GS/Renderers/HW/GSTextureReplacementLoaders.cpp).
+  PNG and DDS only, extension case-insensitive. DDS accepts DXT1, DXT2/3, DXT4/5, DX10 UNORM
+  71/74/77/98 (BC1/2/3/7), plus A8R8G8B8, X8R8G8B8, A8B8G8R8, X8B8G8R8 and R8G8B8.
+  Respect row pitch and embedded mip sizes including small compressed blocks. Preserve supplied
+  alpha. Opaque RGB PNG gets 0x80. RAC1's native PNG mod conversion would rescale alpha again.
+
+## Proposed implementation after approval
+
+1. **Discovery and choices.** Add a data-only pack provider to `rac::mods`. Inspect the immediate mods
+   entries and recognized wrappers. Accept `mods/textures/<serial>/replacements`, `mods/<serial>/replacements`,
+   either form under a named pack folder, and `<serial>.zip` at the corresponding roots. Match components
+   case-insensitively without renaming them. Scan subdirectories of replacements and archive entry
+   basenames. Treat one folder or archive as one pack with a stable relative-path ID, including serial
+   where a wrapper contains several. Leave native `mod.json` metadata and code checks intact. Suppress
+   duplicate wrapper rows. Skip the native texture cook and its build check for this layout. A zip has no
+   build directory. Never extract it to disk.
+2. **Policy.** One initially off row per recognized pack using the existing Mods page, choices file and
+   restart semantics. RAC1 needs the same provider in its own list. Respect safe mode and the game's
+   mods-off switch. Prefer the active disc serial. Offer other verified serials of the same game as
+   explicitly labelled opt-ins with exact-key matching only. This matters for US RAC2 with a PAL pack.
+   Do not guess game identity from a similar serial. With no enabled pack, stop after discovery. No
+   pack index, texture hashing, jobs, GPU allocation or changes to the normal hot path.
+3. **Identity.** A proposed engine texture-pack module owns normalized keys, source adapters, the filename
+   index and asynchronous requests. Keep two inputs, an original indexed view with mip spans, and a
+   coherent GS snapshot with TEX0, TEXA, CLAMP, TEX1, MIPTBP, CLUT and selected LODs. Capture before
+   palette correction, decoded content deduplication, atlas packing or mod overrides. Filter on indexed
+   format and size before hashing. Compute keys once per original asset or changed GS generation. Cache
+   by source, effective mip range, palette generation and crop. Never access live VRAM on a worker.
+   Do not hash a renderer-generated mip. Prefer the observed draw range, then a proven same-base
+   standalone key when the pack was dumped without mipmapping. Never promote a lower mip or reuse a
+   pixel-only match. Ambiguous source mappings keep the original.
+4. **Conflict resolution.** Exclude HD fonts, icons, host art, explicit skins and GPU feedback sources
+   before lookup. For eligible originals walk active mods in the existing order, highest priority then
+   ascending folder or stable pack ID. Within a mod prefer the explicit native override, then the exact
+   pack key. Preserve whole-table overrides as a unit at that mod's priority. For a pack with duplicates,
+   choose a valid DDS with embedded mips first, then other DDS, then PNG, then lexical path. Report
+   collisions once. A failed candidate falls through to the next valid source. Apply generated detail
+   layers only when no explicit artwork won. Never process replacement art as fresh input.
+5. **Draw correctly.** Keep logical dimensions for UVs, wrapping, glyph bearings and GS LOD. Bind
+   replacement storage separately. Plan native array groups by resolved dimensions and format before
+   `MeshBuilder::arrange`, or bind a stand-alone image per changed run. Do not inflate every layer to
+   the largest replacement. Update opacity, shadow masks and descriptors together at a frame boundary.
+   The original remains resident until the replacement is ready. Keep original GS memory and readbacks
+   unchanged. A blended or animated image can only match its exact current frame and palette. Replace
+   separately identified ingredients before composition when possible. For an atlas use the matched
+   region on the corresponding draw with its own UV transform. Leave unknown crops, synthetic missing
+   levels, procedural surfaces, rendered reflections and video alone.
+6. **Loading and memory.** Index names and archive metadata first. On this machine one Python directory
+   pass took about 50 ms for the DDS pack and 26 ms for PNG. Opening every header added about 1.95 s
+   and 1.14 s respectively. These are single observations, not game loading benchmarks. Both packs
+   reached 4096 on the longest side. Of the 11,412 DDS files, 11,411 are BC7 and one DXT5, all reporting
+   a single level. Preserve supported BC formats, read embedded mips when present, and budget for mip
+   generation or a fallback decode when absent. A 4096² RGBA8 image costs 64 MiB base or 85.3 MiB
+   with a complete chain. BC3/BC7 take 16/21.3 MiB and BC1 8/10.7 MiB. Twelve full RGBA chains alone
+   take about 1 GiB. Never preload a whole pack.
+7. **Suggested initial limits to measure.** Request visible keys first, then upcoming level assets, on
+   bounded workers. Start with a GPU cache capped at the smaller of 512 MiB and a quarter of available
+   device budget, a 128 MiB CPU staging cap and a soft 8 MiB upload allowance per frame. Split larger
+   uploads across frames. Account for simultaneous CPU and GPU copies, mip scratch and pending frees.
+   Evict least recently used unpinned images after GPU fences. Reject impossible dimensions, truncated
+   streams, invalid pitch, excessive decompression, traversal and corrupt entries. Rate-limit logs and
+   remember failed paths for the run. Missing files must never block play.
+
+Start with an engine-only opt-in implementation, then integrate and verify one game at a time. Compare
+fixed-frame pictures with no pack, disabled pack, a matching pack and conflicting or damaged packs.
+Include original and HD menus, HUD, a character, a distant object, animated effects and each GS fallback.
+Measure cold and warm level loads, frame spikes, resident bytes and evictions under pressure before
+choosing defaults. The game-specific source maps are in each game's `docs/pcsx2-packs.md`.
