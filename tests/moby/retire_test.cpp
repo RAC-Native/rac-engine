@@ -1,12 +1,11 @@
+#include "cases.h"
 #include <rac/moby/layout.h>
 #include <rac/moby/lifetime.h>
-#include <rac/ps2/ee_interpreter.h>
 
 #include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <string>
 #include <vector>
 
@@ -37,7 +36,7 @@ struct Boundary {
     template <class G> void move_grid(moby::Moby<G> m, uint32_t rect, uint32_t) { events.push_back({3, m.address(), rect}); }
 };
 
-template <class G> int compare(EeInterpreter& ee, uint32_t entry, uint32_t grid, uint32_t frame) {
+template <class G> int compare(EeInterpreter& ee, Fingerprint* hash, uint32_t entry, uint32_t grid, uint32_t frame) {
     const moby::Moby<G> m(object);
     const moby::ObjectPool pool{G::kMobysPtr + 4, frame};
     uint64_t seed = 873;
@@ -78,6 +77,11 @@ template <class G> int compare(EeInterpreter& ee, uint32_t entry, uint32_t grid,
         ee.cpu().gpr[31].hi = word();
         const uint64_t s0 = ee.cpu().gpr[16].lo, hi = ee.cpu().gpr[31].hi;
         ee_write<uint64_t>(stack - 8, 0x1234);
+        if (hash) {
+            hash->add(output, uint32_t(native.events.size()));
+            for (const auto& event : native.events) hash->add(event.kind, event.a, event.b);
+            continue;
+        }
         if (!ee.call(entry, {object}))
             return std::fprintf(stderr, "%s\n", ee.error().c_str()), 2;
         const auto ra = ee.cpu().gpr[31].lo;
@@ -90,10 +94,23 @@ template <class G> int compare(EeInterpreter& ee, uint32_t entry, uint32_t grid,
                              original.events.size(), output[0x30], ee_read<uint8_t>(object + 0x20));
         }
     }
-    std::printf("%06x: %d of 4096 differ\n", entry, bad);
+    if (!hash) std::printf("%06x: %d of 4096 differ\n", entry, bad);
     return bad != 0;
 }
 } // namespace
+static int exercise(EeInterpreter& ee, int g, Fingerprint* hash) {
+    switch (g) {
+    case 1:
+        return compare<moby::Rac1>(ee, hash, 0x24eb68, 0x250b20, 0x15f5cc);
+    case 2:
+        return compare<moby::Rac2>(ee, hash, 0x306250, 0x308658, 0x1b2088);
+    case 3:
+        return compare<moby::Rac3>(ee, hash, 0x436220, 0x439330, 0x1dfbc0);
+    default:
+        return 2;
+    }
+}
+
 int main(int argc, char** argv) {
     init_memory();
     if (argc == 1) {
@@ -101,24 +118,8 @@ int main(int argc, char** argv) {
         ee_write<uint32_t>(object + 0x100, object);
         ee_write<uint32_t>(object + 0x104, 44);
         moby::moby_retire(moby::Moby<moby::Rac2>(object), {object + 0x100, object + 0x104}, native);
-        return ee_read<uint32_t>(object + 0xa0) != 46 || ee_read<uint8_t>(object + 0x20) != 0xfe;
+        if (ee_read<uint32_t>(object + 0xa0) != 46 || ee_read<uint8_t>(object + 0x20) != 0xfe) return 1;
     }
-    if (argc != 3)
-        return 2;
-    std::ifstream f(argv[2], std::ios::binary);
-    std::vector<char> image((std::istreambuf_iterator<char>(f)), {});
-    if (image.empty() || image.size() > object - 0x100000)
-        return 2;
-    std::memcpy(ee_ram_ptr(0x100000), image.data(), image.size());
-    EeInterpreter ee;
-    switch (std::atoi(argv[1])) {
-    case 1:
-        return compare<moby::Rac1>(ee, 0x24eb68, 0x250b20, 0x15f5cc);
-    case 2:
-        return compare<moby::Rac2>(ee, 0x306250, 0x308658, 0x1b2088);
-    case 3:
-        return compare<moby::Rac3>(ee, 0x436220, 0x439330, 0x1dfbc0);
-    default:
-        return 2;
-    }
+    constexpr uint64_t expected[] = {0x3870110bb1982930, 0x70848f40b4ddbc7e, 0x3c3368b8453c9b42};
+    return run_cases(argc, argv, expected, exercise);
 }

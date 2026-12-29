@@ -1,12 +1,11 @@
+#include "cases.h"
 #include <rac/moby/layout.h>
 #include <rac/moby/spawn.h>
-#include <rac/ps2/ee_interpreter.h>
 
 #include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <string>
 #include <vector>
 
@@ -43,7 +42,7 @@ struct Calls {
 struct Sites {
     uint32_t count, spawn, init, report, gp;
 };
-template <class G> int compare(EeInterpreter& ee, Sites addr, moby::SpawnPool pool) {
+template <class G> int compare(EeInterpreter& ee, Fingerprint* hash, Sites addr, moby::SpawnPool pool) {
     uint64_t seed = 793;
     auto word = [&]() -> uint32_t { return (seed = seed * 6364136223846793005ull + 1) >> 32; };
     int bad[2] = {};
@@ -98,6 +97,10 @@ template <class G> int compare(EeInterpreter& ee, Sites addr, moby::SpawnPool po
                 ee.cpu().gpr[r].lo = word();
                 ee.cpu().gpr[r].hi = word();
             }
+            if (hash) {
+                hash->add(result, available, output, native.reserved, native.init_at, native.kind, native.next, native.logged);
+                continue;
+            }
             if (!ee.call(spawn ? addr.spawn : addr.count, {kind, size}, addr.gp))
                 return std::fprintf(stderr, "%s\n", ee.error().c_str()), 2;
             constexpr unsigned width = G::kValidateClassId ? 8 : 16, saves = G::kFixedBytes ? 2 : 6;
@@ -116,10 +119,26 @@ template <class G> int compare(EeInterpreter& ee, Sites addr, moby::SpawnPool po
             }
         }
     }
-    std::printf("%06x: %d of 4096 differ\n%06x: %d of 4096 differ\n", addr.count, bad[0], addr.spawn, bad[1]);
+    if (!hash) std::printf("%06x: %d of 4096 differ\n%06x: %d of 4096 differ\n", addr.count, bad[0], addr.spawn, bad[1]);
     return bad[0] || bad[1];
 }
 } // namespace
+static int exercise(EeInterpreter& ee, int g, Fingerprint* hash) {
+    switch (g) {
+    case 1:
+        return compare<moby::Rac1>(ee, hash, {0x24e7a8, 0x24e838, 0x24e930, 0x1eb078, 0x166c00},
+                                   {{0x15ffdc, 0x15f5cc}, 0x15ffe0, 0x15ffbc, 0x15ffe8});
+    case 2:
+        return compare<moby::Rac2>(ee, hash, {0x305e58, 0x305ee8, 0x305fe0, 0x2a6cf0, 0x1aeff0},
+                                   {{0x1b2560, 0x1b2088}, 0x1b2564, 0x1b2480, 0x1b256c});
+    case 3:
+        return compare<moby::Rac3>(ee, hash, {0x435de0, 0x435e70, 0x435f98, 0x4388a8, 0x1dc8b0},
+                                   {{0x1e00a0, 0x1dfbc0}, 0x1e00a4, 0x1dffc0, 0});
+    default:
+        return 2;
+    }
+}
+
 int main(int argc, char** argv) {
     init_memory();
     if (argc == 1) {
@@ -132,27 +151,8 @@ int main(int argc, char** argv) {
         moby::moby_free_slots_count<moby::Rac2>(pool);
         if (ee_read<uint32_t>(pool.available) != 1)
             return 1;
-        return moby::moby_spawn<moby::Rac2>(1, 0, pool, native) != object + 0x100 || ee_read<uint32_t>(pool.available) != 0;
+        if (moby::moby_spawn<moby::Rac2>(1, 0, pool, native) != object + 0x100 || ee_read<uint32_t>(pool.available) != 0) return 1;
     }
-    if (argc != 3)
-        return 2;
-    std::ifstream f(argv[2], std::ios::binary);
-    std::vector<char> image((std::istreambuf_iterator<char>(f)), {});
-    if (image.empty() || image.size() > object - 0x100000)
-        return 2;
-    std::memcpy(ee_ram_ptr(0x100000), image.data(), image.size());
-    EeInterpreter ee;
-    switch (std::atoi(argv[1])) {
-    case 1:
-        return compare<moby::Rac1>(ee, {0x24e7a8, 0x24e838, 0x24e930, 0x1eb078, 0x166c00},
-                                   {{0x15ffdc, 0x15f5cc}, 0x15ffe0, 0x15ffbc, 0x15ffe8});
-    case 2:
-        return compare<moby::Rac2>(ee, {0x305e58, 0x305ee8, 0x305fe0, 0x2a6cf0, 0x1aeff0},
-                                   {{0x1b2560, 0x1b2088}, 0x1b2564, 0x1b2480, 0x1b256c});
-    case 3:
-        return compare<moby::Rac3>(ee, {0x435de0, 0x435e70, 0x435f98, 0x4388a8, 0x1dc8b0},
-                                   {{0x1e00a0, 0x1dfbc0}, 0x1e00a4, 0x1dffc0, 0});
-    default:
-        return 2;
-    }
+    constexpr uint64_t expected[] = {0x32d4f1073a80d7f3, 0xcedaeef4715eb8fa, 0xa26540736e81038b};
+    return run_cases(argc, argv, expected, exercise);
 }

@@ -1,16 +1,15 @@
+#include "cases.h"
 #include <rac/moby/matrices.h>
 #include <rac/moby/blend.h>
 #include <rac/moby/capture.h>
 #include <rac/moby/layout.h>
 #include <rac/moby/masked.h>
-#include <rac/ps2/ee_interpreter.h>
 #include <rac/ps2/ps2_fpu.h>
 
 #include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <string>
 #include <vector>
 
@@ -62,6 +61,10 @@ constexpr uint32_t object = 0x1800000, cls = object + 0x200,
 constexpr uint32_t bind = object + 0x400, frame1 = object + 0x1000,
                    frame2 = frame1 + 0x1000;
 constexpr uint32_t layers = object + 0x3000, overrides = object + 0x4000;
+// A layer or override can be linked before its joint is assigned. Both
+// zero and a valid RAM address below the matrices have real EE storage.
+// The first record beyond the array is still in the scratchpad.
+constexpr uint32_t loose = object + 0x9000;
 struct Inputs {
   uint64_t seed = 8543;
   uint32_t word() { return (seed = seed * 6364136223846793005ull + 1) >> 32; }
@@ -80,6 +83,16 @@ struct Inputs {
       unsigned start = word() % n;
       for (unsigned j = 0; j < count; ++j, p += 8)
         ee_write<uint8_t>(p + 6, (start + j) % n);
+    }
+  }
+
+  uint32_t joint(unsigned i, unsigned n) {
+    const auto index = word() % n;
+    switch (i % 13) {
+    case 0: return 0;
+    case 1: return loose;
+    case 2: return kSpr + n * 64;
+    default: return kSpr + index * 64;
     }
   }
 
@@ -125,10 +138,10 @@ struct Inputs {
         for (unsigned q = 0; q < 11; ++q)
           ee_write(r + 48 * k + q * 4, 2 * weight() - 1);
         ee_write(r + 48 * k + 28, (i & 1) ? 0u : word());
-        ee_write(r + 48 * k + 44, kSpr + word() % n * 64);
+        ee_write(r + 48 * k + 44, joint(i + j + k, n));
       }
       ee_write<uint8_t>(o + 3, (i + j) % 2);
-      ee_write(o + 4, kSpr + word() % n * 64);
+      ee_write(o + 4, joint(i + j, n));
       ee_write(o + 8, j == 0 && (i & 32) ? o + 64 : 0u);
       ee_write(o + 12, weight());
       for (unsigned k = 0; k < 12; ++k)
@@ -145,11 +158,22 @@ struct Inputs {
 struct Memory {
   std::array<uint8_t, 0x4000> spr;
   std::array<uint8_t, 0x820> dma;
+  std::array<uint8_t, 64> zero, below;
+  Memory() {
+    zero.fill(0x3e);
+    below.fill(0x3f);
+  }
+  bool operator==(const Memory&) const = default;
+  void append(Fingerprint &hash) const { hash.add(spr, dma, zero, below); }
   void read(uint32_t tags) {
+    std::memcpy(zero.data(), ee_ram_ptr(0), zero.size());
+    std::memcpy(below.data(), ee_ram_ptr(loose), below.size());
     std::memcpy(spr.data(), ee_ram_ptr(kSpr), spr.size());
     std::memcpy(dma.data(), ee_ram_ptr(tags - 16), dma.size());
   }
   void write(uint32_t tags) const {
+    std::memcpy(ee_ram_ptr(0), zero.data(), zero.size());
+    std::memcpy(ee_ram_ptr(loose), below.data(), below.size());
     std::memcpy(ee_ram_ptr(kSpr), spr.data(), spr.size());
     std::memcpy(ee_ram_ptr(tags - 16), dma.data(), dma.size());
   }
@@ -172,7 +196,7 @@ struct ChainTransfer {
 };
 
 template <class G>
-int compare(EeInterpreter &ee, uint32_t entry, uint32_t tags,
+int compare(EeInterpreter &ee, Fingerprint *hash, uint32_t entry, uint32_t tags,
             bool local = false, bool capture = false) {
   Inputs gen;
   Memory before, actual, expected;
@@ -208,14 +232,18 @@ int compare(EeInterpreter &ee, uint32_t entry, uint32_t tags,
       moby::moby_pose_matrices_masked(moby::Moby<G>(object), mask, tags,
                                       ChainTransfer{});
       expected.read(slot);
-      if (expected.spr != actual.spr || expected.dma != actual.dma)
+      if (expected != actual)
         return std::fprintf(stderr, "case %d DMA chain differs\n", i), 1;
       before.write(slot);
+    }
+    if (hash) {
+      actual.append(*hash);
+      continue;
     }
     if (!ee.call(entry, {object, capture ? flags : mask}))
       return std::fprintf(stderr, "%s\n", ee.error().c_str()), 2;
     expected.read(slot);
-    if (actual.spr != expected.spr || actual.dma != expected.dma) {
+    if (actual != expected) {
       if (++bad <= 4) {
         for (unsigned j = 0; j < actual.spr.size(); ++j)
           if (actual.spr[j] != expected.spr[j]) {
@@ -223,18 +251,21 @@ int compare(EeInterpreter &ee, uint32_t entry, uint32_t tags,
                          j, actual.spr[j], expected.spr[j]);
             break;
           }
+        if (actual.zero != expected.zero || actual.below != expected.below)
+          std::fprintf(stderr, "case %d loose joint differs (zero %d, below %d)\n",
+                       i, actual.zero != expected.zero, actual.below != expected.below);
         if (actual.dma != expected.dma)
           std::fprintf(stderr, "case %d DMA output differs\n", i);
       }
     }
   }
-  std::printf("%06x: %d of 4096 differ\n", entry, bad);
+  if (!hash) std::printf("%06x: %d of 4096 differ\n", entry, bad);
   return bad != 0;
 }
 } // namespace
 
 namespace {
-int compare_blend(EeInterpreter &ee, uint32_t entry, bool discard = false) {
+int compare_blend(EeInterpreter &ee, Fingerprint *hash, uint32_t entry, bool discard = false) {
   Inputs gen;
   Memory before, actual, expected;
   int bad = 0;
@@ -265,30 +296,37 @@ int compare_blend(EeInterpreter &ee, uint32_t entry, bool discard = false) {
         });
     actual.read(slot);
     before.write(slot);
+    if (hash) {
+      actual.append(*hash);
+      continue;
+    }
     g_stores = 0;
     if (!ee.call(entry, {object}))
       return std::fprintf(stderr, "%s\n", ee.error().c_str()), 2;
     if (g_stores != unsigned(!discard))
       return std::fprintf(stderr, "case %d DMA count differs\n",i),1;
     expected.read(slot);
-    if (actual.spr != expected.spr || actual.dma != expected.dma) {
+    if (actual != expected) {
       if (++bad < 5) {
         for (size_t j = 0; j < actual.spr.size(); ++j)
           if (actual.spr[j] != expected.spr[j]) {
             std::fprintf(stderr, "case %d SPR+%zx differs\n", i, j);
             break;
           }
+        if (actual.zero != expected.zero || actual.below != expected.below)
+          std::fprintf(stderr, "case %d loose joint differs (zero %d, below %d)\n",
+                       i, actual.zero != expected.zero, actual.below != expected.below);
         if (actual.dma != expected.dma)
           std::fprintf(stderr, "case %d destination differs\n", i);
       }
     }
   }
-  std::printf("%06x: %d of 4096 differ\n", entry, bad);
+  if (!hash) std::printf("%06x: %d of 4096 differ\n", entry, bad);
   return bad != 0;
 }
 } // namespace
 namespace {
-template <class G> int compare_matrices(EeInterpreter &ee, uint32_t entry) {
+template <class G> int compare_matrices(EeInterpreter &ee, Fingerprint *hash, uint32_t entry) {
   Inputs gen;
   Memory before, actual, expected;
   int bad = 0;
@@ -306,8 +344,10 @@ template <class G> int compare_matrices(EeInterpreter &ee, uint32_t entry) {
       b = gen.word();
     before.write(slot);
     uint64_t saved[4]{};
-    for (auto &word : saved)
-      word = (uint64_t(gen.word()) << 32) | gen.word();
+    for (auto &word : saved) {
+      const uint64_t high = gen.word();
+      word = (high << 32) | gen.word();
+    }
     ee.cpu().gpr[24].lo = saved[0];
     ee.cpu().gpr[24].hi = saved[1];
     ee.cpu().gpr[25].lo = saved[2];
@@ -317,10 +357,15 @@ template <class G> int compare_matrices(EeInterpreter &ee, uint32_t entry) {
         [](uint32_t off, uint32_t from, uint32_t n) { to_spr(from, n, off); });
     actual.read(slot);
     before.write(slot);
+    if (hash) {
+      actual.append(*hash);
+      hash->add(next);
+      continue;
+    }
     if (!ee.call(entry, {object, n, uint32_t(out)}))
       return std::fprintf(stderr, "%s\n", ee.error().c_str()), 2;
     expected.read(slot);
-    if (actual.spr != expected.spr || actual.dma != expected.dma ||
+    if (actual != expected ||
         next != ee.cpu().r32(7)) {
       if (++bad < 5) {
         for (size_t j = 0; j < actual.spr.size(); ++j)
@@ -329,6 +374,9 @@ template <class G> int compare_matrices(EeInterpreter &ee, uint32_t entry) {
                          actual.spr[j], expected.spr[j]);
             break;
           }
+        if (actual.zero != expected.zero || actual.below != expected.below)
+          std::fprintf(stderr, "case %d loose joint differs (zero %d, below %d)\n",
+                       i, actual.zero != expected.zero, actual.below != expected.below);
         if (actual.dma != expected.dma)
           std::fprintf(stderr, "case %d destination differs\n", i);
         if (next != ee.cpu().r32(7))
@@ -337,88 +385,51 @@ template <class G> int compare_matrices(EeInterpreter &ee, uint32_t entry) {
       }
     }
   }
-  std::printf("%06x: %d of 4096 differ\n", entry, bad);
+  if (!hash) std::printf("%06x: %d of 4096 differ\n", entry, bad);
   return bad != 0;
 }
 } // namespace
+struct Sites {
+  uint32_t masked, tags, eval, capture, slots, blend, matrices;
+};
+
+template <class G>
+int exercise(EeInterpreter &ee, Fingerprint *hash, const std::string &mode, Sites s) {
+  if (hash || mode == "masked")
+    if (int rc = compare<G>(ee, hash, s.masked, s.tags)) return rc;
+  if (hash || mode == "eval")
+    if (int rc = compare<G>(ee, hash, s.eval, s.tags, true)) return rc;
+  if (hash || mode == "capture")
+    if (int rc = compare<G>(ee, hash, s.capture, s.slots, true, true)) return rc;
+  if (hash || mode == "blend") {
+    if (int rc = compare_blend(ee, hash, s.blend)) return rc;
+    if constexpr (G::kGame == 3)
+      if (int rc = compare_blend(ee, hash, s.blend, true)) return rc;
+  }
+  if (hash || mode == "matrices")
+    return compare_matrices<G>(ee, hash, s.matrices);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   init_memory();
+  g_ee_null_is_ram = true;
   ps2fpu::enter_ee_rounding();
-  if (argc == 1) {
-    Inputs gen;
-    gen.make(1, object + moby::Rac2::kAnim);
-    moby::moby_pose_matrices_masked(
-        moby::Moby<moby::Rac2>(object), mask, object + 0x5000,
-        [](uint32_t off, uint32_t from, uint32_t n) { to_spr(from, n, off); });
-    return ee_read<uint32_t>(object + 0x5004) != bind;
-  }
-  if (argc != 3 && argc != 4)
+  const std::string mode = argc == 4 ? argv[3] : "masked";
+  if (mode != "masked" && mode != "eval" && mode != "capture" &&
+      mode != "blend" && mode != "matrices")
     return 2;
-  std::ifstream f(argv[2], std::ios::binary);
-  std::vector<char> image((std::istreambuf_iterator<char>(f)), {});
-  if (image.empty() || image.size() > object - 0x100000)
-    return 2;
-  std::memcpy(ee_ram_ptr(0x100000), image.data(), image.size());
-  EeInterpreter ee;
-  if (argc == 4 && std::string(argv[3]) == "blend") {
-    switch (std::atoi(argv[1])) {
-    case 1:
-      return compare_blend(ee, 0x252990);
-    case 2:
-      return compare_blend(ee, 0x30ab00);
-    case 3:
-      if (int rc = compare_blend(ee, 0x43b7d0)) return rc;
-      return compare_blend(ee, 0x43b7d0, true);
-    default:
-      return 2;
+  constexpr uint64_t expected[] = {0x97d086821a9dc234, 0x97d086821a9dc234, 0x0e2aacadf273ff32};
+  auto run = [&](EeInterpreter &ee, int game, Fingerprint *hash) {
+    switch (game) {
+    case 1: return exercise<moby::Rac1>(ee, hash, mode,
+        {0x254108, 0x196f00, 0x254b58, 0x251ce8, 0x18ecc0, 0x252990, 0x2531e0});
+    case 2: return exercise<moby::Rac2>(ee, hash, mode,
+        {0x30c2c0, 0x1da1c0, 0x30cd20, 0x309e40, 0x1d1fc0, 0x30ab00, 0x30b358});
+    case 3: return exercise<moby::Rac3>(ee, hash, mode,
+        {0x43cf90, 0x1fcdc0, 0x43d9d8, 0x43aaf8, 0x1f4bc0, 0x43b7d0, 0x43c028});
+    default: return 2;
     }
-  }
-  if (argc == 4 && std::string(argv[3]) == "matrices") {
-    switch (std::atoi(argv[1])) {
-    case 1:
-      return compare_matrices<moby::Rac1>(ee, 0x2531e0);
-    case 2:
-      return compare_matrices<moby::Rac2>(ee, 0x30b358);
-    case 3:
-      return compare_matrices<moby::Rac3>(ee, 0x43c028);
-    default:
-      return 2;
-    }
-  }
-  if (argc == 4) {
-    if (std::string(argv[3]) == "capture") {
-      switch (std::atoi(argv[1])) {
-      case 1:
-        return compare<moby::Rac1>(ee, 0x251ce8, 0x18ecc0, true, true);
-      case 2:
-        return compare<moby::Rac2>(ee, 0x309e40, 0x1d1fc0, true, true);
-      case 3:
-        return compare<moby::Rac3>(ee, 0x43aaf8, 0x1f4bc0, true, true);
-      default:
-        return 2;
-      }
-    }
-    if (std::string(argv[3]) != "eval")
-      return 2;
-    switch (std::atoi(argv[1])) {
-    case 1:
-      return compare<moby::Rac1>(ee, 0x254b58, 0x196f00, true);
-    case 2:
-      return compare<moby::Rac2>(ee, 0x30cd20, 0x1da1c0, true);
-    case 3:
-      return compare<moby::Rac3>(ee, 0x43d9d8, 0x1fcdc0, true);
-    default:
-      return 2;
-    }
-  }
-  switch (std::atoi(argv[1])) {
-  case 1:
-    return compare<moby::Rac1>(ee, 0x254108, 0x196f00);
-  case 2:
-    return compare<moby::Rac2>(ee, 0x30c2c0, 0x1da1c0);
-  case 3:
-    return compare<moby::Rac3>(ee, 0x43cf90, 0x1fcdc0);
-  default:
-    return 2;
-  }
+  };
+  return run_cases(argc == 4 ? 3 : argc, argv, expected, run);
 }
