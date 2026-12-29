@@ -32,7 +32,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     message(FATAL_ERROR "rac-engine is added by a game (add_subdirectory(engine)), not configured on its own: see docs/DESIGN.md section 4.")
 endif()
 
-project(rac-engine VERSION 0.1.24 LANGUAGES CXX)
+project(rac-engine VERSION 0.1.27 LANGUAGES CXX)
 
 # The engine's release (CHANGELOG.md; the git tag v<version> on dev). A game pins the submodule to such a tag and may set
 # RAC_GAME_ENGINE_VERSION to the version it was pinned to: rac_engine_check_game() stops the configure when they differ, so a
@@ -116,7 +116,7 @@ set(RAC_ENGINE_NEEDS_math ps2)
 set(RAC_ENGINE_NEEDS_anim ps2 math)
 set(RAC_ENGINE_NEEDS_collision ps2 math)
 set(RAC_ENGINE_NEEDS_moby ps2 math)
-set(RAC_ENGINE_NEEDS_gs_gpu gs)
+set(RAC_ENGINE_NEEDS_gs_gpu gs look)  # (look: the occlusion's modes and tuning, rac/look/params.h)
 if(RAC_KNOB_GS_GPU_PROFILER)  # (src/rac/gs_gpu/CMakeLists.txt)
     list(APPEND RAC_ENGINE_NEEDS_gs_gpu profiler)
 endif()

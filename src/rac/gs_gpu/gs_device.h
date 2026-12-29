@@ -57,6 +57,9 @@ constexpr std::uint32_t kGsPipeEarlyZ = 1u << 22;  // gs_early.frag: the depth t
 constexpr std::uint32_t kGsPipeInst = 1u << 24;    // (with kGsPipeTie and kGsPipeMrp; caps().instanced) mrp_tie_inst.vert: draw_instanced's
                                                    // two bindings, the vertices' refs (one word each) and the instances' records (one word each)
 constexpr std::uint32_t kGsPipeSimple = 1u << 23;  // gs_simple.frag (with kGsPipeEarlyZ gs_simple_early.frag): the MRP's 3D, a texture of its own
+// (caps().ao_marks) a moby's pixels marked in the MRP depth's stencil (bit 0), where it passes the depth test: the occlusion keeps
+// only GsAo::moby of itself there (rac1's mrp_lighting_ao_moby_mark: a character's own arms and body read as creases)
+constexpr std::uint32_t kGsPipeMoby = 1u << 25;
 
 // (the numbers Vulkan's: a device maps them to its own)
 enum GsBlendOp : std::uint32_t { kGsAdd = 0, kGsSubtract = 1, kGsReverseSubtract = 2 };
@@ -75,12 +78,14 @@ enum GsCompare : std::uint32_t { kGsNever = 0, kGsGreater = 4, kGsGreaterOrEqual
 // (the MRP's ambient occlusion, docs/mrp-ao.md) ambient_occlusion's: the region (the target's and its depth's pixels from their
 // top-left), the projection there (a point at tangents (x, y) of the view's axis is at (cx + x fx, cy + y fy)), MXAO's terms
 struct GsAo {
+    int shader = 5;     // the mode's shader: rac/look/params.h AoShader (5 MXAO; 1 .. 4 SSAO, SSAO+, HBAO, GTAO: kAoBody, full size)
     bool half = false;  // the occlusion at half the region's width and height (MXAO 1/2)
     std::uint32_t w = 0, h = 0;
     float cx = 0, cy = 0, fx = 1, fy = 1;
     float depth = 0.125f;  // the depth's scale: a point's depth is depth / its distance along the view's axis
     float radius = 2.5f, strength = 2.1f, bias = 0.3f, bounce = 0.0f;
     bool show = false;  // (testing, RAC2_AO_SHOW: the occlusion itself written over the target, grey)
+    float moby = 1.0f;  // (caps().ao_marks) the share of the occlusion the mobys' pixels keep; 1: all, the stencil not read
 };
 
 struct GsRect {
@@ -145,6 +150,7 @@ struct GsCaps {
     bool indexed = false;     // draw_indexed (the MRP's ties and shrubs: RAC2_MRP_TIE_INDEXED)
     bool instanced = false;   // draw_instanced, kGsPipeInst (the MRP's ties and shrubs: RAC2_MRP_TIE_INST)
     bool ao = false;          // ambient_occlusion
+    bool ao_marks = false;    // kGsPipeMoby: the MRP depth has a stencil, the mobys' pixels marked in it, GsAo::moby read
     bool cell_vertex = false;  // (the MRP's 2D) a glyph cell in the vertices' fog (gs_main.glsl's v_cell) and the crisp filter: GsPush::filter bits 30, 31
     bool present_view = false;  // an MrpTarget image published as the picture, its top rows (GpuPicture::v1): the window's renderer samples only those
 };

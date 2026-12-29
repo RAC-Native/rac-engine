@@ -111,14 +111,14 @@ void script(uint64_t seed, uint32_t tick, size_t local, uint8_t* out) {
 int usage() {
     std::fprintf(stderr,
                  "rac-net-play --host [--port P] [--players N] | --join ADDRESS[:PORT]\n"
-                 "             [--mode lockstep|rollback] [--ticks T] [--seed S] [--out FILE] [--timeout SECONDS]\n");
+                 "             [--mode lockstep|rollback] [--ticks T] [--seed S] [--out FILE] [--timeout SECONDS] [--local]\n");
     return 2;
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-    bool host = false;
+    bool host = false, local = false;
     std::string join, out_path, mode = "lockstep";
     uint16_t port = kDefaultHostPort;
     size_t players = 2;
@@ -129,6 +129,7 @@ int main(int argc, char** argv) {
         const std::string a = argv[i];
         auto next = [&]() -> const char* { return i + 1 < argc ? argv[++i] : ""; };
         if (a == "--host") host = true;
+        else if (a == "--local") local = true;  // (127.0.0.1 alone)
         else if (a == "--join") join = next();
         else if (a == "--port") port = static_cast<uint16_t>(std::atoi(next()));
         else if (a == "--players") players = static_cast<size_t>(std::atoi(next()));
@@ -147,6 +148,7 @@ int main(int argc, char** argv) {
     lc.hello.build = "rac-net-play";
     lc.hello.capabilities = {{"sim:toy-1", 1, true}, {kCapabilityLockstep, 1, true}};
     lc.host_port = port;
+    if (local) lc.open = [](uint16_t p) -> std::unique_ptr<Transport> { return UdpTransport::open_local(p); };
     LobbyModel lobby(lc);
     const uint64_t t0 = now_us();
     auto expired = [&] { return now_us() - t0 > static_cast<uint64_t>(timeout_s) * 1'000'000u; };

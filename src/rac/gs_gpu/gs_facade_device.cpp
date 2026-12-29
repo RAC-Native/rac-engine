@@ -588,6 +588,7 @@ public:
     // down, the last multiplying the target's region (MXAO 1/2: at the occlusion's size, then the upsample)
     bool ambient_occlusion(R::GsImage* gc, R::GsImage* gd, const R::GsAo& ao) override {
         if (!caps_.ao || ao.w < 8 || ao.h < 8 || gc == nullptr || gd == nullptr) return false;
+        if (ao.shader != 5) return false;  // (MXAO only: the other modes are rac2's device's, rac/look/params.h)
         const std::uint32_t aw = ao.half ? std::max(4u, ao.w / 2) : ao.w, ah = ao.half ? std::max(4u, ao.h / 2) : ao.h;
         static const int blur_full = [] {  // (rac2's RAC2_AO_BLUR_FULL: 1 the blur at the target's size; 2 the two by turns)
             const char* e = std::getenv(RAC_ENV("AO_BLUR_FULL"));

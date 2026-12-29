@@ -5,6 +5,7 @@
 # <rac/gs_gpu/gs_facade_shaders.h>, whose embedded_shaders() is the table for facade::make_device (no shader files at run time).
 # The optional shaders (the MRP's AO) are made when <dir> has them. Needs Python 3 and glslc when called; a game that does not
 # call it needs neither, and no game's objects change (an INTERFACE target, headers only).
+include(${CMAKE_CURRENT_LIST_DIR}/../look/LookGlsl.cmake)  # (rac_engine_look_glsl: rac2's MXAO on the engine's bodies)
 function(rac_gs_gpu_facade_shaders target)
     cmake_parse_arguments(ARG "" "SHADERS_DIR;TARGET_ENV" "" ${ARGN})
     if(NOT ARG_SHADERS_DIR OR NOT IS_DIRECTORY "${ARG_SHADERS_DIR}")
@@ -25,7 +26,13 @@ function(rac_gs_gpu_facade_shaders target)
     set(written gs_main.glsl gs_vert.glsl tie_main.glsl)
     if(EXISTS ${ARG_SHADERS_DIR}/mrp_ao_common.glsl)
         list(APPEND shaders mrp_ao.vert mrp_mxao_pyr.frag mrp_mxao.frag mrp_ao_blur.frag)
-        list(APPEND written mrp_ao_common.glsl mrp_mxao_head.glsl)
+        if(EXISTS ${ARG_SHADERS_DIR}/mrp_look_hooks.glsl)  # (its MXAO on the engine's bodies, rac/look/glsl.h)
+            list(APPEND written mrp_ao_common.glsl mrp_look_hooks.glsl)
+            rac_engine_look_glsl(_look_dir)
+            set(_look_inc -I ${_look_dir})
+        else()
+            list(APPEND written mrp_ao_common.glsl mrp_mxao_head.glsl)
+        endif()
     endif()
     list(APPEND written ${shaders})
     list(TRANSFORM written PREPEND ${glsl}/ OUTPUT_VARIABLE written_paths)
@@ -41,7 +48,7 @@ function(rac_gs_gpu_facade_shaders target)
         set(inc ${out}/${name}.spv.inc)
         add_custom_command(
             OUTPUT ${inc}
-            COMMAND ${RAC_GLSLC} --target-env=${ARG_TARGET_ENV} -O -mfmt=num -MD -MF ${inc}.d ${glsl}/${name} -o ${inc}
+            COMMAND ${RAC_GLSLC} --target-env=${ARG_TARGET_ENV} -O -mfmt=num ${_look_inc} -MD -MF ${inc}.d ${glsl}/${name} -o ${inc}
             DEPENDS ${written_paths}
             DEPFILE ${inc}.d
             COMMENT "glslc ${name} (the facade's)"

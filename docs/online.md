@@ -1157,6 +1157,40 @@ tick counter's readings vary on that console. What it means:
   a relay, is hosted by a PC; the Wii U joins it. Adding a real source later (an IOSU call opened to the PPC, if one is found)
   changes only `random_bytes`.
 
+### 9.34 Who may join by address: `LobbyConfig::by_address` (2026-12-24)
+
+A lobby's host is reached in three ways: through the relay (a code, the online list; punched or not), from the home network,
+and by its address over the internet. The last asks for no code, so it is the host's choice: `LobbyConfig::by_address`, off by
+default, `LobbyModel::set_by_address` while hosting (who is in stays in).
+
+Off, a datagram from the internet straight to the host's socket is dropped before it is read (`EndpointConfig::hear`): no
+refusal, no answer to a discovery, nothing that says a game is here. The relay's players come as relay addresses, punched ones
+once they have proven the pair's token, so they are not concerned; no byte on the wire changes, and players of earlier engines
+join as before.
+
+What counts as the home network (`UdpTransport::at_home`), for a host's guests:
+
+| | |
+|---|---|
+| IPv4 | private and link-local addresses, this machine's loopback; 100.64.0.0/10 when this machine has one too (Tailscale). A public address never, even on the same wire (some universities, Hamachi's 25.0.0.0/8): there the host turns the option on |
+| IPv6 | link-local and unique local addresses; this machine's own /64. A home of several /64 networks: from another one, by IPv4 or with the code. Teredo never |
+
+A router that puts its own private address on what it forwards hides who is outside, and its address cannot be refused: a
+machine that shares its connection has the same. So the option cannot help there.
+
+**The player who tries** an address on the internet and gets no answer in 5 s sees `LobbyEnd::ask_for_code` (reason `kTimeout`),
+decided on that player's own machine: the host sends nothing. Earlier games show their time-out text.
+
+A dedicated server (9.14) hears everybody, as before: being joined by address is what it is for. Tests: `net_lobby`
+(`test_by_address`), `net_udp` (the addresses).
+
+**The setting.** In each game's online settings, for who hosts, off until chosen:
+
+- EN: *Allow Joining by Address*: "Lets anyone on the internet who knows your address join your game without a code. Off: they
+  need the code. Your home network always works."
+- IT: *Permetti accesso con indirizzo*: "Chi conosce il tuo indirizzo può entrare da internet senza codice. Disattivata: serve il
+  codice. La rete di casa funziona sempre."
+
 ### Opt-in stream incarnations and staged transfers
 
 Games negotiating a matching application capability can set

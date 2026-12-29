@@ -397,10 +397,15 @@ public:
     // (host, the MRP) GIF packets taken for their register writes only (the state the kicks a batch stands for leave: PRIM,
     // the A+D, RGBAQ, ST, the vertex queue), no primitive made
     void gif_state_only(const uint8_t* p, uint32_t qwc) {
+        const bool was = no_prims_;
         no_prims_ = true;
         gif(p, qwc);
-        no_prims_ = false;
+        no_prims_ = was;
     }
+    // (host: another GS draws -- Deadlocked's DL_GS_CORE=engine, the engine's replica and core --) from now on every packet taken
+    // for its register writes and transfers only, as gif_state_only: the local memory and the registers kept, no primitive made,
+    // no texture decoded. Off by default (nothing changes for a game that does not call it)
+    void set_state_only(bool on) { no_prims_ = on; }
     const uint64_t* regs() const { return regs_; }
     // (host, Deadlocked's state replica: a Gs of its own) the registers set as `r` holds them
     void set_regs(const uint64_t* r) { std::copy(r, r + 0x80, regs_); }

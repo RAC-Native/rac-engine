@@ -5,6 +5,66 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.27 (2026-12-24)
+
+The net module alone, on top of 0.1.26: who may join by address, the places of a session, removed players.
+
+- **net**: who may join by address. A lobby's host answers an address on the internet only with `LobbyConfig::by_address`
+  (new, false; `LobbyModel::set_by_address` while hosting), over IPv4 and IPv6; without it such a datagram gets no answer.
+  Codes, the online list and the home network work as before, with players of 0.1.25 and 0.1.26 too. **What changes for a
+  player**: a host who forwarded a port by hand to be joined by address turns it on; a game needs a row for it.
+  `LobbyEnd::ask_for_code`: joining an address on the internet, nothing answered. `EndpointConfig::hear`: whom a listening
+  endpoint hears (unset: everybody, as before; rac-net-server too). `UdpTransport::at_home`. docs/online.md 9.34.
+- **net**: the places of a session. A connection takes a player's place when it joins, not before
+  (`EndpointConfig::spare_peers`). In a game on the online list (`Session::set_listed`, called by GameLobby) a second machine
+  from one address is told "full" where that address would have more than half of the places. A relay counts a session's
+  guests by address too (`RelayConfig::max_per_source_in_session`, 16 of 64). `Address::network`, `Transport::source`.
+- **net**: a player removed in the lobby (`LobbyModel::kick`, `Session::kick(member, true)`) stays out for ten minutes.
+  **What changes for a player**: others behind the same router cannot come in meanwhile (those already in stay). A machine
+  the game itself drops may come back, as before.
+- **net**: names, and a chat log's title, are cut between characters. Chat and Presence send their whole table to a member at
+  most once a second. A relayed peer silent for a minute is forgotten.
+- Nothing changes on the wire: plays with 0.1.24, 0.1.25 and 0.1.26 (`rac-net-play`, both ways, lockstep and rollback).
+  `net_fuzz_readers`: the readers on made-up bytes.
+
+## 0.1.26 (2026-12-24)
+
+The game's own check of the other side, with the reason of a refusal.
+
+- **net**: `EndpointConfig::vet` and `LobbyConfig::vet` (passed through `session_config`): the game's check of the other
+  side's Hello on both sides of a connection that negotiated: a host's before it accepts a guest (refused with
+  `Reason::kRejected` and the vet's text as the detail), a guest's when the host's ACCEPT arrives (the connection dropped
+  the same way). Empty: nothing changes. RAC1 uses it to keep PAL 1.00 and PAL 2.00 apart outside Separate (both are
+  "other" to the handshake). tests/net/test_endpoint.cpp: both sides.
+- The five descriptions' objects against 0.1.25: RAC2's and Deadlocked's the same, byte for byte; RAC1's (Linux and
+  Windows) and RAC3's differ only in the net module and ui/mp.cpp (the configs' layout).
+
+## 0.1.25 (2026-12-23)
+
+The occlusion's bodies shared with RAC2, ghosts on the GPU, and the fold on several processes.
+
+- **look**: the occlusion's bodies (MXAO, and SSAO, SSAO+, HBAO, GTAO) take a game's view through hooks (docs/graphics.md,
+  G1b-1): its own rays and distance, its sky, its depth's taps, the reach on the screen, the output. Without them nothing
+  changes: RAC1's 48 Vulkan shaders and its OpenGL occlusion compile to the same SPIR-V. `rac_engine_look_glsl(<var>)`
+  writes the bodies as files for a game's glslc (`-I`).
+- **look**: `rac/look/params.h`, the occlusion shaders' numbers (`AoShader`, `ao_tuning`: each mode's reach, strength, bias), one
+  place for every game.
+- **gs_gpu**: the MRP's occlusion takes the other modes (`GsAo::shader`, `RAC_ENV(AO)` 3..6: SSAO, SSAO+, HBAO, GTAO, tuned by
+  `ao_tuning`) and the mobys' share (`kGsPipeMoby` on a moby's draws, `GsAo::moby` from `RAC_ENV(AO_MOBY)`, both only on a device
+  whose `caps().ao_marks` is set). Unset, nothing changes: RAC2's MXAO pictures the same, byte for byte. The engine's own GS device
+  (the facade) draws MXAO only.
+- **gs_gpu** (behind the extras, `ex_ != nullptr && !mrp_`): ghosts (docs/gs.md 6.1): a replaced CT32 target stays on the
+  GPU and only the pages a read of the memory needs come back (`RAC_ENV("GPU_GHOSTS")=0`: as before); a texture a live
+  target holds no longer reads a ghost back; `rewiden` uploads only the rows the moved pages do not cover. Without extras
+  nothing changes (RAC2's core).
+- **gs_emu** (rac3 form): `Gs::set_state_only(bool)`, off by default; `gif_state_only` now puts back the mode it found.
+- **tools/codegen**: `fold_levels.py --jobs`: the fold on several processes (forked on Linux, spawned on Windows): 7.5 minutes to
+  2.5, the same 60 fold files byte for byte. The codegen's fingerprint changes: a game regenerates once when it moves to this tag.
+- Checked: RAC2 with and without the ghosts (tours boot, 1, 4, 22 at AO 1 and 0: 34 pictures the same, the traces the same);
+  RAC1's 48 Vulkan shaders the same SPIR-V; tests/gs (G2), tests/facade, tests/ps2, tests/scene, model_light, the facade's
+  shaders from RAC2's dev and from its feat/look-ao. Deadlocked's gate on the engine core (boot, 11 levels, the VU self-check: as its own core; level 8 within the
+  accepted rounding), and the same RAM with gs_emu's state-only mode on and off.
+
 ## 0.1.24 (2026-12-23)
 
 The light of a model per pixel.

@@ -61,6 +61,30 @@ for it. A step is released (a tag) when RAC1 is on it; the other games move thei
     RAC1 (branch feat/look) builds its OpenGL strings and its Vulkan GLSL from them: its 44 Vulkan shaders compile to the same
     SPIR-V bytes, and 18 pictures (level 1, OpenGL and Vulkan, SSAO, GTAO and MXAO with the sun's rays on High) are the
     same pixels as dev's. Next, G1b: the passes' host side (images, pipelines, the stencil marks) into the module.
+  - **G1b-1, the view's hooks (2026-12-23).** The MXAO bodies no longer assume RAC1's view. A game's head may define, before
+    `kMxaoCommon`, the macros below; each one it leaves out keeps RAC1's meaning, so RAC1's shaders (OpenGL and Vulkan) compile to
+    the same SPIR-V as before.
+
+    | Hook | What it is | RAC1's (the default) |
+    |---|---|---|
+    | `RAC_LOOK_OWN_RAYS` | the head brings its own `ray(uv)` and `ray_t(d)` | from `uR0`/`uRx`/`uRy` and `uLin` |
+    | `RAC_LOOK_SKY(d)`, `RAC_LOOK_NEAR(d)` | a depth that is sky, one that is not | `d >= 1.0`, `d < 1.0` |
+    | `RAC_LOOK_KEY(d)` | what the face's normal compares to pick a neighbour | the depth itself |
+    | `RAC_LOOK_DTEX(uv)`, `RAC_LOOK_DGATHER(uv)`, `RAC_LOOK_DSIZE` | the depth's taps and its size in texels (a view inside a bigger image) | `uDepth` as it is |
+    | `RAC_LOOK_PYR_LAST` | the pyramid's last level | `uParam2.y` |
+    | `RAC_LOOK_REACH_PX(P, dir0, R, dist, tx)` | the reach on the screen, in pixels of level 0 | projected through `uVP` |
+    | `RAC_LOOK_AO_OUT(ao, dist)` | the occlusion's output | `FragAo = ao` |
+    | `RAC_LOOK_OWN_WORLD` | (`kAoBody`: SSAO, SSAO+, HBAO, GTAO) the head brings its own `world(uv, d)` | through `uInvVP` |
+    | `RAC_LOOK_CLIP(P)`, `RAC_LOOK_CLIP_DEPTH(c)`, `RAC_LOOK_IN_FRONT(sd, zs)` | (`kAoBody`) a point's clip position, the depth it would have, a depth in front of it | `uVP`, the 0..1 depth, `sd < zs - 0.00002` |
+    | `RAC_LOOK_EYE`, `RAC_LOOK_OCC_OUT(ao)` | (`kAoBody`) the camera's position, the output | `uCam`, `FragAo = ao` |
+
+    `kAoBody` takes `RAC_LOOK_SKY`, `RAC_LOOK_NEAR`, `RAC_LOOK_KEY`, `RAC_LOOK_DTEX` and `RAC_LOOK_DSIZE` as well.
+
+    A game whose shaders are files compiled by glslc (RAC2) calls `rac_engine_look_glsl(<var>)` (src/rac/look/LookGlsl.cmake, in cmake/RacEngine.cmake) and
+    passes `-I ${<var>}`: every body is then `rac_look/<name>.glsl`, written at configure time from glsl.h. RAC2's MXAO through
+    these hooks is the same source as its copy, expression for expression (checked by preprocessing both).
+    The GS module's facade (`rac_gs_gpu_facade_shaders`) takes either: rac2's own MXAO head (`mrp_mxao_head.glsl`) or, when its
+    shaders have `mrp_look_hooks.glsl`, the engine's bodies through it.
 - **G2, the light data.** The light file's format (`sun`, `sun_rays`, `emit`, `emissive`, `material`, placed lights,
   `classes.txt`, sections), its reader and writer, the picking under the crosshair, the Lights tab in `rac::ui`. RAC1's
   files read the same; RAC3's too.

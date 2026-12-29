@@ -90,6 +90,10 @@ void Chat::send_line(uint8_t to, const ChatLine& line) {
     session_.send(to, Channel::kReliable, kLine, body.data(), body.size());
 }
 
+void Chat::send_lines(uint8_t to) {
+    for (const ChatLine& line : lines_) send_line(to, line);
+}
+
 void Chat::host_take(uint8_t member, std::string_view text) {
     ChatLine line;
     line.text = chat_text(text);
@@ -131,6 +135,7 @@ bool Chat::say(std::string_view text) {
 }
 
 bool Chat::on_event(const SessionEvent& e) {
+    if (e.kind == SessionEvent::Kind::kMemberLeft) asks_.left(e.member);
     if (e.kind != SessionEvent::Kind::kMessage || e.type < kFirstChatMessageType || e.type > kLastChatMessageType) return false;
     Reader r(e.data.data(), e.data.size());
     if (session_.is_host() && e.type == kSay) {
@@ -138,7 +143,7 @@ bool Chat::on_event(const SessionEvent& e) {
         if (!get(r, r.u16(), text)) ++stats_.refused;
         else host_take(e.member, text);
     } else if (session_.is_host() && e.type == kAsk) {
-        for (const ChatLine& line : lines_) send_line(e.member, line);
+        if (asks_.ask(e.member, now_)) send_lines(e.member);
     } else if (!session_.is_host() && e.member == kHostMember && e.type == kLine) {
         ChatLine line;
         line.number = r.u32();
@@ -158,6 +163,7 @@ bool Chat::on_event(const SessionEvent& e) {
 
 void Chat::update(uint64_t now_us) {
     now_ = now_us;
+    if (session_.is_host()) asks_.due(now_, [this](uint8_t member) { send_lines(member); });
     if (asked_ || session_.is_host() || session_.ended() || session_.member() == kNoMember) return;
     session_.send(kHostMember, Channel::kReliable, kAsk, nullptr, 0);  // (refused by a host without a chat: no other try)
     asked_ = true;
