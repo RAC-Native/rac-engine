@@ -1,13 +1,12 @@
+#include "cases.h"
 #include <rac/moby/chains.h>
 #include <rac/moby/layout.h>
 #include <rac/ps2/ps2_fpu.h>
-#include <rac/ps2/ee_interpreter.h>
 
 #include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <string>
 #include <vector>
 
@@ -34,7 +33,7 @@ template <size_t N> bool different(const Bytes<N>& bytes, uint32_t addr) {
     return std::memcmp(bytes.data(), ee_ram_ptr(addr), N) != 0;
 }
 
-template <class G> int compare(EeInterpreter& ee, uint32_t matrices, uint32_t points, uint32_t evaluate, uint32_t mask) {
+template <class G> int compare(EeInterpreter& ee, Fingerprint* hash, uint32_t matrices, uint32_t points, uint32_t evaluate, uint32_t mask) {
     const moby::Moby<G> m(object);
     const moby::JointMask joints(mask);
     uint64_t seed = 752;
@@ -42,7 +41,7 @@ template <class G> int compare(EeInterpreter& ee, uint32_t matrices, uint32_t po
     ee_write(object + 0x24, cls);
     ee_write(cls + 0x1c, table);
     for (unsigned i = 0; i < 16; ++i) ee_write(table + 4 + 4 * i, lists + 64 * i);
-    Bytes<0x120> before, after;
+    Bytes<0x120> before, after{};
     Bytes<0x420> initial, result;
     Bytes<0x4000> pose, copied;
     int failures[2]{}, called = 0;
@@ -81,6 +80,11 @@ template <class G> int compare(EeInterpreter& ee, uint32_t matrices, uint32_t po
             result_info = moby::moby_chain_matrices<moby::ChainOutput::Matrix>(m, count, ids, dst, joints, capture);
         save(copied, spr);
         save(result, out - 16);
+        if (hash) {
+            if (bad || called != -1) return 1;
+            hash->add(after, result, copied, result_info.source, result_info.destination, result_info.count);
+            continue;
+        }
         load(before, mask - 16);
         load(initial, out - 16);
         load(pose, spr);
@@ -93,8 +97,17 @@ template <class G> int compare(EeInterpreter& ee, uint32_t matrices, uint32_t po
             if (++failures[i & 1] <= 2) std::fprintf(stderr, "%06x case %d chains %d\n", entry, i, count);
         }
     }
-    std::printf("%06x: %d of 4096 differ\n%06x: %d of 4096 differ\n", matrices, failures[0], points, failures[1]);
+    if (!hash) std::printf("%06x: %d of 4096 differ\n%06x: %d of 4096 differ\n", matrices, failures[0], points, failures[1]);
     return failures[0] || failures[1];
+}
+
+static int exercise(EeInterpreter& ee, int g, Fingerprint* hash) {
+    switch (g) {
+        case 1: return compare<moby::Rac1>(ee, hash, 0x253fa0, 0x253e48, 0x254108, 0x196e00);
+        case 2: return compare<moby::Rac2>(ee, hash, 0x30c158, 0x30c000, 0x30c2c0, 0x1da0c0);
+        case 3: return compare<moby::Rac3>(ee, hash, 0x43ce28, 0x43ccd0, 0x43cf90, 0x1fccc0);
+        default: return 2;
+    }
 }
 
 int main(int argc, char** argv) {
@@ -112,19 +125,9 @@ int main(int argc, char** argv) {
         moby::moby_chain_matrices<moby::ChainOutput::Position>(m, 1, ids, out, mask, [](auto, auto, auto) {
             ee_write(spr + 6 * 64 + 48, 123u);
         });
-        return ee_read<uint32_t>(out) != 123 || ee_read<uint8_t>(mask.address() + 1) != 1 ||
-               ee_read<uint8_t>(mask.address() + 6) != 255 || ee_read<uint8_t>(mask.address() + 127) != 7;
+        if (ee_read<uint32_t>(out) != 123 || ee_read<uint8_t>(mask.address() + 1) != 1 ||
+            ee_read<uint8_t>(mask.address() + 6) != 255 || ee_read<uint8_t>(mask.address() + 127) != 7) return 1;
     }
-    if (argc != 3) return 2;
-    std::ifstream f(argv[2], std::ios::binary);
-    std::vector<char> image((std::istreambuf_iterator<char>(f)), {});
-    if (image.empty() || image.size() > object - 0x100000) return 2;
-    std::memcpy(ee_ram_ptr(0x100000), image.data(), image.size());
-    EeInterpreter ee;
-    switch (std::atoi(argv[1])) {
-        case 1: return compare<moby::Rac1>(ee, 0x253fa0, 0x253e48, 0x254108, 0x196e00);
-        case 2: return compare<moby::Rac2>(ee, 0x30c158, 0x30c000, 0x30c2c0, 0x1da0c0);
-        case 3: return compare<moby::Rac3>(ee, 0x43ce28, 0x43ccd0, 0x43cf90, 0x1fccc0);
-        default: return 2;
-    }
+    constexpr uint64_t expected[] = {0x0e15dbc5b2b71927, 0x0e15dbc5b2b71927, 0x0e15dbc5b2b71927};
+    return run_cases(argc, argv, expected, exercise);
 }

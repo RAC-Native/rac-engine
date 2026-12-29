@@ -20,6 +20,8 @@ struct Hooks {
 //   kGrid       64 x 64 cells of 16 units: u16 first block, u8 mobys, u8 blocks; the blocks (16 u16 each) at + 0x4000
 //   kBlocksUsed a bit a block
 //   kGroups     a list a group, u16 mobys, the last with bit 15; kLastGroup its highest number
+//   kHitSlot    byte in the moby selecting its last hit (0xff when empty)
+//   kHitTarget  moby address in the selected hit record
 //   kWalk       a walk through a group: +0 the place in the list, +4 u16 the moby, +8 its address
 struct Rac1 : Hooks {
     static constexpr uint32_t kVariables = 0x78, kFixedBytes = 0x80;  // 24e8d8
@@ -30,6 +32,7 @@ struct Rac1 : Hooks {
     static constexpr bool kReclaimOnRetire = false;
     static constexpr bool kMarkEmptyTranslation = false;
     static constexpr int kGame = 1;
+    static constexpr uint32_t kHitSlot = 0xa4, kHitTarget = 0x34;
     static constexpr bool kRefreshSequenceRoot = false, kResetBlendTime = false;
     using Trig = math::Trig<math::Programs::First>;
     static constexpr uint32_t kMobysPtr = 0x0015ffd8, kGrid = 0x0019b7e0, kBlocksUsed = 0x001ab7e0;
@@ -50,6 +53,7 @@ struct Rac2 : Hooks {
     static constexpr bool kReclaimOnRetire = false;
     static constexpr bool kMarkEmptyTranslation = false;
     static constexpr int kGame = 2;
+    static constexpr uint32_t kHitSlot = 0xa8, kHitTarget = 0x38;
     static constexpr bool kRefreshSequenceRoot = true, kResetBlendTime = false;
     using Trig = math::Trig<math::Programs::First>;
     static constexpr uint32_t kMobysPtr = 0x001b255c, kGrid = 0x001def60, kBlocksUsed = 0x001faf60;
@@ -67,6 +71,7 @@ struct Rac3 : Rac2 {
     static constexpr bool kReclaimOnRetire = true;  // 436250..4362b4
     static constexpr bool kMarkEmptyTranslation = true;  // 43b310, a packed zero becomes 1
     static constexpr int kGame = 3;
+    static constexpr uint32_t kHitSlot = 0xa8, kHitTarget = 0x38;
     static constexpr bool kResetBlendTime = true;
     using Trig = math::Trig<math::Programs::Second>;
     static constexpr uint32_t kMobysPtr = 0x001e009c, kGrid = 0x00201de0, kBlocksUsed = 0x0021dde0;
@@ -76,6 +81,7 @@ struct Rac3 : Rac2 {
 // (its animation is another: kAnim +0 the pose's root, +0x10 the blends over it)
 struct Deadlocked : Rac2 {
     static constexpr int kGame = 4;
+    static constexpr uint32_t kHitSlot = 0xa8, kHitTarget = 0x38;
     using Trig = math::Trig<math::Programs::Second>;
     static constexpr uint32_t kMobysPtr = 0x00222d14, kGrid = 0x0026ff20, kBlocksUsed = 0x0028bf20;
     static constexpr uint32_t kGroups = 0x0028bfe0, kLastGroup = 0x00222d60, kWalk = 0x00222de0;

@@ -7,9 +7,9 @@ struct HitRing {
     uint32_t entries, cursor;
     uint32_t entry(uint32_t slot) const { return entries + 64 * slot; }
     template <class G> static Ref<uint8_t> index(Moby<G> m) {
-        return Field<uint8_t>{G::kGame == 1 ? 0xa4u : 0xa8u}.at(m.address());
+        return Field<uint8_t>{G::kHitSlot}.at(m.address());
     }
-    template <class G> static constexpr uint32_t target = G::kGame == 1 ? 0x34 : 0x38;
+    template <class G> static constexpr uint32_t target = G::kHitTarget;
 };
 
 struct HitLookup {

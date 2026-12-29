@@ -1,13 +1,12 @@
+#include "cases.h"
 #include <rac/moby/layout.h>
 #include <rac/moby/world.h>
-#include <rac/ps2/ee_interpreter.h>
 #include <rac/ps2/ps2_fpu.h>
 
 #include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <string>
 #include <vector>
 
@@ -26,7 +25,7 @@ struct Sites {
     unsigned width, saved_one;
 };
 
-template <class G> int compare(EeInterpreter& ee, const Sites& s, Query query) {
+template <class G> int compare(EeInterpreter& ee, Fingerprint* hash, const Sites& s, Query query) {
     const bool single = query == Matrix || query == Point;
     const unsigned saved[] = {s.saved_one, 2, 3, 5};
     const unsigned start[] = {80, 80, 0, 64};
@@ -107,6 +106,10 @@ template <class G> int compare(EeInterpreter& ee, const Sites& s, Query query) {
             if (query == Matrix || query == Matrices) put(out + 64 * j, joints[j], 64);
             else put(out + 16 * j, v[j], 16);
         }
+        if (hash) {
+            hash->add(expected);
+            continue;
+        }
         calls = 0;
         args = true;
         const bool ok = single ? ee.call(s.entry[query], {object, id, out}) :
@@ -123,16 +126,25 @@ template <class G> int compare(EeInterpreter& ee, const Sites& s, Query query) {
             }
         }
     }
-    std::printf("%06x: %d of 4096 differ\n", s.entry[query], bad);
+    if (!hash) std::printf("%06x: %d of 4096 differ\n", s.entry[query], bad);
     return bad != 0;
 }
-template <class G> int run(EeInterpreter& ee, Sites s) {
+template <class G> int run(EeInterpreter& ee, Fingerprint* hash, Sites s) {
     int rc = 0;
     for (auto q : {Matrix, Point, Points, Matrices})
-        rc |= compare<G>(ee, s, q);
+        rc |= compare<G>(ee, hash, s, q);
     return rc;
 }
 } // namespace
+static int exercise(EeInterpreter& ee, int g, Fingerprint* hash) {
+    switch (g) {
+    case 1: return run<moby::Rac1>(ee, hash, {{0x24f728, 0x24f7c8, 0x24f850, 0x24f8f0}, 0x253fa0, 0x253e48, 16, 3});
+    case 2: return run<moby::Rac2>(ee, hash, {{0x3072f0, 0x307390, 0x307418, 0x3074b8}, 0x30c158, 0x30c000, 8, 3});
+    case 3: return run<moby::Rac3>(ee, hash, {{0x437600, 0x437698, 0x437780, 0x437818}, 0x43ce28, 0x43ccd0, 8, 2});
+    default: return 2;
+    }
+}
+
 int main(int argc, char** argv) {
     init_memory();
     ps2fpu::enter_ee_rounding();
@@ -147,21 +159,9 @@ int main(int argc, char** argv) {
         };
         const moby::Moby<HostScale> host(object);
         ee_write(object + 44, 0x7f800000u);
-        return math::fpu::bits(moby::joint_scale(host)) != 0x7f800000u ||
-               math::fpu::bits(moby::joint_scale<false>(host)) != 0x7a800000u;
+        if (math::fpu::bits(moby::joint_scale(host)) != 0x7f800000u ||
+            math::fpu::bits(moby::joint_scale<false>(host)) != 0x7a800000u) return 1;
     }
-    if (argc != 3)
-        return 2;
-    std::ifstream f(argv[2], std::ios::binary);
-    std::vector<char> image((std::istreambuf_iterator<char>(f)), {});
-    if (image.empty() || image.size() > object - 0x100000)
-        return 2;
-    std::memcpy(ee_ram_ptr(0x100000), image.data(), image.size());
-    EeInterpreter ee;
-    switch (std::atoi(argv[1])) {
-    case 1: return run<moby::Rac1>(ee, {{0x24f728, 0x24f7c8, 0x24f850, 0x24f8f0}, 0x253fa0, 0x253e48, 16, 3});
-    case 2: return run<moby::Rac2>(ee, {{0x3072f0, 0x307390, 0x307418, 0x3074b8}, 0x30c158, 0x30c000, 8, 3});
-    case 3: return run<moby::Rac3>(ee, {{0x437600, 0x437698, 0x437780, 0x437818}, 0x43ce28, 0x43ccd0, 8, 2});
-    default: return 2;
-    }
+    constexpr uint64_t expected[] = {0xd8f93c6ac0189adc, 0xd6ad3668fc140174, 0xd6ad3668fc140174};
+    return run_cases(argc, argv, expected, exercise);
 }
