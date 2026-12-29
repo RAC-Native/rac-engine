@@ -72,19 +72,49 @@ def find_docker():
     return docker
 
 
+def make_image(docker, name, file):
+    """The image's build, with what apt is doing as a percentage: each package fetched, unpacked, set up"""
+    print("  The compiler for the PS5 and its graphics driver are made with Linux tools, so they go in a Docker container of their", flush=True)
+    print("  own: nothing is installed on this computer. It takes a few minutes, the first time only.", flush=True)
+    p = subprocess.Popen([docker, "build", "--progress=plain", "-t", name, "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    p.stdin.write(file)
+    p.stdin.close()
+    percent, lines, packages, done, phase = Percent(), [], 0, 0, ""
+    for raw in p.stdout:
+        line = raw.decode("utf-8", "replace").rstrip()
+        lines = (lines + [line])[-200:]
+        told = ""
+        if "load metadata for" in line or "[1/2] FROM" in line:
+            told = "Downloading Ubuntu"
+        elif m := re.search(r"(\d+) newly installed", line):
+            packages = int(m[1])
+        elif m := re.search(r"Need to get ([\d.,]+ \w+)", line):
+            told = f"Downloading {packages} packages ({m[1]})"
+        elif "exporting to image" in line:
+            told = "Saving the container's image"
+        elif packages and (m := re.search(r" (Get:\d+|Unpacking|Setting up) ", line)):
+            told = "" if m[1].startswith("Get") else "Installing the packages"
+            done += 1
+            percent.show(min(done, 3 * packages), 3 * packages)
+        if told and told != phase:
+            phase = told
+            print(f"  {told}", flush=True)
+    if p.wait():
+        raise Stop("Docker could not make the Linux container:\n" + "\n".join(lines[-15:]))
+
+
 def image(docker):
     file = (HERE / "Dockerfile").read_bytes().replace(b"\r\n", b"\n")
     name = f"rac-ps5:{zlib.crc32(file):08x}"
     if subprocess.run([docker, "image", "inspect", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
-        print("  (made the first time only: some minutes)", flush=True)
-        r = subprocess.run([docker, "build", "-t", name, "-"], input=file, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        if r.returncode:
-            raise Stop("Docker could not make the Linux machine:\n" + r.stdout.decode("utf-8", "replace")[-1500:])
+        make_image(docker, name, file)
+    else:
+        print("  Ready, from an earlier time", flush=True)
     return name
 
 
 def followed(cmd, log, env=None):
-    """Runs the build: its @step lines and ninja's progress shown, everything in the log, the errors at the end"""
+    """Runs the build: its @step and @say lines and ninja's progress shown, everything in the log, the errors at the end"""
     percent = Percent()
     with open(log, "w", encoding="utf-8") as f:
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
@@ -94,9 +124,12 @@ def followed(cmd, log, env=None):
             f.write(line + "\n")
             m = re.match(r"\[(\d+)/(\d+)\]", line)
             if line.startswith("@step tools"):
-                step(3, "The PS5's tools (built the first time only: up to half an hour)")
+                step(3, "Preparing the PS5's compiler and graphics driver")
             elif line.startswith("@step game"):
                 step(4, "Building the game for the PS5")
+                percent = Percent()
+            elif line.startswith("@say "):
+                print("  " + line[5:], flush=True)
                 percent = Percent()
             elif m:
                 if int(m[2]) > 20:  # (not the small parts of the tools)
@@ -130,7 +163,7 @@ def build(root, id, generated, options, script, args):
         followed(cmd, log, os.environ | env)
         return out
     docker = find_docker()
-    step(2, "The Linux machine")
+    step(2, "Preparing the Linux container that builds for the PS5")
     name = image(docker)
     # (a build whose window was closed may still be there)
     subprocess.run([docker, "rm", "-f", f"rac-ps5-{id}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

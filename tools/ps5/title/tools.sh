@@ -19,9 +19,13 @@ fetch() {  # <folder> <revision>
     git -C "$tools/$1" fetch -q --depth 1 origin "$2"
     git -C "$tools/$1" -c advice.detachedHead=false checkout -q "$2"
 }
+made() { [ -f "$vulkan/runtime/libc.prx" ] && [ -f "$vulkan/.deps/native/radv-release/lib/libvulkan_radeon.ps5.a" ]; }
+if made; then echo "@say Ready, from an earlier time"; else echo "@say The first time only: up to half an hour, then kept for every game"; fi
+made || echo "@say 1 of 3: downloading the PS5's development kit"
 fetch PS5_Vulkan $vulkan_revision
 fetch PS5_PayloadSDK $sdk_revision
 if [ ! -f "$vulkan/runtime/libc.prx" ]; then
+    echo "@say 2 of 3: building the development kit and the C library"
     # (zlib from its GitHub release, for a network without zlib.net)
     zlib=$vulkan/.deps/native/zlib/zlib-1.3.2.tar.gz
     mkdir -p "$(dirname "$zlib")"
@@ -33,6 +37,7 @@ sdk=$vulkan/.deps/native/ps5-payload-sdk
 export PS5_PAYLOAD_SDK=$sdk
 radv=$vulkan/.deps/native/radv-release
 if [ ! -f "$radv/lib/libvulkan_radeon.ps5.a" ]; then
+    echo "@say 3 of 3: building the Vulkan driver, the longest part"
     fetch PS5_Mesa $mesa_revision
     # (zlib's archives from GitHub's releases of the same, for a network without zlib.net and wrapdb: meson checks the digests)
     cache=$vulkan/.deps/work/radv-src/subprojects/packagecache
