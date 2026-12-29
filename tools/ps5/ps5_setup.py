@@ -109,12 +109,16 @@ def followed(cmd, log, env=None):
         raise Stop("The build did not end. All of it is in %s:\n%s%s" % (log, "\n".join("  " + l[:300] for l in said), killed))
 
 
-def build(root, id, generated, options, args):
+def build(root, id, generated, options, script, args):
     out = root / "build-ps5" / "app"
     out.mkdir(parents=True, exist_ok=True)
     log = root / "build-ps5" / "build.log"
     env = {"JOBS": str(args.jobs)} if args.jobs else {}
-    upper = id.upper()
+    if script:
+        env["GAME_BUILD"] = script
+
+    def told(folder):
+        return [str(folder), *options] if script else [f"-D{id.upper()}_GENERATED_SRC={folder}", *options]
     if args.here:
         if platform.system() != "Linux":
             raise Stop("--here is for Linux: without it the build runs in Docker.")
@@ -122,7 +126,7 @@ def build(root, id, generated, options, args):
         if args.work:
             work = Path(args.work).expanduser().resolve()
         work.mkdir(parents=True, exist_ok=True)
-        cmd = ["bash", str(HERE / "inside.sh"), str(root), id, str(work), str(out), f"-D{upper}_GENERATED_SRC={generated}", *options]
+        cmd = ["bash", str(HERE / "inside.sh"), str(root), id, str(work), str(out), *told(generated)]
         followed(cmd, log, os.environ | env)
         return out
     docker = find_docker()
@@ -137,7 +141,7 @@ def build(root, id, generated, options, args):
            "--mount", f"type=bind,source={out},target=/out", "--mount", f"type=volume,source={VOLUME},target=/work"]
     for k, v in env.items():
         cmd += ["-e", f"{k}={v}"]
-    followed(cmd + [name, "bash", "/game/engine/tools/ps5/inside.sh", "/game", id, "/work", "/out", f"-D{upper}_GENERATED_SRC=/generated", *options], log)
+    followed(cmd + [name, "bash", "/game/engine/tools/ps5/inside.sh", "/game", id, "/work", "/out", *told("/generated")], log)
     return out
 
 
@@ -204,7 +208,7 @@ class Console:
             self.ftp.connect(host, port, timeout=30)
             self.ftp.login()
             self.ftp.voidcmd("TYPE I")
-        except (OSError, EOFError, ftplib.Error) as e:
+        except (OSError, OverflowError, EOFError, ftplib.Error) as e:
             raise Stop(f"{host}, port {port}: no FTP server answers ({e}). Start the console's one, and check the address.", 5)
         if self.size(f"{self.app}/eboot.bin") is None:
             raise Stop(f"The launcher's app is not in {self.app} on the console: copy it there first, or give its folder after the address.", 6)
@@ -296,9 +300,10 @@ def send(files, id, console):
     print("  The console has it all: start the app again.")
 
 
-def main(argv, root, id, generated, current, files, options=()):
+def main(argv, root, id, generated, current, files, options=(), script=None):
     """root: the game's repository; generated: its code made from the disc, `current` when it is of these sources; files: what the
-    console needs besides the program, [(path in the game's folder, file or folder here)]; options: CMake's"""
+    console needs besides the program, [(path in the game's folder, file or folder here)]; options: CMake's;
+    script: the game's own build script, in its repository, when it is not title/build.sh (it gets the generated code's folder first)"""
     ap = argparse.ArgumentParser(prog="setup.py --ps5", description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", help=f"put the files in this folder ({APP}/games/{id}), to copy to the console")
     ap.add_argument("--send", metavar="ADDRESS", help="send what changed to the console by FTP: its address, [:port][/the app's folder]")
@@ -316,7 +321,7 @@ def main(argv, root, id, generated, current, files, options=()):
             Console(args.send).ftp.close()
         out = root / "build-ps5" / "app"
         if not args.no_build:
-            out = build(root, id, Path(generated).resolve(), list(options), args)
+            out = build(root, id, Path(generated).resolve(), list(options), script, args)
         program = out / "games" / id / f"{id}.bin"
         if not program.is_file():
             raise Stop(f"No {program}: build it first (without --no-build).")
