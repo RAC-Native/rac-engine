@@ -5,6 +5,25 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.35 (2026-12-28)
+
+A corrective release on 0.1.30, made beside dev for RAC2 0.2.x only: it is 0.1.30 (0.1.25 with `<climits>`) with the one fix below, and
+does **not** hold what 0.1.26 to 0.1.29 and 0.1.31 to 0.1.34 brought. No game on dev moves to it. RAC2 0.2.3 = 0.2.2 on this tag.
+
+- **ps2** (group `iop`, both forms), **sound**: a spoken line whose place on the disc holds no VAG is a silent line of half a second. The play
+  command answered 0, which the games take as "ask again": asked for again without end, and whoever stops all the sound waited for that
+  line for ever, a freeze on a black screen (RAC2 #118, Joba's arena; the sound lost in the Insomniac Museum, RAC2 #42). It answers a
+  handle, as the PS2's driver did, and the stream is started, held and over as any other. A line that is on the disc plays as before.
+  The same change as in 0.1.31.
+
+## 0.1.30 (2026-12-26)
+
+A corrective release on 0.1.25, made beside dev for RAC2 0.2.x only: it holds older code than 0.1.29, so no game on dev moves
+to it. RAC2 0.2.2 = 0.2.1 on this tag.
+
+- **gs_gpu**: `<climits>` included in `gs_core.cpp`, where `LONG_MAX` is used: a newer compiler's library no longer brings it with the
+  other headers, and RAC2 0.2.1 did not build there (launcher issue 37). Nothing else changes.
+
 ## 0.1.25 (2026-12-23)
 
 The occlusion's bodies shared with RAC2, ghosts on the GPU, and the fold on several processes.
