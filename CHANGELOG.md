@@ -5,7 +5,7 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
-## Next
+## 0.1.36 (2026-12-29)
 
 The object services RAC1, RAC2 and RAC3 each had a copy of (or ran translated) are one copy here, on a description of each game. Nothing
 changes for a game that does not include them.
