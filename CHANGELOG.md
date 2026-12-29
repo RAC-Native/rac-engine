@@ -7,6 +7,23 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 
 ## Next
 
+The object services RAC1, RAC2 and RAC3 each had a copy of (or ran translated) are one copy here, on a description of each game. Nothing
+changes for a game that does not include them.
+
+**Moving a game from 0.1.34**: set `RAC_GAME_ENGINE_VERSION` and the `engine/` submodule to the new tag together; nothing a game calls
+is renamed or removed.
+
+- **moby** (docs/shared-moby.md), headers only: animation records, clock and key selection (`anim_record.h`, `anim_time.h`, `animation.h`,
+  `set_anim.h`); the pose of the joints, whole, by chains or by layers (`local_pose.h`, `masked.h`, `matrices.h`, `capture.h`, `blend.h`,
+  `chains.h`, `world.h`, `palette.h`); making, setting up and retiring an object (`spawn.h`, `init.h`, `lifetime.h`); packed colours, collision
+  flags, the hit that names an object, the distance between two spheres (`colour.h`, `flag.h`, `lookup.h`, `gap.h`). Each keeps its original's
+  order of operations and is compared with the game's own code by a program in `tests/moby`, when the game's image is given.
+- **collision**: a game's layout can name more objects to test after a cell's own (`extra_targets`), and can handle a hit itself, which
+  then leaves no contact in the ring (`consume_contact`). The defaults are what the queries did.
+- **logic**: the crate's timed flash writes its colour here, through the shared setter: a game's `flash()` is no longer called, and one that
+  has to know gives `colour_written()`.
+- **tools/checks**: `games_compile.py` compiles RAC1 at `-O1`: at `-O0` one of its native VU1 programs takes more memory than the PC has.
+
 ## 0.1.35 (2026-12-28)
 
 A corrective release on 0.1.30, made beside dev for RAC2 0.2.x only: it is 0.1.30 (0.1.25 with `<climits>`) with the one fix below, and
