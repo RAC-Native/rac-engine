@@ -14,6 +14,32 @@ addresses; here it is one template on a description of the game (`layout.h`). It
 | `retire_children` | 262840 | 318df8 | 44b4b8 | 59afb8 |
 | `place` | 250df8 | 308938 | 439610 | 58df58 |
 | `place_kept` | 250f98 | 308ad8 | 4397b0 | - |
+| `moby_set_color_packed` | 2502d0 | 307ea8 | 4388e8 | - |
+| `moby_set_color_hi` | 2502f0 | 307ec8 | 438908 | - |
+| `moby_get_color_hi` | 250320 | 307ef8 | 438938 | - |
+| `palette_blend` | 250350 | 307f28 | 438968 | - |
+| `moby_chain_world_one` | 24f728 | 3072f0 | 437600 | - |
+| `moby_chain_point` | 24f7c8 | 307390 | 437698 | - |
+| `moby_joint_positions` | 24f850 | 307418 | 437780 | - |
+| `moby_chain_world` | 24f8f0 | 3074b8 | 437818 | - |
+| `moby_anim_time` | 24edc8 | 306448 | - | - |
+| `moby_sphere_gap` | 250430 | L8 31f288 | L18 44aa78 (EE) | - |
+| `moby_coll_flag8` | 259830 | 311e38 | 4435e8 | - |
+| `moby_take_hit` | 25a420 | 312b68 | 444358 | - |
+| `moby_anim_frames` | 24ebc0 | 3062a8 | 436350 | - |
+| `moby_anim_rec_start` | 24f3e0 | 306e90 | 437108 | - |
+| `moby_set_anim` | 2577c8 | 310060 | 441ba0 | - |
+| `moby_chain_matrices` | 253fa0 | 30c158 | 43ce28 | - |
+| `moby_joint_positions_local` | 253e48 | 30c000 | 43ccd0 | - |
+| `moby_pose_matrices_masked` | 254108 | 30c2c0 | 43cf90 (EE test only) | - |
+| `moby_pose_eval` | 254b58 | 30cd20 | 43d9d8 (EE test only) | - |
+| `moby_pose_capture` | 251ce8 | 309e40 | 43aaf8 (EE test only) | - |
+| `moby_pose_blend` | 252990 | 30ab00 | 43b7d0 (EE test only) | - |
+| `moby_pose_matrices` | 2531e0 | 30b358 | 43c028 (EE test only) | - |
+| `moby_free_slots_count` | 24e7a8 | 305e58 | 435de0 | - |
+| `moby_spawn` | 24e838 | 305ee8 | 435e70 | - |
+| `moby_init` | 24e930 | 305fe0 | 435f98 | - |
+| `moby_retire` | 24eb68 | 306250 | 436220 | - |
 | `place_by_matrix` | - | - | - | 58aed0 (58e0d8 jumps to it) |
 
 They are in every level's overlay at its own address: `tools/codegen/xmatch.py` or the folded levels' table gives the others.
@@ -84,3 +110,98 @@ placement paths go through these functions. The default still accesses
 the EE halfword at `kMoves`. The signed saturating increment and the
 wrapping increment keep their own rules. The two accessor tests hide
 the offset from the placement code and check the same hashes.
+
+## The colour word
+
+All three overlays load and store a doubleword at moby +0x38. The setters in
+`rac/moby/colour.h` keep the full shifts used by the original. The high setter
+preserves the two palette indices, their weight and the fourth low byte.
+`colour_test <game 1..3> <image at 100000>` compares the original over 4,096
+cases per function, including overlapping outputs and full-width inputs.
+
+The palette sample at 250350 / 307f28 / 438968 reads the vector at +0x10
+of a 64-byte entry. 2503c0 reads the first vector of the same entries.
+The zero weight path only loads the first colour. A blend keeps its fourth
+component and the upper pair of the caller's weight register travels to VU0
+before arithmetic. Run `palette_test <game> <image>` to check the destination,
+the intermediate vectors and accumulator, the flags and the integer outputs.
+
+Frame selection (24ebc0 / 3062a8 / 436350) resolves two keys. A first
+sequence of 0xff uses a captured pose with a stride of 0x800. The second
+key always indexes the class table. The animation begins at kAnim and
+the level supplies the capture pool. Run `frames_test <game> <image>`
+to check both paths, including both keys referring to one sequence.
+
+Starting a transition (24f3e0 / 306e90 / 437108) copies key 1 to key 0 of
+a separate record, sets its target and rate, and may immediately advance
+it. Run `record_test <game> <image>` to check the record and the first call
+boundary. The step itself is still game code and runs in the game checks.
+
+Setting an animation (2577c8 / 310060 / 441ba0) resolves the keys through
+the same frame selector. Only the third layout clears the elapsed word.
+The two later layouts also refresh the root from the selected sequence.
+Run `selection_test <game> <image>` to cover clamping, empty sequences,
+saved poses and the nested frame selection.
+
+Joint chains use a single mask, evaluated once per request. The terminal joints
+select either full matrices (253fa0 / 30c158 / 43ce28) or the translations
+alone (253e48 / 30c000 / 43ccd0). The game supplies its level's mask and
+the masked pose evaluator. Run `chains_test <game> <image>` to check the
+mask at the call boundary and the output with a known scratchpad.
+
+Masked joint matrices (254108 / 30c2c0) start from the two live keys,
+apply layers and overrides, then visit the flagged joints in order.
+The temporary links and the DMA tags are part of the result. The host
+can start a DMA chain from its tags or supply a direct transfer per block.
+Run `masked_test <game> <image>` to compare the scratchpad and tag memory
+against the original. The third layout is covered by the EE test only.
+
+The local evaluator and capture encoder use the same key interpolation.
+Evaluation ignores scales whose high bits are clear. Capture keeps their
+type, optionally skips layers or overrides and writes a packed key into
+a level slot. The third layout replaces an empty translation with 1.
+Run `masked_test <game> <image> eval` and `masked_test <game> <image> capture`
+to compare the scratchpad, frame slot and guard bytes. Both routines expect
+at least one joint and completed transfers with nonzero end markers.
+
+Layer blending maps the selected joints to a compact palette of rotations,
+scales and translations. The source keys can also name unselected joints.
+Run `masked_test <game> <image> blend` to compare the scratchpad, packed
+layer and guard bytes.
+
+The full matrix evaluator takes the caller's two saved quadwords and
+the count of joints requested. Run `masked_test <game> <image> matrices`
+to compare matrices, compact translations, the optional destination,
+the saved registers in the scratchpad and the halfword used by collision.
+
+Retirement marks the slot reserved or reusable after two frames. A layout
+provides the width and position of the reuse frame and whether dynamic
+slots release their pool allocation and detach their nodes first.
+Run `retire_test <game> <image>` to check the record, the callee sequence,
+the pool bounds and the original frame spills at the call boundary.
+
+The class index selects both a model and an update. Some tables also
+require an ID match and supply a fallback update. Whole-record clearing
+and the pose key go through the host when it mirrors fields outside RAM.
+`init_test <game> <image>` checks the record at the frame selector and on
+return, including absent models, mismatched IDs and optional sequences.
+
+The slot scan respects the reuse deadline, including equality. Counting
+treats the tail after a reusable end marker as available. Spawning claims
+one slot, advances its marker when needed and clears its private variables.
+`spawn_test <game> <image>` checks both scans with empty, full and sparse
+lists, delayed reuse, allocation failure and both kinds of private storage.
+
+`anim_time_test <game> <image>` checks the signed sample time, frame
+selection, sequence changes and wrap, including the original stack saves.
+
+The signed sphere separation uses the first vector of each object.
+`gap_test <game> <image>` checks the same address twice as well as two
+different objects, including the vector flags, Q and the accumulator.
+The reference images are levels 0, 8 and 18, respectively.
+
+`world_test <game> <image>` supplies local joints at the pose call and
+runs the original transforms. The single matrix scales before rotation.
+The list takes the basis first and scales after rotation. The third
+layout adds the position inline. The test compares the output, the
+input buffers and the stack, including the temporary basis or joint.

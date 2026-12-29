@@ -1,7 +1,7 @@
 #pragma once
 #include <array>
 #include <bit>
-#include <rac/moby/view.h>
+#include <rac/moby/colour.h>
 
 namespace RAC_PS2_NS::logic {
 
@@ -363,10 +363,12 @@ template <class G> struct CrateBehaviour {
                 m.timer() = c.short_fuse();
             }
             if (m.timer() % second == second - 3 || m.timer() == G::frames(13)) c.beep(m);
-            if (m.timer() % second > G::frames(40) || m.timer() < G::frames(15))
-                c.flash(m);
-            else
+            if (m.timer() % second > G::frames(40) || m.timer() < G::frames(15)) {
+                const auto parts = moby::moby_set_color_hi(m.colour(), 200, 64, 64);
+                if constexpr (requires { c.colour_written(m, parts); }) c.colour_written(m, parts);
+            } else {
                 m.colour() = p.saved_colour();
+            }
             if (m.timer() == 1 || c.hero_substate() == 0x16) {
                 m.colour() = p.saved_colour();
                 c.blow_up(m);

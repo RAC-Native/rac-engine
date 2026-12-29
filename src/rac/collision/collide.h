@@ -316,16 +316,33 @@ private:
     static uint32_t cell_count(uint32_t cell) {
         return kGame == 1 ? static_cast<uint32_t>(detail::rsb(cell + 2)) : detail::rb(cell + 2);
     }
+    struct CellTargets {
+        uint32_t id, last, mobys;
+        std::span<const uint32_t> extra;
+        bool next(uint32_t& m) {
+            if (id != last) {
+                m = (detail::rh(id) << 8) + mobys;
+                id += 2;
+            } else {
+                if (extra.empty()) return false;
+                m = extra.front();
+                extra = extra.subspan(1);
+            }
+            return true;
+        }
+    };
     template <class Fn>
-    static bool each_moby(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint32_t ignore, Fn&& fn) {
+    static bool each_moby(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint32_t ignore, Fn&& fn,
+                          std::span<const uint32_t> extra = {}) {
         const uint32_t grid = G::at(G::kGrid), mobys = detail::rw(G::at(G::kMobysPtr));
         uint32_t cursor = 0x70003800u;
         for (uint32_t y = y0;; ++y) {
             for (uint32_t x = x0;; ++x, cursor += 8) {
                 const uint32_t c = grid + (x << 2) + (y << 8);
                 const uint32_t first = (detail::rh(c) << 5) + grid + 0x4000, last = first + cell_count(c) * 2;
-                for (uint32_t id = first; id != last; id += 2) {
-                    const uint32_t m = (detail::rh(id) << 8) + mobys;
+                CellTargets targets{first, last, mobys, extra};
+                uint32_t m;
+                while (targets.next(m)) {
                     if (m != ignore && !fn(m, cursor)) return false;
                 }
                 if (x == x1) break;

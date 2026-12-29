@@ -73,7 +73,6 @@ template <int N> struct UpdateCalls : logic::CrateStack<Description<N>> {
     }
     int hero_substate() { return ee_read<int>(u.hero); }
     void beep(Box) { event(u.beep); }
-    void flash(Box) { event(u.flash); }
     uint8_t short_fuse() {
         event(u.random);
         if constexpr (N == 1) event(0x1fef10);
@@ -210,13 +209,14 @@ template <int N> struct UpdateCalls : logic::CrateStack<Description<N>> {
 };
 
 template <int N> void update_hooks(EeInterpreter& ee, UpdateCalls<N>& c, uint32_t begin, uint32_t end) {
-    // All direct calls are fixture boundaries. Keep a log independent of the
-    // native code.
+    // Run the actual colour setter, including its store, inside the EE update.
+    // Keep an independent log of the remaining service boundaries.
     if (begin == kInit) ee.set_hook(kCallback, [&](EeCpu&) { c.event(kCallback); });
     for (auto pc = begin; pc < end; pc += 4) {
         const auto word = ee_read<uint32_t>(pc);
         if (word >> 26 != 3) continue;
         const auto fn = (word & 0x3ffffff) * 4;
+        if (fn == updates[N - 1].flash) continue;
         ee.set_hook(fn, [&c, fn](EeCpu& cpu) {
             constexpr auto u = updates[N - 1];
             constexpr auto e = games[N - 1];

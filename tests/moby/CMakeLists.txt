@@ -29,3 +29,63 @@ foreach(_g 1 2 3 4)
 endforeach()
 add_test(NAME moby_accessors_1 COMMAND moby_test 1 --accessors)
 add_test(NAME moby_accessors_4 COMMAND moby_test 4 --accessors)
+
+add_executable(colour_test colour_test.cpp)
+target_link_libraries(colour_test PRIVATE rac::moby)
+add_test(NAME moby_colour COMMAND colour_test)
+
+add_executable(palette_test palette_test.cpp)
+target_link_libraries(palette_test PRIVATE rac::moby)
+add_test(NAME moby_palette COMMAND palette_test)
+
+add_executable(frames_test frames_test.cpp)
+target_link_libraries(frames_test PRIVATE rac::moby)
+add_test(NAME moby_frames COMMAND frames_test)
+
+add_executable(record_test record_test.cpp)
+target_link_libraries(record_test PRIVATE rac::moby)
+add_test(NAME moby_record COMMAND record_test)
+
+add_executable(selection_test selection_test.cpp)
+target_link_libraries(selection_test PRIVATE rac::moby)
+add_test(NAME moby_selection COMMAND selection_test)
+
+add_executable(chains_test chains_test.cpp)
+target_link_libraries(chains_test PRIVATE rac::moby)
+add_test(NAME moby_chains COMMAND chains_test)
+
+add_executable(masked_test masked_test.cpp)
+target_link_libraries(masked_test PRIVATE rac::moby)
+add_test(NAME moby_masked COMMAND masked_test)
+
+add_executable(retire_test retire_test.cpp)
+target_link_libraries(retire_test PRIVATE rac::moby)
+add_test(NAME moby_retire COMMAND retire_test)
+
+add_executable(init_test init_test.cpp)
+target_link_libraries(init_test PRIVATE rac::moby)
+add_test(NAME moby_init COMMAND init_test)
+
+add_executable(spawn_test spawn_test.cpp)
+target_link_libraries(spawn_test PRIVATE rac::moby)
+add_test(NAME moby_spawn COMMAND spawn_test)
+
+add_executable(anim_time_test anim_time_test.cpp)
+target_link_libraries(anim_time_test PRIVATE rac::moby)
+add_test(NAME moby_anim_time COMMAND anim_time_test)
+
+add_executable(gap_test gap_test.cpp)
+target_link_libraries(gap_test PRIVATE rac::moby)
+add_test(NAME moby_sphere_gap COMMAND gap_test)
+
+add_executable(world_test world_test.cpp)
+target_link_libraries(world_test PRIVATE rac::moby)
+add_test(NAME moby_world COMMAND world_test)
+
+add_executable(flag_test flag_test.cpp)
+target_link_libraries(flag_test PRIVATE rac::moby)
+add_test(NAME moby_coll_flag8 COMMAND flag_test)
+
+add_executable(lookup_test lookup_test.cpp)
+target_link_libraries(lookup_test PRIVATE rac::moby)
+add_test(NAME moby_take_hit COMMAND lookup_test)
