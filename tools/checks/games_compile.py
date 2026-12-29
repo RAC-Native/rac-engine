@@ -33,7 +33,8 @@ import tempfile
 ENGINE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # the game: its repository, and what configures it without the code made from the disc
 GAMES = {
-    "rac1": ("rac1-native-game", ["-DRAC1_NO_GENERATED=ON"]),
+    # (-O1: its native VU1 programs are templates inlined whole; at -O0 one file alone takes 14 GB)
+    "rac1": ("rac1-native-game", ["-DRAC1_NO_GENERATED=ON", "-DCMAKE_CXX_FLAGS_RELEASE=-O1 -DNDEBUG"]),
     "rac2": ("rac2-native-game", ["-DRAC2_GEN_ANY=ON"]),  # (no such switch: an empty translation, see no_code)
     "rac3": ("rac3-native-game", ["-DRAC3_NO_GENERATED=ON"]),
     "deadlocked": ("deadlocked-native-game", ["-DDL_NO_GENERATED=ON"]),
