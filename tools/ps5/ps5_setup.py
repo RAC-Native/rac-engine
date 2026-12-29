@@ -200,6 +200,16 @@ def address(text):
     return m[1], int(m[2] or 2121), (m[3] or f"/data/homebrew/{APP}").rstrip("/")
 
 
+def plain_sizes(ftp):
+    """ftpsrv tells a console program's size as it would be unsigned, unless its SELF mode is off (a switch, this connection's)"""
+    for _ in range(2):
+        try:
+            if "enabled" not in ftp.sendcmd("SELF"):
+                return
+        except ftplib.error_perm:
+            return  # (another server: no such thing)
+
+
 class Console:
     def __init__(self, text):
         host, port, self.app = address(text)
@@ -210,6 +220,7 @@ class Console:
             self.ftp.voidcmd("TYPE I")
         except (OSError, OverflowError, EOFError, ftplib.Error) as e:
             raise Stop(f"{host}, port {port}: no FTP server answers ({e}). Start the console's one, and check the address.", 5)
+        plain_sizes(self.ftp)
         if self.size(f"{self.app}/eboot.bin") is None:
             raise Stop(f"The launcher's app is not in {self.app} on the console: copy it there first, or give its folder after the address.", 6)
         self.made = set()
