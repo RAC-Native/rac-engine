@@ -25,6 +25,8 @@ addresses; here it is one template on a description of the game (`layout.h`). It
 | `moby_anim_time` | 24edc8 | 306448 | - | - |
 | `moby_sphere_gap` | 250430 | L8 31f288 | L18 44aa78 (EE) | - |
 | `moby_coll_flag8` | 259830 | 311e38 | 4435e8 | - |
+| `hit_rec_init` | 259858 | 311e60 | 443610 | - |
+| `hit_rec_direction` | 259888 | 311e90 | 443628 | - |
 | `moby_take_hit` | 25a420 | 312b68 | 444358 | - |
 | `moby_anim_frames` | 24ebc0 | 3062a8 | 436350 | - |
 | `moby_anim_rec_start` | 24f3e0 | 306e90 | 437108 | - |
