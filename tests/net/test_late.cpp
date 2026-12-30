@@ -1,7 +1,8 @@
 // Going on without a guest that is late (LockstepConfig::wait_us, docs/online.md 9.35): the records made for it (pad_late.h) and
 // the stream. The host plays at its own rate and a guest that fell behind catches up, several ticks a frame; the network of one
 // guest breaks for a while. Every machine must play the same records at every tick, no press may count twice, the host must not
-// stop for more than the time it was given, and with the option off, or for a guest that cannot catch up, all is as before.
+// stop for more than the time it was given, and with the option off, or for a guest that cannot catch up, all is as before. Far away
+// guests (a round trip longer than the lead) play along without being waited for, and nobody is kept for ever.
 #include <rac/net/lockstep.h>
 #include <rac/net/pad_late.h>
 
@@ -155,8 +156,18 @@ void test_pad() {
         g.too_late(r);
         g.stand_in(2);
         const PadRecord& a = g.out[g.out.size() - 2];
-        CHECK(a.flags == (kPadRecordPresent | kPadRecordNext) && a.look[0] == 200 && a.look[3] == -14);
+        CHECK(a.flags == (kPadRecordPresent | kPadRecordNext | 0x14) && a.look[0] == 200 && a.look[3] == -14);
         CHECK(g.out.back().flags == kPadRecordPresent && g.out.back().look[0] == 0);
+    }
+    {  // two of them, and one given again before the next: each once, whatever their age
+        Given g;
+        g.in_time(pad(0));
+        g.stand_in(30);
+        for (int i = 0; i < 60; ++i) g.too_late(pad(0, 0, static_cast<uint8_t>(kPadRecordPresent | (i == 3 ? 0x14 : i == 4 ? 0x20 : i == 6 || i == 7 ? 0x14 : 0))));
+        g.stand_in(6);
+        const size_t at = g.out.size() - 6;
+        const uint8_t want[6] = {0x14, 0x20, 0x14, 0, 0, 0};
+        for (size_t i = 0; i < 6; ++i) CHECK(g.out[at + i].flags == (kPadRecordPresent | want[i]));
     }
     {  // nobody there yet: zeros
         Given g;
@@ -204,6 +215,49 @@ void test_pad() {
     }
 }
 
+// a player far away: every record too late, by a time that changes: some ticks get none, some two or three. What the player holds stays
+// held, each press is there once, and the mouse moves as far as it did
+void test_pad_far() {
+    for (uint64_t seed = 1; seed <= 200; ++seed) {
+        Random rnd{seed};
+        Given g;
+        std::vector<PadRecord> made;
+        size_t given = 0;
+        std::vector<int> in, out;  // (each press: how many ticks)
+        int64_t look_in = 0, look_out = 0;
+        bool on = false;
+        int left = 20;
+        for (int t = 0; t < 3000; ++t) {
+            if (--left == 0) {  // (a tap of 5 ticks or more, or something held for up to a second)
+                on = !on;
+                if (on) in.push_back(0);
+                left = on ? 5 + static_cast<int>(rnd.below(rnd.below(2) == 0 ? 6 : 60)) : 6 + static_cast<int>(rnd.below(40));
+            }
+            if (on) ++in.back();
+            PadRecord r = pad(on ? 0x40 : 0, static_cast<uint8_t>(t / 100));
+            r.look[0] = static_cast<int16_t>(static_cast<int>(rnd.below(200)) - 100);
+            look_in += t < 2980 ? r.look[0] : 0;
+            if (t >= 2980) r.look[0] = 0;
+            made.push_back(r);
+            const size_t behind = 3 + rnd.below(4);  // (3 to 6 ticks on the way)
+            for (; given + behind < made.size(); ++given) g.too_late(made[given]);
+            g.stand_in();
+        }
+        for (; given < made.size(); ++given) g.too_late(made[given]);
+        g.stand_in(6);
+        bool was = false;
+        for (const PadRecord& r : g.out) {
+            const bool is = (down(r) & 0x40) != 0;
+            if (is && !was) out.push_back(0);
+            if (is) ++out.back();
+            was = is;
+            look_out += r.look[0];
+        }
+        CHECK(in.size() == out.size() && in.size() > 40 && look_in == look_out);
+        for (size_t i = 0; i + 1 < std::min(in.size(), out.size()); ++i) CHECK(out[i] >= in[i] - 3 && out[i] <= in[i] + 3);
+    }
+}
+
 // --- the stream ---
 
 SessionConfig config(const char* name, uint64_t seed, bool drop_in = false) {
@@ -226,10 +280,13 @@ struct Machine {
     int catch_up = 4;    // ticks a frame at most when it is behind, or with `slowly` one more every so many frames
     uint64_t slowly = 0;
     bool frozen = false;  // the whole machine stops (a frame that lasts)
+    bool covered = false;  // the network goes on (a thread keeps it alive), the game does not: its window is covered
+    uint64_t rests = 0;    // a slow machine: one frame in so many it does nothing at all (0: none)
     int presses = 0;      // the player's own, of button 0
     bool was = false;
     uint64_t frames = 0, stops = 0, stop = 0, longest = 0;  // frames without a tick
     uint32_t most_behind = 0;
+    Reason why = Reason::kNone;  // its session's end
 };
 
 struct World {
@@ -239,6 +296,9 @@ struct World {
     uint64_t wait_us = 0;
     uint32_t max_lead = 0;
     uint64_t frame_no = 0;
+    size_t places = 0;  // (the stream's slots, more than 4)
+    bool quiet = false;  // (nobody presses anything)
+    bool items = false;  // (the next item, asked for in one tick of every 90)
     explicit World(uint64_t seed) : net(seed) {}
 
     LockstepConfig lockstep(Machine& x) {
@@ -246,6 +306,7 @@ struct World {
         c.max_lead = max_lead;
         c.send_at_once = true;
         c.capacity = 4;
+        if (places != 0) c.capacity = places;
         c.wait_us = wait_us;
         c.late = &x.late;
         return c;
@@ -283,6 +344,8 @@ struct World {
     // the player's pad now, by the wall's clock: a tap of 6 frames every 40 or so, a direction that turns
     PadRecord pad_now(size_t who) const {
         const uint64_t f = frame_no + who * 13;
+        if (quiet) return pad(0);
+        if (items) return pad(0, 0, static_cast<uint8_t>(kPadRecordPresent | (f % 90 == 0 ? kPadRecordNext : 0)));
         return pad(static_cast<uint16_t>(f % 41 < 6 ? 1 : 0) | static_cast<uint16_t>(f % 200 < 90 ? 0x20 : 0), static_cast<uint8_t>(f / 50));
     }
     void frame() {
@@ -291,12 +354,13 @@ struct World {
         net.set_time(now);
         for (size_t i = 0; i < m.size(); ++i) {
             Machine& x = m[i];
-            if (!x.ls || x.frozen) continue;
+            if (!x.ls || x.frozen || (x.rests != 0 && frame_no % x.rests == 0)) continue;
             ++x.frames;
             x.ls->update(now);
             SessionEvent e;
-            while (x.ls->poll(e)) {
-            }
+            while (x.ls->poll(e))
+                if (e.kind == SessionEvent::Kind::kEnded) x.why = e.reason;
+            if (x.covered) continue;
             const PadRecord p = pad_now(i);
             const bool on = (down(p) & 1) != 0;
             x.presses += on && !x.was;
@@ -335,6 +399,14 @@ struct World {
     uint8_t member(size_t who) { return m[who].session->member(); }
     void allow() {
         for (size_t i = 1; i < m.size(); ++i) m[0].ls->may_go_on_without(member(i), true);
+    }
+    // (one way: half of it, and up to 2 ms more)
+    void round_trip(uint64_t ms, double loss = 0) { net.set_conditions({ms * 500, 2'000, loss, 0}); }
+    int lag(size_t who) const { return static_cast<int>(m[0].ls->tick() - m[who].ls->tick()); }  // (ticks its simulation is behind the host's)
+    int until_back(size_t who, int most = 3600) {
+        int n = 0;
+        for (; n < most && (n < 3 || m[0].ls->gone_on_without(member(who)) || m[who].ls->behind() > 2); ++n) frame();
+        return n;
     }
     void clear() {
         for (auto& x : m) x.frames = x.stops = x.stop = x.longest = 0, x.most_behind = 0;
@@ -552,6 +624,188 @@ void test_slow_catch_up() {
     CHECK(w.same() && w.m[0].longest <= 8 && w.m[0].ls->stats().gone_on == 1);
 }
 
+// a round trip longer than the lead may ever be (6 ticks: 100 ms), the whole session long, and a silence in it. Nobody waits for such a guest: the
+// host plays 60 ticks a second and the guest follows it by the time the network takes, and is there again soon after a silence. A stream of 8 players
+// has 8 ticks to a message, one of 4 has 16: fewer than are played in a round trip
+void test_far(size_t places, uint64_t trip, int gap, double loss = 0) {
+    World w(static_cast<uint64_t>(gap) + trip + places);
+    w.wait_us = 100'000;
+    w.max_lead = 6;
+    w.places = places;
+    w.start();
+    w.allow();
+    w.round_trip(trip, loss);
+    w.frames(600);  // (the first ticks wait for everybody)
+    w.quiet = true;
+    w.frames(60);
+    const int in[3] = {0, w.m[1].presses, w.m[2].presses}, out[3] = {0, w.presses(1, 1), w.presses(2, 1)};
+    w.quiet = false;
+    w.frames(300);
+    const int way = static_cast<int>(trip * 60 / 2000);  // (ticks played while a message is on its way)
+    CHECK(!w.m[0].ls->gone_on_without(w.member(1)) && w.lag(1) <= way + 10 && w.lag(2) <= way + 10);
+    w.clear();
+    const size_t at = w.m[0].played.size();
+    if (gap != 0) {
+        w.cut(1, true);
+        w.frames(gap);
+        CHECK(w.m[0].ls->gone_on_without(w.member(1)));
+        w.cut(1, false);
+        w.frames(way * 2 + 3);
+        CHECK(static_cast<int>(w.m[1].most_behind) >= gap - 12);  // (it knows how far behind it is, not only what has come)
+    }
+    const int back = w.until_back(1);
+    const uint64_t longest = w.m[0].longest;
+    w.frames(1800);
+    const size_t ticks = w.m[0].played.size() - at;
+    const int frames = gap + (gap != 0 ? way * 2 + 3 : 0) + back + 1800;
+    std::fprintf(stderr, "late: %zu places, a round trip of %llu ms%s, silent for %llu ms: there again after %llu ms, then %d ticks behind; the host stopped for %llu ms at most and played %zu ticks in %d frames\n",
+                 places, static_cast<unsigned long long>(trip), loss != 0 ? ", 3% lost" : "", static_cast<unsigned long long>(ms(static_cast<uint64_t>(gap))), static_cast<unsigned long long>(ms(static_cast<uint64_t>(back))),
+                 w.lag(1), static_cast<unsigned long long>(ms(w.m[0].longest)), ticks, frames);
+    CHECK(back <= way * 2 + gap / 2 + 30);
+    CHECK(longest <= 8 && w.m[0].longest <= 8);
+    CHECK(ticks * 100 >= static_cast<size_t>(frames) * 97);
+    CHECK(w.lag(1) <= way + 10 && w.lag(2) <= way + 10);
+    CHECK(w.same() && w.m[0].session->roster().players.size() == 3 && w.m[0].ls->stats().left_behind == 0);
+    // (every press once, but for those of the silence)
+    w.quiet = true;
+    w.frames(120);
+    for (size_t i = 1; i < 3; ++i) {
+        const int made = w.m[i].presses - in[i], given = w.presses(i, 1) - out[i];
+        CHECK(made > 40 && given <= made && given >= made - (i == 1 && gap != 0 ? gap / 41 + 1 : 0));
+    }
+}
+
+// what a player does in one tick only, from far away and with messages lost: each record goes in some messages more
+void test_far_and_lossy() {
+    World w(91);
+    w.wait_us = 100'000;
+    w.max_lead = 6;
+    w.start();
+    w.allow();
+    w.round_trip(200, 0.05);
+    w.quiet = true;
+    w.frames(900);
+    w.quiet = false;
+    w.items = true;
+    const size_t at = w.m[0].played.size();
+    w.frames(90 * 100);
+    w.quiet = true;
+    w.frames(60);
+    for (size_t i = 1; i < 3; ++i) {
+        int given = 0;
+        for (size_t t = at; t < w.m[0].played.size(); ++t) given += (pad_record_decode(w.m[0].played[t].data() + i * kPadRecordSize).flags & kPadRecordNext) != 0;
+        std::fprintf(stderr, "late: a round trip of 200 ms, 5%% lost: %d items of 100\n", given);
+        CHECK(given == 100);
+    }
+    CHECK(w.same());
+}
+
+// the round trip grows and shrinks: in step while it fits the lead, else far, and in step again; and the lead alone, when the game lets it be long enough
+void test_far_and_near() {
+    for (uint32_t most : {0u, 6u, 30u}) {
+        World w(17 + most);
+        w.wait_us = 100'000;
+        w.max_lead = most;
+        w.start();
+        w.allow();
+        w.frames(600);
+        CHECK(w.m[0].ls->stats().stood_in == 0);
+        w.round_trip(250);
+        w.frames(1800);
+        w.clear();
+        const uint64_t made = w.m[0].ls->stats().stood_in;
+        w.frames(600);
+        CHECK(w.m[0].longest <= 1 && w.m[0].stops <= 6);
+        CHECK(most == 30 ? w.m[0].ls->stats().stood_in - made < 20 : w.m[0].ls->stats().stood_in - made > 1100);
+        w.net.set_conditions({3'000, 2'000, 0, 0});
+        w.frames(300);
+        w.clear();
+        const uint64_t again = w.m[0].ls->stats().stood_in;
+        w.frames(600);
+        CHECK(w.m[0].ls->stats().stood_in == again && w.m[0].stops == 0 && w.same());
+    }
+}
+
+// its window is covered: the network answers, the game is not played. It comes back after some seconds and catches up; after ten it leaves, told why, and
+// the others never stopped. So does one that does not acknowledge what it gets
+void test_covered() {
+    for (int secs : {5, 9, 15, 600}) {
+        World w(static_cast<uint64_t>(secs));
+        w.wait_us = 100'000;
+        w.max_lead = 6;
+        w.start();
+        w.allow();
+        w.round_trip(40);
+        w.frames(600);
+        w.clear();
+        w.m[1].covered = true;
+        w.frames(secs * 60);
+        CHECK(w.m[0].longest <= 8);
+        w.m[1].covered = false;
+        const int back = w.until_back(1);
+        w.frames(300);
+        const bool stays = secs < 10;
+        CHECK(w.m[0].session->roster().players.size() == (stays ? 3u : 2u) && w.m[1].session->ended() == !stays && w.m[0].longest <= 8);
+        CHECK(w.m[0].ls->stats().left_behind == (stays ? 0u : 1u));
+        CHECK(back < (stays ? secs * 25 : 4));
+        CHECK(pad_record_present(w.m[0].played.back().data() + kPadRecordSize) == stays && w.same());
+        if (stays) continue;
+        SessionEvent e;
+        bool told = false;
+        while (w.m[1].ls->poll(e)) told = told || (e.kind == SessionEvent::Kind::kEnded && e.reason == Reason::kLeftBehind);
+        CHECK(told || w.m[1].why == Reason::kLeftBehind);
+        CHECK(w.m[1].ls->behind() == 0);
+        // (not kept out: it may join again)
+        CHECK(w.m[0].session->roster().players.size() == 2);
+    }
+}
+
+// a machine that plays one tick a frame and no more: 2 s behind it is waited for, 6 s behind it leaves
+void test_too_far_for_its_machine() {
+    for (int gap : {120, 270}) {
+        World w(static_cast<uint64_t>(gap));
+        w.wait_us = 100'000;
+        w.start();
+        w.allow();
+        w.m[1].catch_up = 1;
+        w.frames(300);
+        w.clear();
+        w.cut(1, true);
+        w.frames(gap);
+        w.cut(1, false);
+        w.frames(900);
+        const bool stays = gap == 120;
+        CHECK(w.m[0].session->roster().players.size() == (stays ? 3u : 2u) && w.m[0].ls->stats().left_behind == (stays ? 0u : 1u));
+        CHECK(stays ? w.m[0].longest > 100 && w.m[0].longest < 130 : w.m[0].longest <= 8);
+        CHECK(w.same());
+    }
+}
+
+// a machine that misses one frame in three: it is in step because the others wait for it, as they always did, no tick is made up for it and it is not
+// taken for one that is far away. Where both are so (a round trip longer than its lead) the others no longer wait: it catches up in the frames it does
+// not miss, or, if it cannot, it is waited for again
+void test_slow_machine() {
+    for (uint32_t most : {0u, 6u})
+        for (uint64_t trip : {10ull, 40ull})
+            for (int fast : {8, 1}) {
+                World w(23 + most);
+                w.wait_us = 100'000;
+                w.max_lead = most;
+                w.start();
+                w.allow();
+                w.m[1].rests = 3;
+                w.m[1].catch_up = fast;
+                w.round_trip(trip);
+                w.frames(3600);
+                const auto& s = w.m[0].ls->stats();
+                const bool near = trip == 10 || most == 6;
+                std::fprintf(stderr, "late: a machine of 40 ticks a second%s, a round trip of %llu ms, a lead of %u at most: %zu ticks in 3600 frames, %llu made up, %d behind\n", fast == 1 ? "" : " that can catch up",
+                             static_cast<unsigned long long>(trip), std::max(most, 3u), w.m[0].played.size(), static_cast<unsigned long long>(s.stood_in), w.lag(1));
+                CHECK(w.m[0].played.size() > 2300 && w.lag(1) < 20 && w.same() && s.left_behind == 0 && w.m[0].session->roster().players.size() == 3);
+                if (near) CHECK(s.stood_in == 0 && s.gone_on == 0);
+            }
+}
+
 // it never comes back: the session drops it as before, and its hero leaves on every machine
 void test_gone() {
     World w(11);
@@ -630,6 +884,7 @@ void test_join() {
 
 int main() {
     test_pad();
+    test_pad_far();
     for (int gap : {5, 9, 20, 60, 180, 280}) test_silence(static_cast<uint64_t>(20 + gap), gap, false);
     for (int gap : {20, 60, 180}) test_silence(static_cast<uint64_t>(40 + gap), gap, true);
     test_waits();
@@ -637,6 +892,16 @@ int main() {
     for (uint64_t seed = 31; seed < 39; ++seed) test_random(seed);
     test_cannot_catch_up();
     test_slow_catch_up();
+    for (size_t places : {4, 8})
+        for (uint64_t trip : {150, 200, 300})
+            for (int gap : {0, 60, 240}) test_far(places, trip, gap);
+    for (uint64_t trip : {60, 100, 150, 300}) test_far(4, trip, 0, 0.03);
+    test_far(8, 300, 120, 0.03);
+    test_far_and_lossy();
+    test_far_and_near();
+    test_covered();
+    test_too_far_for_its_machine();
+    test_slow_machine();
     test_gone();
     test_join();
     return finish("net_late");

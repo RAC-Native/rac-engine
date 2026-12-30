@@ -8,6 +8,7 @@ namespace rac::net {
 namespace {
 
 constexpr uint8_t kItems = kPadRecordNext | kPadRecordPrev;
+constexpr uint8_t kGames = static_cast<uint8_t>(~(kItems | kPadRecordPresent));  // (a game's own)
 
 uint16_t buttons(const PadRecord& r) { return static_cast<uint16_t>(r.buttons[0] | r.buttons[1] << 8); }
 
@@ -31,6 +32,11 @@ void PadLate::give(PadRecord& r, uint16_t down) {
     r.buttons[1] = static_cast<uint8_t>(down >> 8);
     r.flags |= owed_flags_;
     owed_flags_ = 0;
+    if (own_n_ != 0 && (r.flags & kGames) == 0) {
+        r.flags |= own_[0];
+        std::copy(own_ + 1, own_ + own_n_, own_);
+        --own_n_;
+    }
     if (looks_n_ == 0) return;
     for (int i = 0; i < 4; ++i) {
         int32_t sum = r.look[i];
@@ -61,6 +67,13 @@ void PadLate::too_late(const uint8_t rec[kPadRecordSize]) {
     } else if (owed_flags_ != 0 && ++owed_flags_for_ >= kLateTicks) {
         owed_flags_ = 0;
     }
+    if (const uint8_t own = r.flags & kGames; own != 0 && own != (last_.flags & kGames)) {
+        if (own_n_ == kOwn) {
+            std::copy(own_ + 1, own_ + own_n_, own_);
+            --own_n_;
+        }
+        own_[own_n_++] = own;
+    }
     for (int i = 0; i < 4; ++i) looks_[looks_at_][i] = r.look[i];
     looks_at_ = (looks_at_ + 1) % kLateTicks;
     looks_n_ = std::min(looks_n_ + 1, kLateTicks);
@@ -74,8 +87,10 @@ void PadLate::stand_in(uint8_t out[kPadRecordSize]) {
     uint16_t down = 0;
     if (age_ <= kHoldTicks) {
         std::copy(std::begin(last_.sticks), std::end(last_.sticks), std::begin(r.sticks));
-        for (int b = 0; b < 16; ++b)
-            if (held_[b] >= kTapTicks || (held_[b] != 0 && held_[b] + age_ <= kTapTicks)) down |= static_cast<uint16_t>(1u << b);
+        for (int b = 0; b < 16; ++b) {
+            const bool held = held_[b] >= kTapTicks || age_ <= kJitterTicks || held_[b] + age_ <= kTapTicks;
+            if (held_[b] != 0 && held) down |= static_cast<uint16_t>(1u << b);
+        }
     }
     shut_ |= static_cast<uint16_t>(buttons(last_) & ~down & ~owed_);
     give(r, down);

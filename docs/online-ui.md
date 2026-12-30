@@ -120,7 +120,7 @@ The texts are in the five launcher languages and are keyed by `rac::net::Reason`
 | kicked (session) | "The host removed you from the game." |
 
 A closed connection says why (built): the DISCONNECT packet's reason byte also carries the session's reasons, kicked,
-full, running and the host closed the game (`Reason::kKicked` to `kSessionClosed`, values 10 to 13). A peer that does not
+full, running, the host closed the game and too far behind it (`Reason::kKicked` to `kLeftBehind`, values 10 to 14). A peer that does not
 know them reads them as `kRemoteClose` and shows the generic "The host closed the game"; so no new message was needed
 (online.md 9.17).
 

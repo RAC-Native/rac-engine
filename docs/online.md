@@ -1213,23 +1213,45 @@ world. The guest is the one that has to catch up.
 - It waits as before for a guest the game did not name with `may_go_on_without()`; for one that has not sent its first record; up
   to the tick given to `wait_for_all()` (a game's level loads, where each machine takes its own time); and, by itself, for the
   first second after a start, a join and a resync. While it holds the stream (9.20, 9.29) nothing is completed at all.
-- A guest that is heard again but does not catch up, gaining less than half a second every 5 s, is waited for once, as before. So
-  is one that stays a few ticks behind for a second: its round trip is longer than its lead, and one short wait puts it in step.
+- A guest that is heard again tells, with each record, how many ticks it has got and not played yet. One that has some and
+  gains less than half a second every 5 s has a machine that is too slow to catch up: it is waited for once, as before, if it
+  is 3 s behind at most, and leaves if it is more.
+- One that has played all it got and stays a few ticks late for a second, though its round trip fits its lead, only runs a little
+  behind: one short wait puts it in step.
+- One whose round trip does not fit its lead can never be in step: 6 ticks of lead are 100 ms. It is **far away**. It plays
+  each tick as it gets it, a round trip later than the host, and nobody waits for it: its records are made from the newest
+  that came. The host finds it out when the guest is back from a gap, or when it has waited for it for a tenth of every second
+  for 3 s. It is in step again when its records come in time for a second.
 - The session's own time-out is what it was: a guest not heard for 5 s leaves.
 - A dedicated host with no simulation never calls `advance()`, so it waits as before.
 
-**The records made for a guest** are the game's, `LateRecords`: a Lockstep does not know what is in a record. The pad record's
-(9.23) are `PadLateRecords` (`pad_late.h`). The direction and what is held for long stay for a quarter of a second, then the pad is
-let go. The rest is there so that no press counts twice and none that matters is lost: a button pressed less than 0.2 s before
-the gap is a tap and is let go as one; a button let go for the player stays up until the player lets go of it too; a tap made
-in ticks already completed is given at the next one, once, unless it is older than a quarter of a second; the item wheel and the
-mouse's movement are carried the same way. A record's bits 2 to 6, a game's own, are not carried: what must arrive goes another way.
+**Nothing is kept for ever** (`most_behind`, 600 ticks: 10 s). A machine can stay connected without playing: a covered window,
+a thread that keeps the connection alive. When the host is that far past a guest's newest record, or has that many ticks the
+guest did not acknowledge, the guest leaves the stream as if its machine had left. In the session's own stream the host takes
+it out of the session and tells it why (`Reason::kLeftBehind`); it may join again. In a room (9.21) it leaves the room and
+stays in the session: the room's host learns it from `poll_left_behind()` and tells it, and it may enter again.
 
-**The guest.** `behind()` tells how many ticks it has to play now. The game plays them as fast as it can, drawing only the last,
-and gives its pad at each as ever. Those records are for ticks already completed, but the host makes the next ones from the
-newest: the player is felt at once and sees it when the picture gets there. A machine that cannot play ticks faster than they pass
-would stay behind for ever, so the game says at the handshake that it can (`kCapabilityCatchUp`, never required) and the host
-names only those. A guest of an older build is waited for as before, and with a host of an older build nothing here happens.
+**More than a message holds.** A message of 1,024 bytes has 16 ticks for 4 players and 8 for 8. The host sends the ticks a
+guest has not acknowledged, as many as fit; to a guest that was away, or far, that gave a message's ticks every round trip,
+fewer than are played in that time, and it never caught up. So when a guest lacks more than fits, the host sends it the ticks
+it has not sent yet, up to 3 messages every 15 ms, and from the first missing one again when that has not moved for 50 ms. The
+messages are the same as before.
+
+**The records made for a guest** are the game's, `LateRecords`: a Lockstep does not know what is in a record. The pad record's
+(9.23) are `PadLateRecords` (`pad_late.h`). The direction and what is held for long stay for a quarter of a second, then the
+pad is let go. The rest is there so that no press counts twice and none that matters is lost: a button pressed less than 0.2 s
+before the gap is a tap and is let go as one; a button let go for the player stays up until the player lets go of it too; a
+tap made in ticks already completed is given at the next one, once, unless it is older than a quarter of a second; the item
+wheel and the mouse's movement are carried the same way. A game's own values in a record's bits 2 to 6 are given once each,
+however late they are, the last four if there are more. Of a player far away every record is late, by a time that changes: for
+up to 4 ticks without one nothing is let go, so what they hold stays held.
+
+**The guest.** `behind()` tells how many ticks it has to play now, counted to where the host is: more than it has got, at
+first. The game plays them as fast as it can, drawing only the last, and gives its pad at each as ever. Those records are for
+ticks already completed, but the host makes the next ones from the newest: the player is felt at once and sees it when the
+picture gets there. A machine that cannot play ticks faster than they pass would stay behind for ever, so the game says at the
+handshake that it can (`kCapabilityCatchUp`, never required) and the host names only those. A guest of an older build is
+waited for as before, and with a host of an older build nothing here happens.
 
 Measured on the simulated network (`net_late`; the guest plays four ticks a frame when it is behind):
 
@@ -1240,10 +1262,23 @@ Measured on the simulated network (`net_late`; the guest plays four ticks a fram
 | 1 s | 0.10 s | 0.3 s |
 | 3 s | 0.10 s | 1.0 s |
 
-With 120 gaps of 0.12 to 0.18 s in a minute and a half the host stopped for 10.2 s in all when it waits for everybody, for 4.3 s
+With 120 gaps of 0.12 to 0.18 s in a minute and a half the host stopped for 10.3 s in all when it waits for everybody, for 4.2 s
 when it goes on; of 108 presses the stream had 102 and 106.
 
-`wait_us` is off (0) unless the game sets it, and then a Lockstep does what it did. Nothing changes on the wire. Tests: `net_late`.
+A round trip longer than the lead (6 ticks at most) for the whole session, and one guest silent for 4 s in it:
+
+| round trip | ticks a second, when it waits for everybody | when it goes on | caught up after the silence in |
+|---|---|---|---|
+| 100 ms | 40 | 59 | 1.8 s |
+| 150 ms | 32 | 59 | 1.8 s |
+| 200 ms | 25 | 59 | 1.9 s |
+| 300 ms | 19 | 59 | 2.1 s |
+
+(The ticks are of 135 s with 3% of the messages lost, the slow ones of the start included; after those the host does not stop at
+all.) With 8 players it is about the same. Every press after the start reaches the stream once, but for those of the silence.
+
+`wait_us` is off (0) unless the game sets it, and then a Lockstep does what it did. Nothing changes on the wire. Tests:
+`net_late`.
 
 ### Opt-in stream incarnations and staged transfers
 

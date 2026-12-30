@@ -400,7 +400,7 @@ void Session::trim_waiting(uint64_t now) {
     endpoint_->disconnect(peer, now, Reason::kSessionFull);
 }
 
-bool Session::kick(uint8_t member, bool keep_out) {
+bool Session::kick(uint8_t member, bool keep_out, Reason why) {
     if (!host_) return false;
     for (const Member& m : members_)
         if (m.id == member) {
@@ -408,7 +408,7 @@ bool Session::kick(uint8_t member, bool keep_out) {
                 if (kept_out_.size() >= kMaxKeptOut) kept_out_.erase(kept_out_.begin());
                 kept_out_.push_back({m.source, now_ + kKeptOutUs});
             }
-            endpoint_->disconnect(m.peer, 0, Reason::kKicked);  // (the kDisconnected event removes it)
+            endpoint_->disconnect(m.peer, 0, why);  // (the kDisconnected event removes it)
             return true;
         }
     return false;

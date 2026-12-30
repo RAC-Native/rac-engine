@@ -115,9 +115,10 @@ enum class Reason : uint8_t {
     kSessionFull = 11,    // the session had no room for this machine's players
     kSessionRunning = 12, // the session's game had started (no joining it)
     kSessionClosed = 13,  // the host left: the session is over
+    kLeftBehind = 14,     // the host's game went on without this machine for too long (LockstepConfig::most_behind)
 };
 // a close reason a DISCONNECT may carry (anything else is read as kRemoteClose)
-inline bool is_close_reason(Reason r) { return r == Reason::kRemoteClose || (r >= Reason::kKicked && r <= Reason::kSessionClosed); }
+inline bool is_close_reason(Reason r) { return r == Reason::kRemoteClose || (r >= Reason::kKicked && r <= Reason::kLeftBehind); }
 const char* reason_name(Reason r);
 
 struct Capability {

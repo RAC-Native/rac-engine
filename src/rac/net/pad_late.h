@@ -8,8 +8,11 @@
 //   - a press the player made in a tick already given without it is given at the next one, once, if it is not older than
 //     kLateTicks: else a tap shorter than the gap would never have happened. The next / previous item and the mouse's movement
 //     are carried in the same way;
-//   - the flags' bits 2..6, a game's own, are 0 in a record made here, and those of a record that came too late are lost: a game
-//     that puts something there which must arrive sends it another way.
+//   - the flags' bits 2..6, a game's own, are 0 in a record made here. A value that came too late (one the record before it had
+//     not) is given at the next one, once, however old it is; of more than kOwn waiting the oldest are lost.
+// A player whose round trip is longer than the lead is always late, by about the same: every record of theirs comes through
+// too_late(), one a tick on average, some ticks none and some two. Up to kJitterTicks without one nothing is let go, so what they
+// hold stays held.
 // Of a player who is never late the records go through unchanged.
 #include <vector>
 
@@ -21,7 +24,8 @@ namespace rac::net {
 // one player's
 class PadLate {
 public:
-    static constexpr uint32_t kHoldTicks = 15, kTapTicks = 12, kLateTicks = 15;
+    static constexpr uint32_t kHoldTicks = 15, kTapTicks = 12, kLateTicks = 15, kJitterTicks = 4;
+    static constexpr size_t kOwn = 4;
 
     void in_time(uint8_t rec[kPadRecordSize]);
     void too_late(const uint8_t rec[kPadRecordSize]);
@@ -40,6 +44,8 @@ private:
     uint16_t owed_ = 0;
     uint8_t owed_for_[16] = {};
     uint8_t owed_flags_ = 0, owed_flags_for_ = 0;
+    uint8_t own_[kOwn] = {};         // the game's own values not given yet, the oldest first
+    size_t own_n_ = 0;
     int16_t looks_[kLateTicks][4] = {};
     uint32_t looks_at_ = 0, looks_n_ = 0;
 };

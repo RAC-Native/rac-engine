@@ -26,6 +26,7 @@ const char* reason_name(Reason r) {
         case Reason::kSessionFull: return "the session is full";
         case Reason::kSessionRunning: return "the game has started";
         case Reason::kSessionClosed: return "the host closed the session";
+        case Reason::kLeftBehind: return "too far behind the game";
     }
     return "unknown";
 }
