@@ -8,6 +8,7 @@
 #ifndef RAC3_RUNTIME_GS_GS_EMU_H
 #define RAC3_RUNTIME_GS_GS_EMU_H
 
+namespace rac::packs { struct Source; }
 #include <rac/ps2/ns.h>
 #include <algorithm>
 #include <array>
@@ -150,6 +151,10 @@ struct TexImage {
     int w = 0, h = 0;
     std::vector<uint32_t> px;
     bool absent = false;  // (host) a mip level the game did not load, stood in for (Gs::set_absent_levels): not the memory's
+    // Keep px unchanged for transfer checks, asset recognition and the host's UI.
+    std::shared_ptr<const rac::packs::Source> pack_source{};
+    std::vector<uint32_t> replacement{};
+    const std::vector<uint32_t>& display() const { return replacement.empty() ? px : replacement; }
 };
 
 // (host) An MRP batch (a Primitive of type 9): the triangles a VU1 program's kicks would have made, drawn by the host's

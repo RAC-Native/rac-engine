@@ -168,7 +168,7 @@ Rgba texel_at(const Ctx& c, int cx, int cy, int rel = 0) {
     const int sh = rel == 0 ? 0 : c.p->mip_lo + rel;
     const int x = wrap(cx, t.w, c.wms, c.wms == 2 ? c.minu >> sh : c.minu, c.wms == 2 ? c.maxu >> sh : c.maxu);
     const int y = wrap(cy, t.h, c.wmt, c.wmt == 2 ? c.minv >> sh : c.minv, c.wmt == 2 ? c.maxv >> sh : c.maxv);
-    const uint32_t px = t.px[static_cast<size_t>(std::clamp(y, 0, t.h - 1)) * t.w + std::clamp(x, 0, t.w - 1)];
+    const uint32_t px = t.display()[static_cast<size_t>(std::clamp(y, 0, t.h - 1)) * t.w + std::clamp(x, 0, t.w - 1)];
     return {static_cast<int>(px & 0xff), static_cast<int>((px >> 8) & 0xff), static_cast<int>((px >> 16) & 0xff), static_cast<int>(px >> 24)};
 }
 

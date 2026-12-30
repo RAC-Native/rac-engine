@@ -1,3 +1,6 @@
+#ifdef RAC_TEXTURE_PACKS
+#include <rac/texture_packs/packs.h>
+#endif
 #include <rac/level/gc_sky.h>
 
 #include <algorithm>
@@ -19,6 +22,13 @@ std::shared_ptr<const SkyScene> make_sky(const formats::SkyModel& sky, std::span
     for (const formats::Texture& t : textures) {
         SkyScene::Image& i = m.images.emplace_back();
         i.w = t.width, i.h = t.height;
+#ifdef RAC_TEXTURE_PACKS
+        if (auto img = packs::lookup(t, 1)) {
+            i.px.resize(size_t(t.width)*t.height);
+            packs::copy(*img, 0, t.width, t.height, i.px.data(), true);
+            continue;
+        }
+#endif
         for (const std::uint8_t c : t.mips[0]) {
             const std::uint32_t p = formats::palette_colour(t, c);
             i.px.push_back((p & 0xffffff) | doubled(p >> 24));

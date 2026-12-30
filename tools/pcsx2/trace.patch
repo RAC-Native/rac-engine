@@ -1,0 +1,63 @@
+--- a/src/rac/gs/gs_replica.cpp
++++ b/src/rac/gs/gs_replica.cpp
+@@ -1,2 +1,3 @@
++#include "../../../tools/pcsx2/trace.h"
+ #ifdef RAC_TEXTURE_PACKS
+ #include <rac/texture_packs/gs.h>
+@@ -692,4 +693,5 @@
+                      (unsigned long long)g_ts_dec, (unsigned long long)g_ts_same, (unsigned long long)g_ts_hit, tex_content_.size(), (unsigned long long)(tex_content_px_ >> 20), tex_snaps_.size(),
+                      (unsigned long long)(tex_snaps_px_ >> 20), absent_.size(), (unsigned long long)(absent_px_ >> 20));
++    pack_probe::capture(*this, tex0, texa);
+     auto img = new_tex_image();
+     img->w = 1 << std::min(10u, bits(tex0, 26, 4));
+@@ -1070,4 +1072,5 @@
+                 tex_n += p.mip_n;
+             }
++            pack_probe::capture(*this, p.st.tex0, p.st.texa, &p.st.clamp);
+             p.tex = mip && absent_base_ ? std::move(absent_base_) : texture_at_kick(p.st.tex0, p.st.texa);
+ #ifdef RAC_TEXTURE_PACKS
+@@ -1174,4 +1177,5 @@
+     const DrawState& s = p.st;
+     if (bits(s.prim, 4, 1) == 0) return;
++    pack_probe::capture(*this, s.tex0, s.texa, &s.clamp);
+     if (mipmapped(s)) {
+         const bool two = mip_two(s.tex1);
+--- a/src/rac/ps2/forms/gs_emu/rac1/gs_emu.cpp
++++ b/src/rac/ps2/forms/gs_emu/rac1/gs_emu.cpp
+@@ -4,4 +4,5 @@
+ #include <rac/core/env.h>
+ #include <rac/ps2/gs_emu.h>
++#include "../../../../../../tools/pcsx2/trace.h"
+ #ifdef RAC_TEXTURE_PACKS
+ #include <rac/texture_packs/gs.h>
+@@ -111,4 +112,5 @@
+             // The levels the primitive's vertices span are read at the kick; the draw picks per pixel.
+             const uint32_t mxl = std::min(field(s.tex1, 2, 3), 3u);
++            pack_probe::chain(mem_, s);
+             if (mxl != 0 && !field(prim, 8, 1) && field(s.tex1, 6, 3) >= 2) {
+                 const float k = static_cast<float>(static_cast<int32_t>(field(s.tex1, 32, 12) << 20) >> 20) / 16.0f;
+@@ -146,4 +148,5 @@
+                 s.tex0 = level_tex0(lo);
+             }
++            pack_probe::capture(mem_, s.tex0, s.texa, &s.clamp);
+             p.tex = mem_.texture_at_kick(s.tex0, s.texa);
+ #ifdef RAC_TEXTURE_PACKS
+@@ -411,4 +414,6 @@
+         s.xyoffset = regs_[0x18 + ctx];
+         if (field(prim, 4, 1) != 0) {
++            pack_probe::chain(mem_, s);
++            pack_probe::capture(mem_, s.tex0, s.texa, &s.clamp);
+             tex = mem_.texture_at_kick(s.tex0, s.texa);
+             if (mip != nullptr) *mip = std::min(field(s.tex1, 2, 3), 3u) != 0 && field(s.tex1, 6, 3) >= 2;
+--- a/src/rac/ps2/forms/gs_emu/rac1/gs_memory.cpp
++++ b/src/rac/ps2/forms/gs_emu/rac1/gs_memory.cpp
+@@ -1,2 +1,3 @@
++#include "../../../../../../tools/pcsx2/trace.h"
+ #ifdef RAC_TEXTURE_PACKS
+ #include <rac/texture_packs/gs.h>
+@@ -509,4 +510,5 @@
+     }
+     const int w = 1 << std::min(10u, field(tex0, 26, 4)), h = 1 << std::min(10u, field(tex0, 30, 4));
++    pack_probe::capture(*this, tex0, texa);
+     dec_.resize(static_cast<size_t>(w) * h);
+     for (int k = 0; k < 2; ++k) {

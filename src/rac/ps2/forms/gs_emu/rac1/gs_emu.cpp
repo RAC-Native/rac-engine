@@ -3,6 +3,9 @@
 #include <rac/ps2/vu1.h>
 #include <rac/core/env.h>
 #include <rac/ps2/gs_emu.h>
+#ifdef RAC_TEXTURE_PACKS
+#include <rac/texture_packs/gs.h>
+#endif
 
 #include <rac/ps2/ee_memory.h>
 #include <rac/profiler/host_profiler.h>
@@ -143,6 +146,9 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
                 s.tex0 = level_tex0(lo);
             }
             p.tex = mem_.texture_at_kick(s.tex0, s.texa);
+#ifdef RAC_TEXTURE_PACKS
+            rac::packs::draw(p);
+#endif
         }
         if (!field(prim, 3, 1))  // flat: the last vertex's colour
             for (Vertex& w : p.v) { w.r = p.v.back().r; w.g = p.v.back().g; w.b = p.v.back().b; w.a = p.v.back().a; }

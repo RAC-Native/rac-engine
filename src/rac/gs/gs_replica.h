@@ -1,4 +1,5 @@
 #pragma once
+namespace rac::packs { struct Source; }
 // rac/gs/gs_replica.h -- the PS2's Graphics Synthesizer as the games' native ports keep it (docs/gs.md): the GS registers, the
 // GIF paths' tags (PACKED / REGLIST / IMAGE), the 4 MB local memory with its page / block / column layouts, the host <-> local
 // transfers, the textures decoded as the memory holds them at each kick (CLUT, TEXA, the mip levels' TEX0) with a cache by the
@@ -55,6 +56,10 @@ struct TexImage {
     int w = 0, h = 0;
     std::vector<uint32_t> px;
     bool absent = false;  // (Gs::set_absent_levels) a mip level the game did not load, stood in for: not the memory's
+    // Keep px unchanged for transfer checks, asset recognition and the host's UI.
+    std::shared_ptr<const rac::packs::Source> pack_source{};
+    std::vector<uint32_t> replacement{};
+    const std::vector<uint32_t>& display() const { return replacement.empty() ? px : replacement; }
 };
 
 struct Primitive {

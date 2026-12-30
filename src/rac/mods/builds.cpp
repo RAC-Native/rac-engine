@@ -16,7 +16,7 @@ void Builds::set(const Library& library, const std::filesystem::path& builds, Di
         --priority;  // (the library's order, whatever the manifests' numbers)
         const std::filesystem::path dir = builds / std::u8string(m.folder.begin(), m.folder.end());
         std::error_code ec;
-        if (!m.active || !std::filesystem::is_directory(dir, ec)) continue;
+        if (!m.active || !m.texture_pack.empty() || !std::filesystem::is_directory(dir, ec)) continue;
         sectors_.add_build(dir, m.folder);
         files_.add_mount(content::Mount{m.folder, dir, priority});
         any_ = true;

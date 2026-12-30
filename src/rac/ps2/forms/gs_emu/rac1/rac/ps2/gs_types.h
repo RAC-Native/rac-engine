@@ -5,6 +5,7 @@
 #ifndef RAC1_RUNTIME_GS_GS_TYPES_H
 #define RAC1_RUNTIME_GS_GS_TYPES_H
 
+namespace rac::packs { struct Source; }
 #include <rac/ps2/ns.h>
 #include <cstdint>
 #include <memory>
@@ -39,6 +40,10 @@ struct TexImage {
     uint64_t id = 0;  // unique per decode
     int w = 0, h = 0;
     std::vector<uint32_t> px;
+    // Keep px unchanged for transfer checks, asset recognition and the host's UI.
+    std::shared_ptr<const rac::packs::Source> pack_source{};
+    std::vector<uint32_t> replacement{};
+    const std::vector<uint32_t>& display() const { return replacement.empty() ? px : replacement; }
 };
 
 struct Primitive {

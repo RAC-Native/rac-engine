@@ -15,10 +15,13 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <span>
 #include <tuple>
 #include <utility>
 #include <vector>
+
+namespace rac::packs { struct Image; }
 
 namespace rac::level {
 
@@ -80,6 +83,7 @@ public:
     void texels(std::size_t a, const Textures& all, std::vector<std::uint32_t>& out) const;
 
 private:
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::shared_ptr<const packs::Image>> replacements_;
     struct Place {
         std::int32_t array = -1;
         std::uint32_t layer = 0;

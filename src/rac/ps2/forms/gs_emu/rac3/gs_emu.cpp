@@ -1,3 +1,6 @@
+#ifdef RAC_TEXTURE_PACKS
+#include <rac/texture_packs/gs.h>
+#endif
 // rac/ps2/gs_emu.cpp, group gs_emu, rac3's form (acdd3f4; docs/a5.md "Groups")
 // See gs_emu.h. The local memory layouts (page / block / column tables) are the GS's, as in the
 // GS User's Manual ch. 8 (the tables as OpenGOAL's common/texture/texture_conversion.h has them:
@@ -938,6 +941,9 @@ std::shared_ptr<const TexImage> Gs::texture_find(uint64_t tex0, uint64_t texa) {
     }
     decode_texture(tex0, texa, *img);
     rd_track_ = false;
+#ifdef RAC_TEXTURE_PACKS
+    img->pack_source = rac::packs::snapshot(*this, tex0, texa, img->replacement);
+#endif
     for (int k = 0; k < 2; ++k) {
         s.rd_lo[k] = rd_lo_[k];
         s.rd_hi[k] = rd_hi_[k];
@@ -1230,6 +1236,9 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
                 }
             }
         }
+#ifdef RAC_TEXTURE_PACKS
+        rac::packs::draw(p);
+#endif
         // (host, a `pictures` span: the mip levels' pictures in its mark too, by their TEX0s as above)
         if (gif_dry_ != nullptr)
             for (int l = 0; l < p.mip_n; ++l) dry_picture(*gif_dry_, p.mip_tex0[l]);

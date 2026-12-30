@@ -1,3 +1,6 @@
+#ifdef RAC_TEXTURE_PACKS
+#include <rac/texture_packs/packs.h>
+#endif
 #include <rac/level/gc_particles.h>
 
 #include <algorithm>
@@ -79,6 +82,13 @@ std::shared_ptr<const ParticleTextures> particle_textures(const formats::LevelCo
             std::string error;
             if (!formats::decode_bank_texture(core, kind, i, t, error) || t.mips.empty()) continue;
             image.w = t.width, image.h = t.height;
+#ifdef RAC_TEXTURE_PACKS
+            if (auto img = packs::lookup(t, 1)) {
+                image.px.resize(size_t(t.width)*t.height);
+                packs::copy(*img, 0, t.width, t.height, image.px.data(), true);
+                continue;
+            }
+#endif
             for (const std::uint8_t c : t.mips[0]) {
                 const std::uint32_t p = formats::palette_colour(t, c);
                 image.px.push_back((p & 0xffffff) | std::min(255u, 2 * (p >> 24)) << 24);

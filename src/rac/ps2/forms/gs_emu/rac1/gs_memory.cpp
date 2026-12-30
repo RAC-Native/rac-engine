@@ -1,3 +1,6 @@
+#ifdef RAC_TEXTURE_PACKS
+#include <rac/texture_packs/gs.h>
+#endif
 // rac/ps2/gs_memory.cpp, group gs_emu, rac1's form (6893276f; docs/a5.md "Groups")
 // See gs_memory.h. The local memory layouts (page / block / column tables) are the GS's, as in the GS User's Manual ch. 8 (the
 // tables as OpenGOAL's common/texture/texture_conversion.h has them: Copyright (c) the OpenGOAL team, ISC license,
@@ -566,10 +569,19 @@ std::shared_ptr<const TexImage> LocalMemory::texture_at_kick(uint64_t tex0, uint
     s.gen = gen_;
     wr_open_ = false;
     s.seq = wr_seq_;
+    std::vector<uint32_t> replacement;
+#ifdef RAC_TEXTURE_PACKS
+    auto source = rac::packs::snapshot(*this, tex0, texa, replacement);
+    const auto same_source = [&](const TexImage& old) {
+        return source == old.pack_source || (source && old.pack_source && *source == *old.pack_source);
+    };
+#else
+    const auto same_source = [](const TexImage&) { return true; };
+#endif
     // (the memory changed within the range of bytes it reads - its texels written back as they were, or bytes between them that it
     // does not read: the title's menus' textures, every frame - and the same pixels decoded: the image kept, its id with it, so that
     // the drawers' GPU textures made from it are kept too)
-    if (s.img != nullptr && s.img->w == w && s.img->h == h && s.img->px == dec_) return s.img;
+    if (s.img != nullptr && s.img->w == w && s.img->h == h && s.img->px == dec_ && same_source(*s.img)) return s.img;
     // (the last images of this key kept: an effect's or the HUD's textures taking turns at one address - several a frame - keep their
     // images, and their ids with them, instead of a new image and a new GPU texture each time; small textures only)
     const bool ring = perf_gs() && dec_.size() <= TexSnap::kRingPixels;
@@ -579,7 +591,7 @@ std::shared_ptr<const TexImage> LocalMemory::texture_at_kick(uint64_t tex0, uint
         for (size_t i = 0; i < dec_.size(); i += step) hsh = (hsh ^ dec_[i]) * 1099511628211ull;
         hsh ^= dec_.size();
         for (size_t i = 0; i < TexSnap::kRing; ++i)
-            if (s.ring[i] != nullptr && s.ring_hash[i] == hsh && s.ring[i]->w == w && s.ring[i]->h == h && s.ring[i]->px == dec_) {
+            if (s.ring[i] != nullptr && s.ring_hash[i] == hsh && s.ring[i]->w == w && s.ring[i]->h == h && s.ring[i]->px == dec_ && same_source(*s.ring[i])) {
                 s.img = s.ring[i];
                 return s.img;
             }
@@ -589,6 +601,10 @@ std::shared_ptr<const TexImage> LocalMemory::texture_at_kick(uint64_t tex0, uint
     img->w = w;
     img->h = h;
     img->px = dec_;
+#ifdef RAC_TEXTURE_PACKS
+    img->pack_source = std::move(source);
+    img->replacement = std::move(replacement);
+#endif
     s.img = img;
     if (ring) {
         const uint32_t slot = s.ring_next++ % TexSnap::kRing;

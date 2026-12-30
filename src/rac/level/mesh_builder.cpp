@@ -1,3 +1,6 @@
+#ifdef RAC_TEXTURE_PACKS
+#include <rac/texture_packs/packs.h>
+#endif
 #include <rac/level/mesh_builder.h>
 
 #include <algorithm>
@@ -50,15 +53,33 @@ void MeshBuilder::note(const formats::MobyClass& c, const Remap& remap) {
 
 void MeshBuilder::arrange(const Textures& all) {
     std::map<std::pair<std::uint32_t, std::uint32_t>, std::size_t> by_size;
+#ifdef RAC_TEXTURE_PACKS
+    size_t budget = 128u << 20;
+    replacements_.clear();
+#endif
     for (std::uint32_t k = 0; k < kKinds; ++k) {
         place_[k].assign(all[k].size(), {});
         for (std::uint32_t i = 0; i < all[k].size(); ++i) {
             const formats::Texture& t = all[k][i];
             if (!whole(t)) continue;
-            const auto [it, fresh] = by_size.insert({{t.width, t.height}, arrays.size()});
-            if (fresh) arrays.push_back({t.width, t.height, {}});
+            auto w = t.width, h = t.height;
+            bool solid = opaque(t);
+#ifdef RAC_TEXTURE_PACKS
+            if (packs::enabled()) {
+                const auto known = levels_[k].find(i);
+                auto image = packs::lookup(t, known != levels_[k].end() ? known->second : kMips);
+                if (auto img = packs::fit(std::move(image), budget)) {
+                    w = img->w;
+                    h = img->h;
+                    solid = img->opaque;
+                    replacements_[{k,i}] = std::move(img);
+                }
+            }
+#endif
+            const auto [it, fresh] = by_size.insert({{w, h}, arrays.size()});
+            if (fresh) arrays.push_back({w, h, {}});
             Array& a = arrays[it->second];
-            place_[k][i] = {static_cast<std::int32_t>(it->second), static_cast<std::uint32_t>(a.layers.size()), opaque(t)};
+            place_[k][i] = {static_cast<std::int32_t>(it->second), static_cast<std::uint32_t>(a.layers.size()), solid};
             a.layers.push_back({k, i});
         }
     }
@@ -338,6 +359,18 @@ void MeshBuilder::texels(std::size_t array, const Textures& all, std::vector<std
             continue;
         }
         const formats::Texture& t = all[layer.kind][layer.index];
+#ifdef RAC_TEXTURE_PACKS
+        if (!replacements_.empty()) {
+            auto it = replacements_.find({layer.kind,layer.index});
+            if (it != replacements_.end()) {
+                for (unsigned l = 0; l < mips; ++l) {
+                    packs::copy(*it->second, l, a.w >> l, a.h >> l, to, true);
+                    to += size_t(a.w >> l) * (a.h >> l);
+                }
+                continue;
+            }
+        }
+#endif
         const auto known = levels_[layer.kind].find(layer.index);
         const std::uint32_t own = known != levels_[layer.kind].end() ? known->second : kMips;  // (what the files have past them is another texture's)
         std::array<std::uint32_t, 256> colour;
