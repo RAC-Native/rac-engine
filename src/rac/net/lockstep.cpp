@@ -31,6 +31,13 @@ constexpr uint64_t kResendEveryUs = 4'000;
 constexpr uint64_t kPaceWindowUs = 1'000'000, kLateUs = 4'000, kLateApartUs = 250'000, kQuietUs = 15'000'000, kQuietMostUs = 240'000'000;
 constexpr uint32_t kHashesKept = 64;  // checksums kept each way
 constexpr uint32_t kAhead = 4096;  // ticks accepted ahead of the first one missing (more: a broken or hostile peer)
+// (going on without a guest, 9.35. The ticks after a start, a join or a resync that wait for everybody: each machine is still taking
+// the state. A guest whose records come again must gain kGainTicks on the stream every kCatchUpUs, and be in step kNearUs after it was
+// kNearTicks behind; else it is waited for, once: its machine is too slow to catch up, or its round trip is longer than its lead)
+constexpr uint32_t kSettleTicks = 60;
+constexpr int32_t kNearTicks = 6, kGainTicks = 30;
+constexpr uint64_t kCatchUpUs = 5'000'000, kNearUs = 1'000'000;
+constexpr uint64_t kAgainUs = 10'000'000;  // (late again within this time: it is waited for half as long, and then a quarter)
 
 }  // namespace
 
@@ -122,7 +129,11 @@ Lockstep::Lockstep(Session& session, LockstepConfig config)
         }
         slot_remote_.assign(slots_, -1);
         for (size_t i = 0; i < remotes_.size(); ++i)
-            for (uint8_t sl : remotes_[i].slots) slot_remote_[sl] = static_cast<int>(i);
+            for (uint8_t sl : remotes_[i].slots) {
+                slot_remote_[sl] = static_cast<int>(i);
+                if (goes_on()) config_.late->reset(sl);
+            }
+        all_before_ = config_.delay + kSettleTicks;
     }
 }
 
@@ -135,7 +146,8 @@ bool Lockstep::submit(const void* inputs) {
     return true;
 }
 
-void Lockstep::host_complete() {
+// `needed`: the host's simulation wants tick_ now, and go_on_without() decided for each guest that lacks it
+void Lockstep::host_complete(bool needed) {
     const size_t n = config_.input_size;
     for (;;) {
         const uint32_t t = complete_upto_;
@@ -145,7 +157,7 @@ void Lockstep::host_complete() {
         bool someone = !local_slots_.empty();
         for (const Remote& rm : remotes_) {
             if ((rm.gone && t >= rm.gone_from) || t < rm.from) continue;
-            if (rm.inputs.find(t) == rm.inputs.end()) return;
+            if (rm.inputs.find(t) == rm.inputs.end() && !(needed && t == tick_ && rm.pace == Remote::Pace::kWithout)) return;
             someone = true;
         }
         if (!someone) return;  // (a dedicated host whose guests are all gone)
@@ -153,14 +165,82 @@ void Lockstep::host_complete() {
         for (size_t i = 0; i < local_slots_.size(); ++i)
             std::memcpy(all.data() + local_slots_[i] * n, own->second.data() + i * n, n);
         if (remotes_.empty() && local_slots_.empty()) return;  // (a dedicated host alone: nothing to complete)
-        for (const Remote& rm : remotes_) {
+        for (Remote& rm : remotes_) {
             if ((rm.gone && t >= rm.gone_from) || t < rm.from) continue;  // (zeros from the tick the host chose; before a join)
-            const std::vector<uint8_t>& in = rm.inputs.at(t);
-            for (size_t i = 0; i < rm.slots.size(); ++i) std::memcpy(all.data() + rm.slots[i] * n, in.data() + i * n, n);
+            const auto in = rm.inputs.find(t);
+            if (in == rm.inputs.end()) {  // (late: go_on_without)
+                for (uint8_t sl : rm.slots) config_.late->stand_in(sl, all.data() + sl * n);
+                rm.next_needed = t + 1;
+                while (rm.inputs.count(rm.next_needed)) ++rm.next_needed;
+                ++stats_.stood_in;
+                continue;
+            }
+            for (size_t i = 0; i < rm.slots.size(); ++i) {
+                std::memcpy(all.data() + rm.slots[i] * n, in->second.data() + i * n, n);
+                if (goes_on()) config_.late->in_time(rm.slots[i], all.data() + rm.slots[i] * n);
+            }
+            rm.pace = Remote::Pace::kInStep;
         }
         complete_[t] = std::move(all);
         ++complete_upto_;
     }
+}
+
+void Lockstep::may_go_on_without(uint8_t member, bool yes) {
+    may_go_on_.erase(std::remove(may_go_on_.begin(), may_go_on_.end(), member), may_go_on_.end());
+    if (yes) may_go_on_.push_back(member);
+}
+
+bool Lockstep::gone_on_without(uint8_t member) const {
+    for (const Remote& rm : remotes_)
+        if (rm.member == member && !rm.gone) return rm.pace == Remote::Pace::kWithout;
+    return false;
+}
+
+// the host, when its simulation wants a tick that is not complete (online.md 9.35): completed here if each guest it lacks may be, and
+// has been waited for long enough. Never ahead of the simulation: until then a record can still come in time
+void Lockstep::go_on_without() {
+    if (complete_upto_ != tick_ || tick_ >= hold_from_) return;
+    if (!local_slots_.empty() && own_.find(tick_) == own_.end()) return;  // (this machine's own record first)
+    if (waits_from_ == 0) waits_from_ = now_ ? now_ : 1;
+    if (tick_ < all_before_) return;
+    bool missing = false;
+    for (Remote& rm : remotes_) {
+        if ((rm.gone && tick_ >= rm.gone_from) || tick_ < rm.from || rm.inputs.count(tick_)) continue;
+        // (one that never sent a record is still starting)
+        if (!rm.heard || std::find(may_go_on_.begin(), may_go_on_.end(), rm.member) == may_go_on_.end()) return;
+        missing = true;
+        const bool silent = now_ - rm.heard_at >= config_.wait_us;
+        if (rm.pace == Remote::Pace::kWithout) {
+            const int32_t behind = static_cast<int32_t>(tick_ - rm.newest);
+            if (silent) {
+                rm.back_at = 0;
+                continue;
+            }
+            if (rm.back_at == 0 || (now_ - rm.back_at >= kCatchUpUs && behind + kGainTicks <= rm.back_behind)) {
+                rm.back_at = now_ ? now_ : 1;
+                rm.back_behind = behind;
+            }
+            if (now_ - rm.back_at < (behind <= kNearTicks ? kNearUs : kCatchUpUs)) continue;
+            rm.pace = Remote::Pace::kWaitedFor;
+            return;
+        }
+        const uint32_t again = rm.gone_at != 0 && now_ - rm.gone_at < kAgainUs ? std::min(rm.gone_before + 1, 2u) : 0;
+        if (rm.pace == Remote::Pace::kWaitedFor ? !silent : now_ - waits_from_ < config_.wait_us >> again) return;
+    }
+    if (!missing) return;
+    for (Remote& rm : remotes_) {
+        if ((rm.gone && tick_ >= rm.gone_from) || tick_ < rm.from || rm.inputs.count(tick_) || rm.pace == Remote::Pace::kWithout) continue;
+        rm.pace = Remote::Pace::kWithout;
+        rm.back_at = 0;
+        rm.gone_before = rm.gone_at != 0 && now_ - rm.gone_at < kAgainUs ? rm.gone_before + 1 : 0;
+        rm.gone_at = now_ ? now_ : 1;
+        ++stats_.gone_on;
+        ++rm.late;  // (for its lead, pace_remotes: a late moment, and no more of them until it is back)
+        rm.late_at = now_;
+        rm.late_since = 0;
+    }
+    host_complete(true);
 }
 
 const uint8_t* Lockstep::early(uint32_t tick, size_t slot) const {
@@ -224,6 +304,7 @@ void Lockstep::send_early() {
 
 bool Lockstep::advance(std::vector<uint8_t>& inputs) {
     if (!valid() || awaiting_) return false;
+    if (goes_on()) go_on_without();
     // (this frame's inputs leave now: left to the next update they left a frame later, and two with the message's own queue)
     if (config_.send_at_once && started_ && !session_.ended()) {
         send_inputs();
@@ -237,6 +318,8 @@ bool Lockstep::advance(std::vector<uint8_t>& inputs) {
     }
     inputs = it->second;
     ++tick_;
+    if (tick_ == complete_upto_) catching_up_ = false;
+    waits_from_ = 0;
     pace_remotes(false);
     trim();
     return true;
@@ -260,7 +343,7 @@ void Lockstep::pace_remotes(bool waiting) {
             continue;
         }
         if (waiting) {
-            if (rm.next_needed <= tick_ && rm.late_since == 0) rm.late_since = now_ ? now_ : 1;
+            if (rm.next_needed <= tick_ && rm.late_since == 0 && rm.pace != Remote::Pace::kWithout) rm.late_since = now_ ? now_ : 1;
             continue;
         }
         if (rm.late_since != 0) {
@@ -406,6 +489,8 @@ void Lockstep::member_joined(uint8_t member) {
     rm.from = t;
     rm.next_needed = rm.acked = t;
     remotes_.push_back(std::move(rm));
+    if (goes_on())
+        for (uint8_t s : slots) config_.late->reset(s);
     slot_remote_.assign(slots_, -1);
     for (size_t i = 0; i < remotes_.size(); ++i)
         if (!remotes_[i].gone)
@@ -446,6 +531,7 @@ bool Lockstep::dismiss(uint8_t member) {
 
 void Lockstep::release() {
     if (!host_ || hold_from_ == kNoHold) return;
+    wait_for_all(hold_from_ + kSettleTicks);
     hold_from_ = kNoHold;
     host_complete();
 }
@@ -494,6 +580,7 @@ void Lockstep::update(uint64_t now) {
         }
         if (e.kind == SessionEvent::Kind::kMemberJoined && host_ && valid() && config_.room == 0 && !config_.generations) member_joined(e.member);
         if (e.kind == SessionEvent::Kind::kMemberLeft) bind_generation(e.member, 0);
+        if (e.kind == SessionEvent::Kind::kMemberLeft) may_go_on_without(e.member, false);  // (the number may be given again)
         if (e.kind == SessionEvent::Kind::kMemberLeft && host_) {
             for (Remote& rm : remotes_)
                 if (rm.member == e.member && !rm.gone) {
@@ -544,6 +631,13 @@ void Lockstep::on_message(const SessionEvent& e) {
         for (uint32_t i = 0; i < count; ++i) {
             const uint32_t t = first + i;
             const uint8_t* rec = r.take(each);
+            if (goes_on() && t >= rm->from && t <= rm->next_needed + kAhead && (!rm->heard || t > rm->newest)) {
+                rm->heard = true;
+                rm->newest = t;
+                rm->heard_at = now_;
+                if (t < rm->next_needed)  // (its tick was completed without it)
+                    for (size_t s = 0; s < rm->slots.size(); ++s) config_.late->too_late(rm->slots[s], rec + s * n);
+            }
             if (t < rm->next_needed || t > rm->next_needed + kAhead || rm->inputs.count(t)) continue;
             rm->inputs[t].assign(rec, rec + each);
         }
@@ -556,6 +650,7 @@ void Lockstep::on_message(const SessionEvent& e) {
         const size_t each = slots_ * n;
         if (!r.ok() || r.left() != count * each) return;
         host_acked_ = std::max(host_acked_, std::min(acked, input_tick_));
+        if (acked > input_tick_) catching_up_ = true;  // (the host has completed a tick this machine has given nothing for)
         for (uint32_t i = 0; i < count; ++i) {
             const uint32_t t = first + i;
             const uint8_t* rec = r.take(each);

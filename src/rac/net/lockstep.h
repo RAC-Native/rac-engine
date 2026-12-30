@@ -19,6 +19,7 @@
 //   each frame: ls.update(now);
 //               if (ls.needs_input()) ls.submit(local inputs, by local index);
 //               while (ls.advance(inputs)) { sim.step(inputs); if (ls.checksum_due(t)) ls.report_checksum(t, sim.hash()); }
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -28,6 +29,23 @@
 #include "session.h"
 
 namespace rac::net {
+
+// What the host gives to the stream for the players of a machine it no longer waits for (LockstepConfig::wait_us, online.md
+// 9.35). A Lockstep's records are opaque to it, so this is the game's: the pad record's is PadLateRecords (pad_late.h). Called on
+// the host alone, for the guests' slots, each slot's records in the order of their ticks.
+class LateRecords {
+public:
+    virtual ~LateRecords() = default;
+    // the slot has a player of another machine from now on (at the start too)
+    virtual void reset(size_t slot) = 0;
+    // the player's own record of the tick being completed: it goes into the stream as this leaves it
+    virtual void in_time(size_t slot, uint8_t* record) = 0;
+    // the player's own record of a tick that was completed without it: it never goes into the stream, it only tells what the
+    // player has done since
+    virtual void too_late(size_t slot, const uint8_t* record) = 0;
+    // the tick being completed has no record of the player: this one goes into the stream
+    virtual void stand_in(size_t slot, uint8_t* record) = 0;
+};
 
 struct LockstepConfig {
     size_t input_size = 0;            // bytes per player per tick, 1 .. 255
@@ -61,6 +79,13 @@ struct LockstepConfig {
     // Opt in on both machines. The game negotiates a fresh nonzero link
     // generation before admission, even for a recycled slot in the same room.
     bool generations = false;
+    // the host goes on without a guest that is late (online.md 9.35): when the host's simulation has waited this long for a
+    // guest's records (half and then a quarter of it when that keeps happening), `late` gives them, for that tick and for each
+    // one after it until the guest is back in step. Only for a guest the game named with may_go_on_without(). Every machine still
+    // plays the same stream, the host's: the guest, when it hears the host again, has the ticks it missed to play (behind()).
+    // 0, or no `late`: the host waits for everybody, as before
+    uint64_t wait_us = 0;
+    LateRecords* late = nullptr;  // (it outlives the Lockstep)
 };
 
 // a member's slots joined the stream at `tick` (drop-in): its records are zeros before it, its own from it, on every machine
@@ -75,6 +100,8 @@ struct LockstepStats {
     uint64_t messages_sent = 0;
     uint64_t messages_received = 0;
     uint64_t checksums_refused = 0;  // a host's: guests' reports for a tick out of reach, or a second one for the same tick
+    uint64_t gone_on = 0;            // a host's: the times it went on without a guest (wait_us), and the ticks it completed so
+    uint64_t stood_in = 0;           // (a tick counted once for each guest missing from it)
 };
 
 class Lockstep {
@@ -136,6 +163,17 @@ public:
     // ending the session. The caller decides when to release the hold.
     bool dismiss(uint8_t member);
     uint8_t room() const { return config_.room; }
+    // going on without a guest that is late (LockstepConfig::wait_us). The host: may the stream go on without `member`? Its
+    // machine must be able to play ticks faster than they pass, or it would stay behind: the game knows by a capability of the
+    // handshake (kCapabilityCatchUp). false until told, so an older build is waited for as before
+    void may_go_on_without(uint8_t member, bool yes);
+    // the host: every tick before `tick` waits for everybody, as before (a level's load and the moments after it: each machine
+    // takes its own time there, and nobody is late). After a join or a resync the Lockstep does it itself, for a second
+    void wait_for_all(uint32_t tick) { all_before_ = std::max(all_before_, tick); }
+    bool gone_on_without(uint8_t member) const;  // the host: the stream goes on without it now
+    // a guest the host went on without: the ticks it has to play now, as fast as it can and undrawn but for the last, to be in
+    // step again (0: it is). Until then what its player does is felt at once, and seen when it gets there
+    uint32_t behind() const { return catching_up_ ? complete_upto_ - tick_ : 0; }
 
     // The session's clock, in ticks since the start (fractional): the host's, which it sends ten times a second; a guest's
     // is the host's plus half the round trip, smoothed. Every machine aims to simulate tick N at clock N (Rollback::steps).
@@ -170,12 +208,24 @@ private:
         uint64_t lowered_at = 0;
         bool gone = false;
         uint32_t gone_from = 0;               // ticks from here: zero inputs
+        // (wait_us; go_on_without)
+        enum class Pace : uint8_t { kInStep, kWithout, kWaitedFor };
+        Pace pace = Pace::kInStep;
+        bool heard = false;                   // one of its records came, `newest` the last of them, at heard_at
+        uint32_t newest = 0;
+        uint64_t heard_at = 0;
+        uint64_t back_at = 0;                 // kWithout: its records come again since then (0: they do not), and how many
+        int32_t back_behind = 0;              // ticks behind the stream they were
+        uint64_t gone_at = 0;                 // the last time the stream went on without it, and how many before it, close together
+        uint32_t gone_before = 0;
     };
     void on_message(const SessionEvent& e);
     uint8_t host_member() const { return config_.room == 0 ? kHostMember : config_.room_host; }
     bool send_(uint8_t to, Channel channel, uint32_t type, const void* data, size_t size);  // (a room's: wrapped)
     bool send_all(Channel channel, uint32_t type, const void* data, size_t size);
-    void host_complete();
+    void host_complete(bool needed = false);
+    void go_on_without();
+    bool goes_on() const { return host_ && config_.wait_us != 0 && config_.late != nullptr; }
     void send_inputs();
     uint64_t send_signature() const;
     void trim();
@@ -207,6 +257,7 @@ private:
     uint64_t clock_samples_ = 0;
     void send_early();
     uint32_t host_acked_ = 0;                            // a guest: the first tick of its inputs the host lacks
+    bool catching_up_ = false;                           // a guest: the host completed ticks without it (behind)
     std::vector<Remote> remotes_;                        // the host's
     std::map<uint32_t, uint64_t> host_hashes_;
     std::map<uint32_t, std::map<uint8_t, uint64_t>> guest_hashes_;  // tick -> member -> its hash
@@ -216,6 +267,9 @@ private:
     std::vector<uint8_t> slot_added_body(uint32_t tick, uint8_t member, const std::vector<uint8_t>& slots) const;
     bool awaiting_ = false;                              // joined running: until the host's slot event for this machine
     uint32_t hold_from_ = kNoHold;                       // the host's: no tick completed from here until release()
+    uint32_t all_before_ = 0;                            // the host's: no tick before it is completed without a guest (wait_for_all)
+    uint64_t waits_from_ = 0;                            // the host's: its simulation waits for tick_ since then (0: it does not)
+    std::vector<uint8_t> may_go_on_;                     // the host's: the members named with may_go_on_without()
     uint32_t resync_tick_ = 0;                           // the last resync's tick: older hashes are not compared
     std::deque<uint32_t> resyncs_;
     struct Joiner {                                      // the host's: a newcomer told its tick until its inputs come

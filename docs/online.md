@@ -1196,6 +1196,55 @@ A dedicated server (9.14) hears everybody, as before: being joined by address is
 - IT: *Permetti accesso con indirizzo*: "Chi conosce il tuo indirizzo può entrare da internet senza codice. Disattivata: serve il
   codice. La rete di casa funziona sempre."
 
+### 9.35 A guest that is late: the host goes on (2026-12-30)
+
+In a lockstep one machine whose network stops for a second stops everybody for a second. With `LockstepConfig::wait_us` the
+host waits for a guest's records for that long at most (100 ms), then completes the tick with records made for it and goes on.
+Nothing else changes: there is one stream, the host's, a tick once completed never changes, and every machine plays the same
+world. The guest is the one that has to catch up.
+
+**The host.**
+
+- It decides only when its own simulation wants a tick that is not complete, in `advance()`: until then a record can still come
+  in time. Once it goes on without a guest it does so at every tick, without waiting, until one of that guest's records comes in
+  time again.
+- Late again within 10 s, the guest is waited for half as long, and then a quarter: on a wifi with a gap every half second the
+  others would else stop for 100 ms each time.
+- It waits as before for a guest the game did not name with `may_go_on_without()`; for one that has not sent its first record; up
+  to the tick given to `wait_for_all()` (a game's level loads, where each machine takes its own time); and, by itself, for the
+  first second after a start, a join and a resync. While it holds the stream (9.20, 9.29) nothing is completed at all.
+- A guest that is heard again but does not catch up, gaining less than half a second every 5 s, is waited for once, as before. So
+  is one that stays a few ticks behind for a second: its round trip is longer than its lead, and one short wait puts it in step.
+- The session's own time-out is what it was: a guest not heard for 5 s leaves.
+- A dedicated host with no simulation never calls `advance()`, so it waits as before.
+
+**The records made for a guest** are the game's, `LateRecords`: a Lockstep does not know what is in a record. The pad record's
+(9.23) are `PadLateRecords` (`pad_late.h`). The direction and what is held for long stay for a quarter of a second, then the pad is
+let go. The rest is there so that no press counts twice and none that matters is lost: a button pressed less than 0.2 s before
+the gap is a tap and is let go as one; a button let go for the player stays up until the player lets go of it too; a tap made
+in ticks already completed is given at the next one, once, unless it is older than a quarter of a second; the item wheel and the
+mouse's movement are carried the same way. A record's bits 2 to 6, a game's own, are not carried: what must arrive goes another way.
+
+**The guest.** `behind()` tells how many ticks it has to play now. The game plays them as fast as it can, drawing only the last,
+and gives its pad at each as ever. Those records are for ticks already completed, but the host makes the next ones from the
+newest: the player is felt at once and sees it when the picture gets there. A machine that cannot play ticks faster than they pass
+would stay behind for ever, so the game says at the handshake that it can (`kCapabilityCatchUp`, never required) and the host
+names only those. A guest of an older build is waited for as before, and with a host of an older build nothing here happens.
+
+Measured on the simulated network (`net_late`; the guest plays four ticks a frame when it is behind):
+
+| one guest silent for | the host stops for | in step again after |
+|---|---|---|
+| 0.15 s | 0.10 s | 0.05 s |
+| 0.33 s | 0.10 s | 0.10 s |
+| 1 s | 0.10 s | 0.3 s |
+| 3 s | 0.10 s | 1.0 s |
+
+With 120 gaps of 0.12 to 0.18 s in a minute and a half the host stopped for 10.2 s in all when it waits for everybody, for 4.3 s
+when it goes on; of 108 presses the stream had 102 and 106.
+
+`wait_us` is off (0) unless the game sets it, and then a Lockstep does what it did. Nothing changes on the wire. Tests: `net_late`.
+
 ### Opt-in stream incarnations and staged transfers
 
 Games negotiating a matching application capability can set
