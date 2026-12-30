@@ -14,6 +14,8 @@ addresses; here it is one template on a description of the game (`layout.h`). It
 | `retire_children` | 262840 | 318df8 | 44b4b8 | 59afb8 |
 | `place` | 250df8 | 308938 | 439610 | 58df58 |
 | `place_kept` | 250f98 | 308ad8 | 4397b0 | - |
+| `moby_is_class_0x47` | 211360 | 2b3c78 | 4ea1d8 | - |
+| `moby_copy_hero_color` | 25d1b8 | 314d00 | 4475d0 | - |
 | `moby_set_color_packed` | 2502d0 | 307ea8 | 4388e8 | - |
 | `moby_set_color_hi` | 2502f0 | 307ec8 | 438908 | - |
 | `moby_get_color_hi` | 250320 | 307ef8 | 438938 | - |
@@ -207,3 +209,11 @@ runs the original transforms. The single matrix scales before rotation.
 The list takes the basis first and scales after rotation. The third
 layout adds the position inline. The test compares the output, the
 input buffers and the stack, including the temporary basis or joint.
+
+## Object fields
+
+The class test rejects a null pointer and reads the halfword after the hit
+slot (+0xa6 or +0xaa). The colour copy takes the player's object from the
+game and copies all eight bytes, including the two palette indices.
+`properties_test <game> <image>` checks both functions, including self-copy
+and class values with the right low byte alone.
