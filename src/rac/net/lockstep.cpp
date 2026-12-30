@@ -284,11 +284,15 @@ bool Lockstep::waits_for(Remote& rm) {
         return now - waits_from_ < config_.wait_us >> again;
     }
     if (rm.pace == Pace::kWaitedFor) {
+        if (away) {  // (silent, not slow: over, also when the host has to wait for another one meanwhile)
+            gone_without(rm);
+            return false;
+        }
         if (now - rm.waited_from >= rm.waited_most) {  // (not even half as fast as the game)
             leave_behind(rm);
             return false;
         }
-        return !away;
+        return true;
     }
     if (rm.pace == Pace::kFar && (away || rm.backlog > few + kNearTicks)) gone_without(rm);  // (not only far)
     if (away) {

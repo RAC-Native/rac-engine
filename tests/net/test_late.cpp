@@ -603,6 +603,40 @@ void test_cannot_catch_up() {
     CHECK(w.m[0].ls->stats().stood_in == made && w.m[1].ls->behind() <= 4 && w.same());
 }
 
+// the host's own line stops a moment before it would wait once for such a guest: nobody is heard for some seconds, and the other guest is one the host
+// always waits for (an older build), so the wait begins and nothing moves. The first is silent, not too slow: it stays, and is waited for again
+void test_silent_while_waited_for() {
+    const auto play = [](World& w, int most) {  // (it is away for a second, and 60 ticks behind from then on)
+        w.wait_us = 100'000;
+        w.start();
+        w.m[0].ls->may_go_on_without(w.member(1), true);
+        w.m[1].catch_up = 1;
+        w.frames(300);
+        w.cut(1, true);
+        w.frames(60);
+        w.cut(1, false);
+        int n = 0;
+        for (; n < most && w.m[0].ls->gone_on_without(w.member(1)); ++n) w.frame();
+        return n;
+    };
+    World first(9);
+    const int at = play(first, 600);
+    CHECK(at > 270 && at < 390);  // (when it is waited for)
+    for (int before : {5, 15, 25})
+        for (int gap : {60, 120, 230}) {
+            World w(9);
+            CHECK(play(w, at - before) == at - before);
+            w.cut(1, true);
+            w.cut(2, true);
+            w.frames(gap);
+            w.cut(1, false);
+            w.cut(2, false);
+            w.frames(900);
+            CHECK(w.m[0].ls->stats().left_behind == 0 && w.m[0].session->roster().players.size() == 3);
+            CHECK(!w.m[0].ls->gone_on_without(w.member(1)) && w.lag(1) < 9 && w.lag(2) < 9 && w.same());
+        }
+}
+
 // one that gains only 12 ticks a second: it takes 14 s to make up for 3 s, and nobody waits for it meanwhile
 void test_slow_catch_up() {
     World w(10);
@@ -891,6 +925,7 @@ int main() {
     for (uint64_t seed : {1ull, 2ull, 3ull}) test_short_gaps(seed);
     for (uint64_t seed = 31; seed < 39; ++seed) test_random(seed);
     test_cannot_catch_up();
+    test_silent_while_waited_for();
     test_slow_catch_up();
     for (size_t places : {4, 8})
         for (uint64_t trip : {150, 200, 300})
