@@ -29,6 +29,7 @@ modules and who uses them, what is shared and what is not, rendering, sound, mem
 | [shared-collision.md](shared-collision.md) | The four games' collision queries as one module: how a game takes it, what each game changed, how it is checked |
 | [shared-anim.md](shared-anim.md) | The poses of the mobys' joints as one module: how a game takes it, how it is checked |
 | [shared-moby.md](shared-moby.md) | The mobys in the level's grid, groups and sets, and their matrix and place, as one module: how a game takes it, what each game changed, how it is checked |
+| [shared-logic.md](shared-logic.md) | A crate shared by three games (`logic`), what the level still does and how to check the shared behaviour |
 | [shared-math.md](shared-math.md) | The four games' vector maths, random numbers, springs and seeks as one module: what differs between them, where each routine is, how a game takes it |
 | [compat.md](compat.md) | For each game, the engine commit its gate last passed on |
 | [inventory.md](inventory.md) | The host modules rac1 and rac3 both carry, and what each holds |
@@ -49,6 +50,8 @@ modules and who uses them, what is shared and what is not, rendering, sound, mem
 | [gs.md](gs.md) | `rac::gs`: the GS replica's GPU core shared by rac2 and Deadlocked |
 | [gs-g6.md](gs-g6.md) | G6: rac2 draws through the GS module (plan) |
 | [world.md](world.md) | The shared world (module `world`): the facts kept across levels and players, phase 1 |
+| [player-activities.md](player-activities.md) | What one player does while the world goes on, who controls and watches, how the players decide together |
+| [graphics.md](graphics.md) | The plan for sharing the four games' enhanced graphics, what each game must give and in what order |
 | [pixel-light.md](pixel-light.md) | Lights per pixel on the models (`rac/scene/shaders/model_light.glsl`): what it has, how a renderer takes it |
 | [water.md](water.md) | Water that reacts (`rac::water`, `rac/look/water_glsl.h`): waves around the view from what moves in the water, how a game takes it |
 | [gs-paused-frames.md](gs-paused-frames.md) | The GS core keeping a paused frame at render resolution, for the host menus |
@@ -65,6 +68,8 @@ modules and who uses them, what is shared and what is not, rendering, sound, mem
 | [online-ui.md](online-ui.md) | The lobby and session UI flow, `LobbyModel` |
 | [net-game.md](net-game.md) | Multiplayer in a game: what the engine has, what a game must give (for whoever brings online play to another game) |
 | [mp-ui.md](mp-ui.md) | The multiplayer menus' view models (`rac::ui::mp`), part of the optional `rac::net` build |
+| [game-chat.md](game-chat.md) | The players and their screens beside the game (`rac::ui::mp::GameChat`), what the player chooses and what the game draws |
+| [screen-share.md](screen-share.md) | Sharing a player's screen with the others, the codec, the messages, the choice of quality and how a game takes it |
 
 **Modding, content and tools:**
 

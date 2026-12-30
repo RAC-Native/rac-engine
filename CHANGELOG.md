@@ -5,6 +5,54 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.37 (2026-12-30)
+
+A host can go on when a guest is late. A game can take PCSX2 texture packs through Mods, the shared materials for its native world
+and Clank's eye colour from a skin.
+
+**Moving a game from 0.1.36** means setting `RAC_GAME_ENGINE_VERSION` and the `engine/` submodule to the new tag together. No header
+to rename or new knob to set. The new last arguments of `WorldRenderer::set_light` and `Session::kick` have defaults, so calls stay
+as they are. A game's own layout for `moby_take_hit` must give or inherit `kHitSlot` and `kHitTarget`. A game that compiles the lit
+`world.frag` itself needs the include directory `rac_engine_look_glsl` gives it. The engine's four layouts and
+`rac_engine_scene_shaders` need nothing from the game.
+
+- **moby** takes the slot of a hit in the moby and the target in the hit from each game's layout, at the same offsets as before.
+  `hit_record.h` (new) fills the record a hit leaves for an object, with a direction or without, for RAC1, RAC2 and RAC3. Without a game
+  image 15 programs in `tests/moby` now check fingerprints on the same cases they compare with the game's own code. Among them are
+  an animation of one frame and joints not assigned yet.
+- **texture_packs** (new, opt-in) and **mods** read PCSX2 packs (docs/pcsx2-packs.md). A game names `texture_packs` in
+  `RAC_GAME_MODULES`. Mods finds `<serial>/replacements` and `<serial>.zip` for that game in `mods/`, without a build or a manifest.
+  Each pack is off until the player turns it on and starts the game again. A DDS or PNG is found by the original indices and
+  palette, first with the mip levels given, then by the first level alone. A miss leaves the original. A line `pcsx2@<path> on` in
+  `mods.txt` (the launcher writes it) names a pack kept anywhere else. A level's textures are matched before any is decoded, and how
+  large each becomes follows the free video memory the driver reports (Vulkan, DirectX 12, OpenGL where it can tell) and the free RAM.
+  Without a report the limits are fixed ones. `RAC_PACK_AUDIT=1` logs the choices.
+- **gs** and **ps2** (group `gs_emu`, both forms) keep the original pixels in `TexImage::px`. To draw the replacement a game's own
+  renderer reads `display()`, as **gs_gpu** does. Even a rectangle clamped on both axes can have its own picture. The GS, the MRP's
+  full textures and **level**'s sky and particles keep their sizes. The level's mesh builder can use larger pictures as memory allows.
+- **tools/pcsx2** has `census.py` to check a pack's names against the original tables or a GS trace.
+- **scene** draws the lit world and objects with **look**'s material shaders. `Material` (**facade**, `scene.h`) adds puddles, water,
+  quicksand, grass and glass to metal, wet, lava and mud. In `rac/look/scene.h`, `scene_glow` takes the material and the glow
+  separately and `emitter_light` turns a light's offset and aim with the object, without scaling the offset. Classes sharing a
+  texture array can each have their own materials (`WorldRenderer::set_light`, first glow by range, by texture as before if omitted).
+- **gs_gpu** gives the game's shader a slot for a moby on the MRP's simple path (`Hooks::moby_material`, high half of the mip word).
+  1 to 255 name a surface, 256 gives point lights alone, 0 (the default) draws as before.
+- **skin** reads the colour of the eyes at the height of the pulse (`Skin::eyes`, docs/skins.md). With `"eyes": "#rrggbb"` in
+  `skin.json` a skin can leave out `textures` altogether. A bad colour is reported and leaves good textures usable.
+- **net** lets the host go on without a guest's records (docs/online.md, 9.35). The game sets `LockstepConfig::wait_us` (0, off by
+  default) and sets `late` to its `LateRecords` to fill in the missing records. With `may_go_on_without()` it names the guests that offer
+  `engine.catch_up`. The host waits for the others as before and for all through loads marked with `wait_for_all()`. A guest plays
+  the ticks it missed (`behind()`) faster than they pass. One too far behind (`most_behind`, 600 ticks by default) leaves the session
+  (`Reason::kLeftBehind`) or just its room (`poll_left_behind()`).
+- **net** has `PadLateRecords` (`rac/net/pad_late.h`) for the pad. The sticks stay where they were for 15 ticks, and so do buttons
+  held for long. A recent tap that came too late can still count once. The next and previous item, the mouse's movement and the game's own
+  flags (bits 2 to 6) are carried over too.
+
+**Known, not settled in this release**:
+- `wait_us` has run in this form on a simulated network only, in no game yet. A game that sets it has to play the missed ticks without
+  drawing them and to handle `Reason::kLeftBehind`.
+- a texture pack is read while the level loads: a large one is a pause the player can see.
+
 ## 0.1.36 (2026-12-29)
 
 The object services RAC1, RAC2 and RAC3 each had a copy of (or ran translated) are one copy here, on a description of each game. Nothing
