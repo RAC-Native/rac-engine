@@ -82,6 +82,7 @@ struct Machine {
 };
 
 bool generations = false;
+LateRecords* late = nullptr;  // (the hosts go on without a member that is late)
 LockstepConfig room_config(uint8_t room, uint8_t host, std::vector<uint8_t> members, bool join = false) {
     LockstepConfig c{kInput, kDelay, 30};
     c.capacity = kSlots;
@@ -90,6 +91,8 @@ LockstepConfig room_config(uint8_t room, uint8_t host, std::vector<uint8_t> memb
     c.room_host = host;
     c.room_members = std::move(members);
     c.room_join = join;
+    c.late = late;
+    c.wait_us = late != nullptr ? 100'000 : 0;
     return c;
 }
 
@@ -153,17 +156,21 @@ struct World {
             while (x.ls->poll(e)) {
             }
             if (!x.alive) continue;
-            if (x.ls->needs_input()) {
+            // (with `late` a host always has a next tick to give: one a frame, as a game does, or some when it is behind)
+            int left = late == nullptr ? 1'000 : x.ls->behind() != 0 ? 4 : 1;
+            const auto give = [&] {
                 uint8_t in[kInput];
                 press(x.session->member(), x.ls->input_tick(), in);
                 CHECK(x.ls->submit(in));
-            }
+            };
+            if (x.ls->needs_input()) give();
             std::vector<uint8_t> all;
-            while (x.ls->advance(all)) {
+            while (left-- > 0 && x.ls->advance(all)) {
                 const uint32_t t = x.ls->tick() - 1;
                 x.sim->step(all);
                 x.hashes.push_back(x.sim->hash());
                 if (x.ls->checksum_due(t)) x.ls->report_checksum(t, x.sim->hash());
+                if (late != nullptr && left != 0 && x.ls->needs_input()) give();
             }
             uint32_t dt;
             uint8_t dm;
@@ -305,6 +312,56 @@ void test_recycled_stream() {
     }
 }
 
+// A member that plays nothing for longer than most_behind leaves the room, not the session: the room's host tells its game, once, and goes on.
+// It may enter again.
+void test_left_behind() {
+    struct Nothing : LateRecords {
+        void reset(size_t) override {}
+        void in_time(size_t, uint8_t*) override {}
+        void too_late(size_t, const uint8_t*) override {}
+        void stand_in(size_t, uint8_t* record) override { std::fill_n(record, kInput, uint8_t{0}); }
+    } nothing;
+    late = &nothing;
+    World w(31);
+    w.lobby();
+    w.net.set_conditions({10'000, 4'000, 0.02, 0.01});
+    auto& host = w.m[2];  // (a guest of the session hosts the room: to B its messages pass through H)
+    auto& guest = w.m[3];
+    w.enter(host, 2, 2, {2, 3});
+    w.enter(guest, 2, 2, {2, 3});
+    host.ls->may_go_on_without(3, true);
+    for (int f = 0; f < 900; ++f) w.frame();
+    CHECK(guest.hashes.size() > 780 && same_prefix(host.hashes, guest.hashes, guest.hashes.size()));
+    guest.alive = false;
+    const size_t at = host.hashes.size();
+    int left = 0;
+    uint8_t member = 0;
+    for (int f = 0; f < 900; ++f) {
+        w.frame();
+        while (host.ls->poll_left_behind(member)) {
+            CHECK(member == 3 && host.hashes.size() - at >= 580 && host.hashes.size() - at <= 620);
+            ++left;
+        }
+    }
+    CHECK(left == 1 && host.ls->stats().left_behind == 1 && host.hashes.size() - at > 880);
+    CHECK(!host.ls->generation(3) && w.m[0].session->roster().players.size() == 4 && !guest.session->ended());
+    w.enter(guest, 2, 2, {}, true);
+    guest.ls->bind_generation(2, 9000);
+    host.ls->bind_generation(3, 9000);
+    CHECK(host.ls->admit(3));
+    for (int i = 0; i < 300 && (guest.ls->waiting() || !host.ls->holding()); ++i) w.frame();
+    CHECK(!guest.ls->waiting() && host.ls->holding() && host.ls->tick() == guest.ls->tick());
+    *guest.sim = *host.sim;
+    guest.hashes = host.hashes;
+    guest.alive = true;
+    host.ls->release();
+    const size_t join = host.hashes.size();
+    for (int f = 0; f < 600; ++f) w.frame();
+    CHECK(guest.hashes.size() > join + 500 && same_prefix(host.hashes, guest.hashes, std::min(host.hashes.size(), guest.hashes.size())));
+    CHECK(host.desyncs.empty() && guest.desyncs.empty() && !host.ls->poll_left_behind(member));
+    late = nullptr;
+}
+
 void test_room_needs() {
     World w(9);
     w.lobby();
@@ -325,6 +382,7 @@ int main() {
     generations = true;
     test_two_rooms_and_a_move(24);
     test_recycled_stream();
+    test_left_behind();
     World w(78);
     w.lobby();
     LockstepConfig config{kInput, kDelay, 30};

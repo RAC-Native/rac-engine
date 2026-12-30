@@ -51,6 +51,9 @@ inline bool is_session_message_type(uint32_t t) { return t >= kFirstSessionMessa
 inline constexpr uint32_t kFirstServiceMessageType = 16;
 inline constexpr uint32_t kLastServiceMessageType = 31;
 inline constexpr const char* kCapabilityLockstep = "engine.lockstep";
+// this machine plays ticks faster than they pass when it is behind, so a host may go on without it for a moment (LockstepConfig::
+// wait_us, online.md 9.35). A game offers it, never required: the host waits for a machine without it as before
+inline constexpr const char* kCapabilityCatchUp = "engine.catch_up";
 // 16 .. 23 are Lockstep's (engine.lockstep); 24 .. 27 Progress's (progress.h: engine.progress, online.md 9.21)
 inline constexpr uint32_t kLastLockstepMessageType = 23;
 inline constexpr uint32_t kFirstProgressMessageType = 24;
@@ -112,9 +115,10 @@ enum class Reason : uint8_t {
     kSessionFull = 11,    // the session had no room for this machine's players
     kSessionRunning = 12, // the session's game had started (no joining it)
     kSessionClosed = 13,  // the host left: the session is over
+    kLeftBehind = 14,     // the host's game went on without this machine for too long (LockstepConfig::most_behind)
 };
 // a close reason a DISCONNECT may carry (anything else is read as kRemoteClose)
-inline bool is_close_reason(Reason r) { return r == Reason::kRemoteClose || (r >= Reason::kKicked && r <= Reason::kSessionClosed); }
+inline bool is_close_reason(Reason r) { return r == Reason::kRemoteClose || (r >= Reason::kKicked && r <= Reason::kLeftBehind); }
 const char* reason_name(Reason r);
 
 struct Capability {

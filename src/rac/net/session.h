@@ -122,7 +122,8 @@ public:
     bool start(uint64_t seed);  // false unless every member is ready (the host's own readiness included)
     // keep_out: the player's own choice (the lobby's Remove): who comes from the same address (an IPv6 /64) is refused with
     // kKicked for ten minutes; those already in stay. Without it (a game that drops a machine) that one may come back
-    bool kick(uint8_t member, bool keep_out = false);
+    // `why`: what that machine is told (protocol.h: a close reason)
+    bool kick(uint8_t member, bool keep_out = false, Reason why = Reason::kKicked);
     // the host: the game is on a public list. A second machine from one address is then refused (kSessionFull) where that
     // address would have more than half of the places
     void set_listed(bool listed) { listed_ = listed; }

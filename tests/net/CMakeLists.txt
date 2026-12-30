@@ -36,7 +36,7 @@ set(RAC_GAME_MODULES net world)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../.. engine)
 
 enable_testing()
-foreach(t wire protocol crypto endpoint udp session lockstep relay lan dedicated rollback punch lobby progress rooms presence pad_record pad_latency state_sync state_pack coop consent activity directory start_gate text_pad game_lobby chat chat_archive screen_codec screen_windows mp_ui game_chat world)
+foreach(t wire protocol crypto endpoint udp session lockstep late relay lan dedicated rollback punch lobby progress rooms presence pad_record pad_latency state_sync state_pack coop consent activity directory start_gate text_pad game_lobby chat chat_archive screen_codec screen_windows mp_ui game_chat world)
     add_executable(net_${t} test_${t}.cpp)
     target_link_libraries(net_${t} PRIVATE rac::net rac::world)
     target_include_directories(net_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
