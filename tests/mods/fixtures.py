@@ -36,3 +36,14 @@ with tempfile.TemporaryDirectory() as tmp:
     (root / "mods/SCES-51607.zip").write_bytes(b"wrong game")
     (root / "mods/SCES-50916.zip").write_bytes(b"bad zip")
     subprocess.run([sys.argv[1]], cwd=root, check=True)
+    # One good entry, one malformed entry and no other texture.
+    single = root / "single" / "SCUS-97199" / "replacements"
+    single.mkdir(parents=True)
+    (single / (chain + ".png")).write_bytes(b"truncated")
+    subprocess.run([sys.argv[1], "broken"], cwd=root, check=True)
+    (single / (chain + ".png")).unlink()
+    rgb = b"\x66\x77\x88"
+    (single / (base + ".png")).write_bytes(
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1024, 1024, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress((b"\0" + rgb * 1024) * 1024)) + chunk(b"IEND", b""))
+    subprocess.run([sys.argv[1], "one"], cwd=root, check=True)

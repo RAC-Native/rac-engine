@@ -46,6 +46,10 @@
 #include <set>
 #include <tuple>
 
+#ifdef RAC_TEXTURE_PACKS
+#include <rac/texture_packs/dx_memory.h>
+#endif
+
 namespace rac::d3d12 {
 
 namespace {
@@ -1378,6 +1382,9 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
             continue;
         }
         g->dev = dev;
+#ifdef RAC_TEXTURE_PACKS
+        rac::packs::use_dx_memory(g->dev);
+#endif
         g->adapter = a;
         g->adapter_name = name_text;
         g->vendor = ad.VendorId;
@@ -1525,6 +1532,9 @@ void set_device_lost_hook(void (*fn)(const char* where)) {
 
 void shutdown() {
     if (g == nullptr) return;
+#ifdef RAC_TEXTURE_PACKS
+    rac::packs::clear_query(g->dev);
+#endif
     if (g->dev != nullptr && g->queue != nullptr) {
         batch_submit(true);
         wait_idle();

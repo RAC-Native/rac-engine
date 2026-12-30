@@ -1,5 +1,5 @@
 #ifdef RAC_TEXTURE_PACKS
-#include <rac/texture_packs/packs.h>
+#include <rac/mods/pack_choice.h>
 #endif
 // The mods folder (library.h).
 #include <rac/mods/library.h>
@@ -135,6 +135,9 @@ void Library::find(Config config) {
     };
     folders(config_.mods, false);
     folders(config_.builds, true);
+#ifdef RAC_TEXTURE_PACKS
+    add_pack_choice(found, choices, config_.game);
+#endif
     for (Mod& m : found) {
         std::error_code e;
         if (!m.texture_pack.empty()) {

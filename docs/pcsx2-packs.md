@@ -7,9 +7,31 @@ in `mods/`. A named parent folder works too. Case is flexible. Switch on the row
 **Options > Mods** and restart. Without an explicit choice the pack stays off. An inactive
 pack needs no setup, index, image decoding, hashing or GPU storage.
 
+## Launcher selection
+
+No artwork ships with the engine, games or launcher. The launcher can select a serial
+folder, its `replacements` subfolder or a serial ZIP in place. The per-game config
+folder's UTF-8 `mods.txt` carries both the absolute path and the switch in one line.
+
+```text
+pcsx2@D:\Art packs\Étoiles\SCUS-97199.zip on
+```
+
+The key starts with `pcsx2@` immediately followed by the path. Only the last space
+separates the state (`on` or `off`). No quotes or escapes. Line breaks are invalid.
+A selected pack starts on. Selecting another replaces that row. Removing it forgets
+the row without deleting the source. Options > Mods edits this same choice. With the
+game closed the launcher re-reads it on opening the page or regaining focus.
+Relative paths are only for the existing `pcsx2/` entries in `mods/`. Those sort
+before the external entry. If the external source is already discovered inside
+`mods/`, only its launcher row is shown while selected. Unavailable drives, missing
+paths and unknown or cross-title serials do not register an external mod. A different
+region of the same game is allowed. No plugins or native mounts are discovered through
+a launcher choice. The path must be visible to the game, including in a container.
+
 ## Runtime behaviour
 
-* A relative path identifies a pack. Its serial must belong to this title. Different regions of
+* A relative path identifies a locally installed pack. Its serial must belong to this title. Different regions of
   one game can share artwork. No files are extracted from archives. The native manifest and
   build system retain ownership of folders with a `mod.json`.
 * The resolver hashes original T8 indices in GS order with the full CSM1 CT32 palette. It
@@ -18,7 +40,7 @@ pack needs no setup, index, image decoding, hashing or GPU storage.
   enabled pack in folder order with a usable file wins, with DDS before PNG and path order
   inside a pack. A failed decode falls through. Failures are remembered until restart.
 * The GS keeps its original pixels for readbacks, comparisons and host artwork recognition.
-  Only the display copy changes. It also supports single T8H surfaces and contained T8
+  Only the display copy changes. A game can still copy a rendered scene back into RAM, as Deadlocked does for the pause screen. It also supports single T8H surfaces and contained T8
   rectangles clamped on both axes with no mip chain. A new combination of indices and palette
   needs its own match. T4, direct colour, nonstandard palettes, wrapped regions, unknown
   compositions and missing mip levels are outside this implementation. HD host fonts and
@@ -31,15 +53,54 @@ pack needs no setup, index, image decoding, hashing or GPU storage.
 * An entry is limited to 96 MiB and 16,777,216 pixels, with at most 8,192 per axis. The decoded
   image cache retains up to 96 MiB. A GS thread also caches recent draw results (cleared at
   24 MiB or 4,096 entries). References still in use, decompression scratch, and renderer
-  allocations are additional. For more than 32 indexed names, retained images use a mip
-  with longest edge at most 512. Native arrays further reduce resolution as their level
-  allowance is spent. The shared mesh builder estimates 128 MiB per arrangement. These
-  limits let a 4K pack load without committing to full-resolution residency. They do
-  not impose a global VRAM cap.
+  allocations are additional. On fixed-size paths and with no usable memory report the
+  previous limits apply. Above 32 indexed names, these paths trim images to 512 on the
+  longest edge, with the old progressive per-table limits for native uploads.
+
+### Native texture arrays
+
+Before decoding, a batch hashes the source tables and registers only matching slots. It
+asks the active device for a fresh estimate at each upload. Vulkan uses local heap budget
+minus usage, DX12 uses the local DXGI segment budget minus usage. Desktop OpenGL can
+use NVX or Mesa renderer information with ATI texture memory. Unknown devices, mobile
+and console builds keep the legacy policy. A reported zero free budget skips replacements.
+
+The pool is the smallest of one quarter of the reported capacity, one third of the
+remaining GPU budget and one tenth of available RAM (one sixteenth for shared memory).
+RAC1 reserves 50% for the world, 40% for models and 10% for sky requests arriving later.
+RAC3 has one combined table. The other native renderers allow half per arrangement.
+These are conservative upload targets, not a reservation against allocations by other
+processes. Per-table logs include distinct names, slot counts and the chosen dimensions.
+Set `RAC_PACK_AUDIT=1` for individual decodes and native array choices.
+
+Each matched slot starts at its original area, estimated at six bytes per pixel including
+mips. Buy whole doublings before starting the next round. When a round cannot fit, buy
+the smaller upgrades first, using the hash for ties. This protects relative detail without
+guessing which objects the next camera will see. Select the largest available mip that
+fits, or keep the original. No high-resolution image is pinned just to plan a level.
+Untouched host artwork and fixed-size GS surfaces do not enter this competition.
 
 The codecs and hash library are pinned by revision and archive checksum. For synthetic tests
 with no game data, configure `tests/mods` with `-DRAC_PACK_TESTS=ON`, build, and run CTest.
 The [census and optional trace](../tools/pcsx2/README.md) are separate developer tools.
+
+## Technical samples
+
+The US RAC1 DDS set is a local enlargement of dumped images. The two European
+PNG sets have no confirmed author. Deadlocked used synthetic pixels. These are
+compatibility and allocation tests only. They do not measure the appearance of an
+artist’s pack. No files from any of the samples are distributed.
+
+On a Radeon 890M with OpenGL, peak process VRAM for RAC1 level 0 was 135 MiB
+disabled, 363 MiB before the change, 673 MiB with both native limits removed
+in a test build, and 501 MiB with the adaptive budget. Of 284 distinct native
+array keys, 64 reached 512 pixels on the long side instead of none. Level
+preparation took 256 ms for models and 279 ms for world, versus 243 and 259 ms
+with the old limits. RAC3 level 1 went from 248 to 310 MiB, reaching the same
+37 choices as the uncapped test (23 at 512, 12 at 256, two at 128). Preparation
+and upload took 587 ms versus 666 ms before and 111 ms disabled. Single samples
+with varying cache state and system load. Allow for a visible pause during loading.
+The numbers exclude any judgement about artistic quality.
 
 ## Why the live count differs
 

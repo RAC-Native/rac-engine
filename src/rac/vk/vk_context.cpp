@@ -57,6 +57,10 @@
 #include <execinfo.h>
 #endif
 
+#ifdef RAC_TEXTURE_PACKS
+#include <rac/texture_packs/vk_memory.h>
+#endif
+
 namespace rac::vk {
 #if defined(RAC_VK_BACKEND_NS)  // (Windows with Direct3D 12 beside it, RAC_KNOB_VK_D3D12 1: this backend's API in rac::vk::native, vk_dispatch.cpp)
 namespace RAC_VK_BACKEND_NS {
@@ -1854,6 +1858,9 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
         return fail(InitFailure::kOther, "vkCreateDevice failed (VkResult " + std::to_string(static_cast<int>(r)) + ")");
     }
     volkLoadDevice(g_ctx.device);
+#ifdef RAC_TEXTURE_PACKS
+    rac::packs::use_vk_memory(g_ctx.phys_dev);
+#endif
     vkGetDeviceQueue(g_ctx.device, g_ctx.queue_family, 0, &g_ctx.queue);
     pipeline_cache_open();
 
@@ -1951,6 +1958,9 @@ bool init(GLFWwindow* window, bool vsync, bool headless) {
 
 void read_stage_free();  // (M44, below)
 void shutdown() {
+#ifdef RAC_TEXTURE_PACKS
+    rac::packs::clear_query(g_ctx.phys_dev);
+#endif
     g_present_times.stop();
     if (g_ctx.device != VK_NULL_HANDLE) {
         batch_submit(true, nullptr);

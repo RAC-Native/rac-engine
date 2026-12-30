@@ -57,6 +57,7 @@ struct GcTables {
 
 struct OwnTextures {
     std::array<std::vector<formats::Texture>, kKinds> of;  // (kFar: far_pictures'; kMobys: gc_mobys.h)
+    int level = -1; // optional diagnostic for texture pack statistics
     Textures all() const { return {of[0], of[1], of[2], of[3], of[4]}; }
 };
 // What the level's files say and the memory does not: the textures and, as the load writes their places in the GS's memory over them, which

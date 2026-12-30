@@ -1,4 +1,6 @@
 #include "gs.h"
+#include "memory.h"
+#include <cstdlib>
 
 #include <algorithm>
 #include <atomic>
@@ -79,7 +81,7 @@ struct Entry {
 struct Indexed {
     std::vector<Entry> entries;
     Picture cached;
-    bool failed = false;
+    bool failed = false, trimmed = false;
     size_t used = 0, size = 0;
 };
 struct Index {
@@ -134,12 +136,17 @@ struct Index {
         }
     }
 
-    Picture get(const std::string& key) {
+    Picture get(const std::string& key, bool adaptive = false) {
         auto it = keys.find(key);
         if (it == keys.end()) return {};
         std::lock_guard lock(mutex);
         auto& item = it->second;
         item.used = ++tick;
+        if (adaptive && item.trimmed && item.cached) {
+            bytes -= item.size;
+            item.size = 0;
+            item.cached.reset();
+        }
         if (item.cached || item.failed) return item.cached;
         for (const auto& f : item.entries) {
             Bytes data;
@@ -147,7 +154,8 @@ struct Index {
             if (!f.read(data) || !decode(data, *img)) continue;
             // Large packs contain hundreds of images per scene. Drop the largest
             // levels first. A small targeted mod may spend its budget on 4K.
-            if (keys.size() > 32) {
+            item.trimmed = !adaptive && keys.size() > 32 && std::max(img->w, img->h) > 512;
+            if (item.trimmed) {
                 while (std::max(img->w, img->h) > 512) {
                     img->mips.erase(img->mips.begin());
                     img->w = std::max(1u, img->w / 2);
@@ -167,6 +175,7 @@ struct Index {
                 first->size = 0;
                 first->cached.reset();
             }
+            if (std::getenv("RAC_PACK_AUDIT")) std::fprintf(stderr, "[packs] decoded %s %ux%u\n", key.c_str(), img->w, img->h);
             if (logs++ < 8) std::fprintf(stderr, "[packs] matched %s (%ux%u)\n", key.c_str(), img->w, img->h);
             return item.cached = std::move(img);
         }
@@ -225,6 +234,35 @@ std::vector<Pack> discover(const fs::path& entry, std::string_view game) {
     return found;
 }
 
+Pack external(std::string_view choice, std::string_view game) {
+    if (!choice.starts_with(external_prefix) || game.empty()) return {};
+    try {
+        auto path = choice.substr(external_prefix.size());
+        if (path.find_first_of("\r\n") != path.npos || path.find(char(0)) != path.npos) return {};
+        fs::path entry(std::u8string(path.begin(), path.end()));
+        if (!entry.is_absolute()) return {};
+        std::error_code ec;
+        if (lower(utf8(entry.filename())) == "replacements") {
+            if (!fs::is_directory(entry, ec)) return {};
+            entry = entry.parent_path();
+        }
+        auto name = lower(utf8(entry.filename()));
+        if (name.ends_with(".zip")) {
+            if (!fs::is_regular_file(entry, ec)) return {};
+            name.resize(name.size() - 4);
+        }
+        if (owner(name) != game) return {};
+        for (auto& pack : discover(entry, game)) {
+            if (pack.source != entry && (pack.source.parent_path() != entry || lower(utf8(pack.source.filename())) != "replacements")) continue;
+            pack.id = choice;
+            return std::move(pack);
+        }
+    } catch (const std::exception&) {
+        // A missing drive or an invalid path must not prevent startup.
+    }
+    return {};
+}
+
 void start(const std::vector<Pack>& ordered) {
     if (ordered.empty() || enabled()) return;
     auto data = std::make_unique<Index>();
@@ -242,10 +280,10 @@ void start(const std::vector<Pack>& ordered) {
 }
 bool enabled() { return active.load(std::memory_order_acquire); }
 
-Picture fit(Picture image, size_t& budget) {
+static Picture reduce(Picture image, size_t& budget, bool adaptive) {
     if (!image) return {};
     // Scale down progressively instead of exhausting the budget on the first arrays.
-    const size_t allowance = index_data->keys.size() <= 32 ? budget : std::min(budget, std::max(size_t(24576), budget / 200));
+    const size_t allowance = adaptive || index_data->keys.size() <= 32 ? budget : std::min(budget, std::max(size_t(24576), budget / 200));
     for (size_t l = 0; l < image->mips.size(); ++l) {
         const auto bytes = image->mips[l].size() * 6;
         if (bytes > allowance) continue;
@@ -260,6 +298,8 @@ Picture fit(Picture image, size_t& budget) {
     }
     return {};
 }
+
+Picture fit(Picture image, size_t& budget) { return reduce(std::move(image), budget, false); }
 
 std::string normalize(std::string_view s) {
     std::string key;
@@ -325,7 +365,8 @@ Picture crop(const Source& source, unsigned width, unsigned height, unsigned x, 
     }
 }
 
-Picture find(unsigned w, unsigned h, std::span<const std::uint32_t, 256> palette, std::span<const Bytes> levels, unsigned limit, unsigned psm) {
+struct Keys { std::string full, base; };
+static Keys identify(unsigned w, unsigned h, std::span<const std::uint32_t, 256> palette, std::span<const Bytes> levels, unsigned limit, unsigned psm) {
     if (!enabled() || !std::has_single_bit(w) || !std::has_single_bit(h) || w > 1024 || h > 1024) return {};
     try {
         const auto suffix = "-" + palette_hash(palette) + "-" + bits(psm | std::countr_zero(w) << 6 | std::countr_zero(h) << 10);
@@ -353,12 +394,152 @@ Picture find(unsigned w, unsigned h, std::span<const std::uint32_t, 256> palette
             full = hex(XXH3_64bits_digest(&state)) + suffix;
             if (!l) base = full;
         }
-        if (full.empty()) return {};
-        if (full != base)
-            if (auto match = index_data->get(full)) return match;
-        return index_data->get(base);
+        return {std::move(full), std::move(base)};
     } catch (const std::exception&) {
         return {};
     }
+}
+
+Picture find(unsigned w, unsigned h, std::span<const std::uint32_t, 256> palette, std::span<const Bytes> levels, unsigned limit, unsigned psm) {
+    auto keys = identify(w, h, palette, levels, limit, psm);
+    if (keys.full.empty()) return {};
+    try {
+        if (keys.full != keys.base)
+            if (auto match = index_data->get(keys.full)) return match;
+        return index_data->get(keys.base);
+    } catch (const std::exception&) {
+        return {};
+    }
+}
+
+Picture sky(unsigned w, unsigned h, std::span<const std::uint32_t, 256> palette, const Bytes& rows, size_t& remaining) {
+    auto keys = identify(w, h, palette, {&rows, 1}, 1, 19);
+    if (keys.full.empty()) return {};
+    try {
+        if (remaining == SIZE_MAX) {
+            auto m = memory();
+            auto ram = available_ram();
+            if (m.total && (!m.shared || ram)) remaining = allowance(m, ram) / 10;
+        }
+        if (!remaining) return {};
+        if (remaining == SIZE_MAX) return index_data->get(keys.full);
+        // Keep room for the rest of the sky before the full set is known.
+        auto credit = remaining / 8;
+        auto selected = reduce(index_data->get(keys.full, true), credit, true);
+        if (selected) {
+            remaining -= remaining / 8 - credit;
+            std::fprintf(stderr, "[packs] sky %s %ux%u\n", keys.full.c_str(), selected->w, selected->h);
+        }
+        return selected;
+    } catch (const std::exception&) {
+        return {};
+    }
+}
+
+struct Batch::State {
+    struct Slot {
+        Keys keys;
+        size_t original, credit = 0;
+    };
+    const char* kind;
+    int level;
+    bool adaptive, ready = false;
+    size_t budget, used = 0, inputs = 0, applied = 0;
+    std::unordered_map<const void*, Slot> slots;
+    std::set<std::string> seen;
+    std::map<std::pair<unsigned, unsigned>, size_t> sizes;
+
+    void plan() {
+        if (!adaptive || ready) return;
+        std::vector<Slot*> order;
+        for (auto& [_, slot] : slots) order.push_back(&slot);
+        // Fund one whole scale at a time. At equal relative detail, a smaller
+        // upgrade costs fewer pixels. Break ties by name, never by load order.
+        std::sort(order.begin(), order.end(), [](const Slot* a, const Slot* b) {
+            return std::tie(a->original, a->keys.full) < std::tie(b->original, b->keys.full);
+        });
+        auto remaining = budget;
+        for (unsigned scale = 1; scale <= 8192; scale *= 2) {
+            bool advanced = false;
+            for (auto* slot : order) {
+                const auto want = std::min<std::uint64_t>(96u << 20, std::uint64_t(slot->original) * scale * scale);
+                auto extra = want - slot->credit;
+                if (!extra || extra > remaining) continue;
+                slot->credit += static_cast<size_t>(extra);
+                remaining -= static_cast<size_t>(extra);
+                advanced = true;
+            }
+            if (!advanced) break;
+        }
+        ready = true;
+    }
+};
+
+Batch::Batch(const char* kind, int level, size_t fallback, unsigned percent) {
+    if (!enabled()) return;
+    try {
+        auto m = memory();
+        auto ram = available_ram();
+        state = std::make_unique<State>();
+        state->kind = kind;
+        state->level = level;
+        state->adaptive = m.total && (!m.shared || ram);
+        state->budget = state->adaptive ? allowance(m, ram) / 100 * percent : fallback;
+        std::fprintf(stderr, "[packs] %s level %d: %s GPU %llu/%llu MiB free, %s, table budget %zu MiB\n", kind, level,
+                     m.shared ? "shared" : "local", (unsigned long long)(m.free >> 20), (unsigned long long)(m.total >> 20),
+                     state->adaptive ? "adaptive" : "legacy", state->budget >> 20);
+    } catch (const std::exception&) {
+        state.reset();
+    }
+}
+
+void Batch::note(const void* ptr, unsigned w, unsigned h, std::span<const std::uint32_t, 256> palette, std::span<const Bytes> levels, unsigned limit) {
+    ++state->inputs;
+    auto keys = identify(w, h, palette, levels, limit, 19);
+    if (keys.full.empty() || !(index_data->keys.contains(keys.full) || index_data->keys.contains(keys.base))) return;
+    try {
+        state->slots.emplace(ptr, State::Slot{std::move(keys), size_t(w) * h * 6});
+    } catch (const std::exception&) {
+        // Not registered means the caller keeps its original.
+    }
+}
+
+Picture Batch::choose(const void* ptr) {
+    auto& s = *state;
+    auto it = s.slots.find(ptr);
+    if (it == s.slots.end()) return {};
+    try {
+        s.plan();
+        auto& slot = it->second;
+        size_t& credit = s.adaptive ? slot.credit : s.budget;
+        if (!credit) return {};
+        const auto& keys = slot.keys;
+        const auto* key = &keys.full;
+        auto image = index_data->get(*key, s.adaptive);
+        if (!image && keys.base != keys.full) {
+            key = &keys.base;
+            image = index_data->get(*key, s.adaptive);
+        }
+        if (!image) return {};
+        const auto before = credit;
+        auto chosen = reduce(std::move(image), credit, s.adaptive);
+        if (!chosen) return {};
+        s.used += before - credit;
+        ++s.applied;
+        if (s.seen.insert(*key).second) ++s.sizes[{chosen->w, chosen->h}];
+        if (std::getenv("RAC_PACK_AUDIT")) std::fprintf(stderr, "[fit] %s %u %u\n", key->c_str(), chosen->w, chosen->h);
+        return chosen;
+    } catch (const std::exception&) {
+        return {};
+    }
+}
+
+Batch::~Batch() {
+    if (!state) return;
+    const auto& s = *state;
+    std::fprintf(stderr, "[packs] %s level %d: %zu distinct, %zu/%zu slots, %zu KiB reserved", s.kind, s.level, s.seen.size(), s.applied,
+                 s.inputs, s.used >> 10);
+    for (auto [wh, count] : s.sizes) std::fprintf(stderr, " %ux%u=%zu", wh.first, wh.second, count);
+    std::fprintf(stderr, "\n");
 }
 } // namespace rac::packs

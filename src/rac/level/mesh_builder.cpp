@@ -51,10 +51,16 @@ void MeshBuilder::note(const formats::MobyClass& c, const Remap& remap) {
             if (p.texture >= 0) note(kMobys, local(remap, static_cast<std::size_t>(p.texture)), p.use);
 }
 
-void MeshBuilder::arrange(const Textures& all) {
+void MeshBuilder::arrange(const Textures& all, [[maybe_unused]] int level) {
     std::map<std::pair<std::uint32_t, std::uint32_t>, std::size_t> by_size;
 #ifdef RAC_TEXTURE_PACKS
-    size_t budget = 128u << 20;
+    packs::Batch batch(all[kMobys].empty() ? "world" : "models", level, 128u << 20, 50);
+    if (batch)
+        for (std::uint32_t k = 0; k < kKinds; ++k)
+            for (std::uint32_t i = 0; i < all[k].size(); ++i) {
+                const auto known = levels_[k].find(i);
+                if (whole(all[k][i])) batch.add(all[k][i], known != levels_[k].end() ? known->second : kMips);
+            }
     replacements_.clear();
 #endif
     for (std::uint32_t k = 0; k < kKinds; ++k) {
@@ -65,15 +71,11 @@ void MeshBuilder::arrange(const Textures& all) {
             auto w = t.width, h = t.height;
             bool solid = opaque(t);
 #ifdef RAC_TEXTURE_PACKS
-            if (packs::enabled()) {
-                const auto known = levels_[k].find(i);
-                auto image = packs::lookup(t, known != levels_[k].end() ? known->second : kMips);
-                if (auto img = packs::fit(std::move(image), budget)) {
-                    w = img->w;
-                    h = img->h;
-                    solid = img->opaque;
-                    replacements_[{k,i}] = std::move(img);
-                }
+            if (auto img = batch.get(t)) {
+                w = img->w;
+                h = img->h;
+                solid = img->opaque;
+                replacements_[{k,i}] = std::move(img);
             }
 #endif
             const auto [it, fresh] = by_size.insert({{w, h}, arrays.size()});

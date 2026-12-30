@@ -59,7 +59,7 @@ public:
     void note(const formats::ShrubClass& c, const Remap& remap);
     void note(const formats::TerrainChunk& c);
     void note(const formats::MobyClass& c, const Remap& remap);
-    void arrange(const Textures& all);
+    void arrange(const Textures& all, int level = -1);
     // What cannot be drawn (a texture that is not there) is left out, and counted
     scene::Mesh tie(const formats::TieClass& c, const Remap& remap);        // its vertices' colours: the class's mixes
     scene::Mesh shine(const formats::TieClass& c, const Remap& remap);      // what it mirrors (in shine_ranges; empty: nothing)

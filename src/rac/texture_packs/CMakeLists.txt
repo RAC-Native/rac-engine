@@ -18,4 +18,4 @@ target_compile_definitions(rac_pack_codecs PUBLIC MINIZ_NO_ZLIB_COMPATIBLE_NAMES
     LODEPNG_NO_COMPILE_ANCILLARY_CHUNKS LODEPNG_MAX_ALLOC=134217728)
 target_include_directories(rac_pack_codecs SYSTEM PUBLIC ${pack_png_SOURCE_DIR} ${pack_zip_SOURCE_DIR}
     ${CMAKE_CURRENT_BINARY_DIR} ${pack_xxh_SOURCE_DIR} ${pack_bc_SOURCE_DIR})
-rac_engine_add_module(texture_packs SOURCES packs.cpp decode.cpp PRIVATE_DEPS rac_pack_codecs)
+rac_engine_add_module(texture_packs SOURCES packs.cpp memory.cpp decode.cpp PRIVATE_DEPS rac_pack_codecs)

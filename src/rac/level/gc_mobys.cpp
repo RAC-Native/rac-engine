@@ -61,7 +61,7 @@ std::shared_ptr<const MobyModels> make_moby_models(std::span<const MobySource> s
     for (const MobySource& s : sources) m.mesh.note(s.shape, s.textures);
     Textures all{};
     if (textures != nullptr) all[kMobys] = textures->of[kMobys];
-    m.mesh.arrange(all);
+    m.mesh.arrange(all, textures ? textures->level : -1);
     for (const MobySource& s : sources) {
         MobyModels::Class c;
         c.joints = s.shape.joints;

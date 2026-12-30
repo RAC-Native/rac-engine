@@ -328,7 +328,7 @@ bool GcLevel::load(std::span<const std::uint8_t> memory, const GcTables& t, GcSo
         } else left_out.push_back("chunk " + std::to_string(i) + ": " + why), chunks[i] = {};
     }
     const Textures textures = source.textures->all();
-    mesh.arrange(textures);
+    mesh.arrange(textures, source.textures->level);
 
     std::array<std::array<float, 4>, 8> corner{};
     if (t.shrub_corners != 0)
