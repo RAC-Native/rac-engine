@@ -73,6 +73,7 @@ struct Skin {
     std::vector<TextureRecipe> textures;
     std::filesystem::path dir;
     std::uint64_t stamp = 0;       // FNV-1a 64 of skin.json and the files it names, in order: the same skin on two machines
+    std::optional<std::uint32_t> eyes;  // 0xRRGGBB at the brightest point of the pulse
     bool for_game(std::string_view game) const;
 };
 
