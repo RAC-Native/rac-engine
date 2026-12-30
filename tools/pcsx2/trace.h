@@ -1,12 +1,14 @@
 // Diagnostic only. Included at the two GS decode sites by trace.patch.
 // Run on little-endian hosts with libxxhash. No images are saved.
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 extern "C" unsigned long long XXH3_64bits(const void*, size_t);
@@ -107,5 +109,59 @@ void capture(const Memory& mem, uint64_t t, uint64_t a, const uint64_t* clamp = 
         std::fprintf(out, "%s\t%llx\t%llx\n", name.c_str(), (unsigned long long)t, (unsigned long long)a);
         std::fflush(out);
     }
+}
+
+// Compare the very same base and CLUT with and without the following resident levels.
+// Sample the first draw per binding. MXL is an upper bound, not an observed emulator LOD.
+template<class Memory, class State>
+void chain(const Memory& mem, const State& s) {
+    static const char* path = std::getenv("RAC_PACK_CHAINS");
+    if (!path || !*path) return;
+    const auto t = s.tex0;
+    if (((t >> 20) & 63) != 19 || ((t >> 51) & 1023) || ((s.tex1 >> 6) & 7) < 2) return;
+    const unsigned last = std::min(unsigned(s.tex1 >> 2 & 7), 3u);
+    unsigned w = 1u << (t >> 26 & 15), h = 1u << (t >> 30 & 15);
+    if (!last || w > 1024 || h > 1024) return;
+    static std::mutex mutex;
+    std::lock_guard<std::mutex> guard(mutex);
+    static std::set<std::tuple<uint64_t, uint64_t, unsigned>> seen;
+    if (!seen.emplace(t, s.miptbp1, last).second) return;
+    static FILE* out = std::fopen(path, "w");
+    if (!out) return;
+    const unsigned clut = (t >> 37 & 16383) | 16384;
+    uint32_t pal[256];
+    for (unsigned i = 0; i < 256; ++i) {
+        const unsigned j = (i & 231) | ((i & 8) << 1) | ((i & 16) >> 1);
+        pal[i] = mem.texel(clut, s.texa, j % 16, j / 16);
+    }
+    const auto palette = digest(pal, sizeof pal);
+    // A lower level can be the first address the draw actually uses. Include these
+    // starts separately. Only the intersection with the decode trace counts as seen.
+    for (unsigned first = 0; first < last; ++first) {
+        const unsigned tw = t >> 26 & 15, th = t >> 30 & 15;
+        if (first > tw || first > th) break;
+        w = 1u << (tw - first);
+        h = 1u << (th - first);
+        const unsigned bits = 19 | ((tw - first) << 6) | ((th - first) << 10);
+        std::vector<uint8_t> bytes;
+        for (unsigned i = first; i <= last; ++i, w >>= 1, h >>= 1) {
+            const uint64_t binding = i ? s.miptbp1 >> (20 * (i - 1)) : t;
+            const unsigned bp = binding & 16383, bw = binding >> 14 & 63;
+            if (!w || !h || !bw || !bp) break;
+            if (w < 16 || h < 16) {
+                for (unsigned y = 0; y < h; ++y)
+                    for (unsigned x = 0; x < w; ++x) bytes.push_back(mem.read_pixel(19, bp, bw, x, y));
+            } else {
+                for (unsigned y = 0; y < h; y += 16)
+                    for (unsigned x = 0; x < w; x += 16) {
+                        const auto* block = mem.vram() + mem.addr8(bp, bw, x, y);
+                        bytes.insert(bytes.end(), block, block + 256);
+                    }
+            }
+            std::fprintf(out, "%s-%s-%08x ", digest(bytes.data(), bytes.size()).c_str(), palette.c_str(), bits);
+        }
+        std::fprintf(out, "/%u\n", last - first);
+    }
+    std::fflush(out);
 }
 } // namespace pack_probe

@@ -1,3 +1,6 @@
+#ifdef RAC_TEXTURE_PACKS
+#include <rac/texture_packs/packs.h>
+#endif
 // The mods folder (library.h).
 #include <rac/mods/library.h>
 
@@ -107,6 +110,22 @@ void Library::find(Config config) {
             std::error_code e;
             Mod m;
             m.folder = utf8(it->path().filename());
+#ifdef RAC_TEXTURE_PACKS
+            if (!builds && !config_.game.empty()) {
+                auto packs = rac::packs::discover(it->path(), {});
+                if (!packs.empty()) {
+                    for (auto& p : rac::packs::discover(it->path(), config_.game)) {
+                        Mod pack;
+                        pack.folder = std::move(p.id);
+                        pack.name = std::move(p.name);
+                        pack.texture_pack = std::move(p.source);
+                        pack.description = "PCSX2";
+                        found.push_back(std::move(pack));
+                    }
+                    continue;
+                }
+            }
+#endif
             if (!it->is_directory(e) || m.folder.empty() || m.folder[0] == '.' || m.folder[0] == '_') continue;
             if (builds && std::any_of(found.begin(), found.end(), [&](const Mod& f) { return f.folder == m.folder; })) continue;
             if (!builds) m.dir = it->path();
@@ -118,6 +137,12 @@ void Library::find(Config config) {
     folders(config_.builds, true);
     for (Mod& m : found) {
         std::error_code e;
+        if (!m.texture_pack.empty()) {
+            auto c = choices.find(m.folder);
+            m.active = m.enabled = c != choices.end() && c->second == Choice::kOn;
+            mods_.push_back(std::move(m));
+            continue;
+        }
         net::Json manifest;
         if (!m.dir.empty() && (config_.manifest_needed || fs::exists(m.dir / "mod.json", e))) read_manifest(m, manifest);
         const std::string_view game = manifest["game"].text();

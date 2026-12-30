@@ -32,8 +32,14 @@ Python decompressor and can take a minute. For a second disc, point `--mrp` at a
 
 ## Optional live GS sample
 
-Use a disposable copy of the game's pinned engine. The patch also applies to the shared engine at
-7d886c1. If using the older pin 934b780, copy this tools/pcsx2 directory into that engine first.
+Use a disposable copy of the engine that includes the pack module and the matching patch.
+For the RAC1 same-region control, also set `RAC_PACK_CHAINS` to a separate file for each run.
+Each line gives the single-level key and successively longer prefixes of one T8 binding, followed
+by `/N` for the expected number of additional levels (MXL limited to three, less the starting
+level). Each possible starting level before the last gets a line. Compare the first
+and last keys against the same pack on lines containing N + 1 keys. Count distinct first keys that also occur in the separate decode trace.
+This samples the first use of each TEX0, MIPTBP1 and MXL combination. It skips null bindings
+and does not record later overwrites or claim that the emulator sampled every level.
 
 1. In the scratch engine, `git apply --check tools/pcsx2/trace.patch` then `git apply tools/pcsx2/trace.patch`.
    This adds calls only at the two GS implementations used by RAC1 and RAC2.

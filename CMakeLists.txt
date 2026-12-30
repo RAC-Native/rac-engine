@@ -54,6 +54,7 @@ rac_engine_write_config()
 # (profiler), volk, glfw, imgui (vk), m3 (script).
 set(RAC_ENGINE_MODULES
     core      # env lookup with the game's prefix, the description: the one module every other may use
+    texture_packs # PCSX2 data-only replacements (opt-in)
     platform  # stage A1 (the OS: coroutine, files, folders, processes, threads)
     crash     # what the player is told when the game crashes: a report in a file and a message (docs/crash-reports.md; opt-in, below)
     safe_start # the question after a run that did not end properly, and safe mode (docs/crash-reports.md; opt-in, below)
@@ -109,6 +110,7 @@ set(RAC_ENGINE_MODULES
 # The modules a game gets only by naming them in RAC_GAME_MODULES: with RAC_GAME_MODULES unset ("all of them") these are
 # left out, so a game's build stays what it was when one is added (docs/modding.md, section 11, M0).
 set(RAC_ENGINE_OPT_IN_MODULES gs gs_gpu vk_gpu_device d3d12_gpu_device net world content mods skin fur glyphs control settings script edit scene sound formats level movie input math anim collision moby logic ui profiler_view look water progress ps2_card crash gx2)  # (net: online / LAN play, docs/online.md section 9)
+list(APPEND RAC_ENGINE_OPT_IN_MODULES texture_packs)
 # What a module needs of the others (core: every one's), for a game that chooses its modules. The same as the DEPS and
 # PRIVATE_DEPS of src/rac/<module>/CMakeLists.txt.
 set(RAC_ENGINE_NEEDS_crash platform)
@@ -177,3 +179,12 @@ foreach(_rac_m IN LISTS RAC_ENGINE_CHOSEN)
 endforeach()
 
 message(STATUS "rac-engine ${PROJECT_VERSION} (API ${RAC_ENGINE_API}) for ${RAC_GAME_NAME} (game ${RAC_GAME_ID}, env ${RAC_GAME_ENV_PREFIX}*): ${RAC_ENGINE_CHOSEN}")
+
+if(TARGET rac_texture_packs)
+    foreach(consumer mods level gs gs_gpu ps2)
+        if(TARGET rac_${consumer})
+            target_link_libraries(rac_${consumer} PRIVATE rac::texture_packs)
+            target_compile_definitions(rac_${consumer} PRIVATE RAC_TEXTURE_PACKS=1)
+        endif()
+    endforeach()
+endif()

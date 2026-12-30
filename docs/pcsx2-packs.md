@@ -1,12 +1,107 @@
-# PCSX2 texture packs — feasibility and proposed design
+# PCSX2 texture packs
 
-**Decision requested.** Preserve original indexed sources and the draw state, and resolve replacements by
-exact name at the renderer boundary. Both games reproduce most names in the local samples. Much of that
-coverage requires the right mip range. A filename match alone cannot tell us whether the player sees the
-image, or whether the replacement file decodes correctly.
+Enable `texture_packs` in the game's `RAC_GAME_MODULES`. It adds a data-only source to
+`rac::mods`. RAC1 feeds the same resolver from its own Mods list. Drop an existing
+`textures/<serial>/replacements` tree, `<serial>/replacements` directory or `<serial>.zip`
+in `mods/`. A named parent folder works too. Case is flexible. Switch on the row in
+**Options > Mods** and restart. Without an explicit choice the pack stays off. An inactive
+pack needs no setup, index, image decoding, hashing or GPU storage.
 
-This study adds diagnostic tools only. Implementation awaits approval and the RAC3 world, Deadlocked
-renderer and near-floor changes on dev. No new runtime dependency, setting, image or pack is included.
+## Runtime behaviour
+
+* A relative path identifies a pack. Its serial must belong to this title. Different regions of
+  one game can share artwork. No files are extracted from archives. The native manifest and
+  build system retain ownership of folders with a `mod.json`.
+* The resolver hashes original T8 indices in GS order with the full CSM1 CT32 palette. It
+  checks the complete supplied range (up to four levels), then the same starting level alone.
+  It never substitutes a smaller starting mip for a larger one. For each key the first
+  enabled pack in folder order with a usable file wins, with DDS before PNG and path order
+  inside a pack. A failed decode falls through. Failures are remembered until restart.
+* The GS keeps its original pixels for readbacks, comparisons and host artwork recognition.
+  Only the display copy changes. It also supports single T8H surfaces and contained T8
+  rectangles clamped on both axes with no mip chain. A new combination of indices and palette
+  needs its own match. T4, direct colour, nonstandard palettes, wrapped regions, unknown
+  compositions and missing mip levels are outside this implementation. HD host fonts and
+  icons have no pack lookup. Explicit RAC1 texture mods win over pack files, which win over
+  procedural detail. The other titles resolve their input tables before matching.
+* Level renderers can group replacement images by size. Fixed-size GS, sky, particle and
+  staging paths resample to the existing surface. Logical coordinates stay the game's.
+  The original remains available on misses. Images are decoded on demand, synchronously,
+  so a cold load can take longer. Embedded DDS levels are kept. Missing levels are filtered.
+* An entry is limited to 96 MiB and 16,777,216 pixels, with at most 8,192 per axis. The decoded
+  image cache retains up to 96 MiB. A GS thread also caches recent draw results (cleared at
+  24 MiB or 4,096 entries). References still in use, decompression scratch, and renderer
+  allocations are additional. For more than 32 indexed names, retained images use a mip
+  with longest edge at most 512. Native arrays further reduce resolution as their level
+  allowance is spent. The shared mesh builder estimates 128 MiB per arrangement. These
+  limits let a 4K pack load without committing to full-resolution residency. They do
+  not impose a global VRAM cap.
+
+The codecs and hash library are pinned by revision and archive checksum. For synthetic tests
+with no game data, configure `tests/mods` with `-DRAC_PACK_TESTS=ON`, build, and run CTest.
+The [census and optional trace](../tools/pcsx2/README.md) are separate developer tools.
+
+## Why the live count differs
+
+Offline the denominator is all distinct names in one pack. The disk search spans many levels,
+possible starting mips and candidate windows. Live the denominator is distinct identities
+seen at the GS probe during a short run. It includes transient surfaces and omits assets
+rendered entirely by native code. These percentages cannot estimate each other.
+
+The RAC1 US disc and US pack both use SCUS-97199. Of 340 single-level or region keys in the
+original live sample, 201 matched. For 124 of the other 139, the same base key occurs in an
+original table where appending subsequent mips produces a pack key. That gives 325 possible
+matches including the direct hits. The other 15 lack that explanation. This control isolates
+a mip effect even within a single region. It does not explain every RAC2 miss.
+
+### Repeat on the updated RAC1 renderer
+
+Two 500-frame runs with mods off on the US disc, Veldin and the title sequence, used
+`RAC1_MRP=0` and `RAC1_WORLD_FAITHFUL=1`. The two traces contained **295 direct matches
+among 640 distinct keys**. Of the 345 misses, 272 had a longer candidate in the original
+tables with the same starting key. The 567 total is a possible count on disk, not a count
+of observed replacements.
+
+A separate probe read T8 blocks directly at kick time, taking the first use of a binding
+and only complete, nonzero address ranges through MXL (at most three additional levels).
+Starting at TEX0, **79 of 114** distinct bases had a single-level match. Including the
+lower levels read from GS memory gave **87 of 114**. The first use of a binding can differ
+from a later decode. A binding can also describe levels that the native draw skips.
+
+Repeating the probe with **each possible starting level** and intersecting with actual
+decode keys made the largest difference. Of the 640 observed keys, 360 had a complete
+multi-level range beginning at those exact pixels, palette and dimensions. In that subset
+69 starting keys matched individually and 355 matched through MXL, including all 69.
+Thus 286 of the original 345 misses can be explained with bytes read from GS memory,
+bringing the union to **581 of 640**. The 286 include all 272 offline candidates and
+14 additional keys. The 59 unresolved keys comprise 57 T8 surfaces whose palettes occur
+elsewhere in the pack and two CT32 surfaces. A palette alone cannot select an image.
+These counts show which names
+can be reproduced. A particular renderer can sample fewer mips and PCSX2 settings can
+change the selected range. They are not a percentage of the scene visibly replaced.
+
+For a separate native rendering check, a mixed-case installation of the same pack indexed
+11,412 DDS names. Frame 255, frame 345 and the final frame of a 360-frame run were byte
+identical with the pack absent and switched off. Switching it on changed the output. The
+faithful GS path also produced a different frame 255 with the pack enabled. In this single
+native comparison, world texture loading went from 10 to 268 ms and the moby load from 33
+to 255 ms. Cache state, the build and concurrent work can affect these times.
+
+### Other runtime checks
+
+Paired headless runs used the saved Mods choices and identical scripted input on Linux.
+RAC2 and RAC3 used the US games with PAL pack serials. The Deadlocked ZIP contained
+generated checkerboards, with no art from a retail game or pack. The counts below are
+index sizes. The frame checks compare the rendered RGB outputs.
+
+| Title | Pack serial | Indexed names | Observation |
+| --- | --- | ---: | --- |
+| RAC2 | SCES-51607 | 5,345 | PNG matches including 17×17 crops. Vsyncs 2600, 2800 and 3000 changed. |
+| RAC3 | SCES-52456 | 1,780 | PNG matches including 16×16 crops. Frame 1400 stayed identical. Frames 2950 and 3200 changed. |
+| Deadlocked | SCUS-97465 | 4,251 | Frame 2000 stayed identical. Level 1 showed the test pattern at frames 9000 and 9400. |
+
+These runs used the same saved choices the Mods page writes. CTest separately covers toggling
+and restarting. The runs do not exercise controller navigation through each menu.
 
 ## Measurements
 
@@ -88,7 +183,7 @@ These totals describe reproducible names on disc, including possible mip ranges.
 does not establish the actual origin of a draw. Some regions may cross the sheet edge or use another
 palette. Check GS state at the draw instead of scanning windows during play. The separate RAC1 direct
 512×448 region resembles a screen-sized copy and remains unclassified. HD text and icons are excluded
-from the proposed feature even when an underlying sheet has a match.
+from the resolver even when an underlying sheet has a match.
 
 ### Live samples
 
@@ -168,7 +263,10 @@ engine's own address layout and readers and the system xxHash library. It contai
   Respect row pitch and embedded mip sizes including small compressed blocks. Preserve supplied
   alpha. Opaque RGB PNG gets 0x80. RAC1's native PNG mod conversion would rescale alpha again.
 
-## Proposed implementation after approval
+## Original design and future work
+
+This section records the feasibility proposal. See **Runtime behaviour** above for the
+implemented limits. In particular asynchronous uploads and device budgeting remain future work.
 
 1. **Discovery and choices.** Add a data-only pack provider to `rac::mods`. Inspect the immediate mods
    entries and recognized wrappers. Accept `mods/textures/<serial>/replacements`, `mods/<serial>/replacements`,
@@ -225,7 +323,7 @@ engine's own address layout and readers and the system xxHash library. It contai
    streams, invalid pitch, excessive decompression, traversal and corrupt entries. Rate-limit logs and
    remember failed paths for the run. Missing files must never block play.
 
-Start with an engine-only opt-in implementation, then integrate and verify one game at a time. Compare
+Further verification should compare
 fixed-frame pictures with no pack, disabled pack, a matching pack and conflicting or damaged packs.
 Include original and HD menus, HUD, a character, a distant object, animated effects and each GS fallback.
 Measure cold and warm level loads, frame spikes, resident bytes and evictions under pressure before

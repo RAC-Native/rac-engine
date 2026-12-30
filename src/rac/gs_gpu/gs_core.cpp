@@ -13,6 +13,9 @@
 // formats' precision. Without the target's pixel read (GsCaps::fetch): DATE, C = Ad.
 //   - AFAIL's two halves: each drawn for the whole batch, the batch broken where its primitives cover a pixel twice (see cover);
 //     a primitive whose alpha (the vertices', the texture's) passes or fails the test throughout is one half only.
+#ifdef RAC_TEXTURE_PACKS
+#include <rac/texture_packs/packs.h>
+#endif
 #include <rac/gs_gpu/gs_core.h>
 
 #include <rac/core/env.h>
@@ -1914,7 +1917,7 @@ GsImage* GsCore::texture(const gs::TexImage& t) {
             dead_.push_back(t.prev);
         }
     }
-    return new_texture(t.id, static_cast<std::uint32_t>(t.w), static_cast<std::uint32_t>(t.h), t.px.data());
+    return new_texture(t.id, static_cast<std::uint32_t>(t.w), static_cast<std::uint32_t>(t.h), t.display().data());
 }
 
 // A texture image under `key` in texs_, `w` x `h` RGBA8 pixels uploaded
@@ -2001,7 +2004,7 @@ GsImage* GsCore::mip_atlas(const gs::Primitive& p, std::uint32_t& w, std::uint32
     // (its levels' texels: an atlas of the same content made from other decodes is this one)
     std::uint64_t ck = 0xcbf29ce484222325ull ^ (static_cast<std::uint64_t>(w) << 32 | h);
     auto mix = [&ck](const gs::TexImage& t) {
-        for (std::uint32_t v : t.px) ck = (ck ^ v) * 0x100000001b3ull;
+        for (std::uint32_t v : t.display()) ck = (ck ^ v) * 0x100000001b3ull;
         ck = (ck ^ static_cast<std::uint64_t>(t.w) << 20 ^ static_cast<std::uint64_t>(t.h)) * 0x9e3779b97f4a7c15ull;
     };
     if (!by_id) {
@@ -2046,7 +2049,7 @@ GsImage* GsCore::mip_atlas(const gs::Primitive& p, std::uint32_t& w, std::uint32
     auto put = [&](const gs::TexImage& t, std::uint32_t x0, std::uint32_t y0, std::uint32_t lw, std::uint32_t lh) {
         if (t.px.size() < static_cast<std::size_t>(t.w) * t.h) return;
         for (std::uint32_t y = 0; y < lh && y < static_cast<std::uint32_t>(t.h); ++y)
-            std::memcpy(&px[static_cast<std::size_t>(y0 + y) * w + x0], &t.px[static_cast<std::size_t>(y) * t.w], std::min<std::uint32_t>(lw, t.w) * 4);
+            std::memcpy(&px[static_cast<std::size_t>(y0 + y) * w + x0], &t.display()[static_cast<std::size_t>(y) * t.w], std::min<std::uint32_t>(lw, t.w) * 4);
     };
     put(t0, 0, 0, bw, bh);
     std::uint32_t y = 0;
@@ -2181,6 +2184,16 @@ GsImage* GsCore::mrp_full_texture(const gs::TexImage& t, std::uint32_t& w0, std:
         const std::vector<std::uint8_t>& idx = a.mips[static_cast<std::size_t>(b)];
         for (std::size_t i = 0; i < lev.size() && i < idx.size(); ++i) lev[i] = a.palette[idx[i]];
     }
+#ifdef RAC_TEXTURE_PACKS
+    // Full-texture assets here store the CLUT in index order. Keep the GS atlas dimensions.
+    if (rac::packs::enabled()) {
+        std::array<std::uint32_t,256> csm{};
+        for (unsigned i = 0; i < 256; ++i)
+            csm[(i & 231) | ((i & 8)<<1) | ((i & 16)>>1)] = a.palette[i];
+        if (auto img = rac::packs::find(w0, h0, csm, std::span(a.mips).subspan(b)))
+            rac::packs::copy(*img, 0, w0, h0, lev.data(), false);
+    }
+#endif
     std::uint32_t lw = w0, lh = h0, y = 0;
     for (std::uint32_t i = 0; i <= more; ++i) {
         const std::uint32_t x0 = i == 0 ? 0 : w0, y0 = i == 0 ? 0 : y;
@@ -2553,7 +2566,7 @@ std::uint32_t GsCore::alpha_range(const gs::TexImage& t) {
     if (it != arange_.end()) return it->second;
     if (arange_.size() >= 16384) arange_.clear();
     std::uint32_t lo = 255, hi = 0;
-    for (const std::uint32_t c : t.px) {
+    for (const std::uint32_t c : t.display()) {
         lo = std::min(lo, c >> 24);
         hi = std::max(hi, c >> 24);
     }

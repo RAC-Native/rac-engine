@@ -1,3 +1,6 @@
+#ifdef RAC_TEXTURE_PACKS
+#include <rac/texture_packs/gs.h>
+#endif
 // See gs_replica.h. The local memory layouts (page / block / column tables) are the GS's, as in the GS User's Manual ch. 8
 // (the tables as OpenGOAL's common/texture/texture_conversion.h has them: Copyright (c) the OpenGOAL team, ISC license). From
 // rac2-native-game's runtime/gs/gs_emu.cpp (polish 9883cd7): its functions as they are there, the game's parts taken out
@@ -720,6 +723,9 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
             for (int x = 0; x < img->w; ++x) img->px[static_cast<size_t>(y) * img->w + x] = texel(tex0, texa, x, y);
     rd_track_ = false;
     if (hooks_ != nullptr) hooks_->decoded(tex0, *img);
+#ifdef RAC_TEXTURE_PACKS
+    img->pack_source = rac::packs::snapshot(*this, tex0, texa, img->replacement);
+#endif
     for (int k = 0; k < 2; ++k) {
         s.rd_lo[k] = rd_lo_[k];
         s.rd_hi[k] = rd_hi_[k];
@@ -1064,6 +1070,9 @@ void Gs::packed_tris(const uint8_t* q, uint32_t nloop) {
                 tex_n += p.mip_n;
             }
             p.tex = mip && absent_base_ ? std::move(absent_base_) : texture_at_kick(p.st.tex0, p.st.texa);
+#ifdef RAC_TEXTURE_PACKS
+            rac::packs::draw(p);
+#endif
             ++tex_n;
         }
         if (flat)
@@ -1182,6 +1191,9 @@ void Gs::kick_textures(Primitive& p, bool frame_hook) {
     // the memory)
     if (frame_hook && hooks_ != nullptr && !mipmapped(s) && hooks_->tex_frame(s.tex0)) p.tex_frame = true;
     else p.tex = texture_at_kick(s.tex0, s.texa);
+#ifdef RAC_TEXTURE_PACKS
+    rac::packs::draw(p);
+#endif
 }
 
 

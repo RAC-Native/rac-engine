@@ -1,7 +1,7 @@
 #pragma once
 // rac/mods/library.h — the mods folder (docs/modding.md, section 4 "L1"): one subfolder per mod with its manifest (mod.json: name,
 // author, version, description, priority), and the player's choices, kept in the game's config folder:
-//   mods.txt    "<folder> on|off|on-code" lines, '#' a comment; a mod not listed is on, unless it contains code
+//   mods.txt    "<folder> on|off|on-code" lines, '#' a comment; a mod not listed is on, unless it contains code or is a texture pack
 // From rac1-native-game's runtime/kernel/mods.cpp (dev 447ec65a), whose file, order and rules these are, so a mod and a choices
 // file mean the same in every game. A change applies at the next start: `active` is this run's, `enabled` the player's choice.
 //
@@ -32,6 +32,7 @@ struct Mod {
     std::string wait;            // why it is not on although chosen ("" when it is): no build, an old one, something missing
     bool needs_game = false;     // that is why: it needs another game's disc (set by Config::check)
     std::string run_error;       // it is on, but a part of it failed to start
+    std::filesystem::path texture_pack; // data-only, no builds or code
 };
 
 struct Config {

@@ -1,3 +1,6 @@
+#ifdef RAC_TEXTURE_PACKS
+#include <rac/texture_packs/packs.h>
+#endif
 // The player's mods in the game's folder (installed.h).
 #include <rac/mods/installed.h>
 
@@ -41,7 +44,7 @@ void Installed::find() {
         if (d == nullptr) c.mods = "mods";
         c.builds = dir;
         c.choices = choices_file();
-        c.about = setup_.program + ": the mods on and off (main menu > Options > Mods); a mod not listed is on";
+        c.about = setup_.program + ": the mods on and off (main menu > Options > Mods); unlisted texture packs are off";
         c.game = setup_.game;
         c.manifest_needed = false;
         c.check = [this, dir](const Mod& m, const net::Json&) -> std::string {
@@ -56,7 +59,15 @@ void Installed::find() {
         };
         c.log = log;
         library_.find(std::move(c));
-        if (library_.any_active()) builds_.set(library_, dir, setup_.disc ? setup_.disc() : Builds::Disc{}, log);
+#ifdef RAC_TEXTURE_PACKS
+        std::vector<rac::packs::Pack> active;
+        for (const auto& m : library_.list())
+            if (m.active && !m.texture_pack.empty()) active.push_back({m.folder, m.name, m.texture_pack});
+        rac::packs::start(active);
+#endif
+        const auto native = [](const Mod& m) { return m.active && m.texture_pack.empty(); };
+        if (std::any_of(library_.list().begin(), library_.list().end(), native))
+            builds_.set(library_, dir, setup_.disc ? setup_.disc() : Builds::Disc{}, log);
     });
 }
 
@@ -65,6 +76,9 @@ int cook_all(const std::vector<Step>& steps, const fs::path& mods, const fs::pat
     std::vector<fs::path> names;
     if (fs::is_directory(mods, ec))
         for (const fs::directory_entry& e : fs::directory_iterator(mods, ec)) {
+#ifdef RAC_TEXTURE_PACKS
+            if (!rac::packs::discover(e.path(), {}).empty()) continue;
+#endif
             const char first = e.path().filename().string()[0];
             if (e.is_directory() && first != '.' && first != '_') names.push_back(e.path().filename());
         }
