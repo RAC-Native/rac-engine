@@ -36,6 +36,10 @@
 #include <vector>
 #include <climits>
 
+#ifdef RAC_TEXTURE_PACKS
+#include <rac/texture_packs/dx_memory.h>
+#endif
+
 namespace rac::d3d12 {
 
 namespace {
@@ -422,6 +426,9 @@ void D3d12GpuDevice::said(const char* what, HRESULT hr) {
 }
 
 D3d12GpuDevice::~D3d12GpuDevice() {
+#ifdef RAC_TEXTURE_PACKS
+    rac::packs::clear_query(dev_);
+#endif
     if (fence_ != nullptr && c_.queue_mutex != nullptr) wait_idle();
     destroy(dummy_);
     destroy(white_);
@@ -456,6 +463,9 @@ bool D3d12GpuDevice::init(const ShaderTable& shaders, int slots, std::string& er
         return false;
     }
     caps_.indexed = caps_.instanced = caps_.indirect = caps_.compute = caps_.prologue = true;
+#ifdef RAC_TEXTURE_PACKS
+    rac::packs::use_dx_memory(dev_);
+#endif
     caps_.color_formats = caps_.stencil = caps_.shadow_maps = true;
     caps_.dst_read = caps_.dst_read_copies = true;
     caps_.max_image = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;

@@ -1,6 +1,8 @@
 #include <rac/mods/library.h>
 #include <rac/texture_packs/gs.h>
+#include <rac/texture_packs/memory.h>
 
+#include <fstream>
 #include <cstdio>
 #include <cstring>
 
@@ -12,9 +14,40 @@
         }                                                                                                                                       \
     } while (false)
 
-int main() {
+int main(int argc, char** argv) {
     using namespace rac::packs;
     CHECK(!enabled());
+    if (argc > 1) {
+        struct Input {
+            unsigned width = 32, height = 32;
+            std::array<std::uint32_t, 256> palette{};
+            std::array<Bytes, 2> mips = {Bytes(1024), Bytes(256)};
+        } good, missing;
+        for (size_t i = 0; i < 1024; ++i) good.mips[0][i] = std::uint8_t(i);
+        const auto original = good.mips;
+        start(discover("single/SCUS-97199", "rac1"));
+        CHECK(enabled());
+        const bool broken = std::strcmp(argv[1], "broken") == 0;
+        Memory info{1u << 30, 512u << 20, false};
+        set_query(&info, [](void* p) { return *static_cast<Memory*>(p); });
+        CHECK(allowance(info, 960u << 20) == 96u << 20);
+        info.shared = true;
+        CHECK(allowance(info, 960u << 20) == 60u << 20);
+        CHECK(allowance(info, 200u << 20) == 0);
+        Batch batch("test", 0, 96u << 20, 100);
+        batch.add(good);
+        batch.add(missing);
+        CHECK(!batch.get(missing));
+        auto hit = batch.get(good);
+        CHECK(broken ? !hit : hit && hit->w == 1024 && hit->mips.front()[0] == 0x80887766);
+        info.free = 0;
+        Batch low("test", 0, 96u << 20, 100);
+        low.add(good);
+        CHECK(!low.get(good));
+        CHECK(good.mips == original && missing.mips[0] == Bytes(1024));
+        clear_query(&info);
+        return 0;
+    }
     CHECK(normalize("01-A-00005E13") == "1-a-00001e13");
     CHECK(normalize("F-0A-R17x17-00001E13") == "f-a-r17x17-00001e13");
     CHECK(normalize("F-r0017000600210008-00001e13") == "f-r25x17-00001e13");
@@ -39,6 +72,28 @@ int main() {
     data[17] = 255;
     CHECK(!decode(data, img));
     CHECK(!decode({}, img));
+    namespace fs = std::filesystem;
+    const auto path = fs::absolute(fs::path(u8"Te st é") / "sCuS-97199" / "Replacements");
+    fs::create_directories(path);
+    auto u = path.u8string();
+    auto key = std::string("pcsx2@") + std::string(u.begin(), u.end());
+    CHECK(external(key, "rac1").source == path);
+    CHECK(external(key, "rac2").source.empty() && external("pcsx2@SCUS-97199", "rac1").source.empty());
+    {
+        rac::mods::Config selected;
+        selected.game = "rac1";
+        selected.choices = "selected.txt";
+        std::ofstream(selected.choices) << key << " on\nother on-code\n";
+        rac::mods::Library rows;
+        rows.find(selected);
+        CHECK(rows.active_count() == 1 && rows.list()[0].folder == key);
+        rows.set_enabled(0, false);
+        rows.find(selected);
+        CHECK(!rows.any_active() && !rows.list()[0].enabled);
+        fs::remove(path);
+        rows.find(selected);
+        CHECK(rows.list().empty());
+    }
     rac::mods::Config config;
     config.mods = "mods";
     config.choices = "mods.txt";

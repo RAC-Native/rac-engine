@@ -181,7 +181,7 @@ endforeach()
 message(STATUS "rac-engine ${PROJECT_VERSION} (API ${RAC_ENGINE_API}) for ${RAC_GAME_NAME} (game ${RAC_GAME_ID}, env ${RAC_GAME_ENV_PREFIX}*): ${RAC_ENGINE_CHOSEN}")
 
 if(TARGET rac_texture_packs)
-    foreach(consumer mods level gs gs_gpu ps2)
+    foreach(consumer mods level gs gs_gpu ps2 vk d3d12_gpu_device)
         if(TARGET rac_${consumer})
             target_link_libraries(rac_${consumer} PRIVATE rac::texture_packs)
             target_compile_definitions(rac_${consumer} PRIVATE RAC_TEXTURE_PACKS=1)
