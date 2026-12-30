@@ -31,6 +31,7 @@ addresses; here it is one template on a description of the game (`layout.h`). It
 | `hit_rec_direction` | 259888 | 311e90 | 443628 | - |
 | `moby_take_hit` | 25a420 | 312b68 | 444358 | - |
 | `moby_anim_frames` | 24ebc0 | 3062a8 | 436350 | - |
+| `moby_seq_relocate` | 240658 | 2f4980 | 423db8 | - |
 | `moby_anim_rec_start` | 24f3e0 | 306e90 | 437108 | - |
 | `moby_set_anim` | 2577c8 | 310060 | 441ba0 | - |
 | `moby_chain_matrices` | 253fa0 | 30c158 | 43ce28 | - |
@@ -217,3 +218,11 @@ slot (+0xa6 or +0xaa). The colour copy takes the player's object from the
 game and copies all eight bytes, including the two palette indices.
 `properties_test <game> <image>` checks both functions, including self-copy
 and class values with the right low byte alone.
+
+## Sequence relocation
+
+The optional pointer at +0x14 stays zero when absent. Every frame offset
+at +0x1c and above becomes an address, including offset zero.
+`relocate_test <game> <image>` checks the class table, sequence, guard bytes
+and registers for every frame count. Both tests also check fixed fingerprints
+without an image.
