@@ -18,7 +18,16 @@ glslc --target-env=vulkan1.2 -O -DCOVER "$E/rac/scene/shaders/shadow.vert" -o "$
 glslc --target-env=vulkan1.2 -O -DSTAND_IN "$E/rac/scene/shaders/world.vert" -o "$W/stand_in.vert.spv"
 cut() { glslc --target-env=vulkan1.2 -O -DCUT "${@:3}" "$E/rac/scene/shaders/$1" -o "$W/$2.spv"; }
 cut world.vert cut_world.vert; cut world.vert cut_terrain.vert -DTERRAIN; cut world.vert cut_stand_in.vert -DSTAND_IN; cut object.vert cut_object.vert
-lit() { glslc --target-env=vulkan1.2 -O -DLIT "${@:3}" "$E/rac/scene/shaders/$1" -o "$W/$2.spv"; }
+python3 -B - "$E" "$W" <<'PYTHON'
+import pathlib, sys
+sys.path.insert(0, sys.argv[1] + '/rac/look')
+import look_glsl
+out = pathlib.Path(sys.argv[2]) / 'rac_look'
+out.mkdir()
+for name, text in look_glsl.bodies(sys.argv[1]).items():
+    (out / (name + '.glsl')).write_text(text)
+PYTHON
+lit() { glslc --target-env=vulkan1.2 -O -I "$W" -DLIT "${@:3}" "$E/rac/scene/shaders/$1" -o "$W/$2.spv"; }
 lit world.vert lit_world.vert; lit world.vert lit_terrain.vert -DTERRAIN; lit world.vert lit_stand_in.vert -DSTAND_IN
 lit world.frag lit_world.frag; lit world.frag lit_cutout.frag -DCUTOUT; lit world.frag lit_fringe.frag -DFRINGE
 lit object.vert lit_object.vert; lit world.frag lit_object.frag -DOBJECT; lit world.frag lit_object_cutout.frag -DOBJECT -DCUTOUT; lit world.frag lit_object_fringe.frag -DOBJECT -DFRINGE

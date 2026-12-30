@@ -191,7 +191,8 @@ public:
     // SunLight::cascades (ImageKind::DepthLayers, ready to be sampled). Not given, or not on: the same pipelines and pixels as ever
     // `points`: `glows`: what shines by itself, by Texture::first_glow; the frame's point lights
     void set_light(const SunLight& sun, gpu::ShaderId lit, const gpu::Image* cascades = nullptr, std::span<const PointLight> points = {},
-                   std::span<const Glow> glows = {});
+                   std::span<const Glow> glows = {},
+                   std::span<const std::uint32_t> range_glows = {});  // optional first_glow by range for arrays shared by classes
     // Where the device's table has CutShader's: once, before the first view with a cut
     void set_cut(gpu::ShaderId cut);
     // Where the device's table has ShineShader's: once. Without it nothing mirrors. (Nor in a view with a cut)
