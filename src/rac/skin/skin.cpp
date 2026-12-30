@@ -38,6 +38,7 @@ struct Value {
     bool b = false;
     double d = 0;
     std::string s;
+    std::string_view raw;  // object member as written, for diagnostics
     std::vector<std::string> keys;
     std::vector<Value> items;
     const Value* get(std::string_view key) const {
@@ -128,7 +129,7 @@ private:
         }
         return eat('"');
     }
-    bool value(Value& out, int depth) {
+    bool value(Value& out, int depth, bool text_only = false) {
         if (depth > 32) return false;
         space();
         if (i_ >= s_.size()) return false;
@@ -140,7 +141,11 @@ private:
                 do {
                     std::string k;
                     Value v;
-                    if (!string(k) || !eat(':') || !value(v, depth + 1)) return false;
+                    if (!string(k) || !eat(':')) return false;
+                    space();
+                    const auto begin = i_;
+                    if (!value(v, depth + 1, text_only || (depth == 0 && k == "eyes"))) return false;
+                    v.raw = s_.substr(begin, i_ - begin);
                     out.keys.push_back(std::move(k));
                     out.items.push_back(std::move(v));
                 } while (eat(','));
@@ -154,7 +159,7 @@ private:
             if (!eat(']')) {
                 do {
                     Value v;
-                    if (!value(v, depth + 1)) return false;
+                    if (!value(v, depth + 1, text_only)) return false;
                     out.items.push_back(std::move(v));
                 } while (eat(','));
                 if (!eat(']')) return false;
@@ -177,6 +182,8 @@ private:
         char* end = nullptr;
         const double d = std::strtod(num.c_str(), &end);
         if (end != num.c_str() + num.size()) return false;
+        // Numbers under eyes are only quoted in a warning, even a packed 32-bit colour.
+        if (text_only) return true;
         // (nothing in a skin is near it; 1e999 would be infinite, and a hue so large no colour)
         if (!(std::fabs(d) <= 1e9)) return false;
         out.kind = Value::Kind::Number;
@@ -209,7 +216,7 @@ bool plain_name(const std::string& s) {
 
 }  // namespace
 
-bool parse_skin(std::string_view json, Skin& out, std::string& error) {
+static bool parse_skin(std::string_view json, Skin& out, std::string& error, std::string& warning) {
     Value root;
     if (!Reader(json).document(root, error)) return false;
     if (root.kind != Value::Kind::Object) return error = "skin.json: not an object", false;
@@ -223,7 +230,18 @@ bool parse_skin(std::string_view json, Skin& out, std::string& error) {
             for (const Value& e : g->items)
                 if (const std::string* s = str(&e)) out.games.push_back(*s);
     }
+    out.eyes.reset();
+    if (const Value* eyes = root.get("eyes")) {
+        std::uint64_t rgb;
+        if (eyes->s.starts_with('#') && parse_hex(std::string_view(eyes->s).substr(1), rgb, 6)) {
+            out.eyes = static_cast<std::uint32_t>(rgb);
+        } else {
+            warning = "invalid eyes " + std::string(eyes->raw) + " (expected #rrggbb)";
+            std::replace_if(warning.begin(), warning.end(), [](char c) { return c == '\n' || c == '\r'; }, ' ');
+        }
+    }
     const Value* tex = root.get("textures");
+    if (!tex && out.eyes) return true;
     if (tex == nullptr || tex->kind != Value::Kind::Object) return error = "skin.json: no \"textures\" object", false;
     for (std::size_t ti = 0; ti < tex->keys.size(); ++ti) {
         const std::string& key = tex->keys[ti];
@@ -318,6 +336,11 @@ bool parse_skin(std::string_view json, Skin& out, std::string& error) {
         out.textures.push_back(std::move(r));
     }
     return true;
+}
+
+bool parse_skin(std::string_view json, Skin& out, std::string& error) {
+    std::string warning;
+    return parse_skin(json, out, error, warning);
 }
 
 // ---- recipes ----
@@ -575,7 +598,9 @@ void Catalog::scan(std::span<const std::filesystem::path> roots, std::vector<std
                 continue;
             }
             Skin s;
-            if (!parse_skin(json, s, error)) {
+            std::string warning;
+            if (!parse_skin(json, s, error, warning)) {
+                if (!warning.empty()) error = warning + ", " + error;
                 log.push_back("[skins] " + f.string() + ": " + error + ": skipped");
                 continue;
             }
@@ -604,7 +629,8 @@ void Catalog::scan(std::span<const std::filesystem::path> roots, std::vector<std
             }
             if (!ok) continue;
             s.stamp = stamp;
-            log.push_back("[skins] " + id + " (" + (s.name.empty() ? id : s.name) + "): " + std::to_string(s.textures.size()) + " textures");
+            log.push_back("[skins] " + id + " (" + (s.name.empty() ? id : s.name) + "): " + std::to_string(s.textures.size()) + " textures" +
+                          (warning.empty() ? "" : ", " + warning + ", using original eyes"));
             found.push_back(std::move(s));
         }
     }

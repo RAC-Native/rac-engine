@@ -77,11 +77,28 @@ mods/<mod>/skins/<id>/<anything>.png
 }
 ```
 
-- `character` is a name the game gives (`hero`, later `clank`, `qwark`, multiplayer characters): the game maps it to its
+- `character` is a name the game gives (`hero`, `clank`, `qwark`, multiplayer characters): the game maps it to its
   model(s), so a skin does not name a game's internal class numbers.
 - `game` may be a list, or `"*"` for a tint-only skin.
 - `slot_default`: optional, the player number this skin is put on when the player has chosen none (Anya's three: 2, 3, 4).
 - A skin's identity online is its id and the hash of its files (`stamp`), as the mods' stamps in `modding.md`.
+
+### Optional eye colour
+
+`"eyes": "#3aa0ff"` gives the peak colour of a pulse. Use exactly six hex
+digits after `#`, in either case. The parser stores `Skin::eyes` as an
+optional `0xRRGGBB`. Only RAC1's Clank renderer uses it today. A missing
+value keeps the game's colour. An invalid value produces one `[skins]`
+diagnostic and leaves valid textures usable.
+
+```json
+{"name":"Blue Clank","game":"rac1","character":"clank","eyes":"#3aa0ff","textures":{}}
+```
+
+A valid `eyes` allows the entire `textures` member to be omitted. If present
+it must still be an object. Keep `"textures": {}` for older readers, which
+ignore `eyes` but require that object. The file stamp already covers the
+colour because it includes all of `skin.json`.
 
 ## Engine side
 

@@ -45,6 +45,38 @@ static bool load_image(const fs::path& p, Image& out, std::string& error) {
 }
 static void write_text(const fs::path& p, const std::string& s) { std::ofstream(p, std::ios::binary) << s; }
 
+static void test_eyes(const fs::path& root) {
+    Skin s;
+    std::string error;
+    CHECK(parse_skin(R"({"eyes":"#3aA0fF"})", s, error) && s.eyes == 0x3aa0ff && s.textures.empty());
+    CHECK(parse_skin(R"({"eyes":"#000000","textures":{}})", s, error) && s.eyes == 0);
+    CHECK(parse_skin(R"({"textures":{}})", s, error) && !s.eyes);
+    CHECK(!parse_skin(R"({"eyes":"blue"})", s, error));
+    CHECK(!parse_skin(R"({"eyes":"#abcdef","textures":[]})", s, error));
+
+    const auto dir = root / "skins/robot";
+    fs::create_directories(dir);
+    Catalog cat("rac1", load_image);
+    const std::vector<fs::path> roots{root};
+    for (const std::string value : {R"("#abc")", R"("#11223344")", R"("123456")", R"("#abcdefg")", R"("#xx0022")",
+                                    R"("blue")", "42", "4294967295", "false", "null", "[]", "{}"}) {
+        write_text(dir / "skin.json", R"({"name":"Steel","character":"clank","eyes":)" + value +
+                   R"(,"textures":{"00000000000000aa":{"recolour":[{"hue":90}]}}})");
+        std::vector<std::string> log;
+        cat.scan(roots, log);
+        const auto* skin = cat.find("robot");
+        CHECK(skin && !skin->eyes && skin->textures.size() == 1);
+        CHECK(log.size() == 1 && log[0].starts_with("[skins] robot (Steel)") && log[0].find("invalid eyes " + value) != std::string::npos);
+    }
+    write_text(dir / "skin.json", R"({"character":"clank","eyes":"#ffffff"})");
+    std::vector<std::string> log;
+    cat.scan(roots, log);
+    const auto* first = cat.find("robot");
+    write_text(dir / "skin.json", R"({"character":"clank","eyes":"#ff00ff"})");
+    cat.scan(roots, log);
+    CHECK(first && cat.find("robot") && first->stamp != cat.find("robot")->stamp);
+}
+
 static void test_parse() {
     Skin s;
     std::string e;
@@ -374,6 +406,7 @@ static void test_layers() {
 int main(int argc, char** argv) {
     const fs::path scratch = argc > 1 ? fs::path(argv[1]) : fs::temp_directory_path() / "rac_skin_test";
     test_parse();
+    test_eyes(scratch / "eyes");
     test_json();
     test_layers();
     test_recipes();
