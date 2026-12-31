@@ -51,6 +51,7 @@ addresses; here it is one template on a description of the game (`layout.h`). It
 | `moby_group_set_bc` | L1 26e090 | 311598 | 442aa8 (L5 43b590) | - |
 | `moby_group_set_state` | L1 26e0e0 | 3115e8 | - | - |
 | `moby_group_count` | L1 26e008 | 311508 | - | - |
+| `moby_list_hit_v` | 25a9f8 | 312d78 | 4445e0 | - |
 | `place_by_matrix` | - | - | - | 58aed0 (58e0d8 jumps to it) |
 
 They are in every level's overlay at its own address: `tools/codegen/xmatch.py` or the folded levels' table gives the others.
