@@ -97,6 +97,10 @@ vec4 scene_shade(vec4 c, vec3 own, vec3 t, vec3 irradiance, vec3 n, float visibi
             c.a *= 255.0 / 128.0;
         }
     }
+#ifdef RAC_LOOK_PREVIEW
+    // A negative threshold is reserved for the editor and cannot come from a file.
+    if (uEmis[1].y < 0.0) return vec4(mix(c.rgb, vec3(1,0,1), 0.5 + 0.24 * sin(light.sky.w * 6.0)), c.a);
+#endif
     c.rgb = sh_glow(c.rgb, own, t, uEmis[1]);
     return c;
 }

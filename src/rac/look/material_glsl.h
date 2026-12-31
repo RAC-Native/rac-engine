@@ -490,6 +490,12 @@ vec3 sm_material(vec3 lit, vec3 orig, vec3 tex, vec3 light, uint s, int ty) {
         /* (the ripples faded where they are finer than the pixel - far away, at grazing angles - and the glint widened by what they lost:
            drawn whole, the far sea sparkled from frame to frame, Pokitaru's patches of tagged sea around its islands worst. The
            reflection: Water Reflections' cube map or planar view, sm_water_refl - no longer the last frame's picture) */
+#ifdef RAC_LOOK_SCENE
+        /* Sky-only reflection: once the noise drops out, the surviving long waves draw regular
+           bands. The steep Fresnel edge adds harmonics well above the waves' own frequency.
+           Ease out their slope together over the footprint where the noise disappears. */
+        m.y *= 1.0 - smoothstep(0.13, 0.55, px);
+#endif
         vec4 wa = sm_waves_aa(N, P, m.y, t, px);
         vec3 Nw = wa.xyz;
         if (rain > 0.0) Nw = sm_rain(Nw, P, t, rain * 0.5 * sm_sky(P));
