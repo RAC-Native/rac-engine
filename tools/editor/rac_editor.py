@@ -22,7 +22,7 @@ moves in x and y; the line's text can be edited in the box under the list (Apply
 The wheel zooms, the right button pans.
 
 What it is not yet (section 7): the game drawing the level and the selection (the edit mode over a socket), the meshes,
-undo, the cook button. This is the model and its first view; the next steps keep both.
+live updates. This is the model and its first view; the next steps keep both.
 """
 import json
 import os
@@ -31,10 +31,18 @@ import tkinter as tk
 from tkinter import messagebox
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from history import History  # noqa: E402
 import level_model as lm  # noqa: E402
 
 COLOURS = {"tie": "#607080", "shrub": "#50a050", "moby": "#e0a030", "object": "#40a0e0", "hero": "#30d060", "ship": "#30d060", "checkpoint": "#d040d0",
            "entry": "#d0d040", "trigger": "#e04040", "rail": "#a0a0a0", "path": "#80c0c0"}
+
+
+def display_name(entity):
+    for arg in getattr(entity, "args", []):
+        if arg.startswith("name="):
+            return entity.name() + " " + arg[5:]
+    return entity.name()
 
 
 class Editor:
@@ -42,6 +50,7 @@ class Editor:
         self.root = root
         self.rac1 = rac1  # (assets, level, mod dir, game checkout) with --rac1
         self.model = lm.open_model(path)
+        self.history = History(self.model.doc)
         self.ground = []  # (x, y, r, colour) under the entities: a RAC3 level's terrain with its disc
         self.ground_tris = []  # ((x, y) x 3, colour): a level.txt's own ground (its collision OBJ)
         if iso is None and "entries" in getattr(self.model, "doc", {}):
@@ -85,6 +94,9 @@ class Editor:
         buttons = tk.Frame(side)
         buttons.pack(fill=tk.X)
         tk.Button(buttons, text="Apply", command=self.apply).pack(side=tk.LEFT)
+        for label, key, action in (("Undo", "z", self.history.undo), ("Redo", "y", self.history.redo)):
+            tk.Button(buttons, text=label, command=lambda f=action: self.restore(f)).pack(side=tk.LEFT)
+            root.bind(f"<Control-{key}>", lambda event, f=action: self.restore(f))
         tk.Button(buttons, text="Save", command=self.save).pack(side=tk.RIGHT)
         if rac1 is not None:
             more = tk.Frame(side)
@@ -208,12 +220,20 @@ class Editor:
         span = max(max(xs) - min(xs), max(ys) - min(ys), 10)
         self.scale = 700 / span
 
+    def restore(self, action):
+        if action():
+            self.drag = None
+            self.refresh()
+            self.select(None)
+            self.listbox.selection_clear(0, tk.END)
+
     def refresh(self):
+        self.history.record()
         self.entities = self.model.entities()
         self.listbox.delete(0, tk.END)
         for e in self.entities:
             p = e.position()
-            self.listbox.insert(tk.END, f"{e.id:3} {e.kind:10} {e.name()[:16]:16} {p[0]:8.2f} {p[1]:8.2f} {p[2]:7.2f} {e.section or ''}")
+            self.listbox.insert(tk.END, f"{e.id:3} {e.kind:10} {display_name(e)[:16]:16} {p[0]:8.2f} {p[1]:8.2f} {p[2]:7.2f} {e.section or ''}")
         self.root.title(("* " if self.model.changed() else "") + f"rac-editor - {self.model.path}")
         self.redraw()
 
@@ -315,9 +335,11 @@ class Editor:
         self.select(next((e for e in self.entities if e.id == eid), None))
 
     def save(self):
-        kind, index = (self.selected.kind, self.selected.index) if self.selected is not None else (None, None)
-        self.model.save()
-        self.after_edit(kind, index)
+        eid = self.selected.id if self.selected else None
+        if self.model.changed():
+            self.model.save()
+        self.refresh()
+        self.select(next((e for e in self.entities if e.id == eid), None))
 
 
 def open_rac1(argv):

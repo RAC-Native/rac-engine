@@ -9,6 +9,14 @@ What each step writes, and why, is in [modding.md](modding.md), sections 7 and 8
 - RAC1's assets, as rac1's setup cut them from your NTSC-U disc (`<rac1>/assets`, with `disc/levels/levelNN/`).
 - For Play: a rac1 checkout with `build/rac1-native`, built with the mods dir patch (`RAC1_MODS_DIR`).
 
+## Open Night Arena
+
+Run `tools/editor/open_arena.sh ../rac1-native-game` (Windows with Python 3 and Tk installed, run
+`py -3 tools/editor/open_arena.py ..\rac1-native-game`). Substitute your game folder.
+The first run copies the installed `mods/night-arena` to `mods/my-arena`. Later runs reopen your copy.
+Select **flame ne** in the list and drag its outlined dot or edit the first coordinate below and click **Apply**.
+Use **Undo** and **Redo** (Ctrl+Z and Ctrl+Y) before or after saving.
+
 ## Open a level
 
 ```bash
@@ -72,7 +80,7 @@ RAC1_MODS=1 RAC1_MODS_DIR=rac1-mods RAC1_GOTO=12@80 <rac1>/build/rac1-native
   edit is too large.
 - **PAL**: the PAL file is written, but rac1's port runs at 60 Hz, which reads the NTSC-U file only.
 - **On Gemlik Base and Quartu** a few ties share their occlusion id: a copy there may make one of them pop in and out.
-- **Not yet**: undo; the game drawing the level inside the editor; RAC2 and RAC3 levels in this window (RAC3's documents
+- **Not yet**: the game drawing the level inside the editor; RAC2 and RAC3 levels in this window (RAC3's documents
   open, but copy, remove and cook are RAC1's).
 
 ## How it is checked
