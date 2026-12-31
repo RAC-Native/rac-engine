@@ -14,6 +14,8 @@ addresses; here it is one template on a description of the game (`layout.h`). It
 | `retire_children` | 262840 | 318df8 | 44b4b8 | 59afb8 |
 | `place` | 250df8 | 308938 | 439610 | 58df58 |
 | `place_kept` | 250f98 | 308ad8 | 4397b0 | - |
+| `moby_is_class_0x47` | 211360 | 2b3c78 | 4ea1d8 | - |
+| `moby_copy_hero_color` | 25d1b8 | 314d00 | 4475d0 | - |
 | `moby_set_color_packed` | 2502d0 | 307ea8 | 4388e8 | - |
 | `moby_set_color_hi` | 2502f0 | 307ec8 | 438908 | - |
 | `moby_get_color_hi` | 250320 | 307ef8 | 438938 | - |
@@ -29,6 +31,7 @@ addresses; here it is one template on a description of the game (`layout.h`). It
 | `hit_rec_direction` | 259888 | 311e90 | 443628 | - |
 | `moby_take_hit` | 25a420 | 312b68 | 444358 | - |
 | `moby_anim_frames` | 24ebc0 | 3062a8 | 436350 | - |
+| `moby_seq_relocate` | 240658 | 2f4980 | 423db8 | - |
 | `moby_anim_rec_start` | 24f3e0 | 306e90 | 437108 | - |
 | `moby_set_anim` | 2577c8 | 310060 | 441ba0 | - |
 | `moby_chain_matrices` | 253fa0 | 30c158 | 43ce28 | - |
@@ -207,3 +210,19 @@ runs the original transforms. The single matrix scales before rotation.
 The list takes the basis first and scales after rotation. The third
 layout adds the position inline. The test compares the output, the
 input buffers and the stack, including the temporary basis or joint.
+
+## Object fields
+
+The class test rejects a null pointer and reads the halfword after the hit
+slot (+0xa6 or +0xaa). The colour copy takes the player's object from the
+game and copies all eight bytes, including the two palette indices.
+`properties_test <game> <image>` checks both functions, including self-copy
+and class values with the right low byte alone.
+
+## Sequence relocation
+
+The optional pointer at +0x14 stays zero when absent. Every frame offset
+at +0x1c and above becomes an address, including offset zero.
+`relocate_test <game> <image>` checks the class table, sequence, guard bytes
+and registers for every frame count. Both tests also check fixed fingerprints
+without an image.

@@ -93,3 +93,11 @@ add_test(NAME moby_take_hit COMMAND lookup_test)
 add_executable(hit_record_test hit_record_test.cpp)
 target_link_libraries(hit_record_test PRIVATE rac::moby)
 add_test(NAME moby_hit_record_init COMMAND hit_record_test)
+
+add_executable(properties_test properties_test.cpp)
+target_link_libraries(properties_test PRIVATE rac::moby)
+add_test(NAME moby_properties COMMAND properties_test)
+
+add_executable(relocate_test relocate_test.cpp)
+target_link_libraries(relocate_test PRIVATE rac::moby)
+add_test(NAME moby_seq_relocate COMMAND relocate_test)
