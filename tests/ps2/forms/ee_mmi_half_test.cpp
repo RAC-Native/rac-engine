@@ -1,5 +1,5 @@
-// RAC_KNOB_EE_MMI_HALF's PMADDH and PINTEH by ee_exec_alu, against the EE Core Instruction Set Manual's tables written out here. Without the
-// knob: refused as before, the registers left alone.
+// RAC_KNOB_EE_MMI_HALF through ee_exec_alu. Lane order from the EE Core Instruction Set Manual and
+// PCSX2's MMI.cpp (PMSUBH, PREVH and PSLLH). Without the knob the instructions are refused.
 #include <rac/ps2/ee_interpreter.h>
 
 #include "check.h"
@@ -44,17 +44,47 @@ int main() {
         const u128 rs = reg(), rt = reg(), lo0 = reg(), hi0 = reg(), rd0 = reg();
         u128 rd = rd0, lo = lo0, hi = hi0, wd = rd0, wlo = lo0, whi = hi0;
         uint64_t sa = 0;
+        // Include the Orxon instruction (t1,t1,t0), both aliases and a discarded GPR result.
+        constexpr uint32_t destinations[] = {9, 8, 0, 6};
+        const uint32_t dest = destinations[k % 4];
+        for (const uint32_t op : {0x10u, 0x14u}) {
+            u128 lhs = rs, rhs = rt;
+            rd = rd0;
+            u128& out = dest == 9 ? lhs : dest == 8 ? rhs : rd;
+            wd = out;
+            lo = wlo = lo0;
+            hi = whi = hi0;
 #if defined(RAC_PS2_EE_MMI_HALF) && RAC_PS2_EE_MMI_HALF
-        // PMADDH: halfword i's product into LO's words 0, 1, HI's 0, 1, LO's 2, 3, HI's 2, 3; rd: LO 0, HI 0, LO 2, HI 2
-        for (int i = 0; i < 8; ++i) {
-            u128& acc = (i & 2) == 0 ? wlo : whi;
-            const int at = (i & 1) + (i >= 4 ? 2 : 0);
-            set_word(acc, at, word(acc, at) + static_cast<uint32_t>(static_cast<int32_t>(half(rs, i)) * half(rt, i)));
-        }
-        set_word(wd, 0, word(wlo, 0)), set_word(wd, 1, word(whi, 0)), set_word(wd, 2, word(wlo, 2)), set_word(wd, 3, word(whi, 2));
+            // Products 0,1,4,5 update LO and 2,3,6,7 update HI. Only the even products contribute to rd.
+            for (int i = 0; i < 8; ++i) {
+                u128& acc = (i & 2) == 0 ? wlo : whi;
+                const int at = (i & 1) + (i >= 4 ? 2 : 0);
+                const int64_t product = static_cast<int64_t>(half(rs, i)) * half(rt, i);
+                set_word(acc, at, static_cast<uint32_t>(word(acc, at) + (op == 0x10 ? product : -product)));
+            }
+            wd = {};
+            if (dest != 0) {
+                set_word(wd, 0, word(wlo, 0)), set_word(wd, 1, word(whi, 0)), set_word(wd, 2, word(wlo, 2)), set_word(wd, 3, word(whi, 2));
+            }
 #endif
-        t::ee_exec_alu(mmi(4, 5, 6, 0x10, 0x09), rs, rt, rd, lo, hi, sa);
-        check(same(rd, wd) && same(lo, wlo) && same(hi, whi), "PMADDH");
+            t::ee_exec_alu(mmi(9, 8, dest, op, 0x09), lhs, rhs, out, lo, hi, sa);
+            check(same(out, wd) && same(lo, wlo) && same(hi, whi), op == 0x10 ? "PMADDH" : "PMSUBH");
+        }
+        lo = wlo = lo0;
+        hi = whi = hi0;
+        rd = wd = rt;
+#if defined(RAC_PS2_EE_MMI_HALF) && RAC_PS2_EE_MMI_HALF
+        for (int i = 0; i < 8; ++i) set_half(wd, i, half(rt, i < 4 ? 3 - i : 11 - i));
+#endif
+        t::ee_exec_alu(mmi(0, 8, 8, 0x1b, 0x09), {}, rd, rd, lo, hi, sa);
+        check(same(rd, wd) && same(lo, wlo) && same(hi, whi), "PREVH");
+        const int shift = (k + 1) & 31;
+        rd = wd = rt;
+#if defined(RAC_PS2_EE_MMI_HALF) && RAC_PS2_EE_MMI_HALF
+        for (int i = 0; i < 8; ++i) set_half(wd, i, static_cast<int16_t>(static_cast<uint16_t>(half(rt, i)) << (shift % 16)));
+#endif
+        t::ee_exec_alu(mmi(0, 25, 25, shift, 0x34), {}, rd, rd, lo, hi, sa);
+        check(same(rd, wd) && same(lo, wlo) && same(hi, whi), "PSLLH");
         rd = wd = rd0, lo = wlo, hi = whi;
 #if defined(RAC_PS2_EE_MMI_HALF) && RAC_PS2_EE_MMI_HALF
         // PINTEH: rt's even halfwords, rs's even halfwords in the odd places
