@@ -151,6 +151,7 @@ each with no game data, on x86-64 and AArch64 (qemu):
 - The GS replica (`gs_emu/rac3`) builds on AArch64: `t8_run_simd` over the game's sse2neon, scalar on any other CPU. No knob.
 - `RAC_KNOB_VU1_PROGRAM_MEMO` (unset 0): `vu1::program_in` keeps its answer until the micro memory is written (`vu1.h`).
 - PMADDH (MMI2 0x10) and PINTEH (MMI3 0x0a), under `RAC_KNOB_EE_MMI_HALF`.
+- The same knob covers PMSUBH (MMI2 0x14, moby colour blending), PREVH (MMI2 0x1b, lobby byte swaps) and PSLLH (MMI 0x34, emitted inline by the recompiler).
 
 ## 9. The co-op and more than two players (2026-12-11: what is known, what to measure)
 

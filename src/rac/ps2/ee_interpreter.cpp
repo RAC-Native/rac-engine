@@ -1417,12 +1417,22 @@ bool EeInterpreter::exec(uint32_t pc, uint32_t in, uint32_t& target, bool& taken
                 return true;
             }
 #if defined(RAC_PS2_EE_MMI_HALF) && RAC_PS2_EE_MMI_HALF
-            case 0x10: {                                                                         // PMADDH: the products added to LO / HI, in PMULTH's layout
+            case 0x10:  // PMADDH
+            case 0x14: {  // PMSUBH: same signed products and lane order as PMULTH, accumulating modulo 2^32
                 uint32_t a[8] = {w(c.lo,0), w(c.lo,1), w(c.hi,0), w(c.hi,1), w(c.lo,2), w(c.lo,3), w(c.hi,2), w(c.hi,3)};
-                for (int i = 0; i < 8; ++i) a[i] += static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(h(s,i))) * static_cast<int32_t>(static_cast<int16_t>(h(t,i))));
+                for (int i = 0; i < 8; ++i) {
+                    const uint32_t product = static_cast<uint32_t>(static_cast<int16_t>(h(s,i)) * static_cast<int16_t>(h(t,i)));
+                    a[i] = sa == 0x10 ? a[i] + product : a[i] - product;
+                }
                 c.lo = mkw(a[0], a[1], a[4], a[5]);
                 c.hi = mkw(a[2], a[3], a[6], a[7]);
                 set(mkw(a[0], a[2], a[4], a[6]));
+                return true;
+            }
+            case 0x1b: {  // PREVH: reverse the four halfwords in each doubleword
+                u128 r{};
+                for (int i = 0; i < 8; ++i) (i < 4 ? r.lo : r.hi) |= static_cast<uint64_t>(h(t, i ^ 3)) << ((i & 3) * 16);
+                set(r);
                 return true;
             }
 #endif
@@ -1476,6 +1486,17 @@ bool EeInterpreter::exec(uint32_t pc, uint32_t in, uint32_t& target, bool& taken
             default: return unsupported("MMI3");
             }
         }
+#if defined(RAC_PS2_EE_MMI_HALF) && RAC_PS2_EE_MMI_HALF
+        case 0x34: {  // PSLLH
+            u128 r{};
+            for (int i = 0; i < 8; ++i) {
+                const uint16_t v = static_cast<uint16_t>(h(t,i) << (sa & 15));
+                (i < 4 ? r.lo : r.hi) |= static_cast<uint64_t>(v) << ((i & 3) * 16);
+            }
+            set(r);
+            return true;
+        }
+#endif
         case 0x36: { u128 r{}; for (int i = 0; i < 8; ++i) { uint16_t v = static_cast<uint16_t>(h(t,i) >> sa); (i < 4 ? r.lo : r.hi) |= static_cast<uint64_t>(v) << ((i & 3) * 16); } set(r); return true; }  // PSRLH
         case 0x37: { u128 r{}; for (int i = 0; i < 8; ++i) { int16_t v = static_cast<int16_t>(h(t,i)) >> sa; (i < 4 ? r.lo : r.hi) |= static_cast<uint64_t>(static_cast<uint16_t>(v)) << ((i & 3) * 16); } set(r); return true; }  // PSRAH
         case 0x3c: set(mkw(w(t,0) << sa, w(t,1) << sa, w(t,2) << sa, w(t,3) << sa)); return true;   // PSLLW
