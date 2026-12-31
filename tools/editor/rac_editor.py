@@ -24,6 +24,7 @@ The wheel zooms, the right button pans.
 What it is not yet (section 7): the game drawing the level and the selection (the edit mode over a socket), the meshes,
 live updates. This is the model and its first view; the next steps keep both.
 """
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import sys
@@ -31,6 +32,7 @@ import tkinter as tk
 from tkinter import messagebox
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from play import Project  # noqa: E402
 from history import History  # noqa: E402
 import level_model as lm  # noqa: E402
 
@@ -46,9 +48,11 @@ def display_name(entity):
 
 
 class Editor:
-    def __init__(self, root, path, iso=None, rac1=None):
+    def __init__(self, root, path, iso=None, rac1=None, project=None):
         self.root = root
         self.rac1 = rac1  # (assets, level, mod dir, game checkout) with --rac1
+        self.project = project
+        self.job = None
         self.model = lm.open_model(path)
         self.history = History(self.model.doc)
         self.ground = []  # (x, y, r, colour) under the entities: a RAC3 level's terrain with its disc
@@ -98,12 +102,16 @@ class Editor:
             tk.Button(buttons, text=label, command=lambda f=action: self.restore(f)).pack(side=tk.LEFT)
             root.bind(f"<Control-{key}>", lambda event, f=action: self.restore(f))
         tk.Button(buttons, text="Save", command=self.save).pack(side=tk.RIGHT)
-        if rac1 is not None:
+        if rac1 is not None or project is not None:
             more = tk.Frame(side)
             more.pack(fill=tk.X)
-            for text, cmd in (("Copy", self.copy), ("Remove", self.remove), ("Up", lambda: self.raise_by(0.25)),
-                              ("Down", lambda: self.raise_by(-0.25)), ("Cook", self.cook), ("Play", self.play)):
+            if rac1 is not None:
+                for text, cmd in (("Copy", self.copy), ("Remove", self.remove), ("Up", lambda: self.raise_by(0.25)),
+                              ("Down", lambda: self.raise_by(-0.25))):
+                    tk.Button(more, text=text, command=cmd).pack(side=tk.LEFT)
+            for text, cmd in (("Cook", self.cook), ("Play", self.play)):
                 tk.Button(more, text=text, command=cmd).pack(side=tk.LEFT)
+        if rac1 is not None:
             root.bind("<Control-d>", lambda e: self.copy())
             root.bind("<Delete>", lambda e: self.remove())
             root.bind("<Prior>", lambda e: self.raise_by(0.25))
@@ -177,28 +185,50 @@ class Editor:
             self.after_edit(kind, index)
 
     def cook(self):
-        assets, level, mod, _ = self.rac1
-        try:
-            paths = self.model.cook(assets, mod)
-        except ValueError as err:
-            messagebox.showerror("rac-editor", str(err))
-            return None
-        self.status.config(text=f"cooked {len(paths)} files into {mod}")
-        return paths
+        self.build(False)
 
     def play(self):
-        import subprocess
-        assets, level, mod, game = self.rac1
-        if game is None:
-            messagebox.showerror("rac-editor", "Play needs --game <rac1 checkout> (its build/rac1-native)")
+        self.build(True)
+
+    def build(self, play):
+        if self.job is not None:
             return
-        self.save()
-        if self.cook() is None:
+        if play and not self.project:
+            messagebox.showerror("rac-editor", "Play needs --game and a built rac1-native.")
             return
-        env = dict(os.environ, RAC1_ASSETS=os.path.abspath(assets), RAC1_MODS="1",
-                   RAC1_MODS_DIR=os.path.dirname(os.path.abspath(mod)), RAC1_GOTO=f"{level}@80")
-        self.game = subprocess.Popen([os.path.join(game, "build", "rac1-native")], cwd=game, env=env)
-        self.status.config(text=f"the game started in level {level} with {os.path.basename(mod)}")
+        has_code = self.project is not None and (self.project.mod / "plugin").is_dir()
+        if has_code:
+            if not messagebox.askyesno("Native code", f"Build and allow native code from {self.project.mod}? "
+                                      "It has your computer permissions. Continue only if you trust it."):
+                return
+        if not self.save():
+            return
+        if self.rac1:
+            assets, level, mod, _ = self.rac1
+            try:
+                self.model.cook(assets, mod)
+            except (OSError, ValueError) as err:
+                messagebox.showerror("rac-editor", str(err))
+                return
+            if not play:
+                self.status.config(text="Cooked " + os.path.basename(mod))
+                return
+        self.status.config(text="Cooking and starting game..." if play else "Cooking...")
+        worker = ThreadPoolExecutor(max_workers=1)
+        self.job = worker.submit(self.project.run, play, allow_code=has_code)
+        worker.shutdown(wait=False)
+        self.root.after(200, self.poll_game)
+
+    def poll_game(self):
+        if not self.job.done():
+            self.root.after(200, self.poll_game)
+            return
+        error = self.job.exception()
+        self.job = None
+        self.root.lift()
+        self.status.config(text="Ready" if error is None else "Game or cook failed")
+        if error is not None:
+            messagebox.showerror("rac-editor", str(error))
 
     # (game units <-> the canvas)
     def to_screen(self, x, y):
@@ -337,9 +367,14 @@ class Editor:
     def save(self):
         eid = self.selected.id if self.selected else None
         if self.model.changed():
-            self.model.save()
+            try:
+                self.model.save()
+            except OSError as err:
+                messagebox.showerror("rac-editor", str(err))
+                return False
         self.refresh()
         self.select(next((e for e in self.entities if e.id == eid), None))
+        return True
 
 
 def open_rac1(argv):
@@ -363,7 +398,10 @@ def main(argv):
     if len(argv) >= 4 and argv[1] == "--rac1":
         path, rac1 = open_rac1(argv)
         root = tk.Tk()
-        Editor(root, path, rac1=rac1)
+        assets, level, mod, game = rac1
+        exe = dict(zip(argv[4::2], argv[5::2])).get("--exe")
+        project = Project(game, assets, mod, level, exe) if game else None
+        Editor(root, path, rac1=rac1, project=project)
         root.mainloop()
         return 0
     if len(argv) == 4 and argv[2] == "--iso":

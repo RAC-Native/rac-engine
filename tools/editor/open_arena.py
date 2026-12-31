@@ -32,6 +32,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("game", type=Path, help="RAC1 game folder")
     parser.add_argument("--mods", type=Path, help="installed mods folder (default GAME/mods)")
+    parser.add_argument("--exe", type=Path, help="game executable for Cook and Play")
     args = parser.parse_args()
     try:
         import tkinter as tk
@@ -44,7 +45,8 @@ def main():
         raise SystemExit(f"Cannot open the Tk window. Start from a graphical desktop. {exc}")
     try:
         level = private_copy((args.mods or args.game / "mods").resolve())
-        rac_editor.Editor(root, str(level))
+        project = rac_editor.Project(args.game, args.game / "assets", level.parents[1], exe=args.exe)
+        rac_editor.Editor(root, str(level), project=project)
     except (OSError, ValueError, KeyError) as exc:
         raise SystemExit(f"Cannot open Night Arena. {exc}")
     root.mainloop()
