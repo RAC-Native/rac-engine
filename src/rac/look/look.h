@@ -203,6 +203,10 @@ public:
     // written; false when one could not be.
     bool save();
 
+    // Base files only. Render the edited lists without touching disk, retaining inline comments
+    // and enough digits to read edited floats exactly. The editor previews these same bytes.
+    std::string edited_text(bool classes) const;
+
     // The comment lines at the top of a file save() makes (each ended by '\n').
     std::string level_header, classes_header;
 
@@ -235,7 +239,7 @@ private:
     struct Ref { int layer = -1, line = -1; };
     void read_layer(Layer& l, bool base, bool classes);
     std::vector<Ref> merge(std::vector<Layer>& stack);
-    bool save_stack(std::vector<Layer>& stack, bool classes);
+    bool save_stack(std::vector<Layer>& stack, bool classes, std::string* text = nullptr);
 
     std::vector<Layer> level_, classes_;
     std::vector<Ref> classes_order_;  // every level's entries after the merge

@@ -58,12 +58,12 @@ void parse_tail(const char* q, std::string& id, bool& has_was, float was[3]) {
         }
     }
 }
-std::string tail(const std::string& id, bool has_was, const float was[3]) {
+std::string tail(const std::string& id, bool has_was, const float was[3], bool exact = false) {
     std::string s;
     if (!id.empty()) s += "  id " + id;
     if (has_was) {
         char b[160];
-        std::snprintf(b, sizeof b, "  was %.3f %.3f %.3f", static_cast<double>(was[0]), static_cast<double>(was[1]), static_cast<double>(was[2]));
+        std::snprintf(b, sizeof b, exact ? "  was %.9g %.9g %.9g" : "  was %.3f %.3f %.3f", static_cast<double>(was[0]), static_cast<double>(was[1]), static_cast<double>(was[2]));
         s += b;
     }
     return s;
@@ -251,32 +251,40 @@ std::string fmt(const char* f, A... a) {
 }
 double d(float v) { return static_cast<double>(v); }
 
-std::string line_of(const Light& l) {
-    return fmt("light %.3f %.3f %.3f  %.3f %.3f %.3f  %.3f %.3f %.3f %d", d(l.pos[0]), d(l.pos[1]), d(l.pos[2]), d(l.col[0]), d(l.col[1]), d(l.col[2]),
-               d(l.intensity), d(l.radius), d(l.flicker), l.on ? 1 : 0) +
-           tail(l.id, l.has_was, l.was);
+std::string line_of(const Light& l, bool exact = false) {
+    return fmt(exact ? "light %.9g %.9g %.9g  %.9g %.9g %.9g  %.9g %.9g %.9g %d" : "light %.3f %.3f %.3f  %.3f %.3f %.3f  %.3f %.3f %.3f %d",
+               d(l.pos[0]), d(l.pos[1]), d(l.pos[2]), d(l.col[0]), d(l.col[1]), d(l.col[2]), d(l.intensity), d(l.radius), d(l.flicker),
+               l.on ? 1 : 0) +
+           tail(l.id, l.has_was, l.was, exact);
 }
-int emit_kind(const Emit& e) { return e.moby ? 3 : e.shrub ? 2 : 1; }
-std::string line_of(const Emit& e) {
-    std::string s = fmt("emit %s %d  %.3f %.3f %.3f  %.3f %.3f %.3f  %.3f %.3f %.3f  %.2f", kKinds[emit_kind(e)], e.o_class, d(e.off[0]), d(e.off[1]),
-                        d(e.off[2]), d(e.col[0]), d(e.col[1]), d(e.col[2]), d(e.intensity), d(e.radius), d(e.flicker), d(e.down));
-    if (e.cone > 0.0f) s += fmt("  aim %.3f %.3f %.3f %.1f", d(e.aim[0]), d(e.aim[1]), d(e.aim[2]), d(e.cone));
+int emit_kind(const Emit& e) {
+    return e.moby ? 3 : e.shrub ? 2 : 1;
+}
+std::string line_of(const Emit& e, bool exact = false) {
+    std::string s = fmt(exact ? "emit %s %d  %.9g %.9g %.9g  %.9g %.9g %.9g  %.9g %.9g %.9g  %.9g"
+                              : "emit %s %d  %.3f %.3f %.3f  %.3f %.3f %.3f  %.3f %.3f %.3f  %.2f",
+                        kKinds[emit_kind(e)], e.o_class, d(e.off[0]), d(e.off[1]), d(e.off[2]), d(e.col[0]), d(e.col[1]), d(e.col[2]),
+                        d(e.intensity), d(e.radius), d(e.flicker), d(e.down));
+    if (e.cone > 0.0f)
+        s += fmt(exact ? "  aim %.9g %.9g %.9g %.9g" : "  aim %.3f %.3f %.3f %.1f", d(e.aim[0]), d(e.aim[1]), d(e.aim[2]), d(e.cone));
     if (e.moby && e.joint >= 0) s += "  joint " + std::to_string(e.joint);
-    return s + tail(e.id, e.has_was, e.was);
+    return s + tail(e.id, e.has_was, e.was, exact);
 }
-std::string line_of(const Surface& s) {
-    if (s.type == MAT_EMISSIVE) return fmt("emissive %s %d tex %d  %.2f %.2f", kind_name(s.kind), s.o_class, s.tex, d(s.strength), d(s.threshold));
+std::string line_of(const Surface& s, bool exact = false) {
+    if (s.type == MAT_EMISSIVE)
+        return fmt(exact ? "emissive %s %d tex %d  %.9g %.9g" : "emissive %s %d tex %d  %.2f %.2f", kind_name(s.kind), s.o_class, s.tex,
+                   d(s.strength), d(s.threshold));
     std::string out = fmt("material %s %d tex %d %s", kind_name(s.kind), s.o_class, s.tex, material_name(s.type));
     const MatParam* mp = material_params(s.type);
     for (int i = 0; i < 3; ++i)
-        if (mp[i].name != nullptr) out += fmt(" %g", d(s.p[i]));
-    if (s.type == MAT_METAL && s.px_rough >= 0.0f) {  // (a line turned into another type keeps its numbers: not written)
-        out += fmt("  pixel %g %g", d(s.px_rough), d(s.px_strength));
-        if (s.px_coat > 0.0f) out += fmt(" %g", d(s.px_coat));
+        if (mp[i].name != nullptr) out += fmt(exact ? " %.9g" : " %g", d(s.p[i]));
+    if (s.type == MAT_METAL && s.px_rough >= 0.0f) { // (a line turned into another type keeps its numbers: not written)
+        out += fmt(exact ? "  pixel %.9g %.9g" : "  pixel %g %g", d(s.px_rough), d(s.px_strength));
+        if (s.px_coat > 0.0f) out += fmt(exact ? " %.9g" : " %g", d(s.px_coat));
     } else if (s.type == MAT_METAL && s.hide_rough >= 0.0f) {
-        out += fmt("  leather %g %g", d(s.hide_rough), d(s.hide_strength));
+        out += fmt(exact ? "  leather %.9g %.9g" : "  leather %g %g", d(s.hide_rough), d(s.hide_strength));
     }
-    if (s.glow > 0.0f && s.type != MAT_LAVA) out += fmt("  glow %.2f %.2f", d(s.glow), d(s.glow_threshold));
+    if (s.glow > 0.0f && s.type != MAT_LAVA) out += fmt(exact ? "  glow %.9g %.9g" : "  glow %.2f %.2f", d(s.glow), d(s.glow_threshold));
     return out;
 }
 std::string line_of(const Particles& p) {
@@ -678,7 +686,26 @@ void Look::unapply_classes() {
         for (Line& ln : l.lines) ln.live = false;
 }
 
-bool Look::save_stack(std::vector<Layer>& stack, bool classes) {
+std::string Look::edited_text(bool classes) const {
+    Look copy = *this;
+    std::string text;
+    copy.save_stack(classes ? copy.classes_ : copy.level_, classes, &text);
+    return text;
+}
+
+bool Look::save_stack(std::vector<Layer>& stack, bool classes, std::string* text) {
+    auto write_line = [text](const Entry& entry) {
+        if (text) {
+            if (auto l = std::get_if<Light>(&entry)) return line_of(*l, true);
+            if (auto e = std::get_if<Emit>(&entry)) return line_of(*e, true);
+            if (auto s = std::get_if<Surface>(&entry)) return line_of(*s, true);
+        }
+        return format(entry);
+    };
+    auto comment = [text](const Line& line) -> std::string {
+        const auto at = line.text.find('#');
+        return text && at != std::string::npos ? line.text.substr(at) : "";
+    };
     if (stack.empty()) return true;
     // (only a moby's line can be every level's)
     auto here = [&](const auto& x) {
@@ -719,11 +746,21 @@ bool Look::save_stack(std::vector<Layer>& stack, bool classes) {
             if (now != nullptr && unchanged) return keep_line(i, std::move(ln));
             rewritten[i] = true;
             if (now != nullptr) {
-                ln.text = format(*now);
+                const auto note = comment(ln);
+                ln.text = write_line(*now);
+                if (!note.empty()) ln.text += "  " + note;
                 ln.entry = *now;
                 return keep_line(i, std::move(ln));
             }
-            if (!ln.replaces) return;
+            if (!ln.replaces) {
+                if (auto note = comment(ln); !note.empty()) {
+                    Line kept;
+                    kept.text = note;
+                    kept.end = ln.end;
+                    out.push_back(std::move(kept));
+                }
+                return;
+            }
             const Remove r = remove_for(ln);
             Line rl;
             rl.text = format(r);
@@ -792,6 +829,14 @@ bool Look::save_stack(std::vector<Layer>& stack, bool classes) {
             if (m < 0 || !rewritten[static_cast<size_t>(m)] || moved[i] < 0) continue;
             rewritten[i] = true;  // (and the ones it stood for)
             const int gone = moved[i];
+            if (auto note = comment(out[static_cast<size_t>(gone)]); !note.empty()) {
+                auto& line = out[static_cast<size_t>(gone)];
+                line.text = note;
+                line.entry = {};
+                line.folded_into = -1;
+                line.live = false;
+                continue;
+            }
             out.erase(out.begin() + gone);
             moved[i] = -1;
             for (int& v : moved) v -= v > gone ? 1 : 0;
@@ -823,7 +868,7 @@ bool Look::save_stack(std::vector<Layer>& stack, bool classes) {
         }
         if (!base.lines.empty() && base.lines.back().end.empty()) base.lines.back().end = eol;
         Line ln;
-        ln.text = format(e);
+        ln.text = write_line(e);
         ln.end = eol;
         ln.entry = std::move(e);
         ln.live = true;
@@ -851,7 +896,7 @@ bool Look::save_stack(std::vector<Layer>& stack, bool classes) {
     // a layer above the base may remove or replace what the new entry says: it goes after that line then, or it would be gone when read
     auto above = [&](const Entry& e) {
         Line ln;
-        ln.text = format(e);
+        ln.text = write_line(e);
         ln.entry = e;
         ln.live = true;
         if (const auto* x = std::get_if<Light>(&e)) name_line(ln, *x, x->pos);
@@ -915,6 +960,10 @@ bool Look::save_stack(std::vector<Layer>& stack, bool classes) {
     for (Layer& l : stack) {
         std::string bytes;
         for (const Line& ln : l.lines) bytes += ln.text + ln.end;
+        if (text) {
+            *text = std::move(bytes);
+            return true;
+        }
         if (bytes == l.bytes) continue;
         std::error_code ec;
         const std::filesystem::path p(l.file.path);
