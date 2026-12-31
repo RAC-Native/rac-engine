@@ -52,6 +52,9 @@ addresses; here it is one template on a description of the game (`layout.h`). It
 | `moby_group_set_state` | L1 26e0e0 | 3115e8 | - | - |
 | `moby_group_count` | L1 26e008 | 311508 | - | - |
 | `moby_list_hit_v` | 25a9f8 | 312d78 | 4445e0 | - |
+| `moby_in_range_class_500` | 25e3b8 | 315368 | 447ca0 | - |
+| `moby_not_crate_or_1f6` | 25e368 | 315318 | 447c40 | - |
+| `moby_find_uid` | 2851c0 | 34f128 | 4a0230 | - |
 | `place_by_matrix` | - | - | - | 58aed0 (58e0d8 jumps to it) |
 
 They are in every level's overlay at its own address: `tools/codegen/xmatch.py` or the folded levels' table gives the others.
@@ -233,3 +236,34 @@ at +0x1c and above becomes an address, including offset zero.
 `relocate_test <game> <image>` checks the class table, sequence, guard bytes
 and registers for every frame count. Both tests also check fixed fingerprints
 without an image.
+
+## Private records and groups
+
+Flag 0x20 enables three pointers in the variable block. Targeting reads
+word 0, platform attachment reads word 2 and hit reaction reads word 4.
+Only the third layout checks the block pointer for the first two, before
+the flags for targeting and after them for attachment. The hit reaction
+pointer always uses the unguarded lookup. `private_words_test` includes
+nonzero words at low EE addresses to distinguish these paths.
+
+A group timer write includes inactive members. A state change and count
+both skip them. The count excludes a specified state and the second game
+rejects group -1 before indexing. The third game's count at 442998 also
+filters on health and stays local. `group_ops_test` takes the **level 1**
+image in all three games, including the first. Its cases cover absent
+lists, repeated members, signed states and the terminating member.
+
+## List hits and object queries
+
+`moby_list_hit_v` snapshots the centre and reads the list again for each
+delivery. The first game supplies either the collision list or an explicit
+reader and keeps the record on the host. The others supply an EE frame.
+The third copies an extra argument to record +0x28 and leaves +0x24 alone.
+`hit_list_test` checks each delivery and the final record with deterministic
+trigonometry replies. The in-game checks exercise the actual callees.
+
+The crate class range includes 500 and 540 and the last pool address.
+The related filter rejects null and accepts class 502. Saved object data
+uses a signed UID and an exclusive end at the first dynamic slot.
+`queries_test` exercises both limits and duplicate IDs. These tests use
+the same arguments as `properties_test` and check fixed hashes without images.

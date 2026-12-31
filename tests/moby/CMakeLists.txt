@@ -113,3 +113,7 @@ add_test(NAME moby_group_ops COMMAND group_ops_test)
 add_executable(hit_list_test hit_list_test.cpp)
 target_link_libraries(hit_list_test PRIVATE rac::moby)
 add_test(NAME moby_hit_list COMMAND hit_list_test)
+
+add_executable(queries_test queries_test.cpp)
+target_link_libraries(queries_test PRIVATE rac::moby)
+add_test(NAME moby_queries COMMAND queries_test)
