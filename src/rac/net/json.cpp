@@ -2,6 +2,9 @@
 #include "json.h"
 
 #include <charconv>
+#include <locale>
+#include <sstream>
+#include <string>
 #include <utility>
 
 namespace rac::net {
@@ -9,6 +12,32 @@ namespace rac::net {
 namespace {
 constexpr int kMaxDepth = 16;
 constexpr int kMaxValues = 100'000;  // a value takes far more memory than the two characters it can be written in
+
+// The number [p, end) starts with, and where it ends; null when there is none. T: double, a template so that the test below
+// can be asked at all. Apple's library (Xcode 16) has std::from_chars for whole numbers only: there the token is cut out by
+// JSON's own grammar and read by a stream in the "C" locale.
+template <class T>
+const char* read_number(const char* p, const char* end, T& v) {
+    if constexpr (requires { std::from_chars(p, end, v).ptr; }) {
+        const auto r = std::from_chars(p, end, v);
+        return r.ec == std::errc() ? r.ptr : nullptr;
+    } else {
+        const auto digits = [&](const char* q) {
+            while (q != end && *q >= '0' && *q <= '9') ++q;
+            return q;
+        };
+        const char* q = digits(*p == '-' ? p + 1 : p);
+        if (q != end && *q == '.') q = digits(q + 1);
+        if (q != end && (*q == 'e' || *q == 'E')) {
+            const char* x = q + 1;
+            if (x != end && (*x == '+' || *x == '-')) ++x;
+            if (const char* last = digits(x); last != x) q = last;
+        }
+        std::istringstream in(std::string(p, q));
+        in.imbue(std::locale::classic());
+        return in >> v ? q : nullptr;
+    }
+}
 
 struct Parser {
     const char* p;
@@ -89,9 +118,9 @@ struct Parser {
         // from_chars also reads "inf" and "nan", which JSON does not have
         if (p == end || (*p != '-' && (*p < '0' || *p > '9'))) return false;
         if (*p == '-' && (end - p < 2 || p[1] < '0' || p[1] > '9')) return false;
-        const auto r = std::from_chars(p, end, v);
-        if (r.ec != std::errc()) return false;
-        p = r.ptr;
+        const char* q = read_number(p, end, v);
+        if (!q) return false;
+        p = q;
         return true;
     }
     bool value(Json& out, int depth) {
