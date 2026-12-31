@@ -101,3 +101,7 @@ add_test(NAME moby_properties COMMAND properties_test)
 add_executable(relocate_test relocate_test.cpp)
 target_link_libraries(relocate_test PRIVATE rac::moby)
 add_test(NAME moby_seq_relocate COMMAND relocate_test)
+
+add_executable(private_words_test private_words_test.cpp)
+target_link_libraries(private_words_test PRIVATE rac::moby)
+add_test(NAME moby_private_words COMMAND private_words_test)

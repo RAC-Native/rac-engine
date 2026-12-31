@@ -45,6 +45,9 @@ addresses; here it is one template on a description of the game (`layout.h`). It
 | `moby_spawn` | 24e838 | 305ee8 | 435e70 | - |
 | `moby_init` | 24e930 | 305fe0 | 435f98 | - |
 | `moby_retire` | 24eb68 | 306250 | 436220 | - |
+| `moby_pvar_word0` | 25c338 | 3148a0 | 440728 | - |
+| `moby_pvar_word2` | 2603d0 | 316d00 | 449388 | - |
+| `moby_hit_state` | 25c368 | 3148d0 | 445eb8 | - |
 | `place_by_matrix` | - | - | - | 58aed0 (58e0d8 jumps to it) |
 
 They are in every level's overlay at its own address: `tools/codegen/xmatch.py` or the folded levels' table gives the others.
