@@ -101,3 +101,31 @@ add_test(NAME moby_properties COMMAND properties_test)
 add_executable(relocate_test relocate_test.cpp)
 target_link_libraries(relocate_test PRIVATE rac::moby)
 add_test(NAME moby_seq_relocate COMMAND relocate_test)
+
+add_executable(private_words_test private_words_test.cpp)
+target_link_libraries(private_words_test PRIVATE rac::moby)
+add_test(NAME moby_private_words COMMAND private_words_test)
+
+add_executable(group_ops_test group_ops_test.cpp)
+target_link_libraries(group_ops_test PRIVATE rac::moby)
+add_test(NAME moby_group_ops COMMAND group_ops_test)
+
+add_executable(hit_list_test hit_list_test.cpp)
+target_link_libraries(hit_list_test PRIVATE rac::moby)
+add_test(NAME moby_hit_list COMMAND hit_list_test)
+
+add_executable(queries_test queries_test.cpp)
+target_link_libraries(queries_test PRIVATE rac::moby)
+add_test(NAME moby_queries COMMAND queries_test)
+
+add_executable(update_test update_test.cpp)
+target_link_libraries(update_test PRIVATE rac::moby)
+add_test(NAME moby_update COMMAND update_test)
+
+add_executable(layers_test layers_test.cpp)
+target_link_libraries(layers_test PRIVATE rac::moby)
+add_test(NAME moby_layers COMMAND layers_test)
+
+add_executable(advance_test advance_test.cpp)
+target_link_libraries(advance_test PRIVATE rac::moby)
+add_test(NAME moby_advance COMMAND advance_test)
