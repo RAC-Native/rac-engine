@@ -10,6 +10,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -252,6 +253,54 @@ int main(int, char** argv) {
             CHECK(put("/GAME/save1.bin", 2, "a newer save by the game"));
             CHECK(text(card / "GAME/save1.bin") == "a newer save by the game");
         }
+    }
+    // a slot cut short anywhere, the first or another: made again whole, its old bytes beside the card; a slot of whole length stays,
+    // whatever it holds. In one write, as the games make their data, and in two
+    {
+        constexpr size_t kWhole = 99264;
+        const fs::path aside = card.string() + "-backup/GAME-cut";
+        std::string noise(kWhole, 0);
+        for (size_t i = 0; i < kWhole; ++i) noise[i] = static_cast<char>((i * 2654435761u) >> 24);
+        const std::string good = "good" + std::string(kWhole - 8, 'g') + "save", fresh(kWhole, 'd');
+        const auto make = [&](const char* n, bool two) {
+            if (two) return put(n, 0x203, fresh);
+            const int32_t f = open(n, 0x203);
+            for (uint32_t i = 0; i < kWhole; ++i) ee_write<uint8_t>(kBuf + i, 'd');
+            const int32_t r = (mc_write(f, kBuf, kWhole), result());
+            mc_close(f), result();
+            return f >= 0 && r == static_cast<int32_t>(kWhole);
+        };
+        mc_card_keep_saves(true);
+        for (const size_t cut : {size_t{9}, size_t{5000}, size_t{50000}, size_t{99000}}) {
+            for (const int slot : {0, 1}) {
+                for (const bool two : {false, true}) {
+                    fs::remove_all(card / "GAME");
+                    fs::remove_all(aside);
+                    fs::create_directories(card / "GAME");
+                    const std::string was[3] = {slot == 0 ? good.substr(0, cut) : good, slot == 1 ? good.substr(0, cut) : good, noise};
+                    for (int i = 0; i < 3; ++i) std::ofstream(card / "GAME" / ("save" + std::to_string(i) + ".bin"), std::ios::binary) << was[i];
+                    mc_card_insert(card.string());
+                    for (const char* n : {"/GAME/save0.bin", "/GAME/save1.bin", "/GAME/save2.bin"}) CHECK(make(n, two));
+                    for (int i = 0; i < 3; ++i) CHECK(text(card / "GAME" / ("save" + std::to_string(i) + ".bin")) == (i == slot ? fresh : was[i]));
+                    const std::string cut_file = "save" + std::to_string(slot) + ".bin";
+                    CHECK(text(aside / cut_file) == good.substr(0, cut));
+                    CHECK(std::distance(fs::directory_iterator(aside), fs::directory_iterator()) == 1);
+                    // (again: another copy, the first one untouched)
+                    std::ofstream(card / "GAME" / cut_file, std::ios::binary) << "cut a second time";
+                    mc_card_insert(card.string());
+                    CHECK(make(("/GAME/" + cut_file).c_str(), two) && text(card / "GAME" / cut_file) == fresh);
+                    CHECK(text(aside / cut_file) == good.substr(0, cut) && text(aside / ("save" + std::to_string(slot) + "-2.bin")) == "cut a second time");
+                }
+            }
+        }
+        // (no room for the copy: the cut file stays, and the game hears that the write failed)
+        fs::remove_all(aside);
+        std::ofstream(aside) << "a file in the folder's place";
+        std::ofstream(card / "GAME/save1.bin", std::ios::binary) << "cut again";
+        mc_card_insert(card.string());
+        CHECK(!make("/GAME/save1.bin", false) && text(card / "GAME/save1.bin") == "cut again");
+        fs::remove_all(card.string() + "-backup");
+        for (const char* n : {"save0.bin", "save1.bin", "save2.bin"}) std::ofstream(card / "GAME" / n) << "a good save, " << n;
     }
     mc_card_insert("");  // (in memory only: made again as on a PS2)
     CHECK((mc_mkdir(0, 0, name("/GAME")), result()) == 0 && put("/GAME/save1.bin", 0x203, "one save here") && put("/GAME/save1.bin", 0x203, "two save here"));

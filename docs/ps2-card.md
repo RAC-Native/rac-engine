@@ -30,6 +30,9 @@ exist makes a new card.
 - **Nothing is lost.** Everything is read before anything is written. Saves already there are replaced only with `--force`, and
   kept: beside the game's card in `memcard-backup/<folder>-<date>`, beside a folder card in `<card>-backup/`, an image as a
   `.bak` of the whole card. An import is made whole in another folder and then renamed into place.
+- **Not only the transfers put saves there.** With `mc_card_keep_saves` (rac/ps2/memcard.h), when the player says yes to making the
+  save data, a slot of whole length stays as it is, and one cut short is made again after a copy of it is in
+  `memcard-backup/<folder>-cut/` (`save0.bin`, then `save0-2.bin`): the log names it. No game reads that folder, and no one empties it.
 - **The other region** is listed and never imported: `Release::playable` says which discs' saves the port reads.
 - **The files' times** go with them, to the second, into and out of every kind of card (`rac/platform/host_time.h`: a host file's
   time converted exactly). An entry with no date leaves the file with the time of the copy.

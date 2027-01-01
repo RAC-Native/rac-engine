@@ -44,7 +44,8 @@ struct OpenFile {
     std::string path;
     uint32_t pos = 0;
     int32_t mode = 0;
-    bool kept = false;  // (mc_card_keep_saves) the file is left as it is: its writes are taken and go nowhere
+    bool kept = false;  // (mc_card_keep_saves) the file is left as it is: its writes are taken and go to `made` alone
+    std::vector<uint8_t> made;
     uint32_t read_to = 0;  // (the furthest byte read; its writes, one of them refused: for tell_closed)
     bool wrote = false, failed = false;
 };
@@ -378,15 +379,41 @@ int32_t do_open(int32_t port, int32_t slot, const std::string& name, int32_t mod
         const bool read = readable(p, it->second);  // (still not: opened, as an empty file; mc_write refuses it)
         // (the save data made again over a file that holds a save: no more than 8 bytes, its two sizes, is none)
         kept = read && (mode & 0x202) == 0x202 && !g_card.host.empty() && !shown_path(p) && it->second.data.size() > 8 && keep_saves();
-        if (kept) std::fprintf(stderr, "[memcard] %s holds a save: it is kept, not made again\n", p.c_str());
     }
     for (int32_t fd = 0; fd < MAX_FDS; ++fd) {
         if (g_card.fds[fd].used) continue;
-        g_card.fds[fd] = OpenFile{true, p, 0, mode, kept};
+        g_card.fds[fd] = OpenFile{};
+        g_card.fds[fd].used = true;
+        g_card.fds[fd].path = p;
+        g_card.fds[fd].mode = mode;
+        g_card.fds[fd].kept = kept;
         if (log_on()) std::fprintf(stderr, "[memcard] open %s mode 0x%x: %zu bytes\n", p.c_str(), static_cast<unsigned>(mode), g_card.entries[p].data.size());
         return fd;
     }
     return TOO_MANY;
+}
+
+// orig: (host) a copy of a file the game is about to make again, beside the card and never in it (the games look through their
+// card): <card>-backup/<folder>-cut/<file>, with a number when that name is taken. False when it could not be made
+bool put_aside(const std::string& p) {
+    fs::path dir = fs::path(g_card.host);
+    if (!dir.has_filename()) dir = dir.parent_path();  // ("card/")
+    dir += "-backup";
+    dir /= parent_of(p) + "-cut";
+    const fs::path file = fs::path(p).filename();
+    const std::vector<uint8_t>& d = g_card.entries[p].data;
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    for (int i = 1; i < 1000; ++i) {
+        fs::path to = dir / file;
+        if (i != 1) to.replace_filename(file.stem().string() + "-" + std::to_string(i) + file.extension().string());
+        if (fs::exists(to, ec) || ec) continue;
+        if (!rac::platform::write_file_replace(to, d.data(), d.size())) break;
+        std::fprintf(stderr, "[memcard] %s is cut short (%zu bytes): made again, the old one is %s\n", p.c_str(), d.size(), to.string().c_str());
+        return true;
+    }
+    std::fprintf(stderr, "[memcard] %s is cut short and cannot be copied to %s: it is left as it is\n", p.c_str(), dir.string().c_str());
+    return false;
 }
 
 // orig: (host) see mc_card_on_save
@@ -453,6 +480,8 @@ int32_t mc_close(int32_t fd) {
     OpenFile* f = file_of(fd);
     if (f == nullptr) return post(3, g_card.present ? NOT_FOUND : NO_CARD);
     f->used = false;
+    if (f->kept) std::fprintf(stderr, "[memcard] %s holds a save: it is kept, not made again\n", f->path.c_str());
+    f->made.clear();
     tell_closed(*f);
     return post(3, 0);
 }
@@ -497,11 +526,21 @@ int32_t mc_write(int32_t fd, uint32_t buf, int32_t size) {
     if (e.unread) return post(6, DENIED);
     const uint32_t n = size <= 0 ? 0u : static_cast<uint32_t>(size);
     if (log_on()) std::fprintf(stderr, "[memcard] write %s at %u: %u bytes%s\n", f->path.c_str(), f->pos, n, f->kept ? " (kept as it is)" : "");
-    if (f->kept) {
-        f->pos += n;
-        return post(6, static_cast<int32_t>(n));
-    }
     const size_t end = static_cast<size_t>(f->pos) + n;
+    const bool again = f->kept && end > e.data.size();  // (the game makes it longer than it is: cut short, no save)
+    if (f->kept) {
+        if (f->made.size() < end) f->made.resize(end);
+        for (uint32_t i = 0; i < n; ++i) f->made[f->pos + i] = ee_read<uint8_t>(buf + i);
+        if (!again) {
+            f->pos += n;
+            return post(6, static_cast<int32_t>(n));
+        }
+        if (!put_aside(f->path)) {
+            f->failed = true;
+            return post(6, DENIED);
+        }
+        f->kept = false;
+    }
     const Entry before = g_card.host.empty() ? Entry{} : e;  // (put back when the host cannot write the file)
     if (end > e.data.size()) {
         const int32_t grow = static_cast<int32_t>((end + 1023) / 1024 - (e.data.size() + 1023) / 1024);
@@ -511,6 +550,7 @@ int32_t mc_write(int32_t fd, uint32_t buf, int32_t size) {
         }
         e.data.resize(end);
     }
+    if (again) std::copy(f->made.begin(), f->made.end(), e.data.begin());  // (what was written before this, too)
     for (uint32_t i = 0; i < n; ++i) e.data[f->pos + i] = ee_read<uint8_t>(buf + i);
     if (g_trace != 0) {
         uint32_t h = 0x811c9dc5u;

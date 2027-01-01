@@ -345,6 +345,29 @@ void put_back() {
     mc_reset();
 }
 
+// the save data made again with one slot cut short and another whole (mc_card_keep_saves): the cut one's bytes end beside the card
+void cut_short(const fs::path& card) {
+    const Bytes good(99264, 7), cut(5000, 8), fresh(99264, 9);
+    const auto put = [](const fs::path& p, const Bytes& d) { std::ofstream(p, std::ios::binary).write(reinterpret_cast<const char*>(d.data()), static_cast<std::streamsize>(d.size())); };
+    const auto get = [](const fs::path& p) {
+        std::ifstream f(p, std::ios::binary);
+        return Bytes(std::istreambuf_iterator<char>(f), {});
+    };
+    fs::create_directories(card / "GAME");
+    put(card / "GAME/save0.bin", cut);
+    put(card / "GAME/save1.bin", good);
+    mc_card_insert(card.string());
+    mc_card_keep_saves(true);
+    for (const char* n : {"/GAME/save0.bin", "/GAME/save1.bin"}) {
+        const int32_t fd = open(n, 0x203);
+        CHECK(fd >= 0 && write(fd, fresh) == static_cast<int32_t>(fresh.size()) && shut(fd) == 0);
+    }
+    CHECK(get(card / "GAME/save0.bin") == fresh && get(card / "GAME/save1.bin") == good);
+    CHECK(get(fs::path(card.string() + "-backup") / "GAME-cut/save0.bin") == cut);
+    mc_card_keep_saves(false);
+    mc_reset();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -357,6 +380,7 @@ int main(int argc, char** argv) {
     CHECK(mc_default_card_dir() == (root / "own").string());
     a_save(root / "card");
     any_folder(root);
+    cut_short(root / "cut");
     for (uint32_t seed = 1; seed <= 6; ++seed) at_random(root / "random", seed);
     put_back();
     fs::remove_all(root);
