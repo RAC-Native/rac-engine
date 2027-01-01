@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <span>
@@ -39,12 +40,6 @@ bool take_number(std::string_view& s, int& out) {
 int nearest(std::span<const int> list, int v) {
     const auto far = [v](int a) { return std::llabs(static_cast<long long>(a) - v); };
     return *std::min_element(list.begin(), list.end(), [&](int a, int b) { return far(a) < far(b); });
-}
-
-std::span<const int> scales(Scale s) {
-    if (s == Scale::kWindow) return kWindowScales;
-    if (s == Scale::kOriginal) return kOriginalScales;
-    return kWindowScalesOrOriginal;
 }
 
 bool window_fits(int w, int h) { return w >= kSizeMin.w && h >= kSizeMin.h && w <= kSizeMax.w && h <= kSizeMax.h; }
@@ -99,7 +94,7 @@ void set_value(Graphics& g, const Game& game, Row r, std::string_view value) {
         case Row::kVsync: g.vsync = a != 0; break;
         case Row::kFpsCap: g.fps_cap = nearest(kFpsCaps, a); break;
         case Row::kFocusPause: g.focus_pause = a != 0; break;
-        case Row::kRenderScale: g.render_scale = nearest(scales(game.scale), a); break;
+        case Row::kRenderScale: g.render_scale = nearest(kRenderScales, a); break;
         case Row::kAspect:
             if (a >= 0 && a <= static_cast<int>(Aspect::k21x9) && has(game, static_cast<Aspect>(a))) g.aspect = static_cast<Aspect>(a);
             break;
@@ -152,7 +147,7 @@ Graphics clamped(Graphics g, const Game& game) {
     const Graphics& d = game.defaults.graphics;
     if (!window_fits(g.window_w, g.window_h)) g.window_w = d.window_w, g.window_h = d.window_h;
     g.fps_cap = nearest(kFpsCaps, g.fps_cap);
-    g.render_scale = nearest(scales(game.scale), g.render_scale);
+    g.render_scale = nearest(kRenderScales, g.render_scale);
     if (!has(game, g.aspect)) g.aspect = d.aspect;
     if (g.hud > Hud::kFit) g.hud = d.hud;
     g.fov = nearest(kFovs, g.fov);
@@ -221,6 +216,86 @@ bool save(const std::filesystem::path& path, const Preferences& p, const Game& g
     std::error_code ec;
     if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
     return platform::write_file_replace(path, to_text(p, game));
+}
+
+Size first_window(Size usable, float shape) {
+    if (!(shape > 0)) shape = 4.0f / 3.0f;
+    const bool known = usable.w > 0 && usable.h > 0;
+    int h = known ? usable.h * 85 / 100 : 720;
+    int w = static_cast<int>(std::lround(static_cast<float>(h) * shape));
+    if (const int most = usable.w * 95 / 100; known && w > most) w = most, h = static_cast<int>(std::lround(static_cast<float>(w) / shape));
+    return {std::max(w, kSizeMin.w), std::max(h, kSizeMin.h)};
+}
+
+Size picture_size(Size output, float aspect, bool stretch) {
+    if (stretch || output.w <= 0 || output.h <= 0 || !(aspect > 0)) return output;
+    const float w = static_cast<float>(output.w), h = static_cast<float>(output.h);
+    if (w > h * aspect) return {static_cast<int>(std::lround(h * aspect)), output.h};
+    return {output.w, static_cast<int>(std::lround(w / aspect))};
+}
+
+float render_share(int render_scale, int picture_h) {
+    if (render_scale > 0) return static_cast<float>(render_scale) / 100.0f;
+    return picture_h > kOriginalLines ? static_cast<float>(kOriginalLines) / static_cast<float>(picture_h) : 1.0f;
+}
+
+Size render_size(int render_scale, Size picture) {
+    if (picture.w <= 0 || picture.h <= 0) return {0, 0};
+    const float s = render_share(render_scale, picture.h);
+    return {std::max(1, static_cast<int>(std::lround(static_cast<float>(picture.w) * s))),
+            std::max(1, static_cast<int>(std::lround(static_cast<float>(picture.h) * s)))};
+}
+
+std::string render_scale_text(int render_scale, Size drawn, std::string_view original) {
+    char t[48];
+    std::string out(original);
+    if (render_scale > 0) {
+        std::snprintf(t, sizeof t, "x%d.%02d", render_scale / 100, render_scale % 100);
+        out = t;
+    }
+    if (drawn.w > 0 && drawn.h > 0) {
+        std::snprintf(t, sizeof t, " (%dx%d)", drawn.w, drawn.h);
+        out += t;
+    }
+    return out;
+}
+
+int original_times(int render_scale, Size picture, int most, double budget) {
+    if (render_scale <= 0 || picture.w <= 0 || picture.h <= 0) return 1;
+    // (x1.00 covers the picture; the others take the multiple nearest to their lines, on their side of it)
+    const int covers = std::clamp((picture.h - kOriginalLines / 4 + kOriginalLines - 1) / kOriginalLines, 1, most);
+    const auto times = [&](int percent) {
+        const long long lines = static_cast<long long>(picture.h) * percent / 100;
+        const int n = static_cast<int>(std::clamp<long long>((lines + kOriginalLines / 2) / kOriginalLines, 1, most));
+        return percent < 100 ? std::min(n, covers) : percent > 100 ? std::max(n, covers) : covers;
+    };
+    const int asked = times(render_scale);
+    const double pixels = static_cast<double>(picture.w) / picture.h * kOriginalLines * kOriginalLines;  // (at one time)
+    int within = covers;
+    while (budget > 0 && within > 1 && pixels * within * within > budget) --within;
+    if (within == covers) return asked;
+    if (render_scale <= 100) return std::min(asked, within);
+    const int climb = (times(200) - within) * (std::min(render_scale, 200) - 100);
+    return std::min(asked, within + (climb + 99) / 100);
+}
+
+int next_render_scale(int now, int dir, const std::function<int(int)>& times) {
+    constexpr int n = static_cast<int>(std::size(kRenderScales));
+    const int shown = times(now);
+    // (of the scales that draw the same one is offered: x1.00, else the first)
+    const auto offered = [&](int i) {
+        const int t = times(kRenderScales[i]);
+        if (kRenderScales[i] == 100) return true;
+        return t != times(100) && (i == 0 || t != times(kRenderScales[i - 1]));
+    };
+    int at = 0;
+    for (int i = 1; i < n; ++i)
+        if (std::abs(kRenderScales[i] - now) < std::abs(kRenderScales[at] - now)) at = i;
+    for (int k = 0; k < n; ++k) {
+        at = (at + (dir < 0 ? n - 1 : 1)) % n;
+        if (offered(at) && times(kRenderScales[at]) != shown) return kRenderScales[at];
+    }
+    return now;
 }
 
 }  // namespace rac::settings
