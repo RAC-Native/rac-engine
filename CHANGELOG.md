@@ -13,6 +13,9 @@ rises when a game has to change to follow (a header, a knob, a module's contract
   directed hits on a list and queries (`private_words.h`, `group_ops.h`, `hit_list.h`, `queries.h`, new); the visible queue, the load and
   frame update passes, the animation layers, the joint overrides and the animation's advance (`update.h`, `layers.h`, `advance.h`, new).
   Nothing calls them until a game does. `retire_children` can hand its callback the child's slot too; callers need no change.
+- **tools/editor** opens the player's own copy of the Night Arena, has undo and redo, and cooks and plays the edited project with settings and
+  saves of its own (docs/editor.md). Play needs a RAC1 build with `--play-edit`. `examples/five-taps` is a small plugin to start from.
+- **sdk**: the RAC1 profile mirrors ABI 21; ABI 20 is kept in `sdk/profiles/abi20`.
 
 ## 0.1.39 (2027-01-02)
 
