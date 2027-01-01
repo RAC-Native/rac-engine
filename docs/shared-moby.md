@@ -302,3 +302,13 @@ override. An invalid index leaves the node busy but unlinked.
 `layers_test <game> <image>` checks the pool and object, including
 null, absent and detached nodes. Native player storage stays in the
 game, including the guard before each list operation.
+
+## Animation advance
+
+`moby_anim_advance` (250480 / 307f98 / 4389d8) snaps around one frame
+using the signed float bits, rescales the remainder on every key change
+and returns a sound request. The game supplies its arithmetic and executes
+the request. The last layout can deliver events immediately on changing
+sequences unless bit 4 at +0x7e suppresses them. `advance_test <game>
+<image>` checks forward and backward loops, transitions, disabled rates
+and the arguments to the sound routines.

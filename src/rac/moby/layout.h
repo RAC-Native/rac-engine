@@ -25,6 +25,7 @@ struct Hooks {
 //   kWalk       a walk through a group: +0 the place in the list, +4 u16 the moby, +8 its address
 struct Rac1 : Hooks {
     static constexpr unsigned kLayerCount = 6;
+    static constexpr bool kStartEvents = false;
     static constexpr bool kExternalLayerOutput = false, kCheckChain = false;
     static constexpr uint32_t kUpdate = 0x74, kChainBytes = 0x700, kGroupMarks = 0xc80, kMarkBytes = 0x80;
     static constexpr bool kExcludeHidden = false, kResetLinks = false, kCheckHidden = false;
@@ -50,6 +51,7 @@ struct Rac1 : Hooks {
 };
 struct Rac2 : Hooks {
     static constexpr unsigned kLayerCount = 6;
+    static constexpr bool kStartEvents = false;
     static constexpr bool kExternalLayerOutput = false, kCheckChain = false;
     static constexpr uint32_t kUpdate = 0x64, kChainBytes = 0x780, kGroupMarks = 0xd00, kMarkBytes = 0x100;
     static constexpr bool kExcludeHidden = true, kResetLinks = false, kCheckHidden = false;
@@ -74,6 +76,7 @@ struct Rac2 : Hooks {
 };
 struct Rac3 : Rac2 {
     static constexpr unsigned kLayerCount = 16;
+    static constexpr bool kStartEvents = true;
     static constexpr bool kExternalLayerOutput = true, kCheckChain = true;
     static constexpr bool kExcludeHidden = true, kResetLinks = true, kCheckHidden = true;
     static constexpr uint32_t kFixedBytes = 0;  // 435edc: allocation size supplied by the caller
