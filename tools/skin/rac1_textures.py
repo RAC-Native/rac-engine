@@ -46,21 +46,30 @@ def read_table(path, wanted):
                 f.seek(size - w * h, 1)
 
 
+# Ratchet's body and trousers have a few other pixels, and so another hash, on the European 2.00 disc.
+# A skin keeps the first name: the game takes either.
+LATER_DISC = {
+    "14e3ea5766389479": "16b2c5cfe0914d13",
+    "e968945d2d9fbd6c": "18f0468205781547",
+}
+
+
 def original(assets, key):
     root = Path(assets) / "generated" / "mrp" / "moby"
     tables = sorted(root.glob("level*/textures.mrpt"))
     if not tables:
         raise ValueError("Choose the RAC1 assets folder containing generated/mrp/moby. Run setup first.")
-    for path in tables:
-        result = read_table(path, key)
-        if result:
-            return result
+    for name in filter(None, (key, LATER_DISC.get(key))):
+        for path in tables:
+            result = read_table(path, name)
+            if result:
+                return result
     raise ValueError(f"Texture {key} missing. Check the disc edition and run RAC1 setup again.")
 
 
 def regions(part, key, width, height):
     if part in PARTS["ratchet"]:
-        # Kiln and Solder share these shapes. Sample at pixel centres.
+        # The region masks follow each texture's own layout. Sample at pixel centres.
         from make_recipe import load_rgba
         w, h, rgba = load_rgba(Path(__file__).with_name("masks") / (key + ".mask.png"))
         xs = [(2*x + 1) * w // (2*width) for x in range(width)]
