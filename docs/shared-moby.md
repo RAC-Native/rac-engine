@@ -81,7 +81,9 @@ Mobys::place(a0);
   caller still recompiled that reads one of those needs looking at. RAC3's callers pass the fourth lane of one on to its draw packets:
   other bytes there, and the pictures of those frames the same.
 - In RAC3's folded levels: ten of them, through `tools/codegen/gen/math.txt` (shared-math.md) and a layout whose `at()` knows the level in
-  memory (its `src/perf/mobys.h`). Not `retire_children`, which calls the game's own.
+  memory (its `src/perf/mobys.h`). The object hook for `retire_children` calls the game's own retirement routine.
+- RAC2 installs the group, set, node, child and grid block services per image. Its retirement callback also takes the child slot and
+  loop index to reproduce the saved registers on the stack when calling into the game.
 - `collision` reads the same grid: the two modules' addresses for it are the same.
 
 ## What each game changed

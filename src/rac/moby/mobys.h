@@ -70,7 +70,12 @@ public:
         if (detail::rw(moby + G::kChildrenLive) == 0) return;
         for (int32_t i = 0; i < static_cast<int32_t>(detail::rw(moby + G::kChildCount)); ++i) {
             const uint32_t slot = moby + G::kChildren + static_cast<uint32_t>(i) * 4;
-            if (const uint32_t child = detail::rw(slot); child != 0) retire(child), detail::ww(slot, 0);
+            if (const uint32_t child = detail::rw(slot); child != 0) {
+                // A bridge may also need the live cursor for a nested stack spill.
+                if constexpr (requires { retire(child, slot, i); }) retire(child, slot, i);
+                else retire(child);
+                detail::ww(slot, 0);
+            }
         }
         detail::ww(moby + G::kChildrenLive, 0);
     }
