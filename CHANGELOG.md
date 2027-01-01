@@ -10,7 +10,7 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 - **ps2**: with `mc_card_keep_saves`, a save file cut short (longer than 8 bytes, shorter than the game makes it) is made again when the
   player says yes to making the save data, once a copy of it is in `<card>-backup/<folder>-cut`. It counted as a save before: it was
   never put right, RAC2 then showed every slot as empty, and the slot picked was written over. A file of whole length stays as it is. No
-  header to change; RAC2 is the one game that has it on today.
+  header to change; RAC2 and Deadlocked have it on today.
 
 ## 0.1.38 (2027-01-01)
 
