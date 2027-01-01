@@ -7,7 +7,15 @@ What each step writes, and why, is in [modding.md](modding.md), sections 7 and 8
 
 - Python 3 with Tk (`python3 -c "import tkinter"`).
 - RAC1's assets, as rac1's setup cut them from your NTSC-U disc (`<rac1>/assets`, with `disc/levels/levelNN/`).
-- For Play: a rac1 checkout with `build/rac1-native`, built with the mods dir patch (`RAC1_MODS_DIR`).
+- For Play: a RAC1 checkout with `build/rac1-native` supporting `--play-edit`. Use `--exe <path>` for another build. Building a plugin needs CMake and a C compiler.
+
+## Open Night Arena
+
+Run `tools/editor/open_arena.sh ../rac1-native-game` (Windows with Python 3 and Tk installed, run
+`py -3 tools/editor/open_arena.py ..\rac1-native-game`). Substitute your game folder.
+The first run copies the installed `mods/night-arena` to `mods/my-arena`. Later runs reopen your copy.
+Select **flame ne** in the list and drag its outlined dot or edit the first coordinate below and click **Apply**.
+Use **Undo** and **Redo** (Ctrl+Z and Ctrl+Y) before or after saving.
 
 ## Open a level
 
@@ -44,7 +52,14 @@ orange the mobys (things with behaviour: crates, enemies, doors), grey the ties 
   - `disc/levels/levelNN/gameplay_ntsc.bin`, the level's objects;
   - `gameplay_pal.bin`, its PAL twin;
   - `data.wad`, only when a tie with collision was moved or copied, so its collision goes with it.
-- **Play** saves, cooks and starts the game in that level with the mod (`RAC1_MODS_DIR`, `RAC1_GOTO`).
+- For the Arena, **Cook** saves and runs the game's composer on a staged copy.
+- **Play** saves, cooks and starts the game with `--play-edit <staged mods folder> <level number or id>`.
+  Close the game to return. Check the game and setup logs under `.rac-editor/<mod name>` beside the mod.
+  This folder also holds private settings, saves and generated data. The first run copies the generated assets
+  and links the disc for reading (copies it if links are unavailable, so allow about 5 GB of free space).
+  Native code runs with your permissions. Approve only trusted plugins. The editor asks again for every build.
+  For a short Veldin example, copy `examples/five-taps` to `rac1-mods/five-taps` and use
+  `--rac1 <rac1>/assets 0 --game <rac1> --mod rac1-mods/five-taps`.
 
 The same steps work without the window, for scripts:
 
@@ -55,7 +70,7 @@ python3 tools/editor/gameplay_model.py move hoven.json 40 100 200 30
 python3 tools/editor/gameplay_model.py copy hoven.json 40 2 0 0
 python3 tools/editor/gameplay_model.py remove hoven.json 41
 python3 tools/editor/gameplay_model.py cook hoven.json <rac1>/assets rac1-mods/hoven-edit
-RAC1_MODS=1 RAC1_MODS_DIR=rac1-mods RAC1_GOTO=12@80 <rac1>/build/rac1-native
+python3 -c "import sys; sys.path.insert(0, 'tools/editor'); from play import Project; Project('<rac1>', '<rac1>/assets', 'rac1-mods/hoven-edit', 12).run(True)"
 ```
 
 ## What to know
@@ -72,7 +87,7 @@ RAC1_MODS=1 RAC1_MODS_DIR=rac1-mods RAC1_GOTO=12@80 <rac1>/build/rac1-native
   edit is too large.
 - **PAL**: the PAL file is written, but rac1's port runs at 60 Hz, which reads the NTSC-U file only.
 - **On Gemlik Base and Quartu** a few ties share their occlusion id: a copy there may make one of them pop in and out.
-- **Not yet**: undo; the game drawing the level inside the editor; RAC2 and RAC3 levels in this window (RAC3's documents
+- **Not yet**: the game drawing the level inside the editor; RAC2 and RAC3 levels in this window (RAC3's documents
   open, but copy, remove and cook are RAC1's).
 
 ## How it is checked

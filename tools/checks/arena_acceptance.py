@@ -71,6 +71,7 @@ import atexit
 import collections
 import filecmp
 import json
+from pathlib import Path
 import math
 import os
 import re
@@ -109,6 +110,31 @@ def build_plugin(src, sdk, out):
     return os.path.join(lib, libs[0])
 
 
+def legacy_arena(src):
+    """Only in the scratch copy. The shipped Arena has ABI 19 fallbacks for typed
+    calls, but uses ABI 21 network declarations unconditionally. Keep all solo code."""
+    path = Path(src, "arena_plugin.c")
+    if not path.exists():
+        return
+    code = path.read_text(encoding="utf-8")
+    if "sync_declare" in code:
+        start = code.index("static int sync_ready(")
+        end = code.index("RAC1_MOD_EXPORT int rac1_mod_main", start)
+        code = code[:start] + "#if RAC1_MOD_ABI >= 21\n" + code[start:end] + (
+            "#else\nstatic void sync_vars(void) {}\n#endif\n" + code[end:])
+        path.write_text(code, encoding="utf-8")
+
+
+def setup_prebuilt(game, directory, names):
+    """Approve the exact staged bytes through setup before composing. Never reuse player consent."""
+    env = dict(os.environ, RAC1_ASSETS=os.path.join(directory, "assets"),
+               RAC1_MODS_DIR=os.path.join(directory, "mods"))
+    with open(os.path.join(directory, "setup.log"), "wb") as log:
+        for args in [["--allow-plugin", name] for name in names] + [["--level-mods"]]:
+            subprocess.run([os.path.join(game, "build", "rac1-native"), "--setup", *args],
+                           cwd=game, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+
+
 def static(a):
     bad = 0
     r = subprocess.run([sys.executable, os.path.join(ENGINE, "tools", "checks", "sdk_baseline.py"), ENGINE],
@@ -128,6 +154,11 @@ def static(a):
     same = filecmp.cmp(game_lib, engine_lib, shallow=False)
     bad += say(same, f"the Arena's plugin built with the engine's profile and with the game's sdk/: "
                      f"{'byte-identical' if same else 'DIFFERENT'} ({os.path.getsize(engine_lib)} bytes)")
+    legacy_arena(src)
+    for abi in (19, 20):
+        tag = f"abi{abi}"
+        build_plugin(src, os.path.join(PROFILE, tag), os.path.join(a.out, "plugin-" + tag))
+        bad += say(True, f"Arena solo builds against frozen ABI {abi}")
     return bad
 
 
@@ -152,7 +183,7 @@ def write_run_sh(a, out, assets):
         f.write("#!/bin/bash\n# written by arena_acceptance.py: a headless run of the game in --game (run_tours.py's --run-sh)\n"
                 f"cd {a.game}\nlog=$1; shift\n"
                 f"{lock}{scope}env RAC1_HEADLESS=1 RAC1_ASSETS={os.path.abspath(assets)} \"$@\" $ARENA_EXTRA_ENV "
-                f"./build/rac1-native > $log 2>&1\necho \"exit $?\"\n")
+                f"./build/rac1-native > $log 2>&1\nexit $?\n")
     os.chmod(run_sh, os.stat(run_sh).st_mode | stat.S_IEXEC)
     return run_sh
 
@@ -174,6 +205,7 @@ def tours(a):
         return r, d
 
     r, d = run(",".join(MOD_TOURS), "mods")
+    bad += say(r.returncode == 0, "both mod tours completed and matched")
     for t in MOD_TOURS:
         line = next((l for l in r.stdout.splitlines() if t in l), "")
         bad += say(line.startswith("[DONE]") and "DIFF" not in line and "FAIL" not in line, f"{t}: {line.strip()}")
@@ -203,7 +235,7 @@ def tours(a):
     r, d = run(MOD_TOURS[0], "lookups")
     a.mods = saved
     line = next((l for l in r.stdout.splitlines() if MOD_TOURS[0] in l), "")
-    bad += say(line.startswith("[DONE]") and "DIFF" not in line and "FAIL" not in line,
+    bad += say(r.returncode == 0 and line.startswith("[DONE]") and "DIFF" not in line and "FAIL" not in line,
                f"{MOD_TOURS[0]} with the disc's own bytes as a mod's: {line.strip()}")
     got = mods_lines(os.path.join(d, MOD_TOURS[0] + ".log"))
     used = [l for l in got if "disc file levels/level16/data.wad from zz-acceptance" in l]
@@ -215,7 +247,7 @@ def tours(a):
 
     r, d = run(VANILLA_TOUR, "vanilla", "RAC1_MODS=0")
     line = next((l for l in r.stdout.splitlines() if VANILLA_TOUR in l), "")
-    bad += say(line.startswith("[DONE]") and "DIFF" not in line and "FAIL" not in line, f"{VANILLA_TOUR} (RAC1_MODS=0): {line.strip()}")
+    bad += say(r.returncode == 0 and line.startswith("[DONE]") and "DIFF" not in line and "FAIL" not in line, f"{VANILLA_TOUR} (RAC1_MODS=0): {line.strip()}")
     return bad
 
 
@@ -299,7 +331,7 @@ def editor(a):
     private_assets(a.assets, os.path.join(d, "assets"))
     mods = os.path.join(d, "mods")
     shutil.rmtree(mods, ignore_errors=True)
-    shutil.copytree(os.path.abspath(a.mods), mods, symlinks=True)
+    shutil.copytree(os.path.abspath(a.mods), mods)
     if not os.path.lexists(os.path.join(d, "data")):  # (the setup reads data/ and mods/ from its working folder)
         os.symlink(os.path.join(game, "data"), os.path.join(d, "data"))
     lt = os.path.join(mods, "night-arena", "level", "level.txt")
@@ -961,10 +993,33 @@ def plugin_lines(log):
     return out
 
 
+def parity_plugins(a):
+    out = os.path.abspath(a.out)
+
+    def build(name, src, sdk, tag):
+        tmp = os.path.join(out, "plugin-src", tag, name)
+        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.copytree(src, tmp, ignore=shutil.ignore_patterns("prebuilt"))
+        if name == "night-arena" and sdk != PROFILE:
+            legacy_arena(tmp)
+        return build_plugin(tmp, sdk, os.path.join(out, "plugin-" + tag, name))
+
+    # the reference's plugins: the Arena against a frozen profile, the probe against ABI 19;
+    # the engine's game gets the same libraries, or (--engine-arena) its Arena built from that source with the profile now
+    arena_src = os.path.join(os.path.abspath(a.mods), "night-arena", "plugin")
+    legacy = f"abi{a.legacy_abi}"
+    ref = {"night-arena": build("night-arena", arena_src, os.path.join(PROFILE, legacy), legacy),
+           "sdk-probe": build("sdk-probe", os.path.join(PROBE, "plugin"), ABI19, "abi19")}
+    eng = dict(ref)
+    if a.engine_arena:
+        eng["night-arena"] = build("night-arena", os.path.abspath(a.engine_arena), PROFILE, "engine")
+    return ref, eng
+
+
 def parity(a):
     """The same rac1 source built twice, with the engine it pins (--reference-game) and with this engine (--game): the
     Arena's every test mode and the SDK probe (tools/checks/sdk_probe: each ABI 19 service and callback the Arena does not
-    use), the behaviour traces byte-identical and the plugins' log lines the same. Both plugins are built here with ABI 19's
+    use), the behaviour traces byte-identical and the plugins' log lines the same. Both plugins default to ABI 19's
     header as released (sdk/profiles/abi19) and given to both games as prebuilt (plugin/prebuilt/), each game's setup
     composing the Arena's level: the only difference between the two runs of a mode is the game's build (no regression).
     With --engine-arena the engine's game gets that Arena source (the typed one) built with the profile now: typed equals
@@ -973,20 +1028,7 @@ def parity(a):
     os.makedirs(out, exist_ok=True)
     sys.path.insert(0, os.path.join(a.game, "tools", "behav_trace"))
     import verify_trace  # noqa: E402  (the game's)
-    def build(name, src, sdk, tag):
-        tmp = os.path.join(out, "plugin-src", tag, name)
-        shutil.rmtree(tmp, ignore_errors=True)
-        shutil.copytree(src, tmp, ignore=shutil.ignore_patterns("prebuilt"))
-        return build_plugin(tmp, sdk, os.path.join(out, "plugin-" + tag, name))
-
-    # the reference's plugins: the Arena and the probe built with ABI 19's header as it was released (sdk/profiles/abi19);
-    # the engine's game gets the same libraries, or (--engine-arena) its Arena built from that source with the profile now
-    arena_src = os.path.join(os.path.abspath(a.mods), "night-arena", "plugin")
-    ref = {"night-arena": build("night-arena", arena_src, ABI19, "abi19"),
-           "sdk-probe": build("sdk-probe", os.path.join(PROBE, "plugin"), ABI19, "abi19")}
-    eng = dict(ref)
-    if a.engine_arena:
-        eng["night-arena"] = build("night-arena", os.path.abspath(a.engine_arena), PROFILE, "engine")
+    ref, eng = parity_plugins(a)
     builds = {"reference": (os.path.abspath(a.reference_game), a.reference_assets, ref), "engine": (a.game, a.assets, eng)}
     bad = 0
     for b, (game, assets, libs) in builds.items():
@@ -1002,13 +1044,9 @@ def parity(a):
             os.makedirs(os.path.join(pdir, "prebuilt"))
             shutil.copyfile(lib, os.path.join(pdir, "prebuilt", os.path.basename(lib)))
         # (the level composed from these mods' level/ by the game's own setup, the plugins copied)
-        r = subprocess.run(f"cd {game} && env RAC1_DEBUG_TOOLS=1 RAC1_ASSETS={d}/assets RAC1_MODS_DIR={mods} "
-                           f"./build/rac1-native --setup --level-mods", shell=True, capture_output=True, text=True)
-        with open(os.path.join(d, "setup.log"), "w") as f:
-            f.write(r.stdout + r.stderr)
+        setup_prebuilt(game, d, libs)
         built = {n: os.path.join(d, "assets", "generated", "mods", n, "plugin", os.path.basename(libs[n])) for n in libs}
-        bad += say(r.returncode == 0 and all(os.path.exists(p) and filecmp.cmp(p, libs[n], shallow=False)
-                                             for n, p in built.items()),
+        bad += say(all(filecmp.cmp(p, libs[n], shallow=False) for n, p in built.items()),
                    f"{b}: the level composed by the game's setup, the prebuilt plugins taken as they are")
     builds = {b: (g, x) for b, (g, x, _) in builds.items()}
     scope = f"systemd-run --user --scope -q -p MemoryMax={a.memory} -p MemorySwapMax=0 " if a.memory else ""
@@ -1022,13 +1060,14 @@ def parity(a):
     for name, env, frames in runs:
         if only and name not in only:
             continue
-        got = {}
+        got, exits = {}, {}
         for b, (game, _) in builds.items():
             d = os.path.join(out, b)
             tr, log = os.path.join(d, name + ".r1bt"), os.path.join(d, name + ".log")
-            subprocess.run(f"cd {game} && {lock}{scope}env RAC1_HEADLESS=1 RAC1_FRAMES={frames} RAC1_BEHAV_TRACE={tr} "
+            result = subprocess.run(f"cd {game} && {lock}{scope}env RAC1_HEADLESS=1 RAC1_FRAMES={frames} RAC1_BEHAV_TRACE={tr} "
                            f"RAC1_NO_MOVIES=1 RAC1_MODS=1 RAC1_MOD_CODE=1 RAC1_DEBUG_TOOLS=1 RAC1_ASSETS={d}/assets "
                            f"RAC1_MODS_DIR={d}/mods {env} ./build/rac1-native > {log} 2>&1", shell=True)
+            exits[b] = result.returncode
             got[b] = (tr, plugin_lines(log) if os.path.exists(log) else [])
         (ta, la), (tb, lb) = got["reference"], got["engine"]
         if not (os.path.exists(ta) and os.path.exists(tb)):
@@ -1043,7 +1082,8 @@ def parity(a):
             same, msg = filecmp.cmp(ta, tb, shallow=False), f"cut short ({str(e).split(': ', 1)[-1]})"
             msg += ", byte-identical" if same else ", DIFFERENT"
         probe = sum("probe:" in l for l in lb)
-        ok = same and la == lb and probe >= 30 and fatal["reference"] == fatal["engine"]
+        arena_loaded = name == "probe_veldin" or any("night-arena: its code loaded" in l for l in lb)
+        ok = arena_loaded and same and la == lb and probe >= 30 and not any(exits.values()) and not any(fatal.values())
         bad += say(ok, f"{name}: trace {msg}; {len(lb)} plugin lines "
                        f"({probe} the probe's) {'the same' if la == lb else 'DIFFER'}")
         if fatal["engine"]:
@@ -1052,6 +1092,15 @@ def parity(a):
     for line in stopped:
         print("NOTE  the game stopped in " + line, flush=True)
     return bad
+
+
+def edit_plugin(a):
+    out = os.path.abspath(a.out)
+    src = os.path.abspath(a.engine_arena) if a.engine_arena else os.path.join(os.path.abspath(a.mods), "night-arena", "plugin")
+    tmp = os.path.join(out, "plugin-src")
+    shutil.rmtree(tmp, ignore_errors=True)
+    shutil.copytree(src, tmp, ignore=shutil.ignore_patterns("prebuilt"))
+    return build_plugin(tmp, PROFILE, os.path.join(out, "plugin"))
 
 
 def editmode(a):
@@ -1079,18 +1128,14 @@ def editmode(a):
     mods = os.path.join(d, "mods")
     shutil.rmtree(mods, ignore_errors=True)
     shutil.copytree(os.path.join(os.path.abspath(a.mods), "night-arena"), os.path.join(mods, "night-arena"))
-    src = os.path.abspath(a.engine_arena) if a.engine_arena else os.path.join(mods, "night-arena", "plugin")
-    tmp = os.path.join(out, "plugin-src")
-    shutil.rmtree(tmp, ignore_errors=True)
-    shutil.copytree(src, tmp, ignore=shutil.ignore_patterns("prebuilt"))
-    lib = build_plugin(tmp, PROFILE, os.path.join(out, "plugin"))
+    lib = edit_plugin(a)
     pdir = os.path.join(mods, "night-arena", "plugin")
     shutil.rmtree(pdir)
     os.makedirs(os.path.join(pdir, "prebuilt"))
     shutil.copyfile(lib, os.path.join(pdir, "prebuilt", os.path.basename(lib)))
-    r = subprocess.run(f"cd {a.game} && env RAC1_DEBUG_TOOLS=1 RAC1_ASSETS={d}/assets RAC1_MODS_DIR={mods} "
-                       f"./build/rac1-native --setup --level-mods", shell=True, capture_output=True, text=True)
-    bad = say(r.returncode == 0, "the Arena composed by the game's setup")
+    setup_prebuilt(a.game, d, ["night-arena"])
+    installed = Path(d, "assets/generated/mods/night-arena/plugin", os.path.basename(lib))
+    bad = say(filecmp.cmp(installed, lib, shallow=False), "the Arena composed with its prebuilt plugin")
     scope = f"systemd-run --user --scope -q -p MemoryMax={a.memory} -p MemorySwapMax=0 " if a.memory else ""
     lock = f"flock {a.lock} " if a.lock else ""
     base = (f"RAC1_HEADLESS=1 RAC1_NO_MOVIES=1 RAC1_DEBUG_TOOLS=1 RAC1_ASSETS={d}/assets RAC1_MODS_DIR={mods} ")
@@ -1302,8 +1347,10 @@ def main():
                                    "(comma-separated), the rest skipped")
     ap.add_argument("--reference-game", help="parity: the same game source built with the engine it pins")
     ap.add_argument("--reference-assets", help="parity: that build's assets")
+    ap.add_argument("--legacy-abi", type=int, choices=(19, 20), default=19,
+                    help="parity: frozen Arena profile for the reference game (default 19)")
     ap.add_argument("--engine-arena", help="parity: the engine's game gets the Arena built from this plugin source (the "
-                                           "ABI 20 one) instead of the reference's library")
+                                           "ABI 21 one) instead of the reference's library")
     ap.add_argument("--setup-mods-dir", action="store_true",
                     help="editor: the game has tests/build/rac1/setup-mods-dir.patch: check its setup honours RAC1_MODS_DIR")
     a = ap.parse_args()

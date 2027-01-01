@@ -623,6 +623,11 @@ to revisit before its step lands:
 
 ## 13. SDK parity with rac1's first SDK (2026-12-10)
 
+The current profile mirrors ABI 21, including sync_declare. Frozen profiles live in sdk/profiles/abi19 and abi20.
+Use parity with --engine-arena pointing to the current plugin and --legacy-abi 19 or 20 for its solo reference.
+The check guards the network callback only in its scratch source, then asks setup to approve each staged binary.
+The results below describe the earlier ABI 19 baseline.
+
 The rule (section 1): what rac1's mod system allowed at ABI 19 must still be allowed, the same, on the engine. This section
 lists every feature of that system and how far the engine's path is proven to carry it. rac1 `main` (`cb99b233`, the
 released SDK) was read only, from its git objects; nothing of its worktrees was built or written.
