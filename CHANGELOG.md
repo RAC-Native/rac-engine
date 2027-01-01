@@ -5,6 +5,33 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## 0.1.38 (2027-01-01)
+
+Debug tabs for a level's lights and materials, three more object services shared by RAC1, RAC2 and RAC3, and fixes for Deadlocked's
+co-op, macOS and texture packs on shared graphics memory.
+
+**Moving a game from 0.1.37** means setting `RAC_GAME_ENGINE_VERSION` and the `engine/` submodule to the new tag together. No header
+to rename or new knob to set.
+
+- **look** has Lights and Textures tabs (`look/tabs.h`, `look/edit.h`, new, opt-in). A game links `edit.cpp`, `tabs.cpp` and `pick.cpp`
+  in its debug tools only, and turns on `RAC_LOOK_PREVIEW` for the picked surface's highlight. A surface or object is picked in the
+  picture, lamps and materials are changed live, with undo, reload and save. Saving keeps the lines and comments the editor does not
+  know and the previous file as `.bak`, and stops if the file changed on disk meanwhile. Mod files are read only. RAC2 is the first
+  game to link them.
+- **scene** fades the slope of the long waves with distance on water that reflects only the sky, where regular bands stayed before.
+  Only the lit shaders of the engine's own world (`RAC_LOOK_SCENE`) change, so RAC1's water does not.
+- **moby** has `moby_is_class_0x47` and `moby_copy_hero_color` (`properties.h`, new) and `moby_seq_relocate` (`relocate.h`, new), for
+  RAC1, RAC2 and RAC3 (docs/shared-moby.md). Nothing calls them until a game does.
+- **ps2** carries out PMSUBH, PREVH and PSLLH in the EE interpreter with `RAC_KNOB_EE_MMI_HALF`. Deadlocked's co-op met PMSUBH in an
+  object's colours; it was skipped with a warning before.
+- **net** reads the numbers of its JSON on macOS with Xcode 16, whose library has no `from_chars` for floating point.
+- **texture_packs** counts the system memory an integrated GPU can use with OpenGL (`gl_memory.h`), so a pack is not made smaller than
+  needed. A GPU it cannot tell to be a shared one keeps the smaller budget.
+
+**Known, not settled in this release**:
+- the tabs need Vulkan on Windows; with DirectX 12 they say so. Edits not saved are lost when the level changes.
+- changing tab with a real click has been tried on Linux only.
+
 ## 0.1.37 (2026-12-30)
 
 A host can go on when a guest is late. A game can take PCSX2 texture packs through Mods, the shared materials for its native world
