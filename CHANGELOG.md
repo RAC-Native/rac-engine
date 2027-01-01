@@ -5,6 +5,11 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## Not released
+
+- **Direct3D 12**: indexed indirect draws whose commands go past the end of their buffer are skipped and said once, as the plain ones
+  already were; the swapchain's wait handle is closed with the renderer. No header to change.
+
 ## 0.1.39 (2027-01-02)
 
 A save file cut short is put right when the save data is made again, for RAC2 0.3.0 and Deadlocked. Nothing in the headers changes: the
