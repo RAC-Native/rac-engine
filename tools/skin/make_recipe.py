@@ -55,7 +55,7 @@ def apply_diff(orig, diff):
 
 
 def smooth(w, h, rgba, k):
-    """bilinear at the texels' centres, the edges clamped (rac::skin's "filter": "bilinear", for opaque textures)"""
+    """bilinear at the texels' centres, the edges clamped (rac::skin's "filter": "bilinear", alpha-weighted)"""
     if k == 1:
         return rgba
     d = 2 * k
@@ -71,16 +71,20 @@ def smooth(w, h, rgba, k):
     for y0, y1, fy in axis(h):
         r0, r1 = rgba[y0 * w * 4:(y0 + 1) * w * 4], rgba[y1 * w * 4:(y1 + 1) * w * 4]
         for x0, x1, fx in xs:
-            for c in range(4):
-                top = r0[x0 * 4 + c] * (d - fx) + r0[x1 * 4 + c] * fx
-                low = r1[x0 * 4 + c] * (d - fx) + r1[x1 * 4 + c] * fx
-                out[at] = (top * (d - fy) + low * fy + d * d // 2) // (d * d)
-                at += 1
+            samples = ((r0, x0*4, (d-fx)*(d-fy)), (r0, x1*4, fx*(d-fy)),
+                       (r1, x0*4, (d-fx)*fy), (r1, x1*4, fx*fy))
+            weights = [(row, i, row[i+3]*weight) for row, i, weight in samples if weight]
+            alpha = sum(a for _, _, a in weights)
+            out[at+3] = (alpha + d*d//2) // (d*d)
+            if alpha:
+                for c in range(3):
+                    out[at+c] = (sum(row[i+c]*a for row, i, a in weights) + alpha//2) // alpha
+            at += 4
     return bytes(out)
 
 
 def solve(a, b):
-    """a x = b (4 x 4, three right-hand sides), Gauss with pivots"""
+    """a x = b (4 x 4, one or more right-hand sides), Gauss with pivots"""
     n = 4
     m = [list(a[i]) + list(b[i]) for i in range(n)]
     for i in range(n):
@@ -90,7 +94,7 @@ def solve(a, b):
             if r != i:
                 f = m[r][i] / m[i][i]
                 m[r] = [x - f * y for x, y in zip(m[r], m[i])]
-    return [[m[i][n + c] / m[i][i] for i in range(n)] for c in range(3)]
+    return [[m[i][n + c] / m[i][i] for i in range(n)] for c in range(len(b[0]))]
 
 
 def matrix_apply(m, px):
