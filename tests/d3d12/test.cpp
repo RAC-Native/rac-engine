@@ -1,7 +1,7 @@
 // tests/d3d12/test.cpp <vulkan|d3d12> <out.rgba>, or d3d12 pipelines (every pipeline made, nothing drawn): what the games' renderers record beyond rac1's, drawn headless by one backend of rac::vk and
 // checked against pixels worked out here: vkCmdCopyBufferToImage (a texture array's levels, rows tightly packed at any offset),
-// vkCmdDraw with a first vertex and a first instance, vkCmdDrawIndirect of many commands (some empty), and a part of a depth image
-// read back, waited for and fenced. The picture is written too, for run.sh to compare the two backends byte by byte.
+// vkCmdDraw with a first vertex and a first instance, vkCmdDrawIndirect of many commands (some empty), indirect draws of both kinds
+// that end with their buffer and, for Direct3D 12 alone, that go past it, and a part of a depth image read back, waited for and fenced. The picture is written too, for run.sh to compare the two backends byte by byte.
 #include <rac/vk/vk_backend.h>
 #include <rac/vk/vk_context.h>
 #if defined(_WIN32)
@@ -126,6 +126,11 @@ int main(int argc, char** argv) {
         rects.push_back({x, y, x + 20, y + 20});
     }
     rects.push_back({7, 81, 107, 113});
+    // 25, 26: the draws whose commands end with their buffer; 27, 28: those whose commands go past it, never drawn
+    for (int i = 0; i < 4; ++i) {
+        const float x = static_cast<float>(134 + (i % 2) * 24), y = static_cast<float>(76 + (i / 2) * 22);
+        rects.push_back({x, y, x + 20, y + 20});
+    }
 
     std::vector<uint8_t> want(kW * kH * 4), got(kW * kH * 4);
     for (size_t i = 0; i < want.size(); i += 4) want[i + 3] = 255;
@@ -212,6 +217,29 @@ int main(int argc, char** argv) {
         vkCmdDrawIndirect(cb, ra.buffer, ra.offset, 2 * n, stride);
         next += n;
     }
+    // two commands each at the end of a buffer of 256 bytes (the layer makes every buffer a multiple of that), plain and indexed: both drawn by their first command (the second is empty). Then
+    // the same with one command more than the buffer holds, which Vulkan does not allow: Direct3D 12 alone, and nothing of it is drawn
+    vk::GpuBuffer ends[4]{}, index{};
+    constexpr VkMemoryPropertyFlags kHost = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    check(vk::create_buffer(6 * 4, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, kHost, index, true), "the index buffer");
+    for (uint32_t i = 0; i < 6; ++i) static_cast<uint32_t*>(index.mapped)[i] = i;
+    for (uint32_t i = 0; i < (std::strcmp(argv[1], "d3d12") == 0 ? 4u : 2u); ++i) {
+        const bool indexed = i % 2 != 0, past = i >= 2;
+        const uint32_t rect = 25 + i, stride = indexed ? sizeof(VkDrawIndexedIndirectCommand) : sizeof(VkDrawIndirectCommand);
+        const VkDrawIndirectCommand plain[2] = {{6, 1, rect * 6, i}, {0, 1, 0, 0}};
+        const VkDrawIndexedIndirectCommand with_index[2] = {{6, 1, 0, static_cast<int32_t>(rect * 6), i}, {0, 1, 0, 0, 0}};
+        check(vk::create_buffer(256, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, kHost, ends[i], true), "a buffer of commands");
+        const uint32_t from = 256 - 2 * stride;
+        std::memcpy(static_cast<uint8_t*>(ends[i].mapped) + from, indexed ? static_cast<const void*>(with_index) : plain, 2 * stride);
+        bind(0, 0, 0.5f);
+        if (indexed) {
+            vkCmdBindIndexBuffer(cb, index.buffer, 0, VK_INDEX_TYPE_UINT32);
+            vkCmdDrawIndexedIndirect(cb, ends[i].buffer, from, past ? 3 : 2, stride);
+        } else {
+            vkCmdDrawIndirect(cb, ends[i].buffer, from, past ? 3 : 2, stride);
+        }
+        if (!past) shades.push_back({static_cast<int>(rect), i, 0, 0});
+    }
     // the depth's rectangle; an ordinary draw after the indirect ones: its own first vertex and instance
     bind(0, 0, 0.25f);
     vkCmdDraw(cb, 6, 1, 24 * 6, 3);
@@ -233,6 +261,9 @@ int main(int argc, char** argv) {
     vk::read_image_region(color, VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, kW, kH, 4, got.data());
     vk::read_fenced_free(fr);
     vk::end_frame();
+    for (vk::GpuBuffer& e : ends)
+        if (e.buffer != VK_NULL_HANDLE) vk::destroy_buffer(e);
+    vk::destroy_buffer(index);
 
     for (const Shade& s : shades) {
         const Rect& r = rects[static_cast<size_t>(s.group)];

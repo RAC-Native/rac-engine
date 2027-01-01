@@ -10,6 +10,8 @@ cd "$B"
 $run "$T" vulkan vulkan.rgba || rc=1
 $run "$T" d3d12 d3d12.rgba 2>&1 | tee d3d12.log || rc=1
 if [ -z "$run" ] && grep -q 'signature could not be made' d3d12.log; then echo "FAIL the indirect draws' command signature"; rc=1; fi
+# (the draws whose commands go past their buffer's end: skipped and said, each kind by itself; the picture shows they are not drawn)
+for m in '\] indirect draws past the end' '\] indexed indirect draws past the end'; do grep -q "$m" d3d12.log || { echo "FAIL not said: $m"; rc=1; }; done
 RAC3_D3D12_NO_EI=1 WENV=RAC3_D3D12_NO_EI=1 $run "$T" d3d12 one_by_one.rgba || rc=1
 # (both rings full many times inside a frame)
 RAC3_D3D12_RINGS=64,256 WENV=RAC3_D3D12_RINGS=64,256 $run "$T" d3d12 small_rings.rgba 2>&1 | tee small_rings.log || rc=1

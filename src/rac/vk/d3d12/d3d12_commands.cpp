@@ -985,7 +985,7 @@ VKAPI_ATTR void VKAPI_CALL cmd_draw_indexed_indirect(VkCommandBuffer cb, VkBuffe
     ID3D12GraphicsCommandList4* l = L(cb);
     if (st.ib == nullptr || n == 0) return;
     if (off + static_cast<uint64_t>(n - 1) * stride + sizeof(VkDrawIndexedIndirectCommand) > r->size) {
-        log_once("indirect-end", "indirect draws past the end of their buffer: skipped");
+        log_once("indexed-indirect-end", "indexed indirect draws past the end of their buffer: skipped");
         return;
     }
     const vk::RingAlloc args = vk::d3d12::alloc_ring(static_cast<VkDeviceSize>(n) * sizeof(IndirectArgs), 16);
