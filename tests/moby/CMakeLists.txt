@@ -121,3 +121,7 @@ add_test(NAME moby_queries COMMAND queries_test)
 add_executable(update_test update_test.cpp)
 target_link_libraries(update_test PRIVATE rac::moby)
 add_test(NAME moby_update COMMAND update_test)
+
+add_executable(layers_test layers_test.cpp)
+target_link_libraries(layers_test PRIVATE rac::moby)
+add_test(NAME moby_layers COMMAND layers_test)

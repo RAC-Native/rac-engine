@@ -24,6 +24,8 @@ struct Hooks {
 //   kHitTarget  moby address in the selected hit record
 //   kWalk       a walk through a group: +0 the place in the list, +4 u16 the moby, +8 its address
 struct Rac1 : Hooks {
+    static constexpr unsigned kLayerCount = 6;
+    static constexpr bool kExternalLayerOutput = false, kCheckChain = false;
     static constexpr uint32_t kUpdate = 0x74, kChainBytes = 0x700, kGroupMarks = 0xc80, kMarkBytes = 0x80;
     static constexpr bool kExcludeHidden = false, kResetLinks = false, kCheckHidden = false;
     static constexpr uint32_t kVariables = 0x78, kFixedBytes = 0x80;  // 24e8d8
@@ -47,6 +49,8 @@ struct Rac1 : Hooks {
     static constexpr bool kMirrorKept = true;  // flag 0x8000 turns row 1 of a matrix kept by flag 0x100 too
 };
 struct Rac2 : Hooks {
+    static constexpr unsigned kLayerCount = 6;
+    static constexpr bool kExternalLayerOutput = false, kCheckChain = false;
     static constexpr uint32_t kUpdate = 0x64, kChainBytes = 0x780, kGroupMarks = 0xd00, kMarkBytes = 0x100;
     static constexpr bool kExcludeHidden = true, kResetLinks = false, kCheckHidden = false;
     static constexpr uint32_t kVariables = 0x68, kFixedBytes = 0x80;  // 305f88
@@ -69,6 +73,8 @@ struct Rac2 : Hooks {
     static constexpr bool kMirrorKept = false;
 };
 struct Rac3 : Rac2 {
+    static constexpr unsigned kLayerCount = 16;
+    static constexpr bool kExternalLayerOutput = true, kCheckChain = true;
     static constexpr bool kExcludeHidden = true, kResetLinks = true, kCheckHidden = true;
     static constexpr uint32_t kFixedBytes = 0;  // 435edc: allocation size supplied by the caller
     static constexpr bool kInheritClassFlags = true;  // 436200

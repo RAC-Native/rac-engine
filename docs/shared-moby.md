@@ -286,3 +286,19 @@ argument and is not the frame queue. The games supply their distance
 test, host hooks and next-link access. The menu swap skips the frame
 head. Run `update_test <game> <image>` to check the lists, scratchpad,
 callback order and changes made during traversal.
+
+## Animation layers and joint overrides
+
+| Service | RAC1 L0 | RAC2 L1 | RAC3 L1 |
+|---|---|---|---|
+| layer_take | 24f028 | 3069d8 | 436bd8 |
+| layer_release | 24f0e8 | 306a98 | 436c90 |
+| node_link | 24f590 | 307048 | 437350 |
+
+The six-slot pools use an implicit output block even for index six.
+The sixteen-slot pool takes a caller buffer and fails when full. Only
+the third layout checks the chain index before installing a joint
+override. An invalid index leaves the node busy but unlinked.
+`layers_test <game> <image>` checks the pool and object, including
+null, absent and detached nodes. Native player storage stays in the
+game, including the guard before each list operation.
