@@ -5,6 +5,13 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
+## Not released
+
+- **ps2**: with `mc_card_keep_saves`, a save file cut short (longer than 8 bytes, shorter than the game makes it) is made again when the
+  player says yes to making the save data, once a copy of it is in `<card>-backup/<folder>-cut`. It counted as a save before: it was
+  never put right, RAC2 then showed every slot as empty, and the slot picked was written over. A file of whole length stays as it is. No
+  header to change; RAC2 and Deadlocked have it on today.
+
 ## 0.1.38 (2027-01-01)
 
 Debug tabs for a level's lights and materials, three more object services shared by RAC1, RAC2 and RAC3, and fixes for Deadlocked's
