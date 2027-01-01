@@ -5,12 +5,17 @@ never to a commit between two of them, and move to a newer one on purpose (a gam
 The version is in CMakeLists.txt (`project(rac-engine VERSION ...)`, `RAC_ENGINE_VERSION`). Until 1.0 the minor number
 rises when a game has to change to follow (a header, a knob, a module's contract), the patch number for fixes alone.
 
-## Not released
+## 0.1.39 (2027-01-02)
+
+A save file cut short is put right when the save data is made again, for RAC2 0.3.0 and Deadlocked. Nothing in the headers changes: the
+games need only the new pin.
 
 - **ps2**: with `mc_card_keep_saves`, a save file cut short (longer than 8 bytes, shorter than the game makes it) is made again when the
   player says yes to making the save data, once a copy of it is in `<card>-backup/<folder>-cut`. It counted as a save before: it was
   never put right, RAC2 then showed every slot as empty, and the slot picked was written over. A file of whole length stays as it is. No
   header to change; RAC2 and Deadlocked have it on today.
+- **tools/skin**: a program that helps make a skin for Ratchet from the textures of the player's own disc, American or European 2.00. It is
+  no part of the games (docs/make-a-skin.md).
 
 ## 0.1.38 (2027-01-01)
 
