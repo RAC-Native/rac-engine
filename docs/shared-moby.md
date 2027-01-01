@@ -267,3 +267,22 @@ The related filter rejects null and accepts class 502. Saved object data
 uses a signed UID and an exclusive end at the first dynamic slot.
 `queries_test` exercises both limits and duplicate IDs. These tests use
 the same arguments as `properties_test` and check fixed hashes without images.
+
+## Update lists
+
+| Service | RAC1 L0 | RAC2 L1 | RAC3 L1 |
+|---|---|---|---|
+| moby_visible_queue | 250768 | 308290 | 438f28 |
+| moby_update_pass | 264740 | 322720 | 45b1a8 |
+| moby_update_visible | 264848 | 322828 | 45b2b8 |
+| moby_lists_swap | 235668 | 2ec088 | — |
+
+The setup pass builds its list before callbacks run. The frame pass
+orders visible objects by class and expands marked groups. The first
+layout includes hidden group members. The third clears stale links,
+keeps some hidden IDs, publishes the tail and checks the hidden flag
+again at the callback. Its level 11 routine at 411020 lacks the tail
+argument and is not the frame queue. The games supply their distance
+test, host hooks and next-link access. The menu swap skips the frame
+head. Run `update_test <game> <image>` to check the lists, scratchpad,
+callback order and changes made during traversal.
