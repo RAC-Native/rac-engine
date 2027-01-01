@@ -81,7 +81,9 @@ Mobys::place(a0);
   caller still recompiled that reads one of those needs looking at. RAC3's callers pass the fourth lane of one on to its draw packets:
   other bytes there, and the pictures of those frames the same.
 - In RAC3's folded levels: ten of them, through `tools/codegen/gen/math.txt` (shared-math.md) and a layout whose `at()` knows the level in
-  memory (its `src/perf/mobys.h`). Not `retire_children`, which calls the game's own.
+  memory (its `src/perf/mobys.h`). The object hook for `retire_children` calls the game's own retirement routine.
+- RAC2 installs the group, set, node, child and grid block services per image. Its retirement callback also takes the child slot and
+  loop index to reproduce the saved registers on the stack when calling into the game.
 - `collision` reads the same grid: the two modules' addresses for it are the same.
 
 ## What each game changed
@@ -267,3 +269,48 @@ The related filter rejects null and accepts class 502. Saved object data
 uses a signed UID and an exclusive end at the first dynamic slot.
 `queries_test` exercises both limits and duplicate IDs. These tests use
 the same arguments as `properties_test` and check fixed hashes without images.
+
+## Update lists
+
+| Service | RAC1 L0 | RAC2 L1 | RAC3 L1 |
+|---|---|---|---|
+| moby_visible_queue | 250768 | 308290 | 438f28 |
+| moby_update_pass | 264740 | 322720 | 45b1a8 |
+| moby_update_visible | 264848 | 322828 | 45b2b8 |
+| moby_lists_swap | 235668 | 2ec088 | — |
+
+The setup pass builds its list before callbacks run. The frame pass
+orders visible objects by class and expands marked groups. The first
+layout includes hidden group members. The third clears stale links,
+keeps some hidden IDs, publishes the tail and checks the hidden flag
+again at the callback. Its level 11 routine at 411020 lacks the tail
+argument and is not the frame queue. The games supply their distance
+test, host hooks and next-link access. The menu swap skips the frame
+head. Run `update_test <game> <image>` to check the lists, scratchpad,
+callback order and changes made during traversal.
+
+## Animation layers and joint overrides
+
+| Service | RAC1 L0 | RAC2 L1 | RAC3 L1 |
+|---|---|---|---|
+| layer_take | 24f028 | 3069d8 | 436bd8 |
+| layer_release | 24f0e8 | 306a98 | 436c90 |
+| node_link | 24f590 | 307048 | 437350 |
+
+The six-slot pools use an implicit output block even for index six.
+The sixteen-slot pool takes a caller buffer and fails when full. Only
+the third layout checks the chain index before installing a joint
+override. An invalid index leaves the node busy but unlinked.
+`layers_test <game> <image>` checks the pool and object, including
+null, absent and detached nodes. Native player storage stays in the
+game, including the guard before each list operation.
+
+## Animation advance
+
+`moby_anim_advance` (250480 / 307f98 / 4389d8) snaps around one frame
+using the signed float bits, rescales the remainder on every key change
+and returns a sound request. The game supplies its arithmetic and executes
+the request. The last layout can deliver events immediately on changing
+sequences unless bit 4 at +0x7e suppresses them. `advance_test <game>
+<image>` checks forward and backward loops, transitions, disabled rates
+and the arguments to the sound routines.
