@@ -1568,6 +1568,8 @@ void shutdown() {
     };
     rel(g->frame_qh);
     rel(g->swap);
+    if (g->swap_wait != nullptr) CloseHandle(g->swap_wait);  // (the swapchain gives a handle of our own)
+    g->swap_wait = nullptr;
     for (auto& f : g->frames) {
         rel(f.alloc);
         f.sets.clear();
