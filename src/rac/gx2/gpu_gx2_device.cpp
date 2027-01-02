@@ -559,8 +559,9 @@ void Gx2Device::copy_apart(Gx2Buffer& b, std::uint64_t off, std::uint64_t size) 
 void Gx2Device::read_apart(const gpu::Buffer* buf) {
     auto* const b = static_cast<Gx2Buffer*>(const_cast<gpu::Buffer*>(buf));
     if (b->apart != nullptr || b->no_room || tune_.cemu) return;
-    const GX2Surface& s = b->view[kWords].surface;
-    b->apart = static_cast<std::uint8_t*>(mem(s.imageSize, s.alignment));
+    std::uint32_t bytes = 0, align = 0;  // (of the four views, as in make_buffer)
+    for (const GX2Texture& t : b->view) bytes = std::max(bytes, t.surface.imageSize), align = std::max(align, t.surface.alignment);
+    b->apart = static_cast<std::uint8_t*>(mem(bytes, align));
     if (b->apart == nullptr) {
         b->no_room = true;
         std::fprintf(stderr, "[gpu-gx2] no memory for a copy of %llu bytes that textures read: they read the attributes' own\n", static_cast<unsigned long long>(b->size));
