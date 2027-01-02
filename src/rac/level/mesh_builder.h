@@ -68,7 +68,8 @@ public:
     scene::Mesh chunk(const formats::TerrainChunk& c);                      // its own
     // A far shrub's picture (scene::Part::Far): `corner`: four places (x away from the eye, y across, z up), then their texture
     // coordinates; `up`: what its height is moved by, in heights
-    scene::Mesh::Span picture(std::uint32_t index, const std::array<std::array<float, 4>, 8>& corner, float up);
+    scene::Mesh::Span picture(std::uint32_t index, const std::array<std::array<float, 4>, 8>& corner, float up,
+                              const std::array<scene::Vec3, 4>& local = {});
     // A moby's detail, in its class's 1024ths, its joints the object's first on; `packet`: that one alone. What has no texture of the
     // level's (nothing named yet, or what a mirror takes) is drawn without one, and counted in `plain`
     static constexpr std::uint32_t kAllPackets = ~0u;

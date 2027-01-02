@@ -350,8 +350,19 @@ bool GcLevel::load(std::span<const std::uint8_t> memory, const GcTables& t, GcSo
                 made->meshes.push_back(mesh.shrub(shrubs[i], of(source.shrubs, i)));
                 const std::uint32_t far = m.u32(c + 0x1c);
                 picture = k.has_far ? m.vec3(far + 4) : Vec3{};  // its width, its height, how far up
-                if (k.has_far && i < source.pictures.size() && source.pictures[i] >= 0 && picture.y != 0.0f)
-                    made->meshes.back().part[static_cast<std::size_t>(Part::Far)] = mesh.picture(static_cast<std::uint32_t>(source.pictures[i]), corner, picture.z / picture.y);
+                if (k.has_far && i < source.pictures.size() && source.pictures[i] >= 0 && picture.y != 0.0f) {
+                    // One class can have both camera-facing and fixed pictures. The latter use
+                    // the placement's basis and scale, with no packed width or height.
+                    std::array<Vec3, 4> local{};
+                    if (t.local_shrub_quads) {
+                        for (std::uint32_t j = 0; j < 4; ++j) {
+                            const auto v = m.vec3(far + 0x40 + 16 * j);
+                            local[j] = times({v.x, v.y * picture.x, v.z * picture.y + picture.z}, kUnit);
+                        }
+                    }
+                    made->meshes.back().part[static_cast<std::size_t>(Part::Far)] =
+                        mesh.picture(static_cast<std::uint32_t>(source.pictures[i]), corner, picture.z / picture.y, local);
+                }
             } else {
                 for (const formats::TerrainChunk& q : chunks) made->meshes.push_back(mesh.chunk(q));
             }
@@ -372,6 +383,7 @@ bool GcLevel::load(std::span<const std::uint8_t> memory, const GcTables& t, GcSo
                 const std::uint32_t size = m.u32(place + 0x2c);
                 p = shrub_place(m, t, at);
                 s = {picture.x * static_cast<float>(size & 0xffff) * k, picture.y * static_cast<float>(size >> 16) * k, (m.u32(place + 0x1c) & 0xffffff) | 0x80000000u, 0};
+                s.local = t.local_shrub_quads && size == 0;
                 in.phase = static_cast<std::uint16_t>(place & 511);
                 in.colours = colours.watch(memory, m.u32(t.shrub_colours) + 0x60 * own, 24, true);
             } else {

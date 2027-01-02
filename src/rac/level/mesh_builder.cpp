@@ -294,13 +294,15 @@ Mesh MeshBuilder::chunk(const formats::TerrainChunk& c) {
     return m;
 }
 
-Mesh::Span MeshBuilder::picture(std::uint32_t index, const std::array<std::array<float, 4>, 8>& corner, float up) {
+Mesh::Span MeshBuilder::picture(std::uint32_t index, const std::array<std::array<float, 4>, 8>& corner, float up,
+                                const std::array<Vec3, 4>& local) {
     const Place at = place(kFar, index);
     const auto first = static_cast<std::uint32_t>(vertices.size());
     if (at.array < 0) return end_part();
     for (std::size_t k = 0; k < 4; ++k) {
         scene::Vertex v;
         v.pos = {corner[k][0] * kUnit, corner[k][1] * kUnit, (corner[k][2] + up) * kUnit};
+        v.morph = local[k];  // stand-ins never morph, so both corners fit in the same vertex
         v.u = corner[4 + k][0], v.v = corner[4 + k][1];
         v.layer = at.layer;
         vertices.push_back(v);
