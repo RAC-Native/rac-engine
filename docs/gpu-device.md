@@ -259,13 +259,17 @@ once, on stderr. How the game's memory, state and tuning reach it is in the head
 - **The byte order.** The CPU writes big-endian words and the GPU reads little-endian ones. `Device::wrote(buffer, offset, size)`, empty
   on the other devices, turns over what was just written. The world renderer and `FrameData` call it; the scene's other renderers do
   not yet.
+- **A buffer read in two ways.** What a vertex shader reads both as attributes and as a texture, the device copies for the texture's reads
+  (`read_apart`): the terrain's vertices, whose parents they read. Of one memory read in both ways the console's GPU got pieces of 128 bytes
+  wrong, the same ones each time, in the texture's reads alone; emptying its caches before each draw left about half of them (RAC1's Veldin,
+  2027-01-02: 851 of 5,891 vertices wrong, none with the copy).
 - **The shaders** are .gsh files made by `tools/gx2/gx2_shaders.py` with CafeGLSL's `glslcompiler` (in a game's build
   `rac_engine_scene_gx2_shaders`). The world's seven are written for this GPU (`src/rac/gx2/shaders`) after the scene's own of the same
   names, and the tool says so when one of those has changed since. `--converted` turns the scene's Vulkan GLSL into them instead: the
   same picture, four times dearer.
 - **Clip space** is GL's and the picture's first row is at the bottom: the view says so with its `DepthMap` and `rows_up`.
-- **Not there yet:** the scene's lit, cut, cast and shining variants, what adds its light (`Surface::Add`), the colour of a triangle cut
-  before the eye taken across the thing (`colour_there` in the scene's `world.vert`), compute, indirect draws, images of its own to draw into, the
+- **Not there yet:** the scene's lit, cut, cast and shining variants, what adds its light (`Surface::Add`), a triangle cut at the near
+  plane before its colours and its fog are taken across it (`NEAR` in the scene's `world.vert`), compute, indirect draws, images of its own to draw into, the
   stencil and the depth bias.
 
 `tests/gx2/build.sh <glslcompiler> <out dir>` makes a program for a Wii U (for Cemu 2.6 with `CEMU=1`) that draws the level of

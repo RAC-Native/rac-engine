@@ -18,6 +18,9 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 - **tools/editor** opens the player's own copy of the Night Arena, has undo and redo, and cooks and plays the edited project with settings and
   saves of its own (docs/editor.md). Play needs a RAC1 build with `--play-edit`. `examples/five-taps` is a small plugin to start from.
 - **sdk**: the RAC1 profile mirrors ABI 21; ABI 20 is kept in `sdk/profiles/abi20`.
+- **gx2**: at the lower levels of detail the ground came apart near the camera on a Wii U. The terrain's vertices that pass to the next
+  detail read their parents from a copy of the vertices now: read from the memory their own attributes come from, some were wrong. No
+  header to change; a level's terrain takes its vertices' room twice (2.3 MB on RAC1's Veldin).
 
 ## 0.1.39 (2027-01-02)
 

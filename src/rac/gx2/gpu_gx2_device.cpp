@@ -39,6 +39,8 @@ struct Gx2Buffer final : gpu::Buffer {
     GX2Texture view[kBufferViews]{};  // (Storage)
     std::uint8_t* as_written = nullptr;  // (Storage, Gx2Tuning::cemu) the copy in the CPU's order
     std::uint32_t rows = 0, writes = 0;  // (the same) its rows but the last, which is another after each write
+    std::uint8_t* apart = nullptr;  // (Storage) the copy its views read: Gx2Device::read_apart
+    bool no_room = false;           // (there was no memory for it)
 };
 struct Gx2Image final : gpu::Image {
     GX2Texture tex{};
@@ -222,6 +224,9 @@ private:
     const Shader* shader(gpu::ShaderId id) const;
     void* block(const void* data, std::uint32_t bytes, std::uint32_t size);
     bool keep(Kept& k, const void* data, std::uint32_t bytes, std::uint32_t size);
+    void told(const std::uint8_t* at, std::uint64_t size);
+    void copy_apart(Gx2Buffer& b, std::uint64_t off, std::uint64_t size);
+    void read_apart(const gpu::Buffer* buf);
     void invalidate_written();
     void forget();
     bool bind(const gpu::PipeKey& k, const gpu::Bindings& b, std::int32_t vbase, std::uint32_t first_inst);
@@ -513,6 +518,7 @@ void Gx2Device::destroy(gpu::Buffer* b) {
     if (b == nullptr) return;
     mem_free(b->ptr);
     if (auto* const copy = static_cast<Gx2Buffer*>(b)->as_written; copy != nullptr) mem_free(copy);
+    if (auto* const copy = static_cast<Gx2Buffer*>(b)->apart; copy != nullptr) mem_free(copy);
     delete static_cast<Gx2Buffer*>(b);
 }
 void Gx2Device::wrote(gpu::Buffer* b, std::uint64_t off, std::uint64_t size) {
@@ -534,8 +540,40 @@ void Gx2Device::wrote(gpu::Buffer* b, std::uint64_t off, std::uint64_t size) {
         return;  // (Staging: read by the CPU; the others: not yet)
     }
     DCFlushRange(b->ptr + off, static_cast<std::uint32_t>(size));
-    const auto lo = reinterpret_cast<std::uintptr_t>(b->ptr + off);
+    told(b->ptr + off, size);
+    if (b->kind == gpu::BufferKind::Storage) copy_apart(*static_cast<Gx2Buffer*>(b), off, size);
+}
+void Gx2Device::told(const std::uint8_t* at, std::uint64_t size) {
+    const auto lo = reinterpret_cast<std::uintptr_t>(at);
     wrote_lo_ = std::min(wrote_lo_, lo), wrote_hi_ = std::max(wrote_hi_, lo + static_cast<std::uintptr_t>(size));
+}
+void Gx2Device::copy_apart(Gx2Buffer& b, std::uint64_t off, std::uint64_t size) {
+    if (b.apart == nullptr) return;
+    std::memcpy(b.apart + off, b.ptr + off, static_cast<std::size_t>(size));
+    DCFlushRange(b.apart + off, static_cast<std::uint32_t>(size));
+    told(b.apart + off, size);
+}
+// A buffer that one vertex shader reads both as attributes and as a texture (the terrain's vertices, and their parents): the texture's reads
+// then get, for some pieces of 128 bytes, what is not there (seen on the console, the same pieces each time; fewer, not none, with both caches
+// emptied before each draw). So the texture's reads are given a copy, made at the first such draw
+void Gx2Device::read_apart(const gpu::Buffer* buf) {
+    auto* const b = static_cast<Gx2Buffer*>(const_cast<gpu::Buffer*>(buf));
+    if (b->apart != nullptr || b->no_room || tune_.cemu) return;
+    std::uint32_t bytes = 0, align = 0;  // (of the four views, as in make_buffer)
+    for (const GX2Texture& t : b->view) bytes = std::max(bytes, t.surface.imageSize), align = std::max(align, t.surface.alignment);
+    b->apart = static_cast<std::uint8_t*>(mem(bytes, align));
+    if (b->apart == nullptr) {
+        b->no_room = true;
+        std::fprintf(stderr, "[gpu-gx2] no memory for a copy of %llu bytes that textures read: they read the attributes' own\n", static_cast<unsigned long long>(b->size));
+        return;
+    }
+    copy_apart(*b, 0, b->size);
+    for (GX2Texture& t : b->view) {
+        t.surface.image = b->apart;
+        GX2InitTextureRegs(&t);
+        for (Bound& now : vertex_bound_)
+            if (now.tex == &t) now.tex = nullptr;
+    }
 }
 // (before a draw, in the order of the commands) the GPU's caches told of all that was written since the last time: one command, whose
 // range costs nothing
@@ -824,6 +862,8 @@ bool Gx2Device::bind(const gpu::PipeKey& k, const gpu::Bindings& b, std::int32_t
         GX2SetPixelShader(s->ps);
     }
     const Shader &V = *vs_, &P = *ps_;
+    for (const Shader::Read& r : V.reads)
+        if (const gpu::Buffer* buf = b.buffers[r.buffer]; V.stride[r.buffer] != 0 && buf != nullptr && buf->kind == gpu::BufferKind::Storage) read_apart(buf);
     invalidate_written();
     state(k);
     // the blocks
