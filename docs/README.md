@@ -28,6 +28,7 @@ modules and who uses them, what is shared and what is not, rendering, sound, mem
 | [shared-code.md](shared-code.md) | What each game drops for the engine's copy: the files, where they are here, which games still have theirs |
 | [shared-collision.md](shared-collision.md) | The four games' collision queries as one module: how a game takes it, what each game changed, how it is checked |
 | [shared-anim.md](shared-anim.md) | The poses of the mobys' joints as one module: how a game takes it, how it is checked |
+| [motion.md](motion.md) | Pictures between two steps of a game: how a game takes it, how it is checked |
 | [shared-moby.md](shared-moby.md) | The mobys in the level's grid, groups and sets, and their matrix and place, as one module: how a game takes it, what each game changed, how it is checked |
 | [shared-logic.md](shared-logic.md) | A crate shared by three games (`logic`), what the level still does and how to check the shared behaviour |
 | [shared-math.md](shared-math.md) | The four games' vector maths, random numbers, springs and seeks as one module: what differs between them, where each routine is, how a game takes it |

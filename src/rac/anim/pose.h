@@ -20,6 +20,10 @@ int32_t pose_joints(uint32_t job, math::Mat4* out);
 // joint. The buffer is read only, and the two-argument form needs no buffer.
 int32_t pose_joints(uint32_t job, math::Mat4* out, uint32_t work);
 
+// A validated private copy with every link rebased to an offset in bytes.
+// No reads from the live job or scratchpad.
+int32_t pose_snapshot(const uint8_t* bytes, uint32_t job, math::Mat4* out);
+
 // Deadlocked, whose poses are made earlier, in the mobys' update: `count` matrices at `pose` (4 quadwords each) times the bind matrices at
 // `bind` (3 quadwords each, by columns)
 int32_t bind_pose(uint32_t pose, uint32_t bind, int32_t count, math::Mat4* out);
