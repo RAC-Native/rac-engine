@@ -19,7 +19,7 @@ struct Vertex { float px, py, pz, dx, dy, dz, u, v; uint colours, layer; };
 #endif
 struct Place { float m[12]; };
 struct Seen { uint instance, colours; float morph; uint alpha_clear; float sway_x, sway_y; };  // (alpha_clear: 16 bits each, its fade, what the fog leaves)
-struct StandIn { float width, height; uint colour, pad; };
+struct StandIn { float width, height; uint colour, local; };
 layout(std430, binding = 0) readonly buffer Vertices { Vertex vertices[]; };
 layout(std430, binding = 1) readonly buffer Places { Place places[]; };
 layout(std430, binding = 2) readonly buffer Colours { uint colours[]; };
@@ -139,8 +139,13 @@ Corner corner(uint index, Seen s, Place p) {
     c.rgba = at.colour * (255.0 / 128.0);  // (the colours' 1.0 is 0x80)
 #elif defined(STAND_IN)
     StandIn w = stand_ins[s.instance];
-    vec2 to = normalize(place(p, vec3(0.0)) - bands.xyz).xy;
-    vec3 world = place(p, vec3(0.0)) + vec3(to * v.px + vec2(to.y, -to.x) * v.py * w.width, v.pz * w.height);
+    vec3 world;
+    if (w.local != 0u) {
+        world = place(p, vec3(v.dx, v.dy, v.dz));
+    } else {
+        vec2 to = normalize(place(p, vec3(0.0)) - bands.xyz).xy;
+        world = place(p, vec3(0.0)) + vec3(to * v.px + vec2(to.y, -to.x) * v.py * w.width, v.pz * w.height);
+    }
     c.rgba = vec4(unpackUnorm4x8(w.colour).rgb * (255.0 / 128.0), 1.0);
 #else
     vec3 world = place(p, vec3(v.px, v.py, v.pz) + vec3(v.dx, v.dy, v.dz) * s.morph);

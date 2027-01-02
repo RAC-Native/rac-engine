@@ -293,6 +293,41 @@ void own_cutout(gpu::Device& dev) {
     }
 }
 
+// A far shrub's picture of no size (StandIn::local): its own four corners, turned and placed as the shrub is, whatever the eye
+void fixed_picture(gpu::Device& dev) {
+    Bench t(dev, W, H);
+    for (const std::uint32_t local : {0u, 1u}) {
+        Made L;
+        Mesh far;
+        far.part[3] = L.quad(1, 0, Surface::Opaque);
+        for (std::size_t i = 0; i < 4; ++i) {
+            Vertex& q = L.vertices[i];
+            q.pos = {0, (i & 1) ? 1.0f : -1.0f, (i & 2) ? 1.0f : 0.0f};
+            q.morph = {(i & 1) ? 12.0f : -4.0f, (i & 2) ? 2.0f : -2.0f, 0};  // 16 long on one side, 4 on the other
+        }
+        L.add_class(WorldKind::Shrub, far).has_far = true;
+        L.add({10, 0, 60}, kRed, kRed);
+        L.instances.back().bounds.radius = 12;
+        L.places.back().ax = {0, 1, 0}, L.places.back().ay = {-1, 0, 0};  // a quarter turn: what was long stands up
+        L.stand_ins.push_back({0, 0, kBlue, local});
+        const Texture tex[1] = {{t.tex, {}, 3}};
+        WorldRenderer r(dev, 1, 2);
+        std::string error;
+        const WorldMeshes m{L.vertices, L.terrain, L.indices, L.ranges, L.meshes, tex, L.stand_ins, L.colours};
+        check(r.load(L.level(), m, error), "a far picture with corners of its own on the GPU");
+        for (const float x : {0.0f, 20.0f}) {
+            View v;
+            v.tan_y = 0.6f, v.tan_x = 0.6f * kAspect, v.eye.x = x;
+            t.frame(r, L.level(), v);
+            const auto there = [&](Vec3 p) { return is(t.at_point(v, p), 0, 0, local != 0 ? 255 : 0); };
+            check(there({10, 0, 60}) && there({11.2f, 10.5f, 60}) && there({8.8f, -3, 60}), local != 0 ? "a far picture's own corners" : "a far picture of no size");
+            check(is(t.at_point(v, {10, -5.5f, 60}), 0, 0, 0) && is(t.at_point(v, {10, 13.5f, 60}), 0, 0, 0) &&
+                      is(t.at_point(v, {13.5f, 0, 60}), 0, 0, 0) && is(t.at_point(v, {6.5f, 0, 60}), 0, 0, 0), "nothing outside a far picture's own corners");
+        }
+        dev.wait_idle();
+    }
+}
+
 // A surface that adds: over what covers behind it, wherever that is in the list; it hides what is mixed behind it
 void adding(gpu::Device& dev) {
     Bench t(dev, W, H);
@@ -1886,6 +1921,7 @@ int main(int argc, char** argv) {
     if (!dev || !dev->init(table, 2, error)) return std::printf("[world] the device: %s\n", error.c_str()), 1;
     near_floor(*dev);
     own_cutout(*dev);
+    fixed_picture(*dev);
     plainer(*dev);
     adding(*dev);
     mirroring(*dev);

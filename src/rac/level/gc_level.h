@@ -53,6 +53,7 @@ struct GcTables {
     std::uint32_t fog_colour = 0, fog_step = 1;  // R, G, B, so many bytes apart
     std::uint32_t fog_range = 0;      // two distances in 1024ths
     std::uint32_t fog_clear = 0;      // what is left of a thing's colour at each, of 255
+    bool local_shrub_quads = false;  // zero size selects the four local corners at the far record's +0x40
 };
 
 struct OwnTextures {
