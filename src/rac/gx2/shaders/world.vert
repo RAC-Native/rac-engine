@@ -9,7 +9,8 @@
 // rac_i<B>_<stride>_<offset> by instance (its type the attribute's; _n16: two unorm of 16 bits, _s16: of 16 bits with a sign, as the number they
 // are), rac_buf_<B> the buffer's words (R32UI, 2048
 // a row), rac_buf4u_<B> and rac_buf4f_<B> its words and its floats by four (512 a row), rac_buf8_<B> its bytes, 0..1, by four (2048 a row).
-// Not here: a texture that moves (scene::moved_layer), the lit, cut, cast and shining variants
+// Not here: a texture that moves (scene::moved_layer), the lit, cut, cast and shining variants; StandIn::local (a far
+// picture with corners of its own, which a game asks for with GcTables::local_shrub_quads): here it still turns to the eye
 #extension GL_ARB_shader_bit_encoding : enable
 
 layout(std140) uniform Push {
