@@ -102,7 +102,7 @@ struct ShineRange {
 struct StandIn {
     float width = 1, height = 1;  // what y and z are multiplied by
     std::uint32_t colour = 0x80808080;
-    std::uint32_t pad = 0;
+    std::uint32_t local = 0;  // place Vertex::morph in the instance basis instead of facing the eye
 };
 inline constexpr std::uint32_t kNoGlow = 1u << 20;
 struct Texture {

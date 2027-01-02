@@ -9,6 +9,8 @@ rises when a game has to change to follow (a header, a knob, a module's contract
 
 - **Direct3D 12**: indexed indirect draws whose commands go past the end of their buffer are skipped and said once, as the plain ones
   already were; the swapchain's wait handle is closed with the renderer. No header to change.
+- **level** can draw the far shrubs whose placement has a size of zero with the four fixed corners of their class, where nothing was seen before
+  (RAC3's lanterns in Florana). A game has to ask for it with `GcTables::local_shrub_quads`; without it nothing changes. Not on the Wii U yet.
 - **moby** has more of the object services that RAC1, RAC2 and RAC3 share (docs/shared-moby.md): the private words, group operations,
   directed hits on a list and queries (`private_words.h`, `group_ops.h`, `hit_list.h`, `queries.h`, new); the visible queue, the load and
   frame update passes, the animation layers, the joint overrides and the animation's advance (`update.h`, `layers.h`, `advance.h`, new).
