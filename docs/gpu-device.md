@@ -268,8 +268,8 @@ once, on stderr. How the game's memory, state and tuning reach it is in the head
   names, and the tool says so when one of those has changed since. `--converted` turns the scene's Vulkan GLSL into them instead: the
   same picture, four times dearer.
 - **Clip space** is GL's and the picture's first row is at the bottom: the view says so with its `DepthMap` and `rows_up`.
-- **Not there yet:** the scene's lit, cut, cast and shining variants, what adds its light (`Surface::Add`), the colour of a triangle cut
-  before the eye taken across the thing (`colour_there` in the scene's `world.vert`), compute, indirect draws, images of its own to draw into, the
+- **Not there yet:** the scene's lit, cut, cast and shining variants, what adds its light (`Surface::Add`), a triangle cut at the near
+  plane before its colours and its fog are taken across it (`NEAR` in the scene's `world.vert`), compute, indirect draws, images of its own to draw into, the
   stencil and the depth bias.
 
 `tests/gx2/build.sh <glslcompiler> <out dir>` makes a program for a Wii U (for Cemu 2.6 with `CEMU=1`) that draws the level of
