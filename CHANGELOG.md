@@ -15,6 +15,10 @@ rises when a game has to change to follow (a header, a knob, a module's contract
   directed hits on a list and queries (`private_words.h`, `group_ops.h`, `hit_list.h`, `queries.h`, new); the visible queue, the load and
   frame update passes, the animation layers, the joint overrides and the animation's advance (`update.h`, `layers.h`, `advance.h`, new).
   Nothing calls them until a game does. `retire_children` can hand its callback the child's slot too; callers need no change.
+- **motion** (new, opt-in, docs/motion.md): pictures between two steps of a game, taken from RAC1. An even grid of pictures at any refresh
+  rate and the choice of how many a step gets, the camera and the objects carried forward, the joints posed again from a private copy of
+  their animation, what is held follows who holds it, and a check of each guess against the step that came. It needs the game's
+  `glm_headers`. **anim** has `pose_snapshot` for it, the same solver over that copy; `pose_joints` gives what it gave.
 - **tools/editor** opens the player's own copy of the Night Arena, has undo and redo, and cooks and plays the edited project with settings and
   saves of its own (docs/editor.md). Play needs a RAC1 build with `--play-edit`. `examples/five-taps` is a small plugin to start from.
 - **sdk**: the RAC1 profile mirrors ABI 21; ABI 20 is kept in `sdk/profiles/abi20`.
