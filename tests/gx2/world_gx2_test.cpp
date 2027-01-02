@@ -320,6 +320,33 @@ bool draws(Screen& s, gpu::Device& dev) {
     dev.destroy(image);
     return is(c, 0, 255, 0) && is(s.at_point(v, {0.95f, 0.95f, 10}), 0, 255, 0) && is(s.at_point(v, {1.05f, 0, 10}), 0, 0, 0);
 }
+// A flat ground of n x n vertices (n odd), each but one in four halfway between two others, which are its parents when it passes: on its way to
+// them or not, none of it moves
+void flat_ground(Made& L, int n, bool passes) {
+    Mesh m;
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x) {
+            TerrainVertex q;
+            q.pos = {static_cast<float>(x) * 0.5f - static_cast<float>(n / 2) * 0.5f, -3, 5 + static_cast<float>(y) * 0.5f};
+            const int dx = x & 1, dy = y & 1;
+            q.detail = passes && (dx | dy) != 0 ? 0 : 2;
+            q.parents[0] = static_cast<uint32_t>((y - dy) * n + x - dx), q.parents[1] = static_cast<uint32_t>((y + dy) * n + x + dx);
+            L.terrain.push_back(q);
+        }
+    for (int y = 0; y + 1 < n; ++y)
+        for (int x = 0; x + 1 < n; ++x) {
+            const auto k = static_cast<uint32_t>(y * n + x), o = static_cast<uint32_t>(n);
+            for (uint32_t i : {k, k + 1, k + o, k + 1, k + o + 1, k + o}) L.indices.push_back(i);
+        }
+    L.ranges.push_back({0, static_cast<uint32_t>(L.indices.size()), 0, 0, Surface::Opaque, true});
+    m.part[0] = {0, 1};
+    WorldClass& c = L.add_class(WorldKind::Terrain, m);
+    c.lod[0] = 6, c.lod[1] = 200, c.lod[2] = 400;  // (detail 0, and all of it past the first few units at the end of its way to detail 1)
+    L.add({0, 0, 0}, kGreen, kGreen);
+    L.instances.back().bounds = {{0, 0, 65}, 90};
+    L.boxes.push_back({});
+    for (int i = 0; i < 8; ++i) L.boxes[0].corner[i] = {(i & 1) ? 200.0f : -200.0f, (i & 2) ? 100.0f : -100.0f, (i & 4) ? 400.0f : 1.0f};
+}
 
 void pixels(Screen& s, gpu::Device& dev) {
     Stage t{s, dev};
@@ -405,6 +432,28 @@ void pixels(Screen& s, gpu::Device& dev) {
     b.eye = {0, 0, 30}, b.forward = {0, 0, -1}, b.right = {-1, 0, 0};
     t.frame(r, L.level(), b);
     check(is(s.at_point(b, {0, 0, 15}), 0, 255, 0), "from behind, the other one is in front");
+
+    say("a wide ground");
+    {
+        // (2.3 MB of vertices: a console's GPU read parents of theirs wrong from the memory it took the vertices themselves from)
+        std::vector<uint32_t> seen[2];
+        for (const bool passes : {false, true}) {
+            Made G;
+            flat_ground(G, 241, passes);
+            WorldRenderer ground(dev, 1, 2);
+            if (!ground.load(G.level(), meshes(G, tex), error)) {
+                check(false, "the wide ground's level");
+                break;
+            }
+            t.frame(ground, G.level(), v);
+            seen[passes ? 1 : 0] = s.picture();
+            dev.wait_idle();
+        }
+        std::size_t other = 0, ground_pixels = 0;
+        for (std::size_t i = 0; i < std::min(seen[0].size(), seen[1].size()); ++i) other += seen[0][i] != seen[1][i], ground_pixels += seen[0][i] != seen[0][0];
+        say("  %u pixels of it, %u another with every vertex read from its parents", static_cast<unsigned>(ground_pixels), static_cast<unsigned>(other));
+        check(ground_pixels > 0 && !seen[1].empty() && other == 0, "a wide ground on its way to what it is: the same picture");
+    }
 
     say("what changes: a colour, a place, the fog");
     const uint32_t blue[1] = {kBlue};
